@@ -10,6 +10,7 @@ import { useKeymap, useKeymapDispatch } from './keymap/useKeymap'
 import { isComposingKey } from './input/keyboard'
 import { currentKeymap, defaultKeymapBindings, isRecordingChord, shortcutLabel, subscribeKeymap } from './keymap/keymap'
 import { startNativeMenuSync } from './keymap/nativeMenu'
+import { horizontalSign } from './i18n/direction'
 import { flushSync } from 'react-dom'
 import { loadKernel, type Scene } from './wasm/loader'
 import Viewport, {
@@ -10134,7 +10135,13 @@ export default function App() {
             }
             const drag = { width: startWidth }
             const onMove = (mv: PointerEvent) => {
-              drag.width = clampTrayWidth(startWidth + (startX - mv.clientX))
+              // The handle rides the tray's inline-start edge. In English
+              // that edge is the left side, so dragging left (a smaller
+              // clientX) widens the tray; in Arabic the tray is on the left
+              // and the handle on its right, so the same gesture is the
+              // opposite pointer delta. `horizontalSign()` is the direction
+              // multiplier that keeps "drag away from the viewport" = wider.
+              drag.width = clampTrayWidth(startWidth + (startX - mv.clientX) * horizontalSign())
               setTrayWidth(drag.width)
             }
             // One teardown for every way the drag can end. pointerup alone
@@ -10165,7 +10172,10 @@ export default function App() {
           }}
           style={{
             width: '5px',
-            marginRight: '-5px',
+            // The grab strip overhangs the tray's inline-start hairline, so
+            // it uses the inline-end margin (right in English, left in
+            // Arabic) rather than a physical one.
+            marginInlineEnd: '-5px',
             flexShrink: 0,
             cursor: 'col-resize',
             zIndex: 5,
@@ -10185,7 +10195,10 @@ export default function App() {
             minHeight: 0,
             overflowY: 'auto',
             background: 'var(--surface-panel)',
-            borderLeft: '1px solid var(--border-hairline)',
+            // The tray is the last flex child, so it always sits at the
+            // inline end (right in English, left in Arabic) and its divider
+            // faces the viewport, which is the inline start.
+            borderInlineStart: '1px solid var(--border-hairline)',
           }}
         >
           <TrayHideRow onClick={hideTray} focusOnMount={trayToggleTakesFocus} />
@@ -10420,7 +10433,7 @@ export default function App() {
         {objectCount > 0 && (notSolidCount === 0 ? (
           <span
             style={{
-              marginLeft: historyTrimKept !== null ? 8 : 'auto',
+              marginInlineStart: historyTrimKept !== null ? 8 : 'auto',
               padding: '2px 8px',
               fontSize: 'var(--font-size-dock-chip, 11px)',
               borderRadius: 4,
@@ -10437,7 +10450,7 @@ export default function App() {
             onClick={() => openModelHealth()}
             title={i18n._(BADGE_TOOLTIP_LIST)}
             style={{
-              marginLeft: historyTrimKept !== null ? 8 : 'auto',
+              marginInlineStart: historyTrimKept !== null ? 8 : 'auto',
               padding: '2px 8px',
               fontSize: 'var(--font-size-dock-chip, 11px)',
               fontFamily: 'inherit',
@@ -10969,7 +10982,7 @@ export default function App() {
               style={{
                 position: 'absolute',
                 top: '8px',
-                right: '10px',
+                insetInlineEnd: '10px',
                 background: 'none',
                 border: 'none',
                 color: 'var(--text-faint, #888)',
