@@ -9,6 +9,7 @@
  */
 
 import { msg, plural, t } from '@lingui/core/macro'
+import { listSeparator } from '../i18n/listSeparator'
 
 /*
  * How this file stays translatable. The tables below are read as plain
@@ -537,7 +538,12 @@ export const MEND = {
       return t`remove`
     },
   },
-  /** "a, b and c" / "a, b or c": `head` already joined with commas. */
+  /** What sits between the items of a list of clauses, ahead of the final
+   *  "and" / "or": a comma and a space in English, the Arabic comma in Arabic. */
+  get listSeparator() {
+    return listSeparator()
+  },
+  /** "a, b and c" / "a, b or c": `head` already joined with the list separator. */
   and: (head: string, last: string) => t`${head} and ${last}`,
   or: (head: string, last: string) => t`${head} or ${last}`,
   get busy() {

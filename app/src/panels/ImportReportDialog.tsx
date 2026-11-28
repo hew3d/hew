@@ -79,7 +79,7 @@ const SECTION_LABEL_STYLE: React.CSSProperties = {
 
 const LIST_STYLE: React.CSSProperties = {
   margin: 0,
-  padding: '0 0 0 16px',
+  paddingInlineStart: '16px',
   fontSize: '12px',
   color: 'var(--text-secondary)',
   lineHeight: '1.6',

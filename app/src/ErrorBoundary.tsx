@@ -235,7 +235,7 @@ export class ErrorBoundary extends Component<Props, State> {
             border: 'none',
             borderRadius: 4,
             cursor: 'pointer',
-            marginRight: 8,
+            marginInlineEnd: 8,
             marginBottom: 16,
           }}
         >
@@ -251,7 +251,7 @@ export class ErrorBoundary extends Component<Props, State> {
             border: '1px solid var(--border-strong, #333)',
             borderRadius: 4,
             cursor: 'pointer',
-            marginRight: 8,
+            marginInlineEnd: 8,
             marginBottom: 16,
           }}
         >

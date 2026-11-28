@@ -101,8 +101,8 @@ export function LibraryListRow({
           )}
         </div>
         <span className="hwlib__row-name">{item.displayName}</span>
-        {linkState !== undefined && <span style={{ marginLeft: 6 }}><LibraryMark state={linkState} /></span>}
-        {sourceNewer && <span style={{ marginLeft: 6 }}><SourceMark /></span>}
+        {linkState !== undefined && <span style={{ marginInlineStart: 6 }}><LibraryMark state={linkState} /></span>}
+        {sourceNewer && <span style={{ marginInlineStart: 6 }}><SourceMark /></span>}
         {subText !== undefined && <span className="hwlib__row-state">{subText}</span>}
       </div>
       <div className="hwlib__row-cell hwlib__row-cell--type" style={{ flex: `0 0 ${widths.type}px`, width: widths.type }}>

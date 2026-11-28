@@ -26,6 +26,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { plural } from '@lingui/core/macro'
+import { listSeparator } from '../i18n/listSeparator'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { LoadedFont } from '../text/fonts'
 import { lastSelectedFont, loadFontEntry, rememberSelectedFont } from '../text/fonts'
@@ -440,7 +441,7 @@ export function TextDialog({ onPlace, onCancel }: TextDialogProps) {
     if (warnings.length === 0) {
       setOutlineWarning(null)
     } else {
-      const chars = warnings.map((w) => `"${w.char}"`).join(', ')
+      const chars = warnings.map((w) => `"${w.char}"`).join(listSeparator())
       setOutlineWarning(
         t`Some glyphs in this font overlap themselves (${chars}) and may not extrude cleanly — you can still place it.`,
       )

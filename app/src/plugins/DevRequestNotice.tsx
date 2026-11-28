@@ -37,7 +37,7 @@ const NOTICES: Readonly<Record<string, string>> = {
 
 const cornerStyle: CSSProperties = {
   position: 'fixed',
-  right: '16px',
+  insetInlineEnd: '16px',
   bottom: '16px',
   zIndex: 400,
   width: 'min(380px, calc(100vw - 32px))',

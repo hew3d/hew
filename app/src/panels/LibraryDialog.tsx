@@ -75,6 +75,7 @@ import { LibraryTile, tileElementId } from './library/LibraryTile'
 import { isComposingKey } from '../input/keyboard'
 import { LibraryViewer, type LibraryViewerHandle } from '../viewer/LibraryViewer'
 import { parseKernelErrorCode } from '../kernelErrors'
+import { horizontalSign } from '../i18n/direction'
 
 /** Persisted grid/list view choice — one key, shared by every window that
  * opens the browser (same convention as `settings/units.ts`'s
@@ -1262,7 +1263,7 @@ export function LibraryDialog({
     function onMove(ev: PointerEvent) {
       const drag = colDragRef.current
       if (!drag) return
-      const rawDelta = ev.clientX - drag.startX
+      const rawDelta = (ev.clientX - drag.startX) * horizontalSign()
       const deltaX = drag.column === 'sidebar' ? rawDelta : -rawDelta
       const desired = nextColumnWidth(drag.startWidth, deltaX, COL_WIDTH_MIN[drag.column])
       // Functional update so `otherColumnWidth` always reads the CURRENT
@@ -1403,10 +1404,10 @@ export function LibraryDialog({
       if (isTextInput) return
       if (e.key === 'ArrowRight') {
         e.preventDefault()
-        moveSelection(1)
+        moveSelection(horizontalSign())
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
-        moveSelection(-1)
+        moveSelection(-horizontalSign())
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
         // Measured fresh on every keydown rather than cached in state — the
@@ -1559,7 +1560,7 @@ export function LibraryDialog({
                   key={c.path}
                   type="button"
                   className={`hwlib__collection-row${selectedCollection === c.path ? ' hwlib__collection-row--active' : ''}`}
-                  style={{ paddingLeft: `${8 + c.depth * 14}px` }}
+                  style={{ paddingInlineStart: `${8 + c.depth * 14}px` }}
                   onClick={() => {
                     setSourceView(null)
                     setSelectedCollection(c.path)
@@ -2117,7 +2118,7 @@ const LIBRARY_CSS = `
   color: #fff;
 }
 .hwlib__close {
-  margin-left: auto;
+  margin-inline-start: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2233,7 +2234,7 @@ const LIBRARY_CSS = `
   flex-direction: column;
   gap: 4px;
   padding: 14px 10px;
-  border-right: 1px solid var(--border-hairline);
+  border-inline-end: 1px solid var(--border-hairline);
   overflow-y: auto;
 }
 /* The divider between two body columns (finding #1) — a real flex sibling
@@ -2277,7 +2278,7 @@ const LIBRARY_CSS = `
   color: var(--text-secondary);
   font-family: var(--font-family-ui);
   font-size: var(--font-size-tool-row);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .hwlib__cat-row:hover, .hwlib__collection-row:hover {
@@ -2301,7 +2302,7 @@ const LIBRARY_CSS = `
   color: var(--text-faint);
   font-family: var(--font-family-ui);
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .hwlib__new-collection:hover {
@@ -2409,7 +2410,7 @@ const LIBRARY_CSS = `
 .hwlib__tile-dot {
   position: absolute;
   top: 6px;
-  left: 6px;
+  inset-inline-start: 6px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -2419,7 +2420,7 @@ const LIBRARY_CSS = `
 .hwlib__tile-actions {
   position: absolute;
   top: 6px;
-  right: 6px;
+  inset-inline-end: 6px;
   display: flex;
   gap: 4px;
   opacity: 0;
@@ -2532,7 +2533,7 @@ const LIBRARY_CSS = `
 .hwlib__list-col-resize {
   position: absolute;
   top: -2px;
-  right: -6px;
+  inset-inline-end: -6px;
   bottom: -2px;
   width: 10px;
   cursor: col-resize;
@@ -2624,7 +2625,7 @@ const LIBRARY_CSS = `
 }
 .hwlib__row-menu-btn {
   flex: 0 0 auto;
-  margin-left: auto;
+  margin-inline-start: auto;
   width: 22px;
   height: 22px;
   border-radius: var(--radius-control);
@@ -2653,7 +2654,7 @@ const LIBRARY_CSS = `
   flex-direction: column;
   gap: 10px;
   padding: 16px;
-  border-left: 1px solid var(--border-hairline);
+  border-inline-start: 1px solid var(--border-hairline);
   overflow-y: auto;
 }
 .hwlib__detail--empty {
@@ -2697,7 +2698,7 @@ const LIBRARY_CSS = `
 .hwlib__detail-rerender {
   position: absolute;
   bottom: 6px;
-  right: 6px;
+  inset-inline-end: 6px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -2716,12 +2717,12 @@ const LIBRARY_CSS = `
 .hwlib__detail-view3d {
   position: absolute;
   bottom: 6px;
-  left: 6px;
+  inset-inline-start: 6px;
   display: flex;
   align-items: center;
   gap: 4px;
   height: 22px;
-  padding: 0 8px 0 6px;
+  padding-inline: 6px 8px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-strong);
   background: color-mix(in srgb, var(--surface-overlay) 72%, transparent);
@@ -3013,7 +3014,7 @@ const LIBRARY_CSS = `
   color: var(--text-primary);
   font-family: var(--font-family-ui);
   font-size: 12.5px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .hwlib__menu-item:hover {

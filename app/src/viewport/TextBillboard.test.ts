@@ -5,14 +5,17 @@
  * per-frame billboard update) is covered by TextBillboard.dom.test.tsx,
  * which needs jsdom for a `document` global.
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import * as THREE from 'three'
+import { applyDocumentDirection } from '../i18n/direction'
 import {
   billboardWorldScale,
   zoomTierFor,
   ZOOM_TIER_SUPERSAMPLE,
   glyphContentFraction,
   inlineTextQuaternion,
+  hasRtlScript,
+  labelDirection,
 } from './TextBillboard'
 
 describe('billboardWorldScale', () => {
@@ -386,3 +389,35 @@ describe('inlineTextQuaternion — screen-space readability flip (Finding 1 regr
   })
 })
 
+
+describe('labelDirection — canvas text direction follows the label and the interface', () => {
+  // The interface direction is module state; reset it so no test leaks RTL.
+  afterEach(() => {
+    applyDocumentDirection('en')
+  })
+
+  it('keeps a dimension with Latin digits and units left to right', () => {
+    expect(hasRtlScript('2 m')).toBe(false)
+    expect(labelDirection('2 m')).toBe('ltr')
+    expect(labelDirection('1200 mm')).toBe('ltr')
+    expect(labelDirection('')).toBe('ltr')
+  })
+  it('keeps an Arabic label left to right in a left-to-right interface', () => {
+    applyDocumentDirection('en')
+    expect(labelDirection('طاولة')).toBe('ltr')
+    expect(labelDirection('שלום')).toBe('ltr')
+  })
+  it('runs a label with Arabic or Hebrew letters right to left in a right-to-left interface', () => {
+    applyDocumentDirection('ar')
+    expect(labelDirection('طاولة')).toBe('rtl')
+    expect(labelDirection('שלום')).toBe('rtl')
+    expect(labelDirection('2 م')).toBe('rtl')
+    // Arabic presentation forms (shaped glyphs)
+    expect(labelDirection('\uFEFB')).toBe('rtl')
+    expect(labelDirection('\uFB1D')).toBe('rtl')
+  })
+  it('keeps a Latin-only dimension left to right even in a right-to-left interface', () => {
+    applyDocumentDirection('ar')
+    expect(labelDirection('1.20 m')).toBe('ltr')
+  })
+})

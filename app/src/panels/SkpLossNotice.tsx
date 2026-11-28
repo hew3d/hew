@@ -61,7 +61,7 @@ const BODY_STYLE: React.CSSProperties = {
 
 const LIST_STYLE: React.CSSProperties = {
   margin: '6px 0 0',
-  paddingLeft: '18px',
+  paddingInlineStart: '18px',
   fontSize: 'var(--font-size-body, 12px)',
   maxHeight: '140px',
   overflowY: 'auto',

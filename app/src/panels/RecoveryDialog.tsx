@@ -66,7 +66,7 @@ const BODY_STYLE: React.CSSProperties = {
 
 const LIST_STYLE: React.CSSProperties = {
   margin: '10px 0 0',
-  paddingLeft: '18px',
+  paddingInlineStart: '18px',
 }
 
 const BUTTON_ROW_STYLE: React.CSSProperties = {

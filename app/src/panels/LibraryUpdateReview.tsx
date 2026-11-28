@@ -116,7 +116,7 @@ export function LibraryUpdateReview({
               </div>
             )}
             {outcome.skipped.length > 0 && (
-              <ul style={{ margin: '6px 0 0', paddingLeft: '18px', color: 'var(--text-tertiary, #ccc)' }}>
+              <ul style={{ margin: '6px 0 0', paddingInlineStart: '18px', color: 'var(--text-tertiary, #ccc)' }}>
                 {outcome.skipped.map((s) => (
                   <li key={s.definition} data-testid="library-update-skipped">
                     {skippedCopy(s)}

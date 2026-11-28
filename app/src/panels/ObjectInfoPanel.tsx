@@ -46,6 +46,7 @@
 
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { i18n } from '@lingui/core'
+import { listSeparator } from '../i18n/listSeparator'
 import { msg, plural, t as tCore } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -341,7 +342,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
           const onNames = objects.map((o) => {
             const idx = treeIndex.get(nodeKey({ kind: 'object', id: o })) ?? 0
             return resolveLabel(scene.object_name(o), undefined, 'object', idx)
-          }).join(', ')
+          }).join(listSeparator())
           store = t({ comment: 'Where a drawn shape sits, shown under its type; the placeholder is a comma-separated list of object names', message: `on ${onNames}` })
         } else if (anyFree) {
           // The ground is the z = 0 plane, whichever way its normal points.
@@ -1380,7 +1381,13 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                 const segLabel = seg.label
                 return (
                 <span key={nodeKey(seg.node)}>
-                  {i > 0 && ' › '}
+                  {i > 0 && (
+                    <>
+                      {' '}
+                      <span className="hew-ltr hew-flip-icon">›</span>
+                      {' '}
+                    </>
+                  )}
                   {seg.selectable ? (
                     <button
                       type="button"
@@ -1688,7 +1695,7 @@ function MaterialsRow({
                   background: 'none',
                   border: 'none',
                   padding: '1px 0',
-                  textAlign: 'left',
+                  textAlign: 'start',
                   cursor: onSelect !== undefined ? 'pointer' : 'default',
                   ...VALUE_STYLE,
                   minWidth: 0,
@@ -1716,7 +1723,7 @@ function MaterialsRow({
                 background: 'none',
                 border: 'none',
                 padding: '1px 0',
-                textAlign: 'left',
+                textAlign: 'start',
                 cursor: 'pointer',
                 color: 'var(--text-muted, #999)',
                 fontSize: '11px',
@@ -1858,7 +1865,7 @@ function TagChip({
           padding: 0,
           font: 'inherit',
           color: 'inherit',
-          textAlign: 'left',
+          textAlign: 'start',
           cursor: onSelect !== undefined ? 'pointer' : 'default',
           overflow: 'hidden',
           textOverflow: 'ellipsis',

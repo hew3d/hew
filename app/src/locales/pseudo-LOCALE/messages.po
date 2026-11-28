@@ -7,6 +7,11 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: pseudo-LOCALE\n"
 
+#. Separator between items in a spoken-style list such as "a, b and c". Keep any trailing space.
+#: src/i18n/listSeparator.ts
+msgid ", "
+msgstr ""
+
 #: src/panels/WelcomeScreen.tsx
 msgid ".hew, or import SketchUp, COLLADA, glTF, or STL."
 msgstr ""

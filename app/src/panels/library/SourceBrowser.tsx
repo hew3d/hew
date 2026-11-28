@@ -10,6 +10,7 @@
  * `useSourceActions`.
  */
 
+import { horizontalSign } from '../../i18n/direction'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { isTauri } from '../../io/fileHost'
@@ -385,10 +386,15 @@ export function SourceBrowser(props: SourceBrowserProps) {
           tabIndex={0}
           aria-activedescendant={selected ? tileElementId(selected.item.file.fileName) : undefined}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+            // Left and right follow the reading direction: in a mirrored
+            // grid the right arrow reaches the previous tile.
+            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+              e.preventDefault()
+              selectByOffset(e.key === 'ArrowRight' ? horizontalSign() : -horizontalSign())
+            } else if (e.key === 'ArrowDown') {
               e.preventDefault()
               selectByOffset(1)
-            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+            } else if (e.key === 'ArrowUp') {
               e.preventDefault()
               selectByOffset(-1)
             } else if (e.key === 'Enter' && selectedRow !== null) {

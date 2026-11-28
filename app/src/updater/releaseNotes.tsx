@@ -294,7 +294,7 @@ export function parseNotes(markdown: string): Block[] {
 const TITLE_STYLE: React.CSSProperties = { margin: '0 0 8px', fontSize: '15px', fontWeight: 600 }
 const HEADING_STYLE: React.CSSProperties = { margin: '10px 0 4px', fontSize: '13px', fontWeight: 600 }
 const PARA_STYLE: React.CSSProperties = { margin: '0 0 8px' }
-const LIST_STYLE: React.CSSProperties = { margin: '0 0 8px', paddingLeft: '20px' }
+const LIST_STYLE: React.CSSProperties = { margin: '0 0 8px', paddingInlineStart: '20px' }
 
 /** Render release notes. `markdown` is untrusted text; the result contains
  *  only h2, h3, p, ul, li, strong, code and (http/https) a elements. */
@@ -331,7 +331,7 @@ export function ReleaseNotes({ markdown }: { markdown: string }) {
               <li key={`${key}-${j}`}>
                 {renderInline(item.text, `${key}-${j}`)}
                 {item.children.length > 0 && (
-                  <ul style={{ margin: '2px 0', paddingLeft: '18px' }}>
+                  <ul style={{ margin: '2px 0', paddingInlineStart: '18px' }}>
                     {item.children.map((child, k) => (
                       <li key={k}>{renderInline(child, `${key}-${j}-${k}`)}</li>
                     ))}

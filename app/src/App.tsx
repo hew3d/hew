@@ -11,6 +11,7 @@ import { isComposingKey } from './input/keyboard'
 import { currentKeymap, defaultKeymapBindings, isRecordingChord, shortcutLabel, subscribeKeymap } from './keymap/keymap'
 import { startNativeMenuSync } from './keymap/nativeMenu'
 import { horizontalSign } from './i18n/direction'
+import { joinList, listSeparator } from './i18n/listSeparator'
 import { flushSync } from 'react-dom'
 import { loadKernel, type Scene } from './wasm/loader'
 import Viewport, {
@@ -5874,7 +5875,7 @@ export default function App() {
       const isMaterial = entry.category === 'material'
       const displayName = entry.displayName
       const descParts: string[] = [entry.category]
-      if (entry.keywords.length > 0) descParts.push(entry.keywords.join(', '))
+      if (entry.keywords.length > 0) descParts.push(joinList(entry.keywords))
       if (inModel > 0) descParts.push(plural(inModel, { one: '# in this model', other: '# in this model' }))
       return {
         id: `insert-library:${entry.fileName}`,
@@ -8980,13 +8981,13 @@ export default function App() {
   const compDeleteUsage = pendingComponentDelete?.usage ?? 0
   const componentDeleteBody = t`Delete "${compDeleteName}" and its ${plural(compDeleteUsage, { one: '# instance', other: '# instances' })}?`
   const purgeDefinitionCount = pendingPurgePreview?.definitionNames.length ?? 0
-  const purgeDefinitionList = pendingPurgePreview?.definitionNames.join(', ') ?? ''
+  const purgeDefinitionList = pendingPurgePreview?.definitionNames.join(listSeparator()) ?? ''
   const purgeDefinitionsLine =
     purgeDefinitionCount > 0
       ? t`${plural(purgeDefinitionCount, { one: '# definition', other: '# definitions' })}: ${purgeDefinitionList}`
       : null
   const purgeMaterialCount = pendingPurgePreview?.materialNames.length ?? 0
-  const purgeMaterialList = pendingPurgePreview?.materialNames.join(', ') ?? ''
+  const purgeMaterialList = pendingPurgePreview?.materialNames.join(listSeparator()) ?? ''
   const purgeMaterialsLine =
     purgeMaterialCount > 0
       ? t`${plural(purgeMaterialCount, { one: '# material', other: '# materials' })}: ${purgeMaterialList}`
@@ -10416,7 +10417,7 @@ export default function App() {
             data-testid="history-trim-note"
             title={HISTORY_TRIM_TOOLTIP}
             style={{
-              marginLeft: 'auto',
+              marginInlineStart: 'auto',
               color: 'var(--text-secondary)',
               fontSize: 'var(--font-size-dock-chip, 11px)',
               whiteSpace: 'nowrap',

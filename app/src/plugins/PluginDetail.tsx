@@ -41,7 +41,7 @@ const NOTICES: Readonly<Record<string, string>> = {
 
 const noteStyle: CSSProperties = { fontSize: '11px', lineHeight: 1.5, color: 'var(--text-faint, #888)', maxWidth: '36em' }
 const headingStyle: CSSProperties = { margin: '14px 0 4px', fontSize: '12px', fontWeight: 600, color: 'var(--text-primary, #eee)' }
-const listStyle: CSSProperties = { margin: 0, paddingLeft: '18px', lineHeight: 1.5 }
+const listStyle: CSSProperties = { margin: 0, paddingInlineStart: '18px', lineHeight: 1.5 }
 
 /** The source of a plugin, in Hew's words, with anything it named set apart. */
 export function sourceLine(source: InstallSource): ReactNode {

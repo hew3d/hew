@@ -421,7 +421,7 @@ const BAR_STYLE: React.CSSProperties = {
 
 const BETA_CHIP_STYLE: React.CSSProperties = {
   padding: '1px 6px',
-  marginRight: '8px',
+  marginInlineEnd: '8px',
   fontSize: '10px',
   fontWeight: 600,
   letterSpacing: '0.08em',
@@ -1779,7 +1779,7 @@ export function MenuBar({
       {/* Beta build cue (beta web app only): a passive label, not a control —
           no handler, not focusable. The tooltip carries the full version. */}
       {isBetaBuild() && (
-        <span style={BETA_CHIP_STYLE} title={betaVersion} data-testid="beta-chip">
+        <span className="hew-ltr" style={BETA_CHIP_STYLE} title={betaVersion} data-testid="beta-chip">
           <Trans>BETA</Trans>
         </span>
       )}

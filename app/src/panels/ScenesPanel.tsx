@@ -538,18 +538,23 @@ function SceneRow({
             padding: 0,
           }}
         >
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-            aria-hidden="true"
-            style={{
-              transform: isExpanded ? 'rotate(90deg)' : 'none',
-              transition: 'transform 120ms ease-out',
-            }}
-          >
-            <path d="M4 2.5 L8 6 L4 9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          {/* The wrapper mirrors in right-to-left (index.css `.hew-flip-icon`)
+              so a collapsed row points toward the inline end; the inner
+              rotation still turns it down when expanded. */}
+          <span className="hew-flip-icon" style={{ display: 'flex' }}>
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              aria-hidden="true"
+              style={{
+                transform: isExpanded ? 'rotate(90deg)' : 'none',
+                transition: 'transform 120ms ease-out',
+              }}
+            >
+              <path d="M4 2.5 L8 6 L4 9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
         </button>
       </div>
 

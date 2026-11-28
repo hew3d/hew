@@ -14,6 +14,7 @@
  */
 
 import { useEffect, useRef } from 'react'
+import { horizontalSign } from '../../i18n/direction'
 import type { MessageDescriptor } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import { useLingui } from '@lingui/react/macro'
@@ -110,7 +111,7 @@ export function LibraryListHead({ widths, sortColumn, sortDirection, onSort, onR
     function onMove(ev: PointerEvent) {
       const drag = dragRef.current
       if (!drag) return
-      onResize(drag.column, nextColumnWidth(drag.startWidth, ev.clientX - drag.startX, LIST_COL_MIN[drag.column]))
+      onResize(drag.column, nextColumnWidth(drag.startWidth, (ev.clientX - drag.startX) * horizontalSign(), LIST_COL_MIN[drag.column]))
     }
     function onUp() {
       dragRef.current = null

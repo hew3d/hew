@@ -650,7 +650,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
                   })()}
                   <details style={{ marginTop: '6px' }}>
                     <summary style={{ cursor: 'pointer' }}>What it can do</summary>
-                    <ul style={{ margin: '4px 0 0', paddingLeft: '18px', lineHeight: 1.5 }}>
+                    <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
                       {(l.manifest.permissions ?? []).map((p) => (
                         <li key={p}>{permissionText(p)}</li>
                       ))}
@@ -659,7 +659,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
                     {(l.manifest.optionalPermissions ?? []).length > 0 && (
                       <>
                         <div style={{ ...noteStyle, marginTop: '4px' }}>May ask for later:</div>
-                        <ul style={{ margin: 0, paddingLeft: '18px', lineHeight: 1.5 }}>
+                        <ul style={{ margin: 0, paddingInlineStart: '18px', lineHeight: 1.5 }}>
                           {(l.manifest.optionalPermissions ?? []).map((p) => (
                             <li key={p}>{permissionText(p)}</li>
                           ))}
@@ -822,7 +822,7 @@ function RollbackConfirm({
   return (
     <div ref={box} role="group" aria-label={`Go back to ${version}?`} style={{ marginTop: '8px' }}>
       <div>Go back to {version}? It will be able to:</div>
-      <ul style={{ margin: '4px 0', paddingLeft: '18px', lineHeight: 1.5 }}>
+      <ul style={{ margin: '4px 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
         {lines.length === 0 ? <li>Nothing. It asks for no permissions.</li> : lines.map((t) => <li key={t}>{t}</li>)}
       </ul>
       <div style={{ display: 'flex', gap: '6px' }}>
@@ -890,7 +890,7 @@ function TurnOnSheet({
         <div style={{ marginTop: '8px', overflowWrap: 'anywhere' }}>
           {name} will run in a sandbox. It will be able to:
         </div>
-        <ul style={{ margin: '4px 0 0', paddingLeft: '18px', lineHeight: 1.5 }}>
+        <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
           {lines.length === 0 ? <li>Nothing. It asks for no permissions.</li> : lines.map((t) => <li key={t}>{t}</li>)}
         </ul>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>

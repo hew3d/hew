@@ -115,7 +115,7 @@ export const hasMendWork = (c: MendCensus, plan: MendPlan = DEFAULT_MEND_PLAN): 
 /** "a, b and c". */
 function joinClauses(parts: string[]): string {
   if (parts.length <= 1) return parts.join('')
-  return MEND.and(parts.slice(0, -1).join(', '), parts[parts.length - 1])
+  return MEND.and(parts.slice(0, -1).join(MEND.listSeparator), parts[parts.length - 1])
 }
 
 /** The clauses of the preview, zero steps left out. */
@@ -404,7 +404,7 @@ export function mendDoneClauses(
   if (o.filled > 0) parts.push(MEND.did.filled(o.filled))
   if (o.folds > 0) parts.push(MEND.did.removedFolds(o.folds))
   if (parts.length === 0) return null
-  return MEND.didLine(parts.join(', '))
+  return MEND.didLine(parts.join(MEND.listSeparator))
 }
 
 /** The row's note under a Mend that left gaps open: "3 gaps stayed open. <reasons>". */
@@ -497,5 +497,5 @@ export function mendIdleLine(plan: MendPlan): string {
   ].filter((v) => v !== '')
   if (verbs.length === 0) return MEND.nothingChosen
   if (verbs.length === 4) return MEND.nothingToMend
-  return MEND.nothingToDo(verbs.length === 1 ? verbs[0] : MEND.or(verbs.slice(0, -1).join(', '), verbs[verbs.length - 1]))
+  return MEND.nothingToDo(verbs.length === 1 ? verbs[0] : MEND.or(verbs.slice(0, -1).join(MEND.listSeparator), verbs[verbs.length - 1]))
 }

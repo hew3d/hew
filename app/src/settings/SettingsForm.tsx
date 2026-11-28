@@ -29,7 +29,7 @@ const formStyle: CSSProperties = {
 
 const rowLabelStyle: CSSProperties = {
   justifySelf: 'end',
-  textAlign: 'right',
+  textAlign: 'end',
   color: 'var(--text-secondary, #ddd)',
 }
 

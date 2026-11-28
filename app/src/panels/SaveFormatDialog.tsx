@@ -174,7 +174,7 @@ export function SaveFormatDialog({ initial, initialCompat = false, onChoose, onC
               </span>
             </label>
             {takesCompat(choice.format) && format === choice.format && (
-              <label style={{ ...OPTION_STYLE, paddingLeft: '30px', alignItems: 'center' }}>
+              <label style={{ ...OPTION_STYLE, paddingInlineStart: '30px', alignItems: 'center' }}>
                 <input
                   type="checkbox"
                   checked={compat}

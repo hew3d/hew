@@ -61,7 +61,7 @@ const sectionTitle: CSSProperties = {
   color: 'var(--text-primary, #eee)',
 }
 
-const listStyle: CSSProperties = { margin: 0, paddingLeft: '18px', lineHeight: 1.5 }
+const listStyle: CSSProperties = { margin: 0, paddingInlineStart: '18px', lineHeight: 1.5 }
 
 /** The most lines a list shows before "Show all"; a huge manifest must not
  *  push the warnings or the buttons out of reach. */
@@ -390,9 +390,11 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
               style={{
                 marginTop: '14px',
                 padding: '8px 10px',
-                borderLeft: '3px solid var(--border-strong, #444)',
+                borderInlineStart: '3px solid var(--border-strong, #444)',
                 background: 'var(--surface-input, #2a2a2a)',
-                borderRadius: '0 6px 6px 0',
+                // Rounded on the side away from the inline-start rule.
+                borderStartEndRadius: '6px',
+                borderEndEndRadius: '6px',
               }}
             >
               <h3 id="plugin-consent-says" style={{ margin: '0 0 4px', fontSize: '12px', color: 'var(--text-faint, #888)' }}>

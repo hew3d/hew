@@ -118,10 +118,46 @@
  * trigger — an English interface inside a mirrored shell keeps its Latin
  * metrics, and only Arabic text needs the Arabic metrics. `i18n/direction.ts`
  * keeps the two attributes in step. */
-html[lang='ar'],
-[dir='rtl'] {
+html[lang='ar'] {
   --font-family-ui: 'IBM Plex Sans Arabic', Cairo, 'Noto Sans Arabic', 'Noto Naskh Arabic',
     system-ui, 'Segoe UI', sans-serif;
+}
+
+/* Small labels set in the mono token (section headers, group labels, chips)
+ * would fall back to a Latin monospace face with no Arabic glyphs, and the
+ * system's stand-in for Arabic is drawn at a fixed advance, so the letters
+ * look spaced out. The Arabic faces go after the monospace families: Latin
+ * and numeric runs (shortcut chips, the Measurements box, paths) still
+ * resolve in a monospace face, and only the Arabic letters, which those
+ * faces lack, take the Arabic UI face. */
+html[lang='ar'] {
+  --font-family-mono: ui-monospace, Menlo, Consolas, monospace, 'IBM Plex Sans Arabic', Cairo,
+    'Noto Sans Arabic', 'Noto Naskh Arabic', system-ui, 'Segoe UI';
+}
+
+/* Many panels set the bare generic `monospace` inline instead of the token.
+ * Route those to the same stack. */
+html[lang='ar'] [style*='font-family: monospace'] {
+  font-family: var(--font-family-mono) !important;
+}
+
+/* Tracking breaks the joins between Arabic letters, so labels that space out
+ * their capitals in Latin must not do it in Arabic. Latin-only runs (the
+ * isolated `.hew-ltr` / `.hew-numeric` spans, keycaps, code) keep theirs.
+ * `!important` is needed because most labels set the spacing inline. */
+html[lang='ar'] :not(:where(.hew-ltr, .hew-numeric, kbd, code, pre), :where(.hew-ltr, .hew-numeric, kbd, code, pre) *),
+html[lang='ar'] :not(:where(.hew-ltr, .hew-numeric, kbd, code, pre), :where(.hew-ltr, .hew-numeric, kbd, code, pre) *)::before,
+html[lang='ar'] :not(:where(.hew-ltr, .hew-numeric, kbd, code, pre), :where(.hew-ltr, .hew-numeric, kbd, code, pre) *)::after {
+  letter-spacing: 0 !important;
+}
+
+/* Arabic faces carry tall ascent and descent, so `line-height: normal` (the
+ * browser default, and what form controls reset to) makes every row about
+ * 8px taller than its Latin counterpart: the tool rail runs long and tray
+ * rows look cramped. A fixed ratio brings Arabic rows to the Latin pitch.
+ * Zero specificity, so a component's own `line-height` always wins. */
+:where(html[lang='ar']) :where(body, button, input, select, textarea) {
+  line-height: 1.3;
 }
 
 /* ============================================================ Dark (default) */

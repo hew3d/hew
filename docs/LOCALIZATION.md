@@ -277,8 +277,32 @@ and katakana are not treated as equivalent.
    `embedStrings.test.ts` fails for a shipped locale without one.
 5. Add a changelog entry naming the translator.
 
-Right-to-left languages are not supported yet. The layout does not mirror,
-and the pseudo-locale has no RTL variant enabled.
+### Right-to-left languages
+
+A locale whose script runs right to left mirrors the interface. Arabic
+(`ar`) is the first. `app/src/i18n/direction.ts` lists the right-to-left
+languages and sets `dir` and `lang` on `<html>` each time a catalog is
+activated, so switching language mirrors the layout without a reload.
+
+Anything that follows reading direction is styled with CSS logical
+properties (`padding-inline-start`, `inset-inline-end`,
+`text-align: start`), never with `left` and `right`. Three things do not
+follow reading direction:
+
+- Numbers, dimensions, shortcut chips, and file paths read left to right
+  in every language. Wrap them in `.hew-ltr`, or in `.hew-numeric` for a
+  live readout.
+- The viewport stays as it is, and so does anything positioned from
+  pointer or projected pixel coordinates.
+- An icon that points along the reading direction, such as a back arrow
+  or a disclosure chevron, takes `.hew-flip-icon`. A component that has
+  to choose an icon or invert a drag delta reads `useIsRtl()` or
+  `horizontalSign()`.
+
+Arabic keeps Western digits. No Arabic font is bundled: the interface
+uses the first of IBM Plex Sans Arabic, Cairo, Noto Sans Arabic, and Noto
+Naskh Arabic that is installed, then the system font. The pseudo-locale
+has no right-to-left variant.
 
 ## Native menus
 

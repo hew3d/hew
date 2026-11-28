@@ -75,10 +75,13 @@ export function SelectionPathStrip({ crumbs, onSelect, onModel, onFrame, onEnter
     const box = boxRef.current
     const el = selectedRef.current
     if (box === null || el === null) return
-    const left = el.offsetLeft
-    const right = left + el.offsetWidth
-    if (left < box.scrollLeft) box.scrollLeft = Math.max(0, left - 8)
-    else if (right > box.scrollLeft + box.clientWidth) box.scrollLeft = right - box.clientWidth + 8
+    // Compared by rect so it holds when the strip scrolls right-to-left
+    // (`scrollLeft` is negative there and `offsetLeft` does not follow it).
+    const boxRect = box.getBoundingClientRect()
+    const edge = box.clientLeft // the border, equal on both sides
+    const elRect = el.getBoundingClientRect()
+    if (elRect.left < boxRect.left + edge) box.scrollLeft -= boxRect.left + edge - elRect.left + 8
+    else if (elRect.right > boxRect.right - edge) box.scrollLeft += elRect.right - boxRect.right + edge + 8
   }, [selectedKey, crumbs.length, row])
 
   const empty = crumbs.length === 0
@@ -146,7 +149,9 @@ export function SelectionPathStrip({ crumbs, onSelect, onModel, onFrame, onEnter
         display: 'flex',
         alignItems: 'center',
         gap: '3px',
-        padding: '4px 10px 4px 8px',
+        paddingBlock: '4px',
+        paddingInlineStart: '8px',
+        paddingInlineEnd: '10px',
         background: 'var(--surface-overlay)',
         border: '1px solid var(--border-hairline)',
         borderRadius: '7px',
@@ -214,12 +219,12 @@ export function SelectionPathStrip({ crumbs, onSelect, onModel, onFrame, onEnter
               {c.label}
             </span>
             {member && (
-              <span style={{ color: 'var(--text-faint)', fontStyle: 'normal', fontSize: '10.5px', marginLeft: '2px' }}>
+              <span style={{ color: 'var(--text-faint)', fontStyle: 'normal', fontSize: '10.5px', marginInlineStart: '2px' }}>
                 <Trans>part of the component</Trans>
               </span>
             )}
             {c.frameDepth !== null && (
-              <span style={{ fontSize: '10px', color: 'var(--accent-text-on-tint)', marginLeft: '3px', fontWeight: 'normal' }}>
+              <span style={{ fontSize: '10px', color: 'var(--accent-text-on-tint)', marginInlineStart: '3px', fontWeight: 'normal' }}>
                 <Trans>editing</Trans>
               </span>
             )}
@@ -235,7 +240,7 @@ export function SelectionPathStrip({ crumbs, onSelect, onModel, onFrame, onEnter
         } as const
         return (
           <span key={c.key} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', flexShrink: 0 }}>
-            {i > 0 && crumbs[i - 1].kind !== 'divider' && <span aria-hidden="true" style={{ color: 'var(--text-faint)', margin: '0 1px' }}>›</span>}
+            {i > 0 && crumbs[i - 1].kind !== 'divider' && <span aria-hidden="true" className="hew-ltr hew-flip-icon" style={{ color: 'var(--text-faint)', margin: '0 1px' }}>›</span>}
             {member ? (
               <span
                 {...common}

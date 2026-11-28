@@ -62,7 +62,8 @@
  * own comment for the full mechanism.
  */
 import * as THREE from 'three'
-import { isRtl } from '../i18n/direction'
+import { isRtl } from '../i18n/directionCore'
+import { fontStackFor } from '../i18n/fontStack'
 
 /** Screen-constant world-space HALF-extent (at `dist` from the camera, along
  * the vertical FOV direction) that projects to `screenPx` on-screen pixels as
@@ -365,6 +366,22 @@ export function inlineTextQuaternion(
   return { quaternion: new THREE.Quaternion().setFromRotationMatrix(basis), flipped }
 }
 
+/** True when `text` holds a Hebrew or Arabic letter (the Hebrew and Arabic
+ * blocks, Syriac through Thaana, and both presentation-form ranges). */
+export function hasRtlScript(text: string): boolean {
+  return /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(text)
+}
+
+/**
+ * Canvas text direction for a label. Right-to-left only when the interface
+ * is right-to-left AND the label holds right-to-left script; otherwise
+ * left-to-right, so a left-to-right interface draws every label as it always
+ * has.
+ */
+export function labelDirection(text: string): 'rtl' | 'ltr' {
+  return isRtl() && hasRtlScript(text) ? 'rtl' : 'ltr'
+}
+
 /**
  * One billboarded text quad. `screenPxHeight` is the on-screen height (CSS
  * px) a REFERENCE DIGIT's visible ink is held to via `update()` — analogous
@@ -481,7 +498,7 @@ export class TextBillboard {
     // measures the reference-digit ink (below) at the SAME scale, per
     // `measureReferenceDigitInkPx`'s "measure-scale must equal raster-scale"
     // note.
-    ctx.font = `${fontPx}px ${UI_FONT_STACK}`
+    ctx.font = `${fontPx}px ${fontStackFor(UI_FONT_STACK)}`
     const label = this.text === '' ? ' ' : this.text
     const textW = Math.max(1, ctx.measureText(label).width)
     const referenceDigitInkPx = measureReferenceDigitInkPx(ctx)
@@ -508,8 +525,10 @@ export class TextBillboard {
     const dimsChanged = w !== this.canvas.width || h !== this.canvas.height
     this.canvas.width = w
     this.canvas.height = h
-    ctx.font = `${fontPx}px ${UI_FONT_STACK}`
-    ctx.direction = isRtl() ? 'rtl' : 'ltr'
+    ctx.font = `${fontPx}px ${fontStackFor(UI_FONT_STACK)}`
+    // Only a label that itself holds right-to-left script runs right to left:
+    // a dimension ("2 m") must keep its number-first reading in Arabic.
+    ctx.direction = labelDirection(this.text)
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.clearRect(0, 0, w, h)
@@ -618,7 +637,7 @@ export function makeLabelTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture
 /** Matches `--font-family-ui` (theme/tokens.css) — canvas text has no
  * webfont-loading race since every listed face is a system stack. */
 // oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS font stack
-const UI_FONT_STACK = "'IBM Plex Sans Arabic', Cairo, 'Noto Sans Arabic', 'Noto Naskh Arabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
+const UI_FONT_STACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
 
 /** A halo/stroke color contrasting with `fill` — dark fill gets a light
  * halo and vice versa, so the label reads over either theme's background

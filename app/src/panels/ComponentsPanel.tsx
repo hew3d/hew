@@ -282,7 +282,7 @@ export function ComponentsPanel({
           aria-hidden="true"
           style={{
             position: 'absolute',
-            left: '6px',
+            insetInlineStart: '6px',
             color: 'var(--text-faint, #888)',
             fontSize: '11px',
             pointerEvents: 'none',
@@ -322,7 +322,7 @@ export function ComponentsPanel({
             aria-label={t`Clear filter`}
             style={{
               position: 'absolute',
-              right: '4px',
+              insetInlineEnd: '4px',
               background: 'none',
               border: 'none',
               color: 'var(--text-faint, #888)',
@@ -416,7 +416,7 @@ export function ComponentsPanel({
               {!isEditing && (
                 <span
                   data-testid="components-row-usage"
-                  style={{ fontSize: '10px', color: 'var(--text-faint, #666)', minWidth: '16px', textAlign: 'right', flexShrink: 0 }}
+                  style={{ fontSize: '10px', color: 'var(--text-faint, #666)', minWidth: '16px', textAlign: 'end', flexShrink: 0 }}
                 >
                   {usage}
                 </span>
@@ -443,7 +443,7 @@ export function ComponentsPanel({
               )}
             </div>
             {isEditing && editingError !== null && (
-              <div style={{ padding: '2px 0 4px 4px', fontSize: '10px', color: 'var(--scene-delete-text)' }}>
+              <div style={{ paddingBlock: '2px 4px', paddingInlineStart: '4px', fontSize: '10px', color: 'var(--scene-delete-text)' }}>
                 {editingError}
               </div>
             )}

@@ -15,7 +15,6 @@ body,
 body {
   background: var(--surface-canvas-page, #1a1a1a);
   overflow: hidden;
-  font-family: var(--font-family-ui, sans-serif);
   /* Native-app feel (macOS HIG): UI chrome text — labels, menus, panel
    * rows — is not selectable like a web page. Editable fields opt back in
    * below. */
@@ -49,6 +48,12 @@ body {
  * its neighbours (a number sitting between two Arabic words would
  * otherwise drag punctuation across the boundary). */
 
+/* Body-appended UI (plugin sheets, grants) takes the Arabic face; English
+ * keeps the browser default it always had. */
+html[lang='ar'] body {
+  font-family: var(--font-family-ui, sans-serif);
+}
+
 .hew-ltr {
   direction: ltr;
   unicode-bidi: isolate;
@@ -68,20 +73,10 @@ body {
  * coordinate system, which does not mirror.
  * `display: inline-block` because a transform has no effect on a plain
  * inline box. */
-.hew-flip-icon {
-  display: inline-block;
-}
 [dir='rtl'] .hew-flip-icon {
+  display: inline-block;
   transform: scaleX(-1);
 }
-
-/* The viewport canvas is purely a raster surface its renderer positions
- * from camera math; pinning its direction keeps any future DOM overlay
- * inside the container from inheriting a mirrored inline base. */
-.hew-viewport-canvas {
-  direction: ltr;
-}
-
 
 input,
 textarea,
@@ -308,7 +303,7 @@ textarea,
    build ever sets the attribute. */
 [data-preview-tag]::after {
   content: attr(data-preview-tag);
-  margin-left: 4px;
+  margin-inline-start: 4px;
   padding: 0 4px;
   font-size: 9px;
   font-weight: 600;
@@ -318,4 +313,9 @@ textarea,
   color: var(--text-faint, #999);
   border: 1px solid var(--border-strong, #666);
   border-radius: 3px;
+}
+/* The tag is English in every language, so it keeps its tracking where the
+ * Arabic reset (theme/tokens.css) would otherwise zero it. */
+html[lang='ar'] [data-preview-tag]::after {
+  letter-spacing: 0.06em !important;
 }

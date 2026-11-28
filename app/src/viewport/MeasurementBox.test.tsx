@@ -54,7 +54,7 @@ describe('MeasurementBox', () => {
       const { container } = render(<MeasurementBox toolName="Move" value="1m" />)
       const root = container.firstChild as HTMLElement
       expect(root.style.bottom).toBe('16px')
-      expect(root.style.right).toBe('16px')
+      expect(root.style.insetInlineEnd).toBe('16px')
       expect(root.style.left).toBe('')
     })
 
@@ -125,14 +125,14 @@ describe('MeasurementBox', () => {
     const bottom = screen.getByTestId('measurement-box')
     expect(bottom.style.bottom).toBe('16px')
     expect(bottom.style.top).toBe('')
-    expect(bottom.style.right).toBe('16px')
+    expect(bottom.style.insetInlineEnd).toBe('16px')
     rerender(<MeasurementBox toolName="Move" value="1m" position="top-right" />)
     const top = screen.getByTestId('measurement-box')
     // Below the die (16 + 76), its 6 px gap and 16 px pips, then a 10 px gap.
     expect(top.style.top).toBe(`${MEASUREMENT_BOX_TOP_PX}px`)
     expect(MEASUREMENT_BOX_TOP_PX).toBe(124)
     expect(top.style.bottom).toBe('')
-    expect(top.style.right).toBe('16px')
+    expect(top.style.insetInlineEnd).toBe('16px')
   })
 
   describe('measurementBoxBottomPx (lifts above the contextual dock)', () => {
@@ -149,6 +149,11 @@ describe('MeasurementBox', () => {
     it('lifts to 12 px above the dock when the gap is under 12 px', () => {
       const dock = { left: 300, right: 780, top: 630, bottom: 682 }
       expect(measurementBoxBottomPx(box, dock, container)).toBe(700 - 630 + 12)
+    })
+    it('mirrors in right-to-left: the box sits left of the dock', () => {
+      const rtlBox = { left: 16, right: 216, top: 654, bottom: 684 }
+      expect(measurementBoxBottomPx(rtlBox, { left: 228, right: 700, top: 630, bottom: 682 }, container)).toBe(16)
+      expect(measurementBoxBottomPx(rtlBox, { left: 220, right: 700, top: 630, bottom: 682 }, container)).toBe(82)
     })
     it('lifts when the dock overlaps the box sideways', () => {
       const dock = { left: 400, right: 900, top: 630, bottom: 682 }

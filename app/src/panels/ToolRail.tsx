@@ -185,7 +185,7 @@ function RailWidthToggle({ narrow, onToggle }: { narrow: boolean; onToggle: () =
       {/* The chevron points at the edge the rail will move toward, so it
           mirrors with the layout: in RTL the rail sits on the right and
           "compact" points right. */}
-      <InlineIcon svg={narrow === rtl ? chevronRightSvg : chevronLeftSvg} size={18} />
+      <InlineIcon svg={narrow !== rtl ? chevronRightSvg : chevronLeftSvg} size={18} />
     </button>
   )
 }

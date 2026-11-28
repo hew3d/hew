@@ -70,7 +70,7 @@ const BODY_STYLE: React.CSSProperties = {
 
 const LIST_STYLE: React.CSSProperties = {
   margin: '0 0 12px 0',
-  padding: '0 0 0 16px',
+  paddingInlineStart: '16px',
   fontSize: 'var(--font-size-body, 12px)',
   color: 'var(--text-secondary, #ccc)',
   fontFamily: 'var(--font-family-mono, monospace)',

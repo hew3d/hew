@@ -170,7 +170,7 @@ const WELCOME_CSS = `
   display: flex;
   flex-direction: column;
   padding: 32px 28px;
-  border-right: 1px solid var(--border-panel);
+  border-inline-end: 1px solid var(--border-panel);
   background:
     radial-gradient(120% 80% at 20% 0%, rgba(196, 93, 60, 0.26), transparent 60%),
     linear-gradient(160deg, rgba(196, 93, 60, 0.16), rgba(196, 93, 60, 0.03));
@@ -250,7 +250,7 @@ const WELCOME_CSS = `
 .hw-welcome__card {
   display: block;
   width: 100%;
-  text-align: left;
+  text-align: start;
   padding: 11px 13px;
   background: var(--surface-input);
   color: var(--text-primary);
@@ -351,7 +351,7 @@ const WELCOME_CSS = `
   cursor: pointer;
 }
 .hw-welcome__start {
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 9px 24px;
   background: var(--accent-base);
   color: #fff;

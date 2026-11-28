@@ -51,7 +51,7 @@ const barStyle: React.CSSProperties = {
   userSelect: 'none',
   WebkitUserSelect: 'none',
   gap: 'var(--space-3, 8px)',
-  padding: '0 0 0 var(--space-6, 13px)',
+  paddingInlineStart: 'var(--space-6, 13px)',
 }
 
 /** App glyph — the Hew mark (open isometric-cube wireframe, "Terracotta" from

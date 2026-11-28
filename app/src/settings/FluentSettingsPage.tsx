@@ -127,7 +127,8 @@ const sectionHeaderStyle: CSSProperties = {
   fontSize: '14px',
   fontWeight: 600,
   color: 'var(--text-primary, #eee)',
-  margin: '18px 0 6px 1px',
+  marginBlock: '18px 6px',
+  marginInlineStart: '1px',
 }
 
 const cardStyle: CSSProperties = {
@@ -277,7 +278,7 @@ function ToggleSwitch({
             position: 'absolute',
             top: '50%',
             transform: 'translateY(-50%)',
-            left: checked ? 22 : 3,
+            insetInlineStart: checked ? 22 : 3,
             width: 12,
             height: 12,
             borderRadius: '50%',

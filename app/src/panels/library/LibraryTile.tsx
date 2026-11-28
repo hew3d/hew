@@ -154,8 +154,8 @@ export function LibraryTile({
 
       <div className="hwlib__tile-name">
         {item.displayName}
-        {linkState !== undefined && <span style={{ marginLeft: 4 }}><LibraryMark state={linkState} /></span>}
-        {sourceNewer && <span style={{ marginLeft: 4 }}><SourceMark /></span>}
+        {linkState !== undefined && <span style={{ marginInlineStart: 4 }}><LibraryMark state={linkState} /></span>}
+        {sourceNewer && <span style={{ marginInlineStart: 4 }}><SourceMark /></span>}
       </div>
       <div className="hwlib__tile-sub">
         {subText !== undefined

@@ -22,6 +22,7 @@
  * reports through `onOverlayChange` is cleared on unmount — the viewport
  * draws nothing for a closed window.
  */
+import { useIsRtl } from '../i18n/direction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { i18n } from '@lingui/core'
 import { useLingui } from '@lingui/react/macro'
@@ -193,7 +194,7 @@ const GROUP_HEADER_STYLE: React.CSSProperties = {
   fontSize: '12px',
   fontWeight: 600,
   color: 'var(--text-secondary, #ccc)',
-  textAlign: 'left',
+  textAlign: 'start',
 }
 
 const ROW_STYLE: React.CSSProperties = {
@@ -298,6 +299,7 @@ export function ModelHealthPanel({
     return () => clearTimeout(t)
   }, [distanceText, distanceSettled])
   const [mendOpen, setMendOpen] = useState(false)
+  const rtl = useIsRtl()
   /** The points and rims a hovered / focused Mend button previews. */
   const [mendPreview, setMendPreview] = useState<MendPreview | null>(null)
   /** Which batch button is running (disables the rest). */
@@ -659,7 +661,7 @@ export function ModelHealthPanel({
         {members && <span style={{ color: 'var(--text-faint, #888)', flexShrink: 0 }}>×{row.placements}</span>}
         <span
           style={{
-            marginLeft: 'auto',
+            marginInlineStart: 'auto',
             color: 'var(--text-faint, #888)',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -750,7 +752,7 @@ export function ModelHealthPanel({
                 stepRim(row, -1)
               }}
             >
-              ◀
+              {rtl ? '▶' : '◀'}
             </button>
             <span data-health-rim-position style={{ fontSize: '11px', color: 'var(--text-faint, #888)' }}>
               {currentRim + 1}/{row.rims.length}
@@ -766,7 +768,7 @@ export function ModelHealthPanel({
                 stepRim(row, 1)
               }}
             >
-              ▶
+              {rtl ? '◀' : '▶'}
             </button>
           </span>
         )}
@@ -792,7 +794,7 @@ export function ModelHealthPanel({
               style={{ ...STEP_BUTTON_STYLE, textDecoration: 'underline', padding: 0, marginTop: '2px' }}
               onClick={() => setMendOpen((o) => !o)}
             >
-              {mendOpen ? '▾' : '▸'} {MEND.choose}
+              {mendOpen ? '▾' : rtl ? '◂' : '▸'} {MEND.choose}
             </button>
             {mendOpen && mendChooser(row)}
           </div>
@@ -823,10 +825,10 @@ export function ModelHealthPanel({
       </label>
     )
     return (
-      <div data-health-mend-options style={{ display: 'flex', flexDirection: 'column', gap: '3px', margin: '4px 0 2px 10px' }}>
+      <div data-health-mend-options style={{ display: 'flex', flexDirection: 'column', gap: '3px', marginBlock: '4px 2px', marginInlineStart: '10px' }}>
         {box('weld', MEND.mergeLabel)}
         {mendChoice.weld && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: '18px' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginInlineStart: '18px' }}>
             {MEND.mergeDistance}
             <input
               type="text"
@@ -1012,7 +1014,7 @@ export function ModelHealthPanel({
   ): React.ReactNode => {
     const collapsed = isCollapsed(key, rows.length)
     return (
-      <div key={key} data-health-group={key} style={nested ? { marginLeft: '10px' } : undefined}>
+      <div key={key} data-health-group={key} style={nested ? { marginInlineStart: '10px' } : undefined}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           <button
             type="button"
@@ -1020,7 +1022,7 @@ export function ModelHealthPanel({
             onClick={() => toggleGroup(key, rows.length)}
             style={{ ...GROUP_HEADER_STYLE, width: 'auto', flex: '1 1 auto', minWidth: 0 }}
           >
-            <span aria-hidden="true" style={{ color: 'var(--text-section)', width: '10px' }}>{collapsed ? '▸' : '▾'}</span>
+            <span aria-hidden="true" style={{ color: 'var(--text-section)', width: '10px' }}>{collapsed ? (rtl ? '◂' : '▸') : '▾'}</span>
             <span>{label} ({rows.length})</span>
           </button>
           {actions}

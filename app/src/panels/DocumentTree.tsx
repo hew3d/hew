@@ -811,7 +811,7 @@ export function DocumentTree({
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px', fontSize: '12px', fontFamily: 'var(--font-family-ui)' }}>
         {crumbs.map((c, i) => (
           <span key={i} style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-            {i > 0 && <span aria-hidden="true" className="hew-flip-icon" style={{ color: 'var(--text-faint, #777)' }}>›</span>}
+            {i > 0 && <span aria-hidden="true" className="hew-ltr hew-flip-icon" style={{ color: 'var(--text-faint, #777)' }}>›</span>}
             {i === crumbs.length - 1 ? (
               <span style={{ color: 'var(--text-primary, #fff)', fontWeight: 'bold' }}>{c.label}</span>
             ) : (
@@ -1718,7 +1718,7 @@ function CopiesMenu({
       onPointerDown={(e) => e.stopPropagation()}
       style={{
         position: 'absolute',
-        right: 0,
+        insetInlineEnd: 0,
         top: '100%',
         zIndex: 20,
         minWidth: '130px',
@@ -1741,7 +1741,7 @@ function CopiesMenu({
           style={{
             display: 'block',
             width: '100%',
-            textAlign: 'left',
+            textAlign: 'start',
             background: 'none',
             border: 'none',
             color: 'var(--text-primary, #eee)',

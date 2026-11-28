@@ -199,7 +199,7 @@ const SHOW_LINK_STYLE: React.CSSProperties = {
   background: 'none',
   border: 'none',
   padding: 0,
-  marginLeft: '8px',
+  marginInlineStart: '8px',
   textDecoration: 'underline',
 }
 

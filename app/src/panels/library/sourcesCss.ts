@@ -23,7 +23,7 @@ export const SOURCES_CSS = `
   color: var(--text-secondary);
   font-family: var(--font-family-ui);
   font-size: var(--font-size-tool-row);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .hwlib__src-row:hover { background: var(--accent-tint-15); }
@@ -68,7 +68,7 @@ export const SOURCES_CSS = `
 .hwlib__src-search { margin-top: 2px; }
 .hwlib__src-grid { flex: 1 1 auto; min-height: 0; overflow-y: auto; outline: none; }
 .hwlib__src-empty { padding: 20px; text-align: center; color: var(--text-faint); font-size: 12.5px; }
-.hwlib__row-state { margin-left: 8px; font-size: 10.5px; color: var(--text-faint); white-space: nowrap; }
+.hwlib__row-state { margin-inline-start: 8px; font-size: 10.5px; color: var(--text-faint); white-space: nowrap; }
 
 .hwlib__catalog { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; padding: 12px 14px; gap: 8px; }
 .hwlib__catalog-row {
@@ -76,7 +76,7 @@ export const SOURCES_CSS = `
   padding: 10px 12px;
   border: 1px solid var(--border-panel);
   border-radius: var(--radius-control);
-  background: none; text-align: left; cursor: pointer;
+  background: none; text-align: start; cursor: pointer;
   font-family: var(--font-family-ui); color: var(--text-secondary);
 }
 .hwlib__catalog-row:hover { background: var(--accent-tint-15); }

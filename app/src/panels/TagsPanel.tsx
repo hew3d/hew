@@ -15,6 +15,7 @@
  * list is self-explanatory and boilerplate would just be noise.
  */
 
+import { useIsRtl } from '../i18n/direction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -357,6 +358,7 @@ function TagRow({
   const tagName = node.segment
   const { activeKey, editingKey, editingText, editingError, onClickRow, onStartRename, onEditingTextChange, onCommitRename, onCancelRename, canRename } = rowInteraction
   const [expandedState, setExpanded] = useState(true)
+  const rtl = useIsRtl()
   const key = tagPathKey(node.path)
   // A filter match below forces this row open; it dims when it is only the
   // way to a match (the Outliner's treatment).
@@ -408,8 +410,8 @@ function TagRow({
         }}
         style={{
           ...ROW_BASE,
-          paddingLeft: `${8 + depth * 16}px`,
-          paddingRight: '4px',
+          paddingInlineStart: `${8 + depth * 16}px`,
+          paddingInlineEnd: '4px',
           background: isRevealed || isActive ? 'var(--accent-tint-18)' : 'transparent',
           opacity: dimmedByFilter ? 0.6 : undefined,
         }}
@@ -436,7 +438,7 @@ function TagRow({
               lineHeight: 1,
             }}
           >
-            {expanded ? '▾' : '▸'}
+            {expanded ? '▾' : rtl ? '◂' : '▸'}
           </button>
         ) : (
           /* Spacer to keep text aligned when no expand button */

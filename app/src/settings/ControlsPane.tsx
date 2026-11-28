@@ -370,7 +370,7 @@ function ShortcutRow({
               <span
                 title={t`Changed from the default`}
                 aria-label={t`Changed from the default`}
-                style={{ color: 'var(--accent-base, #5b8cff)', marginLeft: '6px' }}
+                style={{ color: 'var(--accent-base, #5b8cff)', marginInlineStart: '6px' }}
               >
                 ●
               </span>
@@ -438,7 +438,7 @@ function ShortcutRow({
       </div>
 
       {capture?.phase === 'conflict' && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '27px', fontSize: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingInlineStart: '27px', fontSize: '12px' }}>
           <span style={{ color: 'var(--text-secondary, #ddd)' }}>
             <Trans>
               {chordLabel} is used by {ownerLabel}.
@@ -461,7 +461,7 @@ function ShortcutRow({
         </div>
       )}
       {capture?.phase === 'refused' && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '27px', fontSize: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingInlineStart: '27px', fontSize: '12px' }}>
           <span style={{ color: 'var(--text-secondary, #ddd)' }}>
             {capture.reason === 'system' ? (
               <Trans>

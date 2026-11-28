@@ -134,14 +134,14 @@ const LIST_STYLE: React.CSSProperties = {
   width: '250px',
   flexShrink: 0,
   overflowY: 'auto',
-  borderRight: '1px solid var(--border-subtle, #3a3a3a)',
-  paddingRight: '8px',
+  borderInlineEnd: '1px solid var(--border-subtle, #3a3a3a)',
+  paddingInlineEnd: '8px',
 }
 
 const ITEM_STYLE: React.CSSProperties = {
   display: 'block',
   width: '100%',
-  textAlign: 'left',
+  textAlign: 'start',
   background: 'none',
   border: '1px solid transparent',
   borderRadius: 'var(--radius-control, 4px)',
@@ -175,7 +175,7 @@ const DOT_STYLE: React.CSSProperties = {
   height: '8px',
   borderRadius: '50%',
   background: 'var(--accent-base, #6a9fe0)',
-  marginRight: '6px',
+  marginInlineEnd: '6px',
 }
 
 const PANE_STYLE: React.CSSProperties = { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }

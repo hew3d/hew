@@ -7,6 +7,7 @@
  */
 import { useRef } from 'react'
 import { useLingui } from '@lingui/react/macro'
+import { horizontalSign } from '../i18n/direction'
 import { OUTLINER_SORT_LABELS, type OutlinerSort } from '../settings/view'
 
 const MODES: OutlinerSort[] = ['document', 'name', 'kind']
@@ -81,10 +82,14 @@ export function OutlinerSortToggle({
 
   function onKeyDown(e: React.KeyboardEvent, mode: OutlinerSort): void {
     const i = MODES.indexOf(mode)
-    let next: OutlinerSort | null = null
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = MODES[(i + 1) % MODES.length]
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = MODES[(i + MODES.length - 1) % MODES.length]
-    if (next === null) return
+    // Left and right follow the visual order, which reverses when mirrored.
+    let step = 0
+    if (e.key === 'ArrowRight') step = horizontalSign()
+    else if (e.key === 'ArrowLeft') step = -horizontalSign()
+    else if (e.key === 'ArrowDown') step = 1
+    else if (e.key === 'ArrowUp') step = -1
+    if (step === 0) return
+    const next = MODES[(i + step + MODES.length) % MODES.length]
     e.preventDefault()
     e.stopPropagation()
     onChange(next)
@@ -134,7 +139,7 @@ export function OutlinerSortToggle({
               padding: 0,
               margin: 0,
               border: 'none',
-              borderLeft: i === 0 ? 'none' : '1px solid var(--border-strong, #555)',
+              borderInlineStart: i === 0 ? 'none' : '1px solid var(--border-strong, #555)',
               borderRadius: 0,
               // The strip clips overflow, so the keyboard focus ring is drawn
               // inside the button instead of outside, where it would vanish.

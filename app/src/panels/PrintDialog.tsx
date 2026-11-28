@@ -24,6 +24,7 @@ import {
 } from '../print/usePrintController'
 import { formatLengthIn, LENGTH_SYSTEM_OF, parseLengthToMeters, type LengthFormat } from '../settings/units'
 import { isComposingKey } from '../input/keyboard'
+import { useIsRtl } from '../i18n/direction'
 
 export interface PrintDialogProps extends PrintControllerProps {
   onClose: () => void
@@ -70,10 +71,15 @@ function moreNote(count: number): string {
 
 /** Scale `<select>` rows: "1:10 — 1 cm = 10 cm" (metric) / "1″ = 1′-0″ —
  * 1:12" (imperial, label already carries the reading so the ratio trails). */
-function scaleMenuRows(presets: PrintScale[], format: LengthFormat, scale: PrintScale, presetIndex: number): { value: string; label: string }[] {
+function scaleMenuRows(presets: PrintScale[], format: LengthFormat, scale: PrintScale, presetIndex: number, rtl: boolean): { value: string; label: string }[] {
+  // An <option> holds text only, so in a right-to-left interface each
+  // number-plus-unit run is isolated (U+2066 … U+2069) to stay in reading
+  // order. Left-to-right strings are untouched.
+  const iso = (s: string): string => (rtl ? `\u2066${s}\u2069` : s)
   const rows = presets.map((p, i) => {
     const hint = scaleHint(p, format)
-    return { value: String(i), label: `${p.label} — ${hint ?? ratioText(p)}` }
+    const tail = hint === null ? iso(ratioText(p)) : hint.split(' = ').map(iso).join(' = ')
+    return { value: String(i), label: `${iso(p.label)} — ${tail}` }
   })
   if (presetIndex < 0 && scale.kind === 'fit') rows.push({ value: 'fit', label: fitLabel(scale.label) })
   rows.push({ value: 'custom', label: t`Custom…` })
@@ -228,6 +234,7 @@ function computePreviewScale(groups: PreviewGroup[], availW: number, availH: num
 
 function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () => void }) {
   const { t } = useLingui()
+  const rtl = useIsRtl()
   const { opts, setOpts, format, job, plan, scenes, hasSelection, status, progress, error, busy, canPrint, previewPages, vectorNote, summary, printed, presets, presetIndex, isNudged, hasPrintFallback } = c
 
   // ---- custom paper (typed in the current unit family: mm metric, in imperial)
@@ -303,7 +310,7 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
     setCustomScaleErr(null)
     c.fit()
   }
-  const scaleRows = useMemo(() => scaleMenuRows(presets, format, opts.scale, presetIndex), [presets, format, opts.scale, presetIndex])
+  const scaleRows = useMemo(() => scaleMenuRows(presets, format, opts.scale, presetIndex, rtl), [presets, format, opts.scale, presetIndex, rtl])
   const scaleSelectValue = showCustomScale ? 'custom' : presetIndex >= 0 ? String(presetIndex) : opts.scale.kind === 'fit' ? 'fit' : 'custom'
   const onScaleSelect = (v: string): void => {
     if (v === 'custom') {
@@ -599,9 +606,9 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
                 {showCustomScaleUi && (
                   <Solo>
                     <div className="hwprint__inline hwprint__inline--wrap">
-                      <input aria-label={t`On paper`} className="hwprint__input" placeholder={LENGTH_SYSTEM_OF[format] === 'metric' ? t`1 cm` : t`1 in`} value={customScalePaper} onChange={(e) => editCustomPaper(e.target.value)} onBlur={commitCustomScale} onKeyDown={(e) => { if (isComposingKey(e)) return; if (e.key === 'Enter') commitCustomScale() }} />
+                      <input aria-label={t`On paper`} className="hwprint__input" dir="ltr" placeholder={LENGTH_SYSTEM_OF[format] === 'metric' ? t`1 cm` : t`1 in`} value={customScalePaper} onChange={(e) => editCustomPaper(e.target.value)} onBlur={commitCustomScale} onKeyDown={(e) => { if (isComposingKey(e)) return; if (e.key === 'Enter') commitCustomScale() }} />
                       <span className="hwprint__inline-text">{t`on paper =`}</span>
-                      <input aria-label={t`In model`} className="hwprint__input" placeholder={LENGTH_SYSTEM_OF[format] === 'metric' ? t`10 cm` : t`1 ft`} value={customScaleModel} onChange={(e) => editCustomModel(e.target.value)} onBlur={commitCustomScale} onKeyDown={(e) => { if (isComposingKey(e)) return; if (e.key === 'Enter') commitCustomScale() }} />
+                      <input aria-label={t`In model`} className="hwprint__input" dir="ltr" placeholder={LENGTH_SYSTEM_OF[format] === 'metric' ? t`10 cm` : t`1 ft`} value={customScaleModel} onChange={(e) => editCustomModel(e.target.value)} onBlur={commitCustomScale} onKeyDown={(e) => { if (isComposingKey(e)) return; if (e.key === 'Enter') commitCustomScale() }} />
                       <span className="hwprint__inline-text">{t`in model`}</span>
                     </div>
                   </Solo>
@@ -649,9 +656,9 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
               {paperIsCustom && (
                 <Solo>
                   <div className="hwprint__inline">
-                    <input aria-label={t`Paper width`} className="hwprint__input" value={paperWText} onChange={(e) => { setPaperWText(e.target.value); setPaperDirty(true) }} onBlur={commitCustomPaper} onKeyDown={(e) => { if (isComposingKey(e)) return; if (e.key === 'Enter') commitCustomPaper() }} />
+                    <input aria-label={t`Paper width`} className="hwprint__input" dir="ltr" value={paperWText} onChange={(e) => { setPaperWText(e.target.value); setPaperDirty(true) }} onBlur={commitCustomPaper} onKeyDown={(e) => { if (isComposingKey(e)) return; if (e.key === 'Enter') commitCustomPaper() }} />
                     <span className="hwprint__inline-text">×</span>
-                    <input aria-label={t`Paper height`} className="hwprint__input" value={paperHText} onChange={(e) => { setPaperHText(e.target.value); setPaperDirty(true) }} onBlur={commitCustomPaper} onKeyDown={(e) => { if (isComposingKey(e)) return; if (e.key === 'Enter') commitCustomPaper() }} />
+                    <input aria-label={t`Paper height`} className="hwprint__input" dir="ltr" value={paperHText} onChange={(e) => { setPaperHText(e.target.value); setPaperDirty(true) }} onBlur={commitCustomPaper} onKeyDown={(e) => { if (isComposingKey(e)) return; if (e.key === 'Enter') commitCustomPaper() }} />
                   </div>
                 </Solo>
               )}
@@ -828,7 +835,7 @@ const PRINT_CSS = `
   color: var(--text-primary);
 }
 .hwprint__kbd-hints {
-  margin-left: auto;
+  margin-inline-start: auto;
   display: flex;
   gap: 12px;
   font-size: 10px;
@@ -896,7 +903,7 @@ const PRINT_CSS = `
 .hwprint__center-btn {
   position: absolute;
   top: 10px;
-  right: 12px;
+  inset-inline-end: 12px;
   z-index: 2;
   background: var(--surface-input);
   color: var(--text-primary);
@@ -915,6 +922,9 @@ const PRINT_CSS = `
   align-items: center;
   gap: 16px;
   min-height: 0;
+  /* Sheets lie in physical order (A1 at the left) and the scroll math below
+   * is physical, so the scroller does not mirror. */
+  direction: ltr;
   touch-action: none;
   outline: none;
 }
@@ -932,9 +942,16 @@ const PRINT_CSS = `
   color: var(--print-text-muted);
 }
 .hwprint__tile-grid {
+  direction: ltr;
   display: grid;
   gap: 12px 10px;
   justify-items: center;
+}
+/* Captions in the preview are text, not paper: they follow the interface. */
+[dir='rtl'] .hwprint__group-label,
+[dir='rtl'] .hwprint__tile-id,
+[dir='rtl'] .hwprint__more-note {
+  direction: rtl;
 }
 .hwprint__tile-col {
   display: flex;
@@ -996,14 +1013,14 @@ const PRINT_CSS = `
   background: #ffffff;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
   overflow: hidden;
-  text-align: left;
+  text-align: start;
 }
 
 /* ---- Controls (right, 302px) --------------------------------------------*/
 .hwprint__controls {
   width: 302px;
   flex-shrink: 0;
-  border-left: 1px solid var(--border-panel);
+  border-inline-start: 1px solid var(--border-panel);
   overflow-y: auto;
   padding: 14px 16px;
   display: flex;
@@ -1030,7 +1047,7 @@ const PRINT_CSS = `
   align-items: center;
 }
 .hwprint__label {
-  text-align: right;
+  text-align: end;
   font-size: 12px;
   color: var(--print-text-muted);
 }
@@ -1174,7 +1191,7 @@ const PRINT_CSS = `
   white-space: nowrap;
 }
 .hwprint__footer-actions {
-  margin-left: auto;
+  margin-inline-start: auto;
   display: flex;
   gap: 8px;
   flex-shrink: 0;

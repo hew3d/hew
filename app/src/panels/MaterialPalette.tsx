@@ -32,6 +32,7 @@
  *     whether to confirm first (checking `scene.material_usage`).
  */
 
+import { useIsRtl } from '../i18n/direction'
 import { useEffect, useRef, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -149,6 +150,7 @@ function SubPaneHeader({
   expanded: boolean
   onToggle: () => void
 }) {
+  const rtl = useIsRtl()
   return (
     <button
       type="button"
@@ -163,7 +165,7 @@ function SubPaneHeader({
         border: 'none',
         padding: 0,
         cursor: 'pointer',
-        textAlign: 'left',
+        textAlign: 'start',
         fontWeight: 'bold',
         fontFamily: 'monospace',
         color: 'var(--text-tertiary, #aaa)',
@@ -171,7 +173,7 @@ function SubPaneHeader({
       }}
     >
       <span>{label}</span>
-      <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+      <span aria-hidden="true">{expanded ? '▾' : rtl ? '◂' : '▸'}</span>
     </button>
   )
 }
@@ -467,7 +469,7 @@ export function MaterialPalette({
           aria-hidden="true"
           style={{
             position: 'absolute',
-            left: '6px',
+            insetInlineStart: '6px',
             color: 'var(--text-faint, #888)',
             fontSize: '11px',
             pointerEvents: 'none',
@@ -507,7 +509,7 @@ export function MaterialPalette({
             aria-label={t`Clear filter`}
             style={{
               position: 'absolute',
-              right: '4px',
+              insetInlineEnd: '4px',
               background: 'none',
               border: 'none',
               color: 'var(--text-faint, #888)',
@@ -675,7 +677,7 @@ export function MaterialPalette({
               )}
             </div>
             {isEditing && editingError !== null && (
-              <div style={{ padding: '2px 0 4px 42px', fontSize: '10px', color: 'var(--scene-delete-text)' }}>
+              <div style={{ paddingBlock: '2px 4px', paddingInlineStart: '42px', fontSize: '10px', color: 'var(--scene-delete-text)' }}>
                 {editingError}
               </div>
             )}
@@ -717,7 +719,7 @@ export function MaterialPalette({
             cursor: selectedMaterialInfo === undefined ? 'not-allowed' : 'pointer',
           }}
         />
-        <span style={{ width: '32px', textAlign: 'right', color: 'var(--text-tertiary, #aaa)' }}>
+        <span style={{ width: '32px', textAlign: 'end', color: 'var(--text-tertiary, #aaa)' }}>
           {alphaToDisplayPercent(draggingAlpha ?? selectedMaterialInfo?.a() ?? 255)}%
         </span>
       </div>
@@ -766,7 +768,7 @@ export function MaterialPalette({
                 cursor: selectedMaterialInfo === undefined ? 'not-allowed' : 'pointer',
               }}
             />
-            <span style={{ width: '32px', textAlign: 'right', color: 'var(--text-tertiary, #aaa)' }}>
+            <span style={{ width: '32px', textAlign: 'end', color: 'var(--text-tertiary, #aaa)' }}>
               {Math.round(value * 100)}%
             </span>
           </div>

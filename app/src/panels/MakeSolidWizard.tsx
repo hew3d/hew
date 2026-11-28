@@ -131,6 +131,7 @@ export const WINDOW_STYLE: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   background: 'var(--surface-window)',
+  // Physical: the window is pinned to the viewport's right edge in both directions.
   borderLeft: '1px solid var(--border-strong)',
   boxShadow: 'var(--shadow-window)',
   fontFamily: 'var(--font-family-ui)',
@@ -152,7 +153,9 @@ export const HEADER_STYLE: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: '8px',
-  padding: '14px 16px 8px 20px',
+  paddingBlock: '14px 8px',
+  paddingInlineStart: '20px',
+  paddingInlineEnd: '16px',
 }
 
 export const BODY_STYLE: React.CSSProperties = {
@@ -652,7 +655,7 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
                   data-wizard-item={item.key}
                   aria-pressed={on}
                   onClick={() => isolateItems([item], item.key)}
-                  style={{ ...LINK_STYLE, flex: '1 1 auto', textAlign: 'left', textDecoration: 'none', color: 'var(--text-primary)', fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                  style={{ ...LINK_STYLE, flex: '1 1 auto', textAlign: 'start', textDecoration: 'none', color: 'var(--text-primary)', fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                 >
                   {labels[index]}
                 </button>
@@ -738,7 +741,7 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
             {/* oxlint-disable-next-line lingui/no-unlocalized-strings -- wizard choice id, not copy */}
             {radio('wz-flat', WIZARD.panelsThicken, choices.flatPanels === 'thicken', () => setPageChoice('flatPanels', 'thicken'), false)}
             {(choices.flatPanels === 'thicken' || plan.items.flatPanels.some((i) => itemActs(i, choices))) && (
-              <div style={{ margin: '6px 0 4px 24px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ marginBlock: '6px 4px', marginInlineStart: '24px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   {THICKNESS.field}
                   <input
@@ -819,7 +822,7 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
           {pages.length === 0 ? (
             <p>{WIZARD.nothingToFix}</p>
           ) : (
-            <ul style={{ margin: '8px 0', paddingLeft: '18px' }}>
+            <ul style={{ margin: '8px 0', paddingInlineStart: '18px' }}>
               {pages.map((k) => (
                 <li key={k}>
                   {k === 'openings'
@@ -838,7 +841,7 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
     if (page === 'ready') {
       return (
         <>
-          <ul style={{ margin: '8px 0', paddingLeft: '18px' }} data-wizard-ready>
+          <ul style={{ margin: '8px 0', paddingInlineStart: '18px' }} data-wizard-ready>
             {readySentences(plan, choices).map((s) => (
               <li key={s}>{s}</li>
             ))}

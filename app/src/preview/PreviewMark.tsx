@@ -20,7 +20,7 @@ const MARK_STYLE: CSSProperties = {
  *  label, not a control. Callers render it only behind `previewBuild`. */
 export function PreviewMark() {
   return (
-    <span style={MARK_STYLE} title={PREVIEW_MARK_TIP} data-testid="preview-mark">
+    <span className="hew-ltr" style={MARK_STYLE} title={PREVIEW_MARK_TIP} data-testid="preview-mark">
       {PREVIEW_TAG}
     </span>
   )

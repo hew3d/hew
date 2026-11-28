@@ -21,7 +21,6 @@
 import { i18n } from '@lingui/core'
 import type { MessageDescriptor } from '@lingui/core'
 import { msg, t } from '@lingui/core/macro'
-import { useIsRtl } from '../i18n/direction'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 /** Bottom of the view die and its pips, from the viewport's top edge
@@ -46,7 +45,9 @@ interface Rect { left: number; right: number; top: number; bottom: number }
 export function measurementBoxBottomPx(box: Rect, dock: Rect | null, container: Rect): number {
   if (dock === null) return BOX_EDGE_PX
   const c = MEASUREMENT_DOCK_CLEARANCE_PX
-  const horizontalGap = box.left - dock.right
+  // Sideways gap on whichever side the two rects face each other, so it
+  // holds in both directions (the box docks left in right-to-left).
+  const horizontalGap = Math.max(box.left - dock.right, dock.left - box.right)
   const verticalOverlap = box.top < dock.bottom + c && dock.top < box.bottom + c
   if (horizontalGap >= c || !verticalOverlap) return BOX_EDGE_PX
   return Math.max(BOX_EDGE_PX, container.bottom - dock.top + c)
@@ -209,7 +210,6 @@ export function MeasurementBox({
   if (value === '') return null
   const toolLabel = VCB_LABEL[toolName]
   const label = labelOverride ?? (toolLabel !== undefined ? i18n._(toolLabel) : t`Value`)
-  const rtl = useIsRtl()
 
   if (variant === 'shop') {
     const positionStyle: React.CSSProperties =
@@ -276,7 +276,6 @@ export function MeasurementBox({
       style={{
         position: 'absolute',
         ...(position === 'bottom-right' ? { bottom: `${lift}px` } : { top: `${MEASUREMENT_BOX_TOP_PX}px` }),
-        ...(rtl ? { left: '16px' } : { right: '16px' }),
         insetInlineEnd: '16px',
         display: 'flex',
         alignItems: 'center',

@@ -7,6 +7,7 @@
  */
 import React, { useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
+import { fontStackFor } from '../i18n/fontStack'
 import type { FurnitureItem } from './furniture'
 import type { PrintLayout, TileSpec } from './layout'
 
@@ -25,7 +26,7 @@ export interface PrintPageModel {
 export const PRINT_ROOT_ID = 'hew-print-root'
 
 // oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS font stack
-const PAGE_FONT = "'IBM Plex Sans Arabic', Cairo, 'Noto Sans Arabic', 'Noto Naskh Arabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
+const PAGE_FONT_BASE = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
 
 function gray(g: number): string {
   const v = Math.round(Math.max(0, Math.min(1, g)) * 255)
@@ -83,7 +84,7 @@ export function FurnitureSvg({ layout, items }: { layout: PrintLayout; items: Fu
             x={it.x}
             y={it.y}
             fontSize={it.sizeMm}
-            fontFamily={PAGE_FONT}
+            fontFamily={fontStackFor(PAGE_FONT_BASE)}
             fontWeight={it.bold === true ? 600 : 400}
             fill={gray(it.gray)}
             textAnchor={it.align === 'center' ? 'middle' : it.align === 'right' ? 'end' : 'start'}
@@ -110,7 +111,8 @@ export function PrintPage({ layout, page, scale = 1, pageNumber }: { layout: Pri
       className="hew-print-page"
       data-tile={page.tile.id}
       data-page={pageNumber ?? page.tile.page + 1}
-      style={{ position: 'relative', overflow: 'hidden', background: '#fff', boxSizing: 'border-box', ...outer }}
+      // Paper is physical: its furniture reads left to right whatever the UI direction.
+      style={{ position: 'relative', overflow: 'hidden', background: '#fff', boxSizing: 'border-box', direction: 'ltr', ...outer }}
     >
       {page.blank === true ? null : page.vectorSvg !== undefined && page.vectorSvg !== null ? (
         <div
