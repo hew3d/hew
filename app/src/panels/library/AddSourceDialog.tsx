@@ -9,7 +9,7 @@
  * what puts it in the list (`addSource`), so Cancel has nothing to undo.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { plural } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { isTauri } from '../../io/fileHost'
@@ -107,7 +107,9 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
   // Escape closes this dialog and nothing under it.
   const cancelRef = useRef(cancel)
   cancelRef.current = cancel
-  useEffect(() => {
+  // A layout effect, so the key is let go in the same step that takes this
+  // off the page; a passive one can leave a closed pop-up still taking it.
+  useLayoutEffect(() => {
     function onKey(e: KeyboardEvent): void {
       if (e.key !== 'Escape' || isComposingKey(e)) return
       e.preventDefault()

@@ -299,6 +299,9 @@ test('Fillet: pick, size, retype, clamp, collect, repeat, chamfer, resize, delet
 
   // Press on the band, drag outward along its bisector, let go: one gesture
   // that resizes and keeps the edit open. A click on empty space finishes it.
+  // This press lands where the click above did, so wait out the double-click
+  // window: inside it the press counts as that click's second half.
+  await page.waitForTimeout(MULTI_CLICK_MS + 100)
   await dragHandle(page, bandAt(bandSize), [4, -0.17, 1.17])
   await expect(page.getByText('Drag the handle or type a size', { exact: false })).toBeVisible()
   await shot(page, info, '09b-edit-dragged')

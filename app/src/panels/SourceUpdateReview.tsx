@@ -7,7 +7,7 @@
  * changes" or "Keep mine". New items of a followed source are listed too.
  */
 
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { t as tCore } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { isComposingKey } from '../input/keyboard'
@@ -56,7 +56,9 @@ export function SourceUpdateReview({ review, onUpdateSelected, onDecide, onClose
   // two buttons: only Done remains, and it is the default.
   const canUpdate = review.items.some((i) => !i.edited && !done(i))
 
-  useEffect(() => {
+  // A layout effect, so the key is let go in the same step that takes this
+  // off the page; a passive one can leave a closed pop-up still taking it.
+  useLayoutEffect(() => {
     function onKey(e: KeyboardEvent): void {
       if (isComposingKey(e) || e.key !== 'Escape') return
       e.preventDefault()

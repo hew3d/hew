@@ -150,6 +150,8 @@ export function LibraryDetailPane({
   const [creatingCollection, setCreatingCollection] = useState(false)
   const [collectionDraft, setCollectionDraft] = useState('')
   const nameFieldRef = useRef<HTMLTextAreaElement>(null)
+  // True while Enter gives up the name field, having committed it already.
+  const nameEnteredRef = useRef(false)
 
   /** Swaps a custom-painted button class for the unstyled native one in the
    * `'window'` variant (playtest round-3 finding #5). `.hwlib__native-btn`
@@ -161,18 +163,21 @@ export function LibraryDetailPane({
     return native ? 'hwlib__native-btn' : styled
   }
 
-  // Reset the drafts whenever the shown item changes (a different selection,
-  // or a fresh reload after this pane's own edit committed) — never fight a
-  // still-in-progress edit with a stale prop otherwise, since the effect
-  // only fires when the *identity* (file name) or the committed name changes.
+  // The name field follows the committed name: a different selection, or a
+  // fresh reload after a rename was saved.
   useEffect(() => {
     setNameDraft(item?.displayName ?? '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item?.file.fileName, item?.displayName])
+
+  // The other drafts close only for a different item. A rename saves in the
+  // background, so its new name can land while one of these is being typed.
+  useEffect(() => {
     setAddingKeyword(false)
     setKeywordDraft('')
     setCreatingCollection(false)
     setCollectionDraft('')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item?.file.fileName, item?.displayName])
+  }, [item?.file.fileName])
 
   // Auto-grow the name textarea to fit its (possibly multi-line) content —
   // the maintainer explicitly wants the FULL name visible, wrapped, never
@@ -342,7 +347,9 @@ export function LibraryDetailPane({
         aria-label={t`Item name`}
         rows={1}
         onChange={(e) => setNameDraft(singleLine(e.target.value))}
-        onBlur={commitName}
+        onBlur={() => {
+          if (!nameEnteredRef.current) commitName()
+        }}
         onKeyDown={(e) => {
           if (isComposingKey(e)) return
           // Enter commits (matches the old single-line input's behavior) —
@@ -351,7 +358,9 @@ export function LibraryDetailPane({
           if (e.key === 'Enter') {
             e.preventDefault()
             commitName()
+            nameEnteredRef.current = true
             ;(e.target as HTMLTextAreaElement).blur()
+            nameEnteredRef.current = false
           }
         }}
       />

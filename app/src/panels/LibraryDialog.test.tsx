@@ -107,6 +107,8 @@ const fx = vi.hoisted(() => ({
   // path (surfacing `actionError` instead of an unhandled rejection) is
   // exercised for real.
   failWrite: false,
+  // While set, `write` waits on it: a save that is still under way.
+  writeGate: null as Promise<void> | null,
   // Web-store knobs (webLibraryStore's optional surface).
   canDownload: false,
   needsReconnect: false,
@@ -145,6 +147,7 @@ vi.mock('../io/libraryStore', () => ({
     },
     write: async (fileName: string, bytes: Uint8Array) => {
       if (fx.failWrite) throw new Error('disk full')
+      await fx.writeGate
       fx.files.set(fileName, bytes)
     },
     remove: async (fileName: string) => {
@@ -381,6 +384,7 @@ beforeEach(() => {
   fx.removed = []
   fx.mutationCounter = 0
   fx.failWrite = false
+  fx.writeGate = null
   fx.canDownload = false
   fx.needsReconnect = false
   fx.reconnectResult = true
@@ -901,6 +905,97 @@ describe('LibraryDialog', () => {
       expect(screen.queryByRole('button', { name: /remove source info/i })).not.toBeInTheDocument()
       // The name survived the mutation untouched.
       expect(within(grid()).getByText('Desk Lamp')).toBeInTheDocument()
+    })
+  })
+
+  // --- Edits made while an earlier one is still saving -------------------------
+  describe('an edit made while the last one is still saving', () => {
+    async function renameWithTheSaveHeld(): Promise<() => void> {
+      seedDefault()
+      render(<LibraryDialog {...baseProps()} />)
+      await within(grid()).findByText('Theater Chair')
+      await awaitDefaultSelection()
+      fireEvent.click(within(grid()).getByText('Theater Chair'))
+      let release = () => {}
+      fx.writeGate = new Promise<void>((resolve) => {
+        release = () => {
+          fx.writeGate = null
+          resolve()
+        }
+      })
+      const name = screen.getByRole('textbox', { name: 'Item name' })
+      fireEvent.change(name, { target: { value: 'Cinema Seat' } })
+      fireEvent.keyDown(name, { key: 'Enter' })
+      return () => release()
+    }
+
+    function addKeyword(keyword: string): void {
+      fireEvent.click(screen.getByRole('button', { name: '+ keyword' }))
+      const input = screen.getByRole('textbox', { name: 'New keyword' })
+      fireEvent.change(input, { target: { value: keyword } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+
+    function chips(): string[] {
+      return Array.from(document.querySelectorAll('.hwlib__keyword-chip'), (c) => c.firstChild?.textContent ?? '')
+    }
+
+    it('saves a rename once when Enter also takes the focus away', async () => {
+      seedDefault()
+      render(<LibraryDialog {...baseProps()} />)
+      await within(grid()).findByText('Theater Chair')
+      await awaitDefaultSelection()
+      fireEvent.click(within(grid()).getByText('Theater Chair'))
+      const before = fx.mutationCounter
+      const name = screen.getByRole('textbox', { name: 'Item name' })
+      // Really focused, so the blur after Enter is a real one.
+      act(() => name.focus())
+      fireEvent.change(name, { target: { value: 'Cinema Seat' } })
+      fireEvent.keyDown(name, { key: 'Enter' })
+      await within(grid()).findByText('Cinema Seat')
+      await act(async () => {}) // let any second save finish
+      expect(name).not.toHaveFocus()
+      expect(fx.mutationCounter - before).toBe(1)
+    })
+
+    it('leaves a half-typed keyword alone when the new name lands', async () => {
+      const release = await renameWithTheSaveHeld()
+      fireEvent.click(screen.getByRole('button', { name: '+ keyword' }))
+      fireEvent.change(screen.getByRole('textbox', { name: 'New keyword' }), { target: { value: 'vel' } })
+      release()
+      await within(grid()).findByText('Cinema Seat')
+      await act(async () => {}) // let the pane's effects for the new name run
+      expect(screen.getByRole('textbox', { name: 'New keyword' })).toHaveValue('vel')
+    })
+
+    it('leaves a half-typed collection path alone when the new name lands', async () => {
+      const release = await renameWithTheSaveHeld()
+      const select = screen.getByLabelText(/^collection$/i) as HTMLSelectElement
+      const create = within(select).getByText('+ New collection…') as HTMLOptionElement
+      fireEvent.change(select, { target: { value: create.value } })
+      fireEvent.change(screen.getByLabelText(/new collection path/i), { target: { value: 'Hardw' } })
+      release()
+      await within(grid()).findByText('Cinema Seat')
+      await act(async () => {}) // let the pane's effects for the new name run
+      expect(screen.getByLabelText(/new collection path/i)).toHaveValue('Hardw')
+    })
+
+    it('keeps both the new name and a keyword added before it was saved', async () => {
+      const release = await renameWithTheSaveHeld()
+      addKeyword('velvet')
+      release()
+      await waitFor(() => expect(chips()).toContain('velvet'))
+      await within(grid()).findByText('Cinema Seat')
+      expect(screen.getByRole('textbox', { name: 'Item name' })).toHaveValue('Cinema Seat')
+    })
+
+    it('keeps both of two keywords added before either was saved', async () => {
+      const release = await renameWithTheSaveHeld()
+      addKeyword('velvet')
+      addKeyword('red')
+      release()
+      await waitFor(() => expect(chips()).toEqual(expect.arrayContaining(['velvet', 'red'])))
+      await within(grid()).findByText('Cinema Seat')
     })
   })
 

@@ -16,10 +16,22 @@ export async function subdir(
   }
 }
 
+/** How many times `readFileIn` opens a file that keeps changing under it. */
+const READ_ATTEMPTS = 5
+
 export async function readFileIn(dir: FileSystemDirectoryHandle, base: string): Promise<Uint8Array> {
   const handle = await dir.getFileHandle(base)
-  const file = await handle.getFile()
-  return new Uint8Array(await file.arrayBuffer())
+  for (let attempt = 1; ; attempt++) {
+    const file = await handle.getFile()
+    try {
+      return new Uint8Array(await file.arrayBuffer())
+    } catch (err) {
+      // A write that lands between opening and reading, from this tab or
+      // another, makes the opened file unreadable; a fresh one reads fine.
+      const changed = (err as { name?: unknown }).name === 'NotReadableError'
+      if (!changed || attempt === READ_ATTEMPTS) throw err
+    }
+  }
 }
 
 export async function writeFileIn(

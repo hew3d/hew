@@ -41,7 +41,7 @@ import {
 } from '../library/libraryModel'
 import { behaviorEnabled } from '../preview'
 import { bundledProfiles, profileShapeOfBytes, profileThumbnailPng } from '../library/profiles'
-import type { LibraryCategory, LibraryFileEntry, LibraryItem } from '../library/types'
+import type { LibraryCategory, LibraryFileEntry, LibraryItem, LibraryItemSummary } from '../library/types'
 import type { MarkedState } from '../library/libraryUpdates'
 import { measureGridColumns } from './library/gridMeasure'
 import { GridViewGlyph, ListViewGlyph, CloseGlyph, SearchGlyph } from './library/icons'
@@ -84,6 +84,10 @@ import { horizontalSign } from '../i18n/direction'
  * throwing). */
 const VIEW_STORAGE_KEY = 'hew.library.view'
 type LibraryView = 'grid' | 'list'
+
+/** An item metadata change: the fields themselves, or how to work them out
+ * from what the file holds when the save runs. */
+type MetaPatch = Record<string, unknown> | ((summary: LibraryItemSummary) => Record<string, unknown>)
 
 function loadInitialView(): LibraryView {
   try {
@@ -423,6 +427,8 @@ export function LibraryDialog({
   // mutations re-read the current bytes from the store instead (see
   // `persistMeta`) so a concurrent external edit isn't clobbered.
   const bytesRef = useRef<Map<string, Uint8Array>>(new Map())
+  // The last metadata save queued; `persistMeta` chains the next one onto it.
+  const metaSavesRef = useRef<Promise<void>>(Promise.resolve())
   // Object URLs keyed by content hash (thumbnails) / file name (texture
   // previews); revoked on unmount (see the dedicated effect below), and the
   // texture cache is also revoked+cleared on any external library-folder
@@ -1100,7 +1106,15 @@ export function LibraryDialog({
     setItems((prev) => prev.map((i) => (i.file.fileName === fileName ? updated : i)))
   }
 
-  async function persistMeta(item: LibraryItem, patch: Record<string, unknown>) {
+  /** Saves run one at a time: each reads the file and writes it back, so two
+   * at once would drop whichever change was written first. */
+  function persistMeta(item: LibraryItem, patch: MetaPatch): Promise<void> {
+    const saved = metaSavesRef.current.then(() => saveMeta(item, patch))
+    metaSavesRef.current = saved
+    return saved
+  }
+
+  async function saveMeta(item: LibraryItem, patch: MetaPatch) {
     try {
       const store = libraryStore()
       // Re-read the CURRENT bytes rather than the ones cached at dialog-open
@@ -1108,7 +1122,8 @@ export function LibraryDialog({
       // this file since then, and a stale read-modify-write would silently
       // overwrite that edit.
       const currentBytes = await store.read(item.file.fileName)
-      const newBytes = await updateItemMeta(currentBytes, patch)
+      const change = typeof patch === 'function' ? patch(await readItemSummary(currentBytes)) : patch
+      const newBytes = await updateItemMeta(currentBytes, change)
       await store.write(item.file.fileName, newBytes)
       bytesRef.current.set(item.file.fileName, newBytes)
       // The item's content (hence its thumbnail cache key) just changed —
@@ -1130,13 +1145,18 @@ export function LibraryDialog({
   function handleRename(item: LibraryItem, name: string) {
     void persistMeta(item, { name })
   }
+  // A keyword change is worked out from the file as it is when its turn comes,
+  // which includes any keyword saved while it waited.
+  function editKeywords(item: LibraryItem, edit: (keywords: string[]) => string[]) {
+    void persistMeta(item, (summary) => ({
+      keywords: edit(buildLibraryItem(item.file, summary, item.contentHash).meta.keywords ?? []),
+    }))
+  }
   function handleAddKeyword(item: LibraryItem, keyword: string) {
-    const kws = Array.from(new Set([...(item.meta.keywords ?? []), keyword]))
-    void persistMeta(item, { keywords: kws })
+    editKeywords(item, (kws) => Array.from(new Set([...kws, keyword])))
   }
   function handleRemoveKeyword(item: LibraryItem, keyword: string) {
-    const kws = (item.meta.keywords ?? []).filter((k) => k !== keyword)
-    void persistMeta(item, { keywords: kws })
+    editKeywords(item, (kws) => kws.filter((k) => k !== keyword))
   }
   function handleChangeCollection(item: LibraryItem, collection: string | null) {
     void persistMeta(item, { collection: collection ?? '' })

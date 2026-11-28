@@ -6,14 +6,16 @@
  * Escape itself and stops it, so the Library dialog underneath stays open.
  */
 
-import { useEffect } from 'react'
+import { useLayoutEffect } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { Confirm } from '../../library/useSourceActions'
 
 export function SourceConfirm({ confirm }: { confirm: Confirm }) {
   const { t } = useLingui()
   const cancel = confirm.kind === 'replace_item' ? confirm.no : confirm.cancel
-  useEffect(() => {
+  // A layout effect, so the key is let go in the same step that takes this
+  // off the page; a passive one can leave a closed pop-up still taking it.
+  useLayoutEffect(() => {
     function onKey(e: KeyboardEvent): void {
       if (e.key !== 'Escape') return
       e.preventDefault()
