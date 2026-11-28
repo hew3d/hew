@@ -2596,6 +2596,9 @@ describe('App — unified Open dialog', () => {
         const opened = await screen.findByRole('dialog', { name: 'Open report' })
         fireEvent.click(within(opened).getByRole('button', { name: /close|ok|done|continue/i }))
         await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open report' })).not.toBeInTheDocument())
+        // Opening frames the model on the next animation frame. Let that frame
+        // run before the camera spy goes in, or its zoom is counted as the revert's.
+        await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
         dirtyIt()
         const api = cameraViewport()
 

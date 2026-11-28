@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
+import { requiresPreview } from './helpers/preview'
 import { raiseFormatVersion } from './helpers/raiseFormatVersion'
 import { settleFrame } from './helpers/render'
 import {
@@ -422,7 +423,7 @@ test('the dimension is drawn in the app unit; changing the unit with the viewer 
   await expect.poll(drawn).toContain('200 mm')
 })
 
-test('a material item and a profile item have no "View in 3D" in the pane or the menu', async ({ page }) => {
+test('a material item has no "View in 3D" in the pane or the menu', async ({ page }) => {
   // A saved material: a real swatch in the Materials tray, saved from its palette.
   await page.evaluate(() => window.__hew_test!.addMaterial('Oak', 180, 130, 70, 255))
   await page.getByText('Materials', { exact: true }).first().click()
@@ -442,16 +443,22 @@ test('a material item and a profile item have no "View in 3D" in the pane or the
   await oak.getByRole('button', { name: 'Oak actions' }).click({ force: true })
   await expect(page.getByRole('menu', { name: 'Oak actions' })).toBeVisible()
   await expect(page.getByRole('menu', { name: 'Oak actions' }).getByText('View in 3D', { exact: true })).toHaveCount(0)
-  await page.keyboard.press('Escape')
+})
 
-  // A profile item: the built-in profiles, which have no menu at all, and their pane.
-  await openLibraryCategory(page, /^Profiles/)
-  const profile = page.locator('[data-filename]').first()
-  await expect(profile).toBeVisible({ timeout: 10_000 })
-  await profile.click()
-  await expect(page.getByRole('button', { name: 'View in 3D' })).toHaveCount(0)
-  await profile.click({ button: 'right' })
-  await expect(page.getByRole('menu')).toHaveCount(0)
+test.describe('profile items', () => {
+  requiresPreview('fillet')
+
+  // The built-in profiles have no item menu at all, so the pane is the other place to look.
+  test('a profile item has no "View in 3D" in the pane or the menu', async ({ page }) => {
+    await openLibraryCategory(page, /^Profiles/)
+    const profile = page.locator('[data-filename]').first()
+    await expect(profile).toBeVisible({ timeout: 10_000 })
+    await profile.click()
+    await expect(page.getByRole('dialog', { name: 'Library' }).locator('.hwlib__btn-primary')).toHaveText('Use')
+    await expect(page.getByRole('button', { name: 'View in 3D' })).toHaveCount(0)
+    await profile.click({ button: 'right' })
+    await expect(page.getByRole('menu')).toHaveCount(0)
+  })
 })
 
 test('the item menu\'s "View in 3D" opens the same viewer as the pane button', async ({ page }) => {
