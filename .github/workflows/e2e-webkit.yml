@@ -39,6 +39,8 @@ jobs:
         run: scripts/install-wasm-pack.sh
       - name: Build kernel, preview flavor (web, no wasm-opt)
         run: scripts/wasm-flavors.sh build preview web --no-opt
+      - name: Build model viewer kernel (web, no wasm-opt)
+        run: scripts/wasm-flavors.sh build-viewer --no-opt
       - name: Upload kernel flavor
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -7,16 +7,16 @@
  * settings/units.ts (feet-inch-fraction, unit suffixes) and calls here for
  * the decimal part.
  *
- * Formatters are cached per (locale, options) — `Intl.NumberFormat`
- * construction is the expensive part, and the Measurements box formats on
- * every pointer move.
+ * The formatting itself, and its formatter cache, live in
+ * units/numberFormat.ts, which takes the locale as an argument.
  */
 
 import { i18n } from '@lingui/core'
 import { t } from '@lingui/core/macro'
+import { formatNumberIn, type FormatNumberOptions } from '../units/numberFormat'
 import { SOURCE_LOCALE } from './locales'
 
-const cache = new Map<string, Intl.NumberFormat>()
+export type { FormatNumberOptions } from '../units/numberFormat'
 
 /** The BCP 47 tag `Intl` should format for. The pseudo-locale is not a real
  * tag, so it formats as the source locale. */
@@ -25,33 +25,9 @@ export function intlLocale(): string {
   return l === '' || l.startsWith('pseudo') ? SOURCE_LOCALE : l
 }
 
-export interface FormatNumberOptions {
-  /** Exact number of fraction digits (both min and max). */
-  fractionDigits?: number
-  /** Maximum fraction digits; trailing zeros are dropped. Ignored when
-   * `fractionDigits` is set. */
-  maxFractionDigits?: number
-  /** Digit grouping (thousands separators). Default on. */
-  grouping?: boolean
-}
-
 /** Format `value` for the active locale. */
 export function formatNumber(value: number, opts: FormatNumberOptions = {}): string {
-  const locale = intlLocale()
-  const key = `${locale}|${opts.fractionDigits ?? ''}|${opts.maxFractionDigits ?? ''}|${opts.grouping ?? true}`
-  let nf = cache.get(key)
-  if (nf === undefined) {
-    const init: Intl.NumberFormatOptions = { useGrouping: opts.grouping ?? true }
-    if (opts.fractionDigits !== undefined) {
-      init.minimumFractionDigits = opts.fractionDigits
-      init.maximumFractionDigits = opts.fractionDigits
-    } else if (opts.maxFractionDigits !== undefined) {
-      init.maximumFractionDigits = opts.maxFractionDigits
-    }
-    nf = new Intl.NumberFormat(locale, init)
-    cache.set(key, nf)
-  }
-  return nf.format(value)
+  return formatNumberIn(intlLocale(), value, opts)
 }
 
 const relativeCache = new Map<string, Intl.RelativeTimeFormat>()

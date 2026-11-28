@@ -128,7 +128,9 @@ jobs:
       # wasm-pack build first: e2e:build's `tauri build` runs the app's vite
       # build, which imports the WASM pkg.
       - name: Build WASM kernel
-        run: wasm-pack build crates/wasm-api --target web --no-opt --out-dir ../../app/src/wasm/pkg
+        run: |
+          wasm-pack build crates/wasm-api --target web --no-opt --out-dir ../../app/src/wasm/pkg
+          wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer
 
       # Harness-enabled debug binary (VITE_HEW_TEST=1 → window.__hew_test installs).
       - name: Build desktop binary (harness-enabled)

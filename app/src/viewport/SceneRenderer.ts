@@ -31,15 +31,16 @@
 import * as THREE from 'three'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
-import type { Scene as WasmScene } from '../wasm/loader'
-import type { MaterialJs } from '../wasm/pkg/wasm_api.js'
-import { makeFatSegments, disposeFatSegments } from './fatLine'
+import type { ViewerKernelScene, ViewerMaterialJs, ViewerMeshJs } from '../viewer/kernel'
+import { defaultFatLineContext, type FatLineContext } from './fatLine'
 import {
   ctxOfObjectPlane,
+  invalidatePlaneUnits,
   objectDrawingPlanes,
+  readPlaneUnits,
   ringAllDrawn,
-} from '../tools/planeUnits'
-import { invalidatePlaneUnits, readPlaneUnits } from '../tools/planeUnits'
+  type PlaneUnitsScene,
+} from '../tools/planeUnitsCore'
 import { readPreviewTint } from '../tools/previewTint'
 import { DEPTH_BIAS } from './depthPolicy'
 import { mapThroughPose, trianglesInVertexRange, triangulatePlanarLoop } from './faceCueGeometry'
@@ -51,8 +52,6 @@ import { expandByVisibleObject } from './visibleBounds'
 import { ARROW_LEN_TEXT_FRAC, arrowMaxLength, arrowWorldLength, cameraWorldPerPixelAt } from './annotationLayout'
 import { facePlaneBasis, crossV3, normalizeV3, clamp, pushArrowChevron, type V3 } from './geoHelpers'
 import type { SectionPlane } from './sectionManager'
-import { getResolvedTheme } from '../settings/theme'
-import { prefersReducedMotion } from '../platform'
 import { inlineTextQuaternion, TextBillboard } from './TextBillboard'
 import { applyGuideStipple, GUIDE_DEFAULT_STIPPLE } from './guideStipple'
 import { GUIDE_COLOR } from './guideColors'
@@ -72,7 +71,7 @@ export interface GuideView {
   perspective: boolean
 }
 import { axisDashGapWorldFromWorldPerPixel } from './math'
-import { formatLength } from '../settings/units'
+import { DEFAULT_PRECISION, formatLengthWith } from '../units/lengthFormat'
 import {
   computeLineLabelLayout,
   LINE_BREAK_PADDING_FRAC,
@@ -215,7 +214,7 @@ const SECTION_WIDGET_COVERAGE_MARGIN = 0.05
  * nearly invisible" in light mode and left the edited instance itself
  * dimmed right alongside its siblings (the separate `_applyInstanceIsolation`
  * bug fixed alongside this). Tuned per theme, read the same way the rest of
- * the renderer reads it (`getResolvedTheme`) — a light canvas needs a touch
+ * the renderer reads it (`env.theme`) — a light canvas needs a touch
  * more opacity than a dark one to hold the same perceived "clearly present"
  * legibility.
  */
@@ -750,9 +749,64 @@ function cutTrianglesInto(
   }
 }
 
+/**
+ * What a `SceneRenderer` takes from whoever hosts it. Every field is
+ * optional: a missing one gets a fixed default that reads no setting and
+ * nothing from the page. The app's values come from `appSceneEnv()`.
+ *
+ * `theme`, `formatLength` and `reducedMotion` are asked each time they are
+ * needed, so a host that changes one follows up as it does for any other
+ * change: `refreshAnnotations()` after a unit change,
+ * `refreshThemeDependentIsolation()` and `setEdgeTheme()` after a theme
+ * change.
+ */
+export interface SceneRendererEnv {
+  /** The resolved theme. Default: light. */
+  theme?: () => 'light' | 'dark'
+  /** The text of a measured length (meters) in a dimension's label.
+   *  Default: meters at the meter format's default precision, `en-US`. */
+  formatLength?: (meters: number) => string
+  /** Whether animation is to be skipped. Default: no. */
+  reducedMotion?: () => boolean
+  /** Whether lines and regions drawn on a solid's face and never pushed get
+   *  their overlay. Default: yes. */
+  imprintOverlay?: boolean
+  /** Whether a sketch attached to an Object's face (its edges owned by an
+   *  Object, `sketch_owner_object` set) draws: its lines and region fills,
+   *  at the top level and under a placed component. Off, those sketches are
+   *  not built at all, so they neither draw nor count toward the bounds.
+   *  Free and imported drawing draws either way. The imprint overlay uses the
+   *  same ink but has its own switch (`imprintOverlay`); turn both off to
+   *  draw neither. Default: yes. */
+  attachedSketches?: boolean
+  /** The fat-line context every line this renderer makes belongs to (D16).
+   *  Default: the main viewport's. */
+  fatLines?: FatLineContext
+  /** Called when a texture image finishes decoding, so a host that renders
+   *  on demand can draw it. Default: nothing. */
+  onTextureLoaded?: () => void
+}
+
+const DEFAULT_ENV: Required<Omit<SceneRendererEnv, 'fatLines'>> = {
+  theme: () => 'light',
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- format and locale codes
+  formatLength: (meters) => formatLengthWith(meters, 'm', DEFAULT_PRECISION.m, 'en-US'),
+  reducedMotion: () => false,
+  imprintOverlay: true,
+  attachedSketches: true,
+  onTextureLoaded: () => {},
+}
+
+/** The kernel as stored: a targeted refresh, which only an editing host
+ *  runs, also asks a touched component for its member objects. */
+type RendererKernel = ViewerKernelScene & {
+  component_member_objects?(component: bigint): BigUint64Array
+}
+
 export class SceneRenderer {
   private scene: THREE.Scene
-  private wasmScene: WasmScene
+  private wasmScene: RendererKernel
+  private readonly env: Required<Omit<SceneRendererEnv, 'fatLines'>>
 
   /** Parent group for all object geometry */
   readonly objectsGroup: THREE.Group
@@ -1015,9 +1069,22 @@ export class SceneRenderer {
   private sectionCutColor = SECTION_CUT_COLOR
   private sectionCutWidthPx = SECTION_CUT_WIDTH_PX
 
-  constructor(threeScene: THREE.Scene, wasmScene: WasmScene) {
+  /** The fat-line context every line this renderer makes belongs to (D16). */
+  private readonly fatLines: FatLineContext
+
+  constructor(threeScene: THREE.Scene, wasmScene: ViewerKernelScene, env: SceneRendererEnv = {}) {
     this.scene = threeScene
     this.wasmScene = wasmScene
+    this.env = {
+      theme: env.theme ?? DEFAULT_ENV.theme,
+      formatLength: env.formatLength ?? DEFAULT_ENV.formatLength,
+      reducedMotion: env.reducedMotion ?? DEFAULT_ENV.reducedMotion,
+      imprintOverlay: env.imprintOverlay ?? DEFAULT_ENV.imprintOverlay,
+      attachedSketches: env.attachedSketches ?? DEFAULT_ENV.attachedSketches,
+      onTextureLoaded: env.onTextureLoaded ?? DEFAULT_ENV.onTextureLoaded,
+    }
+    this.fatLines = env.fatLines ?? defaultFatLineContext
+    this.edgeTheme = this.env.theme()
 
     this.objectsGroup = new THREE.Group()
     this.objectsGroup.name = 'Objects'
@@ -1153,7 +1220,7 @@ export class SceneRenderer {
       }
     }
     for (const cid of touchedComponents) {
-      for (const mid of this.wasmScene.component_member_objects(cid)) {
+      for (const mid of this.wasmScene.component_member_objects?.(cid) ?? []) {
         this.memberGeometryCache.delete(mid)
         dirtyMembers.add(mid)
       }
@@ -1218,7 +1285,7 @@ export class SceneRenderer {
     // instances, pose + member-id pulls, no geometry; a touched session
     // object that is already a cached member took the `dirtyMembers` path
     // above and rebuilds its batches like any definition edit.
-    for (const iid of this.wasmScene.session_placements()) recheckInstances.add(iid)
+    for (const iid of this.wasmScene.session_placements?.() ?? []) recheckInstances.add(iid)
     if (touchedComponentSet.size > 0 || unresolvedMemberIds.length > 0) {
       for (const [iid, rec] of this.instanceRecords) {
         if (unresolvedMemberIds.length > 0 || touchedComponentSet.has(rec.componentId)) {
@@ -1540,14 +1607,14 @@ export class SceneRenderer {
    * Only a typed refusal is swallowed: a wasm trap (`WebAssembly.RuntimeError`)
    * is a kernel stop, not "part left out", and propagates to the crash
    * screen (see `log/kernelStopNote`). */
-  private _tryObjectMesh(objectId: bigint): ReturnType<WasmScene['object_mesh']> | null {
+  private _tryObjectMesh(objectId: bigint): ViewerMeshJs | null {
     return this._tryMesh(() => this.wasmScene.object_mesh(objectId))
   }
 
   /** `_tryObjectMesh`'s refusal handling around any mesh fetch. */
   private _tryMesh(
-    fetch: () => ReturnType<WasmScene['object_mesh']>,
-  ): ReturnType<WasmScene['object_mesh']> | null {
+    fetch: () => ViewerMeshJs,
+  ): ViewerMeshJs | null {
     try {
       return fetch()
     } catch (err) {
@@ -2382,7 +2449,10 @@ export class SceneRenderer {
               const url = URL.createObjectURL(blob)
               const loader = new THREE.TextureLoader()
               // Revoke the object URL once the image has been decoded.
-              const t = loader.load(url, () => URL.revokeObjectURL(url))
+              const t = loader.load(url, () => {
+                URL.revokeObjectURL(url)
+                this.env.onTextureLoaded()
+              })
               // Image textures are sRGB-encoded; without declaring it three
               // samples them as linear and the output re-encode washes them out.
               t.colorSpace = THREE.SRGBColorSpace
@@ -2492,7 +2562,7 @@ export class SceneRenderer {
   private _applyPbrLook(
     m: THREE.MeshPhongMaterial,
     midStr: string,
-    info: MaterialJs,
+    info: ViewerMaterialJs,
     textured: boolean,
   ): void {
     const base = (m.userData.baseColor as THREE.Color | undefined) ?? new THREE.Color(1, 1, 1)
@@ -2520,7 +2590,10 @@ export class SceneRenderer {
         const bytes = this.wasmScene.material_normal_map_bytes(BigInt(midStr))
         if (bytes !== undefined) {
           const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }))
-          const t = new THREE.TextureLoader().load(url, () => URL.revokeObjectURL(url))
+          const t = new THREE.TextureLoader().load(url, () => {
+            URL.revokeObjectURL(url)
+            this.env.onTextureLoaded()
+          })
           t.wrapS = THREE.RepeatWrapping
           t.wrapT = THREE.RepeatWrapping
           this.textureCache.set(key, t)
@@ -2692,6 +2765,7 @@ export class SceneRenderer {
    * poses correctly.
    */
   private _buildImprintOverlay(objectId: bigint): THREE.Group | null {
+    if (!this.env.imprintOverlay) return null
     // (lines and fills are the attached/orange pair)
     // A foreign file's topology edges and faces draw as plain native edges;
     // the overlay returns the moment the user draws on the object (the
@@ -2699,7 +2773,8 @@ export class SceneRenderer {
     const importedFn = (this.wasmScene as { object_is_imported?: (o: bigint) => boolean }).object_is_imported
     if (importedFn !== undefined && importedFn.call(this.wasmScene, objectId)) return null
     const planes = objectDrawingPlanes(this.wasmScene, objectId)
-    if (planes.length === 0) return null
+    if (planes.length === 0 || this.wasmScene.plane_units_json === undefined) return null
+    const listing = this.wasmScene as PlaneUnitsScene
     const group = new THREE.Group()
     group.name = `Imprints_${objectId}`
     const lines: number[] = []
@@ -2707,7 +2782,7 @@ export class SceneRenderer {
       const ctx = ctxOfObjectPlane(plane, objectId)
       // Through the per-revision cache the tools read too: the listing of a
       // dense mesh's plane is costly, and one refresh asks for it again.
-      const pu = readPlaneUnits(this.wasmScene, ctx)
+      const pu = readPlaneUnits(listing, ctx)
       if (pu === null) continue
       for (const u of pu.units) {
         for (const e of u.edges) {
@@ -2732,7 +2807,7 @@ export class SceneRenderer {
   private _disposeImprintOverlay(group: THREE.Group): void {
     for (const child of [...group.children]) {
       if (child instanceof LineSegments2) {
-        disposeFatSegments(child)
+        this.fatLines.disposeSegments(child)
       } else if (child instanceof THREE.Mesh) {
         child.geometry.dispose()
         ;(child.material as THREE.Material).dispose()
@@ -2842,7 +2917,7 @@ export class SceneRenderer {
     renderOrder: number,
   ): void {
     if (positions.length === 0) return
-    const line = makeFatSegments(positions, {
+    const line = this.fatLines.makeSegments(positions, {
       color,
       widthPx,
       depthTest: true,
@@ -2855,7 +2930,7 @@ export class SceneRenderer {
 
   private _clearHealthLines(lines: LineSegments2[]): void {
     for (const line of lines) {
-      disposeFatSegments(line)
+      this.fatLines.disposeSegments(line)
       this.sketchGroup.remove(line)
     }
     lines.length = 0
@@ -2865,7 +2940,7 @@ export class SceneRenderer {
     this._clearHealthLines(this.healthRimLines)
     const overlay = this.healthOverlay
     if (overlay === null) return
-    const dark = getResolvedTheme() === 'dark'
+    const dark = this.env.theme() === 'dark'
     // While isolated, only the isolated objects' rims draw.
     const keep = (ids: readonly bigint[]): bigint[] =>
       this.isolationFade === null ? [...ids] : ids.filter((id) => !this.hiddenObjectIds.has(id))
@@ -2883,10 +2958,10 @@ export class SceneRenderer {
       this._addHealthLine(this.healthRimLines, overlay.segments.open, dark ? 0xe0714f : 0xc4543f, LOOSE_HEALTH_WIDTH_PX, LOOSE_HEALTH_ORDER + 1)
     }
     if (ids.length > 0) {
-      this._addHealthLine(this.healthRimLines, this.wasmScene.health_rim_segments(BigUint64Array.from(ids)), dark ? 0xe0714f : 0xc4543f, 2.5, 990)
+      this._addHealthLine(this.healthRimLines, this.wasmScene.health_rim_segments?.(BigUint64Array.from(ids)) ?? [], dark ? 0xe0714f : 0xc4543f, 2.5, 990)
     }
     if (warnIds.length > 0) {
-      this._addHealthLine(this.healthRimLines, this.wasmScene.health_rim_segments(BigUint64Array.from(warnIds)), dark ? 0xe8c84a : 0xb8860b, 2.5, 990)
+      this._addHealthLine(this.healthRimLines, this.wasmScene.health_rim_segments?.(BigUint64Array.from(warnIds)) ?? [], dark ? 0xe8c84a : 0xb8860b, 2.5, 990)
     }
   }
 
@@ -2917,11 +2992,11 @@ export class SceneRenderer {
     this._clearHealthPoints()
     const overlay = this.healthOverlay
     if (overlay === null) return
-    const dark = getResolvedTheme() === 'dark'
+    const dark = this.env.theme() === 'dark'
     if (overlay.current !== null) {
       this._addHealthLine(
         this.healthFocusLines,
-        this.wasmScene.health_rim_highlight(overlay.current.id, overlay.current.rim),
+        this.wasmScene.health_rim_highlight?.(overlay.current.id, overlay.current.rim) ?? [],
         dark ? 0xffb199 : 0xff3b14,
         5,
         991,
@@ -2936,18 +3011,18 @@ export class SceneRenderer {
     }
     // Close-button preview: the rims that will gain a face, in the solid color.
     for (const { id, rim } of overlay.capPreview ?? []) {
-      this._addHealthLine(this.healthFocusLines, this.wasmScene.health_rim_highlight(id, rim), dark ? 0x5fce80 : 0x2f9e57, 4, 992)
+      this._addHealthLine(this.healthFocusLines, this.wasmScene.health_rim_highlight?.(id, rim) ?? [], dark ? 0x5fce80 : 0x2f9e57, 4, 992)
     }
   }
 
   private _rebuildImprintHighlight(): void {
     if (this.imprintHighlight !== null) {
-      disposeFatSegments(this.imprintHighlight)
+      this.fatLines.disposeSegments(this.imprintHighlight)
       this.sketchGroup.remove(this.imprintHighlight)
       this.imprintHighlight = null
     }
     if (this.selectedDraftSegments.length === 0) return
-    this.imprintHighlight = makeFatSegments(new Float32Array(this.selectedDraftSegments), {
+    this.imprintHighlight = this.fatLines.makeSegments(new Float32Array(this.selectedDraftSegments), {
       color: EDGE_COLOR_SELECTED,
       widthPx: SKETCH_HIGHLIGHT_WIDTH_PX,
       depthTest: false,
@@ -2978,6 +3053,7 @@ export class SceneRenderer {
     for (const sketchHandle of this.wasmScene.sketch_ids()) {
       // Read per rebuild, never cached: a kernel edit clears the mark.
       const kind = this._sketchDrawKind(sketchHandle)
+      if (!this._drawsSketchKind(kind)) continue
       const out = kind === 'plain' ? plainLinePositions : kind === 'attached' ? attachedLinePositions : allLinePositions
       const linePositions = this.wasmScene.sketch_lines(sketchHandle)
       for (let i = 0; i < linePositions.length; i++) {
@@ -3101,9 +3177,9 @@ export class SceneRenderer {
   /** Dispose and clear every rendered def-sketch group. */
   private _clearDefSketchGroups(): void {
     for (const g of this.defSketchGroups.values()) {
-      if (g.lines !== null) disposeFatSegments(g.lines)
-      if (g.linesAttached !== null) disposeFatSegments(g.linesAttached)
-      if (g.linesPlain !== null) disposeFatSegments(g.linesPlain)
+      if (g.lines !== null) this.fatLines.disposeSegments(g.lines)
+      if (g.linesAttached !== null) this.fatLines.disposeSegments(g.linesAttached)
+      if (g.linesPlain !== null) this.fatLines.disposeSegments(g.linesPlain)
       for (const mesh of g.regionMeshes.values()) {
         mesh.geometry.dispose()
         ;(mesh.material as THREE.Material).dispose()
@@ -3148,6 +3224,7 @@ export class SceneRenderer {
       const sketchHandle = sketchIds[k]
       const placement = Array.from({ length: 12 }, (_, j) => sketchPoses[k * 12 + j])
       const kind = this._sketchDrawKind(sketchHandle)
+      if (!this._drawsSketchKind(kind)) continue
       const out = kind === 'plain' ? plainLinePositions : kind === 'attached' ? attachedLinePositions : allLinePositions
       const linePositions = this.wasmScene.sketch_lines(sketchHandle)
       for (let i = 0; i + 2 < linePositions.length; i += 3) {
@@ -3273,9 +3350,9 @@ export class SceneRenderer {
     const lineStipples: number[] = []
     const markerPositions: number[] = []
 
-    for (const guideId of this.wasmScene.guide_ids()) {
-      const kind = this.wasmScene.guide_kind(guideId)
-      const geometry = this.wasmScene.guide_geometry(guideId)
+    for (const guideId of this.wasmScene.guide_ids?.() ?? []) {
+      const kind = this.wasmScene.guide_kind?.(guideId)
+      const geometry = this.wasmScene.guide_geometry?.(guideId)
       if (kind === undefined || geometry === undefined) continue
 
       if (kind === 'line') {
@@ -3305,7 +3382,7 @@ export class SceneRenderer {
           ox + ux * s1, oy + uy * s1, oz + uz * s1,
         )
         lineDistances.push(s0, s1)
-        const stipple = this.wasmScene.guide_dash(guideId) ?? GUIDE_DEFAULT_STIPPLE
+        const stipple = this.wasmScene.guide_dash?.(guideId) ?? GUIDE_DEFAULT_STIPPLE
         lineStipples.push(stipple, stipple)
         this.guideDefs.push({ o: [ox, oy, oz], d: [ux, uy, uz], lo, hi, stipple, win: null })
       } else if (kind === 'point') {
@@ -3388,8 +3465,8 @@ export class SceneRenderer {
     }
     const pts: number[] = []
     for (const id of this.selectedGuideIds) {
-      const kind = this.wasmScene.guide_kind(id)
-      const geometry = this.wasmScene.guide_geometry(id)
+      const kind = this.wasmScene.guide_kind?.(id)
+      const geometry = this.wasmScene.guide_geometry?.(id)
       if (kind === undefined || geometry === undefined) continue
       const overlay = guideOverlayPositions(kind, geometry)
       if (overlay !== null) for (const v of overlay) pts.push(v)
@@ -3538,7 +3615,7 @@ export class SceneRenderer {
 
       const dist = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
       const override = this.wasmScene.annotation_text_override(id)
-      const label = override ?? formatLength(dist)
+      const label = override ?? this.env.formatLength(dist)
       const textAnchor: V3 = [(a1[0] + b1[0]) / 2, (a1[1] + b1[1]) / 2, (a1[2] + b1[2]) / 2]
       const orient = alignDir !== null ? { alignDir, planeNormal } : null
       return { detached, label, orient, fixed, arrows, marks, dimLine: { a: a1, b: b1 }, textAnchor }
@@ -3608,7 +3685,7 @@ export class SceneRenderer {
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- dimension notation symbols (diameter sign, R), not words
       const prefix = kindWord === 'diameter' ? 'Ø ' : 'R '
       const override = this.wasmScene.annotation_text_override(id)
-      const label = override ?? `${prefix}${formatLength(value)}`
+      const label = override ?? `${prefix}${this.env.formatLength(value)}`
       // Radial label alignment: the leader segment's own direction, in the
       // curve's own plane (dimensions-text.md Finding 2) — `null` for a
       // degenerate (zero-length) leader, which falls back to billboarding.
@@ -3658,7 +3735,7 @@ export class SceneRenderer {
       which === 'normal' ? this.annotationLines : which === 'detached' ? this.annotationLinesDetached : this.annotationHighlight
     if (current !== null) {
       this.annotationsGroup.remove(current)
-      disposeFatSegments(current)
+      this.fatLines.disposeSegments(current)
     }
     let next: LineSegments2 | null = null
     if (positions.length > 0) {
@@ -3669,7 +3746,7 @@ export class SceneRenderer {
           : which === 'detached'
             ? ANNOTATION_LINE_DETACHED_RENDER_ORDER
             : ANNOTATION_HIGHLIGHT_RENDER_ORDER
-      next = makeFatSegments(new Float32Array(positions), {
+      next = this.fatLines.makeSegments(new Float32Array(positions), {
         color,
         widthPx,
         depthTest: true,
@@ -3732,7 +3809,7 @@ export class SceneRenderer {
   }
 
   /** The rendered label text for `id` — the app-computed measurement (via
-   * `formatLength`, current document units) or `text_override` when set —
+   * `env.formatLength`) or `text_override` when set —
    * or `null` if `id` isn't live/rendered. Test/E2E observe-only surface
    * (mirrors `getSectionState`'s role for the section plane): proves a unit
    * change actually re-labels a dimension without needing to read the
@@ -4083,7 +4160,7 @@ export class SceneRenderer {
    * sketches are gone (e.g. deleted). */
   private _rebuildSketchHighlight(): void {
     if (this.sketchHighlight !== null) {
-      disposeFatSegments(this.sketchHighlight)
+      this.fatLines.disposeSegments(this.sketchHighlight)
       this.sketchGroup.remove(this.sketchHighlight)
       this.sketchHighlight = null
     }
@@ -4097,7 +4174,7 @@ export class SceneRenderer {
     // renders 1px, which is thinner than the 2.2px fat sketch lines it's
     // meant to highlight and reads as nearly invisible. The fat-line registry
     // (makeFatSegments + updateFatLineResolutions on resize) keeps it sized.
-    this.sketchHighlight = makeFatSegments(new Float32Array(positions), {
+    this.sketchHighlight = this.fatLines.makeSegments(new Float32Array(positions), {
       color: EDGE_COLOR_SELECTED,
       widthPx: SKETCH_HIGHLIGHT_WIDTH_PX,
       depthTest: false,
@@ -4159,7 +4236,7 @@ export class SceneRenderer {
   private _clearHoverHighlight(): void {
     for (const child of [...this.hoverGroup.children]) {
       if (child instanceof LineSegments2) {
-        disposeFatSegments(child)
+        this.fatLines.disposeSegments(child)
       } else if (child instanceof THREE.LineSegments) {
         child.geometry.dispose()
         if (child.material !== this.hoverEdgeMaterial) (child.material as THREE.Material).dispose()
@@ -4219,7 +4296,7 @@ export class SceneRenderer {
 
     const addOnTop = (positions: ArrayLike<number>): void => {
       if (positions.length === 0) return
-      const lines = makeFatSegments(new Float32Array(positions), {
+      const lines = this.fatLines.makeSegments(new Float32Array(positions), {
         color: EDGE_COLOR_SELECTED,
         widthPx: SKETCH_HIGHLIGHT_WIDTH_PX,
         depthTest: false,
@@ -4231,8 +4308,8 @@ export class SceneRenderer {
     addOnTop(hover.draftSegments)
 
     if (hover.guide !== null) {
-      const kind = this.wasmScene.guide_kind(hover.guide)
-      const geometry = this.wasmScene.guide_geometry(hover.guide)
+      const kind = this.wasmScene.guide_kind?.(hover.guide)
+      const geometry = this.wasmScene.guide_geometry?.(hover.guide)
       const pts = kind !== undefined && geometry !== undefined ? guideOverlayPositions(kind, geometry) : null
       if (pts !== null) {
         const geo = new THREE.BufferGeometry()
@@ -4344,11 +4421,11 @@ export class SceneRenderer {
    * gets the SAME instant slot-degeneration treatment `_applyHidden` already
    * gives it (the `_refreshSlots` sweep below), since animating it would
    * fade its unrelated batch-mates too. Reduced motion
-   * (`prefersReducedMotion()`) and a non-positive `fadeMs` both fall
+   * (`env.reducedMotion`) and a non-positive `fadeMs` both fall
    * straight through to the plain instant `setHidden` path.
    */
   setHiddenFaded(hiddenObjectIds: bigint[], hiddenInstanceIds: bigint[], fadeMs: number): void {
-    if (fadeMs <= 0 || prefersReducedMotion()) {
+    if (fadeMs <= 0 || this.env.reducedMotion()) {
       this.setHidden(hiddenObjectIds, hiddenInstanceIds)
       return
     }
@@ -5190,8 +5267,8 @@ export class SceneRenderer {
    * owns the transparent/depthWrite flags.
    */
   syncPaletteOpacity(): void {
-    const infoCache = new Map<string, MaterialJs | undefined>()
-    const infoOf = (midStr: string): MaterialJs | undefined => {
+    const infoCache = new Map<string, ViewerMaterialJs | undefined>()
+    const infoOf = (midStr: string): ViewerMaterialJs | undefined => {
       if (!infoCache.has(midStr)) infoCache.set(midStr, this.wasmScene.material_info(BigInt(midStr)))
       return infoCache.get(midStr)
     }
@@ -5352,7 +5429,7 @@ export class SceneRenderer {
       }
     }
     if (out.length === 0) return
-    this.sectionCutLines = makeFatSegments(new Float32Array(out), {
+    this.sectionCutLines = this.fatLines.makeSegments(new Float32Array(out), {
       color: this.sectionCutColor,
       widthPx: this.sectionCutWidthPx,
       // A face lying in the plane on the kept side is coincident with its
@@ -5364,7 +5441,7 @@ export class SceneRenderer {
 
   private _clearSectionCut(): void {
     if (this.sectionCutLines !== null) {
-      disposeFatSegments(this.sectionCutLines)
+      this.fatLines.disposeSegments(this.sectionCutLines)
       this.sectionCutGroup.remove(this.sectionCutLines)
       this.sectionCutLines = null
     }
@@ -5806,9 +5883,9 @@ export class SceneRenderer {
 
   /** The theme-tuned dim opacity for whatever is NOT the active editing
    *  context — read the same way the rest of the renderer reads theme
-   *  (`getResolvedTheme`, Viewport.tsx's own light-rig/grid-color pattern). */
+   *  (`env.theme`, asked at each use). */
   private _dimOpacity(): number {
-    return CONTEXT_DIM_OPACITY[getResolvedTheme()]
+    return CONTEXT_DIM_OPACITY[this.env.theme()]
   }
 
   private _applyIsolation(): void {
@@ -5851,7 +5928,7 @@ export class SceneRenderer {
    */
   private renderMode: RenderMode = 'shaded'
   /** The theme the plain edge color was last chosen for (`setEdgeTheme`). */
-  private edgeTheme: 'light' | 'dark' = getResolvedTheme()
+  private edgeTheme: 'light' | 'dark'
 
   getRenderMode(): RenderMode {
     return this.renderMode
@@ -5901,7 +5978,7 @@ export class SceneRenderer {
     // `linewidth` on WebGL and renders 1px. `transparent: true` so the
     // sketch-isolation fade can animate opacity. Resolution is kept current
     // by the fat-line registry (makeFatSegments registers the material).
-    const line = makeFatSegments(new Float32Array(positions), {
+    const line = this.fatLines.makeSegments(new Float32Array(positions), {
       color: this._drawColor(kind, false),
       widthPx: kind === 'plain' ? PLAIN_LINE_WIDTH_PX : SKETCH_LINE_WIDTH_PX,
       transparent: true,
@@ -5917,6 +5994,12 @@ export class SceneRenderer {
     const fn = (this.wasmScene as { sketch_is_imported?: (s: bigint) => boolean }).sketch_is_imported
     const imported = fn !== undefined && fn.call(this.wasmScene, sketch)
     return drawKindFor(imported, this._sketchIsAttached(sketch))
+  }
+
+  /** Whether a sketch of this draw kind is built at all: attached sketches
+   *  only when the environment asks for them (`attachedSketches`). */
+  private _drawsSketchKind(kind: DrawKind): boolean {
+    return kind !== 'attached' || this.env.attachedSketches
   }
 
   private _sketchIsAttached(sketch: bigint): boolean {
@@ -6293,7 +6376,7 @@ export class SceneRenderer {
     const vertexCount = (geo.getAttribute('position') as THREE.BufferAttribute).count
     const masked = new Uint8Array(vertexCount)
     for (const f of faceIds) {
-      const range = this.wasmScene.face_mesh_range(objectId, f)
+      const range = this.wasmScene.face_mesh_range?.(objectId, f)
       if (range === undefined) {
         // A face the mesh does not know: leave everything unmasked so the
         // caller draws its patch with the depth offset instead.
@@ -6363,7 +6446,7 @@ export class SceneRenderer {
    * the outline alone, or nothing.
    */
   faceTrianglePositions(objectId: bigint, faceId: bigint, instanceId: bigint | null): Float32Array | null {
-    const range = this.wasmScene.face_mesh_range(objectId, faceId)
+    const range = this.wasmScene.face_mesh_range?.(objectId, faceId)
     if (range === undefined) return null
     const base = range[0]
     const count = range[1]
@@ -6452,7 +6535,7 @@ export class SceneRenderer {
    * Enter/click-away is unaffected.
    */
   previewFaceUv(objectId: bigint, faceId: bigint, frame: UvFrameComponents): void {
-    const range = this.wasmScene.face_mesh_range(objectId, faceId)
+    const range = this.wasmScene.face_mesh_range?.(objectId, faceId)
     if (range === undefined) return
     const base = range[0]
     const count = range[1]
@@ -6494,17 +6577,17 @@ export class SceneRenderer {
 
   private _clearSketchLines(): void {
     if (this.sketchLines !== null) {
-      disposeFatSegments(this.sketchLines)
+      this.fatLines.disposeSegments(this.sketchLines)
       this.sketchGroup.remove(this.sketchLines)
       this.sketchLines = null
     }
     if (this.sketchLinesAttached !== null) {
-      disposeFatSegments(this.sketchLinesAttached)
+      this.fatLines.disposeSegments(this.sketchLinesAttached)
       this.sketchGroup.remove(this.sketchLinesAttached)
       this.sketchLinesAttached = null
     }
     if (this.sketchLinesPlain !== null) {
-      disposeFatSegments(this.sketchLinesPlain)
+      this.fatLines.disposeSegments(this.sketchLinesPlain)
       this.sketchGroup.remove(this.sketchLinesPlain)
       this.sketchLinesPlain = null
     }
@@ -6524,6 +6607,16 @@ export class SceneRenderer {
     this.hover = null
     this._clearHoverHighlight()
     this._clearSectionCut()
+    if (this.sketchHighlight !== null) {
+      this.fatLines.disposeSegments(this.sketchHighlight)
+      this.sketchGroup.remove(this.sketchHighlight)
+      this.sketchHighlight = null
+    }
+    if (this.imprintHighlight !== null) {
+      this.fatLines.disposeSegments(this.imprintHighlight)
+      this.sketchGroup.remove(this.imprintHighlight)
+      this.imprintHighlight = null
+    }
     for (const id of [...this.objectGroups.keys()]) {
       this._removeObjectGroup(id)
     }

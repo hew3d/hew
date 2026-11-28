@@ -30,6 +30,17 @@
 // unoptimized modules carry the same mark (scripts/wasm-flavors.sh use); its
 // own app build, which ships nothing, sets HEW_UNOPTIMIZED_WASM=1 to build
 // on one as it is.
+//
+// The model viewer's read-only kernel (crates/wasm-viewer, into
+// app/src/wasm/pkg-viewer) is built after it, by the same rules with one
+// difference: it has no preview flavor. It is always built with HEW_PREVIEW
+// removed from the environment, whatever the command wants of the main
+// kernel. Its build inputs are taken to be the same set as the main
+// kernel's, a superset of the crates it depends on, so a change to any of
+// those can never leave it stale.
+//
+// `--viewer-only` builds the viewer's kernel and leaves the main one alone:
+// `pnpm build:viewer` needs nothing else.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -39,10 +50,13 @@ import { fileURLToPath } from "node:url";
 const appDir = dirname(dirname(fileURLToPath(import.meta.url))); // app/
 const repoRoot = dirname(appDir);
 const cratesDir = join(repoRoot, "crates");
-const outFile = join(appDir, "src", "wasm", "pkg", "wasm_api.js");
-const crate = join(cratesDir, "wasm-api");
-// wasm-pack resolves --out-dir relative to the crate manifest dir, not cwd.
-const outDir = join("..", "..", "app", "src", "wasm", "pkg");
+
+// The modules the app loads. `stem` names wasm-pack's output files, and
+// `flavored` says whether the module has a production and a preview build.
+const MODULES = [
+  { label: "kernel", crateName: "wasm-api", pkg: "pkg", stem: "wasm_api", flavored: true },
+  { label: "viewer kernel", crateName: "wasm-viewer", pkg: "pkg-viewer", stem: "wasm_viewer", flavored: false },
+];
 
 function mtime(path) {
   try {
@@ -113,71 +127,82 @@ function flavorInPlace(packageDir) {
 }
 
 const want = wantsPreview() ? "preview" : "production";
-const built = mtime(outFile);
-const packageDir = dirname(outFile);
-const outputsPresent = ["wasm_api.js", "wasm_api.d.ts", "wasm_api_bg.wasm", "wasm_api_bg.wasm.d.ts", "package.json"]
-  .every(name => mtime(join(packageDir, name)) !== 0);
-const wasmFile = join(packageDir, "wasm_api_bg.wasm");
-const devMark = join(packageDir, "dev-build");
-const fresh = outputsPresent && built >= newestSourceMtime();
-const have = fresh ? flavorInPlace(packageDir) : null;
-// The mark names the module it was written for by that module's mtime, so a
-// mark left behind by a build that some other route has since replaced does
-// not count.
-function devBuilt() {
-  try {
-    return readFileSync(devMark, "utf8").trim() === String(mtime(wasmFile));
-  } catch {
-    return false;
-  }
-}
+const sourcesMtime = newestSourceMtime();
 const acceptUnoptimized = process.env.HEW_UNOPTIMIZED_WASM === "1";
-const unoptimized = !dev && !acceptUnoptimized && fresh && have === want && devBuilt();
-if (fresh && have === want && !unoptimized) {
-  console.log(`[build-wasm] kernel WASM is up to date (${want}) — skipping build`);
-  process.exit(0);
-}
 
-console.log(
-  built === 0
-    ? `[build-wasm] kernel WASM not found — building the ${want} module (the first build takes several minutes)…`
-    : !outputsPresent
-      ? `[build-wasm] the kernel WASM package is incomplete — rebuilding the ${want} module…`
-      : !fresh
-        ? `[build-wasm] kernel source changed — rebuilding the ${want} module…`
-        : unoptimized
-          ? `[build-wasm] the kernel WASM in place was built without optimization (for the dev server or the gate) — rebuilding the ${want} module…`
-          : `[build-wasm] the kernel WASM in place is ${have ?? "not a module this build can read"}; this command needs ${want} — rebuilding…`,
-);
-
-// The Rust build reads HEW_PREVIEW itself and treats only exactly `1` as on,
-// so the variable is set for a preview module and removed for a production one.
-const env = { ...process.env };
-if (want === "preview") env.HEW_PREVIEW = "1";
-else delete env.HEW_PREVIEW;
-
-const result = spawnSync(
-  "wasm-pack",
-  ["build", crate, "--target", "web", ...(dev ? ["--no-opt"] : []), "--out-dir", outDir],
-  { stdio: "inherit", cwd: repoRoot, env },
-);
-
-if (result.error) {
-  if (result.error.code === "ENOENT") {
-    console.error(
-      "\n[build-wasm] `wasm-pack` was not found on PATH.\n" +
-        "Install the pinned version with scripts/install-wasm-pack.sh, then run\n" +
-        "this command again.\n",
-    );
-  } else {
-    console.error("[build-wasm]", result.error.message);
+// Builds one module unless the one in place will do. Exits on failure.
+function ensureBuilt({ label, crateName, pkg, stem, flavored }) {
+  const packageDir = join(appDir, "src", "wasm", pkg);
+  const flavorName = flavored ? ` (${want})` : "";
+  const moduleName = flavored ? `${want} module` : "module";
+  const built = mtime(join(packageDir, `${stem}.js`));
+  const outputsPresent = [`${stem}.js`, `${stem}.d.ts`, `${stem}_bg.wasm`, `${stem}_bg.wasm.d.ts`, "package.json"]
+    .every(name => mtime(join(packageDir, name)) !== 0);
+  const wasmFile = join(packageDir, `${stem}_bg.wasm`);
+  const devMark = join(packageDir, "dev-build");
+  const fresh = outputsPresent && built >= sourcesMtime;
+  const have = fresh && flavored ? flavorInPlace(packageDir) : null;
+  const rightFlavor = !flavored || have === want;
+  // The mark names the module it was written for by that module's mtime, so a
+  // mark left behind by a build that some other route has since replaced does
+  // not count.
+  const devBuilt = () => {
+    try {
+      return readFileSync(devMark, "utf8").trim() === String(mtime(wasmFile));
+    } catch {
+      return false;
+    }
+  };
+  const unoptimized = !dev && !acceptUnoptimized && fresh && rightFlavor && devBuilt();
+  if (fresh && rightFlavor && !unoptimized) {
+    console.log(`[build-wasm] ${label} WASM is up to date${flavorName} — skipping build`);
+    return;
   }
-  process.exit(1);
-}
-if (result.status === 0) {
+
+  console.log(
+    built === 0
+      ? `[build-wasm] ${label} WASM not found — building the ${moduleName} (the first build takes several minutes)…`
+      : !outputsPresent
+        ? `[build-wasm] the ${label} WASM package is incomplete — rebuilding the ${moduleName}…`
+        : !fresh
+          ? `[build-wasm] ${label} source changed — rebuilding the ${moduleName}…`
+          : unoptimized
+            ? `[build-wasm] the ${label} WASM in place was built without optimization (for the dev server or the gate) — rebuilding the ${moduleName}…`
+            : `[build-wasm] the ${label} WASM in place is ${have ?? "not a module this build can read"}; this command needs ${want} — rebuilding…`,
+  );
+
+  // The Rust build reads HEW_PREVIEW itself and treats only exactly `1` as on,
+  // so the variable is set for a preview module and removed for any other.
+  const env = { ...process.env };
+  if (flavored && want === "preview") env.HEW_PREVIEW = "1";
+  else delete env.HEW_PREVIEW;
+
+  // wasm-pack resolves --out-dir relative to the crate manifest dir, not cwd.
+  const outDir = join("..", "..", "app", "src", "wasm", pkg);
+  const result = spawnSync(
+    "wasm-pack",
+    ["build", join(cratesDir, crateName), "--target", "web", ...(dev ? ["--no-opt"] : []), "--out-dir", outDir],
+    { stdio: "inherit", cwd: repoRoot, env },
+  );
+
+  if (result.error) {
+    if (result.error.code === "ENOENT") {
+      console.error(
+        "\n[build-wasm] `wasm-pack` was not found on PATH.\n" +
+          "Install the pinned version with scripts/install-wasm-pack.sh, then run\n" +
+          "this command again.\n",
+      );
+    } else {
+      console.error("[build-wasm]", result.error.message);
+    }
+    process.exit(1);
+  }
+  if (result.status !== 0) process.exit(result.status ?? 1);
   // The stamp scripts/wasm-flavors.sh leaves beside a package it built.
-  writeFileSync(join(packageDir, "preview-build"), want === "preview" ? "1\n" : "0\n");
+  if (flavored) writeFileSync(join(packageDir, "preview-build"), want === "preview" ? "1\n" : "0\n");
   if (dev) writeFileSync(devMark, `${mtime(wasmFile)}\n`);
   else rmSync(devMark, { force: true });
 }
-process.exit(result.status ?? 1);
+
+const viewerOnly = process.argv.includes("--viewer-only");
+for (const module of MODULES) if (!viewerOnly || !module.flavored) ensureBuilt(module);

@@ -30,7 +30,8 @@ import { describe, expect, it, vi, afterEach } from 'vitest'
 import * as THREE from 'three'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import type { Scene as WasmScene } from '../wasm/loader'
-import { EDGE_COLOR_HOVER, EDGE_COLOR_SEE_THROUGH_DARK, EDGE_COLOR_SELECTED, SceneRenderer, edgeColorFor, toggledRenderMode, type SectionWidgetCoverage } from './SceneRenderer'
+import { EDGE_COLOR_HOVER, EDGE_COLOR_SEE_THROUGH_DARK, EDGE_COLOR_SELECTED, SceneRenderer as HostedRenderer, edgeColorFor, toggledRenderMode, type SectionWidgetCoverage } from './SceneRenderer'
+import { appSceneEnv } from './appSceneEnv'
 import { facePlaneBasis } from './geoHelpers'
 import { buildInstancePreviewClone } from '../tools/transformPreview'
 import { buildSelectionPreview } from '../tools/transformSelection'
@@ -40,6 +41,14 @@ import { setThemeSetting } from '../settings/theme'
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 
 const SENTINEL = BigInt('18446744073709551615') // u64::MAX — default material group
+
+/** The renderer as the app hosts it: with the app's theme, length format and
+ *  reduced-motion preference. */
+class SceneRenderer extends HostedRenderer {
+  constructor(threeScene: THREE.Scene, wasmScene: WasmScene) {
+    super(threeScene, wasmScene, appSceneEnv())
+  }
+}
 
 /** A one-triangle mesh, shaped like the real `MeshJs` FFI surface. */
 function makeMesh(watertight: boolean) {

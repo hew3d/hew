@@ -65,7 +65,8 @@ modes:
 | `pdfwrite` | Minimal PDF writer for Save PDF and headless printing |
 | `api` | The Hew API registry, commands, and codegen |
 | `hew-cli` | Command-line API host: script runner, one-shot dispatch, MCP, `--live` |
-| `wasm-api` | The only WASM boundary — everything above, exposed to the UI |
+| `wasm-api` | The app's WASM boundary — everything above, exposed to the UI |
+| `wasm-viewer` | The model viewer's WASM boundary: a small, read-only build of the kernel |
 | `app/` | TypeScript/React UI: viewport, tools, panels |
 | `shells/tauri`, `shells/web` | Desktop and web shells around the same `app/` |
 
@@ -75,7 +76,8 @@ Three boundaries are non-negotiable (§3.1):
    network crates.
 2. Importers depend on the kernel; the kernel never depends on an
    importer. It has no knowledge of any foreign format.
-3. Kernel types cross into JavaScript only in `wasm-api`.
+3. Kernel types cross into JavaScript only in `wasm-api` and
+   `wasm-viewer`.
 
 The kernel runs as WebAssembly on every platform, desktop included
 (§3.2): one identical code path, no IPC geometry serialization, and the

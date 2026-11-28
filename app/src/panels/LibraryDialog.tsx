@@ -17,7 +17,7 @@
  * (a later integration wave, per the effort's file-ownership split).
  */
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { libraryStore } from '../io/libraryStore'
 import {
   readItemAsset,
@@ -73,6 +73,8 @@ import { SourceUpdateBar } from './SourceUpdateBar'
 import { SourceUpdateReview } from './SourceUpdateReview'
 import { LibraryTile, tileElementId } from './library/LibraryTile'
 import { isComposingKey } from '../input/keyboard'
+import { LibraryViewer, type LibraryViewerHandle } from '../viewer/LibraryViewer'
+import { parseKernelErrorCode } from '../kernelErrors'
 
 /** Persisted grid/list view choice — one key, shared by every window that
  * opens the browser (same convention as `settings/units.ts`'s
@@ -289,6 +291,13 @@ function deleteConfirmCopy(displayName: string): { title: string; message: strin
   }
 }
 
+/** Whether the 3D viewer is covering `el`: what the Tab trap must skip. */
+function hiddenByViewer(el: HTMLElement): boolean {
+  const dialog = el.closest('.hwlib--viewing')
+  if (dialog === null || el.closest('.hwlib__viewer') !== null) return false
+  return el.closest('.hwlib__body, .hwlib__header .hwlib__search, .hwlib__hints') !== null
+}
+
 /** The category-default action's short verb, for the tile's hover button and
  * the footer's keyboard hint. */
 function defaultActionLabel(item: LibraryItem): string {
@@ -384,6 +393,14 @@ export function LibraryDialog({
   const bodyRef = useRef<HTMLDivElement>(null)
 
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null)
+  // The item shown in 3D, which takes the list and detail area's place. It
+  // holds the bytes it was opened with (design model-viewer D32).
+  const [viewing, setViewing] = useState<{ name: string; bytes: Uint8Array } | null>(null)
+  const viewerRef = useRef<LibraryViewerHandle>(null)
+  const view3DButtonRef = useRef<HTMLButtonElement>(null)
+  /** Set by closing the viewer: focus goes back to "View in 3D" once the
+   * detail pane is showing again. */
+  const returnFocusRef = useRef(false)
   const [menuFor, setMenuFor] = useState<{ fileName: string; anchor: { top: number; left: number; bottom: number } } | null>(null)
   const [deleteConfirmFor, setDeleteConfirmFor] = useState<string | null>(null)
   const [inPaletteMap, setInPaletteMap] = useState<Record<string, boolean>>({})
@@ -573,6 +590,19 @@ export function LibraryDialog({
   useEffect(() => {
     if (open) searchInputRef.current?.focus()
   }, [open])
+
+  // --- The 3D viewer ------------------------------------------------------
+  // It goes with the dialog: a closed dialog renders nothing, which unmounts
+  // and disposes it, and the next open starts at the list.
+  useEffect(() => {
+    if (!open) setViewing(null)
+  }, [open])
+  useLayoutEffect(() => {
+    if (viewing !== null || !returnFocusRef.current) return
+    returnFocusRef.current = false
+    const target = view3DButtonRef.current ?? gridRef.current
+    target?.focus()
+  }, [viewing])
 
   // --- Persist the grid/list view choice -----------------------------------
   useEffect(() => {
@@ -927,6 +957,28 @@ export function LibraryDialog({
     )
   }
 
+  /** Whether "View in 3D" is offered (design model-viewer D31): for a
+   * component or a model whose bytes are in hand and read. A file saved by a
+   * newer Hew is offered too: it lists as unreadable, and the viewer is
+   * where it says why. */
+  function canView3D(item: LibraryItem | null): boolean {
+    if (item === null || isBuiltInItem(item) || !bytesRef.current.has(item.file.fileName)) return false
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- a kernel error code, not copy
+    if (item.error !== undefined) return parseKernelErrorCode(item.error) === 'UnsupportedVersion'
+    return item.category === 'component' || item.category === 'model'
+  }
+  function handleView3D(item: LibraryItem) {
+    const bytes = bytesRef.current.get(item.file.fileName)
+    if (bytes === undefined) return
+    setSelectedFileName(item.file.fileName)
+    setDeleteConfirmFor(null)
+    setViewing({ name: item.displayName, bytes })
+  }
+  function closeViewer() {
+    returnFocusRef.current = true
+    setViewing(null)
+  }
+
   // --- Category-default / other action dispatch ---------------------------
   function bytesFor(item: LibraryItem): Uint8Array | undefined {
     return bytesRef.current.get(item.file.fileName)
@@ -945,12 +997,15 @@ export function LibraryDialog({
     // An errored item (unreadable file) can only be revealed or deleted —
     // offering Open/Rename/etc. would silently no-op (adversarial review
     // S13).
+    const view3D = canView3D(item) ? [{ id: 'view3d', label: t`View in 3D` }] : []
     const entries = item.error
       ? [
+          ...view3D,
           ...(canReveal ? [{ id: 'reveal', label: i18n._(revealLabel) }] : []),
           { id: 'delete', label: t`Delete from Library…` },
         ]
       : [
+          ...view3D,
           ...(canEdit(item) ? [{ id: 'edit', label: t`Edit` }] : []),
           { id: 'open', label: item.category === 'profile' ? t`Open for Editing` : t`Open as Document` },
           { id: 'rename', label: t`Rename` },
@@ -968,7 +1023,8 @@ export function LibraryDialog({
           { id: 'delete', label: t`Delete from Library…` },
         ]
     const picked = await popupNativeMenu(entries)
-    if (picked === 'open') handleOpenAsDocument(item)
+    if (picked === 'view3d') handleView3D(item)
+    else if (picked === 'open') handleOpenAsDocument(item)
     else if (picked === 'edit') onEdit?.(item)
     else if (picked === 'rerender') void handleRerenderThumbnail(item)
     else if (picked === 'removeSourceInfo') handleRemoveSourceInfo(item)
@@ -1288,6 +1344,13 @@ export function LibraryDialog({
       e.stopPropagation()
       if (e.key === 'Escape') {
         e.preventDefault()
+        // With the 3D viewer open, Escape leaves one level inside it, then
+        // returns to the list; it never closes the dialog. (An Escape from
+        // inside the viewer's own context never gets this far.)
+        if (viewing !== null) {
+          if (!viewerRef.current?.handleEscape()) closeViewer()
+          return
+        }
         if (menuFor !== null) {
           setMenuFor(null)
           return
@@ -1315,7 +1378,7 @@ export function LibraryDialog({
           root.querySelectorAll<HTMLElement>(
             'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
           ),
-        ).filter((el) => el.offsetParent !== null)
+        ).filter((el) => el.offsetParent !== null && !hiddenByViewer(el))
         if (focusable.length === 0) return
         const first = focusable[0]
         const last = focusable[focusable.length - 1]
@@ -1328,6 +1391,9 @@ export function LibraryDialog({
         }
         return
       }
+      // The list is out of sight behind the viewer: arrows must not move its
+      // selection, nor Enter act on it. A focused button still gets its Enter.
+      if (viewing !== null) return
       if (menuFor !== null) return
       // A source's own view handles its keys itself.
       if (sourceView !== null) return
@@ -1423,7 +1489,7 @@ export function LibraryDialog({
   // (finding #2); the header, when it exists at all, sits above them.
   const panel = (
       <div
-        className={variant === 'window' ? 'hwlib hwlib--window' : 'hwlib'}
+        className={`${variant === 'window' ? 'hwlib hwlib--window' : 'hwlib'}${viewing === null ? '' : ' hwlib--viewing'}`}
         ref={dialogRef}
         onClick={variant === 'modal' ? (e) => e.stopPropagation() : undefined}
         role={variant === 'modal' ? 'dialog' : 'region'}
@@ -1450,6 +1516,8 @@ export function LibraryDialog({
           />
         )}
 
+        {/* The list and detail columns stay mounted under the 3D viewer,
+            unseen and out of the tab order, so they come back as they were. */}
         <div className="hwlib__body" ref={bodyRef}>
           <aside className="hwlib__sidebar" style={{ flex: `0 0 ${colWidths.sidebar}px`, width: colWidths.sidebar }}>
             {variant === 'window' && <div className="hwlib__sidebar-search">{renderSearch()}</div>}
@@ -1789,6 +1857,9 @@ export function LibraryDialog({
             onReveal={() => selectedItem && void handleReveal(selectedItem)}
             onDownload={() => selectedItem && handleDownload(selectedItem)}
             onRequestDelete={() => selectedItem && void requestDelete(selectedItem)}
+            canView3D={canView3D(selectedItem)}
+            onView3D={() => selectedItem && handleView3D(selectedItem)}
+            view3DButtonRef={view3DButtonRef}
             onConfirmDelete={() => selectedItem && void handleDelete(selectedItem)}
             onCancelDelete={() => setDeleteConfirmFor(null)}
             sourceInfo={sourceInfoOf(selectedItem)}
@@ -1796,6 +1867,9 @@ export function LibraryDialog({
             onUnlinkFromSource={() => selectedItem && void handleUnlinkFromSource(selectedItem)}
           />
           </>
+          )}
+          {viewing !== null && (
+            <LibraryViewer ref={viewerRef} itemName={viewing.name} bytes={viewing.bytes} onBack={closeViewer} />
           )}
         </div>
 
@@ -1825,6 +1899,8 @@ export function LibraryDialog({
             canDownload={canDownload}
             hasSourceInfo={menuItem.category !== 'model' && menuItem.meta.sourceDoc !== undefined}
             canEdit={canEdit(menuItem)}
+            canView3D={canView3D(menuItem)}
+            onView3D={() => handleView3D(menuItem)}
             fromSource={(() => {
               const info = sourceInfoOf(menuItem)
               return info === undefined ? undefined : { name: info.sourceName, canUpdate: info.canUpdate }
@@ -2064,7 +2140,51 @@ const LIBRARY_CSS = `
 
 /* ---- Body layout --------------------------------------------------------*/
 .hwlib__body {
+  position: relative;
   display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ---- 3D viewer -----------------------------------------------------------
+   Takes the list and detail area's place. The columns underneath keep their
+   layout (and so their scroll positions); visibility takes them out of sight,
+   pointer reach and the tab order. The search field has nothing to search
+   while the list is out of sight, and the key hints name inert keys. */
+.hwlib--viewing .hwlib__body > :not(.hwlib__viewer),
+.hwlib--viewing .hwlib__header .hwlib__search,
+.hwlib--viewing .hwlib__hints {
+  visibility: hidden;
+}
+.hwlib__viewer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-window);
+}
+.hwlib__viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  flex: 0 0 auto;
+}
+.hwlib__viewer-back {
+  flex: 0 0 auto;
+}
+.hwlib__viewer-name {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.hwlib__viewer-stage {
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -2592,6 +2712,41 @@ const LIBRARY_CSS = `
 .hwlib__detail-rerender svg {
   width: 11px;
   height: 11px;
+}
+.hwlib__detail-view3d {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--surface-overlay) 72%, transparent);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  color: var(--text-primary);
+  font-family: var(--font-family-ui);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hwlib__detail-view3d:hover {
+  background: var(--surface-overlay);
+  border-color: var(--accent-base);
+  color: var(--accent-text-on-tint);
+}
+.hwlib__detail-view3d:focus-visible {
+  background: var(--surface-overlay);
+  outline: 2px solid var(--accent-base);
+  outline-offset: 1px;
+}
+/* Outranks .hwlib__detail-thumb svg's 40px placeholder size. */
+.hwlib__detail-thumb .hwlib__detail-view3d svg {
+  width: 15px;
+  height: 15px;
 }
 .hwlib__detail-name {
   font-size: 14px;

@@ -1003,9 +1003,10 @@ back.
 | `crates/headless-render` | The renderers behind `hew.view.snapshot` and `hew.view.line_drawing` (selection, background, fitted cameras, view helpers shared with `hew.print.pdf`), pure over `&Document` and shared by `hew-cli`'s `CliHost` and the app's `LiveHost` | `api`, `kernel`, `softrender`, `hlr` |
 | `crates/pdfwrite` | Small hand-written PDF 1.4 writer (pages of images, stroked paths, text) for Save PDF… and headless `hew.print.pdf` | nothing in-tree (`miniz_oxide` for DEFLATE) |
 | `crates/wasm-api` | `wasm-bindgen` surface exposing the kernel (plus inference, tessellate, hlr, pdfwrite, softrender, headless-render, the api, and the importers/exporters) to the UI | `kernel`, `inference`, `tessellate`, `hlr`, `pdfwrite`, `softrender`, `headless-render`, `api`, `mesh-export`, `dae-import`, `gltf-import`, `skp-import`, `skp-export`, `stl-import`, `image-import` |
+| `crates/wasm-viewer` | The model viewer's `wasm-bindgen` surface: a read-only `Scene` that loads a `.hew` file, tessellates, picks, and reports structure, names and part sizes, under the same method names and shapes as `wasm-api`, plus `member_part_frame_json`. No recording, replay, sessions, undo, importers or exporters, and one build with no preview flavor. It is a separate crate because that is what keeps the module small: about 509 KB gzipped against 4.76 MB for `wasm-api` | `kernel`, `inference`, `tessellate`, `api` |
 | `crates/plugin-manifest` | The plugin manifest (`hew-plugin.json`) parser and validator, pure and shared by every host; `crates/api` reads permission names from it (docs/agents/PLUGINS.md) | `serde`, `semver` only |
 | `crates/library` | The Hew Library's on-disk layout: folder resolution, item naming, atomic list/read/write/remove, content hashing — one implementation behind `hew-cli`'s `hew.library.*` and the desktop shell's `library_*` commands | `kernel` |
-| `app/` | TypeScript/React UI: viewport, tools, panels | `wasm-api` (via the compiled WASM package) |
+| `app/` | TypeScript/React UI: viewport, tools, panels; `app/src/viewer/` holds the framework-free model viewer behind the Library's View in 3D and the `<hew-viewer>` bundle | `wasm-api` and `wasm-viewer` (via the compiled WASM packages) |
 | `shells/tauri` | Desktop shell | `app/`, `library` |
 | `shells/web` | Static web build | `app/` |
 | `workers/share-relay` | The public "Open on Phone" relay Worker (Durable Objects); `crates/hew-relay` is the self-hostable binary that speaks the same contract | none in-tree |
@@ -1018,7 +1019,9 @@ filesystem, or network crates, and the dependency arrow between the kernel
 and its importers only ever points one way: importers depend on the kernel
 to build Objects, the kernel never depends on an importer. The WASM boundary
 — the only place kernel types cross into JavaScript — lives exclusively in
-`wasm-api`. This means every geometric operation can be fuzzed, proptested,
+`wasm-api`, the app's surface, and `wasm-viewer`, the model viewer's
+read-only one. Logic both need sits below them, in `kernel`, `inference`
+or `tessellate`, so neither boundary crate holds a second copy. This means every geometric operation can be fuzzed, proptested,
 and reasoned about as ordinary Rust, with no UI or platform state entangled
 in it, and it means the kernel is trivially reusable from any host that can
 run WebAssembly or link a native Rust crate.

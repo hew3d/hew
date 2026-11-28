@@ -37,7 +37,7 @@ Start with these documents — they are the source of truth:
   maintainer approval.
 - Kernel crates (`kernel`, `inference`, `tessellate`) stay free of UI,
   I/O, and network dependencies; the WASM boundary lives only in
-  `crates/wasm-api`.
+  `crates/wasm-api` and `crates/wasm-viewer`.
 - Kernel work is spec-first: signatures + executable specs + property
   tests land with the implementation. Never weaken or delete a failing
   test to get green.

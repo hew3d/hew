@@ -28,6 +28,10 @@ Not translated, by design:
 The website and the user guide are a separate project and are English
 today.
 
+The model viewer for other websites (`<hew-viewer>`) is translated, but
+not through the catalogs. Its bundle can't carry them, so it has a table
+of its own; see [The embedded viewer's strings](#the-embedded-viewers-strings).
+
 ## Writing UI text
 
 Every user-facing string in `app/src` goes through a Lingui macro. Three
@@ -159,6 +163,25 @@ To see the result in the app, run the dev server with the catalog in
 place and pick the language in Settings. The dev server compiles catalogs
 on the fly; no build step.
 
+### The embedded viewer's strings
+
+The `<hew-viewer>` bundle keeps its strings in
+`app/src/viewer/embedStrings.ts`, one entry per shipped locale with about
+twenty short strings: the buttons, the five error messages, and the
+default names for unnamed parts. The same viewer inside the Library takes
+its text from the catalogs, so most of these strings exist in both places
+and should read the same in both.
+
+- Every shipped locale needs every key, written out in full.
+  `embedStrings.test.ts` fails when a key is missing or blank; nothing
+  falls back to English key by key.
+- `{n}` in `Object {n}` and its siblings is the part's number. Keep it;
+  the test fails when it is lost or added.
+- Use the catalog's wording for a string that is in both.
+
+A pull request that updates a language may change this file along with
+the `.po` file and the glossary.
+
 ## How the app picks a language
 
 The Language tab in the Settings window (a Language card on the Windows
@@ -249,7 +272,9 @@ and katakana are not treated as equivalent.
    `shells/tauri/src-tauri/locales/menu.<locale>.json`, commit it, and
    add it to `MENU_LOCALES` in `shells/tauri/src-tauri/src/menu_labels.rs`
    so the shell embeds it. `nativeMenuParity.test.ts` fails if the three
-   lists disagree or the JSON is stale.
+   lists disagree or the JSON is stale. Add the locale's entry to
+   `EMBED_STRINGS` in `app/src/viewer/embedStrings.ts` in the same change;
+   `embedStrings.test.ts` fails for a shipped locale without one.
 5. Add a changelog entry naming the translator.
 
 Right-to-left languages are not supported yet. The layout does not mirror,
@@ -285,5 +310,7 @@ Recent menu and window titles are shown verbatim.
   catalog cannot be read or holds no messages does.
 - Oxlint with the Lingui rules reports nothing.
 - The generated native-menu JSON matches the catalogs.
+- `embedStrings.test.ts` finds every key of the embedded viewer's table
+  in every shipped locale.
 - Playwright runs pinned to English; one smoke test runs in the
   pseudo-locale and screenshots the main surfaces.

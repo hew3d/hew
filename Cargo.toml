@@ -10,6 +10,7 @@ members = [
     "crates/inference",
     "crates/tessellate",
     "crates/wasm-api",
+    "crates/wasm-viewer",
     "crates/mesh-heal",
     "crates/mesh-export",
     "crates/dae-import",

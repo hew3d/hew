@@ -43,7 +43,9 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { V3 } from '../viewport/geoHelpers'
 import { applyAffine3x4, rayPlaneIntersect, transformNormalThroughPose } from '../viewport/geoHelpers'
 import { parseKernelErrorCode } from '../kernelErrors'
-import { pickNudgeRad, pickPolicyGeneration, pickRenderMode } from './pickPolicy'
+import { PICK_NUDGE_PX, PICK_NUDGE_RAD, pickNudgeRad, pickPolicyGeneration, pickRenderMode } from './pickPolicy'
+
+export { PICK_NUDGE_PX, PICK_NUDGE_RAD } from './pickPolicy'
 
 /** May the face on `object` (hit through `instance`, when the ray struck
  *  instanced geometry) be drawn on directly? */
@@ -353,21 +355,6 @@ export function ineligibleFacePlane(
     face: { object: raw.object, face: raw.face, instance: raw.instance ?? null, boundary: false, offObject: false },
   }
 }
-
-/** Angular nudge of the boundary probes in `FacePickCache.faceThrough`
- *  under perspective — about a pixel and a half of a 45° view on a 720 px
- *  canvas, so a probe lands on the face beside an edge without reaching
- *  anything a hand would not have aimed at. Also the lean dead zone
- *  (view-plane design §4.2): a cursor closer than this to the snapped point
- *  gives no reading of which way it leans. Parallel projection derives the
- *  same on-screen width from `PICK_NUDGE_PX` (`pickNudgeRad`). */
-export const PICK_NUDGE_RAD = 0.002
-/** The boundary ring's radius and the lean dead zone in screen pixels —
- *  what `PICK_NUDGE_RAD` spans under perspective, and what `pickNudgeRad`
- *  converts to an angle at the snapped point's distance under parallel
- *  projection, where a fixed angle would be a different number of pixels at
- *  every depth. */
-export const PICK_NUDGE_PX = 1.5
 
 /** Number of boundary probes around the snapped point (45° sectors). */
 const RING_SIZE = 8

@@ -14,7 +14,8 @@
     "src/test/setup.ts",
     "src/test/requiresPreview.ts",
     "e2e/**/*.test.ts",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "vite.viewer.config.ts"
   ],
   // The parent tsconfig.json excludes every *.test.ts(x) (so the app build
   // doesn't try to bundle tests); `extends` inherits that `exclude` verbatim

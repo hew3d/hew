@@ -7,6 +7,12 @@
 #
 #   hew-web-<tag>.tar.gz                    the web app + deploy/ (exactly what
 #                                           .github/workflows/release.yml packs)
+#   hew-viewer-<tag>.zip                    the model viewer for other
+#                                           websites (app/dist-viewer in one
+#                                           hew-viewer/ folder, as the release
+#                                           zips it; its script names the
+#                                           commit it was built from, not
+#                                           <tag>, which has no public source)
 #   hew-relay-<tag>-linux-x86_64.tar.gz     static musl relay + unit + README
 #   hew-relay-<tag>-linux-aarch64.tar.gz    (both architectures, like a release;
 #                                           --x86_64-only skips the arm64 leg)
@@ -81,6 +87,8 @@ HOST_IP="${HOST_IP:-}"
 [ -n "$HOST_IP" ] || { echo "stage-local-release: could not determine this machine's LAN IP (checked en0, then hostname -I) — set it explicitly: HOST_IP=<ip> $0 ..." >&2; exit 1; }
 MIRROR="http://${HOST_IP}:${PORT}"
 
+command -v zip >/dev/null || { echo "stage-local-release: zip is not installed (it packs the model viewer bundle)" >&2; exit 1; }
+
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
 TAG="${TAG:-v${VERSION}-local}"
 
@@ -91,6 +99,17 @@ echo "=== web app → $OUT/hew-web-$TAG.tar.gz ==="
 pnpm --dir shells/web build
 # Same layout as release.yml: dist at the root, deploy/ alongside.
 tar -czf "$OUT/hew-web-$TAG.tar.gz" -C shells/web/dist . -C ../ deploy
+
+echo "=== model viewer bundle → $OUT/hew-viewer-$TAG.zip ==="
+# The web build above left the optimized viewer kernel in place; this ends in
+# the bundle's file list and size check.
+pnpm --dir app build:viewer
+# zip adds to an archive that exists; start from none.
+rm -f "$OUT/hew-viewer-$TAG.zip"
+viewer_stage="$(mktemp -d)"
+cp -R app/dist-viewer "$viewer_stage/hew-viewer"
+(cd "$viewer_stage" && zip -r -X -q "$OUT/hew-viewer-$TAG.zip" hew-viewer)
+rm -rf "$viewer_stage"
 
 pack_relay() { # <rust target> <asset arch>
   local target="$1" arch="$2"

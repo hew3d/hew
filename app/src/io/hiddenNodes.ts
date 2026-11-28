@@ -1,0 +1,155 @@
+/**
+ * What a freshly loaded document hides: the hidden-node and hidden-tag sets
+ * its registries carry, and the walk from those sets to the leaf
+ * object/instance ids a renderer hides. Pure, so the editor, Shop Mode
+ * (both through `io/documentLoad.ts`, which re-exports these) and the
+ * embeddable viewer compute the same union.
+ */
+
+import { collectLeafIds, nodeKey, nodeKindToNumber, nodeRefFromJs, type NodeRef } from '../panels/nodeModel'
+import { isPathUnder, tagPathKey } from '../panels/tagModel'
+
+/** The slice of a kernel `Scene` these read. */
+export interface HiddenScene {
+  tag_meta_paths(): string[]
+  tag_meta_hidden(): Uint8Array
+  user_hidden_kinds(): Uint8Array
+  user_hidden_ids(): BigUint64Array
+  object_ids(): BigUint64Array
+  group_ids(): BigUint64Array
+  instance_ids(): BigUint64Array
+  group_members(group: bigint): { readonly kind: string; readonly id: bigint }[]
+  node_tags(kind: number, id: bigint): string[]
+}
+
+/**
+ * Build the set of tag-path keys marked hidden-by-default in the document's
+ * tag metadata registry (`scene.tag_meta_paths()`/`tag_meta_hidden()`) —
+ * this covers tags no node carries (e.g. an imported `.skp` layer list,
+ * empty layers included), so a hidden empty layer still comes up hidden.
+ * Pure function of `scene`; a freshly loaded document's registries are the
+ * only state it reads.
+ */
+export function seedHiddenTagPathsFromRegistry(scene: HiddenScene): Set<string> {
+  const paths = scene.tag_meta_paths()
+  const hidden = scene.tag_meta_hidden()
+  const seeded = new Set<string>()
+  for (let i = 0; i < paths.length; i++) {
+    if (hidden[i] !== 1) continue
+    const path = paths[i].split('/').map((s) => s.trim()).filter((s) => s.length > 0)
+    if (path.length > 0) seeded.add(tagPathKey(path))
+  }
+  return seeded
+}
+
+/**
+ * Build the set of hidden-node keys (`nodeKey` strings) from the document's
+ * persisted USER-hidden registry (`scene.user_hidden_kinds()`/
+ * `user_hidden_ids()`, manifest v6) — this is how imported `.skp` hidden
+ * groups/components/instances (and a re-opened `.hew` with nodes previously
+ * eye-toggled) arrive, since the hidden-node set itself is session-only
+ * view state that gets reset on every load.
+ */
+export function seedHiddenKeysFromRegistry(scene: HiddenScene): Set<string> {
+  const kinds = scene.user_hidden_kinds()
+  const ids = scene.user_hidden_ids()
+  const kindNames: NodeRef['kind'][] = ['object', 'group', 'instance']
+  const seeded = new Set<string>()
+  for (let i = 0; i < kinds.length; i++) {
+    const kind = kindNames[kinds[i]]
+    if (kind === undefined) continue
+    seeded.add(nodeKey({ kind, id: ids[i] }))
+  }
+  return seeded
+}
+
+/**
+ * Resolve the full renderer-hidden leaf sets (deduplicated object/instance
+ * ids) implied by a hidden-node-key set plus a hidden-tag-path set — the
+ * union walk `App.tsx`'s `pushUnionHidden` runs on every hide-toggle, and
+ * (this refactor's reason for existing here) the SAME walk a shell's
+ * boot-time seed needs to reproduce the editor's exact initial hidden set
+ * from `seedHiddenKeysFromRegistry`/`seedHiddenTagPathsFromRegistry`'s
+ * output, without duplicating the walk per shell.
+ *
+ * Pure function of `scene` plus the two hidden-key sets: no renderer/kernel
+ * side effects. `hiddenKeys` entries are `nodeKey` strings for the
+ * manually-hidden nodes (always `object`/`group`/`instance` — the only
+ * kinds a hide toggle ever targets, so the plain `kind:id` split below never
+ * meets a sketch-scoped `kind:sketch:id` key); `hiddenTagPaths` entries are
+ * `tagPathKey`-encoded path arrays. A hidden GROUP's/tag's coverage expands
+ * through `collectLeafIds`/`isPathUnder` exactly as the live editor's own
+ * eye toggles do. The caller decides what to do with the result — App.tsx
+ * additionally pushes it into the kernel's inference-hide state via
+ * `scene.set_hidden` (so snap/pick skip hidden geometry), a real kernel call
+ * Shop Mode's view-state-only posture never makes; Shop Mode instead feeds
+ * the result straight to `ViewportApi.setHidden`.
+ */
+export function unionHiddenLeafIds(
+  scene: HiddenScene,
+  hiddenKeys: ReadonlySet<string>,
+  hiddenTagPaths: ReadonlySet<string>,
+): { objectIds: bigint[]; instanceIds: bigint[] } {
+  const getGroupMembers = (groupId: bigint): NodeRef[] =>
+    scene.group_members(groupId).map((m) => nodeRefFromJs(m as { kind: string; id: bigint }))
+
+  const hiddenObjectIds: bigint[] = []
+  const hiddenInstanceIds: bigint[] = []
+
+  // --- (a) manual per-node hides ---
+  for (const k of hiddenKeys) {
+    const colonIdx = k.indexOf(':')
+    const kind = k.slice(0, colonIdx) as NodeRef['kind']
+    const id = BigInt(k.slice(colonIdx + 1))
+    const { objectIds, instanceIds } = collectLeafIds({ kind, id }, getGroupMembers)
+    hiddenObjectIds.push(...objectIds)
+    hiddenInstanceIds.push(...instanceIds)
+  }
+
+  // --- (b) tag-path hides ---
+  if (hiddenTagPaths.size > 0) {
+    // Build the current tag list from the scene using first-class tag data.
+    const allNodes = [
+      ...Array.from(scene.object_ids()).map((id) => ({ kind: 'object' as const, id })),
+      ...Array.from(scene.group_ids()).map((id) => ({ kind: 'group' as const, id })),
+      ...Array.from(scene.instance_ids()).map((id) => ({ kind: 'instance' as const, id })),
+    ]
+    const tagged: { node: NodeRef; path: string[] }[] = []
+    for (const raw of allNodes) {
+      const node: NodeRef = raw as NodeRef
+      const kindNum = nodeKindToNumber(node.kind)
+      const rawTags = kindNum >= 0 ? scene.node_tags(kindNum, node.id) : []
+      for (const rawTag of rawTags) {
+        const path = rawTag.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
+        if (path.length > 0) {
+          tagged.push({ node, path })
+        }
+      }
+    }
+
+    // For each hidden tag path, collect all nodes whose tag path is at or
+    // under it — one pass over all tagged nodes.
+    const hiddenAnchorPaths: string[][] = []
+    for (const key of hiddenTagPaths) {
+      try {
+        const parsed = JSON.parse(key)
+        if (Array.isArray(parsed)) hiddenAnchorPaths.push(parsed as string[])
+      } catch { /* invalid key — skip */ }
+    }
+
+    // A node is covered if its tag path is at or under any hidden anchor path.
+    for (const { node, path } of tagged) {
+      const covered = hiddenAnchorPaths.some((anchor) => isPathUnder(path, anchor))
+      if (!covered) continue
+      const { objectIds, instanceIds } = collectLeafIds(node, getGroupMembers)
+      hiddenObjectIds.push(...objectIds)
+      hiddenInstanceIds.push(...instanceIds)
+    }
+  }
+
+  // Deduplicate (a leaf may be covered by multiple hidden paths/tags).
+  return {
+    objectIds: [...new Set(hiddenObjectIds)],
+    instanceIds: [...new Set(hiddenInstanceIds)],
+  }
+}

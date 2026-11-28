@@ -42,11 +42,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The kernel, built once per flavor for the test lanes. --no-opt skips
-  # wasm-opt (see the header). A flavor's two wasm-pack targets compile the
-  # same cargo artifact, so its second build is bindgen only. The packages
-  # are gitignored build outputs; they travel between jobs as one artifact,
-  # target/wasm-flavors/<production|preview>/<web|nodejs>.
+  # The kernel, built once per flavor for the test lanes, and the model
+  # viewer's kernel, which has one build. --no-opt skips wasm-opt (see the
+  # header). A flavor's two wasm-pack targets compile the same cargo
+  # artifact, so its second build is bindgen only. The packages are
+  # gitignored build outputs; they travel between jobs as one artifact,
+  # target/wasm-flavors/<production|preview>/<web|nodejs> and
+  # target/wasm-flavors/viewer/web.
   wasm:
     runs-on: ubuntu-latest
     steps:
@@ -66,6 +68,9 @@ jobs:
         run: |
           scripts/wasm-flavors.sh build preview web --no-opt
           scripts/wasm-flavors.sh build preview nodejs --no-opt
+
+      - name: Build model viewer kernel (web, no wasm-opt)
+        run: scripts/wasm-flavors.sh build-viewer --no-opt
 
       - name: Upload kernel flavors
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,9 +127,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up JS toolchain
         uses: ./.github/actions/setup-js
-      # verify.sh's web lane copies each flavor into app/src/wasm/pkg as it
-      # needs it (scripts/wasm-flavors.sh use), freshening the mtimes so
-      # app/scripts/build-wasm.mjs does not rebuild over it.
+      # verify.sh's web lane copies each flavor into app/src/wasm/pkg, and the
+      # viewer's module into pkg-viewer, as it needs them
+      # (scripts/wasm-flavors.sh use), freshening the mtimes so
+      # app/scripts/build-wasm.mjs does not rebuild over them.
       - name: Download kernel flavors (WASM)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -252,6 +258,12 @@ jobs:
           path: target/wasm-flavors
       - name: Select the ${{ matrix.build }} kernel
         run: scripts/wasm-flavors.sh use ${{ matrix.build }}
+      # The embed specs serve this bundle. Vite is run directly, as in
+      # verify.sh: the module is unoptimized, so sizes are not judged here.
+      - name: Build the model viewer bundle
+        run: |
+          pnpm --dir app exec vite build -c vite.viewer.config.ts
+          node app/scripts/check-viewer-bundle.mjs --no-budgets
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
 
@@ -447,6 +459,7 @@ jobs:
       - name: Build kernel (web target, optimized, production flavor)
         run: |
           scripts/wasm-flavors.sh build production web
+          scripts/wasm-flavors.sh build-viewer
           scripts/wasm-flavors.sh use production
 
       # The shipped module must fit the service worker's precache ceiling
@@ -465,6 +478,26 @@ jobs:
           name: wasm-web-release
           path: app/src/wasm/pkg
           if-no-files-found: error
+
+      - name: Upload optimized model viewer kernel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-viewer-release
+          path: app/src/wasm/pkg-viewer
+          if-no-files-found: error
+
+      # The model viewer's size budgets, judged on the optimized module, the
+      # one a release zips: the gate's own bundle build uses the unoptimized
+      # kernel, whose size means nothing. `build:viewer` ends in
+      # app/scripts/check-viewer-bundle.mjs, which holds the file list and
+      # the budgets; a budget is raised only by the maintainer. It uses the
+      # viewer kernel `use production` just put in place, whose mtimes are
+      # fresh, so nothing is compiled again here.
+      - name: Set up JS toolchain
+        uses: ./.github/actions/setup-js
+
+      - name: Model viewer bundle fits its size budgets
+        run: pnpm --dir app build:viewer
 
   # beta.hew3d.com — the pre-release copy of main for testers. Every push to
   # main that passes the WHOLE workflow is deployed here, so testers see
@@ -504,7 +537,7 @@ jobs:
       - name: Set up JS toolchain
         uses: ./.github/actions/setup-js
 
-      # The size-optimized kernel built in parallel by `wasm-release`. Freshen
+      # The size-optimized modules built in parallel by `wasm-release`. Freshen
       # the mtimes so app/scripts/build-wasm.mjs sees it as newer than the
       # sources and does not rebuild it (a wasm-pack build is ~7 minutes,
       # almost all of it wasm-opt).
@@ -513,8 +546,13 @@ jobs:
         with:
           name: wasm-web-release
           path: app/src/wasm/pkg
+      - name: Download optimized model viewer kernel (WASM)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-viewer-release
+          path: app/src/wasm/pkg-viewer
       - name: Freshen kernel package mtimes
-        run: find app/src/wasm/pkg -type f -exec touch {} +
+        run: find app/src/wasm/pkg app/src/wasm/pkg-viewer -type f -exec touch {} +
 
       # beta.hew3d.com is a production build: the production module, and no
       # preview flag in the environment of the app build below.

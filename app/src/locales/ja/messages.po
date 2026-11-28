@@ -1301,6 +1301,10 @@ msgstr ""
 msgid "3"
 msgstr ""
 
+#: src/viewer/LibraryViewer.tsx
+msgid "3D isn't available in this browser."
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "3d print"
 msgstr ""
@@ -1315,6 +1319,10 @@ msgstr ""
 #: src/panels/dockLogic.ts
 #: src/panels/MenuBar.tsx
 msgid "3D Text…"
+msgstr ""
+
+#: src/viewer/LibraryViewer.tsx
+msgid "3D view"
 msgstr ""
 
 #: src/palette/registry.ts
@@ -1917,6 +1925,16 @@ msgstr ""
 #: src/viewport/ViewDie.tsx
 msgctxt "view"
 msgid "Back"
+msgstr ""
+
+#. Button in the 3D viewer: leave the group or component; its name follows
+#: src/viewer/LibraryViewer.tsx
+msgctxt "viewer button"
+msgid "Back"
+msgstr ""
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Back to Library"
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
@@ -4495,6 +4513,12 @@ msgstr ""
 msgid "Fit"
 msgstr ""
 
+#. Button in the 3D viewer: frame the whole model
+#: src/viewer/LibraryViewer.tsx
+msgctxt "viewer button"
+msgid "Fit"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "Fit the camera to all scene geometry."
 msgstr ""
@@ -6231,6 +6255,7 @@ msgstr ""
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/settings/FluentSettingsPage.tsx
+#: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
 msgstr ""
 
@@ -7340,6 +7365,10 @@ msgstr ""
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "Nothing to share yet — the document is empty."
+msgstr ""
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Nothing to show"
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -11797,6 +11826,10 @@ msgstr ""
 msgid "This file is damaged and can't be opened."
 msgstr ""
 
+#: src/viewer/LibraryViewer.tsx
+msgid "This file is damaged and can't be shown."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This file is missing some of its data and can't be opened."
 msgstr ""
@@ -11877,6 +11910,10 @@ msgstr ""
 msgid "This is the component's only member — deleting it would leave every instance empty. Delete the instances instead, or add another member first."
 msgstr ""
 
+#: src/viewer/LibraryViewer.tsx
+msgid "This isn't a Hew file."
+msgstr ""
+
 #: src/library/sourceMessages.ts
 msgid "This item cannot be updated from this source."
 msgstr ""
@@ -11911,6 +11948,10 @@ msgstr ""
 
 #: src/panels/ImportingOverlay.tsx
 msgid "This may take a moment for large files."
+msgstr ""
+
+#: src/viewer/LibraryViewer.tsx
+msgid "This model couldn't be loaded."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -12363,6 +12404,10 @@ msgstr ""
 
 #: src/log/RenderStatsReadout.tsx
 msgid "tri {triangles}"
+msgstr ""
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Try again"
 msgstr ""
 
 #: src/settings/ControlsPane.tsx
@@ -12920,6 +12965,12 @@ msgstr ""
 msgid "View"
 msgstr ""
 
+#: src/panels/library/LibraryDetailPane.tsx
+#: src/panels/library/LibraryMenu.tsx
+#: src/panels/LibraryDialog.tsx
+msgid "View in 3D"
+msgstr ""
+
 #: src/shop/DocumentMenu.tsx
 msgid "View in AR…"
 msgstr ""
@@ -13142,6 +13193,7 @@ msgstr ""
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/viewer/LibraryViewer.tsx
 msgid "X-ray"
 msgstr ""
 

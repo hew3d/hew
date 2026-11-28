@@ -352,6 +352,43 @@ impl Document {
         Ok(out)
     }
 
+    /// The placement of `object` under the world instance `instance` that
+    /// stands for it where one answer is wanted: the first one drawn, in
+    /// [`Document::occurrences`] order, else the first one at all; `None`
+    /// when `object` is not placed under `instance`.
+    ///
+    /// A placement is drawn by [`Document::expanded_def_placements_shown`]'s
+    /// rule (nothing on its way through the definition is user-hidden or on
+    /// a hidden tag) and only while `instance` is: as there, the placing
+    /// instance's own state is the caller's, given as `instance_drawn`.
+    ///
+    /// # Errors
+    /// As [`Document::occurrences`]: [`DocumentError::UnknownInstance`] when
+    /// `instance` is not a listable world instance, and
+    /// [`DocumentError::TooManyOccurrences`].
+    pub fn drawn_occurrence_under(
+        &self,
+        instance: InstanceId,
+        object: ObjectId,
+        instance_drawn: bool,
+    ) -> Result<Option<Occurrence>, DocumentError> {
+        let root = (Vec::new(), NodeId::Instance(instance));
+        let mut rows = self.occurrences(Some(&[root]), true)?;
+        rows.retain(|r| r.node == NodeId::Object(object));
+        let drawn = |row: &Occurrence| {
+            instance_drawn
+                && row
+                    .path
+                    .iter()
+                    .skip(1)
+                    .map(|&i| NodeId::Instance(i))
+                    .chain(std::iter::once(row.node))
+                    .all(|node| !self.node_effectively_hidden(node))
+        };
+        let pick = rows.iter().position(drawn).unwrap_or(0);
+        Ok(rows.into_iter().nth(pick))
+    }
+
     /// A node's containing group as recorded, live or not.
     fn raw_parent(&self, node: NodeId) -> Option<GroupId> {
         match node {

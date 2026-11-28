@@ -23,7 +23,8 @@ const FORBIDDEN: &[&str] = &[
     ".elapsed()",
 ];
 
-/// Crates linked into `wasm-api` (its Cargo.toml dependencies) plus itself.
+/// Crates linked into `wasm-api` (its Cargo.toml dependencies) plus itself,
+/// and the model viewer's boundary crate (docs/design/model-viewer.md D6).
 const CRATES: &[&str] = &[
     "api",
     "kernel",
@@ -41,6 +42,7 @@ const CRATES: &[&str] = &[
     "mesh-heal",
     "sources",
     "wasm-api",
+    "wasm-viewer",
 ];
 
 /// `text` without its test-only code: every `#[cfg(test)]` item — a whole

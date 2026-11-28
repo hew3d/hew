@@ -53,8 +53,11 @@ build it first when it is missing, older than its sources, or the wrong
 flavor for the command (`app/scripts/build-wasm.mjs`). The dev server is a
 preview build unless `HEW_PREVIEW=0` is set, so it gets the preview kernel;
 see [Preview features](#preview-features). The first build compiles the
-kernel crates and takes several minutes. `cargo build --workspace` builds
-every crate natively and is not needed to run the app.
+kernel crates and takes several minutes. The same two commands build the
+model viewer's read-only kernel (`crates/wasm-viewer`) into
+`app/src/wasm/pkg-viewer`; it has one build, with no preview flavor.
+`cargo build --workspace` builds every crate natively and is not needed to
+run the app.
 
 Before every commit, run the fast verification script:
 
@@ -65,7 +68,12 @@ scripts/verify.sh
 It covers Rust formatting and Clippy (with warnings denied), the whole Rust
 test suite, a WASM build of the kernel (without `wasm-opt`; CI builds the
 size-optimized module that ships), the app's type-check/test/build steps, and
-the Tauri host crate's fmt/clippy. It is deliberately dependency-light and
+the Tauri host crate's fmt/clippy. It also builds the model viewer's bundle
+for other websites and checks which files it holds, without judging their
+sizes: the kernel in that build is unoptimized. CI's `wasm-release` job and
+the release workflow run `pnpm --dir app build:viewer` on the optimized
+module, and that command fails when `hew-viewer.wasm` passes 650 KB gzipped
+or `hew-viewer.js` passes 450 KB. It is deliberately dependency-light and
 fast, so it does **not** run the browser- and runner-heavy CI lanes — the
 replay gate and the Playwright E2E suite. A green `verify.sh` is therefore
 necessary but not sufficient for a green CI run.
@@ -143,6 +151,11 @@ crates/headless-render/ the renderers behind hew.view.snapshot and
 crates/pdfwrite/      hand-written PDF 1.4 writer for Save PDF… and the
                       headless hew.print.pdf
 crates/wasm-api/      wasm-bindgen surface exposing the kernel to the UI
+crates/wasm-viewer/   the model viewer's wasm-bindgen surface: a second,
+                      read-only build of the kernel that loads a .hew
+                      file, tessellates, picks and reports part sizes,
+                      for the Library's View in 3D and the <hew-viewer>
+                      bundle
 crates/hew-relay/     self-hostable "Open on Phone" relay binary (axum;
                       speaks workers/share-relay's contract)
 crates/library/       the Hew Library's on-disk layout (folder resolution,
@@ -259,7 +272,8 @@ this list.
 
 1. **Kernel purity.** `crates/kernel`, `crates/inference`, and
    `crates/tessellate` never depend on UI, rendering, filesystem, or network
-   crates. The WASM boundary lives only in `crates/wasm-api`.
+   crates. The WASM boundary lives only in `crates/wasm-api` and
+   `crates/wasm-viewer`.
 2. **Invariant checking.** Every public kernel mutation runs the topology
    validator in debug builds (manifold edges, closed face loops, consistent
    watertightness flags, no orphan half-edges). A new mutation ships with
@@ -399,9 +413,17 @@ quietly wrong.
 
 ## 5. The WASM boundary
 
-`crates/wasm-api` is the only place the kernel is exposed to the outside
-world (rule 1), and its public surface changes only with the discussion
-rule 8 requires. The boundary follows a small set of conventions; extend
+`crates/wasm-api` and `crates/wasm-viewer` are the only places the kernel
+is exposed to the outside world (rule 1). `wasm-api` is the app's boundary,
+and its public surface changes only with the discussion rule 8 requires.
+`wasm-viewer` is the model viewer's: a read-only `Scene` with the load,
+render, pick, structure and part-size methods the viewer calls, under the
+same names and shapes as `wasm-api`, plus `member_part_frame_json`. It has
+no recording, replay, sessions, undo, importers or exporters. A method
+body there converts types and nothing else; logic both crates need lives
+in `kernel`, `inference` or `tessellate`, and a parity test in
+`crates/wasm-viewer/tests/` compares the two `Scene`s over the fixture
+corpus. The boundary follows a small set of conventions; extend
 it by matching them, not by inventing new ones per method.
 
 - **State lives inside the module.** The kernel's `Document` is the
@@ -539,7 +561,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 HEW_PREVIEW=1 cargo clippy / cargo test   (the crates the flag changes)
 scripts/wasm-flavors.sh build production web --no-opt; ... build preview web --no-opt
+scripts/wasm-flavors.sh build-viewer --no-opt
 pnpm --dir app typecheck && pnpm --dir app test (both builds) && pnpm --dir app build
+vite build -c vite.viewer.config.ts && node app/scripts/check-viewer-bundle.mjs --no-budgets
 pnpm --dir site check && pnpm --dir site build
 ```
 
@@ -777,6 +801,7 @@ browser smoke set narrows which specs run, never which builds). By hand:
 ```
 cargo test -p api                       # production
 HEW_PREVIEW=1 cargo test -p api         # preview
+scripts/wasm-flavors.sh build-viewer --no-opt   # one build; `use` needs it
 scripts/wasm-flavors.sh build preview web --no-opt
 scripts/wasm-flavors.sh use preview     # app/src/wasm/pkg is the preview module
 HEW_PREVIEW=1 pnpm --dir app dev

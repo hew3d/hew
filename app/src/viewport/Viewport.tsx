@@ -32,6 +32,7 @@ import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js'
 import { updateFatLineResolutions } from './fatLine'
+import { CANVAS_CLEAR_COLOR, MODEL_LIGHT_RIG, MODEL_SUN_POSITION } from './sceneLook'
 import { type PartFrame, buildPartAxes, editedInstance, disposePartAxes, framesForSelection, setPartAxesResolution, updatePartAxesScale } from './partAxes'
 import { getShowPartAxes } from '../settings/view'
 import { RenderScheduler } from './renderScheduler'
@@ -57,10 +58,15 @@ import { viewTurnEye, viewTurnRotation } from './viewTurn'
 import { PLANE_PIPS, cursorPlaneOf, pipClickAction, pipEnabledFor, pipWillReleaseFor, type PipContext } from './drawPlanePips'
 import { SnapService } from './snapService'
 import { SceneRenderer, type AnnotationDrawing, type RefreshTouched, type RenderMode } from './SceneRenderer'
+import { appSceneEnv } from './appSceneEnv'
+import { buildAncestorChain, computeLitInstances, resolvePickToSelectable } from './pickResolve'
+export { buildAncestorChain, computeLitInstances, resolvePickToSelectable } from './pickResolve'
 import { expandByVisibleObject } from './visibleBounds'
 import { SectionManager, rescaleSectionPlane } from './sectionManager'
 import { isVisiblePartSnap, isClearFaceSnap, classifyTapeHold } from './tapePartsGate'
 import * as inputRecorder from '../recording/inputRecorder'
+import { isViewerEvent } from '../viewer/viewerRoot'
+import { isHeldModifierKey } from './heldModifierKey'
 import { ToolController } from '../tools/ToolController'
 import type { ToolContext, ToolRegistration } from '../tools/toolRegistration'
 import { toolRegistration } from '../tools/registrations'
@@ -1898,131 +1904,6 @@ function updateAxisResolution(group: THREE.Group, width: number, height: number)
 }
 
 /**
- * Walk the ancestor chain of a picked node up to (and including) any groups,
- * and return the array [pickedNode, ...parentGroupIds from innermost to
- * outermost]. The chain is rooted at the picked node itself: when the pick
- * carries an instance id (the ray hit instanced geometry), the chain starts
- * at that instance (kind 2) and walks group parents from there; otherwise it
- * starts at the leaf object as before. Rooting at the instance (rather than
- * the definition-member object, which has no doc-tree parent of its own) is
- * what lets a nested instance resolve up to its outermost wrapper group.
- */
-export function buildAncestorChain(wasmScene: WasmScene, objectId: bigint, instanceId?: bigint): NodeRef[] {
-  if (instanceId !== undefined) {
-    const chain: NodeRef[] = [{ kind: 'instance', id: instanceId }]
-    let parentId = wasmScene.node_parent(2, instanceId)
-    while (parentId !== undefined) {
-      chain.push({ kind: 'group', id: parentId })
-      parentId = wasmScene.node_parent(1, parentId)
-    }
-    return chain
-  }
-  const chain: NodeRef[] = [{ kind: 'object', id: objectId }]
-  let parentId = wasmScene.node_parent(0, objectId)
-  while (parentId !== undefined) {
-    chain.push({ kind: 'group', id: parentId })
-    parentId = wasmScene.node_parent(1, parentId)
-  }
-  return chain
-}
-
-/**
- * Resolve a pick to the selectable NodeRef given the active context path.
- *
- * Both the top-level and inside-a-group cases root the ancestor chain at the
- * picked node itself (the instance, if the ray hit instanced geometry;
- * otherwise the leaf object) via `buildAncestorChain`, so a nested instance
- * resolves the same way a nested plain object does.
- *
- * - Top level (ctx empty): selectable = outermost ancestor in the chain — a
- *   top-level instance/object resolves to itself; a nested one resolves to
- *   its outermost wrapper group.
- * - Inside instance I (deepest ctx node is instance I):
- *   - pick must be inside I → return the picked definition-member object
- *   - pick is not inside I → null (out of scope)
- * - Inside group G: selectable = direct child of G in the ancestor chain
- *   (may be a group, an instance, or a plain object).
- * - Inside world object O: out-of-scope picks return null.
- *
- * `sessionScope`, when non-null, is the nodeKey set (`treeModel.nodeKey`) of
- * every node currently "inside" the open, innermost session frame
- * (docs/design/group-session.md) — a session keeps `activeContext` empty
- * while it alone is open (component-edit-parity's "explode session" phase —
- * it edits at the top level, not through a pushed context; an object
- * context CAN sit on top of a session now, in which case the resolver's own
- * `activeContext`-nonzero branches take over and this scope check never
- * runs), so scoping is layered on top of the ordinary top-level resolution
- * here rather than threaded through a new `EditContext` kind. A component
- * session's scope is always plain objects (grouping/component/instance
- * creation are kernel-refused while a component frame is open); a group
- * session's scope can be any node kind (its direct members surface to the
- * top level verbatim — objects, nested groups, or instances), so the check
- * is a plain nodeKey membership test rather than the object-id-only,
- * kind-narrowed check this used before groups existed. `undefined`/omitted
- * preserves the pre-session behavior exactly, so every existing caller (and
- * test) that doesn't pass it is unaffected.
- */
-export function resolvePickToSelectable(
-  wasmScene: WasmScene,
-  pickedObjectId: bigint,
-  activeContext: NodeRef[],
-  pickedInstanceId?: bigint,
-  sessionScope?: Set<string> | null,
-): NodeRef | null {
-  const resolved = resolvePickToSelectableUnscoped(
-    wasmScene, pickedObjectId, activeContext, pickedInstanceId,
-  )
-  if (sessionScope == null) return resolved
-  if (resolved === null || !sessionScope.has(nodeKey(resolved))) return null
-  return resolved
-}
-
-function resolvePickToSelectableUnscoped(
-  wasmScene: WasmScene,
-  pickedObjectId: bigint,
-  activeContext: NodeRef[],
-  pickedInstanceId?: bigint,
-): NodeRef | null {
-  if (activeContext.length === 0) {
-    // Top level: root the chain at the picked node itself (the instance, if
-    // the pick hit instanced geometry; otherwise the leaf object), walk group
-    // parents up, and return the outermost ancestor. A top-level instance has
-    // no group parent, so its chain is length 1 and it resolves to itself; a
-    // nested instance resolves to its outermost wrapper group.
-    const chain = buildAncestorChain(wasmScene, pickedObjectId, pickedInstanceId)
-    return chain[chain.length - 1]
-  }
-
-  const deepest = activeContext[activeContext.length - 1]
-
-  if (deepest.kind === 'instance') {
-    // Inside a component's editing context: only that instance's members are in scope.
-    if (pickedInstanceId === deepest.id) {
-      // The pick is inside the entered instance — the selectable is the definition member.
-      return { kind: 'object', id: pickedObjectId }
-    }
-    return null
-  }
-
-  if (deepest.kind === 'object') {
-    // Inside an object's edit context: picking other objects is out of scope
-    return null
-  }
-
-  // Inside group G: find the direct child of G in the instance-rooted ancestor
-  // chain (same rooting as the top-level case) — the direct child may be a
-  // group, an instance, or a plain object.
-  const chain = buildAncestorChain(wasmScene, pickedObjectId, pickedInstanceId)
-  for (let i = 0; i < chain.length - 1; i++) {
-    if (chain[i + 1].kind === 'group' && chain[i + 1].id === deepest.id) {
-      return chain[i]
-    }
-  }
-  // G is not an ancestor of this object → click outside context
-  return null
-}
-
-/**
  * True when the keyboard belongs to a text field or a dialog rather than to
  * the viewport: the key landed on an input, textarea, or contenteditable
  * element, or a `role="dialog"` is open (so a key that arrives on the page
@@ -2301,45 +2182,6 @@ export function explodeInstanceOperand(wasmScene: WasmScene, instance: NodeRef):
       message: kernelErrorMessage(code ?? 'Unknown', rawMsg),
     }
   }
-}
-
-/**
- * The instance ids that must stay individually lit (materialized + full
- * opacity) for the current `activeContext` breadcrumb — passed to
- * `SceneRenderer.setActiveContext` as `litInstances`.
- *
- * Derived from the WHOLE chain, not just the deepest node (delta-review
- * Finding 2 / Finding 3 on component-edit-parity.md's original Finding 2
- * fix):
- * - Every 'instance' node ANYWHERE in the chain stays lit. The original fix
- *   only checked the deepest node, so double-clicking a definition member
- *   while already inside an instance context — `[..., instance, object]`,
- *   deepest is 'object' — lost the enclosing instance's highlight and the
- *   edited member dimmed right along with everything else.
- * - When the deepest node is a 'group', the group's own member INSTANCES
- *   light up too (recursively, through nested groups) — previously only
- *   leaf OBJECTS were lit for a group context (`activeLitSet`), so a
- *   component instance placed directly in the entered group rendered
- *   dimmed as if it were outside the context. Their def-sketch groups
- *   follow for free: `_applySketchIsolation` keys off this same set.
- *
- * Returns `null` (not an empty Set) when no instance qualifies, matching
- * the "no restriction" convention `SceneRenderer.setActiveContext` expects.
- */
-export function computeLitInstances(wasmScene: WasmScene, activeContext: NodeRef[]): Set<bigint> | null {
-  if (activeContext.length === 0) return null
-  const lit = new Set<bigint>()
-  for (const node of activeContext) {
-    if (node.kind === 'instance') lit.add(node.id)
-  }
-  const deepest = activeContext[activeContext.length - 1]
-  if (deepest.kind === 'group') {
-    const { instanceIds } = collectLeafIds(deepest, (groupId) =>
-      wasmScene.group_members(groupId).map(nodeRefFromJs),
-    )
-    for (const id of instanceIds) lit.add(id)
-  }
-  return lit.size > 0 ? lit : null
 }
 
 /** The live document's answers `highlightSetsFor` needs. */
@@ -3032,15 +2874,6 @@ export default function Viewport({
         el.appendChild(softwareNotice)
       }
     }
-    // Canvas clear color — theme-aware. Matches --surface-canvas-page: dark is the exact
-    // token hex; light approximates the CSS gradient with its middle stop
-    // (a flat WebGL clear color can't reproduce a gradient).
-    // "Sky" — lighter than the ground plane's own tint (GROUND_TINT below) in
-    // both themes, so there's a visible horizon even where the grid has no
-    // lines. Dark sky reuses
-    // --surface-window (a shade lighter than --surface-canvas-page); light
-    // sky is the lightest stop of the CSS gradient token.
-    const CANVAS_CLEAR_COLOR: Record<'light' | 'dark', number> = { dark: 0x15181d, light: 0xf2f5f9 }
     // The single resolved-theme read for this mount: `getResolvedTheme()`
     // queries `matchMedia` when the setting is 'auto', so it is read ONCE
     // here (not re-read at every one-time init call below) and kept current
@@ -3140,29 +2973,12 @@ export default function Viewport({
       return basis
     }
 
-    // Lights — theme-aware intensities. Dark keeps the original dim rig: its
-    // low floor is what makes the dark viewport read as deliberately muted.
-    // Light is tuned so a face square to the sun totals a surface multiplier
-    // of ~1.0 — it renders its authored material color at full value
-    // (SketchUp's look: white is 255, not grey) — with a high ambient floor
-    // so no face falls into murk.
-    //
-    // The ×π: three r155+ interprets light intensity in physical units — the
-    // Lambert BRDF divides irradiance by π — so an intensity of 1 lights a
-    // white face to only 1/π (~0.32, i.e. 153 grey). Scaling by π makes each
-    // value below read as the effective surface multiplier it produces;
-    // verified against screen pixels with the Digital Color Meter approach
-    // (a white face square to the sun measures 255, a shaded one ~221).
-    // Dark's values stay raw (sub-physical) on purpose — that IS its mute.
-    const MODEL_LIGHT_RIG: Record<'light' | 'dark', { ambient: number; directional: number }> = {
-      dark: { ambient: 0.4, directional: 0.9 },
-      light: { ambient: 0.72 * Math.PI, directional: 0.55 * Math.PI },
-    }
+    // Lights: theme-aware intensities (sceneLook.ts).
     const initialRig = MODEL_LIGHT_RIG[currentTheme]
     const ambient = new THREE.AmbientLight(0xffffff, initialRig.ambient)
     threeScene.add(ambient)
     const dirLight = new THREE.DirectionalLight(0xffffff, initialRig.directional)
-    dirLight.position.set(3, -5, 8)
+    dirLight.position.set(...MODEL_SUN_POSITION)
     threeScene.add(dirLight)
 
     // Ground plane: an effectively-infinite, zoom-adaptive shader grid
@@ -3272,7 +3088,7 @@ export default function Viewport({
     })
 
     // ------------------------------------------------------------------ scene renderer
-    const sceneRenderer = new SceneRenderer(threeScene, wasmScene)
+    const sceneRenderer = new SceneRenderer(threeScene, wasmScene, appSceneEnv())
     sceneRendererRef.current = sceneRenderer
     // A selected thing that is locked (or sits inside something locked)
     // draws its edges red instead of orange.
@@ -9696,7 +9512,12 @@ export default function Viewport({
     // later Shift tap would "restore" the wrong base and flip a still-live
     // orbit into a pan with no modifier held (adversarial review finding).
     // `ev.buttons` on a pointerup is the set STILL held after this release.
+    // A model viewer (the Library's 3D view) sits in this window, and these
+    // listeners are the window's: each one that would act on a press or a key
+    // leaves an event from inside a viewer alone (design model-viewer D34).
+    // Releases that only clear held state still pass.
     function onCameraPointerDown(ev: PointerEvent): void {
+      if (isViewerEvent(ev)) return
       if (cameraPointerDown) return
       cameraPointerDown = true
       activeDragBase = baseBindingFor(ev.button, controls.mouseButtons.LEFT)
@@ -9997,6 +9818,7 @@ export default function Viewport({
       if (switchDragTo(controls, want, lastPointerClient.x, lastPointerClient.y)) scheduleRender()
     }
     function onShiftKeyDown(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
       if (ev.key !== 'Shift') return
       switchLiveDragForShift(true)
       // Move's Shift-held axis lock, and the draw tools' idle plane pin
@@ -10092,6 +9914,7 @@ export default function Viewport({
     // is a hold, not a tap: reset the clean-tap trackers so the eventual
     // release doesn't flip Scale's anchor / Push/Pull's mode.
     function onPreciseModifierKeyDown(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
       if ((ev.key !== 'Control' && ev.key !== 'Meta') || ev.repeat) return
       preciseOrbitHeld = true
       setPreciseOrbit(controls, true)
@@ -10171,9 +9994,18 @@ export default function Viewport({
     const multiClick = new MultiClickTracker()
     const ctrlTap = new CleanModifierTap<Tool>((key) => key === 'Control')
     function onCtrlKeyDown(ev: KeyboardEvent): void {
+      // A tap armed outside is over once a key lands in a viewer.
+      if (isViewerEvent(ev)) {
+        ctrlTap.reset()
+        return
+      }
       ctrlTap.onKeyDown(ev, toolController.activeTool)
     }
     function onCtrlKeyUp(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) {
+        ctrlTap.reset()
+        return
+      }
       const armedTool = ctrlTap.onKeyUp(ev, toolController.activeTool)
       if (armedTool === null) return
       if ('toggleCenterAnchor' in armedTool) {
@@ -10223,9 +10055,17 @@ export default function Viewport({
     // Meta on every platform.
     const modeModifierTap = new CleanModifierTap<Tool>((key) => key === 'Control' || key === 'Meta')
     function onModeModifierKeyDown(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) {
+        modeModifierTap.reset()
+        return
+      }
       modeModifierTap.onKeyDown(ev, toolController.activeTool)
     }
     function onModeModifierKeyUp(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) {
+        modeModifierTap.reset()
+        return
+      }
       const armedTool = modeModifierTap.onKeyUp(ev, toolController.activeTool)
       if (armedTool === null) return
       if ('toggleExtrudeAsNew' in armedTool) {
@@ -10266,6 +10106,7 @@ export default function Viewport({
     // (macOS) both work, per this codebase's `metaKey || ctrlKey` convention
     // (see platform.ts).
     function onGuideSuppressKeyDown(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
       if (ev.key !== 'Control' && ev.key !== 'Meta') return
       const at = toolController.activeTool
       if ('setGuideCreationSuppressed' in at) {
@@ -10306,6 +10147,7 @@ export default function Viewport({
     // THIS handler is the one that changed the cursor.
     let paintEyedropperActive = false
     function onAltKeyDown(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
       if ((ev.key === 'Control' || ev.key === 'Meta') && ev.altKey) return
       if (ev.key !== 'Alt') return
       const at = toolController.activeTool
@@ -10340,11 +10182,18 @@ export default function Viewport({
     // Registered tools' own modifier holds (Fillet's Alt tap and Ctrl hold):
     // the active tool's registration reads the real key events.
     function onRegisteredToolKeyDown(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
       const active = activeRegistration()
       active?.reg.onKeyDown?.(active.tool, ev, toolContext)
     }
     function onRegisteredToolKeyUp(ev: KeyboardEvent): void {
       const active = activeRegistration()
+      // A held modifier let go in a viewer is no tap: the tool forgets the
+      // hold. Other keys from a viewer are the viewer's, not the tool's.
+      if (isViewerEvent(ev)) {
+        if (isHeldModifierKey(ev.key)) active?.reg.onWindowBlur?.(active.tool)
+        return
+      }
       active?.reg.onKeyUp?.(active.tool, ev, toolContext)
     }
     window.addEventListener('keydown', onRegisteredToolKeyDown)
@@ -10493,7 +10342,9 @@ export default function Viewport({
       publishSnapCues(cueSnap, activeTool)
     }
     function onPrecisionKey(ev: KeyboardEvent): void {
-      applyPrecision(precisionHeld(ev))
+      const held = precisionHeld(ev)
+      if (held && isViewerEvent(ev)) return
+      applyPrecision(held)
     }
     function onWindowBlurClearsPrecision(): void {
       // A blur (Cmd-Tab, devtools, another window) swallows the keyup that
@@ -10757,9 +10608,11 @@ export default function Viewport({
       )
     }
     function onKeyDownRecord(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
       inputRecorder.recordKey('keydown', ev)
     }
     function onKeyUpRecord(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
       inputRecorder.recordKey('keyup', ev)
     }
     window.addEventListener('keydown', onKeyDownRecord)
@@ -12406,6 +12259,7 @@ export default function Viewport({
     const onPointerUpTracked = (ev: PointerEvent) => { heldButtons = ev.buttons; onPointerUp(ev); reportToolHint(); refreshAcquireHover() }
     const onDoubleClickTracked = (ev: MouseEvent) => { onDoubleClick(ev); reportToolHint() }
     const onKeyDownTracked = (ev: KeyboardEvent) => {
+      if (isViewerEvent(ev)) return
       onKeyDown(ev)
       reportToolHint()
       // Typing in a dock or panel field is not a viewport key: no re-pick
@@ -12945,6 +12799,7 @@ export default function Viewport({
       return 'capturingInput' in tool && (tool as { capturingInput(): boolean }).capturingInput()
     }
     function onFlyKeyDownCapture(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
       if (!flyEngaged()) return
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return
       if (flyKeyBelongsElsewhere(ev)) return

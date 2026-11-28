@@ -1274,6 +1274,10 @@ msgstr "2"
 msgid "3"
 msgstr "3"
 
+#: src/viewer/LibraryViewer.tsx
+msgid "3D isn't available in this browser."
+msgstr "3D ist in diesem Browser nicht verfügbar."
+
 #: src/palette/registry.ts
 msgid "3d print"
 msgstr "3D-Druck"
@@ -1289,6 +1293,10 @@ msgstr "3D-Text"
 #: src/panels/MenuBar.tsx
 msgid "3D Text…"
 msgstr "3D-Text …"
+
+#: src/viewer/LibraryViewer.tsx
+msgid "3D view"
+msgstr "3D-Ansicht"
 
 #: src/palette/registry.ts
 msgid "3mf"
@@ -1877,6 +1885,16 @@ msgstr "Zurück"
 msgctxt "view"
 msgid "Back"
 msgstr "Hinten"
+
+#. Button in the 3D viewer: leave the group or component; its name follows
+#: src/viewer/LibraryViewer.tsx
+msgctxt "viewer button"
+msgid "Back"
+msgstr "Zurück"
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Back to Library"
+msgstr "Zurück zur Bibliothek"
 
 #: src/i18n/nativeMenu.ts
 #: src/palette/curveEntries.ts
@@ -4415,6 +4433,12 @@ msgstr "Ich-Perspektive"
 msgid "Fit"
 msgstr "Einpassen"
 
+#. Button in the 3D viewer: frame the whole model
+#: src/viewer/LibraryViewer.tsx
+msgctxt "viewer button"
+msgid "Fit"
+msgstr "Alles zeigen"
+
 #: src/palette/registry.ts
 msgid "Fit the camera to all scene geometry."
 msgstr "Die Kamera an die gesamte Geometrie der Szene anpassen."
@@ -6149,6 +6173,7 @@ msgstr "Systemschriften werden geladen …"
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/settings/FluentSettingsPage.tsx
+#: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
 msgstr "Wird geladen …"
 
@@ -7251,6 +7276,10 @@ msgstr "Noch nichts zu teilen – das Dokument ist leer"
 #: src/panels/PhoneShareDialog.tsx
 msgid "Nothing to share yet — the document is empty."
 msgstr "Noch nichts zu teilen – das Dokument ist leer."
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Nothing to show"
+msgstr "Nichts anzuzeigen"
 
 #: src/kernelErrors.ts
 msgid "Nothing to undo."
@@ -11596,6 +11625,10 @@ msgstr "Diese Datei ist komprimiert {size} groß und überschreitet die Grenze v
 msgid "This file is damaged and can't be opened."
 msgstr "Diese Datei ist beschädigt und kann nicht geöffnet werden."
 
+#: src/viewer/LibraryViewer.tsx
+msgid "This file is damaged and can't be shown."
+msgstr "Diese Datei ist beschädigt und kann nicht angezeigt werden."
+
 #: src/kernelErrors.ts
 msgid "This file is missing some of its data and can't be opened."
 msgstr "In dieser Datei fehlen Daten, daher kann sie nicht geöffnet werden."
@@ -11672,6 +11705,10 @@ msgstr ""
 msgid "This is the component's only member — deleting it would leave every instance empty. Delete the instances instead, or add another member first."
 msgstr "Dies ist das einzige Mitglied der Komponente – es zu löschen würde jede Instanz leer lassen. Löschen Sie stattdessen die Instanzen oder fügen Sie zuerst ein weiteres Mitglied hinzu."
 
+#: src/viewer/LibraryViewer.tsx
+msgid "This isn't a Hew file."
+msgstr "Dies ist keine Hew-Datei."
+
 #: src/library/sourceMessages.ts
 msgid "This item cannot be updated from this source."
 msgstr ""
@@ -11707,6 +11744,10 @@ msgstr "Diese Linienschleife hat keine Fläche zum Drücken oder Ziehen. Zeichne
 #: src/panels/ImportingOverlay.tsx
 msgid "This may take a moment for large files."
 msgstr "Bei großen Dateien kann das einen Moment dauern."
+
+#: src/viewer/LibraryViewer.tsx
+msgid "This model couldn't be loaded."
+msgstr "Dieses Modell konnte nicht geladen werden."
 
 #: src/kernelErrors.ts
 msgid "This model has more placed parts than Hew can list at once."
@@ -12134,6 +12175,10 @@ msgstr "Ablage"
 #: src/log/RenderStatsReadout.tsx
 msgid "tri {triangles}"
 msgstr "Dreiecke {triangles}"
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Try again"
+msgstr "Erneut versuchen"
 
 #: src/settings/ControlsPane.tsx
 msgid "Try Another"
@@ -12682,6 +12727,12 @@ msgstr "Höhenbezug"
 msgid "View"
 msgstr "Ansicht"
 
+#: src/panels/library/LibraryDetailPane.tsx
+#: src/panels/library/LibraryMenu.tsx
+#: src/panels/LibraryDialog.tsx
+msgid "View in 3D"
+msgstr "In 3D ansehen"
+
 #: src/shop/DocumentMenu.tsx
 msgid "View in AR…"
 msgstr "In AR ansehen …"
@@ -12899,6 +12950,7 @@ msgstr "Röntgen"
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/viewer/LibraryViewer.tsx
 msgid "X-ray"
 msgstr "Röntgen"
 

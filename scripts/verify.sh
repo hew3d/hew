@@ -43,17 +43,20 @@ preview_crates() {
 #   rust    packaging tests, cargo fmt, clippy, cargo test; the production
 #           build for the workspace, then the preview build for the crates
 #           the flag changes
-#   wasm    build the kernel's two WASM flavors (scripts/wasm-flavors.sh),
-#           both without wasm-opt: nothing this gate tests needs the
-#           size-optimized module, and wasm-opt is most of a wasm-pack
-#           build's time. The module that ships is built by the release
-#           workflow and by CI's `wasm-release` job, which holds it to its
-#           size ceiling
+#   wasm    build the kernel's two WASM flavors and the model viewer's one
+#           (scripts/wasm-flavors.sh), all without wasm-opt: nothing this
+#           gate tests needs the size-optimized module, and wasm-opt is most
+#           of a wasm-pack build's time. The module that ships is built by
+#           the release workflow and by CI's `wasm-release` job, which holds
+#           it to its size ceiling
 #   web     typecheck, lint, i18n, vitest in both builds (each held to
 #           app/scripts/check-unit-skips.mjs), then the production app build,
-#           the check of what it must not contain
-#           (scripts/check-production-artifacts.mjs), and the site (needs both flavors in target/wasm-flavors; leaves
-#           app/src/wasm/pkg as the preview module, the dev default)
+#           the model viewer's bundle (its shape, not its size budgets),
+#           the check of what they must not contain
+#           (scripts/check-production-artifacts.mjs), and the site (needs both flavors
+#           and the viewer in target/wasm-flavors; leaves app/src/wasm/pkg
+#           as the preview module, the dev default, and
+#           app/src/wasm/pkg-viewer beside it)
 #   tauri   Tauri host crate fmt, then clippy and tests in both builds
 #           (needs app/dist from the web lane)
 #   wall    the production build's wall tests alone (Rust and Tauri): the
@@ -152,6 +155,8 @@ if lane wasm; then
   scripts/wasm-flavors.sh build production web --no-opt
   echo "=== WASM, preview flavor (HEW_PREVIEW=1, no wasm-opt) ==="
   scripts/wasm-flavors.sh build preview web --no-opt
+  echo "=== WASM, model viewer (one build, no wasm-opt) ==="
+  scripts/wasm-flavors.sh build-viewer --no-opt
   # The dev server's default is the preview build.
   scripts/wasm-flavors.sh use preview
 fi
@@ -162,8 +167,9 @@ if lane web; then
   # printed "all green" — cause not reproduced). Separate simple commands
   # leave errexit nothing to misjudge, and each step gets its own header.
   # Typecheck and lint read the kernel's generated types from
-  # app/src/wasm/pkg, which is untracked: a clean checkout (CI's web job)
-  # has nothing there until a flavor is copied in. The flavors' types
+  # app/src/wasm/pkg and pkg-viewer, which are untracked: a clean checkout
+  # (CI's web job) has nothing there until a flavor is copied in, which
+  # brings the viewer's package with it. The flavors' types
   # differ (a preview kernel has gated `Scene` methods and exports a
   # production one lacks), so the app is type-checked against both: code
   # that names a gated member without a shim fails the production pass.
@@ -240,10 +246,20 @@ if lane web; then
   echo "=== pnpm --dir app build (production) ==="
   HEW_UNOPTIMIZED_WASM=1 pnpm --dir app build
 
+  # The model viewer's bundle, built on the same unoptimized test module. Its
+  # shape is judged here (the file list, one module, no wasm inside the
+  # script); its size budgets mean something only on the optimized module,
+  # so `pnpm --dir app build:viewer` judges them in CI's `wasm-release` job
+  # and in the release. Vite is run directly: build:viewer would rebuild the
+  # kernel with wasm-opt.
+  echo "=== model viewer bundle (sizes not judged: unoptimized kernel) ==="
+  pnpm --dir app exec vite build -c vite.viewer.config.ts
+  node app/scripts/check-viewer-bundle.mjs --no-budgets
+
   # What that build, the production kernel and both shells' policies must
   # not contain: anything of a Preview feature that loads code.
   echo "=== production artifacts (policy, capabilities, bundle, kernel exports) ==="
-  node scripts/check-production-artifacts.mjs
+  node scripts/check-production-artifacts.mjs --viewer-dist app/dist-viewer
   # Back to the preview module, the dev server's default build.
   scripts/wasm-flavors.sh use preview
 

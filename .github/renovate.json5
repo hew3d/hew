@@ -57,6 +57,7 @@
   ignorePaths: [
     'crates/vendor/**',
     'app/src/wasm/pkg/**',
+    'app/src/wasm/pkg-viewer/**',
     'tools/replay-runner/pkg-node/**',
   ],
 

@@ -13,7 +13,7 @@
 //! clipping with hole bridging (Eberly "Triangulation by Ear Clipping").
 
 use kernel::triangulate::{UnbridgeableHole, bridge_holes, ear_clip};
-use kernel::{FaceId, MaterialId, MaterialPalette, Object, Rgba8};
+use kernel::{Document, FaceId, MaterialId, MaterialPalette, Object, ObjectId, Rgba8};
 
 mod refacet;
 
@@ -33,6 +33,29 @@ pub use refacet::{
 /// use the exact same fallback as the live renderer's own [`tessellate`],
 /// rather than a second copy of the magic number.
 pub const DEFAULT_MATERIAL_RGBA: Rgba8 = Rgba8::rgb(0xcc, 0xcc, 0xcc);
+
+/// The mesh an object is drawn with: its Smooth surface at the level the
+/// document gives it ([`kernel::Document::smooth_level`]), or the cage
+/// itself when it has none, or when the cage has grown too dense for its
+/// level since (the surface refuses and the cage shows). `object` is the
+/// document's object `id`.
+///
+/// # Errors
+/// [`TessellateError`] when the cage itself cannot be tessellated.
+pub fn render_mesh(
+    doc: &Document,
+    id: ObjectId,
+    object: &Object,
+) -> Result<RenderMesh, TessellateError> {
+    let palette = doc.materials();
+    let level = doc.smooth_level(id);
+    if level > 0
+        && let Ok(mesh) = tessellate_smoothed(object, palette, level)
+    {
+        return Ok(mesh);
+    }
+    tessellate(object, palette)
+}
 
 /// Tessellation failed; the Object uses topology this version cannot
 /// triangulate honestly.

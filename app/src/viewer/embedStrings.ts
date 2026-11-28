@@ -1,0 +1,158 @@
+/**
+ * The embed's own words, and how it picks a language
+ * (docs/design/model-viewer.md D29). The `<hew-viewer>` bundle cannot carry
+ * lingui, so it keeps a table with one entry per shipped locale.
+ * embedStrings.test.ts fails when a shipped locale lacks a key.
+ *
+ * Each locale is written out in full, with no spread from English: a missing
+ * key must stay missing for the test to see it.
+ */
+
+import { SHIPPED_LOCALES, SOURCE_LOCALE, type ShippedLocale } from '../i18n/locales'
+import type { EntityKind } from '../panels/nodeModel'
+import type { ViewerStrings } from './chrome'
+
+/** The table's keys. `{n}` stands for a part's number among its siblings. */
+export interface EmbedStrings extends Omit<ViewerStrings, 'unnamed'> {
+  /** The button on the placeholder. */
+  view3d: string
+  unnamedObject: string
+  unnamedGroup: string
+  unnamedComponent: string
+  unnamedSketch: string
+  numberedObject: string
+  numberedGroup: string
+  numberedComponent: string
+  numberedSketch: string
+}
+
+/* oxlint-disable lingui/no-unlocalized-strings -- this is the translation table itself */
+export const EMBED_STRINGS: Record<ShippedLocale, EmbedStrings> = {
+  en: {
+    view3d: 'View in 3D',
+    viewerLabel: '3D view of the model',
+    loading: 'Loading…',
+    empty: 'Nothing to show',
+    xray: 'X-ray',
+    fit: 'Fit',
+    back: 'Back',
+    retry: 'Try again',
+    errorFetch: "This model couldn't be loaded.",
+    errorNotHew: "This isn't a Hew file.",
+    errorNewer: 'This model needs a newer Hew viewer.',
+    errorDamaged: "This file is damaged and can't be shown.",
+    errorWebgl: "3D isn't available in this browser.",
+    unnamedObject: 'Object',
+    unnamedGroup: 'Group',
+    unnamedComponent: 'Component',
+    unnamedSketch: 'Sketch',
+    numberedObject: 'Object {n}',
+    numberedGroup: 'Group {n}',
+    numberedComponent: 'Component {n}',
+    numberedSketch: 'Sketch {n}',
+  },
+  de: {
+    view3d: 'In 3D ansehen',
+    viewerLabel: '3D-Ansicht des Modells',
+    loading: 'Wird geladen …',
+    empty: 'Nichts anzuzeigen',
+    xray: 'Röntgen',
+    fit: 'Alles zeigen',
+    back: 'Zurück',
+    retry: 'Erneut versuchen',
+    errorFetch: 'Dieses Modell konnte nicht geladen werden.',
+    errorNotHew: 'Dies ist keine Hew-Datei.',
+    errorNewer: 'Dieses Modell braucht einen neueren Hew-Viewer.',
+    errorDamaged: 'Diese Datei ist beschädigt und kann nicht angezeigt werden.',
+    errorWebgl: '3D ist in diesem Browser nicht verfügbar.',
+    unnamedObject: 'Objekt',
+    unnamedGroup: 'Gruppe',
+    unnamedComponent: 'Komponente',
+    unnamedSketch: 'Skizze',
+    numberedObject: 'Objekt {n}',
+    numberedGroup: 'Gruppe {n}',
+    numberedComponent: 'Komponente {n}',
+    numberedSketch: 'Skizze {n}',
+  },
+}
+/* oxlint-enable lingui/no-unlocalized-strings */
+
+/** What a table lacks: `locale.key` for each shipped locale and each key of
+ *  the English entry that is absent or blank there, or whose `{n}` was lost
+ *  or added. */
+export function missingStrings(table: Partial<Record<string, Partial<EmbedStrings>>>): string[] {
+  const english = table[SOURCE_LOCALE] ?? {}
+  const keys = Object.keys(english) as (keyof EmbedStrings)[]
+  const missing: string[] = []
+  for (const locale of SHIPPED_LOCALES) {
+    const entry = table[locale]
+    if (entry === undefined || keys.length === 0) {
+      missing.push(locale)
+      continue
+    }
+    for (const key of keys) {
+      const text = entry[key]
+      if (typeof text !== 'string' || text.trim() === '' || text.includes('{n}') !== english[key]?.includes('{n}')) {
+        missing.push(`${locale}.${key}`)
+      }
+    }
+  }
+  return missing
+}
+
+export interface EmbedLanguage {
+  /** The table to read. */
+  locale: ShippedLocale
+  /** The tag that chose it, region kept: it decides how numbers are
+   *  written. `en` when nothing matched. */
+  tag: string
+}
+
+function canonicalTag(tag: string): string | null {
+  try {
+    return Intl.getCanonicalLocales(tag.trim())[0] ?? null
+  } catch {
+    return null
+  }
+}
+
+/** The first of `candidates` (the element's `lang`, then the page's) whose
+ *  primary subtag is a shipped locale, else English. */
+export function resolveEmbedLanguage(...candidates: (string | null | undefined)[]): EmbedLanguage {
+  for (const candidate of candidates) {
+    if (candidate === null || candidate === undefined) continue
+    const tag = canonicalTag(candidate)
+    if (tag === null) continue
+    const primary = tag.split('-')[0]
+    const locale = SHIPPED_LOCALES.find((l) => l === primary)
+    if (locale !== undefined) return { locale, tag }
+  }
+  return { locale: SOURCE_LOCALE, tag: SOURCE_LOCALE }
+}
+
+/** A table entry as the viewer takes it. */
+export function viewerStringsFrom(strings: EmbedStrings): ViewerStrings {
+  const unnamed: Record<EntityKind, { plain: string; numbered: string }> = {
+    object: { plain: strings.unnamedObject, numbered: strings.numberedObject },
+    group: { plain: strings.unnamedGroup, numbered: strings.numberedGroup },
+    instance: { plain: strings.unnamedComponent, numbered: strings.numberedComponent },
+    sketch: { plain: strings.unnamedSketch, numbered: strings.numberedSketch },
+  }
+  return {
+    viewerLabel: strings.viewerLabel,
+    loading: strings.loading,
+    empty: strings.empty,
+    xray: strings.xray,
+    fit: strings.fit,
+    back: strings.back,
+    retry: strings.retry,
+    errorFetch: strings.errorFetch,
+    errorNotHew: strings.errorNotHew,
+    errorNewer: strings.errorNewer,
+    errorDamaged: strings.errorDamaged,
+    errorWebgl: strings.errorWebgl,
+    // `index` is the position itself, from 0; the label counts from 1.
+    unnamed: (kind, index) =>
+      index === null ? unnamed[kind].plain : unnamed[kind].numbered.replace('{n}', String(index + 1)),
+  }
+}

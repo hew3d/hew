@@ -5,6 +5,7 @@
 // regular user is served.
 //
 //   node scripts/check-production-artifacts.mjs [--dist <dir>] [--dts <file>] [--web-dist <dir>]
+//        [--viewer-dist <dir>] [--viewer-dts <file>]
 //
 //   --dist   a production app build. Default app/dist, as `pnpm --dir app
 //            build` leaves it with HEW_PREVIEW unset.
@@ -14,6 +15,12 @@
 //            page must carry the production policy or the strict one
 //            (HEW_WEB_SOURCES=off). The release workflow passes it for a
 //            production tag.
+//   --viewer-dist  a built model viewer bundle (app/dist-viewer), when there
+//             is one: it is put on other people's websites, so the bundle
+//             and exports checks below cover it too.
+//   --viewer-dts   the viewer kernel's generated types, read with
+//             --viewer-dist. Default
+//             app/src/wasm/pkg-viewer/wasm_viewer.d.ts.
 //
 // Checks, each of which fails the run:
 //
@@ -52,7 +59,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const at = (...p) => join(ROOT, ...p)
 
 const args = process.argv.slice(2)
-const OPTIONS = ['--dist', '--dts', '--web-dist']
+const OPTIONS = ['--dist', '--dts', '--web-dist', '--viewer-dist', '--viewer-dts']
 function option(name, fallback) {
   const i = args.indexOf(name)
   if (i === -1) return fallback
@@ -73,6 +80,9 @@ for (let i = 0; i < args.length; i += 2) {
 }
 const dist = option('--dist', at('app/dist'))
 const dts = option('--dts', at('target/wasm-flavors/production/web/wasm_api.d.ts'))
+const viewerDist = option('--viewer-dist', null)
+const viewerDts = option('--viewer-dts', at('app/src/wasm/pkg-viewer/wasm_viewer.d.ts'))
+if (viewerDist === null && args.includes('--viewer-dts')) fail('--viewer-dts is read only with --viewer-dist')
 
 const registry = JSON.parse(read(at('preview-features.json'))).features
 const loaders = registry.filter((f) => f.loader)
@@ -347,6 +357,40 @@ const loaders = registry.filter((f) => f.loader)
   }
   if (scripts === 0 || !control) problem('bundle', `${relative(ROOT, dist)} does not look like an app build (${scripts} scripts, control string ${control ? 'found' : 'missing'})`)
   console.log(`check-production-artifacts: bundle: ${files.length} files, ${markers.length} markers, ${states.length} state lines`)
+}
+
+// ---------------------------------------------------------------- viewer
+// The model viewer's bundle, by the same two rules. Its file list and sizes
+// are app/scripts/check-viewer-bundle.mjs's to judge. Its .wasm is left out
+// of the scan for the app kernel's reason (it links crates/api, which embeds
+// the registry's text), so its exports are checked by name.
+if (viewerDist !== null) {
+  const script = join(viewerDist, 'hew-viewer.js')
+  if (!existsSync(script)) fail(`${relative(ROOT, viewerDist)} holds no viewer bundle; run \`pnpm --dir app build:viewer\` first`)
+  const markers = [...new Set(loaders.flatMap((f) => f.loader.markers))]
+  const states = registry.map((f) => f.state)
+  const files = readdirSync(viewerDist).filter((name) => !name.endsWith('.wasm'))
+  for (const name of files) {
+    const path = join(viewerDist, name)
+    const text = readFileSync(path, 'latin1')
+    for (const needle of markers) {
+      if (text.includes(needle)) problem('viewer', `${relative(ROOT, path)} holds the loader marker "${needle}"`)
+    }
+    for (const needle of states) {
+      if (text.includes(needle)) problem('viewer', `${relative(ROOT, path)} holds a Preview feature's state line ("${needle.slice(0, 40)}...")`)
+    }
+  }
+  // Positive control: the script asks for its kernel by this name.
+  if (!read(script).includes('hew-viewer.wasm')) problem('viewer', `${relative(ROOT, script)} does not look like the viewer's script`)
+
+  if (!existsSync(viewerDts)) fail(`${relative(ROOT, viewerDts)} is missing; build the viewer kernel first`)
+  const types = read(viewerDts)
+  const exported = (name) => new RegExp(`\\b${name}\\s*\\(`).test(types)
+  if (!exported('load')) problem('viewer', `${relative(ROOT, viewerDts)} does not declare load (the check read nothing)`)
+  for (const name of new Set(loaders.flatMap((f) => f.loader.kernelExports))) {
+    if (exported(name)) problem('viewer', `the viewer kernel module exports ${name}`)
+  }
+  console.log(`check-production-artifacts: viewer: ${files.length} files, ${markers.length} markers, ${states.length} state lines`)
 }
 
 // --------------------------------------------------------------- exports

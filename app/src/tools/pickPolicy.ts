@@ -20,7 +20,21 @@
 import type { RenderMode } from '../viewport/SceneRenderer'
 import type { ApertureBasis } from '../viewport/math'
 import { apertureForPixelRadius } from '../viewport/math'
-import { PICK_NUDGE_PX, PICK_NUDGE_RAD } from './faceDraw'
+
+/** Angular nudge of the boundary probes in `FacePickCache.faceThrough`
+ *  under perspective — about a pixel and a half of a 45° view on a 720 px
+ *  canvas, so a probe lands on the face beside an edge without reaching
+ *  anything a hand would not have aimed at. Also the lean dead zone
+ *  (view-plane design §4.2): a cursor closer than this to the snapped point
+ *  gives no reading of which way it leans. Parallel projection derives the
+ *  same on-screen width from `PICK_NUDGE_PX` (`pickNudgeRad`). */
+export const PICK_NUDGE_RAD = 0.002
+/** The boundary ring's radius and the lean dead zone in screen pixels —
+ *  what `PICK_NUDGE_RAD` spans under perspective, and what `pickNudgeRad`
+ *  converts to an angle at the snapped point's distance under parallel
+ *  projection, where a fixed angle would be a different number of pixels at
+ *  every depth. */
+export const PICK_NUDGE_PX = 1.5
 
 let mode: RenderMode = 'shaded'
 let generation = 0

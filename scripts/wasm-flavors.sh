@@ -12,13 +12,18 @@
 #       set for preview and REMOVED from the environment for production, and
 #       a `preview-build` stamp ("1" or "0") beside the package. A --no-opt
 #       build also leaves a `no-opt` stamp.
+#   build-viewer [--no-opt]
+#       the model viewer's kernel (crates/wasm-viewer, web target) into
+#       target/wasm-flavors/viewer/web/. It has no flavors: one build, with
+#       HEW_PREVIEW removed from the environment, that both flavors use.
 #   use <production|preview>
-#       copy the web package into app/src/wasm/pkg (what Vite, Vitest and
-#       Playwright load) and freshen its mtimes so app/scripts/build-wasm.mjs
-#       does not rebuild over it. A --no-opt package gets that script's
-#       `dev-build` mark, so a later plain `pnpm --dir app build` rebuilds
-#       rather than bundle an unoptimized kernel (the gate's own app build
-#       opts in with HEW_UNOPTIMIZED_WASM=1).
+#       copy the web package into app/src/wasm/pkg, and the viewer's into
+#       app/src/wasm/pkg-viewer (what Vite, Vitest and Playwright load), and
+#       freshen their mtimes so app/scripts/build-wasm.mjs does not rebuild
+#       over them. A --no-opt package gets that script's `dev-build` mark, so
+#       a later plain `pnpm --dir app build` rebuilds rather than bundle an
+#       unoptimized kernel (the gate's own app build opts in with
+#       HEW_UNOPTIMIZED_WASM=1).
 #   use-node <production|preview>
 #       copy the Node package into tools/replay-runner/pkg-node.
 #
@@ -45,12 +50,20 @@ flavor_ok() {
   case "$1" in production|preview) ;; *) die "flavor must be production or preview, not '$1'" ;; esac
 }
 
-copy_into() { # <from> <to>
-  [ -f "$1/preview-build" ] || die "$1 is not built; run: scripts/wasm-flavors.sh build ..."
+copy_into() { # <from> <to> <a file only a finished build leaves in <from>>
+  [ -f "$1/$3" ] || die "$1 is not built; run: scripts/wasm-flavors.sh build ..."
   rm -rf "$2"
   mkdir -p "$(dirname "$2")"
   cp -R "$1" "$2"
   find "$2" -type f -exec touch {} +
+}
+
+# The mark names the module by its mtime, as app/scripts/build-wasm.mjs reads
+# it, so it is written after copy_into has freshened the files.
+mark_unoptimized() { # <package dir> <wasm file name>
+  [ -f "$1/no-opt" ] || return 0
+  node -e 'const fs = require("fs"); fs.writeFileSync(process.argv[2], String(fs.statSync(process.argv[1]).mtimeMs))' \
+    "$1/$2" "$1/dev-build"
 }
 
 cmd="${1:-}"
@@ -74,23 +87,30 @@ case "$cmd" in
     case " $* " in *" --no-opt "*) : > "$out/no-opt" ;; esac
     echo "wasm-flavors: built $flavor/$target"
     ;;
+  build-viewer)
+    shift
+    out="$STASH/viewer/web"
+    rm -rf "$out"
+    env -u HEW_PREVIEW wasm-pack build crates/wasm-viewer --target web "$@" --out-dir "../../$out"
+    case " $* " in *" --no-opt "*) : > "$out/no-opt" ;; esac
+    echo "wasm-flavors: built viewer/web"
+    ;;
   use)
     flavor="${2:-}"; flavor_ok "$flavor"
-    copy_into "$STASH/$flavor/web" app/src/wasm/pkg
-    # The mark names the module by its mtime, as app/scripts/build-wasm.mjs
-    # reads it, so it is written after copy_into has freshened the files.
-    if [ -f app/src/wasm/pkg/no-opt ]; then
-      node -e 'const fs = require("fs"); fs.writeFileSync(process.argv[2], String(fs.statSync(process.argv[1]).mtimeMs))' \
-        app/src/wasm/pkg/wasm_api_bg.wasm app/src/wasm/pkg/dev-build
-    fi
+    # Both checked before either slot is touched.
+    [ -f "$STASH/viewer/web/wasm_viewer_bg.wasm" ] || die "$STASH/viewer/web is not built; run: scripts/wasm-flavors.sh build-viewer"
+    copy_into "$STASH/$flavor/web" app/src/wasm/pkg preview-build
+    mark_unoptimized app/src/wasm/pkg wasm_api_bg.wasm
+    copy_into "$STASH/viewer/web" app/src/wasm/pkg-viewer wasm_viewer_bg.wasm
+    mark_unoptimized app/src/wasm/pkg-viewer wasm_viewer_bg.wasm
     echo "wasm-flavors: app/src/wasm/pkg is the $flavor module"
     ;;
   use-node)
     flavor="${2:-}"; flavor_ok "$flavor"
-    copy_into "$STASH/$flavor/nodejs" tools/replay-runner/pkg-node
+    copy_into "$STASH/$flavor/nodejs" tools/replay-runner/pkg-node preview-build
     echo "wasm-flavors: tools/replay-runner/pkg-node is the $flavor module"
     ;;
   *)
-    die "usage: scripts/wasm-flavors.sh build <production|preview> <web|nodejs> [--no-opt] | use <flavor> | use-node <flavor>"
+    die "usage: scripts/wasm-flavors.sh build <production|preview> <web|nodejs> [--no-opt] | build-viewer [--no-opt] | use <flavor> | use-node <flavor>"
     ;;
 esac

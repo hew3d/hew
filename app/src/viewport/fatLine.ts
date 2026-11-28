@@ -28,17 +28,6 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { DEPTH_BIAS } from './depthPolicy'
 
-/** Last canvas size seen, so freshly-built lines start at the right width. */
-const lastRes = new THREE.Vector2(1, 1)
-
-/**
- * Every live fat-line material, keyed by the material itself. Populated by
- * `makeFatSegments`, cleared by `disposeFatSegments` — callers that build a
- * `LineSegments2` any other way won't get resolution updates (there are none
- * in this codebase; `makeFatSegments` is the sole constructor).
- */
-const registry = new Set<LineMaterial>()
-
 /** Shared style for draw-tool rubber-band previews: a bright, readable blue
  * that reads on both the dark and light ground. Depth-tested (a rubber-band
  * hides behind nearer geometry like any linework), with the PREVIEW depth
@@ -84,82 +73,140 @@ export interface FatSegmentsOpts {
 }
 
 /**
- * Build a fat `LineSegments2` from flat segment-pair positions
- * (`[ax,ay,az, bx,by,bz, …]` — the same layout the tools already produce for
- * `THREE.LineSegments`).
+ * The state fat lines share: the registry of live fat-line materials, the
+ * last canvas size (new lines are born at it), and the print pass's width
+ * scale. One context belongs to one canvas; two canvases alive at once each
+ * need their own (see D16).
  */
-export function makeFatSegments(positions: ArrayLike<number>, opts: FatSegmentsOpts): LineSegments2 {
-  const geo = new LineSegmentsGeometry()
-  geo.setPositions(positions instanceof Float32Array ? positions : new Float32Array(positions))
-  const mat = new LineMaterial({
-    color: opts.color,
-    linewidth: opts.widthPx,
-    dashed: opts.dashed ?? false,
-    dashSize: opts.dashSize ?? 0.2,
-    gapSize: opts.gapSize ?? 0.15,
-    transparent: opts.transparent ?? ((opts.opacity ?? 1) < 1 || (opts.dashed ?? false)),
-    opacity: opts.opacity ?? 1,
-    depthTest: opts.depthTest ?? true,
-    polygonOffset: opts.depthBias !== undefined,
-    polygonOffsetFactor: opts.depthBias ?? 0,
-    polygonOffsetUnits: opts.depthBias ?? 0,
-  })
-  mat.resolution.copy(lastRes)
-  registry.add(mat)
-  if (opts.absoluteWidth === true) mat.userData.absoluteWidth = true
-  const line = new LineSegments2(geo, mat)
-  if (opts.dashed ?? false) line.computeLineDistances()
-  if (opts.renderOrder !== undefined) line.renderOrder = opts.renderOrder
-  return line
+export interface FatLineContext {
+  /** Build a fat `LineSegments2` in this context (registered for resize and
+   * width-scale updates). */
+  makeSegments(positions: ArrayLike<number>, opts: FatSegmentsOpts): LineSegments2
+  /** Dispose a line built in this context and drop it from the registry. */
+  disposeSegments(obj: THREE.Object3D): void
+  /** Point every registered material in this context at a canvas pixel size. */
+  updateResolutions(width: number, height: number): void
+  /** The last size handed to `updateResolutions`. */
+  getResolution(): { width: number; height: number }
+  /** Scale every registered width in this context relative to its creation
+   * width (skipping `absoluteWidth` lines). Factor 1 restores exactly. */
+  setWidthScale(factor: number): void
 }
 
-/** Dispose a fat line's geometry + material, and drop it from the resolution
- * registry (see the module doc comment). */
-export function disposeFatSegments(obj: THREE.Object3D): void {
-  if (obj instanceof LineSegments2) {
-    obj.geometry.dispose()
-    const mat = obj.material as LineMaterial
-    registry.delete(mat)
-    mat.dispose()
+/** A fresh, independent fat-line context. */
+export function createFatLineContext(): FatLineContext {
+  /** Last canvas size seen, so freshly-built lines start at the right width. */
+  const lastRes = new THREE.Vector2(1, 1)
+
+  /**
+   * Every live fat-line material, keyed by the material itself. Populated by
+   * `makeSegments`, cleared by `disposeSegments` — callers that build a
+   * `LineSegments2` any other way won't get resolution updates (there are none
+   * in this codebase; `makeSegments` is the sole constructor).
+   */
+  const registry = new Set<LineMaterial>()
+
+  return {
+    makeSegments(positions, opts) {
+      const geo = new LineSegmentsGeometry()
+      geo.setPositions(positions instanceof Float32Array ? positions : new Float32Array(positions))
+      const mat = new LineMaterial({
+        color: opts.color,
+        linewidth: opts.widthPx,
+        dashed: opts.dashed ?? false,
+        dashSize: opts.dashSize ?? 0.2,
+        gapSize: opts.gapSize ?? 0.15,
+        transparent: opts.transparent ?? ((opts.opacity ?? 1) < 1 || (opts.dashed ?? false)),
+        opacity: opts.opacity ?? 1,
+        depthTest: opts.depthTest ?? true,
+        polygonOffset: opts.depthBias !== undefined,
+        polygonOffsetFactor: opts.depthBias ?? 0,
+        polygonOffsetUnits: opts.depthBias ?? 0,
+      })
+      mat.resolution.copy(lastRes)
+      registry.add(mat)
+      if (opts.absoluteWidth === true) mat.userData.absoluteWidth = true
+      const line = new LineSegments2(geo, mat)
+      if (opts.dashed ?? false) line.computeLineDistances()
+      if (opts.renderOrder !== undefined) line.renderOrder = opts.renderOrder
+      return line
+    },
+
+    disposeSegments(obj) {
+      if (obj instanceof LineSegments2) {
+        obj.geometry.dispose()
+        const mat = obj.material as LineMaterial
+        registry.delete(mat)
+        mat.dispose()
+      }
+    },
+
+    updateResolutions(width, height) {
+      lastRes.set(width, height)
+      for (const mat of registry) {
+        mat.resolution.set(width, height)
+      }
+    },
+
+    getResolution() {
+      return { width: lastRes.x, height: lastRes.y }
+    },
+
+    setWidthScale(factor) {
+      for (const mat of registry) {
+        if (mat.userData.absoluteWidth === true) continue
+        let base = mat.userData.baseLinewidth as number | undefined
+        if (base === undefined) {
+          base = mat.linewidth
+          mat.userData.baseLinewidth = base
+        }
+        mat.linewidth = base * factor
+      }
+    },
   }
+}
+
+/** The context the main viewport uses; the free functions below act on it. */
+export const defaultFatLineContext: FatLineContext = createFatLineContext()
+
+/**
+ * Build a fat `LineSegments2` from flat segment-pair positions
+ * (`[ax,ay,az, bx,by,bz, …]` — the same layout the tools already produce for
+ * `THREE.LineSegments`), in the default context.
+ */
+export function makeFatSegments(positions: ArrayLike<number>, opts: FatSegmentsOpts): LineSegments2 {
+  return defaultFatLineContext.makeSegments(positions, opts)
+}
+
+/** Dispose a fat line's geometry + material, and drop it from the default
+ * context's resolution registry. */
+export function disposeFatSegments(obj: THREE.Object3D): void {
+  defaultFatLineContext.disposeSegments(obj)
 }
 
 /**
- * Point every registered fat-line material at the current canvas pixel size —
- * required for correct fat-line width. Call only when the canvas resolution
- * changes (mount, resize, DPR change) — NOT every render frame; a freshly
- * built line already starts at `lastRes` (see `makeFatSegments`), so nothing
- * needs a per-frame nudge.
+ * Point every default-context fat-line material at the current canvas pixel
+ * size — required for correct fat-line width. Call only when the canvas
+ * resolution changes (mount, resize, DPR change) — NOT every render frame.
  */
 export function updateFatLineResolutions(width: number, height: number): void {
-  lastRes.set(width, height)
-  for (const mat of registry) {
-    mat.resolution.set(width, height)
-  }
+  defaultFatLineContext.updateResolutions(width, height)
 }
 
 /** The last canvas size handed to `updateFatLineResolutions` — a print pass
  * reads it to restore after rendering at page resolution. */
 export function getFatLineResolution(): { width: number; height: number } {
-  return { width: lastRes.x, height: lastRes.y }
+  return defaultFatLineContext.getResolution()
 }
 
 /**
- * Multiply every registered fat-line width by `factor` (relative to the width
- * it was CREATED with — calling this twice does not compound), skipping
+ * Multiply every default-context fat-line width by `factor` (relative to the
+ * width it was CREATED with — calling this twice does not compound), skipping
  * materials built with `absoluteWidth`. A print pass renders at 300 dpi and
- * wants sketch/annotation/preview lines to keep their physical size (a 2.2
- * CSS-px sketch line stays ~0.6 mm on paper), so it scales by dpi/96 for the
- * pass and back to 1 afterwards. Factor 1 restores exactly.
+ * wants sketch/annotation/preview lines to keep their physical size, so it
+ * scales by dpi/96 for the pass and back to 1 afterwards. Factor 1 restores
+ * exactly.
  */
 export function setFatLineWidthScale(factor: number): void {
-  for (const mat of registry) {
-    if (mat.userData.absoluteWidth === true) continue
-    let base = mat.userData.baseLinewidth as number | undefined
-    if (base === undefined) {
-      base = mat.linewidth
-      mat.userData.baseLinewidth = base
-    }
-    mat.linewidth = base * factor
-  }
+  defaultFatLineContext.setWidthScale(factor)
 }

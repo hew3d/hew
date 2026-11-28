@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hew viewer example</title>
+<style>
+  body { max-width: 720px; margin: 24px auto; padding: 0 16px; font-family: system-ui, sans-serif; line-height: 1.5; }
+  pre { padding: 12px; overflow-x: auto; background: rgba(127, 127, 127, 0.15); border-radius: 6px; }
+  :root { color-scheme: light dark; }
+</style>
+<!-- 1. Load the viewer once per page. hew-viewer.wasm sits in the same folder. -->
+<script type="module" src="hew-viewer.js"></script>
+</head>
+<body>
+<h1>Hew viewer example</h1>
+<p>
+  This page shows the file <code>model.hew</code> from its own folder. Copy
+  one of your Hew files into the folder, name it <code>model.hew</code>, and
+  open this page from your website, at an address that starts with
+  <code>http://</code> or <code>https://</code>. A page opened straight from
+  disk can't load the viewer.
+</p>
+<p>
+  Anyone who can open a page with a model on it can download the
+  <code>.hew</code> file.
+</p>
+
+<!-- 2. Put one of these wherever a model should appear. -->
+<hew-viewer src="model.hew"></hew-viewer>
+
+<h2>On your own page</h2>
+<p>
+  Upload the <code>hew-viewer</code> folder and your model, then add these
+  two lines. Both addresses are relative to your page.
+</p>
+<pre><code>&lt;script type="module" src="hew-viewer/hew-viewer.js"&gt;&lt;/script&gt;
+&lt;hew-viewer src="chair.hew"&gt;&lt;/hew-viewer&gt;</code></pre>
+
+<h2>Options</h2>
+<p>Add any of these to the <code>&lt;hew-viewer&gt;</code> tag.</p>
+<ul>
+  <li><code>src="chair.hew"</code>: the file to show. Required.</li>
+  <li><code>poster="chair.jpg"</code>: a picture shown until the model is loaded.</li>
+  <li><code>autoload</code>: load the model with the page, without a click.</li>
+  <li><code>view="saved"</code>: open at the camera saved in the file. The default, <code>fit</code>, opens with the whole model in frame.</li>
+  <li><code>units="mm"</code>: <code>m</code>, <code>cm</code>, <code>mm</code>, <code>arch</code> (feet and inches), <code>frac_in</code> or <code>dec_in</code>. Without it, the visitor's region decides.</li>
+  <li><code>lang="de"</code>: the viewer's language, <code>en</code> or <code>de</code>. Without it, the page's language decides.</li>
+  <li><code>theme="dark"</code>: <code>light</code>, <code>dark</code> or <code>auto</code>. The default, <code>auto</code>, follows the visitor's system setting.</li>
+</ul>
+<p>
+  The viewer is as wide as its container, and three units high for every four
+  wide. Set a height in your style sheet to change that:
+  <code>hew-viewer { height: 420px; }</code>
+</p>
+<p>
+  <code>README.txt</code> in this folder covers what your site has to do, and
+  the full guide is at
+  <a href="https://hew3d.com/learn/embedding-a-model/">hew3d.com/learn/embedding-a-model</a>.
+</p>
+</body>
+</html>

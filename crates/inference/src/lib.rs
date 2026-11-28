@@ -171,6 +171,9 @@ use kernel::{
 };
 
 mod index;
+mod rebuild;
+
+pub use rebuild::live_sketch_segments;
 
 use index::{Aabb, DefBounds, DefIndex, Members, PruneTolerance, SceneIndex, region_aabb};
 

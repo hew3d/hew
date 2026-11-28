@@ -10,17 +10,18 @@
  * always-visible keyword chip remove/add affordances.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { isBuiltInItem, materialSubline, metadataLine, type CollectionNode, normalizeCollectionPath, savedLine } from '../../library/libraryModel'
 import type { LibraryCategory, LibraryItem } from '../../library/types'
 import { markTooltip, type MarkedState } from '../../library/libraryUpdates'
 import type { LocalSourceInfo } from '../../library/sourceModel'
-import { CubeGlyph, RerenderGlyph, WarningGlyph } from './icons'
+import { CubeGlyph, RerenderGlyph, View3DGlyph, WarningGlyph } from './icons'
 import { i18n } from '@lingui/core'
 import { plural, t as tCore } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { revealLabel } from './LibraryMenu'
 import { isComposingKey } from '../../input/keyboard'
+import { friendlyErrorText } from '../../kernelErrors'
 
 /** Sentinel `<option>` value for "New collection…" — a leading NUL makes it
  * impossible to collide with a real collection path (`normalizeCollectionPath`
@@ -94,6 +95,11 @@ export interface LibraryDetailPaneProps {
   onReveal: () => void
   onDownload: () => void
   onRequestDelete: () => void
+  /** "View in 3D": components and models whose bytes are in hand. */
+  canView3D: boolean
+  onView3D: () => void
+  /** The dialog returns focus here when the viewer closes. */
+  view3DButtonRef: Ref<HTMLButtonElement>
   onConfirmDelete: () => void
   onCancelDelete: () => void
 }
@@ -131,6 +137,9 @@ export function LibraryDetailPane({
   onReveal,
   onDownload,
   onRequestDelete,
+  canView3D,
+  onView3D,
+  view3DButtonRef,
   onConfirmDelete,
   onCancelDelete,
 }: LibraryDetailPaneProps) {
@@ -182,6 +191,26 @@ export function LibraryDetailPane({
   // `width` (matching `LibraryListHead`'s own `widths[col.id]` styling).
   const widthStyle: React.CSSProperties = { flex: `0 0 ${width}px`, width }
 
+  /** Overlaid on the thumbnail's bottom-left corner, opposite Re-render.
+   * Custom-painted in both variants, as Re-render is. */
+  function view3DButton() {
+    return (
+      <button
+        type="button"
+        ref={view3DButtonRef}
+        className="hwlib__detail-view3d"
+        data-testid="library-view-3d"
+        aria-label={t`View in 3D`}
+        title={t`View in 3D`}
+        onClick={onView3D}
+      >
+        <View3DGlyph />
+        {/* oxlint-disable-next-line lingui/no-unlocalized-strings -- the same two characters in every language; the name is aria-label */}
+        <span aria-hidden="true">3D</span>
+      </button>
+    )
+  }
+
   if (item === null) {
     return (
       <div className="hwlib__detail hwlib__detail--empty" style={widthStyle}>
@@ -195,9 +224,10 @@ export function LibraryDetailPane({
       <div className="hwlib__detail" style={widthStyle}>
         <div className="hwlib__detail-thumb hwlib__detail-thumb--error">
           <WarningGlyph />
+          {canView3D && view3DButton()}
         </div>
         <div className="hwlib__detail-name">{item.displayName}</div>
-        <p className="hwlib__detail-error">{item.error}</p>
+        <p className="hwlib__detail-error">{friendlyErrorText(item.error)}</p>
         {actionError !== null && <div className="hwlib__action-error">{actionError}</div>}
         <div className="hwlib__manage-row">
           <button type="button" className={btnClass('hwlib__btn-danger')} onClick={onRequestDelete}>
@@ -294,6 +324,7 @@ export function LibraryDetailPane({
         ) : (
           <CubeGlyph />
         )}
+        {canView3D && view3DButton()}
         <button
           type="button"
           className="hwlib__detail-rerender"

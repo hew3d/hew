@@ -306,24 +306,6 @@ fn api_err(code_source: &dyn std::fmt::Debug, message: &dyn std::fmt::Display) -
     ApiError(format!("{code}: {message}"))
 }
 
-/// The mesh an object is drawn with: its Smooth surface at its level, or
-/// the cage itself when it has none, or when the cage has grown too dense
-/// for its level since (the surface refuses and the cage shows).
-fn render_mesh(
-    doc: &kernel::Document,
-    id: ObjectId,
-    object: &kernel::Object,
-) -> Result<RenderMesh, tessellate::TessellateError> {
-    let palette = doc.materials();
-    let level = doc.smooth_level(id);
-    if level > 0
-        && let Ok(mesh) = tessellate::tessellate_smoothed(object, palette, level)
-    {
-        return Ok(mesh);
-    }
-    tessellate(object, palette)
-}
-
 /// One cached Mend preview ([`Scene::mend_census_json`]).
 struct CensusEntry {
     object: u64,
@@ -3057,8 +3039,8 @@ pub struct Scene {
     /// scene so `snap`/`pick_face` never report it — hiding makes a solid both
     /// invisible AND non-pickable/non-snappable. Not a kernel/document concept
     /// (not persisted); the kernel's own `hidden` flag is the undo tombstone.
-    hidden_objects: std::collections::HashSet<ObjectId>,
-    hidden_instances: std::collections::HashSet<InstanceId>,
+    hidden_objects: std::collections::BTreeSet<ObjectId>,
+    hidden_instances: std::collections::BTreeSet<InstanceId>,
     /// Definition sketches registered at the active edit instance's WORLD
     /// pose. Only one component placement is editable at a time; keeping this
     /// scoped avoids duplicate/ghost inference at sibling placements.
@@ -3277,7 +3259,7 @@ impl Scene {
         for &iid in &change.instances_touched {
             self.inference.remove_instance(iid);
             if !self.hidden_instances.contains(&iid) {
-                self.register_instance(iid);
+                self.inference.register_instance(&self.doc, iid);
             }
         }
         // Sketches (Phase B): re-register each touched sketch's live segments.
@@ -3381,93 +3363,20 @@ impl Scene {
         }
     }
 
-    /// Registers a visible instance's definition members with inference, one
-    /// lightweight placement each at the instance pose. A no-op for a
-    /// hidden/stale instance (its placements were already cleared by the
-    /// caller). The member's shared definition-space geometry is extracted
-    /// only if inference doesn't hold it yet — `reconcile` invalidates it
-    /// (`remove_def_member`) whenever a touched object turns out to be a
-    /// definition member, so "already registered" always means "current",
-    /// and registering N instances of one definition extracts its geometry
-    /// exactly once.
-    fn register_instance(&mut self, iid: InstanceId) {
-        // A definition-owned member instance never registers directly: its
-        // pose is def-local, not world — its geometry reaches inference
-        // through the OUTER world instances' expanded placements below.
-        // Touch lists from definition edits legitimately include member
-        // instances, so this is a skip, not a bug.
-        if !self.doc.instance_is_world(iid) {
-            return;
-        }
-        let (Some(def), Some(pose)) = (self.doc.instance_def(iid), self.doc.instance_pose(iid))
-        else {
-            return;
-        };
-        // Nested definitions register every leaf placement at its fully
-        // composed pose, all owned by the OUTERMOST instance (so a pick
-        // still reports the world instance, and `remove_instance(iid)`
-        // still drops the whole family at once). Deterministic expansion
-        // order — placement order participates in candidate ranking
-        // tie-breaks.
-        // A member hidden in the definition (user-hidden, or on a hidden
-        // tag) is neither drawn nor snapped to.
-        let shown = self.doc.expanded_def_placements_shown(def);
-        for ((m, local), shown) in self.doc.expanded_def_placements(def).into_iter().zip(shown) {
-            if !shown {
-                continue;
-            }
-            if !self.inference.has_def_member(m) {
-                let Some(object) = self.doc.object(m) else {
-                    continue;
-                };
-                self.inference.set_def_member_deferred(m, object);
-            }
-            self.inference.add_placement(iid, m, &local.then(&pose));
-        }
-    }
-
-    /// Re-registers sketch `id`'s current segments with
-    /// inference (replace semantics — see [`inference::InferenceScene::add_sketch`]),
-    /// or unregisters it if the sketch is unknown/gone. Shared by `reconcile`
-    /// (each `sketches_touched` id) and the wasm-level call sites that mutate
-    /// a sketch directly (`sketch_add_segment`/`sketch_remove_edge`), which
+    /// Re-registers sketch `id` with inference
+    /// ([`InferenceScene::register_sketch`]). Shared by `reconcile` (each
+    /// `sketches_touched` id) and the wasm-level call sites that mutate a
+    /// sketch directly (`sketch_add_segment`/`sketch_remove_edge`), which
     /// bypass `Document::apply_*` and so never produce a `DocChange` —
     /// `sketches_touched` would always be empty for them, so they register
     /// the sketch at the call site instead (see those methods).
     fn register_sketch(&mut self, id: SketchId) {
-        self.inference.remove_sketch(id);
-        if self.doc.sketch_owner_component(id).is_some() {
+        if self.inference.register_sketch(&self.doc, id) {
             // A definition sketch has no world position of its own. Direct
             // mutation call sites use this helper without a DocChange, so
             // refresh the active instance's posed registration instead of
             // leaking definition-local candidates at the origin.
             self.refresh_active_definition_inference();
-            return;
-        }
-        if let Some(segments) = Self::live_sketch_segments(&self.doc, id) {
-            self.inference.add_sketch_edges(id, &segments);
-        }
-        if let Some(vertices) = Self::live_sketch_vertices(&self.doc, id) {
-            self.inference.add_sketch_vertices(id, &vertices);
-        }
-        // Curve rims: a drawn circle/arc's exact center, quadrants, and
-        // tangents snap BEFORE any extrusion (the sketch-level analogue of
-        // a solid's analytic rims).
-        //
-        // Region faces: each closed region registers as a hoverable, occluding
-        // face, so the cursor snaps on a drawn region's fill (OnFace) and it
-        // hides geometry behind it exactly like a solid's face — instead of the
-        // ray passing through to the ground/box beneath.
-        if let Some(s) = self.doc.sketch(id) {
-            self.inference.add_sketch_curves(id, &s.curve_rims());
-            // Polygon centers ride the same re-registration. The two sets are
-            // disjoint by construction (`curve_rims` is circles only,
-            // `polygon_centers` is polygons only), so no center is offered
-            // twice.
-            self.inference
-                .add_sketch_polygon_centers(id, &s.polygon_centers());
-            self.inference
-                .add_sketch_faces(id, &Self::live_sketch_faces(s));
         }
     }
 
@@ -3587,77 +3496,6 @@ impl Scene {
         }
     }
 
-    /// Builds inference face candidates for sketch `s`'s closed regions in
-    /// world space — the outer boundary and every hole, on the sketch plane
-    /// (see [`inference::InferenceScene::add_sketch_faces`]). A loop with no
-    /// face (`sketch.rs` rule 6) is no face to snap to. Region iteration
-    /// is `SlotMap` slot order, which is deterministic (DEVELOPMENT.md §7), so
-    /// the registered face order — and thus any OnFace tie-break — is
-    /// reproducible.
-    fn live_sketch_faces(s: &kernel::Sketch) -> Vec<SketchRegionFace> {
-        let plane = s.plane();
-        s.regions()
-            .iter()
-            .filter(|(_, r)| !r.faceless)
-            .map(|(rid, r)| {
-                let pos = |vid: &kernel::SketchVertexId| s.vertices()[*vid].position;
-                SketchRegionFace {
-                    region: rid,
-                    plane,
-                    boundary: r.outer.iter().map(pos).collect(),
-                    holes: r
-                        .holes
-                        .iter()
-                        .map(|h| h.iter().map(pos).collect())
-                        .collect(),
-                }
-            })
-            .collect()
-    }
-
-    /// Enumerates sketch `id`'s vertices as `(SketchVertexId, world position)`
-    /// pairs for the per-vertex edit tool's picking, or `None` if the sketch
-    /// is unknown/gone. Every sketch edge is real, visible geometry (Model D
-    /// deleted the tombstone machinery), so every edge endpoint is pickable.
-    fn live_sketch_vertices(
-        doc: &Document,
-        id: SketchId,
-    ) -> Option<Vec<(kernel::SketchVertexId, Point3)>> {
-        let s = doc.sketch(id)?;
-        let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        for edge in s.edges().values() {
-            for vid in [edge.from, edge.to] {
-                if seen.insert(vid) {
-                    out.push((vid, s.vertices()[vid].position));
-                }
-            }
-        }
-        Some(out)
-    }
-
-    /// Enumerates sketch `id`'s edges as `(SketchEdgeId, world endpoints)`
-    /// triples, or `None` if the sketch is unknown/gone. Shared by
-    /// [`Scene::register_sketch`] and [`Scene::sketch_lines`];
-    /// the edge id becomes snap provenance (Tape Measure parallel guides).
-    #[allow(clippy::type_complexity)]
-    fn live_sketch_segments(
-        doc: &Document,
-        id: SketchId,
-    ) -> Option<Vec<(SketchEdgeId, Option<kernel::SketchCurveId>, Point3, Point3)>> {
-        let s = doc.sketch(id)?;
-        let mut out = Vec::with_capacity(s.edges().len());
-        for (eid, edge) in s.edges() {
-            let a = s.vertices()[edge.from].position;
-            let b = s.vertices()[edge.to].position;
-            // `edge.curve` is the drawn curve chain this facet belongs to
-            // (`None` for a plain line / rectangle side), carried so a facet
-            // vertex's Endpoint snap can name its curve for selection.
-            out.push((eid, edge.curve, a, b));
-        }
-        Some(out)
-    }
-
     /// `Err(DocumentBusy)` while a plugin command holds the document (a
     /// compound is open, docs/agents/PLUGINS.md "Compounds"): the first
     /// statement of every document-mutating `Scene` method outside
@@ -3703,8 +3541,8 @@ impl Scene {
             doc: Document::new(),
             inference: InferenceScene::new(),
             face_range_cache: SecondaryMap::new(),
-            hidden_objects: std::collections::HashSet::new(),
-            hidden_instances: std::collections::HashSet::new(),
+            hidden_objects: std::collections::BTreeSet::new(),
+            hidden_instances: std::collections::BTreeSet::new(),
             active_inference_instance: None,
             active_inference_sketches: Vec::new(),
             pick_scope_frame_sketches: false,
@@ -4661,23 +4499,6 @@ impl Scene {
             .is_some_and(|c| c.mutates_document)
     }
 
-    /// An empty [`InferenceScene`] that keeps the current one's per-window
-    /// view switches — guide and axis snapping (View ▸ Guides / Axes), the
-    /// render mode's face policy ([`Scene::set_render_mode`]) and the
-    /// editing scope ([`Scene::set_pick_scope`]). Those belong to the
-    /// window, not the document, so rebuilding the candidates (a live-API
-    /// resync) must not quietly turn hidden guides or axes snappable again,
-    /// drop X-ray or Wireframe picking, or forget the open edit. A load
-    /// drops the scope itself (its ids name the old document).
-    fn fresh_inference(&self) -> InferenceScene {
-        let mut fresh = InferenceScene::new();
-        fresh.set_guides_enabled(self.inference.guides_enabled());
-        fresh.set_axes_enabled(self.inference.axes_enabled());
-        fresh.set_face_policy(self.inference.face_policy());
-        fresh.set_pick_scope(self.inference.pick_scope().cloned());
-        fresh
-    }
-
     /// Fully rebuilds `inference` and clears `face_range_cache` from the
     /// Document's current state — the live-API-dispatch analogue of
     /// [`Scene::reconcile`], used by [`Scene::api_dispatch`] after any
@@ -4688,31 +4509,20 @@ impl Scene {
     /// sets, unlike [`Scene::load_core`]'s rebuild (which clears those
     /// sets first, since a whole-document replacement invalidates
     /// session-only view state that `api_dispatch`'s in-place mutations
-    /// do not).
+    /// do not). The view settings and the editing scope carry over
+    /// ([`InferenceScene::fresh_with_view_settings`]), so a resync does not
+    /// turn hidden guides or axes snappable again.
     fn full_resync(&mut self) {
         self.face_range_cache = SecondaryMap::new();
         self.health_cache.clear();
         self.rim_cache.borrow_mut().clear();
         self.census_cache.borrow_mut().take();
-        self.inference = self.fresh_inference();
+        self.inference = self.inference.fresh_with_view_settings();
         self.inference.set_axes_frame(self.doc.axes());
-        for id in self.doc.visible_object_ids() {
-            if self.hidden_objects.contains(&id) {
-                continue;
-            }
-            if let Some(object) = self.doc.object(id) {
-                self.inference.add_object(id, object, &Transform::IDENTITY);
-            }
-        }
-        for iid in self.doc.instance_ids() {
-            if !self.hidden_instances.contains(&iid) {
-                self.register_instance(iid);
-            }
-        }
+        self.inference
+            .register_solids(&self.doc, &self.hidden_objects, &self.hidden_instances);
         self.reregister_guides();
-        for sid in self.doc.visible_sketch_ids() {
-            self.register_sketch(sid);
-        }
+        self.inference.register_sketches(&self.doc);
         self.refresh_active_definition_inference();
     }
 
@@ -5576,7 +5386,7 @@ impl Scene {
 
     /// All sketch edges as xyz line-segment endpoint pairs, for drawing.
     pub fn sketch_lines(&self, sketch: u64) -> Result<Vec<f32>, ApiError> {
-        let segments = Self::live_sketch_segments(&self.doc, sketch_id(sketch))
+        let segments = inference::live_sketch_segments(&self.doc, sketch_id(sketch))
             .ok_or_else(|| stale("UnknownSketch", "sketch"))?;
         let mut out = Vec::with_capacity(segments.len() * 6);
         for (_eid, _cid, a, b) in segments {
@@ -5592,15 +5402,11 @@ impl Scene {
     /// `Document::extrudable_regions`.
     pub fn sketch_regions(&self, sketch: u64) -> Result<Vec<u64>, ApiError> {
         let sid = sketch_id(sketch);
-        let s = self
+        let regions = self
             .doc
-            .sketch(sid)
-            .ok_or_else(|| stale("UnknownSketch", "sketch"))?;
-        Ok(s.regions()
-            .iter()
-            .filter(|(_, r)| !r.faceless)
-            .map(|(r, _)| r.data().as_ffi())
-            .collect())
+            .extrudable_regions(sid)
+            .map_err(|_| stale("UnknownSketch", "sketch"))?;
+        Ok(regions.iter().map(|r| r.data().as_ffi()).collect())
     }
 
     // --------------------------------------------------------------- solids
@@ -9566,17 +9372,16 @@ impl Scene {
     ///
     /// [`Document::def_members`] deliberately keeps a hidden (deleted, or
     /// undone-birth) member's id listed — Group parity, and it simplifies
-    /// undo — so this filters through [`Document::object`] before returning,
-    /// exactly like [`Scene::register_instance`]'s own per-member liveness
+    /// undo — so this is [`Document::live_def_members`], which filters
+    /// through [`Document::object`], exactly like
+    /// [`InferenceScene::register_instance`]'s own per-member liveness
     /// check. Without this filter a hidden member's id would reach
     /// [`Scene::object_mesh`], which errors for it (stale/hidden), rather
     /// than simply being absent from the render/pick set.
     pub fn component_member_objects(&self, component: u64) -> Vec<u64> {
         self.doc
-            .def_members(component_id(component))
-            .unwrap_or_default()
+            .live_def_members(component_id(component))
             .iter()
-            .filter(|&&o| self.doc.object(o).is_some())
             .map(|o| o.data().as_ffi())
             .collect()
     }
@@ -9614,11 +9419,8 @@ impl Scene {
     /// [`Scene::component_member_sketches`]. Read-only.
     pub fn component_rendered_sketches(&self, component: u64) -> Vec<u64> {
         self.doc
-            .def_rendered_sketches(component_id(component))
-            .map(|(v, _)| v)
-            .unwrap_or_default()
+            .shown_def_rendered_sketches(component_id(component))
             .iter()
-            .filter(|&&s| self.doc.sketch(s).is_some() && !self.doc.sketch_tags_hidden(s))
             .map(|s| s.data().as_ffi())
             .collect()
     }
@@ -10153,7 +9955,7 @@ impl Scene {
             .doc
             .object(id)
             .ok_or_else(|| stale("UnknownObject", "object"))?;
-        let mesh = render_mesh(&self.doc, id, object).map_err(|e| api_err(&e, &e))?;
+        let mesh = tessellate::render_mesh(&self.doc, id, object).map_err(|e| api_err(&e, &e))?;
         self.face_range_cache.insert(id, mesh.face_ranges.clone());
         let watertight = object.watertight() == WatertightState::Watertight;
         Ok(MeshJs { mesh, watertight })
@@ -10230,18 +10032,11 @@ impl Scene {
             .sketch(sketch_id(sketch))
             .ok_or_else(|| stale("UnknownSketch", "sketch"))?;
         let rid = SketchRegionId::from(KeyData::from_ffi(region));
-        let region = s
-            .regions()
-            .get(rid)
+        let ring = s
+            .region_fill_ring(rid)
             .ok_or_else(|| stale("UnknownRegion", "region"))?;
-        // A loop with no face (`sketch.rs` rule 6) has nothing to fill:
-        // an empty boundary, and the renderer draws no fill mesh.
-        if region.faceless {
-            return Ok(Vec::new());
-        }
-        let mut out = Vec::with_capacity(region.outer.len() * 3);
-        for &vid in &region.outer {
-            let p = s.vertices()[vid].position;
+        let mut out = Vec::with_capacity(ring.len() * 3);
+        for p in ring {
             out.extend([p.x as f32, p.y as f32, p.z as f32]);
         }
         Ok(out)
@@ -11817,26 +11612,10 @@ impl Scene {
         self.doc
             .set_view_hidden_objects(self.hidden_objects.iter().copied());
 
-        // Rebuild inference registration to match the new sets: clear every
-        // object/instance candidate wholesale, then register only the visible
-        // remainder. Per-id removal here would scan the candidate vectors once
-        // per registered owner — quadratic on documents with many instances —
-        // while the clear makes every re-registration's replace-semantics
-        // removal a fast no-op. Guides and sketches are unaffected by
-        // visibility sets and survive the clear.
-        self.inference.clear_solids();
-        for id in self.doc.visible_object_ids() {
-            if !self.hidden_objects.contains(&id)
-                && let Some(object) = self.doc.object(id)
-            {
-                self.inference.add_object(id, object, &Transform::IDENTITY);
-            }
-        }
-        for iid in self.doc.instance_ids() {
-            if !self.hidden_instances.contains(&iid) {
-                self.register_instance(iid);
-            }
-        }
+        // Rebuild inference registration to match the new sets. Guides and
+        // sketches are unaffected by visibility sets and survive it.
+        self.inference
+            .reregister_solids(&self.doc, &self.hidden_objects, &self.hidden_instances);
         self.refresh_active_definition_inference();
     }
 
@@ -12386,7 +12165,7 @@ impl Scene {
         let id = object_id(object);
         if !self.face_range_cache.contains_key(id) {
             let obj = self.doc.object(id)?;
-            let mesh = render_mesh(&self.doc, id, obj).ok()?;
+            let mesh = tessellate::render_mesh(&self.doc, id, obj).ok()?;
             self.face_range_cache.insert(id, mesh.face_ranges);
         }
         let fid = FaceId::from(KeyData::from_ffi(face));
@@ -13099,9 +12878,8 @@ impl Scene {
     /// hidden ([`kernel::Document::annotation_shown`]), in kernel order.
     pub fn shown_annotation_ids(&self) -> Vec<u64> {
         self.doc
-            .annotation_ids()
-            .into_iter()
-            .filter(|&id| self.doc.annotation_shown(id))
+            .shown_annotation_ids()
+            .iter()
             .map(|id| id.data().as_ffi())
             .collect()
     }
@@ -13127,13 +12905,7 @@ impl Scene {
     /// `radial`/`leader`'s single anchor, or linear's `a`; `1` for linear's
     /// `b`. `undefined` if `id`/`which` don't resolve to an anchor.
     pub fn annotation_anchor_node_kind(&self, id: u64, which: u8) -> Option<i8> {
-        let node = match (self.doc.annotation(annotation_id(id))?, which) {
-            (Annotation::LinearDimension { a, .. }, 0) => a.node,
-            (Annotation::LinearDimension { b, .. }, 1) => b.node,
-            (Annotation::RadialDimension { anchor, .. }, 0) => anchor.node,
-            (Annotation::LeaderText { anchor, .. }, 0) => anchor.node,
-            _ => return None,
-        };
+        let node = self.doc.annotation(annotation_id(id))?.anchor(which)?.node;
         Some(anchor_node_kind_out(node))
     }
 
@@ -13141,13 +12913,7 @@ impl Scene {
     /// is free-floating or `id`/`which` don't resolve. See
     /// [`Scene::annotation_anchor_node_kind`] for `which`'s convention.
     pub fn annotation_anchor_node_id(&self, id: u64, which: u8) -> Option<u64> {
-        let node = match (self.doc.annotation(annotation_id(id))?, which) {
-            (Annotation::LinearDimension { a, .. }, 0) => a.node,
-            (Annotation::LinearDimension { b, .. }, 1) => b.node,
-            (Annotation::RadialDimension { anchor, .. }, 0) => anchor.node,
-            (Annotation::LeaderText { anchor, .. }, 0) => anchor.node,
-            _ => return None,
-        };
+        let node = self.doc.annotation(annotation_id(id))?.anchor(which)?.node;
         anchor_node_id_out(node)
     }
 
@@ -13155,13 +12921,7 @@ impl Scene {
     /// `id`/`which` don't resolve. See [`Scene::annotation_anchor_node_kind`]
     /// for `which`'s convention.
     pub fn annotation_anchor_point(&self, id: u64, which: u8) -> Option<Vec<f64>> {
-        let p = match (self.doc.annotation(annotation_id(id))?, which) {
-            (Annotation::LinearDimension { a, .. }, 0) => a.point,
-            (Annotation::LinearDimension { b, .. }, 1) => b.point,
-            (Annotation::RadialDimension { anchor, .. }, 0) => anchor.point,
-            (Annotation::LeaderText { anchor, .. }, 0) => anchor.point,
-            _ => return None,
-        };
+        let p = self.doc.annotation(annotation_id(id))?.anchor(which)?.point;
         Some(vec![p.x, p.y, p.z])
     }
 
@@ -16654,7 +16414,7 @@ impl Scene {
         self.rim_cache.borrow_mut().clear();
         self.census_cache.borrow_mut().take();
         self.face_range_cache = SecondaryMap::new();
-        self.inference = self.fresh_inference();
+        self.inference = self.inference.fresh_with_view_settings();
         // Hidden sets key by dense ids the new document reuses; drop them so a
         // stale id can't keep a fresh object out of inference. The editing
         // scope keys the same way: a stale id would quietly favor whatever
@@ -16678,26 +16438,16 @@ impl Scene {
         // the loaded document's axes actually are before anything snaps.
         self.inference.set_axes_frame(self.doc.axes());
 
-        // Register every visible world object.
-        for id in self.doc.visible_object_ids() {
-            if let Some(object) = self.doc.object(id) {
-                self.inference.add_object(id, object, &Transform::IDENTITY);
-            }
-        }
-        // Register every visible instance's definition members at their poses.
-        for iid in self.doc.instance_ids() {
-            self.register_instance(iid);
-        }
+        // Register every visible world object, then every visible instance's
+        // definition members at their poses (the hidden sets were just
+        // emptied).
+        self.inference
+            .register_solids(&self.doc, &self.hidden_objects, &self.hidden_instances);
         // Register every construction guide that is shown (one hidden
         // through a tag is no snap target).
         self.reregister_guides();
-        // Register every sketch — segments, vertices, and curve rims. This
-        // was missing (only objects/instances/guides were registered), so a
-        // freshly loaded drawing offered no sketch snaps until its first
-        // mutation happened to re-register it.
-        for sid in self.doc.visible_sketch_ids() {
-            self.register_sketch(sid);
-        }
+        // Register every sketch — segments, vertices, and curve rims.
+        self.inference.register_sketches(&self.doc);
 
         // A mid-session load replaces the entire saved document, so the
         // recording embeds the bytes: everything after this call stays

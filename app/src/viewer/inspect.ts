@@ -1,0 +1,100 @@
+/**
+ * The data the viewer shows about what is selected and about a file that did
+ * not load (docs/design/model-viewer.md D25, D27). Pure: no DOM, no i18n.
+ */
+
+import { buildTreeIndexMap, nodeKey, nodeKindToNumber, nodeRefFromJs, resolveLabelWith, type EntityKind, type NodeRef } from '../panels/nodeModel'
+import type { ViewerSelection } from './context'
+import type { ViewerSessionScene } from './kernel'
+
+export interface PartCard {
+  name: string
+  /** Length, width and thickness in meters, largest first; null when the
+   *  part has no size to show. */
+  size: [number, number, number] | null
+}
+
+export type ViewerErrorKind = 'fetch' | 'not-hew' | 'newer' | 'damaged' | 'webgl'
+
+type FallbackName = (kind: EntityKind, index: number | null) => string
+
+/** The code of a kernel error: the text before the first colon of its
+ *  message, `"CODE: message"`. */
+function errorCode(thrown: unknown): string {
+  const text = thrown instanceof Error ? thrown.message : String(thrown)
+  return text.split(':', 1)[0]
+}
+
+/** What kind of failure `Scene.load` reported. */
+export function loadErrorKind(thrown: unknown): 'not-hew' | 'newer' | 'damaged' {
+  switch (errorCode(thrown)) {
+    case 'NotAContainer':
+    case 'MalformedManifest':
+      return 'not-hew'
+    case 'UnsupportedVersion':
+      return 'newer'
+    default:
+      return 'damaged'
+  }
+}
+
+/** The three extents of a part frame, largest first. The kernel reports them
+ *  along the part's own axes, unsorted. Null when it has no frame to give. */
+function sizeFrom(read: () => string): [number, number, number] | null {
+  let json: string
+  try {
+    json = read()
+  } catch (thrown) {
+    const code = errorCode(thrown)
+    // TooManyOccurrences: an instance expands past the placement limit, so
+    // there is no frame to measure; the card keeps the name alone.
+    if (code === 'NotPlaced' || code === 'NoPartFrame' || code === 'TooManyOccurrences') return null
+    throw thrown
+  }
+  const [a, b, c] = (JSON.parse(json) as { extents: number[] }).extents.slice().sort((x, y) => y - x)
+  return [a, b, c]
+}
+
+function nodeName(scene: ViewerSessionScene, node: NodeRef, fallbackName: FallbackName): string {
+  const kind = node.kind as EntityKind
+  let name: string | undefined
+  let definitionName: string | undefined
+  if (node.kind === 'group') {
+    name = scene.group_name(node.id)
+  } else if (node.kind === 'instance') {
+    name = scene.instance_name(node.id)
+    const definition = scene.instance_def(node.id)
+    if (definition !== undefined) definitionName = scene.component_name(definition)
+  } else {
+    name = scene.object_name(node.id)
+  }
+  // The position is looked up only when a positional name is needed.
+  return resolveLabelWith(name, definitionName, kind, null, () => {
+    const positions = buildTreeIndexMap(scene.top_level_nodes().map(nodeRefFromJs), (group) =>
+      scene.group_members(group).map(nodeRefFromJs),
+    )
+    return fallbackName(kind, positions.get(nodeKey(node)) ?? null)
+  })
+}
+
+/** The card for what is selected, or null with no selection. */
+export function partCard(
+  scene: ViewerSessionScene,
+  selection: ViewerSelection | null,
+  fallbackName: FallbackName,
+): PartCard | null {
+  if (selection === null) return null
+  if (selection.kind === 'member') {
+    const { instance, object } = selection
+    return {
+      // A member has no position among siblings to number it by.
+      name: resolveLabelWith(scene.object_name(object), undefined, 'object', null, fallbackName),
+      size: sizeFrom(() => scene.member_part_frame_json(instance, object)),
+    }
+  }
+  const { node } = selection
+  return {
+    name: nodeName(scene, node, fallbackName),
+    size: sizeFrom(() => scene.part_frame_json(nodeKindToNumber(node.kind), node.id)),
+  }
+}

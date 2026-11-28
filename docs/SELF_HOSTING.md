@@ -123,6 +123,16 @@ relay binary as a scratch container image, multi-arch (`linux/amd64` +
 `linux/arm64`), listening on `0.0.0.0:8787` and running as uid `65534`.
 Used by Option B.
 
+**`hew-viewer-vX.Y.Z.zip`** is not part of a self-hosted Hew, and nothing
+in this guide needs it. It is the model viewer for other websites: a
+`hew-viewer` folder that shows a `.hew` file on a page of your own, with
+one HTML tag. The user guide's
+[Showing a model on a web page](https://hew3d.com/learn/embedding-a-model/)
+has the steps, and the folder's `README.txt` repeats them. The Library's
+**View in 3D** in a self-hosted app needs nothing extra: its small
+read-only kernel is one more `.wasm` file in the tarball, served and
+cached like the rest.
+
 ## Option A: native nginx
 
 The standard, lowest-friction path for a dedicated container or VM — and

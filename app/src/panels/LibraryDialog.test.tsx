@@ -10,8 +10,8 @@
  * real Tauri backend.
  */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   clampColWidthLive,
   COL_WIDTH_MAX,
@@ -24,6 +24,8 @@ import {
 import type { LibraryItemSummary } from '../library/types'
 import { loadListColWidths } from './library/LibraryListHead'
 import { requiresPreview } from '../test/requiresPreview'
+import { i18n } from '@lingui/core'
+import { DEFAULT_PRECISION, getLengthUnit, setLengthUnit, setPrecision } from '../settings/units'
 import { featureEnabled } from '../preview'
 
 /** Scopes a name lookup to the tile grid (`role="listbox"`). Plain
@@ -214,8 +216,53 @@ vi.mock('../library/profiles', () => ({
   profileThumbnailPng: async () => new Uint8Array(),
 }))
 
+// The Library's 3D viewer wraps the framework-free `ModelViewer`, which needs
+// WebGL and the viewer kernel. This stand-in keeps its host-facing surface: a
+// focusable root with one button, and a record of what the wrapper passes in.
+const viewerFx = vi.hoisted(() => ({
+  instances: [] as {
+    options: { theme: string; length: { format: string; precision?: unknown; locale: string }; strings: Record<string, unknown> }
+    element: HTMLElement
+    loaded: Uint8Array[]
+    disposed: number
+    inside: number
+    themes: string[]
+    lengths: { format: string; precision?: unknown }[]
+    strings: Record<string, unknown>[]
+  }[],
+}))
+vi.mock('../viewer/ModelViewer', () => ({
+  ModelViewer: class {
+    element = document.createElement('div')
+    loaded: Uint8Array[] = []
+    disposed = 0
+    /** How many levels deep the stand-in is "inside". */
+    inside = 0
+    themes: string[] = []
+    lengths: unknown[] = []
+    strings: unknown[] = []
+    options: { container: HTMLElement }
+    constructor(options: { container: HTMLElement }) {
+      this.options = options
+      this.element.tabIndex = 0
+      this.element.setAttribute('data-hew-viewer-root', '')
+      this.element.innerHTML = '<button type="button">Viewer Fit</button>'
+      options.container.appendChild(this.element)
+      viewerFx.instances.push(this as never)
+    }
+    focus() { this.element.focus() }
+    load(bytes: Uint8Array) { this.loaded.push(bytes); return Promise.resolve() }
+    handleEscape() { if (this.inside === 0) return false; this.inside -= 1; return true }
+    setTheme(t: string) { this.themes.push(t) }
+    setLength(l: unknown) { this.lengths.push(l) }
+    setStrings(v: unknown) { this.strings.push(v) }
+    dispose() { this.disposed += 1; this.element.remove() }
+  },
+}))
+
 vi.mock('../library/itemFiles', () => ({
   readItemSummary: async (bytes: Uint8Array) => {
+    if (markerOf(bytes) === 'newer') throw new Error('UnsupportedVersion: unsupported format version 99')
     const s = fx.summaries.get(markerOf(bytes))
     if (!s) throw new Error('BadFixture: unknown item marker')
     return s
@@ -348,6 +395,7 @@ beforeEach(() => {
   nativeChromeFx.confirmCalls = []
   nativeChromeFx.menuPicks = []
   nativeChromeFx.menuEntryCalls = []
+  viewerFx.instances.length = 0
 })
 
 // ---------------------------------------------------------------------------
@@ -1931,5 +1979,339 @@ describe('LibraryDialog: status and Edit', () => {
       fireEvent.click(await within(grid()).findByText(name))
       expect(screen.queryByTestId('library-edit')).toBeNull()
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// "View in 3D" (docs/design/model-viewer.md D31 to D33, section 5)
+// ---------------------------------------------------------------------------
+
+describe('LibraryDialog: View in 3D', () => {
+  const view3D = () => screen.queryByTestId('library-view-3d')
+  const viewer = () => viewerFx.instances[viewerFx.instances.length - 1]
+  // Read off the DOM: under the viewer the list is hidden from role queries.
+  const listed = () => document.querySelector('.hwlib__grid')?.textContent ?? ''
+  const selectedName = () => document.querySelector('[role="option"][aria-selected="true"]')?.textContent
+
+  async function ready(overrides: Partial<LibraryDialogProps> = {}, seed: () => void = () => {}) {
+    seedDefault()
+    seed()
+    const props = baseProps(overrides)
+    const view = render(<LibraryDialog {...props} />)
+    await within(grid()).findByText('Theater Chair')
+    await awaitDefaultSelection()
+    return { ...view, props }
+  }
+  async function select(name: string) {
+    fireEvent.click(screen.getByRole('tab', { name: ALL_TAB }))
+    fireEvent.click(await within(grid()).findByText(name))
+  }
+  async function open3D(overrides: Partial<LibraryDialogProps> = {}) {
+    const view = await ready(overrides)
+    await select('Door Hinge')
+    fireEvent.click(screen.getByTestId('library-view-3d'))
+    return view
+  }
+
+  it('is in the detail pane for a component and a model, not for a material or an unreadable file', async () => {
+    await ready()
+    for (const name of ['Theater Chair', 'Little House']) {
+      await select(name)
+      expect(view3D()).toHaveAccessibleName('View in 3D')
+    }
+    for (const name of ['Oak', 'broken']) {
+      await select(name)
+      expect(view3D()).toBeNull()
+    }
+  })
+
+  it('sits over the thumbnail, not in the actions row', async () => {
+    await ready()
+    await select('Door Hinge')
+    expect(view3D()?.closest('.hwlib__detail-thumb')).not.toBeNull()
+    expect(view3D()?.closest('.hwlib__actions')).toBeNull()
+  })
+
+  it('sits over the thumbnail of a newer-version item, which has no actions row', async () => {
+    seedDefault()
+    fx.files.set('future.hew', bytesFor('newer'))
+    render(<LibraryDialog {...baseProps()} />)
+    await within(grid()).findByText('Theater Chair')
+    await select('future')
+    expect(view3D()?.closest('.hwlib__detail-thumb--error')).not.toBeNull()
+    expect(document.querySelector('.hwlib__actions')).toBeNull()
+  })
+
+  it('is not offered for a profile or a built-in', async (ctx) => {
+    requiresPreview(ctx, 'fillet')
+    fx.builtIns = [{ id: 'builtin:chamfer', name: 'Chamfer' }]
+    await ready({}, () => {
+      fx.files.set('round.hew', bytesFor('round'))
+      fx.summaries.set('round', summary({ doc_attrs: { 'hew.library': { id: 'src-round', name: 'Round Edge', category: 'profile' } }, profile_chain_only: true }))
+    })
+    for (const name of ['Round Edge', 'Chamfer']) {
+      await select(name)
+      expect(view3D()).toBeNull()
+    }
+  })
+
+  it('is not offered while the item\u2019s bytes failed to read', async () => {
+    seedDefault()
+    // Listed, but the store refuses to hand the bytes over.
+    const files = fx.files
+    const get = files.get.bind(files)
+    files.get = (name: string) => (name === 'house.hew' ? undefined : get(name))
+    try {
+      render(<LibraryDialog {...baseProps()} />)
+      await within(grid()).findByText('Theater Chair')
+      await select('house')
+      expect(view3D()).toBeNull()
+    } finally {
+      files.get = get
+    }
+  })
+
+  it('opens a file saved by a newer Hew with the app\u2019s own newer-version text', async () => {
+    seedDefault()
+    fx.files.set('future.hew', bytesFor('newer'))
+    render(<LibraryDialog {...baseProps()} />)
+    await within(grid()).findByText('Theater Chair')
+    await select('future')
+    fireEvent.click(screen.getByTestId('library-view-3d'))
+    expect(viewer().options.strings.errorNewer).toBe(
+      'This file needs a newer version of Hew than this one. Update Hew and try again.',
+    )
+    expect(markerOf(viewer().loaded[0])).toBe('newer')
+  })
+
+  it('the detail pane shows the plain newer-version text for a file it cannot read, not the raw error code', async () => {
+    seedDefault()
+    fx.files.set('future.hew', bytesFor('newer'))
+    render(<LibraryDialog {...baseProps()} />)
+    await within(grid()).findByText('Theater Chair')
+    await select('future')
+    const shown = document.querySelector('.hwlib__detail-error')?.textContent
+    expect(shown).toBe('This file needs a newer version of Hew than this one. Update Hew and try again.')
+    expect(shown).not.toContain('UnsupportedVersion')
+  })
+
+  it.each([
+    ['Theater Chair', true],
+    ['Little House', true],
+    ['Oak', false],
+    ['broken', false],
+  ])('the item menu for %s offers it: %s, in the DOM and the native menu', async (name, offered) => {
+    await ready()
+    await select(name)
+    fireEvent.contextMenu(within(grid()).getByText(name))
+    const menu = screen.getByRole('menu')
+    expect(within(menu).queryByRole('button', { name: 'View in 3D' }) !== null).toBe(offered)
+  })
+
+  it.each([
+    ['Theater Chair', true],
+    ['Little House', true],
+    ['Oak', false],
+    ['broken', false],
+  ])('the native menu for %s offers it: %s', async (name, offered) => {
+    await ready({ variant: 'window' })
+    await select(name)
+    fireEvent.contextMenu(within(grid()).getByText(name))
+    await waitFor(() => expect(nativeChromeFx.menuEntryCalls).toHaveLength(1))
+    expect(nativeChromeFx.menuEntryCalls[0].some((e) => e.label === 'View in 3D')).toBe(offered)
+  })
+
+  it('opens from the DOM item menu', async () => {
+    await ready()
+    await select('Little House')
+    fireEvent.contextMenu(within(grid()).getByText('Little House'))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('button', { name: 'View in 3D' }))
+    expect(screen.getByRole('heading', { name: 'Little House' })).toBeInTheDocument()
+    expect(markerOf(viewer().loaded[0])).toBe('house')
+  })
+
+  it('opens from the native menu, and Back returns focus to the button', async () => {
+    nativeChromeFx.menuPicks = ['view3d']
+    await ready({ variant: 'window' })
+    await select('Little House')
+    fireEvent.contextMenu(within(grid()).getByText('Little House'))
+    expect(await screen.findByRole('heading', { name: 'Little House' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Library' }))
+    expect(view3D()).toHaveFocus()
+  })
+
+  it('covers the list with the name and Back to Library; Back disposes and leaves things as they were', async () => {
+    const { container } = await open3D()
+    expect(screen.getByRole('heading', { name: 'Door Hinge' })).toBeInTheDocument()
+    expect(container.querySelector('.hwlib--viewing')).not.toBeNull()
+    expect(viewer().element).toHaveFocus()
+    expect(markerOf(viewer().loaded[0])).toBe('hinge')
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Library' }))
+    expect(viewer().disposed).toBe(1)
+    expect(container.querySelector('.hwlib--viewing')).toBeNull()
+    expect(selectedName()).toContain('Door Hinge')
+    expect(screen.getByRole('tab', { name: ALL_TAB })).toHaveAttribute('aria-selected', 'true')
+    expect(view3D()).toHaveFocus()
+  })
+
+  it('arrows, Enter and mod+Enter do nothing while it is open', async () => {
+    const onInsert = vi.fn()
+    const onOpenAsDocument = vi.fn()
+    await open3D({ onInsert, onOpenAsDocument })
+    for (const target of [viewer().element, document.body]) {
+      for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter']) {
+        fireEvent.keyDown(target, { key })
+        fireEvent.keyDown(target, { key, metaKey: true })
+        fireEvent.keyDown(target, { key, ctrlKey: true })
+      }
+    }
+    expect(onInsert).not.toHaveBeenCalled()
+    expect(onOpenAsDocument).not.toHaveBeenCalled()
+    expect(selectedName()).toContain('Door Hinge')
+    // A focused viewer button must still get its Enter.
+    expect(fireEvent.keyDown(screen.getByRole('button', { name: 'Viewer Fit' }), { key: 'Enter' })).toBe(true)
+  })
+
+  it('Escape leaves a level, then closes the viewer, and only then the dialog', async () => {
+    const onClose = vi.fn()
+    await open3D({ onClose })
+    viewer().inside = 1
+    // Focus on one of the host's own controls: the viewer never sees the key.
+    const back = screen.getByRole('button', { name: 'Back to Library' })
+    fireEvent.keyDown(back, { key: 'Escape' })
+    expect(viewer().inside).toBe(0)
+    expect(viewer().disposed).toBe(0)
+    fireEvent.keyDown(back, { key: 'Escape' })
+    expect(viewer().disposed).toBe(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(view3D()).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('ignores an Escape that belongs to an IME composition', async () => {
+    await open3D()
+    fireEvent.keyDown(viewer().element, { key: 'Escape', isComposing: true })
+    expect(viewer().disposed).toBe(0)
+  })
+
+  it('keeps keys from reaching the window\u2019s own handlers', async () => {
+    await open3D()
+    const onWindowKey = vi.fn()
+    window.addEventListener('keydown', onWindowKey)
+    try {
+      fireEvent.keyDown(viewer().element, { key: 'l' })
+      expect(onWindowKey).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', onWindowKey)
+    }
+  })
+
+  it('Tab wraps between the header, Back to Library and the viewer\u2019s controls', async () => {
+    await open3D()
+    // jsdom lays nothing out and reports no offsetParent at all, which the
+    // trap reads as "not shown". A browser gives one to everything displayed,
+    // invisible or not, so the columns under the viewer have one too.
+    const offsetParent = vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(document.body)
+    onTestFinished(() => offsetParent.mockRestore())
+    const close = screen.getByRole('button', { name: /^close$/i })
+    const last = screen.getByRole('button', { name: 'Viewer Fit' })
+    last.focus()
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(close).toHaveFocus()
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
+    expect(last).toHaveFocus()
+  })
+
+  it('in the Library window, Tab skips the search and categories under the viewer', async () => {
+    await ready({ variant: 'window' })
+    await select('Door Hinge')
+    fireEvent.click(screen.getByTestId('library-view-3d'))
+    const offsetParent = vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(document.body)
+    onTestFinished(() => offsetParent.mockRestore())
+    const last = screen.getByRole('button', { name: 'Viewer Fit' })
+    last.focus()
+    fireEvent.keyDown(last, { key: 'Tab' })
+    const first = document.querySelector('.hwlib__viewer-back')
+    expect(first).toHaveFocus()
+    fireEvent.keyDown(first!, { key: 'Tab', shiftKey: true })
+    expect(last).toHaveFocus()
+  })
+
+  it('is disposed when the dialog closes, and the next open starts at the list', async () => {
+    const { rerender, props, container } = await open3D()
+    rerender(<LibraryDialog {...props} open={false} />)
+    expect(viewer().disposed).toBe(1)
+    rerender(<LibraryDialog {...props} open />)
+    await within(grid()).findByText('Theater Chair')
+    expect(container.querySelector('.hwlib__viewer')).toBeNull()
+    expect(viewerFx.instances).toHaveLength(1)
+  })
+
+  it('is disposed when the Library window\u2019s content unmounts', async () => {
+    const { unmount } = await ready({ variant: 'window' })
+    await select('Door Hinge')
+    fireEvent.click(screen.getByTestId('library-view-3d'))
+    unmount()
+    expect(viewer().disposed).toBe(1)
+  })
+
+  it('keeps showing the bytes it loaded when the item is removed from the store', async () => {
+    await open3D()
+    const opened = viewer()
+    fx.files.delete('hinge.hew')
+    act(() => fx.listeners.forEach((l) => l()))
+    await waitFor(() => expect(listed()).not.toContain('Door Hinge'))
+    expect(viewerFx.instances).toEqual([opened])
+    expect(opened.disposed).toBe(0)
+    expect(opened.loaded).toHaveLength(1)
+    expect(screen.getByRole('heading', { name: 'Door Hinge' })).toBeInTheDocument()
+    // With its button gone, focus still lands back in the list.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Library' }))
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('follows the theme applied to the document, the length unit and its precision', async () => {
+    const unitBefore = getLengthUnit()
+    document.documentElement.dataset.theme = 'light'
+    try {
+      await open3D()
+      expect(viewer().options.theme).toBe('light')
+      document.documentElement.dataset.theme = 'dark'
+      await waitFor(() => expect(viewer().themes[viewer().themes.length - 1]).toBe('dark'))
+      act(() => setLengthUnit('mm'))
+      expect(viewer().lengths[viewer().lengths.length - 1].format).toBe('mm')
+      act(() => setPrecision(0, 'mm'))
+      expect(viewer().lengths[viewer().lengths.length - 1]).toMatchObject({ format: 'mm', precision: 0 })
+      expect(viewer().disposed).toBe(0)
+    } finally {
+      setPrecision(DEFAULT_PRECISION.mm, 'mm')
+      setLengthUnit(unitBefore)
+      delete document.documentElement.dataset.theme
+    }
+  })
+
+  it('follows the language', async () => {
+    await open3D()
+    try {
+      act(() => {
+        i18n.load('zz', {})
+        i18n.activate('zz')
+      })
+      await waitFor(() => expect(viewer().strings.length).toBeGreaterThan(1))
+      expect(viewerFx.instances).toHaveLength(1)
+    } finally {
+      act(() => i18n.activate('en'))
+    }
+  })
+
+  it('leaves the tile\u2019s default action alone (D33)', async () => {
+    const onInsert = vi.fn()
+    await ready({ onInsert })
+    await select('Door Hinge')
+    fireEvent.doubleClick(within(grid()).getByText('Door Hinge'))
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    expect(onInsert).toHaveBeenCalledTimes(2)
+    expect(viewerFx.instances).toHaveLength(0)
   })
 })

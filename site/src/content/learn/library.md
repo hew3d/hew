@@ -78,6 +78,40 @@ The detail pane is also where you manage an item: rename it, add keywords, chang
 
 Items remember which model they were saved from. If you're sharing an item and would rather not include that, **Remove Source Info** (in the item's menu or detail pane) scrubs it.
 
+## Viewing an item in 3D
+
+A component or a model opens in a view you can turn around, without inserting it. Select the item and click the **3D** button, a small cube in the bottom left corner of its picture in the detail pane, opposite **Re-render**. The item's menu has the same thing as **View in 3D**. Materials and profiles don't have it.
+
+The view takes the place of the list, under a header with the item's name and **Back to Library**. It opens with the whole item in frame.
+
+| To | Mouse | Touch |
+|---|---|---|
+| Orbit | Drag with the left or middle button | Drag with one finger |
+| Pan | `Shift`+drag, or drag with the right button | Drag with two fingers |
+| Zoom | Wheel, toward the cursor | Pinch |
+| Select a part | Click | Tap |
+| Go inside a group or component | Double-click | Double-tap |
+
+Left-drag orbits here, unlike in the main view, because the viewer has no tools for the left button to run.
+
+Click a part and a card in the lower left corner shows its name and its three sizes, largest first, in the units you chose under **Settings ▸ Units**. The sizes are the part's own length, width, and thickness, so a board that sits at an angle still reads as the board it is.
+
+Double-click a group or a component to go inside it. The rest of the item dims, each part inside can be clicked on its own, and a **Back** button names what you are in. Inside a component, a part that appears several times lights up in every place at once, and nothing inside the component can be entered further. **Back**, `Esc`, or a double-click on empty space takes you out one level.
+
+**X-ray** makes faces see-through. A click still selects the nearest part; to reach a part inside another, go inside the group or component that holds it. **Fit** brings the whole item back into frame and keeps you inside whatever you entered.
+
+`Esc` at the top level returns to the list, as **Back to Library** does. Nothing in the viewer changes the item or your model, and it has no Insert button: go back to the list for that. Double-clicking a tile and pressing `Enter` still do what they did before.
+
+The viewer leaves some things out:
+
+- Guides, section cuts, and an open line drawn on a face. A closed shape drawn on a face and never pushed or pulled has already divided that face, so its outline shows as plain edges, without the orange it has in the main view. Dimensions and labels are drawn.
+- Parts that are hidden in the item, or that carry a hidden tag. The viewer has no way to show them.
+- An item with no geometry. It reads **Nothing to show**.
+
+An item saved by a newer Hew than yours still has the **3D** button, and the viewer says the file needs a newer version of Hew. A large item can freeze the window for a moment while it loads. On the web the viewer works offline once Hew has been opened online.
+
+To show a model the same way on your own website, see [Showing a model on a web page](/learn/embedding-a-model/).
+
 ## Sources
 
 A source is a set of Library items that someone has published on the web: on GitHub, GitLab, Codeberg, or any website. You look through a source inside the Library, add the items you want, and Hew tells you when the source has something newer. The Hew project keeps a catalog of sources and stores none of their items. Those stay on the publisher's own site.

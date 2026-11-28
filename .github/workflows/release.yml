@@ -20,6 +20,10 @@
 #              relay systemd unit — so a deployment is version-locked to the
 #              app it ships) + Cloudflare Pages deploy of app.hew3d.com
 #              (skipped loudly until the Cloudflare secrets exist)
+#   Viewer     hew-viewer-vX.Y.Z.zip, the model viewer to put on another
+#              website: one folder, hew-viewer/, holding one script, its
+#              wasm module, an example page, a README, the license and the
+#              third-party notices
 #   Relay      hew-relay-vX.Y.Z-linux-{x86_64,aarch64}.tar.gz — the
 #              self-hostable "Open on Phone" relay (static musl binary +
 #              systemd unit + README), built natively on the x64 and arm64
@@ -689,6 +693,13 @@ jobs:
             exit 1
           fi
 
+      # The model viewer's bundle, on the optimized viewer kernel the step
+      # above built, so nothing is compiled again. `build:viewer` ends in
+      # app/scripts/check-viewer-bundle.mjs (the file list and size budgets).
+      # The viewer has no preview flavor, so every tag builds the same one.
+      - name: Build the model viewer bundle
+        run: pnpm --dir app build:viewer
+
       # A production release carries nothing of a Preview feature that loads
       # code, and the production content security policy, on the files
       # about to be deployed (docs/dev/DEVELOPMENT.md "Preview features").
@@ -699,6 +710,7 @@ jobs:
           --dist app/dist
           --dts app/src/wasm/pkg/wasm_api.d.ts
           --web-dist shells/web/dist
+          --viewer-dist app/dist-viewer
 
       # The self-hosting artifact: "unzip behind any static file server".
       # Deliberately excludes the Cloudflare-specific _headers file. Carries
@@ -721,6 +733,32 @@ jobs:
             -H "Content-Type: application/gzip" \
             "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=hew-web-$TAG.tar.gz" \
             --input "hew-web-$TAG.tar.gz"
+
+      # The zip holds one folder, hew-viewer, with the bundle's files in it:
+      # unzipping it where a site keeps its files adds that folder and
+      # touches nothing else. The name carries no version, so a newer viewer
+      # replaces the folder without a page changing.
+      - name: Pack and upload model viewer bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          NAME="hew-viewer-$TAG.zip"
+          # zip adds to an archive that exists; start from none.
+          rm -f "$NAME"
+          stage="$(mktemp -d)"
+          cp -R app/dist-viewer "$stage/hew-viewer"
+          (cd "$stage" && zip -r -X -q "$GITHUB_WORKSPACE/$NAME" hew-viewer)
+          rm -rf "$stage"
+          # Idempotent re-upload, same as the web tarball.
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate \
+            --jq ".[] | select(.name == \"$NAME\") | .id")"
+          [ -z "$existing" ] || gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$existing"
+          gh api --method POST \
+            -H "Content-Type: application/zip" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$NAME" \
+            --input "$NAME"
 
       # app.hew3d.com — direct upload so the deployed bits are exactly the
       # release build (RR11). Self-skips until the Cloudflare project +
@@ -1013,6 +1051,7 @@ jobs:
           RPM_X64="Hew-${VERSION}-1.x86_64.rpm";     need "$RPM_X64"
           RPM_ARM="Hew-${VERSION}-1.aarch64.rpm";    need "$RPM_ARM"
           WEB="hew-web-v${VERSION}.tar.gz";          need "$WEB"
+          VIEWER="hew-viewer-v${VERSION}.zip";       need "$VIEWER"
           RELAY_X64="hew-relay-v${VERSION}-linux-x86_64.tar.gz";   need "$RELAY_X64"
           RELAY_ARM="hew-relay-v${VERSION}-linux-aarch64.tar.gz";  need "$RELAY_ARM"
           # The Linux x86_64 archive is always required (the catalog's CI uses
@@ -1071,6 +1110,7 @@ jobs:
           | **Linux** — Debian/Ubuntu | [.deb][deb-x64] | [.deb][deb-arm64] |
           | **Linux** — Fedora/openSUSE | [.rpm][rpm-x64] | [.rpm][rpm-arm64] |
           | **Web** — self-hosting tarball | [.tar.gz][web] | [.tar.gz][web] |
+          | **Viewer** — models on your own website | [.zip][viewer] | [.zip][viewer] |
           | **Relay** — self-hosted Open on Phone (Linux) | [.tar.gz][relay-x64] | [.tar.gz][relay-arm64] |
           | **hew-cli** — standalone, macOS | $(cli_cell "$CLI_MAC" 'universal .tar.gz' cli-mac) | $(cli_cell "$CLI_MAC" 'universal .tar.gz' cli-mac) |
           | **hew-cli** — standalone, Windows | $(cli_cell "$CLI_WIN_X64" '.zip' cli-win-x64) | $(cli_cell "$CLI_WIN_ARM" '.zip' cli-win-arm64) |
@@ -1099,6 +1139,9 @@ jobs:
           - Self-hosting the web app, and the optional relay that makes
             *Open on Phone* work against your own server, is documented in
             [docs/SELF_HOSTING.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/SELF_HOSTING.md).
+          - The viewer shows a \`.hew\` file on a web page of your own. Upload
+            the folder in the zip beside the model and add one tag; the steps are
+            in [Showing a model on a web page](https://hew3d.com/learn/embedding-a-model/).
 
           [mac]: $(url "$MAC")
           [win-x64]: $(url "$WIN_X64")
@@ -1110,6 +1153,7 @@ jobs:
           [rpm-x64]: $(url "$RPM_X64")
           [rpm-arm64]: $(url "$RPM_ARM")
           [web]: $(url "$WEB")
+          [viewer]: $(url "$VIEWER")
           [relay-x64]: $(url "$RELAY_X64")
           [relay-arm64]: $(url "$RELAY_ARM")
           [cli-mac]: $(url "$CLI_MAC")

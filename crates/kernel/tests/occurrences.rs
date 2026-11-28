@@ -488,3 +488,64 @@ fn a_group_session_lists_the_group_hidden_and_its_members_as_world_rows() {
     let shown = doc.occurrences(None, false).unwrap();
     assert_eq!(shown.len(), 2);
 }
+
+/// `drawn_occurrence_under` of `e` (under `o3` under `w1`) and of `d` (also
+/// through `i1`), with nodes on the way hidden: it passes over what the
+/// definition does not show, and answers the first placement when nothing is
+/// shown.
+#[test]
+fn drawn_occurrence_under_takes_the_first_shown_placement_else_the_first() {
+    let mut f = fixture();
+    // "twice" places `inner` (holding `d`) two times.
+    let (second, _) = f
+        .doc
+        .place_instance(f.inner, Transform::translation(Vec3::new(0.0, 30.0, 0.0)))
+        .unwrap();
+    let (first, _) = f
+        .doc
+        .place_instance(f.inner, Transform::translation(Vec3::new(0.0, 40.0, 0.0)))
+        .unwrap();
+    let (twice, root, _) = f
+        .doc
+        .make_component(&[NodeId::Instance(first), NodeId::Instance(second)])
+        .unwrap();
+    let path = |doc: &Document, drawn: bool| {
+        doc.drawn_occurrence_under(root, f.d, drawn)
+            .unwrap()
+            .expect("d is under the instance")
+            .path
+    };
+    let (a, b) = (vec![root, first], vec![root, second]);
+    assert_eq!(path(&f.doc, true), a);
+    assert_eq!(path(&f.doc, false), a);
+
+    f.doc.set_node_user_hidden(NodeId::Instance(first), true);
+    assert_eq!(f.doc.expanded_def_placements_shown(twice), [false, true]);
+    assert_eq!(path(&f.doc, true), b);
+    // An instance the caller does not draw has nothing shown.
+    assert_eq!(path(&f.doc, false), a);
+
+    f.doc.set_node_user_hidden(NodeId::Instance(second), true);
+    assert_eq!(path(&f.doc, true), a);
+
+    // The root instance's own state is the caller's to say.
+    f.doc.set_node_user_hidden(NodeId::Instance(first), false);
+    f.doc.set_node_user_hidden(NodeId::Instance(second), false);
+    f.doc.set_node_user_hidden(NodeId::Instance(first), true);
+    f.doc.set_node_user_hidden(NodeId::Instance(root), true);
+    assert_eq!(path(&f.doc, true), b);
+
+    // A member of a group in the definition, hidden through the group's tag.
+    f.doc
+        .add_node_tag(NodeId::Group(f.h), vec!["Off".to_string()])
+        .unwrap();
+    f.doc.set_tag_hidden(vec!["Off".to_string()], true);
+    let under = f.doc.drawn_occurrence_under(f.o1, f.e, true).unwrap();
+    assert_eq!(under.expect("e is under o1").path, vec![f.o1]);
+
+    assert_eq!(f.doc.drawn_occurrence_under(root, f.a, true), Ok(None));
+    assert_eq!(
+        f.doc.drawn_occurrence_under(f.i1, f.d, true),
+        Err(DocumentError::UnknownInstance)
+    );
+}

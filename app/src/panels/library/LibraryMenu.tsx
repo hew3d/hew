@@ -40,6 +40,9 @@ export interface LibraryMenuProps {
   /** Components and models (not materials, profiles or built-ins) can be
    * opened in place for editing. */
   canEdit: boolean
+  /** "View in 3D": components and models whose bytes are in hand. */
+  canView3D?: boolean | undefined
+  onView3D?: (() => void) | undefined
   /** The item came from a source (it carries a note). `canUpdate` is true
    * when a newer version can be taken now. Absent for an item with no note. */
   fromSource?: { name: string; canUpdate: boolean } | undefined
@@ -65,6 +68,8 @@ export function LibraryMenu({
   canDownload,
   hasSourceInfo,
   canEdit,
+  canView3D = false,
+  onView3D,
   fromSource,
   onUpdateFromSource,
   onUnlinkFromSource,
@@ -86,7 +91,9 @@ export function LibraryMenu({
   // anchor can't push the menu off-screen (adversarial review S14). The
   // height estimate errs high, which only pulls the menu up a little
   // early — never off the top (floor at 8).
-  const estimatedHeight = errored ? 96 : 264 + (hasSourceInfo ? 32 : 0) + (canEdit ? 32 : 0) + (fromSource !== undefined ? 64 : 0)
+  const estimatedHeight =
+    (canView3D ? 32 : 0) +
+    (errored ? 96 : 264 + (hasSourceInfo ? 32 : 0) + (canEdit ? 32 : 0) + (fromSource !== undefined ? 64 : 0))
   const style: React.CSSProperties = {
     position: 'fixed',
     top: Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - estimatedHeight)),
@@ -116,6 +123,7 @@ export function LibraryMenu({
           LibraryDialog's handleKeyDown). */}
       <div className="hwlib__menu-scrim" onClick={onClose} />
       <div className="hwlib__menu" style={style} role="menu" aria-label={t`${itemName} actions`}>
+        {canView3D && onView3D !== undefined && item(t`View in 3D`, onView3D)}
         {!errored && (
           <>
             {canEdit && item(t`Edit`, onEdit)}

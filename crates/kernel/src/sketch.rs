@@ -1753,6 +1753,23 @@ impl Sketch {
         &self.regions
     }
 
+    /// The points a renderer fills `region` with: its outer ring, in order.
+    /// Empty for a loop with no face (module docs, rule 6), which has
+    /// nothing to fill. `None` for a stale or unknown region.
+    pub fn region_fill_ring(&self, region: SketchRegionId) -> Option<Vec<Point3>> {
+        let region = self.regions.get(region)?;
+        if region.faceless {
+            return Some(Vec::new());
+        }
+        Some(
+            region
+                .outer
+                .iter()
+                .map(|&v| self.vertices[v].position)
+                .collect(),
+        )
+    }
+
     /// Make every closed region a loop with no face (module docs, rule 6):
     /// what an import brings in as bare edges, which bound no face in the
     /// source. Drawing over an edge of a loop gives it its face again.

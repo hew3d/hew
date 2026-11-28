@@ -1301,6 +1301,10 @@ msgstr "2"
 msgid "3"
 msgstr "3"
 
+#: src/viewer/LibraryViewer.tsx
+msgid "3D isn't available in this browser."
+msgstr "3D isn't available in this browser."
+
 #: src/palette/registry.ts
 msgid "3d print"
 msgstr "3d print"
@@ -1316,6 +1320,10 @@ msgstr "3D Text"
 #: src/panels/MenuBar.tsx
 msgid "3D Text…"
 msgstr "3D Text…"
+
+#: src/viewer/LibraryViewer.tsx
+msgid "3D view"
+msgstr "3D view"
 
 #: src/palette/registry.ts
 msgid "3mf"
@@ -1918,6 +1926,16 @@ msgstr "Back"
 msgctxt "view"
 msgid "Back"
 msgstr "Back"
+
+#. Button in the 3D viewer: leave the group or component; its name follows
+#: src/viewer/LibraryViewer.tsx
+msgctxt "viewer button"
+msgid "Back"
+msgstr "Back"
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Back to Library"
+msgstr "Back to Library"
 
 #: src/i18n/nativeMenu.ts
 #: src/palette/curveEntries.ts
@@ -4499,6 +4517,12 @@ msgstr "first person"
 msgid "Fit"
 msgstr "Fit"
 
+#. Button in the 3D viewer: frame the whole model
+#: src/viewer/LibraryViewer.tsx
+msgctxt "viewer button"
+msgid "Fit"
+msgstr "Fit"
+
 #: src/palette/registry.ts
 msgid "Fit the camera to all scene geometry."
 msgstr "Fit the camera to all scene geometry."
@@ -6237,6 +6261,7 @@ msgstr "Loading system fonts…"
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/settings/FluentSettingsPage.tsx
+#: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
 msgstr "Loading…"
 
@@ -7347,6 +7372,10 @@ msgstr "Nothing to share yet — the document is empty"
 #: src/panels/PhoneShareDialog.tsx
 msgid "Nothing to share yet — the document is empty."
 msgstr "Nothing to share yet — the document is empty."
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Nothing to show"
+msgstr "Nothing to show"
 
 #: src/kernelErrors.ts
 msgid "Nothing to undo."
@@ -11809,6 +11838,10 @@ msgstr "This file is {size} compressed, over the {limit} limit."
 msgid "This file is damaged and can't be opened."
 msgstr "This file is damaged and can't be opened."
 
+#: src/viewer/LibraryViewer.tsx
+msgid "This file is damaged and can't be shown."
+msgstr "This file is damaged and can't be shown."
+
 #: src/kernelErrors.ts
 msgid "This file is missing some of its data and can't be opened."
 msgstr "This file is missing some of its data and can't be opened."
@@ -11889,6 +11922,10 @@ msgstr "This is bigger than Hew allows for a source."
 msgid "This is the component's only member — deleting it would leave every instance empty. Delete the instances instead, or add another member first."
 msgstr "This is the component's only member — deleting it would leave every instance empty. Delete the instances instead, or add another member first."
 
+#: src/viewer/LibraryViewer.tsx
+msgid "This isn't a Hew file."
+msgstr "This isn't a Hew file."
+
 #: src/library/sourceMessages.ts
 msgid "This item cannot be updated from this source."
 msgstr "This item cannot be updated from this source."
@@ -11924,6 +11961,10 @@ msgstr "This loop of lines has no face to push or pull. Draw over one of its lin
 #: src/panels/ImportingOverlay.tsx
 msgid "This may take a moment for large files."
 msgstr "This may take a moment for large files."
+
+#: src/viewer/LibraryViewer.tsx
+msgid "This model couldn't be loaded."
+msgstr "This model couldn't be loaded."
 
 #: src/kernelErrors.ts
 msgid "This model has more placed parts than Hew can list at once."
@@ -12376,6 +12417,10 @@ msgstr "Tray"
 #: src/log/RenderStatsReadout.tsx
 msgid "tri {triangles}"
 msgstr "tri {triangles}"
+
+#: src/viewer/LibraryViewer.tsx
+msgid "Try again"
+msgstr "Try again"
 
 #: src/settings/ControlsPane.tsx
 msgid "Try Another"
@@ -12932,6 +12977,12 @@ msgstr "Vertical datum"
 msgid "View"
 msgstr "View"
 
+#: src/panels/library/LibraryDetailPane.tsx
+#: src/panels/library/LibraryMenu.tsx
+#: src/panels/LibraryDialog.tsx
+msgid "View in 3D"
+msgstr "View in 3D"
+
 #: src/shop/DocumentMenu.tsx
 msgid "View in AR…"
 msgstr "View in AR…"
@@ -13154,6 +13205,7 @@ msgstr "x ray"
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
+#: src/viewer/LibraryViewer.tsx
 msgid "X-ray"
 msgstr "X-ray"
 

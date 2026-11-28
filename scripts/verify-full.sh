@@ -104,10 +104,17 @@ unset HEW_PREVIEW
 if [ "${SKIP_VERIFY:-0}" = "1" ]; then
   echo "=== SKIP_VERIFY=1 — skipping scripts/verify.sh except its production wall tests ==="
   scripts/verify.sh wall
-  # The E2E lanes below need both WASM flavors; build them if verify.sh's
-  # wasm lane has not.
+  # The E2E lanes below need both WASM flavors and the viewer's module; build
+  # them if verify.sh's wasm lane has not.
   [ -f target/wasm-flavors/production/web/preview-build ] || scripts/wasm-flavors.sh build production web --no-opt
   [ -f target/wasm-flavors/preview/web/preview-build ] || scripts/wasm-flavors.sh build preview web --no-opt
+  [ -f target/wasm-flavors/viewer/web/wasm_viewer_bg.wasm ] || scripts/wasm-flavors.sh build-viewer --no-opt
+  # The viewer-embed specs serve app/dist-viewer, which nothing else here
+  # builds. Its bundle reads the viewer kernel from app/src/wasm/pkg-viewer,
+  # which `use` copies in (verify.sh's web lane ends the same way, on preview).
+  scripts/wasm-flavors.sh use preview
+  pnpm --dir app exec vite build -c vite.viewer.config.ts
+  node app/scripts/check-viewer-bundle.mjs --no-budgets
 else
   echo "=== scripts/verify.sh (standard gate) ==="
   scripts/verify.sh

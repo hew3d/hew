@@ -12079,6 +12079,15 @@ impl Document {
         })
     }
 
+    /// [`Document::annotation_ids`] without the ones a hidden tag hides
+    /// ([`Document::annotation_shown`]): what a renderer draws.
+    pub fn shown_annotation_ids(&self) -> Vec<AnnotationId> {
+        self.annotation_ids()
+            .into_iter()
+            .filter(|&id| self.annotation_shown(id))
+            .collect()
+    }
+
     /// The annotation behind a live (visible) id, else `None`.
     pub fn annotation(&self, id: AnnotationId) -> Option<&Annotation> {
         self.annotations
@@ -14760,6 +14769,19 @@ impl Document {
             .get(component)
             .filter(|c| !c.hidden)
             .map(|c| c.object_members().collect())
+    }
+
+    /// The LIVE member objects of a live definition, in definition order:
+    /// [`Document::def_members`] without the members [`Document::object`]
+    /// no longer answers for. A hidden (deleted, or undone-birth) member
+    /// stays listed in the definition, and has no geometry to draw or pick.
+    /// Empty for a stale or hidden component.
+    pub fn live_def_members(&self, component: ComponentId) -> Vec<ObjectId> {
+        self.def_members(component)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|&o| self.object(o).is_some())
+            .collect()
     }
 
     /// The FULL member list of a live definition — objects, member groups,
@@ -24567,6 +24589,20 @@ impl Document {
                 Transform::IDENTITY,
             )),
         }
+    }
+
+    /// The sketches of [`Document::def_rendered_sketches`] that are drawn:
+    /// the live ones with no hidden tag
+    /// ([`Document::sketch_tags_hidden`]). Their coordinates map into the
+    /// definition's local frame by the same transform. Empty for a stale or
+    /// hidden component.
+    pub fn shown_def_rendered_sketches(&self, def: ComponentId) -> Vec<SketchId> {
+        self.def_rendered_sketches(def)
+            .map(|(sketches, _)| sketches)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|&s| self.sketch(s).is_some() && !self.sketch_tags_hidden(s))
+            .collect()
     }
 
     /// Every drawn sketch a placement of `def` shows, nested definitions

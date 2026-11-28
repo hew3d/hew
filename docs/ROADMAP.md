@@ -53,7 +53,14 @@ every platform, and a personal Library of your components, materials,
 and models — each item an ordinary `.hew` file. The Library also takes
 shared items from sources other people publish on GitHub, GitLab,
 Codeberg, or any website, and tells you when a source has something
-newer.
+newer. View in 3D turns any component or model in the Library around
+before you insert it, with part sizes and X-ray.
+
+**Models on your own website.** Each release includes a small viewer
+you upload to your own site next to a `.hew` file. One HTML tag shows
+the model in a 3D view that visitors can orbit and click through part
+by part. Hew hosts nothing, and the page loads the model only when a
+visitor asks for it.
 
 **Materials.** Flat colors and image textures at real-world scale,
 painted per face or per object, with opacity and drag-the-pins texture
@@ -101,9 +108,10 @@ explains in plain language and leaves your geometry untouched.
 - Chamfer/fillet
 - Push/pull an outer face past its own holes (the one push/pull case
   still refused)
-- A single-file embedded model viewer — one self-contained HTML file
-  carrying the model and a read-only viewer, for dropping into any web
-  page or sending as an attachment
+- A single-file form of the model viewer — one self-contained HTML
+  file carrying the model and the viewer, for sending as an attachment —
+  and a baked preview, so a model can be shown on a web page without
+  publishing its `.hew` file
 - A bring-your-own-cloud Library — point the browser's Library at a
   WebDAV server you control (Nextcloud, a NAS) so it follows you
   without any Hew account or Hew server involved

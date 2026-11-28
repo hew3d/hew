@@ -72,6 +72,26 @@ export function RerenderGlyph() {
   )
 }
 
+/** The detail thumbnail's "View in 3D" overlay: the view die (a cube with
+ * its corners cut flat) seen from above, front and right. The shaded top
+ * keeps it reading as a solid at button size. */
+export function View3DGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <g fill="none" stroke="currentColor" strokeWidth="1" strokeLinejoin="round">
+        <polygon
+          fill="currentColor"
+          fillOpacity="0.35"
+          points="2.62,4.9 6.11,6.91 9.89,6.91 13.38,4.9 13.38,2.71 9.89,0.7 6.11,0.7 2.62,2.71"
+        />
+        <polygon points="2.62,13.29 6.11,15.3 8,14.21 8,10.18 6.11,6.91 2.62,4.9 0.73,5.99 0.73,10.01" />
+        <polygon points="9.89,15.3 13.38,13.29 15.27,10.01 15.27,5.99 13.38,4.9 9.89,6.91 8,10.18 8,14.21" />
+        <path d="M2.62 2.71 0.73 5.99 M13.38 2.71 15.27 5.99 M6.11 15.3H9.89" />
+      </g>
+    </svg>
+  )
+}
+
 export function FolderGlyph() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">

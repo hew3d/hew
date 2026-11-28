@@ -77,6 +77,8 @@ so each gets its own word:
 | Paint | the action (Library button, undo) | Einfärben |
 | Back | the button that goes back | Zurück |
 | Back | the camera view | Hinten |
+| Fit | the Print choice that fits the drawing to the page | Einpassen |
+| Fit | the 3D viewer's button that frames the whole model | Alles zeigen |
 | Center | the Print button that centers the model | Zentrieren |
 | Center | the snap point of a circle or arc | Mittelpunkt |
 
@@ -145,6 +147,9 @@ Reference Card.
 | Shop Mode | Werkstattmodus |
 | cut list | Zuschnittliste |
 | X-ray / Wireframe | Röntgen / Drahtgitter |
+| View in 3D (Library tooltip and menu entry, viewer placeholder) | In 3D ansehen |
+| 3D view | 3D-Ansicht |
+| Hew viewer (the viewer for other websites) | Hew-Viewer (der Hew-Viewer) |
 | Parallel Projection / Perspective | Parallelprojektion / Perspektive |
 | Report Bug / Sent Reports | Fehler melden / Gesendete Berichte |
 

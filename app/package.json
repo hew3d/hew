@@ -7,6 +7,7 @@
     "wasm": "node scripts/build-wasm.mjs",
     "dev": "node scripts/build-wasm.mjs --dev && vite",
     "build": "node scripts/build-wasm.mjs && tsc --noEmit && vite build",
+    "build:viewer": "node scripts/build-wasm.mjs --viewer-only && vite build -c vite.viewer.config.ts && node scripts/check-viewer-bundle.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",

@@ -1272,6 +1272,73 @@ below.
   read-only); private repositories and logins; search across sources;
   item signing. Plugins published through a source's `plugins` array are
   designed and parsed for shape only
+- **View in 3D**: a read-only viewer for `component` and `model` items,
+  opened from a translucent button (a view-die cube and "3D", tooltip
+  and accessible name "View in 3D") over the bottom left of the detail
+  pane's picture, opposite Re-render, or from the item menu's "View in
+  3D" entry (DOM and native), in the modal and the window variant. It
+  replaces the list and detail area
+  under a header with the item's name and **Back to Library**. Left- or
+  middle-drag orbits about the point under the cursor, Shift- or
+  right-drag pans, the wheel zooms toward the cursor; touch orbits with
+  one finger and pans and zooms with two. It opens fitted from the home
+  direction, and **Fit** returns there. An x-ray toggle changes drawing
+  only: a click still selects the nearest part
+- Viewer selection: at the top level and inside a group a click selects
+  the outermost node of the current context; inside a component instance
+  it selects the leaf member that was hit, and every placement of that
+  member under the instance highlights. Double-click enters a group or a
+  world component instance without opening a session, and nothing inside
+  an entered instance can be entered. A card shows the part's name, as
+  the outliner labels it, and three lengths, largest first, from the
+  part frame at true scaled size, in the app's units. For a member
+  inside an instance the size is that of its first visible placement
+- Viewer drawing: objects, instances, loose sketches, the sketches of
+  component definitions, imported drawings, dimensions and labels. Not drawn: guides, section cuts, health
+  overlays, grid and axes, and sketches attached to an object's face
+  (open lines and their region fills). A closed shape drawn on a face
+  and never pushed has split the face in the kernel; its boundary is
+  ordinary topology and draws in edge ink, without the orange overlay.
+  User-hidden nodes and hidden tags are applied at load, with no control
+  to show them. An item with no geometry reads "Nothing to show". An item saved by a
+  newer Hew offers the button and shows the newer-version message;
+  other unreadable items do not offer it
+- The viewer is `app/src/viewer/`, a framework-free `ModelViewer` over
+  `SceneRenderer`, `CameraRig` and three's `OrbitControls`, running on
+  `crates/wasm-viewer`, a second, read-only build of the kernel (509 KB
+  gzipped) that the app fetches on first use and the service worker
+  precaches (about 1.33 MB raw), so it works offline. It never touches
+  the app's kernel, recording or failure handlers, and events inside it
+  reach neither the main camera, the active tool nor the input recorder.
+  `SceneRenderer` takes its theme, length formatter, reduced-motion flag
+  and fat-line context from its host, so two canvases can be live at once
+- **`<hew-viewer>` for other websites**: the same viewer as a custom
+  element, built by `pnpm --dir app build:viewer` into `app/dist-viewer`
+  and attached to each release as `hew-viewer-<tag>.zip`: `hew-viewer.js`
+  (one ES module, 196 KB gzipped), `hew-viewer.wasm`, `example.html`,
+  `README.txt` and the license files. Attributes: `src`, `poster`,
+  `autoload`, `units`, `lang`, `theme`, `view` (`fit` or `saved`, the
+  file's saved camera). The element is full width at 4:3 unless CSS sets
+  a height. Before a click the page fetches only the script and the
+  poster; the wheel, one-finger drags and pinches act on the viewer only
+  while it has focus, and scroll or zoom the page otherwise. Units default by the visitor's region, strings
+  come from the embed's own table (`app/src/viewer/embedStrings.ts`,
+  English and German), and a plain "Hew" link to hew3d.com sits in the
+  lower right. Hew hosts nothing, and the `.hew` file is public. CI
+  holds the wasm to 650 KB gzipped and the script to 450 KB. Site
+  requirements: HTTP(S), the `.hew` same-origin or with CORS, and under
+  a CSP `script-src 'wasm-unsafe-eval'`, `connect-src` for the wasm and
+  the `.hew`, and `img-src blob:` for textures
+- Viewer, not built: a baked preview that keeps the `.hew` file private;
+  a hosted viewer page or iframe on hew3d.com; a single self-contained
+  HTML file; remote Library items (the viewer takes bytes and can serve
+  them from a source later); measuring, scenes, a control to show hidden
+  parts, and entering a component nested inside a component. The main
+  thread blocks while a large model loads. Every viewer on a page shares
+  one kernel instance, and after a WebAssembly trap in it later loads
+  report a damaged file until the page is reloaded. Object Info in the
+  main app still shows no size for a part selected inside a component
+  without a session
 
 ### Annotations
 
@@ -1762,6 +1829,20 @@ below.
 
 ### Near-term
 
+- **Third-party notices for the app.** The `<hew-viewer>` bundle ships a
+  `THIRD-PARTY-NOTICES.txt` generated from its Rust crates and npm
+  packages. The desktop installers, the web app and the self-hosting
+  tarball ship none, though the MIT and Apache-2.0 code in them asks for
+  its notices to travel with binary copies. Planned: generate the same
+  file for the app's full dependency set and ship it in every package
+- **Viewer: a fresh kernel after a trap, and dimming in the dark
+  theme.** A WebAssembly trap in the viewer's shared kernel instance
+  leaves later loads reporting a damaged file until the page reloads;
+  re-creating the instance means initializing the generated glue a
+  second time, which has not been tried, and it may only happen while
+  no viewer holds a scene. Separately, parts outside an entered group or component dim to
+  the app's values, which are faint against the dark background, in the
+  viewer and the main view alike
 - **First translated language.** The localization plumbing is shipped (see
   Application shell & UX) with English the only offered language; the
   Japanese catalog awaits a translator and is offered once complete. The

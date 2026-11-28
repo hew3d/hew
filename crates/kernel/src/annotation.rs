@@ -138,6 +138,19 @@ pub enum Annotation {
 }
 
 impl Annotation {
+    /// The anchor in slot `which`: `0` is the first (or only) anchor, `1`
+    /// the second end of a linear dimension. `None` for a slot this kind of
+    /// annotation does not have.
+    pub fn anchor(&self, which: u8) -> Option<&Anchor> {
+        match (self, which) {
+            (Annotation::LinearDimension { a, .. }, 0) => Some(a),
+            (Annotation::LinearDimension { b, .. }, 1) => Some(b),
+            (Annotation::RadialDimension { anchor, .. }, 0) => Some(anchor),
+            (Annotation::LeaderText { anchor, .. }, 0) => Some(anchor),
+            _ => None,
+        }
+    }
+
     /// Every node this annotation's anchors name (`Anchor.node == Some(_)`),
     /// in a fixed order. Not deduplicated — callers only need
     /// liveness/membership checks.

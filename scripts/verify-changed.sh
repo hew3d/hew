@@ -24,8 +24,8 @@
 #   shells/tauri/**                 the gate's whole tauri lane
 #   app/**, the JS lock file, or    typecheck, lint, the unit tests related to
 #   the kernel's API surface        the changed files (all of them when the
-#   (crates/api, wasm-api)          surface, the dependencies or the app's
-#                                   config changed), and the catalogs when
+#   (crates/api, wasm-api,          surface, the dependencies or the app's
+#   wasm-viewer)                    config changed), and the catalogs when
 #                                   app/src changed
 #   anything the browser loads      the smoke specs plus every changed spec
 #   (app/src, e2e, public, ...)     (not the visual goldens, which only CI's
@@ -167,7 +167,7 @@ fi
 # The kernel's API surface: a change here can change the generated types and
 # what every unit test sees through the module.
 SURFACE=0
-if has '^(crates/(api|wasm-api)/|preview-features\.json$)'; then SURFACE=1; fi
+if has '^(crates/(api|wasm-api|wasm-viewer)/|preview-features\.json$)'; then SURFACE=1; fi
 
 if has '^(crates/api/|sdk/plugin/)'; then
   step "pnpm --dir sdk/plugin check (boot script current; fix: pnpm --dir sdk/plugin build)"
@@ -175,9 +175,9 @@ if has '^(crates/api/|sdk/plugin/)'; then
 fi
 
 if has '^app/' || [ "$SURFACE" = 1 ] || [ "$JS_DEPS" = 1 ]; then
-  # The preview module, rebuilt only when it is missing or older than the
+  # The preview module and the viewer's, rebuilt only when missing or older than the
   # kernel sources (app/scripts/build-wasm.mjs, as `pnpm --dir app dev` does).
-  step "kernel module for the app (preview flavor, rebuilt only if stale)"
+  step "kernel modules for the app (preview flavor and viewer, rebuilt only if stale)"
   HEW_PREVIEW=1 node app/scripts/build-wasm.mjs --dev
 
   step "pnpm --dir app typecheck"
@@ -229,6 +229,19 @@ if has '^app/(src/|e2e/|public/|index\.html$|package\.json$|vite\.config\.ts$|pl
     spec="${f#app/}"
     case " $SMOKE_SPECS " in *" $spec "*) ;; *) SPECS+=("$spec") ;; esac
   done < <(existing '^app/e2e/.*\.spec\.ts$' | grep -v '^app/e2e/visual/' || true)
+
+  # The viewer-embed specs serve app/dist-viewer, which only the bundle build
+  # makes. The kernel step above put the viewer kernel in app/src/wasm/pkg-viewer,
+  # which the bundle reads.
+  VIEWER_SPEC=0
+  for spec in "${SPECS[@]}"; do
+    case "$spec" in e2e/viewer-embed*.spec.ts) VIEWER_SPEC=1 ;; esac
+  done
+  if [ "$VIEWER_SPEC" = 1 ]; then
+    step "model viewer bundle (app/dist-viewer, for the viewer-embed specs)"
+    pnpm --dir app exec vite build -c vite.viewer.config.ts
+    node app/scripts/check-viewer-bundle.mjs --no-budgets
+  fi
 
   step "web E2E (chromium, preview): smoke + changed specs, ${#SPECS[@]} file(s), $E2E_WORKERS workers"
   pnpm --dir app exec playwright install chromium
