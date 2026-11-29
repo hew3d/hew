@@ -54,6 +54,12 @@ const COLD_IMPORT_MS = 60_000
 async function loadApp(build: boolean) {
   vi.resetModules()
   vi.doMock('./build', () => ({ previewBuild: build }))
+  // One import by itself first, to apply the queued mocks. Vitest holds the
+  // queue until it has resolved all of it, so imports started together each
+  // replay it. The queue here is the previous block's `doUnmock` followed by
+  // this `doMock`, and a late replay of the unmock could land while an
+  // earlier import was loading the real build flag.
+  await import('./build')
   const [
     preview,
     toolRegistry,
