@@ -37,6 +37,7 @@ use crate::ops::{
     heal_run_endpoints, repair_dangling_outgoing, split_boundary_edge, wire_loop_sequence,
 };
 use crate::sketch::CurveGeom;
+use crate::surface::kept_claim;
 use crate::tol;
 use crate::topo::{Face, Loop, LoopKind, Object, WatertightState};
 
@@ -133,9 +134,11 @@ impl Object {
     /// share vertices (a hole touching the outer loop at one point). New faces
     /// take the attributes of the face they came from; a face merged from
     /// several keeps the attributes of `face` if it is one of them (else
-    /// the lowest key's), and its analytic surface only if all agreed
-    /// (map-or-drop). Removed chains' ends left a straight two-edge scar
-    /// are healed away, as `merge_faces` does.
+    /// the lowest key's), and that face's analytic surface only if all
+    /// claimed the same wall
+    /// ([`SurfaceRef::same_claim`](crate::topo::SurfaceRef::same_claim))
+    /// and it holds on the merged face (map-or-drop). Removed chains' ends
+    /// left a straight two-edge scar are healed away, as `merge_faces` does.
     ///
     /// The same call with the arguments swapped —
     /// [`FaceRetraceReport::inserted`] removed and
@@ -802,13 +805,32 @@ impl Object {
             } else {
                 origins.iter().next().copied().unwrap_or(face)
             };
-            let first_surface = obj.faces[survivor].surface;
-            let agree = origins
+            // A merge keeps the survivor's claim only when every other
+            // origin claims the same wall and the claim holds on the result
+            // face (its plane is the survivor's: nothing is refit). A face
+            // with one origin keeps what it had.
+            let others: Vec<Option<crate::topo::SurfaceRef>> = origins
                 .iter()
-                .all(|&f| obj.faces[f].surface == first_surface);
-            let surface = if agree { first_surface } else { None };
-            // The blend tag follows the same rule: kept only when every
-            // origin face agrees on it.
+                .filter(|&&f| f != survivor)
+                .map(|&f| obj.faces[f].surface)
+                .collect();
+            let surface = if others.is_empty() {
+                obj.faces[survivor].surface
+            } else {
+                let points: Vec<Point3> = cycle
+                    .iter()
+                    .chain(holes_of[k].iter().flat_map(|&hi| holes[hi].iter()))
+                    .map(|&h| obj.vertices[obj.half_edges[h].origin].position)
+                    .collect();
+                kept_claim(
+                    obj.faces[survivor].surface,
+                    &others,
+                    &obj.faces[survivor].plane,
+                    &points,
+                    obj.planarity_tol,
+                )
+            };
+            // The blend tag is kept only when every origin face agrees on it.
             let first_blend = obj.faces[survivor].blend;
             let blend = origins
                 .iter()

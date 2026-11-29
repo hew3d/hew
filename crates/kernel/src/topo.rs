@@ -233,6 +233,16 @@ pub enum SurfaceRef {
 }
 
 impl SurfaceRef {
+    /// Whether two optional claims name the same wall: both absent, or both
+    /// present and [`SurfaceRef::same_surface`].
+    pub fn same_claim(a: Option<SurfaceRef>, b: Option<SurfaceRef>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.same_surface(&b),
+            _ => false,
+        }
+    }
+
     /// Whether two references describe the same surface geometrically —
     /// tolerance-aware, unlike `==` (which is bitwise). Different classes
     /// never agree. Two spheres agree with centers and radii within

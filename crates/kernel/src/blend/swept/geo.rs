@@ -21,7 +21,7 @@ use super::{
 use crate::ids::{EdgeId, FaceId};
 use crate::math::{Point3, Vec3};
 use crate::tol;
-use crate::topo::Object;
+use crate::topo::{Object, SurfaceRef};
 
 /// A facet's loops, ready for nearest-point queries.
 struct Facet {
@@ -360,11 +360,8 @@ impl Surface {
                     // surface or none (a disc's rim, a pipe's end cap),
                     // where the ball would ride that edge instead of
                     // rolling on the side (D-229).
-                    let same_surface = match (obj.faces()[f].surface, obj.faces()[g].surface) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => a.same_surface(&b),
-                        _ => false,
-                    };
+                    let same_surface =
+                        SurfaceRef::same_claim(obj.faces()[f].surface, obj.faces()[g].surface);
                     if same_surface
                         && !sv.other_side[x].contains(&g)
                         && !seen.contains(&g)

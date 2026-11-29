@@ -12335,11 +12335,11 @@ msgid "Type an exact factor or dimension to redo the scale you just made — or 
 msgstr "Geben Sie einen genauen Faktor oder eine genaue Abmessung ein, um das gerade ausgeführte Skalieren neu auszuführen – oder ziehen Sie einen Griff."
 
 #: src/tools/CircleTool.ts
-msgid "Type an exact radius to resize the circle you just drew — or click the centre of the next one."
+msgid "Type an exact radius to resize the circle you just drew — or click the center of the next one."
 msgstr "Geben Sie einen genauen Radius ein, um den gerade gezeichneten Kreis anzupassen – oder klicken Sie auf den Mittelpunkt des nächsten."
 
 #: src/tools/PolygonTool.ts
-msgid "Type an exact radius, or Ns for N sides, to redraw the polygon you just drew — or click the centre of the next one."
+msgid "Type an exact radius, or Ns for N sides, to redraw the polygon you just drew — or click the center of the next one."
 msgstr "Geben Sie einen genauen Radius oder Ns für N Seiten ein, um das gerade gezeichnete Polygon neu zu zeichnen – oder klicken Sie auf den Mittelpunkt des nächsten."
 
 #: src/tools/RectangleTool.ts

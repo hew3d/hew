@@ -12573,11 +12573,11 @@ msgid "Type an exact factor or dimension to redo the scale you just made — or 
 msgstr ""
 
 #: src/tools/CircleTool.ts
-msgid "Type an exact radius to resize the circle you just drew — or click the centre of the next one."
+msgid "Type an exact radius to resize the circle you just drew — or click the center of the next one."
 msgstr ""
 
 #: src/tools/PolygonTool.ts
-msgid "Type an exact radius, or Ns for N sides, to redraw the polygon you just drew — or click the centre of the next one."
+msgid "Type an exact radius, or Ns for N sides, to redraw the polygon you just drew — or click the center of the next one."
 msgstr ""
 
 #: src/tools/RectangleTool.ts

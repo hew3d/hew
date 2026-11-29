@@ -326,6 +326,26 @@ pub(crate) fn validate_face_claim(
     }
 }
 
+/// The claim a merged face keeps: `survivor` when every claim in `others`
+/// is [`SurfaceRef::same_claim`] with it and it passes
+/// [`validate_face_claim`] on the merged face; otherwise `None`. `plane` is
+/// the merged face's plane, `points` the vertices of all its loops, `tol`
+/// the object's `planarity_tol`.
+pub(crate) fn kept_claim(
+    survivor: Option<SurfaceRef>,
+    others: &[Option<SurfaceRef>],
+    plane: &Plane,
+    points: &[Point3],
+    tol: f64,
+) -> Option<SurfaceRef> {
+    survivor.filter(|claim| {
+        others
+            .iter()
+            .all(|&other| SurfaceRef::same_claim(survivor, other))
+            && validate_face_claim(claim, plane, points, tol)
+    })
+}
+
 /// A swept strip's rail against its strip's own turn
 /// ([`Object::swept_rail_gap`]).
 #[doc(hidden)]
@@ -736,5 +756,139 @@ impl crate::topo::Object {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cylinder(axis_point: Point3, radius: f64) -> SurfaceRef {
+        SurfaceRef::Cylinder {
+            axis_point,
+            axis: Vec3::new(0.0, 0.0, 1.0),
+            radius,
+        }
+    }
+
+    /// The chord facet of the unit cylinder about +Z between the angles
+    /// `∓half`, from `z = 0` to `z = 1`, and its plane.
+    fn facet() -> (Plane, Vec<Point3>) {
+        let half = std::f64::consts::PI / 8.0;
+        let (c, s) = (trig::cos(half), trig::sin(half));
+        let points = vec![
+            Point3::new(c, -s, 0.0),
+            Point3::new(c, s, 0.0),
+            Point3::new(c, s, 1.0),
+            Point3::new(c, -s, 1.0),
+        ];
+        let plane = Plane::from_polygon(&points).expect("facet plane");
+        (plane, points)
+    }
+
+    #[test]
+    fn kept_claim_keeps_the_survivor_only_where_every_claim_and_vertex_agree() {
+        let tol = tol::PLANE_DIST;
+        let (plane, points) = facet();
+        let own = cylinder(Point3::ORIGIN, 1.0);
+        let shifted = cylinder(Point3::new(0.0, 0.0, 0.7), 1.0);
+        let wider = cylinder(Point3::ORIGIN, 1.5);
+        assert_ne!(own, shifted, "the pair differs bit for bit");
+        assert!(own.same_surface(&shifted), "and is one wall");
+        assert!(!own.same_surface(&wider));
+        for claim in [own, shifted, wider] {
+            assert!(validate_face_claim(&claim, &plane, &points, tol));
+        }
+
+        // A claim of another wall among the others drops the claim.
+        assert_eq!(
+            kept_claim(Some(own), &[Some(wider)], &plane, &points, tol),
+            None,
+            "one other claim is a different wall"
+        );
+        assert_eq!(
+            kept_claim(Some(own), &[Some(own), Some(wider)], &plane, &points, tol),
+            None,
+            "one claim of several is a different wall"
+        );
+
+        // `None` follows `same_claim`: it agrees with `None` only.
+        assert_eq!(kept_claim(None, &[None], &plane, &points, tol), None);
+        assert_eq!(kept_claim(None, &[Some(own)], &plane, &points, tol), None);
+        assert_eq!(kept_claim(Some(own), &[None], &plane, &points, tol), None);
+
+        // The same wall, every vertex satisfying the survivor: the
+        // survivor's own claim, unchanged, whichever of the two it is.
+        assert_eq!(
+            kept_claim(Some(own), &[Some(shifted)], &plane, &points, tol),
+            Some(own),
+            "same-wall claims that differ in axis point keep the survivor's"
+        );
+        assert_eq!(
+            kept_claim(Some(shifted), &[Some(own)], &plane, &points, tol),
+            Some(shifted),
+            "the survivor's own bits, not the other's"
+        );
+
+        // A vertex of the merged face outside the survivor's cylinder by
+        // more than the tolerance drops the claim, same wall or not.
+        let mut outside = points.clone();
+        outside[1] = Point3::new(points[1].x, 0.6, 0.0);
+        assert!(!validate_face_claim(&own, &plane, &outside, tol));
+        for other in [own, shifted] {
+            assert_eq!(
+                kept_claim(Some(own), &[Some(other)], &plane, &outside, tol),
+                None,
+                "the survivor no longer holds on the merged face"
+            );
+        }
+    }
+
+    /// `same_surface` is not symmetric at the edge of the point tolerance:
+    /// it measures the other's axis point against this axis line. Here
+    /// `b`'s axis point lies on `a`'s axis line, but `a`'s axis point is
+    /// about 3e-5 off `b`'s axis line, outside `POINT_MERGE` though `b`'s
+    /// direction is within `NORMAL_DIRECTION` of `a`'s. The comparison order
+    /// that `kept_claim` uses (`same_claim(survivor, other)`) decides the
+    /// merge.
+    #[test]
+    fn kept_claim_compares_the_survivor_against_the_other_in_that_order() {
+        let tol = tol::PLANE_DIST;
+        let tilt = 3e-5;
+        let a = cylinder(Point3::ORIGIN, 1.0);
+        let b = SurfaceRef::Cylinder {
+            axis_point: Point3::new(0.0, 0.0, 1.0),
+            axis: Vec3::new(trig::sin(tilt), 0.0, trig::cos(tilt)),
+            radius: 1.0,
+        };
+        assert!(a.same_surface(&b), "b's axis point is on a's axis line");
+        assert!(!b.same_surface(&a), "a's axis point is off b's axis line");
+
+        // Facet points at x = ±1, y = 0, on z = 1 and z = 1 − 1e-6. The
+        // plane y = 0 is parallel to both axes, which lie in the xz plane,
+        // and the points sit on a's cylinder and within the planarity
+        // tolerance of b's (the lower row is close to z = 1, where the
+        // tilt moves b's surface least).
+        let (top, low) = (1.0, 1.0 - 1e-6);
+        let points = vec![
+            Point3::new(1.0, 0.0, top),
+            Point3::new(-1.0, 0.0, top),
+            Point3::new(-1.0, 0.0, low),
+            Point3::new(1.0, 0.0, low),
+        ];
+        let plane = Plane::from_polygon(&points).expect("facet plane");
+        assert!(a.holds_on(&points, &plane, tol));
+        assert!(b.holds_on(&points, &plane, tol));
+
+        assert_eq!(
+            kept_claim(Some(a), &[Some(b)], &plane, &points, tol),
+            Some(a),
+            "a's claim is the survivor, and b's wall is a's wall"
+        );
+        assert_eq!(
+            kept_claim(Some(b), &[Some(a)], &plane, &points, tol),
+            None,
+            "b's claim is not the survivor's wall: a's axis point is off b's line"
+        );
     }
 }

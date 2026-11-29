@@ -7,7 +7,8 @@
 
 use kernel::trig;
 use kernel::{
-    CurveGeom, Document, Object, Plane, Point3, Sketch, SurfaceRef, Transform, Vec3, tol,
+    CurveGeom, Document, EdgeSmoothness, History, KernelOp, KernelOpReport, Object, Plane, Point3,
+    Sketch, SurfaceRef, Transform, Vec3, tol,
 };
 
 fn ground() -> Plane {
@@ -368,6 +369,450 @@ fn seam_dissolve_still_merges_equal_surface_claims() {
     assert_eq!(carrying, 8, "the re-merged wall keeps the claim");
     assert_eq!(distinct, vec![wall_surface.unwrap()]);
     obj.validate().unwrap();
+}
+
+// Facets of one wall can carry claims that differ bit for bit: the axis
+// point of a cylinder is any point of its axis line. Every merge judges such
+// claims by `same_surface`, and the merged face keeps the survivor's own.
+
+/// A Z-axis cylinder claim.
+fn z_cylinder(axis_point: Point3, radius: f64) -> SurfaceRef {
+    SurfaceRef::Cylinder {
+        axis_point,
+        axis: Vec3::new(0.0, 0.0, 1.0),
+        radius,
+    }
+}
+
+/// An 8-sided unit cylinder, 2 tall, with one attributed wall facet and that
+/// facet's ring (`ring[0] → ring[3]` and `ring[1] → ring[2]` run along it
+/// when the first edge is level).
+fn octagon_wall() -> (Object, kernel::FaceId, [Point3; 4]) {
+    let s = circle_sketch(Point3::new(0.0, 0.0, 0.0), 1.0, 8);
+    let obj = extrude(&s, 2.0);
+    let wall = any_wall(&obj);
+    let mut ring: Vec<Point3> = obj.loop_positions(obj.faces()[wall].outer_loop).collect();
+    assert_eq!(ring.len(), 4);
+    if (ring[0].z - ring[1].z).abs() > tol::POINT_MERGE {
+        ring.rotate_left(1);
+    }
+    let ring = [ring[0], ring[1], ring[2], ring[3]];
+    (obj, wall, ring)
+}
+
+/// The faces on either side of `edge`: the one on the edge's own half-edge
+/// first (the survivor of a merge across it).
+fn faces_beside(obj: &Object, edge: kernel::EdgeId) -> (kernel::FaceId, kernel::FaceId) {
+    let e = &obj.edges()[edge];
+    let face_of = |h: kernel::HalfEdgeId| obj.loops()[obj.half_edges()[h].loop_id].face;
+    (
+        face_of(e.half_edge),
+        face_of(e.twin_half_edge.expect("an interior edge")),
+    )
+}
+
+/// The octagon cylinder with one wall split at mid-height. Returns the
+/// object, the chord, the face on the chord's own side and the other.
+fn split_octagon_wall() -> (Object, kernel::EdgeId, kernel::FaceId, kernel::FaceId) {
+    let (mut obj, wall, ring) = octagon_wall();
+    let split = obj
+        .split_face(
+            wall,
+            &[
+                ring[0] + (ring[3] - ring[0]) * 0.5,
+                ring[1] + (ring[2] - ring[1]) * 0.5,
+            ],
+        )
+        .unwrap();
+    assert_eq!(split.new_edges.len(), 1);
+    let chord = split.new_edges[0];
+    let (kept, other) = faces_beside(&obj, chord);
+    (obj, chord, kept, other)
+}
+
+/// Stamps `a` and `b` on two faces and checks the pair is a real test of
+/// the same-wall judgment: different bits, one wall, both claims valid.
+fn stamp_same_wall(
+    obj: &mut Object,
+    (face_a, a): (kernel::FaceId, SurfaceRef),
+    (face_b, b): (kernel::FaceId, SurfaceRef),
+) {
+    assert_ne!(a, b, "the claims must differ bit for bit");
+    assert!(a.same_surface(&b) && b.same_surface(&a), "and be one wall");
+    obj.set_face_surface_for_test(face_a, Some(a));
+    obj.set_face_surface_for_test(face_b, Some(b));
+    obj.validate().expect("both claims hold on their own faces");
+}
+
+/// Every face's restorable attributes, keyed by the centroid of its outer
+/// ring so the listing survives new face handles.
+fn attrs_by_place(obj: &Object) -> Vec<([i64; 3], kernel::topo::FaceAttrs)> {
+    let mut out: Vec<_> = obj
+        .faces()
+        .values()
+        .map(|f| {
+            let ring: Vec<Point3> = obj.loop_positions(f.outer_loop).collect();
+            let mut sum = Vec3::new(0.0, 0.0, 0.0);
+            for p in &ring {
+                sum = sum + (*p - Point3::ORIGIN);
+            }
+            let c = sum * (1.0 / ring.len() as f64);
+            let key = [c.x, c.y, c.z].map(|v| (v * 1e6).round() as i64);
+            (key, f.attrs())
+        })
+        .collect();
+    out.sort_by_key(|(key, _)| *key);
+    out
+}
+
+#[test]
+fn same_claim_is_the_same_wall_judgment_on_optional_claims() {
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    let down = Vec3::new(0.0, 0.0, -1.0);
+    let o = Point3::new(0.1, 0.2, 0.3);
+    let noisy = Point3::new(0.1 + 1e-12, 0.2, 0.3 - 1e-12);
+    let cylinder = z_cylinder(o, 0.5);
+    let sphere = |center, radius| SurfaceRef::Sphere { center, radius };
+    let torus = |center, axis| SurfaceRef::Torus {
+        center,
+        axis,
+        major_radius: 1.0,
+        minor_radius: 0.25,
+    };
+    let cone = |apex, axis| SurfaceRef::Cone {
+        apex,
+        axis,
+        half_angle: 0.4,
+    };
+
+    assert!(SurfaceRef::same_claim(None, None));
+    assert!(!SurfaceRef::same_claim(Some(cylinder), None));
+    assert!(!SurfaceRef::same_claim(None, Some(cylinder)));
+
+    let different = [
+        ("radius", cylinder, z_cylinder(o, 0.6)),
+        (
+            "axis line",
+            cylinder,
+            z_cylinder(Point3::new(0.2, 0.2, 0.3), 0.5),
+        ),
+        ("flipped cone axis", cone(o, z), cone(o, down)),
+        ("class", cylinder, sphere(o, 0.5)),
+    ];
+    for (what, a, b) in different {
+        for (x, y) in [(a, b), (b, a)] {
+            assert!(
+                !SurfaceRef::same_claim(Some(x), Some(y)),
+                "different {what} is not the same wall"
+            );
+        }
+    }
+
+    let same = [
+        (
+            "cylinder, axis points apart along the axis",
+            cylinder,
+            z_cylinder(Point3::new(0.1, 0.2, 5.0), 0.5),
+        ),
+        (
+            "cylinder, antiparallel axes",
+            cylinder,
+            SurfaceRef::Cylinder {
+                axis_point: o,
+                axis: down,
+                radius: 0.5,
+            },
+        ),
+        ("torus, flipped axis", torus(o, z), torus(o, down)),
+        (
+            "sphere, float noise",
+            sphere(o, 0.5),
+            sphere(noisy, 0.5 + 1e-12),
+        ),
+        ("torus, float noise", torus(o, z), torus(noisy, z)),
+        ("cone, float noise", cone(o, z), cone(noisy, z)),
+    ];
+    for (what, a, b) in same {
+        assert_ne!(a, b, "{what}: the pair must differ bit for bit");
+        for (x, y) in [(a, b), (b, a)] {
+            assert!(x.same_surface(&y), "{what}: one surface");
+            assert!(
+                SurfaceRef::same_claim(Some(x), Some(y)),
+                "{what}: the same claim"
+            );
+        }
+    }
+}
+
+#[test]
+fn seam_dissolve_merges_same_wall_claims_and_keeps_the_survivors_own() {
+    let (mut obj, chord, kept, other) = split_octagon_wall();
+    let kept_claim = z_cylinder(Point3::new(0.0, 0.0, 0.7), 1.0);
+    stamp_same_wall(
+        &mut obj,
+        (kept, kept_claim),
+        (other, z_cylinder(Point3::new(0.0, 0.0, -0.4), 1.0)),
+    );
+    assert_eq!(faces_beside(&obj, chord), (kept, other));
+
+    let dissolved = obj.merge_coplanar_faces(&[]);
+    assert_eq!(dissolved, 1, "same-wall claims must not block the dissolve");
+    assert_eq!(obj.faces().len(), 10);
+    assert_eq!(
+        obj.faces()[kept].surface,
+        Some(kept_claim),
+        "the survivor keeps its own claim, unchanged"
+    );
+    obj.validate().unwrap();
+}
+
+#[test]
+fn seam_dissolve_refuses_different_cylinders_and_an_explicit_merge_drops_the_claim() {
+    let (mut obj, chord, kept, other) = split_octagon_wall();
+    let a = z_cylinder(Point3::new(0.0, 0.0, 0.0), 1.0);
+    let b = z_cylinder(Point3::new(0.0, 0.0, 0.0), 1.5);
+    assert!(!a.same_surface(&b));
+    obj.set_face_surface_for_test(kept, Some(a));
+    obj.set_face_surface_for_test(other, Some(b));
+    obj.validate().expect("both claims hold on their own faces");
+
+    assert_eq!(obj.merge_coplanar_faces(&[]), 0);
+    assert_eq!(obj.faces().len(), 11);
+    assert_eq!(obj.faces()[kept].surface, Some(a));
+    assert_eq!(obj.faces()[other].surface, Some(b));
+
+    let report = obj.merge_faces(chord).unwrap();
+    assert_eq!(obj.faces().len(), 10);
+    assert_eq!(obj.faces()[report.merged_face].surface, None);
+    obj.validate().unwrap();
+}
+
+#[test]
+fn merge_faces_keeps_a_same_wall_claim_and_undo_restores_both() {
+    let (mut obj, chord, kept, other) = split_octagon_wall();
+    let kept_claim = z_cylinder(Point3::new(0.0, 0.0, 0.7), 1.0);
+    stamp_same_wall(
+        &mut obj,
+        (kept, kept_claim),
+        (other, z_cylinder(Point3::new(0.0, 0.0, -0.4), 1.0)),
+    );
+    let before = attrs_by_place(&obj);
+
+    let mut history = History::new();
+    let report = history
+        .apply(
+            &mut obj,
+            KernelOp::MergeFaces {
+                edge: chord,
+                keep_vertices: Vec::new(),
+            },
+        )
+        .unwrap();
+    let KernelOpReport::FaceMerge(merge) = report else {
+        panic!("merge report")
+    };
+    assert_eq!(merge.merged_face, kept);
+    let merged_claim = obj.faces()[kept].surface;
+    obj.validate().unwrap();
+
+    history.undo(&mut obj).unwrap();
+    obj.validate().unwrap();
+    assert_eq!(
+        attrs_by_place(&obj),
+        before,
+        "undo restores both faces' attributes exactly"
+    );
+
+    assert_eq!(
+        merged_claim,
+        Some(kept_claim),
+        "the merged face keeps the survivor's own claim"
+    );
+}
+
+#[test]
+fn a_merge_into_a_hole_keeps_a_same_wall_claim_and_undo_restores_the_inner() {
+    let (mut obj, wall, ring) = octagon_wall();
+    // A point of the wall facet: `u` across it, `v` along it.
+    let at = |u: f64, v: f64| {
+        let low = ring[0] + (ring[1] - ring[0]) * u;
+        let high = ring[3] + (ring[2] - ring[3]) * u;
+        low + (high - low) * v
+    };
+    let imprint = obj
+        .split_face_inner(
+            wall,
+            &[
+                at(0.25, 0.25),
+                at(0.75, 0.25),
+                at(0.75, 0.75),
+                at(0.25, 0.75),
+            ],
+        )
+        .unwrap();
+    // Cut the imprint in two, so each half shares only part of the hole's
+    // boundary.
+    let cut = obj
+        .split_face(imprint.sub_face, &[at(0.5, 0.25), at(0.5, 0.75)])
+        .unwrap();
+    let (a, b) = faces_beside(&obj, cut.new_edges[0]);
+    // The half holding the facet's `u = 0.375` side.
+    let inner = [a, b]
+        .into_iter()
+        .find(|&f| obj.face_contains_point(f, at(0.375, 0.5)))
+        .expect("the left half");
+    let owner_claim = obj.faces()[imprint.parent]
+        .surface
+        .expect("an attributed wall");
+    let inner_claim = z_cylinder(Point3::new(0.0, 0.0, 0.7), 1.0);
+    stamp_same_wall(
+        &mut obj,
+        (imprint.parent, owner_claim),
+        (inner, inner_claim),
+    );
+
+    // The edge of the hole along the facet's `u = 0.25` side.
+    let side = obj
+        .edges()
+        .keys()
+        .find(|&e| {
+            let (p, q) = obj.edge_endpoints(e).unwrap();
+            let (c, d) = (at(0.25, 0.25), at(0.25, 0.75));
+            (p.approx_eq(c, tol::POINT_MERGE) && q.approx_eq(d, tol::POINT_MERGE))
+                || (p.approx_eq(d, tol::POINT_MERGE) && q.approx_eq(c, tol::POINT_MERGE))
+        })
+        .expect("the hole's side edge");
+    let faces_before = obj.faces().len();
+    let mut history = History::new();
+    let report = history
+        .apply(
+            &mut obj,
+            KernelOp::MergeFaces {
+                edge: side,
+                keep_vertices: Vec::new(),
+            },
+        )
+        .unwrap();
+    let KernelOpReport::FaceMerge(merge) = report else {
+        panic!("merge report")
+    };
+    assert_eq!(
+        merge.merged_face, imprint.parent,
+        "the hole's owner survives"
+    );
+    assert_eq!(obj.faces().len(), faces_before - 1);
+    let merged_claim = obj.faces()[imprint.parent].surface;
+    obj.validate().unwrap();
+
+    history.undo(&mut obj).unwrap();
+    obj.validate().unwrap();
+    assert_eq!(obj.faces().len(), faces_before);
+    let restored = obj
+        .faces()
+        .keys()
+        .find(|&f| obj.face_contains_point(f, at(0.375, 0.5)))
+        .expect("the inner face is back");
+    assert_eq!(
+        obj.faces()[restored].surface,
+        Some(inner_claim),
+        "undo restores the inner face's claim"
+    );
+    assert_eq!(obj.faces()[imprint.parent].surface, Some(owner_claim));
+
+    assert_eq!(
+        merged_claim,
+        Some(owner_claim),
+        "the owner keeps its claim when the dissolved face claims the same wall"
+    );
+}
+
+#[test]
+fn a_retrace_merging_same_wall_faces_keeps_the_claim_and_its_seams() {
+    let (mut obj, chord, kept, other) = split_octagon_wall();
+    let kept_claim = z_cylinder(Point3::new(0.0, 0.0, 0.7), 1.0);
+    stamp_same_wall(
+        &mut obj,
+        (kept, kept_claim),
+        (other, z_cylinder(Point3::new(0.0, 0.0, -0.4), 1.0)),
+    );
+    let (p, q) = obj.edge_endpoints(chord).unwrap();
+
+    let report = obj.retrace_face(kept, &[], &[vec![p, q]]).unwrap();
+    assert_eq!(report.faces, vec![kept]);
+    assert_eq!(obj.faces().len(), 10);
+    obj.validate().unwrap();
+    assert_eq!(
+        obj.faces()[kept].surface,
+        Some(kept_claim),
+        "the merged face keeps the claim"
+    );
+
+    let outer = obj.faces()[kept].outer_loop;
+    let ring_edges: Vec<kernel::EdgeId> = obj
+        .loop_half_edges(outer)
+        .map(|h| obj.half_edges()[h].edge)
+        .collect();
+    let mut seams = 0;
+    for e in ring_edges {
+        let (a, b) = faces_beside(&obj, e);
+        let neighbor = if a == kept { b } else { a };
+        if obj.faces()[neighbor]
+            .surface
+            .is_some_and(|s| kept_claim.same_surface(&s))
+        {
+            seams += 1;
+            assert_eq!(obj.edge_smoothness(e), EdgeSmoothness::Seam);
+        }
+    }
+    assert_eq!(seams, 2, "the wall facets on both sides");
+}
+
+proptest::proptest! {
+    /// Split then merge is the identity on a wall facet whose halves claim
+    /// the wall from different points of its axis, wherever the chord lands.
+    #[test]
+    fn split_then_merge_keeps_a_same_wall_claim_anywhere(
+        s in 0.05..0.95f64,
+        t in 0.05..0.95f64,
+        offset_a in -10.0..10.0f64,
+        offset_b in -10.0..10.0f64,
+    ) {
+        proptest::prop_assume!(offset_a != offset_b);
+        let (mut obj, wall, ring) = octagon_wall();
+        let original = obj.faces()[wall].surface;
+        let faces_before = obj.faces().len();
+        let split = obj
+            .split_face(
+                wall,
+                &[
+                    ring[0] + (ring[3] - ring[0]) * s,
+                    ring[1] + (ring[2] - ring[1]) * t,
+                ],
+            )
+            .unwrap();
+        let (a, b) = faces_beside(&obj, split.new_edges[0]);
+        stamp_same_wall(
+            &mut obj,
+            (a, z_cylinder(Point3::new(0.0, 0.0, offset_a), 1.0)),
+            (b, z_cylinder(Point3::new(0.0, 0.0, offset_b), 1.0)),
+        );
+
+        let report = obj.merge_faces(split.new_edges[0]).unwrap();
+        obj.validate().unwrap();
+        proptest::prop_assert_eq!(obj.faces().len(), faces_before);
+        let merged = &obj.faces()[report.merged_face];
+        let got: Vec<Point3> = obj.loop_positions(merged.outer_loop).collect();
+        proptest::prop_assert_eq!(got.len(), ring.len());
+        for corner in ring {
+            proptest::prop_assert!(got.iter().any(|g| g.approx_eq(corner, tol::POINT_MERGE)));
+        }
+        proptest::prop_assert!(
+            SurfaceRef::same_claim(merged.surface, original),
+            "merged claim {:?} is not the original wall {:?}",
+            merged.surface,
+            original
+        );
+    }
 }
 
 #[test]

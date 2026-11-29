@@ -11169,3 +11169,341 @@ fn reparent_refuses_cycles_stale_nodes_and_open_sessions() {
         "both objects sit in the inner group after the round trip"
     );
 }
+
+// ----------------------------------------- facets of one curved wall merge
+//
+// A closed around-face Follow Me whose profile plane crosses a facet
+// mid-run builds that facet as two halves per band, each claiming the swept
+// cylinder from its own station's axis point. They are one wall. The
+// fixtures are a 24-sided bolt head with a quarter-arc profile at its top
+// rim, before the cut, and the cut as saved with the six halves left apart.
+
+fn wall_merge_fixture(name: &str) -> Document {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(path).expect("read fixture");
+    Document::load(&bytes).expect("load fixture")
+}
+
+/// Two coplanar faces across an edge that claim one wall.
+struct WallPair {
+    edge: kernel::EdgeId,
+    /// The face on the edge's own half-edge side first.
+    faces: (FaceId, FaceId),
+    claims: (kernel::SurfaceRef, kernel::SurfaceRef),
+}
+
+/// Every pair of faces across an edge with one plane (within the kernel's
+/// coplanarity tolerances) whose claims are both present and
+/// `same_surface`.
+fn same_wall_pairs(obj: &Object) -> Vec<WallPair> {
+    let face_of = |h: kernel::HalfEdgeId| obj.loops()[obj.half_edges()[h].loop_id].face;
+    obj.edges()
+        .iter()
+        .filter_map(|(edge, e)| {
+            let faces = (face_of(e.half_edge), face_of(e.twin_half_edge?));
+            let (a, b) = (&obj.faces()[faces.0], &obj.faces()[faces.1]);
+            if faces.0 == faces.1
+                || (a.plane.normal() - b.plane.normal()).length() >= kernel::tol::NORMAL_DIRECTION
+            {
+                return None;
+            }
+            let sample = obj.loop_positions(b.outer_loop).next()?;
+            let claims = (a.surface?, b.surface?);
+            (a.plane.signed_distance(sample).abs() <= kernel::tol::PLANE_DIST
+                && claims.0.same_surface(&claims.1))
+            .then_some(WallPair {
+                edge,
+                faces,
+                claims,
+            })
+        })
+        .collect()
+}
+
+/// A point strictly inside a convex face: the mean of its outer ring.
+fn ring_mean(obj: &Object, face: FaceId) -> Point3 {
+    let ring: Vec<Point3> = obj.loop_positions(obj.faces()[face].outer_loop).collect();
+    let mut sum = Vec3::new(0.0, 0.0, 0.0);
+    for p in &ring {
+        sum = sum + (*p - Point3::ORIGIN);
+    }
+    Point3::ORIGIN + sum * (1.0 / ring.len() as f64)
+}
+
+/// The face count and the counts of hard, tangent and soft (seam) edges, as
+/// `edge_smoothness` reads them.
+#[derive(Debug, Default, PartialEq)]
+struct SmoothCensus {
+    faces: usize,
+    hard: usize,
+    tangent: usize,
+    soft: usize,
+}
+
+fn smooth_census(obj: &Object) -> SmoothCensus {
+    let mut census = SmoothCensus {
+        faces: obj.faces().len(),
+        ..SmoothCensus::default()
+    };
+    for edge in obj.edges().keys() {
+        match obj.edge_smoothness(edge) {
+            kernel::EdgeSmoothness::Hard => census.hard += 1,
+            kernel::EdgeSmoothness::Tangent => census.tangent += 1,
+            kernel::EdgeSmoothness::Seam => census.soft += 1,
+        }
+    }
+    census
+}
+
+/// The start fixture with the subtractive Follow Me around the head's top
+/// face made.
+fn wall_merge_cut() -> (Document, ObjectId) {
+    let mut doc = wall_merge_fixture("wall-merge-start.hew");
+    let head = doc.visible_object_ids()[0];
+    let sketch = doc.sketch_ids()[0];
+    let region = only_region(&doc, sketch);
+    // The head's top: the unclaimed face looking up.
+    let top = doc
+        .object(head)
+        .expect("head")
+        .faces()
+        .iter()
+        .find(|(_, f)| f.surface.is_none() && f.plane.normal().z > 0.99)
+        .map(|(id, _)| id)
+        .expect("a top face");
+    let (cut, _) = doc
+        .follow_me_merged_with(
+            sketch,
+            region,
+            &kernel::FollowMePath::FaceLoop {
+                object: head,
+                face: top,
+            },
+            None,
+            kernel::SweepOptions::default(),
+        )
+        .expect("the subtractive follow me");
+    (doc, cut)
+}
+
+/// The cut as saved with its six same-wall pairs left apart, checked to be
+/// that: the claims of every pair differ bit for bit.
+fn wall_merge_split_cut() -> (Document, ObjectId) {
+    let doc = wall_merge_fixture("wall-merge-after-cut-1.4.0.hew");
+    let id = doc.visible_object_ids()[0];
+    let obj = doc.object(id).expect("object");
+    assert_eq!(obj.faces().len(), 176);
+    let pairs = same_wall_pairs(obj);
+    assert_eq!(pairs.len(), 6, "the six split facets");
+    for pair in &pairs {
+        assert_ne!(pair.claims.0, pair.claims.1);
+    }
+    (doc, id)
+}
+
+#[test]
+fn an_around_face_follow_me_leaves_no_split_same_wall_facet() {
+    let (split_doc, split_id) = wall_merge_split_cut();
+    let split = split_doc.object(split_id).expect("object");
+
+    let (doc, cut) = wall_merge_cut();
+    let obj = doc.object(cut).expect("cut result");
+    obj.validate().unwrap();
+    assert_eq!(obj.watertight(), WatertightState::Watertight);
+    assert_eq!(
+        same_wall_pairs(obj).len(),
+        0,
+        "no same-wall coplanar pair survives the cut"
+    );
+    for pair in same_wall_pairs(split) {
+        let holding = |half: FaceId| -> FaceId {
+            let p = ring_mean(split, half);
+            let found: Vec<FaceId> = obj
+                .faces()
+                .keys()
+                .filter(|&f| obj.face_contains_point(f, p))
+                .collect();
+            assert_eq!(found.len(), 1, "one face holds {p:?}");
+            found[0]
+        };
+        let whole = holding(pair.faces.0);
+        assert_eq!(whole, holding(pair.faces.1), "both halves are one face");
+        assert!(
+            obj.faces()[whole]
+                .surface
+                .is_some_and(|s| s.same_surface(&pair.claims.0)),
+            "the whole facet claims the halves' wall"
+        );
+    }
+    assert_eq!(
+        obj.faces().len(),
+        170,
+        "176 faces less the six pairs (the pair scan is clean: report this count)"
+    );
+}
+
+/// Two 24-segment cylinders of radius 10 mm on one axis, the first from
+/// z = 0 to 20 mm, the second from z = 10 to 30 mm, extruded upward from its
+/// foot or downward from its head (drawn on a plane that faces down, so its
+/// wall's axis points down too), unioned.
+fn assert_stacked_cylinders_union_to_whole_walls(upper_downward: bool) {
+    const N: usize = 24;
+    let mut doc = Document::new();
+    let mut cylinder = |z: f64, downward: bool| -> ObjectId {
+        let mut corners = [
+            Point3::new(0.0, 0.0, z),
+            Point3::new(1.0, 0.0, z),
+            Point3::new(0.0, 1.0, z),
+        ];
+        if downward {
+            corners.reverse();
+        }
+        let plane = Plane::from_polygon(&corners).unwrap();
+        let sketch = doc.add_sketch(plane);
+        let sk = doc.sketch_mut(sketch).unwrap();
+        sk.begin_curve_with(kernel::CurveGeom {
+            center: Point3::new(0.0, 0.0, z),
+            radius: 0.01,
+        })
+        .unwrap();
+        let at = |k: usize| {
+            let a = 0.1 + std::f64::consts::TAU * (k % N) as f64 / N as f64;
+            Point3::new(0.01 * trig::cos(a), 0.01 * trig::sin(a), z)
+        };
+        for k in 0..N {
+            sk.add_segment(at(k), at(k + 1)).unwrap();
+        }
+        sk.end_curve();
+        let region = only_region(&doc, sketch);
+        doc.extrude_region(sketch, region, 0.02).unwrap().0
+    };
+    let lower = cylinder(0.0, false);
+    let upper = if upper_downward {
+        cylinder(0.03, true)
+    } else {
+        cylinder(0.01, false)
+    };
+    let wall_claim = |id: ObjectId| {
+        doc.object(id)
+            .unwrap()
+            .faces()
+            .values()
+            .find_map(|f| f.surface)
+            .expect("an attributed wall")
+    };
+    let (a, b) = (wall_claim(lower), wall_claim(upper));
+    assert_ne!(a, b, "the operands' claims differ bit for bit");
+    assert!(a.same_surface(&b), "and are one wall");
+    if upper_downward {
+        let (
+            kernel::SurfaceRef::Cylinder { axis: up, .. },
+            kernel::SurfaceRef::Cylinder { axis: down, .. },
+        ) = (a, b)
+        else {
+            panic!("cylinder walls")
+        };
+        assert!(up.dot(down) < 0.0, "antiparallel axes: {up:?} {down:?}");
+    }
+
+    let (union, _) = doc.boolean(BooleanOp::Union, lower, upper).unwrap();
+    let obj = doc.object(union).unwrap();
+    obj.validate().unwrap();
+    assert_eq!(obj.watertight(), WatertightState::Watertight);
+    let walls: Vec<_> = obj
+        .faces()
+        .values()
+        .filter(|f| f.plane.normal().z.abs() < 1e-6)
+        .collect();
+    assert!(walls.iter().all(|f| f.surface.is_some()));
+    assert_eq!(
+        (same_wall_pairs(obj).len(), walls.len()),
+        (0, N),
+        "(same-wall coplanar pairs, wall faces)"
+    );
+}
+
+#[test]
+fn a_union_of_overlapping_coaxial_cylinders_leaves_whole_wall_facets() {
+    assert_stacked_cylinders_union_to_whole_walls(false);
+}
+
+#[test]
+fn a_union_of_antiparallel_coaxial_cylinders_leaves_whole_wall_facets() {
+    assert_stacked_cylinders_union_to_whole_walls(true);
+}
+
+#[test]
+fn erasing_the_seam_lines_of_a_saved_cut_gives_the_whole_cut() {
+    let (cut_doc, cut) = wall_merge_cut();
+    let expected = smooth_census(cut_doc.object(cut).expect("cut result"));
+
+    let (mut doc, id) = wall_merge_split_cut();
+    // The Outliner's line rows: each plane's drawing units on the object.
+    // Keys are geometry-derived, so the rows are listed again after each
+    // erase.
+    let rows = |doc: &Document| -> Vec<(Plane, u64)> {
+        let mut out = Vec::new();
+        for plane in doc.object_drawing_planes(id) {
+            let objects = doc.draft_participants(plane, None);
+            let listing = doc.plane_units(plane, None, &objects).expect("listing");
+            for unit in listing.units {
+                out.extend(unit.edges.iter().map(|e| (plane, e.key)));
+            }
+        }
+        out
+    };
+    for left in (1..=6).rev() {
+        let listed = rows(&doc);
+        assert_eq!(listed.len(), left, "seam lines still listed");
+        let (plane, key) = listed[0];
+        let objects = doc.draft_participants(plane, None);
+        doc.begin_draft(plane, None, &objects, "Delete").unwrap();
+        let (edges, missing) = doc.draft_edges_for_keys(&[key]);
+        assert!(missing.is_empty() && !edges.is_empty());
+        for edge in edges {
+            doc.draft_sketch_mut().unwrap().remove_edge(edge).unwrap();
+        }
+        doc.end_draft().unwrap();
+        let obj = doc.object(id).expect("the object stays");
+        obj.validate().unwrap();
+        assert_eq!(obj.watertight(), WatertightState::Watertight);
+    }
+    assert!(rows(&doc).is_empty());
+    assert_eq!(
+        smooth_census(doc.object(id).expect("object")),
+        expected,
+        "erasing the six seams (left) gives what the cut gives (right)"
+    );
+}
+
+#[test]
+fn shielded_coplanar_edges_keep_a_saved_cuts_seams() {
+    let (doc, id) = wall_merge_split_cut();
+    let mut obj = doc.object(id).expect("object").clone();
+    let preserve = obj.coplanar_edge_segments();
+    obj.merge_coplanar_faces(&preserve);
+    assert_eq!(obj.faces().len(), 176);
+    assert_eq!(same_wall_pairs(&obj).len(), 6, "the six seam pairs stay");
+}
+
+#[test]
+fn an_unshielded_cleanup_merges_a_saved_cuts_seams_and_keeps_each_claim() {
+    let (doc, id) = wall_merge_split_cut();
+    let mut obj = doc.object(id).expect("object").clone();
+    let pairs = same_wall_pairs(&obj);
+
+    assert_eq!(obj.merge_coplanar_faces(&[]), 6, "all six seams dissolve");
+    obj.validate().unwrap();
+    assert_eq!(same_wall_pairs(&obj).len(), 0);
+    assert_eq!(obj.faces().len(), 170);
+    for pair in pairs {
+        assert!(!obj.edges().contains_key(pair.edge));
+        let (survivor, dissolved) = pair.faces;
+        assert!(!obj.faces().contains_key(dissolved));
+        assert_eq!(
+            obj.faces()[survivor].surface,
+            Some(pair.claims.0),
+            "each survivor keeps its own claim"
+        );
+    }
+}

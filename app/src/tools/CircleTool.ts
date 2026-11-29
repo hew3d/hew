@@ -202,7 +202,7 @@ export class CircleTool implements Tool {
 
   private _stageHint(): string {
     if (!this.capturingInput() && this.idlePlaneLock === null && this.pin.current === null && this.retype.isOpen) {
-      return t`Type an exact radius to resize the circle you just drew — or click the centre of the next one.`
+      return t`Type an exact radius to resize the circle you just drew — or click the center of the next one.`
     }
     if (this.planeStage.kind !== 'idle' || this.faceStage.kind !== 'idle') {
       return t`Click to set the radius — or type an exact radius.`

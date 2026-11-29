@@ -638,6 +638,76 @@ function buildPathArrayRamp(scene) {
   return scene.take_recording();
 }
 
+/**
+ * Starter A of the wall-merge report (docs/design/wall-merge.md, D12): a
+ * 24-gon prism 2 cm across and 1 cm tall, then a closed molding profile
+ * drawn on its rim plane (two legs and a 7-segment fillet arc) cut around
+ * the prism's top face by Follow Me's merged gesture. The sweep runs
+ * around a round rim, so the cut's walls are the same-wall facets the
+ * merge joins; this fixture pins that result.
+ */
+function buildFollowMeAroundFaceCut(scene) {
+  scene.start_recording();
+
+  const R = 0.02;
+  const H = 0.01;
+  const r = 0.003;
+  const A0 = (7.5 * Math.PI) / 180;
+
+  const base = scene.begin_sketch_on_plane(0, 0, 0, 0, 0, 1);
+  const pts = [];
+  for (let k = 0; k < 24; k++) {
+    const t = A0 + (2 * Math.PI * k) / 24;
+    pts.push([R * Math.cos(t), R * Math.sin(t), 0]);
+  }
+  scene.sketch_begin_curve_with(base, 0, 0, 0, R);
+  for (let k = 0; k < 24; k++) {
+    scene.sketch_add_segment(base, ...pts[k], ...pts[(k + 1) % 24]);
+  }
+  scene.sketch_end_curve(base);
+  const obj = scene.extrude_region(base, scene.sketch_regions(base)[0], H);
+
+  let top = null;
+  for (let f = 4294967297n; f < 4294967297n + 300n; f++) {
+    try {
+      const n = scene.face_normal(obj, f);
+      const p = scene.face_plane(obj, f);
+      if (n[2] > 0.99 && Math.abs(p[2] - H) < 1e-9) top = f;
+    } catch {
+      // not a face of this object
+    }
+  }
+  if (top === null) throw new Error('Starter A has no top face');
+
+  const Y0 = -R;
+  const Zt = H;
+  const Cy = Y0 + r;
+  const Cz = Zt - r;
+  const profile = scene.begin_sketch_on_plane(0, 0, 0, 1, 0, 0);
+  scene.sketch_add_segment(profile, 0, Y0, Cz, 0, Y0, Zt);
+  scene.sketch_add_segment(profile, 0, Y0, Zt, 0, Cy, Zt);
+  scene.sketch_begin_curve_with(profile, 0, Cy, Cz, r);
+  let prev = [Cy, Cz + r];
+  for (let k = 1; k <= 7; k++) {
+    const t = Math.PI / 2 + ((Math.PI / 2) * k) / 7;
+    const q = [Cy + r * Math.cos(t), Cz + r * Math.sin(t)];
+    scene.sketch_add_segment(profile, 0, prev[0], prev[1], 0, q[0], q[1]);
+    prev = q;
+  }
+  scene.sketch_end_curve(profile);
+
+  scene.follow_me_merged_around_face(
+    profile,
+    scene.sketch_regions(profile)[0],
+    obj,
+    top,
+    null,
+  );
+
+  scene.stop_recording();
+  return scene.take_recording();
+}
+
 /** Named scenarios, each producing a `take_recording()` JSON string. */
 const SCENARIOS = {
   'two-boxes-union-slice': buildTwoBoxesUnionSlice,
@@ -652,6 +722,7 @@ const SCENARIOS = {
   'detached-cutter-on-bin': buildDetachedCutterOnBin,
   'xray-edit-scope': buildXrayEditScope,
   'path-array-ramp': buildPathArrayRamp,
+  'follow-me-around-face-cut': buildFollowMeAroundFaceCut,
   'shell-cup': buildShellCup,
   'project-label': buildProjectLabel,
   'smooth-cushion': buildSmoothCushion,

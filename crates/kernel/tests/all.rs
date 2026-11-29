@@ -174,6 +174,7 @@ mod split_face_notch_chord_repro;
 mod split_face_same_edge_repro;
 mod station_specs;
 mod subdiv_specs;
+mod surface_claim_guard;
 mod surface_class_specs;
 mod surface_ref_specs;
 mod tag_many_specs;

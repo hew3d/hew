@@ -48,9 +48,10 @@ use crate::geom2d::{
 use crate::ids::{EdgeId, FaceId, HalfEdgeId, LoopId, MaterialId, VertexId};
 use crate::math::{Plane, Point3, Vec3};
 use crate::sketch::Profile;
+use crate::surface::kept_claim;
 use crate::tol;
 use crate::topo::{
-    AttrSlot, Edge, Face, HalfEdge, Loop, LoopKind, Object, Vertex, WatertightState,
+    AttrSlot, Edge, Face, HalfEdge, Loop, LoopKind, Object, SurfaceRef, Vertex, WatertightState,
 };
 use crate::transform::{Transform, TransformError};
 use crate::trig;
@@ -6867,10 +6868,18 @@ impl Object {
 
         let fa = &self.faces[face_a];
         let fb = &self.faces[face_b];
+        // `same_surface` is not symmetric at the edge of its tolerance, so
+        // the claim of the face a merge would keep goes first, as the merge
+        // itself compares them: the face holding the hole, else `face_a`.
+        let (kept, other) = if across_hole && kind_b == LoopKind::Inner {
+            (fb, fa)
+        } else {
+            (fa, fb)
+        };
         if fa.material != fb.material
             || fa.back_material != fb.back_material
             || fa.uv_frame != fb.uv_frame
-            || fa.surface != fb.surface
+            || !SurfaceRef::same_claim(kept.surface, other.surface)
             || fa.blend != fb.blend
             || !self.face_attrs_eq(face_a, face_b)
         {
@@ -11975,14 +11984,20 @@ fn do_merge_faces(
     {
         obj.faces[face_a].plane = new_plane;
     }
-    // The survivor keeps its analytic surface only when BOTH faces claimed
-    // the same one (map-or-drop: absorbing area from a face on a different —
-    // or no — cylinder would make the claim a lie). `face_b_surface` was
-    // captured before face_b died.
-    if obj.faces[face_a].surface != face_b_surface {
-        obj.faces[face_a].surface = None;
-    }
-    // The blend tag follows the same rule.
+    // The survivor keeps its analytic surface only when both faces claimed
+    // one wall and the claim holds on the merged face (map-or-drop:
+    // absorbing area from a face on a different — or no — cylinder would
+    // make the claim a lie). `face_b_surface` was captured before face_b
+    // died.
+    let merged_points: Vec<Point3> = boundary_pts.iter().chain(&hole_pts).copied().collect();
+    obj.faces[face_a].surface = kept_claim(
+        obj.faces[face_a].surface,
+        &[face_b_surface],
+        &obj.faces[face_a].plane,
+        &merged_points,
+        obj.planarity_tol,
+    );
+    // The blend tag is kept only when both faces carry the same one.
     if obj.faces[face_a].blend != face_b_blend {
         obj.faces[face_a].blend = None;
     }
@@ -12136,12 +12151,9 @@ fn do_merge_into_hole(
         shell.faces.retain(|&f| f != inner);
     }
 
-    // 7. `owner`'s outer ring did not move: its plane stands. Its analytic
-    //    surface survives only if the dissolved face claimed the same one
-    //    (map-or-drop).
-    if obj.faces[owner].surface != inner_surface {
-        obj.faces[owner].surface = None;
-    }
+    // 7. `owner`'s outer ring did not move: its plane stands. Its blend tag
+    //    survives only if the dissolved face carried the same one
+    //    (map-or-drop; its analytic surface is decided in step 9).
     if obj.faces[owner].blend != inner_blend {
         obj.faces[owner].blend = None;
     }
@@ -12178,6 +12190,22 @@ fn do_merge_into_hole(
     if signed_area_on_plane(&hole_pts, normal) >= 0.0 {
         return Err(StickyError::WouldCorrupt);
     }
+
+    // 9. `owner`'s analytic surface survives only if the dissolved face
+    //    claimed the same wall and the claim holds on every loop `owner`
+    //    now has (map-or-drop).
+    let owner_face = &obj.faces[owner];
+    let merged_points: Vec<Point3> = std::iter::once(owner_face.outer_loop)
+        .chain(owner_face.inner_loops.iter().copied())
+        .flat_map(|l| obj.loop_positions(l))
+        .collect();
+    obj.faces[owner].surface = kept_claim(
+        obj.faces[owner].surface,
+        &[inner_surface],
+        &obj.faces[owner].plane,
+        &merged_points,
+        obj.planarity_tol,
+    );
 
     obj.watertight = if obj.half_edges.values().all(|he| he.twin.is_some()) {
         WatertightState::Watertight
