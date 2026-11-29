@@ -964,14 +964,16 @@ jobs:
             esac
           done < assets.tsv
 
-          # Asset matching, the per-bundle-type keys, the changelog `notes`,
-          # and the guard that every signed desktop bundle is reachable all
-          # live in the script, so they run locally under
+          # Asset matching, the per-bundle-type keys, the `notes` (from
+          # docs/releases/<version>.md, with the CHANGELOG.md section as the
+          # fallback), and the guard that every signed desktop bundle is
+          # reachable all live in the script, so they run locally under
           # packaging/tests/test_updater_manifest.py.
           python3 .github/scripts/build-updater-manifest.py \
             --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
             --assets assets.tsv --sigs sigs \
-            --changelog CHANGELOG.md --out latest.json
+            --changelog CHANGELOG.md --release-notes-dir docs/releases \
+            --out latest.json
 
           # Idempotent for the same reason as the web tarball: a re-run must
           # replace, not collide with, the latest.json it uploaded before.

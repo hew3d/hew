@@ -71,13 +71,15 @@ class UpdaterManifestTests(unittest.TestCase):
         if f'{name}.sig' not in self.assets:
             self.assets.append(f'{name}.sig')
 
-    def run_script(self, tag=TAG, changelog=True):
+    def run_script(self, tag=TAG, changelog=True, notes_dir=None):
         (self.tmp / 'assets.tsv').write_text(''.join(f'{n}\t{i}\n' for i, n in enumerate(self.assets)))
         cmd = [sys.executable, '-I', str(SCRIPT), '--repo', 'example/hew', '--tag', tag,
                '--assets', str(self.tmp / 'assets.tsv'), '--sigs', str(self.tmp / 'sigs'),
                '--out', str(self.tmp / 'latest.json'), '--pub-date', '2026-01-02T03:04:05Z']
         if changelog:
             cmd += ['--changelog', str(self.tmp / 'CHANGELOG.md')]
+        if notes_dir is not None:
+            cmd += ['--release-notes-dir', str(notes_dir)]
         return subprocess.run(cmd, capture_output=True, text=True)
 
     def manifest(self):
@@ -136,6 +138,31 @@ class UpdaterManifestTests(unittest.TestCase):
         (self.tmp / 'CHANGELOG.md').write_text('# Changelog\n\n## [0.1.0]\n\n- Old.\n')
         self.assertEqual(self.run_script().returncode, 0)
         self.assertEqual(self.manifest()['notes'], f'Hew {V}')
+
+    def test_release_notes_file_is_used_verbatim_over_the_changelog(self):
+        notes_dir = self.tmp / 'releases'
+        notes_dir.mkdir()
+        text = f'\n# Hew {V}\n\nFor users, with a bare [#48] left as written.\n\n'
+        (notes_dir / f'{V}.md').write_text(text)
+        self.assertEqual(self.run_script(notes_dir=notes_dir).returncode, 0)
+        self.assertEqual(self.manifest()['notes'], text.strip())
+
+    def test_no_release_notes_file_falls_back_to_the_changelog(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        changelog_notes = self.manifest()['notes']
+        notes_dir = self.tmp / 'releases'
+        notes_dir.mkdir()
+        self.assertEqual(self.run_script(notes_dir=notes_dir).returncode, 0)
+        self.assertEqual(self.manifest()['notes'], changelog_notes)
+
+    def test_blank_release_notes_file_falls_back_to_the_changelog(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        changelog_notes = self.manifest()['notes']
+        notes_dir = self.tmp / 'releases'
+        notes_dir.mkdir()
+        (notes_dir / f'{V}.md').write_text('  \n\n\t\n')
+        self.assertEqual(self.run_script(notes_dir=notes_dir).returncode, 0)
+        self.assertEqual(self.manifest()['notes'], changelog_notes)
 
     def test_missing_bundle_fails_loudly(self):
         for victim in (f'Hew_{V}_amd64.deb', f'Hew-{V}-1.aarch64.rpm', f'Hew_{V}_amd64.AppImage'):

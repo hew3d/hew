@@ -7,6 +7,7 @@ assembly and its guard are testable without a release.
 
     build-updater-manifest.py --repo OWNER/REPO --tag vX.Y.Z \
         --assets assets.tsv --sigs SIG_DIR [--changelog CHANGELOG.md] \
+        [--release-notes-dir docs/releases] \
         [--out latest.json] [--pub-date 2026-01-01T00:00:00Z]
 
 `assets.tsv` has one release asset per line; the first tab-separated column
@@ -124,9 +125,26 @@ def changelog_notes(changelog_path, version, repo=None):
     return f'{title}\n\n{body}'
 
 
-def build(repo, tag, names, sig_dir, changelog=None, pub_date=None):
+def release_notes(notes_dir, version):
+    """The stripped text of `<notes_dir>/<version>.md`, used verbatim.
+
+    Release notes are written for users, so the file is not rewritten: no
+    link changes, no heading changes. The changelog section is the fallback
+    for a version that has no file.
+
+    Empty when there is no `notes_dir`, no such file, or the file has no
+    text; the caller falls back to the changelog section."""
+    if not notes_dir:
+        return ''
+    path = Path(notes_dir) / f'{version}.md'
+    if not path.is_file():
+        return ''
+    return path.read_text().strip()
+
+
+def build(repo, tag, names, sig_dir, changelog=None, pub_date=None, notes_dir=None):
     version = tag[1:] if tag.startswith('v') else tag
-    notes = changelog_notes(changelog, version, repo)
+    notes = release_notes(notes_dir, version) or changelog_notes(changelog, version, repo)
     if not notes:
         # Never ship blank notes, and never let it pass unnoticed: a release
         # tagged before its CHANGELOG heading exists lands here too.
@@ -186,12 +204,13 @@ def main(argv=None):
     ap.add_argument('--assets', required=True)
     ap.add_argument('--sigs', required=True)
     ap.add_argument('--changelog')
+    ap.add_argument('--release-notes-dir')
     ap.add_argument('--out', default='latest.json')
     ap.add_argument('--pub-date')
     args = ap.parse_args(argv)
     try:
         manifest = build(args.repo, args.tag, read_assets(args.assets), args.sigs,
-                         args.changelog, args.pub_date)
+                         args.changelog, args.pub_date, args.release_notes_dir)
     except ManifestError as err:
         print(f'::error::{err}', file=sys.stderr)
         return 1
