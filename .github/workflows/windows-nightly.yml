@@ -100,6 +100,7 @@ jobs:
           HEW_UNOPTIMIZED_WASM: '1'
         run: |
           scripts/wasm-flavors.sh build production web --no-opt
+          scripts/wasm-flavors.sh build-viewer --no-opt
           scripts/wasm-flavors.sh use production
           pnpm --dir app build
 
