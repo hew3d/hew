@@ -122,6 +122,9 @@ def changelog_notes(changelog_path, version, repo=None):
             parts[i] = re.sub(r'\[#(\d+)\](?![(\[:\]])',
                               rf'[#\1](https://github.com/{repo}/issues/\1)', parts[i])
         body = ''.join(parts)
+    # The update window's renderer has no fourth heading level, so a `####`
+    # sub-heading becomes a bold line rather than showing its hashes.
+    body = re.sub(r'^#### (.+?)[ \t]*$', r'**\1**', body, flags=re.M)
     return f'{title}\n\n{body}'
 
 

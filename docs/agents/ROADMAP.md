@@ -1772,7 +1772,8 @@ below.
   verify gate adds Oxlint with the Lingui plugin, a catalog extraction
   check, shipped-locale completeness, a native menu label check, and a
   pseudo-locale Playwright smoke. `SHIPPED_LOCALES`
-  (`app/src/i18n/locales.ts`) is English only; the Japanese catalog is not
+  (`app/src/i18n/locales.ts`) lists English, German, and Arabic, the
+  Arabic one with a right-to-left layout; the Japanese catalog is not
   offered until complete (`docs/LOCALIZATION.md`)
 - User-configurable keyboard shortcuts (Settings ▸ Controls): every command
   in the `menuActionRef` id space (tools, File/Edit/Window commands, views,
@@ -1843,12 +1844,11 @@ below.
   no viewer holds a scene. Separately, parts outside an entered group or component dim to
   the app's values, which are faint against the dark background, in the
   viewer and the main view alike
-- **First translated language.** The localization plumbing is shipped (see
-  Application shell & UX) with English the only offered language; the
-  Japanese catalog awaits a translator and is offered once complete. The
-  headless API, CLI, file format, user-typed names, and the website stay
-  English. Right-to-left layout and comma-decimal measurement parsing are
-  separate, later work
+- **More translated languages.** German and Arabic are shipped (see
+  Application shell & UX); the Japanese catalog awaits a translator and
+  is offered once complete. The headless API, CLI, file format,
+  user-typed names, and the website stay English. Comma-decimal
+  measurement parsing is separate, later work
 - **Flat-path push/pull into a face's own holes.** Both push/pull paths
   are shipped (translate-and-build for any planar face, whole-wall radial
   offset for analytic curved walls — see Shipped). The one flat-path case

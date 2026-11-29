@@ -99,7 +99,7 @@ explains in plain language and leaves your geometry untouched.
 ### Near-term
 - Near 100% parity with SketchUp's built-in tools, plus the jobs of
   its most popular extensions where they fit Hew's model — radial
-  arrays, a mirror tool, section fill, animation export, and cutting
+  arrays, section fill, animation export, and cutting
   diagrams among the known gaps; the
   [SketchUp comparison](https://hew3d.com/compare/sketchup/) is the
   complete accounting, and its "no" cells are the to-do list

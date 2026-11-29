@@ -121,6 +121,18 @@ class UpdaterManifestTests(unittest.TestCase):
             'Already a link: [#7](https://example.com/7). Code: `[#9]`. '
             'Label: [see [#9]](https://example.com/9).'))
 
+    def test_level_four_headings_become_bold_lines(self):
+        # The update window has no fourth heading level; `####` lines are
+        # bold, and the `###` line above them is left as it is.
+        (self.tmp / 'CHANGELOG.md').write_text(
+            f'## [{V}] (2026-01-01) - Test\n\n### Added\n\n'
+            '#### Drawing and modeling\n\n- A bullet.\n')
+        self.assertEqual(self.run_script().returncode, 0)
+        lines = self.manifest()['notes'].split('\n')
+        self.assertIn('### Added', lines)
+        self.assertIn('**Drawing and modeling**', lines)
+        self.assertFalse(any(line.startswith('####') for line in lines))
+
     def test_notes_fall_back_with_a_warning_without_a_changelog_section(self):
         # A pre-release tag has no section of its own, and the manifest
         # carries its own tag's version and URLs.

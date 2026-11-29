@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "api"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
  "mesh-export",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "dae-import"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "dae-parser",
  "kernel",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "gltf-import"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "gltf",
  "kernel",
@@ -660,7 +660,7 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "headless-render"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "api",
  "hlr",
@@ -677,7 +677,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hew-cli"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "api",
  "dae-import",
@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "hew-relay"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "axum",
  "clap",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "hlr"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
  "proptest",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "image-import"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
 ]
@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "inference"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
  "proptest",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "kernel"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "libm",
  "proptest",
@@ -1130,7 +1130,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "library"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
  "serde_json",
@@ -1179,7 +1179,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mesh-export"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
  "serde_json",
@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "mesh-heal"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
  "proptest",
@@ -1289,7 +1289,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "pdfwrite"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "miniz_oxide 0.9.1",
 ]
@@ -1308,7 +1308,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "plugin-host"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "api",
  "plugin-manifest",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "plugin-manifest"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "semver",
  "serde",
@@ -1798,7 +1798,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "skp-export"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "jpeg-decoder",
  "kernel",
@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "skp-import"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "dae-import",
  "kernel",
@@ -1865,7 +1865,7 @@ dependencies = [
 
 [[package]]
 name = "softrender"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "jpeg-decoder",
  "kernel",
@@ -1876,7 +1876,7 @@ dependencies = [
 
 [[package]]
 name = "sources"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "proptest",
  "serde",
@@ -1893,7 +1893,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stl-import"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
  "mesh-heal",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "tessellate"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "kernel",
  "proptest",
@@ -2345,7 +2345,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-api"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "api",
  "dae-import",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "wasm-viewer"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "api",
  "inference",

@@ -8,63 +8,172 @@ A newer Hew always opens documents saved by an older one. The reverse
 is not guaranteed: releases that change the `.hew` format say so under
 **Changed**.
 
-## [Unreleased]
+## [1.5.0] (2026-11-29) - The "Closing the Loop" Release
+
+Lines that close a loop on any plane become a face (just like SketchUp), and faces that enclose a space become a solid (like Hew). Draw a solid cube with twelve Lines and add a roof with just a few more Lines. Flip, Lock, an Eraser, grid arrays in Move, and Union, Subtract, and Intersect across any number of solids fill out the toolset, and copies of an Object are now linked, so editing one changes them all.
+
+Libraries may now be shared. Hew lists items other people publish on GitHub, GitLab, Codeberg, or any website, and follows them for updates. View in 3D turns an item around before you insert it, Edit changes an item in place, and Hew tells you when the Library holds a newer version of a part in your model. The same 3D view ships as `<hew-viewer>`, one tag that shows a `.hew` model on your own website.
+
+A view die (viewcube) in the corner replaces the standard-view chips, and the "pips" underneath show which plane is in play. Locking to a plane is more intuitive, following the angle of the camera. Set your own keyboard shortcuts for any Hew command. Under it all are many more fixes to SketchUp file reading, saving, modeling, and much, much more.
+
+Hew is no longer English-only - the interface is now translated into German and Arabic (properly RTL, even).
+
+Five outside contributors wrote a large share of this release: the shortcuts, both translations, mixed selection, and most of the Save and security fixes.
 
 ### Added
 
-- **Library:** View in 3D. A **3D** button over the corner of a component's or a model's picture in the detail pane, and **View in 3D** in the item's menu, open the item in a view you can turn around, without inserting it. Left-drag or middle-drag orbits, Shift-drag or right-drag pans, and the wheel zooms. Click a part for its name and its own length, width, and thickness, in your units. Double-click a group or a component to go inside it, where each part can be clicked on its own and identical parts light up together; **Back** or `Esc` leaves. **X-ray** and **Fit** are buttons in the view. Guides, section cuts, and open lines drawn on a face are not drawn; a closed shape drawn on a face and never pushed shows as plain edges. Hidden parts stay hidden. `Esc` at the top, or **Back to Library**, returns to the list. On the web it works offline; the app's offline cache grows by about 1.3 MB for it.
-- **Viewer:** A Hew viewer for other websites. Each release now has `hew-viewer-vX.Y.Z.zip`: a `hew-viewer` folder to upload to your own site beside a `.hew` file, and one tag, `<hew-viewer src="chair.hew"></hew-viewer>`, that shows the model with the same view, part sizes, and x-ray as the Library's. The page shows a **View in 3D** button and fetches the model only when a visitor clicks it, about 700 KB compressed for the viewer on a first visit. Attributes set a poster picture, units, language (English and German), light or dark colors, and whether to open at the camera saved in the file. Hew hosts nothing, the `.hew` file is public to anyone who can open the page, and a viewer opens files from its own Hew version or older. The user guide's "Showing a model on a web page" has the steps.
-- **Library:** Sources. The Library reads items that other people publish on GitHub, GitLab, Codeberg (or another Forgejo or Gitea site), or any `https` website. **Browse the catalog** lists the sources the Hew project knows of, and **Add a source…** takes any address. A source shows its items and their license before you take anything: **Add to my Library** copies one in, **Add all** takes every item, and **Follow** also offers what the source adds later. Hew checks each source when the Library opens, at most once every six hours, and a bar offers **Update all**, **Review…**, and **Later**. Nothing in your Library changes until you choose, and an item you changed yourself is never replaced without asking. Hew signs in nowhere, stores none of the items itself, and contacts no other site while your list of sources is empty. Turn the checks off in **Settings ▸ Folders ▸ Check sources for new and changed items**. To publish your own, `hew-cli library index` writes the `hew.json` a source needs (the user guide's "Publishing a source" page has the steps), and `hew-cli` is now also a separate download on each release page. On the web the page's policy now allows connections to any `https` host; a self-hosted copy can turn sources off (docs/SELF_HOSTING.md).
-- **Library:** **Edit** on a Library item (detail pane and menu) opens the item's own file for editing instead of a copy; a component opens as the part's definition, which you enter by selecting the part in the Components panel and pressing **Edit** in the dock. Saving replaces the item (keeping the name, keywords, and collection the Library has at that moment), redraws its thumbnail, and every other model that uses it is offered the update. The window title reads "<item> (Library item)". On the desktop the item opens in this window when it is empty, in a new window when it holds work, and a window that already has it comes to the front. On the web it opens in a new tab when the current tab holds work, and a second tab cannot edit the same item at once. Opening a file from inside the Library folder (Finder, recents) edits it the same way on the desktop. **Open as document** still makes a separate copy.
-- **Library:** The Library shows where each item stands against your model: a mark on the tile, and a line in the detail pane with **Review…** when there is something to bring in.
-- **Language:** German interface (Deutsch). Pick it under Settings ▸ Language, or leave System default on a German system. Terms follow SketchUp's German edition in most cases; see docs/i18n/glossary-de.md. Text added after a translation was last updated shows in English until the translation catches up. Translated by Torsten Galke (Moor and more).
-- **Language:** Arabic interface (العربية), with the layout mirrored to read right to left. Pick it under Settings ▸ Language, or leave System default on an Arabic system. Numbers, dimensions, and shortcuts stay left to right, and the 3D view is not mirrored. Shop Mode has not been checked in Arabic. Text added after the original translation was translated by machine and has not been read by a native speaker; send corrections as a pull request against app/src/locales/ar/messages.po. Terms are listed in docs/i18n/glossary-ar.md. Translated by Amer Alhlhli.
-- **Library:** Hew tells you when the Library has a newer version of a part in your model. A bar under the menu bar says how many parts changed, with **Update All**, **Review…** (a list with a checkbox for each part, where a part you also changed here starts unchecked with a warning), and **Later**. An update brings the new version into every copy, where each stands, as one undo step, and names any part it had to skip (locked, open for editing, or would contain itself). A small marker on a part in the Components panel and the Outliner says whether it is newer in the Library, changed here, or both. **Save to Library** now offers **Update "…" in the Library** for a part you changed, replacing that item and keeping its name, keywords, and collection. Hew compares what a part is, not its name or the file, so renaming or re-saving an item never raises the bar. Turn it off in **Settings ▸ Folders ▸ Check the Library for newer parts**. Inserting a part you already have, from an item renamed in the Library, reuses it instead of adding a duplicate. The API gains `hew.library.status` and `hew.library.update`, and the `.hew` Library metadata gains `prints` (older Hew ignores it).
-- **Lock:** Lock an Object, group, or component from Edit ▸ Lock, the contextual dock, or the Locked box in Object Info, and nothing can change it until you Unlock it (Edit ▸ Unlock ▸ Selected or All, the padlock in the Outliner, or the Unlock button on the toast that says why). A locked thing still gives snap points, can be selected, measured, hidden, and copied, and shows red edges when selected. Locking one copy of a component or linked copies locks every copy; Make Unique gives one copy a lock of its own. Locked items are left behind when a command works on a selection (Move, Delete, Group, and the rest do the others and say what they skipped), and the members of a locked group are frozen with it. A `.skp` brings its locks along, a component locked in every copy when any one copy was, and a `.skp` save writes them back. The API gains `hew.entity.lock`, `hew.entity.unlock`, and the `locked_node` refusal.
-- **Updates:** An available update opens a window of its own with the release notes, **Skip This Version**, **Remind Me Later**, and **Install Update** (or **Update Help** and the command to run, for Flatpak, Arch, and Gentoo copies), a progress bar, and **Restart Now** when it is installed. A checkbox there and a switch in Settings (Advanced on macOS and Linux, Updates on Windows) turn on automatic downloads where Hew can update itself, which end with a notice bar in the document window and never restart on their own.
-- **Eraser:** A new Eraser tool (`E`, also in the Tools menu and the command palette) erases a drawn line with a click, or every line you drag across as one undo step. The edges of a solid are not erased, and the status bar says so.
-- **Drawing:** Faces from lines on any plane. A loop of lines on one plane becomes a face even when each line was drawn on a different plane, so three Lines to an apex fill a triangle and a cube drawn edge by edge fills as it closes. Lines that do not lie on one plane make no face, and Line says so.
-- **Drawing:** Automatic solids. When flat faces enclose a space with no gap, they become a solid in the same undo step as the line or shape that closed it: a pyramid from a Rectangle and four Lines, a cube from twelve Lines or six Rectangles. A shape closed against an existing solid grows that solid (a roof drawn on a box), keeping its name and tags. A Detached shape becomes a separate Object. Detached lines that share corners close the faces the connected lines enclose (rafters ending on a box's top corners, say); lines that only cross never make a face, and a face already drawn stays as it is, so draw a dividing line first or erase the face and redraw. A shape inside a solid does nothing.
-- **Move, Rotate, Scale, Copy:** Moving, turning, scaling, or copying drawn shapes works like drawing them. When the shapes land so that they close a loop or enclose a space, they become a face or a solid, with the same message as a draw and the new solid selected. Moving a whole sketch (not just part of one) reports nothing yet.
-- **Drawing:** The same face drawn twice is one face. A Detached shape drawn over an ordinary one with the same corners no longer stops a solid from closing; the ordinary drawing is used and the detached copy is left where it lies. Make Solid names faces that overlap without matching ("Two faces lie on top of each other where the red marks are; erase one of them.") and marks the overlapping edges in red.
-- **Inference:** From Point reference lines. Corners of the shape you started on, the points of the shape you are drawing, and points you rest the cursor on for a moment lend dashed lines to the drawing plane, and the cursor snaps to them and to where they cross. Stand a Rectangle up from one corner and snap it exactly above the far corner.
-- **Object:** Make Solid also works on selected sketches. It first fills any faces the lines can close, as one undo step; if no solid forms, it changes nothing. When they do not close a space, the open edges are marked in red, and if those edges form a loop that does not lie flat, the message suggests trying a line across the opening to split it into flat faces.
-- **API:** `hew.solid.from_faces` makes a solid from drawn faces, filling any faces the lines can close first. Drawing and sketch-edit commands report `faces_closed` and `solid` when an edit closed a face or made a solid.
-- **Viewport:** A view die in the top-right corner shows which way the camera is looking and turns with it. Click a face to look straight at it, click a corner to look from that corner, or drag it to orbit. Four pips under it (red, green, blue, and one for any other plane) show the plane the next drawing click lands on; a padlock marks a locked or pinned plane, and clicking a pip locks or releases it, the mouse form of the arrow keys. A house button to the left of the die, also Camera ▸ Standard Views ▸ Home and the command palette, resets the camera to the default three-quarter view in perspective with the whole model in frame. The die is not shown in Shop mode.
-- **Push/Pull:** The face the tool will move is tinted and outlined under the cursor before you click, orange for a push or pull and blue for a new object (inside a component you are editing it stays orange). Over a face it will not touch, nothing lights and the note beside the cursor says why.
-- **Follow Me:** Sweeps around a drawn circle now carry the exact sphere, torus, or cone they lie on.
-- **View:** View ▸ Tangent Edges shows the thin lines where a smooth surface joins another without a crease.
-- **API:** `draw_line` and `draw_arc` refuse a point that misses an open end of the sketch by less than 0.1 mm with `endpoint_near_miss`, naming the gap, instead of leaving a profile quietly open.
-- **Linked copies:** Unlink turns a copy back into an ordinary Object (or Group), and the last two copies of a set both become ordinary; deleting or exploding one of the last two copies leaves the other an ordinary Object too. Linked copies read as ordinary Objects in the Outliner, dock, and Object Info, with "(N linked)" beside the type. Push/Pull to a new Object now works on a linked copy.
+#### Drawing and modeling
+
+- Lines that close a loop on any plane become a face, and faces that enclose a space become a solid. (83053b9f)
+- Moving, rotating, scaling, or copying drawn shapes so they close a loop or a space makes the face or solid too. (83053b9f)
+- Lock an Object, group, or component so nothing changes it until you unlock it; `.skp` locks come and go with the file. (7df8621f)
+- Flip mirrors a selection across an axis plane or any face, with an optional mirrored copy. (ef1c2701)
+- Union, Subtract, and Intersect take any number of solids in one undo step. (80c48cb0)
+- Eraser (`E`) erases a drawn line with a click, or every line you drag across. (8ae7b877)
+- Copies of an Object or group are linked: edit one and all change. Unlink makes a copy ordinary again. (cde97e1a, d9a92541)
+- Edit ▸ Link identical copies joins look-alike Objects, mirrored ones included, into one linked set. (73ee1230)
+- Move lays copies out as a grid when you type two counts, such as `x4,x3`. (3f322d95)
+- From Point: corners you rest the cursor on lend dashed reference lines that the cursor snaps to. (83053b9f)
+- Push/Pull tints the face it will move before you click: orange for a push, blue for a new object. (c0238bbd)
+- Move, Rotate, and Scale highlight what the first click will take. (f5353798, @DaveMDS)
+- Make Solid works on selected sketches, and marks open edges and overlapping faces in red. (83053b9f)
+- Follow Me around a drawn circle makes an exact sphere, torus, or cone. (8e8ba5d8)
+
+#### Library
+
+- Sources: browse, add, and follow items other people publish on GitHub, GitLab, Codeberg, or any `https` site. (701b4389)
+- View in 3D turns a Library item around, with part sizes and X-ray, without inserting it. (08871e9d)
+- A bar offers Update All, Review…, or Later when the Library holds a newer version of a part in your model. (fb2e18f6)
+- Edit opens a Library item's own file; saving replaces the item and offers the change to models that use it. (3e494622)
+- Library tiles, the Components panel, and the Outliner mark parts that are newer in the Library or changed here. (3e494622, fb2e18f6)
+- `<hew-viewer>` shows a `.hew` model on your own website; each release has a `hew-viewer-vX.Y.Z.zip` to upload. (08871e9d)
+- `hew-cli library index` writes the `hew.json` a source needs, and `hew-cli` is now a separate download. (701b4389)
+
+#### Interface and languages
+
+- Keyboard shortcuts are yours to set in Settings ▸ Controls: any command, any number of keys. (72c9a2af, [#39], @DaveMDS)
+- A view die in the top-right corner: click a face or corner for that view, drag to orbit, Home to reset. (af50fb11, 2b5cd5db)
+- Plane pips under the die show, and lock, the plane the next drawing click lands on. (af50fb11)
+- German interface, translated by Torsten Galke. (c137070c, [#136], @torsga)
+- Arabic interface with a right-to-left layout, translated by Amer Alhlhli. (92dfc4d6, [#97], @Alhlhli)
+- An update window with release notes, Skip This Version, Remind Me Later, and optional automatic downloads. (a3b3f539)
+- Object Info shows volume, surface area, and size. (ebbb8b9a)
+- View ▸ Part Axes draws the axes of selected and open components. (f6e6ca1d)
+- View ▸ Tangent Edges shows the lines where smooth surfaces join without a crease. (edeeac5f)
+- `Ctrl+Y` is a second Redo on Windows and Linux. (ec8721e0)
+
+#### Selection and guides
+
+- Guides and annotations select together with objects: click, marquee, Select All, and Delete take the mix. (9ec02c7e, 830ab579, 40cf94ab, @DaveMDS)
+- Move, Rotate, Scale, and Flip carry selected guides along, copies and arrays included. (c66178b2, @DaveMDS)
+- Object Info counts a mixed selection by kind. (377fdff6, @DaveMDS)
+
+#### Model Health
+
+- Mend repairs cracked, pinched, or holed imported and scanned meshes in one undoable step. (63db4f1b)
+- Rejoin as one solid merges a shape that was split into pieces back into one watertight Object. (b08db1d1)
+
+#### API
+
+- `dry_run` on a transaction rehearses an edit and reports what it would do, without changing the document. (4cb8ba1f)
+- New commands: `hew.solid.from_faces`, `hew.solid.rejoin`, `hew.entity.lock`, and `hew.entity.unlock`. (83053b9f, b08db1d1, 7df8621f)
+- `hew.library.status` and `hew.library.update` report and apply newer Library versions of placed parts. (fb2e18f6)
+- Union, Subtract, and Intersect take an `operands` list, and `hew.selection.set` takes guides and annotations. (80c48cb0, b77b0f54, @DaveMDS)
+- Drawing commands report `faces_closed` and `solid` when an edit closes a face or makes a solid. (83053b9f)
+- `draw_line` and `draw_arc` refuse a point that misses an open end by under 0.1 mm with `endpoint_near_miss`. (036851d1)
 
 ### Changed
 
-- **SketchUp import:** A `.skp` file's background, sky, and ground colors are no longer used, so models look right in the dark theme. SketchUp is always light, and those colors looked wrong against Hew's dark look; the file still keeps them, so a save back to `.skp` writes them unchanged.
-- **Drawing:** A snap to a point is that point. Line no longer drops a snapped corner, midpoint, or guide point onto the ground, and the first click of any draw tool on a point in the air starts there. A pinned plane holds its orientation, not its height: the first click through a point off the pinned plane starts the shape at that point's height, and only later clicks are "projected" onto the plane. To draw a footprint on the ground, lock the ground with the up arrow, or draw it from corners on the ground. From a low side view, a corner of a shape lying on the ground starts a wall standing at that corner, with or without a pinned plane, so a box of six Rectangles needs no arrow key.
-- **Line:** An arrow-key axis lock now covers one segment, as in SketchUp. After a click commits the segment the lock releases, and the next vertical needs its own arrow press. The other draw tools keep their plane locks across shapes.
-- **Drawing:** The plane under the cursor is now shown by a ring in the plane's color around the snap dot, the plane's name on the inference chip ("Endpoint · blue"), and, at a corner or edge, an outline of the face the shape will land on. The large tinted grid patch is replaced by a small one that appears only in empty space or while a plane is held.
-- **Viewport:** The measurement box now defaults to the bottom-right corner. A position you chose before is kept.
-- **Drawing:** Shapes drawn in empty space land on the axis plane facing the camera, as in SketchUp. From a low view that squarely faces a wall (a Front or Side standard view, for one) Line, Rectangle, Circle, Polygon, Arc, and Place Image start on that wall's plane, shown by a status-bar line before you click; from above or a three-quarter view they still start on the ground. The arrow keys and Shift still override it. With the drawing axes moved, empty-space drawing follows the moved axes' ground.
-- **Viewport:** The Orbit, Top, Iso, and Front chips in the top-left corner are removed. The view die covers standard views; Orbit remains in the tool rail, the Camera menu, and `O`.
-- **Drawing:** At a corner or edge shared by two faces, a shape starts on the face the cursor is leaning toward, not always the one facing the camera most squarely. Off the solid to one side, it takes that side's plane.
-- **Format:** The `.hew` format moves from manifest version 26 to 31 and from geometry version 8 to 10. This release opens every older file, but a file saved by it needs this release or later.
-- **Drawing:** Tangent lines, such as where a rounded rectangle's straight walls meet its corner arcs, are hidden by default. View ▸ Tangent Edges brings them back.
-- **Paint:** Painting a face paints its whole curved surface, not one facet.
-- **Combine:** A union, subtract, or intersect against a very large imported mesh no longer refuses with a wrong reason.
-- **Tools menu:** Eraser, Paint, and Position Texture now sit with Select at the top of the menu, ahead of Move, Rotate, and Scale.
-- **Selection dock:** With several solids selected, the dock offers Union, Subtract, and Intersect. With a drawn shape selected it offers Follow Me, and Scale is no longer on that row (press `S`, or use the Tools menu). Position Texture is no longer on a solid's row; it is in the Tools menu.
-- **Development:** The kernel now has a second WASM boundary crate, `crates/wasm-viewer`, a small read-only build for the model viewer, and `DEVELOPMENT.md` rule 1 names both. The pick-scene rebuild, the smooth-level mesh dispatch, and the liveness and tag filters moved out of `crates/wasm-api` into `inference`, `tessellate`, and `kernel` so both crates call one copy. The exports of `wasm-api`, the file format, and the `hew.*` API are unchanged.
-- **Development:** Features that take more than one release to finish are now built behind a preview wall. They are compiled out of release builds and exist only in preview builds made for testing, so nothing changes in the Hew you install. Developers: see "Preview features" in `docs/dev/DEVELOPMENT.md`.
+- The `.hew` format moves to manifest 33 and geometry 11. This release opens every older file; files it saves need 1.5.0 or later. (8e8ba5d8, 97daa122, 7df8621f)
+- A snap to a point is that point: Line and the draw tools no longer drop a snapped point onto the ground. (83053b9f)
+- Shapes drawn in empty space land on the axis plane facing the camera, as in SketchUp. (f23fc98b)
+- At a corner or edge shared by two faces, a shape starts on the face the cursor leans toward. (f23fc98b)
+- A colored ring on the snap dot and an outline of the target face show the drawing plane; the large grid patch is gone. (af50fb11)
+- Line's arrow-key axis lock covers one segment, as in SketchUp. (83053b9f)
+- Painting a face paints its whole curved surface, not one facet. (036851d1)
+- Tangent lines, such as where a rounded corner meets a straight wall, are hidden by default. (edeeac5f)
+- The Orbit, Top, Iso, and Front chips are removed; the view die covers standard views. (af50fb11)
+- A `.skp` file's background, sky, and ground colors are no longer applied, so imports look right in the dark theme. (534eef7a)
+- The selection dock offers Union, Subtract, and Intersect for several solids, and Follow Me for a drawn shape. (80c48cb0, edeeac5f)
+- Eraser, Paint, and Position Texture sit with Select at the top of the Tools menu. (edeeac5f)
+- The measurement box defaults to the bottom-right corner. (af50fb11)
 
 ### Fixed
 
-- **Follow Me:** cutting around a round face no longer leaves a split facet where the sweep starts and ends. In 1.4.0 that facet showed up as six lines under the object in the Outliner, and deleting them made hard edges appear on the rounded surface. Deleting those lines in a file made by 1.4.0 now leaves the surface smooth. Unions and cuts of round solids also leave fewer split wall facets.
-- **Library:** A part's "changed here" and "newer in the Library" marks now appear as you edit, including while you are still inside the part, instead of only after leaving it or restarting. Saving a linked set to the Library from a document with no unsaved changes now links it to the item, so its marks and **Update in Library** work.
-- **Updates (Linux):** A Flatpak, Arch, or Gentoo copy of Hew no longer tries to install the update itself and fails with "invalid updater binary format". These installs now say a new version is out and show the command that updates them (`flatpak update com.hew3d.Hew`, `sudo pacman -Syu`, or the `emerge` line), with a Copy Command button and a link to a new update help page at hew3d.com/download/update-help. The notice shows once per version at launch; Check for Updates always shows it. A copy installed by some other package manager is told to update the same way it was installed.
-- **Updates (Linux):** `.deb` and `.rpm` installs now update from inside Hew. The release's update file lists the `.deb` and `.rpm` for each architecture, and Hew installs the package only when the system's package manager really owns the running copy. Installing asks for your password. Dismissing the password prompt cancels the update. If an update from Hew 1.4.0 or older fails, the update help page has the steps for installing the new package by hand.
-- **Updates:** If an update can't be installed, the message now points to the Download page and has an Open Download Page button. The update dialogs no longer show a literal `\n\n` where a blank line belongs.
-- **Packages:** The Flatpak, pacman, and Gentoo packages now mark how Hew was installed, so the app knows which package manager updates it. The Flatpak install page also explains how to recover from "Nothing to do" on a bundle made before 1.4.
-- **Push/Pull:** Pushing a face clean through an Object now keeps the Object's name and tags. The result used to come back unnamed and off its tags. If the push splits the Object in two, both pieces keep them.
+#### Saving and opening
+
+- A document that changes while Save is writing is no longer marked saved, and its recovery copy is kept. (6d889cfd, [#90], @chipset)
+- A desktop Save that fails leaves the previous file intact. (75a1fb53, [#89], @chipset)
+- Adding a color, texture, tag, or scene marks the document unsaved, so the close prompt and autosave see it. (48197486)
+- A face the kernel accepted reopens on the same plane instead of sometimes failing as "not flat". (97daa122)
+- A line drawn on an outside object while a component is open no longer saves a file Hew cannot load. (0285a2e4, [#103])
+- A file of an unknown kind says "Hew cannot open this kind of file." instead of a COLLADA error. (cf37863e)
+- A recovered document that asks where to save now says why. (cc9ade26)
+
+#### Modeling and selection
+
+- Orbiting and hovering stay responsive on large models. (dcee1fce)
+- Follow Me around a round face no longer leaves a split facet, which showed as six stray lines in the Outliner. (136d688e)
+- Push/Pull no longer refuses a push that a far-off corner would not hit, such as a block on a cylinder. (28b6110e, [#93], [#77])
+- Follow Me on a closed path no longer treats a straight-through point as a corner. (28b6110e, [#75])
+- Lines drawn inside a component draw, pick, and select as they should, nested ones included. (ca5e63b8, 6ccb4bbf, df989029)
+- Unions and cuts on imported or scanned meshes that are flat only to import precision no longer refuse. (c6c09f2e)
+- Pushing a face clean through an Object keeps the Object's name and tags. (83053b9f)
+- Copy, Cut, and Paste carry drawn shapes, and linear dimensions follow the shapes they measure. (0285a2e4, [#98])
+- Clicking a solid no longer selects a guide or dimension hidden behind it. (9de00c2a, [#104])
+- Short edges are no longer misread as crossing or touching; the tolerance is the same at every scale. (534846de)
+- Undo works after a split drawn from a point where two collinear edges met. (1eaad8f9)
+- The app and the CLI compute the same geometry bit for bit. (fbecffcf)
+- Smaller fixes: Paint on a whole selection, open errors that vanished, `Model.hew.hew` in the save panel, and others. (8c00a020)
+
+#### Import and export
+
+- STL export keeps valid small facets and their winding, and a sub-micron solid no longer exports as an empty file. (9c8e8071, 0cb2150f, @EZOGuitars)
+- Imported edges draw as plain edges, and a `.skp` file's fills and camera angle are kept. (0ec1cdbd)
+- Imported shells with holes, such as a washer, face outward, and copies of a group keep their own loose lines. (971f8caf)
+- glTF import keeps small solids that sit far from the origin. (b5cf9e5b, [#88], @chipset)
+- Headless renders, prints, and CLI snapshots show embedded PNG and JPEG textures. (a875fe32, [#61])
+
+#### Desktop and updates
+
+- Linux: `.deb` and `.rpm` installs update from inside Hew. (3706138b)
+- Linux: Flatpak, Arch, and Gentoo copies show the command that updates them instead of failing to install. (3706138b)
+- An update that cannot be installed points to the Download page. (3706138b)
+- Windows: `hew --version` and `--help` print to a pipe, and Settings opens wide enough for its tabs. (e8241758)
+- `hew-cli` reads a closed live socket as closed on macOS instead of reporting an I/O error. (6f7c14c7)
+
+#### Services
+
+- The Open on Phone relay holds a document's capacity budget until its upload and download finish, and closes stalled downloads. (41ae5f52, [#84], @chipset)
+- Bug reports: each client has a limit on unfinished uploads, and the app says when an earlier upload is the cause. (6d28461d, [#82], @chipset)
+
+### Security
+
+- The file loader checks every count against the bytes left before allocating, so a malformed file is refused. (c3258335, [#81], @chipset)
+- Crash recovery and import stay within the file permissions the system dialogs granted. (6e6311e4, [#80], @chipset)
+- Updated `url` to 2.5.9 (RUSTSEC-2026-0592) and `cookie` to 0.18.3 (RUSTSEC-2026-0594) in the desktop shell. (771ff7ac, e4a32e61)
+- Report admin pages answer only on their own host; every other host gets a 404 before authentication. (8dbf6604)
+- hew3d.com: updated Astro to 7.4.7 for a security advisory. (e6ba4f35)
+- Both Worker lockfiles are now audited in CI, and transitive pins are patched; the production audit is clean. (7eb0b61d)
+
+### Development
+
+- Unfinished features are compiled out of release builds behind a preview wall, which also covers code loading. (bf75a1ff, 95e20693)
+- `preview` is a commit type for work behind the wall. (5409739c)
+- The update window shows release notes written for users, from `docs/releases/<version>.md`, with the changelog section as the fallback. (f3688144)
+- `crates/wasm-viewer` is a second, read-only WASM boundary crate, and shared picking and meshing code moved into the kernel crates. (08871e9d)
+- Kernel math goes through `libm` on every target, and CI checks the determinism golden on macOS and Windows. (fbecffcf, af251392)
+- `scripts/verify.sh --changed` runs only what a change reaches, and the full verify gate is faster with no test dropped. (4c1eb0de, 1f4ac0bd)
+- The full gate runs a browser smoke set; CI runs the whole E2E suite, and WebKit runs nightly. (da522c01, be64723b)
+- CI runs as parallel lanes. (4ddc528e)
+- The verify gate passes on Windows, and the Windows desktop app builds nightly. (16b34620, 991bc2a1)
+- Pre-release tags build without touching production, each effort deployed to its own Pages branch. (478ac192, cf722ded)
+- A shipped language may lag behind the source text; untranslated strings show in English. (847b8c2f)
+- An API scoreboard records which modeling cases build and which refuse. (0ae12219)
+- The bug-report service has read-only JSON routes and admin pages with batch triage, delete, and download. (708daa50, 8dbf6604)
+- Kernel integration tests build as one binary. (dba11d3e)
+- Updated Rust to 1.100.0, Tauri to 2.12, and three.js to 0.187. (5c101d66, e4a32e61, 6829b156)
+- `AGENTS.md` points coding agents at the project instructions. (8bbd52bd)
 
 ## [1.4.0] (2026-11-08) - The "All In" Release
 
