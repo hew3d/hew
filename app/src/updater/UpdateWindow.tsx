@@ -68,7 +68,7 @@ const PAGE: CSSProperties = {
   boxSizing: 'border-box',
   padding: '18px 20px 16px',
   gap: '12px',
-  background: 'var(--surface-base, #1e1e1e)',
+  background: 'var(--surface-window, #1e1e1e)',
   color: 'var(--text-primary, #eee)',
   fontFamily: 'var(--font-family-ui, system-ui, sans-serif)',
   fontSize: '13px',
