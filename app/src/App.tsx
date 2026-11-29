@@ -617,6 +617,21 @@ async function focusExistingWindowFor(path: string): Promise<boolean> {
   }
 }
 
+/** The Tauri bridge every native menu push waits on. It is one shared
+ *  promise because its callbacks run in the order they were added, so the
+ *  pushes reach the shell oldest first. A separate import per push promises
+ *  no such order (under Vitest they can finish out of order), and an older
+ *  menu state landing last would stay on the menu bar. A failed load is
+ *  dropped, so the next push tries again. */
+let menuBridge: Promise<typeof import('@tauri-apps/api/core')> | null = null
+function loadMenuBridge(): Promise<typeof import('@tauri-apps/api/core')> {
+  menuBridge ??= import('@tauri-apps/api/core').catch((error: unknown) => {
+    menuBridge = null
+    throw error
+  })
+  return menuBridge
+}
+
 /** What to do about a drawing that cannot be a profile. */
 function profileRedrawHint(): string {
   return t`Draw one open line or arc that runs from one side to the other without doubling back.`
@@ -8520,7 +8535,7 @@ export default function App() {
     }
     // "Undo Push/Pull" / "Redo Move" (docs/design/v1.1-cycle.md).
     const text: Record<string, string> = { 'edit-undo': undoLabel, 'edit-redo': redoLabel }
-    import('@tauri-apps/api/core')
+    loadMenuBridge()
       .then(({ invoke }) => invoke('sync_menu_state', { checked, enabled, text }))
       .catch(() => { /* shell without the command (older build) — ignore */ })
   }, [

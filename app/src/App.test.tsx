@@ -5648,12 +5648,12 @@ describe('App — revealInTray (Object Info tag chips and Materials row)', () =>
 })
 
 describe('App — native Smooth check marks after a refused level', () => {
-  // The effects under test load `invoke` with a dynamic import. Under load,
-  // vitest intermittently hands those imports the REAL @tauri-apps/api/core
-  // module instead of the mocked one (the mock factory above is async), and
-  // the real invoke goes to `window.__TAURI_INTERNALS__.invoke`. Providing
-  // that bridge as well routes either module to the same recorder, so no
-  // sync is lost whichever one a given import resolves to.
+  // The menu push under test loads `invoke` with a dynamic import. Under load,
+  // vitest has handed such imports the REAL @tauri-apps/api/core module
+  // instead of the mocked one (the mock factory above is async), and the real
+  // invoke goes to `window.__TAURI_INTERNALS__.invoke`. Providing that bridge
+  // as well routes either module to the same recorder, so no sync is lost
+  // whichever one the import resolves to.
   beforeAll(() => {
     ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
       invoke: (cmd: string, args?: unknown) => nativeMenu.invoke(cmd, args),
@@ -5663,11 +5663,10 @@ describe('App — native Smooth check marks after a refused level', () => {
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
   })
 
-  // Each menu push loads `invoke` with its own dynamic import, and under
-  // Vitest imports in flight together can resolve out of order: a push made
-  // at mount could land after the one for a later selection and read as the
-  // latest state. The tests let the imports in flight finish before they make
-  // the next push.
+  // The app sends menu pushes in the order it makes them (they share one
+  // import of `invoke`), but the first one waits for that import. The tests
+  // let it finish before acting, so a count of pushes is not taken while
+  // earlier ones are still on their way.
   const pushesLanded = () => act(async () => { await vi.dynamicImportSettled() })
 
   afterEach(() => {
@@ -5694,7 +5693,9 @@ describe('App — native Smooth check marks after a refused level', () => {
       // push that follows the refusal.
       await waitFor(() => {
         const push = syncs()[syncs().length - 1]?.[1] as { enabled: Record<string, boolean> } | undefined
-        expect(push?.enabled['object-smooth-2']).toBe(true)
+        // The history tells a push that arrived late from one that never did.
+        const history = syncs().map((c) => (c[1] as { enabled: Record<string, boolean> }).enabled['object-smooth-2'])
+        expect(push?.enabled['object-smooth-2'], `Smooth enabled, push by push: ${history.join(', ')}`).toBe(true)
       }, { timeout: 15_000 })
       await pushesLanded()
       const before = syncs().length
