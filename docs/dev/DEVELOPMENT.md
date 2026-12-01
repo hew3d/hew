@@ -1007,7 +1007,6 @@ second place to keep in sync.
 |---|---|
 | Rust toolchain | `rust-toolchain.toml` |
 | Node.js | `.node-version` |
-| Node.js, Desktop E2E lane only | `NODE_VERSION` in `.github/workflows/desktop-e2e.yml` |
 | pnpm | `packageManager` in the root `package.json` |
 | wasm-pack | `scripts/install-wasm-pack.sh` |
 | tauri-driver | `.github/workflows/desktop-e2e.yml` |
@@ -1021,16 +1020,12 @@ trailing comment. A tag is mutable: `@v4` is whatever its owner last pointed
 it at, which is a supply-chain hole in a workflow that holds release signing
 keys.
 
-Two deliberate exceptions exist to "one version of a thing", both forced by an
-upstream constraint rather than chosen:
+One deliberate exception exists to "one version of a thing", forced by an
+upstream constraint rather than chosen: **`site/` builds on TypeScript 6**
+where `app/` and `shells/tauri` use 7, because `@astrojs/check` accepts only
+`^5 || ^6`.
 
-- **The Desktop E2E workflow runs an older Node** than the rest of the
-  repository, because WebdriverIO calls its own bundled undici with objects
-  from Node's built-in one and the two have diverged.
-- **`site/` builds on TypeScript 6** where `app/` and `shells/tauri` use 7,
-  because `@astrojs/check` accepts only `^5 || ^6`.
-
-Each is pinned where it applies, with the reason and the condition for removing
+It is pinned where it applies, with the reason and the condition for removing
 it written beside the pin. Nothing else should acquire a second version of a
 shared tool without the same treatment.
 
@@ -1055,14 +1050,29 @@ platform key while DefinitelyTyped still publishes only v1 types, so
 configured in `.github/renovate.json5`; the file is commented in full, so read
 it rather than this section for the specifics. The shape:
 
-- Patch and minor updates arrive weekly, grouped into one PR per ecosystem,
-  and merge themselves once CI is green. Majors come one at a time and wait
-  for a person.
+- Patch and minor updates arrive weekly, grouped per ecosystem, and merge
+  themselves once CI is green: Renovate pushes the branch, CI and the audit
+  run on `renovate/**`, and a green branch goes straight to `main` with no
+  pull request. A failing one opens a pull request instead. Majors come one
+  at a time and wait for a person.
 - Security advisories ignore the schedule and open immediately.
+- Tauri is held below 2.13 (and its Rust and npm packages with it) until the
+  hand-pinned `gtk` and `webkit2gtk` can move together with it; the rules in
+  `.github/renovate.json5` say which packages and why. Tilde ranges in the
+  manifests carry the same hold, because lock file maintenance does not read
+  those rules.
+- pnpm is held on 11 until a Windows release-path build and a Cloudflare
+  Pages build of the site have both been seen to pass on pnpm 12; nothing
+  that runs on a pull request reaches either one.
+- opentype.js is held below 2, whose update throws on ordinary text in most
+  of the bundled fonts, until the upstream fix lands.
 - Two groups never automerge, because a green CI run is not evidence they are
-  good: **Tauri**, and the **Desktop E2E lane's own Node pin**. That workflow
-  runs only on push to `main`, never on a pull request, so no PR can exercise
-  what either of them affects. Run it by hand after one lands.
+  good: **Tauri** and **WebdriverIO**. Only Desktop E2E exercises them, and
+  it runs on push to `main`, never on a pull request. Run it by hand on the
+  update's branch before merging. A `windows-sys` minor also waits for a
+  person, since no check on its branch compiles its users for Windows.
+  Renovate does not propose the macOS `objc2` crates; like the other platform
+  bindings, their versions in the manifest move by hand.
 - **three.js and Playwright do automerge**, which they did not at first. They
   were held back while the visual-goldens lane was advisory; now that the lane
   blocks, a renderer regression fails the PR instead of slipping past it. A

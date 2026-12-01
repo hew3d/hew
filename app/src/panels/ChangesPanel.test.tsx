@@ -65,12 +65,12 @@ describe('ChangesPanel', () => {
     // text, on the row) AND struck through (on the label span itself),
     // not the primary-text color/plain decoration the still-live undo
     // entries get.
-    expect(move1.parentElement).toHaveStyle({ color: 'var(--text-tertiary)' })
+    expect(move1.parentElement!.style.color).toBe('var(--text-tertiary)')
     expect(move1).toHaveStyle({ textDecoration: 'line-through' })
-    expect(move2.parentElement).toHaveStyle({ color: 'var(--text-tertiary)' })
+    expect(move2.parentElement!.style.color).toBe('var(--text-tertiary)')
     expect(move2).toHaveStyle({ textDecoration: 'line-through' })
     const draw = screen.getByText('Draw')
-    expect(draw.parentElement).toHaveStyle({ color: 'var(--text-primary)' })
+    expect(draw.parentElement!.style.color).toBe('var(--text-primary)')
     expect(draw).toHaveStyle({ textDecoration: 'none' })
   })
 
@@ -114,8 +114,8 @@ describe('ChangesPanel', () => {
     const marker = screen.getByText('Saved')
     const extrude = screen.getByText('Extrude')
     const paint = screen.getByText('Paint')
-    expect(extrude.parentElement).toHaveStyle({ color: 'var(--text-tertiary)' })
-    expect(paint.parentElement).toHaveStyle({ color: 'var(--text-tertiary)' })
+    expect(extrude.parentElement!.style.color).toBe('var(--text-tertiary)')
+    expect(paint.parentElement!.style.color).toBe('var(--text-tertiary)')
     // Extrude (needed to reach the save) comes before the marker; Paint
     // (beyond the saved state) comes after it.
     expect(extrude.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

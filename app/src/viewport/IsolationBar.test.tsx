@@ -18,7 +18,7 @@ describe('IsolationBar', () => {
     const bar = container.querySelector('[data-isolation-bar]') as HTMLElement
     expect(bar.style.left).toBe('50%')
     rerender(<IsolationBar count={1} onShowEverything={() => {}} rightInset={560} />)
-    expect(bar.style.left).toMatch(/560px/)
+    expect(bar.style.left).toBe('calc(50% - 280px)')
   })
 
   it('sits below the camera chips (Orbit, Top, Iso, Front) that fill the top left', () => {

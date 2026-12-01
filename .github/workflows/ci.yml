@@ -31,12 +31,21 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/plugin-system]
+    # renovate/** is here because Renovate pushes a green routine update
+    # straight to main without a pull request (automergeType: 'branch' in
+    # .github/renovate.json5) and waits for the checks on the branch itself.
+    # With no pull request, nothing else would run them. The jobs that
+    # publish or deploy are gated on refs/heads/main below, so this runs
+    # the gate and nothing more.
+    branches: [main, feature/plugin-system, 'renovate/**']
   pull_request:
 
 # A new push to a PR supersedes the old one. Pushes to main are never
 # cancelled (every commit keeps its own signal, and deploy-beta carries its
-# own group): their group key is the unique run id.
+# own group): their group key is the unique run id. Renovate branch pushes
+# are never cancelled either. Once such a branch has a pull request, a push
+# and a pull_request run cover the same commit, and a cancelled check left
+# on it would keep Renovate from ever seeing the commit as green.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -94,9 +103,12 @@ jobs:
   # platforms. The `rust` job checks both on Linux through the gate and
   # `replay` checks the golden in the wasm build; this job is what notices
   # geometry that comes out differently on macOS or Windows. Pushes to main
-  # only: it follows the work rather than gating a pull request.
+  # and to Renovate branches only: it does not gate a pull request, but a
+  # dependency update that lands without one has to pass it first.
   determinism-platforms:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/renovate/'))
     strategy:
       fail-fast: false
       matrix:

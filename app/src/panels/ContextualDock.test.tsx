@@ -412,7 +412,7 @@ describe('ContextualDock', () => {
     )
     const btn = screen.getByRole('button', { name: 'Move' })
     fireEvent.mouseEnter(btn)
-    expect(btn.style.background).toBe('transparent')
+    expect(btn.style.backgroundColor).toBe('transparent')
   })
 
   it('a real sketch SELECTION keeps every sketch verb enabled', () => {

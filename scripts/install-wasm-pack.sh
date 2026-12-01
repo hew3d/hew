@@ -8,9 +8,9 @@
 # happens to be. That is the same class of bug that `channel = "stable"` was in
 # rust-toolchain.toml: an unreviewed toolchain change arriving through the back
 # door, differing between machines and between CI lanes. So the version is
-# pinned here, in one place, and Renovate proposes bumps as reviewable PRs
-# (.github/renovate.json5 — the `# renovate:` comment below is what makes the
-# pin visible to it).
+# pinned here, in one place, and Renovate takes each bump through the gate
+# before it lands (.github/renovate.json5 — the `# renovate:` comment below is
+# what makes the pin visible to it).
 #
 # Installs to $CARGO_HOME/bin (default ~/.cargo/bin) and is idempotent: if the
 # pinned version is already on PATH it does nothing, so a warm CI cache costs a
@@ -19,8 +19,8 @@
 # Usage: scripts/install-wasm-pack.sh
 set -euo pipefail
 
-# renovate: datasource=crates-io depName=wasm-pack
-WASM_PACK_VERSION="0.15.0"
+# renovate: datasource=crate depName=wasm-pack
+WASM_PACK_VERSION="0.15.1"
 
 bin_dir="${CARGO_HOME:-$HOME/.cargo}/bin"
 

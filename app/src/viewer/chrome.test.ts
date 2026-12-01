@@ -5,10 +5,24 @@
  * card included, resolves to `user-select: none`. jsdom does not run the
  * cascade for this property, so the check reads the rules the chrome installs.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Chrome } from './chrome'
 
+/** The raw text handed to `CSSStyleSheet.replaceSync`. jsdom 31 re-serializes
+ *  parsed rules (it folds `-webkit-user-select` into `user-select` and expands
+ *  `all: initial`), so reading the sheet back no longer shows the spelling the
+ *  chrome actually installs; capture the source text instead. */
+const replaceSyncSources: string[] = []
+if (typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype) {
+  const original = CSSStyleSheet.prototype.replaceSync
+  vi.spyOn(CSSStyleSheet.prototype, 'replaceSync').mockImplementation(function (this: CSSStyleSheet, text: string) {
+    replaceSyncSources.push(text)
+    return original.call(this, text)
+  })
+}
+
 function installedCss(chrome: Chrome): string {
+  if (replaceSyncSources.length > 0) return replaceSyncSources.join('\n')
   const fromElement = chrome.root.querySelector('style')?.textContent
   if (fromElement) return fromElement
   const sheets = (chrome.root.getRootNode() as Document).adoptedStyleSheets

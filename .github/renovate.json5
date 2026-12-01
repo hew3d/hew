@@ -9,8 +9,8 @@
 // locally failed CI.
 //
 // The inverse is what's configured here. Everything is pinned explicitly,
-// including the toolchains, and Renovate proposes each bump as its own PR that
-// the full gate proves before it lands. A bad update is one commit to revert.
+// including the toolchains, and Renovate proposes each bump for the gate to
+// prove before it lands. A bad update is one commit to revert.
 //
 // See docs/dev/DEVELOPMENT.md §8 for the human-facing summary.
 {
@@ -32,6 +32,16 @@
 
   // main's history is deliberately linear — never let a merge commit in.
   automergeStrategy: 'squash',
+
+  // Routine updates are merged by Renovate itself, without a pull request:
+  // it pushes the update branch, waits for every check on it (ci.yml and
+  // audit.yml run on `renovate/**` pushes for exactly this), and
+  // fast-forwards main only when all are green. If a check fails it opens
+  // a pull request instead, so a red update is still visible. Majors and
+  // the exclusions below never automerge, so they open pull requests as
+  // before. To go back to pull requests for everything, delete this line
+  // and every mention of `renovate/` in ci.yml and audit.yml.
+  automergeType: 'branch',
 
   // GitHub-native auto-merge requires a protected branch with required status
   // checks. `main` has neither (deliberately — the maintainer pushes to it
@@ -85,7 +95,7 @@
   // shell steps rather than by a manager Renovate knows about. The
   // `# renovate:` comment above each *_VERSION assignment is what makes them
   // visible to it; `versioning=` is optional and only needed where the
-  // upstream tags are not semver (binaryen ships `version_130`).
+  // upstream tags are not semver (binaryen tags look like `version_N`).
   customManagers: [
     {
       customType: 'regex',
@@ -136,12 +146,12 @@
       automerge: true,
     },
 
-    // Toolchains get their own PR — they change the gate itself, so they
+    // Toolchains update on their own — they change the gate itself, so they
     // should not ride in with a pile of library bumps — but they still
     // automerge on green. A PINNED rust-toolchain.toml is auto-installed by
     // rustup on the next cargo command, so `main` and every developer machine
     // move together; that is the whole point. If a new Rust minor ships a
-    // lint that fires, the PR simply goes red and waits for a human.
+    // lint that fires, a PR opens red and waits for a human.
     //
     // One toolchain is deliberately NOT in this lane: tauri-driver is caught
     // by the `/^tauri/` exclusion at the bottom of this list and lands in the
@@ -211,6 +221,40 @@
       automerge: false,
       labels: ['needs-desktop-check'],
     },
+    // Tauri is held below 2.13 until a dedicated change can test it on every
+    // OS. tauri 2.13 needs tao 0.38 / wry 0.58, which need gtk 0.19 and
+    // webkit2gtk 3; shells/tauri/src-tauri/Cargo.toml pins gtk 0.18 and
+    // webkit2gtk =2.0.2 by hand (src/print.rs uses them directly), so
+    // Renovate cannot produce the update — the PR could never build, and its
+    // dashboard entry would sit there forever. The JS and Rust sides stay on
+    // the same minor. Bounds, each the newest release the current pins allow:
+    //   - tauri 2.13.0 needs gtk ^0.19 and webkit2gtk ^3 (checked on crates.io)
+    //   - tauri-build 2.8.0 needs tauri-utils ~2.11, which only tauri 2.13 uses
+    //   - tauri-plugin-dialog 2.9.0 needs tauri ^2.13, and its npm twin
+    //     @tauri-apps/plugin-dialog 2.9.0 needs @tauri-apps/api ^2.13
+    // The other plugins have no stable release past what the lock holds.
+    // tauri-driver and tauri-action are different tools and stay free.
+    // These rules only stop update proposals. Lock file maintenance resolves
+    // from the manifest ranges alone, so the same hold is written there too:
+    // tilde ranges on every @tauri-apps/* npm package and on the dialog,
+    // clipboard and opener plugin crates, which have to stay on the same
+    // minor as their npm twins. The tauri and tauri-build crates need none:
+    // the gtk pins keep Cargo from resolving tauri past 2.12, and
+    // tauri-build 2.8 wants a tauri-utils that tauri 2.12 cannot share.
+    // Delete these rules, and widen those ranges, in the change that moves
+    // gtk/webkit2gtk and tauri together.
+    {
+      matchPackageNames: ['tauri', '@tauri-apps/api', '@tauri-apps/cli'],
+      allowedVersions: '<2.13',
+    },
+    {
+      matchPackageNames: ['tauri-build'],
+      allowedVersions: '<2.8',
+    },
+    {
+      matchPackageNames: ['tauri-plugin-dialog', '@tauri-apps/plugin-dialog'],
+      allowedVersions: '<2.9',
+    },
     // The platform bindings tauri and wry themselves link against. A second
     // copy of any of them splits the tree: `windows`/`windows-core`/
     // `webview2-com` would give src/print.rs types from a different
@@ -221,30 +265,86 @@
     // Cargo.lock has to check these against the versions tauri and wry
     // resolve to, and move them by hand in the same change. The
     // pull-request gate builds the shell on Linux only, so a green run does
-    // not show that the Windows pins still match.
+    // not show that the Windows pins still match. The macOS `objc2` crates
+    // are the same case: the shell calls them directly, they have to match
+    // what wry resolves to, and no branch check compiles the shell on macOS.
     {
-      matchPackageNames: ['windows', 'windows-core', 'webview2-com', 'gtk', 'webkit2gtk'],
+      matchPackageNames: [
+        'windows',
+        'windows-core',
+        'webview2-com',
+        'gtk',
+        'webkit2gtk',
+        'objc2',
+        'objc2-*',
+      ],
       matchManagers: ['cargo'],
       matchFileNames: ['shells/tauri/src-tauri/Cargo.toml'],
       enabled: false,
     },
-    // The Desktop E2E lane's own Node pin (NODE_VERSION in
-    // desktop-e2e.yml — read that comment for why it exists at all).
-    //
-    // Held to the Node 24 line: WebdriverIO's bundled undici 6 cannot talk to
-    // Node 26.1+'s built-in undici 8.9, so letting this follow the repository's
-    // `.node-version` forward would simply re-break the lane. `matchManagers`
-    // scopes this to the custom manager, so the repository-wide `.node-version`
-    // — read by the `nodenv` manager, and also called "node" — is untouched and
-    // stays free to move. No automerge, for the same reason as everything else
-    // in this block: no pull request ever exercises the lane it affects.
+    // windows-sys is on 0.x, so a breaking release counts as a minor, and
+    // no check on a Renovate branch compiles the shell or hew-cli, its two
+    // users, for Windows. A person takes
+    // each one. Its own group keeps it from holding back the other crates.
     {
-      matchManagers: ['custom.regex'],
-      matchPackageNames: ['node'],
-      allowedVersions: '<25',
-      groupName: 'desktop-e2e node',
+      matchPackageNames: ['windows-sys'],
+      matchUpdateTypes: ['minor'],
+      groupName: 'windows-sys',
+      automerge: false,
+    },
+    // The WebdriverIO family peers on each other's major, so a PR that moves
+    // one of them is a half-upgrade that cannot install cleanly. They move as
+    // one group, and never automerge: only Desktop E2E exercises them, and it
+    // never runs on a pull request. Overrides the majors rule's
+    // `groupName: null`, which is why it sits in this block. Lock file
+    // maintenance still moves them within their ranges.
+    {
+      matchPackageNames: ['@wdio/**', 'webdriverio', 'expect-webdriverio'],
+      groupName: 'webdriverio',
       automerge: false,
       labels: ['needs-desktop-check'],
+    },
+    // @testing-library/jest-dom 8 peers vitest >=5 <6, so the two move
+    // together. Majors still wait for a person (the
+    // majors rule above sets that); this only keeps the pair in one PR.
+    {
+      matchPackageNames: ['vitest', '@testing-library/jest-dom'],
+      groupName: 'vitest',
+    },
+    // The site's typescript stays below 7 because @astrojs/check 0.9.12
+    // declares the peer `typescript ^5 || ^6`. Scoped to site/package.json:
+    // the app is already on typescript 7. Delete this rule when
+    // @astrojs/check accepts 7.
+    {
+      matchPackageNames: ['typescript'],
+      matchFileNames: ['site/package.json'],
+      allowedVersions: '<7',
+    },
+    // opentype.js 2.0.0 throws on ordinary multi-character text in four of
+    // the five bundled fonts ("lookupType: 6 - substFormat: 2 is not yet
+    // supported", from its new ccmp handling; upstream issue
+    // opentypejs/opentype.js#884). The Text tool builds solids from these
+    // outlines, so the update waits. Delete this rule when that issue is
+    // fixed, and compare glyph outlines between the old and new version for
+    // every bundled font before taking the update.
+    {
+      matchPackageNames: ['opentype.js'],
+      allowedVersions: '<2',
+    },
+    // pnpm stays on 11. pnpm 12 installs and passes every local gate, but two
+    // places that no pull-request check reaches are unproven. The Windows
+    // release build: after the 11-to-12 self-switch the pnpm shim cannot be
+    // run from PowerShell or cmd (pnpm/action-setup issue #291), and the
+    // Tauri build shells out to pnpm on Windows. And the Cloudflare Pages
+    // build of the site, which picks its own pnpm and may not read the
+    // two-document lockfile that pnpm 12 writes. Delete this rule once a
+    // Windows release-path build and a Pages site build have both been seen
+    // to pass on pnpm 12. It comes after the packageManager rule above, and
+    // that rule sets no allowedVersions, so the cap applies.
+    {
+      matchDepTypes: ['packageManager'],
+      matchPackageNames: ['pnpm'],
+      allowedVersions: '<12',
     },
   ],
 }

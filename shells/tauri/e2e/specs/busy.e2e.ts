@@ -48,7 +48,8 @@ describe('Hew desktop: a plugin command holds the document', () => {
     // Undo by keyboard, a tool key, and a click in the viewport: none acts.
     await browser.keys(['Control', 'z'])
     await browser.keys('r')
-    const canvas = await $('canvas')
+    // The tape loupe adds a second canvas; three.js tags the renderer's.
+    const canvas = await $('canvas[data-engine]')
     await canvas.click()
     expect(await browser.execute(() => (window as HarnessWindow).__hew_test!.getStateHash())).toBe(before)
 

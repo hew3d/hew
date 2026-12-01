@@ -18,17 +18,14 @@ on:
     # waiting at the start of the day rather than arriving mid-work.
     - cron: '0 13 * * *'
   workflow_dispatch:
-  # Also on any change that could alter what we depend on, so a bad dependency
-  # is caught in review rather than the next morning.
+  # Also on pushes, and on pull requests that could alter what we depend on, so
+  # a bad dependency is caught in review rather than the next morning.
   push:
-    branches: [main, feature/plugin-system]
-    paths:
-      - '**/Cargo.lock'
-      - '**/Cargo.toml'
-      - 'pnpm-lock.yaml'
-      - 'workers/*/package*.json'
-      - 'deny.toml'
-      - '.github/workflows/audit.yml'
+    # renovate/** so a branch-automerged dependency update is audited before
+    # it lands (see ci.yml). No `paths` filter here: GitHub matches it
+    # against what the push changed, so a rebased Renovate branch could
+    # arrive at a new head with no audit result and land on CI alone.
+    branches: [main, feature/plugin-system, 'renovate/**']
   pull_request:
     paths:
       - '**/Cargo.lock'

@@ -2420,7 +2420,7 @@ describe('DocumentTree', () => {
     // A surface is a thin outline with no dash, in a neutral color.
     const surface = container.querySelector('[data-node-icon="object-surface"]')
     expect(surface?.querySelector('path')?.getAttribute('stroke-dasharray')).toBeNull()
-    expect(surface).toHaveStyle({ color: 'var(--text-muted)' })
+    expect((surface as HTMLElement).style.color).toBe('var(--text-muted)')
     expect(container.querySelector('[data-node-icon="object-leaky"] title')?.textContent).toBe('Open shape: not solid')
     expect(container.querySelector('[data-node-icon="object-surface"] title')?.textContent).toBe('Flat panel or curved sheet')
   })

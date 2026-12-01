@@ -32,8 +32,8 @@ library = { path = "../../../crates/library" }
 plugin-host = { path = "../../../crates/plugin-host", features = ["fs"] }
 plugin-manifest = { path = "../../../crates/plugin-manifest" }
 tauri = { version = "2.11.2", features = [] }
-tauri-plugin-dialog = "2.7.1"
-tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "~2.8.4"
+tauri-plugin-clipboard-manager = "~2.5.0"
 # Second launches (Windows/Linux file-association double-clicks) must join the
 # running instance: per-window-label autosave/recovery namespacing and
 # window-state.json assume one process owns the config dir.
@@ -50,7 +50,7 @@ tauri-plugin-updater = { version = "2", optional = true, default-features = fals
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
-tauri-plugin-opener = "2.5.4"
+tauri-plugin-opener = "~2.7.3"
 # The "Open on Phone" relay client (src/relay_client.rs): four Rust
 # commands bound to a Rust-held server setting replace what used to be
 # `tauri-plugin-http` calls from the webview — no arbitrary-URL network
@@ -110,7 +110,7 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 webview2-com = "0.39.1"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     # hew --version/--help print to the parent console (AttachConsole).
     "Win32_System_Console",

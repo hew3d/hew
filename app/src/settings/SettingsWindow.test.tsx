@@ -99,7 +99,7 @@ describe('SettingsWindow', () => {
     const debug = screen.getByRole('tab', { name: 'Debug' })
     expect(units.style.background).toContain('--accent-tint-15')
     expect(units.style.color).toContain('--accent-text-on-tint')
-    expect(debug.style.background).toBe('transparent')
+    expect(debug.style.backgroundColor).toBe('transparent')
   })
 })
 

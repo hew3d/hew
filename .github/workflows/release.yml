@@ -83,7 +83,7 @@ env:
   # tags releases `version_NNN`, not semver, so Renovate needs the versioning
   # override to compare them.
   # renovate: datasource=github-releases depName=WebAssembly/binaryen versioning=regex:^version_(?<major>\d+)$
-  BINARYEN_VERSION: 'version_130'
+  BINARYEN_VERSION: 'version_133'
 
 jobs:
   create-release:
