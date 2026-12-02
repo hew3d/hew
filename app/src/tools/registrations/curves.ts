@@ -168,8 +168,11 @@ export const eraserTool = defineTool({
       ctx.scene,
       ctx.previewGroup,
       {
+        pickAt: (xPx, yPx) => ctx.selectClickAt(xPx, yPx),
         resolveRef: (snap, ray) => ctx.resolveSelectable(snap, ray),
-        runDelete: (nodes) => { ctx.deleteNodes(nodes) },
+        select: (item) => { ctx.addToSelection(item) },
+        clearSelection: () => { ctx.clearSelection() },
+        runDelete: (nodes, guides, annotations) => { ctx.deleteItems(nodes, guides, annotations) },
         onCreaseCommit: ctx.refreshTouched,
       },
       ctx.toast,

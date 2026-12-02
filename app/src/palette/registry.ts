@@ -124,7 +124,7 @@ const TOOL_DESCRIPTIONS: Record<ToolName, MessageDescriptor> = {
   'Offset': msg`Copy a face or profile's boundary inward or outward at a set distance.`,
   'Shell': msg`Hollow out a solid to a wall thickness, leaving the faces you click open.`,
   'Project': msg`Draw a closed shape onto a curved or flat solid, then engrave or emboss it.`,
-  'Eraser': msg`Erase drawn lines. Click one, or drag across several.`,
+  'Eraser': msg`Erase items. Click one, or drag across several.`,
   'Fillet': msg`Round or bevel the edges of a solid, or round a drawn corner.`,
   'Array along Path': msg`Place evenly spaced copies of the selection along a line, curve, or face edge, optionally shrinking or growing.`,
   'Paint': msg`Apply the current material to a face or object.`,

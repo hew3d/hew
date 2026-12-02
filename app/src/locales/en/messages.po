@@ -2433,8 +2433,8 @@ msgid "Click a colored plane to flip across it, or click a face to flip across t
 msgstr "Click a colored plane to flip across it, or click a face to flip across that face. Tap {COPY_MODIFIER_LABEL} to make a mirrored copy."
 
 #: src/tools/EraserTool.ts
-msgid "Click a drawn line to erase it. Drag across lines to erase several."
-msgstr "Click a drawn line to erase it. Drag across lines to erase several."
+#~ msgid "Click a drawn line to erase it. Drag across lines to erase several."
+#~ msgstr "Click a drawn line to erase it. Drag across lines to erase several."
 
 #: src/tools/OffsetTool.ts
 msgid "Click a face or a closed profile to offset its boundary."
@@ -2527,6 +2527,14 @@ msgstr "Click a start point for the angle. Shift or → / ← / ↑ lock the rot
 #: src/tools/PositionTextureTool.ts
 msgid "Click a textured face to position its texture."
 msgstr "Click a textured face to position its texture."
+
+#: src/tools/EraserTool.ts
+msgid "Click an edge of the object to erase it, not a face."
+msgstr "Click an edge of the object to erase it, not a face."
+
+#: src/tools/EraserTool.ts
+msgid "Click an item to erase it. Drag across several to erase them all."
+msgstr "Click an item to erase it. Drag across several to erase them all."
 
 #: src/tools/FlipTool.ts
 msgid "Click an object to flip it"
@@ -2645,8 +2653,12 @@ msgid "Click to drop an angular guide at the measured angle — or type exact de
 msgstr "Click to drop an angular guide at the measured angle — or type exact degrees."
 
 #: src/tools/EraserTool.ts
-msgid "Click to erase this line."
-msgstr "Click to erase this line."
+msgid "Click to erase this item."
+msgstr "Click to erase this item."
+
+#: src/tools/EraserTool.ts
+#~ msgid "Click to erase this line."
+#~ msgstr "Click to erase this line."
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Click to measure from the crossing."
@@ -4089,8 +4101,8 @@ msgid "Edge shape"
 msgstr "Edge shape"
 
 #: src/tools/EraserTool.ts
-msgid "Edges of a solid can't be erased."
-msgstr "Edges of a solid can't be erased."
+#~ msgid "Edges of a solid can't be erased."
+#~ msgstr "Edges of a solid can't be erased."
 
 #: src/palette/registry.ts
 msgid "edges only"
@@ -4213,13 +4225,16 @@ msgid "erase"
 msgstr "erase"
 
 #: src/panels/dockLogic.ts
-#: src/tools/EraserTool.ts
 msgid "Erase"
 msgstr "Erase"
 
 #: src/palette/registry.ts
-msgid "Erase drawn lines. Click one, or drag across several."
-msgstr "Erase drawn lines. Click one, or drag across several."
+#~ msgid "Erase drawn lines. Click one, or drag across several."
+#~ msgstr "Erase drawn lines. Click one, or drag across several."
+
+#: src/palette/registry.ts
+msgid "Erase items. Click one, or drag across several."
+msgstr "Erase items. Click one, or drag across several."
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -7907,8 +7922,8 @@ msgid "Open the browser print dialog instead"
 msgstr "Open the browser print dialog instead"
 
 #: src/tools/EraserTool.ts
-msgid "Open the component first to erase its edges."
-msgstr "Open the component first to erase its edges."
+#~ msgid "Open the component first to erase its edges."
+#~ msgstr "Open the component first to erase its edges."
 
 #: src/App.tsx
 msgid "Open the Library from an empty window to open this item as its own document."
@@ -10996,8 +11011,8 @@ msgid "That drawing can't belong to this object: it doesn't lie on any of the ob
 msgstr "That drawing can't belong to this object: it doesn't lie on any of the object's faces."
 
 #: src/tools/EraserTool.ts
-msgid "That edge is a soft seam."
-msgstr "That edge is a soft seam."
+#~ msgid "That edge is a soft seam."
+#~ msgstr "That edge is a soft seam."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "That edge is already smooth."

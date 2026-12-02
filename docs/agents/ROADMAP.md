@@ -525,6 +525,14 @@ below.
   mixed selection goes in one undo step (kernel `delete_selection`, wasm
   `delete_mixed_selection`), named in the user's language by what it took
   ("Delete 3 guides", "Delete 4 items")
+- Eraser (`E`): erases what a Select click takes, through the same delete
+  (drawn lines and curves, guides, annotations, and an Object, group, or
+  instance through one of its sharp edges, never a face, so the lines
+  drawn on a face erase without the solid). A drag selects what it
+  touches, sampled between pointer events, and erases it all in one undo
+  step; Escape drops what it touched and the drag carries on. Hovering
+  highlights what a click takes, with no inference shown. Locked items are
+  left behind with one toast
 - Drawing directly on a solid's face splits it and supports bosses/recesses,
   following the same "sticky geometry" rules SketchUp users already know
 - Offset: copy a sketch region's or solid face's boundary inward or outward
@@ -764,9 +772,9 @@ below.
   (Off, 1, 2, 3; Object ▸ Soften Edges… reaches the soften field) and the
   object draws as a subdivision surface over its faces, which stay the cage
   that tools edit and that snaps and measures. A thin cage wire shows while
-  a tool other than Select is active. The **Eraser** (`E`) erases drawn
-  lines, and Ctrl/Cmd-click on a solid's edge creases it (keeps it sharp
-  under Smooth). Booleans use the cages and the result keeps the level;
+  a tool other than Select is active. With the **Eraser** (`E`),
+  Ctrl/Cmd-click on a solid's edge creases it (keeps it sharp under
+  Smooth). Booleans use the cages and the result keeps the level;
   **Bake** turns the Smooth surface into real faces. Export writes the
   smooth mesh, with **Export cages instead** for the editable cage
 - **Deform** (Tools ▸ Deform: Twist, Bend, Taper, Bend to Path) reshapes a

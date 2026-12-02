@@ -26,11 +26,14 @@ test('Eraser: E starts it; Ctrl-click creases an edge of a smoothed box and Ctrl
   // The nearest vertical edge: (1,0,0)–(1,0,1).
   await moveToWorld(page, [1, 0, 0.5])
   await page.waitForTimeout(150)
-  await expect(page.getByText(/Edges of a solid can't be erased/).first()).toBeVisible()
+  await expect(page.getByText(/Click to erase this item\./).first()).toBeVisible()
 
-  // A plain click changes nothing.
+  // A plain click erases the box; Undo brings it back as it was.
   await page.mouse.down()
   await page.mouse.up()
+  await page.waitForTimeout(150)
+  expect(await page.evaluate(() => window.__hew_test!.getObjectCount())).toBe(0)
+  await page.evaluate(() => window.__hew_test!.undo())
   await page.waitForTimeout(150)
   expect(await volume(page, box)).toBeCloseTo(smooth, 9)
 

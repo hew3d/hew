@@ -31,7 +31,7 @@ Smooth rounds every edge unless you tell it not to. To keep an edge crisp (the s
 
 An edge that's already a smooth seam (the facets of a cylinder, say) can't be creased, and the same goes for the edge around an opening.
 
-Plain clicks with the Eraser erase *drawn* lines. A plain click on the edge of a solid doesn't erase anything, because solids don't lose edges; it just reminds you that `Ctrl`-click creases.
+Without `Ctrl`, the Eraser erases: a plain click on the edge of a solid erases the whole solid, and `Ctrl+Z` brings it back.
 
 New edges you make with Push/Pull on a smooth object start uncreased, so an extrusion rounds with the rest.
 

@@ -30,15 +30,13 @@ function build() {
     idle: (erasing: string): string => `${erasing} ${modifierName()}-click an edge of a solid to crease it.`,
     /** A drawn line under the pointer while the modifier is held. */
     drawnWithModifier: (): string => `${modifierName()}-click works on the edges of solids. Let go of ${modifierName()} to erase this line.`,
-    /** A solid edge, modifier not held. */
-    solidEdge: (): string => `Edges of a solid can't be erased. ${modifierName()}-click to crease (keeps it sharp under Smooth).`,
     creaseOn: 'Crease: keeps this edge sharp under Smooth',
     creaseOff: 'Uncrease: lets this edge soften under Smooth',
     seamWithModifier: "Soft seams can't be creased.",
     seamToast: "Soft seams can't be creased.",
     seamCode: 'CreaseOnSoftEdge',
     historyLabel: 'Crease',
-    componentEdge: 'Open the component first to erase or crease its edges.',
+    componentEdge: 'Open the component first to crease its edges.',
   }
 }
 
