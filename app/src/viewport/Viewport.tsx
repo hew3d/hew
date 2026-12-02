@@ -28,6 +28,7 @@ import { guideSpanOf } from './guideWindow'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { followCameraUp, levelOrbitAxis } from './orbitAxis'
 import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js'
@@ -9434,6 +9435,10 @@ export default function Viewport({
         MIDDLE: THREE.MOUSE.ROTATE,
         RIGHT: null,
       }
+      // OrbitControls reads `camera.up` once, at construction; every update
+      // must follow it or a rebuild while `up` is not +Z (a plan scene)
+      // turns orbits about the wrong axis for good (orbitAxis.ts).
+      followCameraUp(c)
       c.zoomToCursor = true
       c.enableDamping = inertiaEnabled(preciseOrbitHeld, getSmoothCamera())
       c.zoomSpeed = getZoomWheelSpeed()
@@ -9527,6 +9532,13 @@ export default function Viewport({
       cameraPointerDown = false
       activeDragBase = null
     }
+    function levelOrbitAxisOnStart(): void {
+      // A wheel tick also dispatches 'start'/'end' but no pointer is down:
+      // zooming must not touch the camera's pose or up. The view die drives
+      // its own drag (`dieOrbiting`).
+      if (!cameraPointerDown && !dieOrbiting) return
+      levelOrbitAxis(controls, POLE_TILT)
+    }
     function onControlsStart(): void {
       if (!cameraPointerDown || cameraDragActive) return
       cameraDragActive = true
@@ -9565,6 +9577,9 @@ export default function Viewport({
     function attachControlsListeners(c: OrbitControls): void {
       renderer.domElement.removeEventListener('pointerdown', onOrbitPressForceBase)
       renderer.domElement.addEventListener('pointerdown', onOrbitPressForceBase)
+      // First, so the gesture that follows turns about world +Z whatever
+      // `up` a scene, the API or a tween left on the camera.
+      c.addEventListener('start', levelOrbitAxisOnStart)
       c.addEventListener('start', onControlsStart)
       c.addEventListener('start', cancelCameraTween)
       c.addEventListener('end', onControlsEnd)
