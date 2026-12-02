@@ -5,7 +5,7 @@
 // regular user is served.
 //
 //   node scripts/check-production-artifacts.mjs [--dist <dir>] [--dts <file>] [--web-dist <dir>]
-//        [--viewer-dist <dir>] [--viewer-dts <file>]
+//        [--viewer-dist <dir>] [--viewer-dts <file>] [--wasm <file>] [--cli <file>]
 //
 //   --dist   a production app build. Default app/dist, as `pnpm --dir app
 //            build` leaves it with HEW_PREVIEW unset.
@@ -21,6 +21,13 @@
 //   --viewer-dts   the viewer kernel's generated types, read with
 //             --viewer-dist. Default
 //             app/src/wasm/pkg-viewer/wasm_viewer.d.ts.
+//   --wasm   the production kernel's module, scanned by the probe check.
+//            Default: wasm_api_bg.wasm beside --dts. With --viewer-dist the
+//            viewer's module (wasm_viewer_bg.wasm beside --viewer-dts) is
+//            scanned too.
+//   --cli    a built hew-cli binary, scanned by the probe check when given
+//            (a release job passes it; a plain `cargo build -p hew-cli`
+//            leaves one at target/debug/hew-cli).
 //
 // Checks, each of which fails the run:
 //
@@ -44,6 +51,12 @@
 //                 checked by name instead.
 //   exports       The production kernel module exports no
 //                 `loader.kernelExports` name.
+//   probe         The production kernel module (and hew-cli, and the viewer
+//                 module, when given) holds no format probe: the kernel's
+//                 `format-probe` feature (future-proof-files D28) puts
+//                 probe features named `format-probe-*` in its registry, so
+//                 a build with the feature carries those names and a
+//                 production build never does.
 //
 // A scan that looked at nothing is a failure too: every check has a
 // positive control.
@@ -54,12 +67,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cspMetaOf, policy, policyForBuild, withCspMeta } from '../shells/csp/policy.mjs'
+import { probeProblems } from './check-format-probe.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const at = (...p) => join(ROOT, ...p)
 
 const args = process.argv.slice(2)
-const OPTIONS = ['--dist', '--dts', '--web-dist', '--viewer-dist', '--viewer-dts']
+const OPTIONS = ['--dist', '--dts', '--web-dist', '--viewer-dist', '--viewer-dts', '--wasm', '--cli']
 function option(name, fallback) {
   const i = args.indexOf(name)
   if (i === -1) return fallback
@@ -414,6 +428,20 @@ if (viewerDist !== null) {
     }
   }
   console.log(`check-production-artifacts: exports: ${names.length} gated names`)
+}
+
+// ----------------------------------------------------------------- probe
+// The probe scan is scripts/check-format-probe.mjs's (it also runs alone, as
+// the wall test of the `format-probe` feature).
+{
+  const artifacts = [['kernel module', option('--wasm', join(dirname(dts), 'wasm_api_bg.wasm'))]]
+  if (viewerDist !== null) artifacts.push(['viewer module', join(dirname(viewerDts), 'wasm_viewer_bg.wasm')])
+  const cli = option('--cli', null)
+  if (cli !== null) artifacts.push(['hew-cli', cli])
+  const missing = artifacts.find(([, file]) => !existsSync(file))
+  if (missing) fail(`${relative(ROOT, missing[1])} (the ${missing[0]}) is missing; build it first`)
+  for (const message of probeProblems(artifacts)) problem('probe', message)
+  console.log(`check-production-artifacts: probe: ${artifacts.length} artifacts scanned`)
 }
 
 if (problems.length > 0) {

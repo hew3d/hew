@@ -1,0 +1,6 @@
+# The gate crate's own pin. It is built apart from the workspace, so the
+# workspace's rust-toolchain.toml does not govern it; keep the channel the
+# same as the root file (Renovate bumps both).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

@@ -106,7 +106,14 @@ struct OpenParams {
 fn open_doc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let OpenParams { path, .. } = parse(params)?;
     replace_document(ctx, |host, doc| host.open_document(doc, &path))?;
-    Ok(document_result(ctx))
+    let mut out = document_result(ctx);
+    // Only a file that holds data from a newer Hew says so; every other
+    // open answers exactly as it always did.
+    let report = ctx.doc.newer_data();
+    if !report.features.is_empty() || !report.leftovers.is_empty() {
+        out["newer_data"] = crate::newer::newer_data_value(&report);
+    }
+    Ok(out)
 }
 
 // ------------------------------------------------------ hew.doc.close / focus
@@ -629,7 +636,8 @@ fn import_definition(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         kernel::Document::load(&bytes).map_err(|e| {
             CmdError::Refusal(Refusal::api(
                 "load_failed",
-                &format!("the bytes are not a valid .hew document: {e:?}"),
+                &crate::newer::unsupported_version_text(&e)
+                    .unwrap_or_else(|| format!("the bytes are not a valid .hew document: {e:?}")),
             ))
         })?
     } else {

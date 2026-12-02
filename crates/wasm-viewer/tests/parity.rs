@@ -942,7 +942,15 @@ fn corpus() -> Vec<PathBuf> {
             if path.is_dir() {
                 if !matches!(
                     name,
-                    "node_modules" | "target" | "dist" | "test-results" | "pkg" | "pkg-viewer"
+                    "node_modules"
+                        | "target"
+                        | "dist"
+                        | "test-results"
+                        | "pkg"
+                        | "pkg-viewer"
+                        // Generated, untracked E2E fixtures, among them files
+                        // that are refused on purpose.
+                        | ".generated"
                 ) {
                     walk(&path, out);
                 }

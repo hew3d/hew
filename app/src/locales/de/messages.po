@@ -55,6 +55,10 @@ msgstr ""
 msgid "\"{matDeleteName}\" — used on {matDeleteUsage, plural, one {# face} other {# faces}} — delete and unpaint them?"
 msgstr "„{matDeleteName}“ – verwendet auf {matDeleteUsage, plural, one {# Fläche} other {# Flächen}} – löschen und Farbe entfernen?"
 
+#: src/library/libraryUpdates.ts
+msgid "“{name}” comes from a newer Hew and was not updated. Update Hew to change it."
+msgstr "„{name}“ stammt aus einer neueren Hew-Version und wurde nicht aktualisiert. Aktualisieren Sie Hew, um es zu ändern."
+
 #: src/panels/library/SourceConfirm.tsx
 msgid "“{name}” has a newer version at its source. Taking it replaces the changes you made."
 msgstr ""
@@ -74,6 +78,10 @@ msgstr ""
 #: src/library/libraryUpdates.ts
 msgid "“{name}” shares its shape with a locked part and was not updated. Unlock that part first."
 msgstr "„{name}“ teilt seine Form mit einem gesperrten Teil und wurde nicht aktualisiert. Entsperren Sie zuerst dieses Teil."
+
+#: src/library/libraryUpdates.ts
+msgid "“{name}” shares its shape with a part from a newer Hew and was not updated. Update Hew to change it."
+msgstr "„{name}“ teilt seine Form mit einem Teil aus einer neueren Hew-Version und wurde nicht aktualisiert. Aktualisieren Sie Hew, um es zu ändern."
 
 #: src/library/libraryUpdates.ts
 msgid "“{name}” was left as it is because it was changed here or is locked; the updated “{parentName}” got its own copy of the new “{name}”."
@@ -245,6 +253,30 @@ msgstr "{count, plural, one {{count} Änderung seit dem letzten Speichern.} othe
 #: src/panels/changesModel.ts
 msgid "{count, plural, one {{count} change undone since last save.} other {{count} changes undone since last save.}}"
 msgstr "{count, plural, one {{count} Änderung seit dem letzten Speichern rückgängig gemacht.} other {{count} Änderungen seit dem letzten Speichern rückgängig gemacht.}}"
+
+#: src/newer/newerData.ts
+msgid "{count, plural, one {{name}: # item} other {{name}: # items}}"
+msgstr "{count, plural, one {{name}: # Element} other {{name}: # Elemente}}"
+
+#: src/newer/newerData.ts
+msgid "{count, plural, one {# item in this file no longer matches the model:} other {# items in this file no longer match the model:}}"
+msgstr "{count, plural, one {# Element in dieser Datei passt nicht mehr zum Modell:} other {# Elemente in dieser Datei passen nicht mehr zum Modell:}}"
+
+#: src/lock/lockModel.ts
+msgid "{count, plural, one {# item needs a newer Hew and was left where it is.} other {# items need a newer Hew and were left where they are.}}"
+msgstr "{count, plural, one {# Element braucht eine neuere Hew-Version und wurde nicht verändert.} other {# Elemente brauchen eine neuere Hew-Version und wurden nicht verändert.}}"
+
+#: src/newer/newerData.ts
+msgid "{count, plural, one {# item needs a newer Hew to edit} other {# items need a newer Hew to edit}}"
+msgstr "{count, plural, one {# Element braucht zum Bearbeiten eine neuere Hew-Version} other {# Elemente brauchen zum Bearbeiten eine neuere Hew-Version}}"
+
+#: src/lock/lockModel.ts
+msgid "{count, plural, one {# item needs Hew {label} and was left where it is.} other {# items need Hew {label} and were left where they are.}}"
+msgstr "{count, plural, one {# Element braucht Hew {label} und wurde nicht verändert.} other {# Elemente brauchen Hew {label} und wurden nicht verändert.}}"
+
+#: src/newer/newerData.ts
+msgid "{count, plural, one {# item needs Hew {label} to edit} other {# items need Hew {label} to edit}}"
+msgstr "{count, plural, one {# Element braucht zum Bearbeiten Hew {label}} other {# Elemente brauchen zum Bearbeiten Hew {label}}}"
 
 #: src/lock/lockModel.ts
 msgid "{count, plural, one {# locked item was left alone.} other {# locked items were left alone.}}"
@@ -2319,6 +2351,10 @@ msgstr "Kreis"
 msgid "clean up"
 msgstr "aufräumen"
 
+#: src/panels/LeftoverDialog.tsx
+msgid "Clean up"
+msgstr "Bereinigen"
+
 #: src/palette/registry.ts
 msgid "cleanup"
 msgstr "Bereinigung"
@@ -3680,6 +3716,7 @@ msgstr "Alle verwerfen"
 msgid "discard changes"
 msgstr "Änderungen verwerfen"
 
+#: src/panels/NewerDataBar.tsx
 #: src/panels/SkpLossNotice.tsx
 #: src/viewport/Viewport.tsx
 msgid "Dismiss"
@@ -4418,6 +4455,10 @@ msgid "Finish editing the component before changing its axes."
 msgstr "Beenden Sie die Bearbeitung der Komponente, bevor Sie ihre Achsen ändern."
 
 #: src/kernelErrors.ts
+msgid "Finish what you're doing first, then try again."
+msgstr "Schließen Sie zuerst ab, was Sie gerade tun, und versuchen Sie es dann erneut."
+
+#: src/kernelErrors.ts
 msgid "Finishing this step needed the drawing it just closed and couldn't find it, so nothing was placed and the model was left unchanged. If this keeps happening, use Report Bug to capture the session."
 msgstr "Zum Abschließen dieses Schritts wurde die gerade geschlossene Zeichnung benötigt, aber nicht gefunden. Daher wurde nichts platziert und das Modell blieb unverändert. Wenn das wiederholt passiert, nutzen Sie „Fehler melden“, um die Sitzung aufzuzeichnen."
 
@@ -4668,9 +4709,25 @@ msgstr "aus {sourceDoc}"
 msgid "From {sourceName}"
 msgstr ""
 
+#: src/lock/lockModel.ts
+msgid "From a newer Hew"
+msgstr "Aus einer neueren Hew-Version"
+
+#: src/lock/lockModel.ts
+msgid "From a newer Hew. Read-only in this version."
+msgstr "Aus einer neueren Hew-Version. In dieser Version schreibgeschützt."
+
 #: src/library/sourceModel.ts
 msgid "From a source that is not in your list"
 msgstr ""
+
+#: src/lock/lockModel.ts
+msgid "From Hew {label}"
+msgstr "Aus Hew {label}"
+
+#: src/lock/lockModel.ts
+msgid "From Hew {label}. Read-only in this version."
+msgstr "Aus Hew {label}. In dieser Version schreibgeschützt."
 
 #: src/viewport/InferenceTooltip.tsx
 msgid "From Point"
@@ -5812,6 +5869,10 @@ msgstr "jpg"
 msgid "just now"
 msgstr "gerade eben"
 
+#: src/panels/LeftoverDialog.tsx
+msgid "Keep"
+msgstr "Behalten"
+
 #: src/health/healthCopy.ts
 msgid "Keep all"
 msgstr "Alle beibehalten"
@@ -5976,6 +6037,10 @@ msgstr "Links"
 #: src/health/healthCopy.ts
 msgid "Left as is, because another piece of this shape couldn't be closed."
 msgstr "Unverändert belassen, weil ein anderes Stück dieser Form nicht geschlossen werden konnte."
+
+#: src/panels/LeftoverDialog.tsx
+msgid "Leftover data from a newer Hew"
+msgstr "Übrige Daten aus einer neueren Hew-Version"
 
 #: src/print/paper.ts
 msgid "Legal"
@@ -6958,6 +7023,10 @@ msgstr ""
 #: src/library/sourceModel.ts
 msgid "Newer at the source · changed here"
 msgstr ""
+
+#: src/panels/NewerDataBar.tsx
+msgid "Newer file notice"
+msgstr "Hinweis zu einer neueren Datei"
 
 #: src/library/libraryUpdates.ts
 msgid "Newer in the Library"
@@ -10084,6 +10153,10 @@ msgstr "Ablage einblenden"
 msgid "Showing one object"
 msgstr "Ein Objekt wird angezeigt"
 
+#: src/panels/ObjectInfoPanel.tsx
+msgid "Shown approximately."
+msgstr "Näherungsweise dargestellt."
+
 #: src/palette/registry.ts
 msgid "Shrink the tool rail to icons only, or bring the tool names back."
 msgstr "Die Werkzeugleiste auf Symbole verkleinern oder die Werkzeugnamen wieder anzeigen."
@@ -10267,6 +10340,10 @@ msgstr "Volumenkörper"
 #: src/panels/ObjectInfoPanel.tsx
 msgid "Solid"
 msgstr "Volumenkörper"
+
+#: src/panels/NewerDataBar.tsx
+msgid "Some are shown approximately."
+msgstr "Einiges wird näherungsweise dargestellt."
 
 #: src/panels/TextDialog.tsx
 msgid "Some glyphs in this font overlap themselves ({chars}) and may not extrude cleanly — you can still place it."
@@ -11622,6 +11699,14 @@ msgstr "Diese Fläche ist gesperrt, daher entsteht ein NEUES Objekt. Bewegen zum
 msgid "This file can’t be sent."
 msgstr "Diese Datei kann nicht gesendet werden."
 
+#: src/newer/newerData.ts
+msgid "This file has features from a newer Hew ({label}). What this version doesn’t understand is kept as it is when you save."
+msgstr "Diese Datei enthält Funktionen aus einer neueren Hew-Version ({label}). Was diese Version nicht versteht, bleibt beim Speichern unverändert erhalten."
+
+#: src/newer/newerData.ts
+msgid "This file has features from a newer Hew. What this version doesn’t understand is kept as it is when you save."
+msgstr "Diese Datei enthält Funktionen aus einer neueren Hew-Version. Was diese Version nicht versteht, bleibt beim Speichern unverändert erhalten."
+
 #: src/log/reportBundle.ts
 msgid "This file is {size} compressed, over the {limit} limit."
 msgstr "Diese Datei ist komprimiert {size} groß und überschreitet die Grenze von {limit}."
@@ -11649,6 +11734,10 @@ msgstr "Diese Datei scheint unvollständig oder beschädigt zu sein, daher fehle
 #: src/kernelErrors.ts
 msgid "This file needs a newer version of Hew than this one. Update Hew and try again."
 msgstr "Diese Datei braucht eine neuere Hew-Version als diese. Aktualisieren Sie Hew und versuchen Sie es erneut."
+
+#: src/kernelErrors.ts
+msgid "This file needs Hew {needs} or later. Update Hew and try again."
+msgstr "Diese Datei braucht Hew {needs} oder neuer. Aktualisieren Sie Hew und versuchen Sie es erneut."
 
 #: src/kernelErrors.ts
 msgid "This file's geometry data is damaged and can't be opened."
@@ -11722,6 +11811,14 @@ msgstr ""
 msgid "This item changed while Hew was reading it. Try again in a few minutes."
 msgstr ""
 
+#: src/newer/newerData.ts
+msgid "This item has features from a newer Hew that this version can’t update. Saving removes them from the items you changed. Undo keeps them."
+msgstr "Dieses Element enthält Funktionen aus einer neueren Hew-Version, die diese Version nicht aktualisieren kann. Beim Speichern werden sie aus den geänderten Elementen entfernt. Mit „Rückgängig“ bleiben sie erhalten."
+
+#: src/newer/newerData.ts
+msgid "This item has features from Hew {label} that this version can’t update. Saving removes them from the items you changed. Undo keeps them."
+msgstr "Dieses Element enthält Funktionen aus Hew {label}, die diese Version nicht aktualisieren kann. Beim Speichern werden sie aus den geänderten Elementen entfernt. Mit „Rückgängig“ bleiben sie erhalten."
+
 #: src/library/sourceMessages.ts
 msgid "This item is already in your Library from {other}."
 msgstr ""
@@ -11766,9 +11863,22 @@ msgstr "Dieses Modell ist zu groß, um es in Hew zu öffnen"
 msgid "This model is too large for Hew to work on"
 msgstr "Dieses Modell ist zu groß, um in Hew daran zu arbeiten"
 
+#: src/kernelErrors.ts
+#: src/lock/lockModel.ts
+msgid "This needs a newer Hew to change. Update Hew to edit it."
+msgstr "Zum Ändern ist eine neuere Hew-Version nötig. Aktualisieren Sie Hew, um es zu bearbeiten."
+
 #: src/kernelErrorCopy/shapeCommon.ts
 msgid "This needs a solid. This object has gaps."
 msgstr "Dies braucht einen Volumenkörper. Dieses Objekt hat Lücken."
+
+#: src/lock/lockModel.ts
+msgid "This needs Hew {label} or later to change. Update Hew to edit it."
+msgstr "Zum Ändern ist Hew {label} oder neuer nötig. Aktualisieren Sie Hew, um es zu bearbeiten."
+
+#: src/kernelErrors.ts
+msgid "This needs Hew {since} or later to change. Update Hew to edit it."
+msgstr "Zum Ändern ist Hew {since} oder neuer nötig. Aktualisieren Sie Hew, um es zu bearbeiten."
 
 #: src/library/sourceMessages.ts
 msgid "This needs your answer first."
@@ -11897,6 +12007,14 @@ msgstr "Dieser Bericht ist zu groß zum Senden."
 #: src/kernelErrors.ts
 msgid "This shape has no circle behind it, so there's nothing to re-build. Only a circle drawn with the Circle tool has a segment count."
 msgstr "Hinter dieser Form steht kein Kreis, daher gibt es nichts neu aufzubauen. Nur ein mit dem Kreis-Werkzeug gezeichneter Kreis hat eine Segmentanzahl."
+
+#: src/kernelErrors.ts
+msgid "This shape is also used by something from a newer Hew. Update Hew to change it."
+msgstr "Diese Form wird auch von etwas aus einer neueren Hew-Version verwendet. Aktualisieren Sie Hew, um sie zu ändern."
+
+#: src/kernelErrors.ts
+msgid "This shape is also used by something from Hew {since}. Update Hew to change it."
+msgstr "Diese Form wird auch von etwas aus Hew {since} verwendet. Aktualisieren Sie Hew, um sie zu ändern."
 
 #: src/kernelErrors.ts
 msgid "This shape is also used inside a locked group. Make this copy unique to change it."

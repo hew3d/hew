@@ -1,0 +1,29 @@
+[package]
+name = "release-gate"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+# One integration test, tests/gate.rs; nothing to auto-discover.
+autotests = false
+
+# Its own workspace root: the gate has its own lockfile and is not a member
+# of the repository workspace (see `exclude` in the root Cargo.toml).
+[workspace]
+
+[[test]]
+name = "gate"
+path = "tests/gate.rs"
+
+[dependencies]
+
+[dev-dependencies]
+# This tree's kernel, with the probe features the oracle needs.
+kernel = { path = "../kernel", features = ["format-probe"] }
+# The previous release's kernel, extracted from its tag by
+# scripts/release-gate.sh into this scratch directory and renamed. Built
+# without `format-probe`: it is what a user of that release runs.
+kernel-prev = { path = "../../target/release-gate/prev/crates/kernel" }
+# The kernel test kit (compiled from crates/kernel/tests/common) reads and
+# writes zip containers directly; same pin and features as the workspace's.
+zip = { version = "9.0.5", default-features = false }

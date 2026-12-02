@@ -11,6 +11,7 @@
  */
 
 import { plural, t } from '@lingui/core/macro'
+import { higherSince, newerNeedsMessage } from '../lock/lockModel'
 
 /** Where one linked definition stands against its Library item. */
 export type LinkState = 'in_step' | 'library_newer' | 'edited_here' | 'both_changed' | 'different' | 'item_missing'
@@ -30,6 +31,11 @@ export interface LibraryLink {
   copies: number
   /** A lock freezes the definition: an update would skip it. */
   locked: boolean
+  /** Why it is frozen, when the kernel says: "newer" means data from a newer
+   *  Hew, which no Unlock can free. Absent reads as a lock. */
+  lockedReason?: 'lock' | 'newer'
+  /** The release the newer data came from, as the file names it. */
+  lockedSince?: string
   mine: string
   base?: string
   theirs?: string
@@ -67,6 +73,8 @@ export function parseLibraryStatus(json: string): LibraryStatus {
         locked: r.locked === true,
         mine: typeof r.mine === 'string' ? r.mine : '',
       }
+      if (r.lockedReason === 'newer' || r.lockedReason === 'lock') link.lockedReason = r.lockedReason
+      if (typeof r.lockedSince === 'string') link.lockedSince = r.lockedSince
       if (typeof r.name === 'string') link.name = r.name
       if (typeof r.defSid === 'string') link.defSid = r.defSid
       if (typeof r.base === 'string') link.base = r.base
@@ -239,6 +247,11 @@ export interface ReviewRow {
   copies: number
   /** Frozen by a lock: shown, but disabled. */
   locked: boolean
+  /** Every frozen part in the row is frozen by data from a newer Hew, not a
+   *  lock a person can undo. */
+  newerOnly: boolean
+  /** The highest release among those newer parts, when known. */
+  newerSince?: string
 }
 
 function isReviewState(s: LinkState): s is ReviewRow['state'] {
@@ -266,6 +279,8 @@ export function reviewRows(links: readonly LibraryLink[], itemName?: (item: stri
         names: name === '' ? [] : [name],
         copies: l.copies,
         locked: l.locked,
+        newerOnly: l.locked && l.lockedReason === 'newer',
+        ...(l.locked && l.lockedReason === 'newer' && l.lockedSince !== undefined ? { newerSince: l.lockedSince } : {}),
         ...(itemName?.(l.item) !== undefined ? { itemName: itemName(l.item) } : {}),
       })
     } else {
@@ -273,7 +288,11 @@ export function reviewRows(links: readonly LibraryLink[], itemName?: (item: stri
       if (name !== '') existing.names.push(name)
       existing.copies += l.copies
       // One locked part is enough to hold the whole row back.
+      // A row is newer-only while every frozen part in it is; a real lock wins.
+      const realLock = (existing.locked && !existing.newerOnly) || (l.locked && l.lockedReason !== 'newer')
+      existing.newerOnly = (existing.locked || l.locked) && !realLock
       existing.locked = existing.locked || l.locked
+      if (l.locked && l.lockedReason === 'newer' && l.lockedSince !== undefined) existing.newerSince = higherSince(existing.newerSince ?? null, l.lockedSince) ?? undefined
     }
   }
   return [...rows.values()].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || rowName(a).localeCompare(rowName(b)))
@@ -305,7 +324,8 @@ export function rowNote(row: ReviewRow): string | null {
 
 /** Why a row cannot be updated, or `null` when it can. */
 export function rowBlockedReason(row: ReviewRow): string | null {
-  return row.locked ? t`Locked. Unlock it first to update it.` : null
+  if (!row.locked) return null
+  return row.newerOnly ? newerNeedsMessage(row.newerSince ?? null) : t`Locked. Unlock it first to update it.`
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +395,10 @@ export function skippedCopy(part: SkippedPart): string {
   switch (part.code) {
     case 'LockedNode':
       return t`“${name}” is locked and was not updated. Unlock it first.`
+    case 'NewerNode':
+      return t`“${name}” comes from a newer Hew and was not updated. Update Hew to change it.`
+    case 'NewerNodeViaSharedShape':
+      return t`“${name}” shares its shape with a part from a newer Hew and was not updated. Update Hew to change it.`
     case 'LockedNodeViaSharedShape':
       return t`“${name}” shares its shape with a locked part and was not updated. Unlock that part first.`
     case 'ExplodeSessionScope':

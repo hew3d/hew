@@ -36,6 +36,9 @@ exclude = [
     "shells/tauri/src-tauri",
     "crates/vendor/dae-parser",
     "crates/vendor/minidom-14",
+    # The previous-release gate (scripts/release-gate.sh): its own workspace,
+    # lockfile and toolchain pin, and it builds the previous release's kernel.
+    "crates/release-gate",
 ]
 
 [workspace.package]

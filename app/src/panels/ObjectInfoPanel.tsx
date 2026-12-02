@@ -81,7 +81,7 @@ import { useLengthDisplay, type LengthDisplay } from '../settings/useLengthDispl
 import { measureSelection, type SelectionMeasure } from './measureInfo'
 import { selectionMaterials } from './selectionMaterials'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
-import { frozenCause, isLockableKind, isLockRefusalCode, isLocked, sharedShapeCause } from '../lock/lockModel'
+import { frozenCause, frozenReason, higherSince, isLockableKind, isLockRefusalCode, isLocked, isNewerOnly, isNewerRefusalCode, newerInfoLine, newerSinceFor, nodeNewer, sharedShapeCause } from '../lock/lockModel'
 import { setNodesLocked } from '../lock/lockActions'
 import { leaveBehind } from '../lock/lockGate'
 import { MIN_SEGMENTS_PER_TURN } from '../tools/arcMath'
@@ -659,7 +659,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   // it was one; anything else is the caller's to handle.
   const toastLockRefusal = useCallback((err: unknown): boolean => {
     const code = parseKernelErrorCode(err)
-    if (!isLockRefusalCode(code)) return false
+    if (!isLockRefusalCode(code) && !isNewerRefusalCode(code)) return false
     const raw = err instanceof Error ? err.message : String(err)
     onToast?.(kernelErrorMessage(code ?? 'Unknown', raw), code ?? undefined)
     return true
@@ -950,9 +950,19 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   const lockState = useMemo(() => {
     const nodes = selectedIds.filter((n) => isLockableKind(n.kind))
     if (nodes.length === 0 || nodes.length !== selectedIds.length) return null
-    const lockedCount = nodes.filter((n) => isLocked(scene, n)).length
+    // The box acts on the person's lock only: a node that is read-only just
+    // because a newer Hew wrote it has no lock to set, so it is left out of
+    // the count, the checked state and the action (section 5 controls table).
+    const actionable = nodes.filter((n) => !isNewerOnly(scene, n))
+    const lockedCount = actionable.filter((n) => isLocked(scene, n)).length
     const frozenCount = nodes.filter((n) => frozenCause(scene, n) !== null).length
-    return { nodes, lockedCount, frozenCount }
+    // Frozen by data from a newer Hew and not locked by the person: the box
+    // cannot help these. The newest release among them names what to install.
+    const newerOnlyCount = nodes.filter((n) => isNewerOnly(scene, n)).length
+    const newerNodes = nodes.filter((n) => frozenReason(scene, n) === 'newer')
+    const newerSince = newerNodes.reduce<string | null>((acc, n) => higherSince(acc, newerSinceFor(scene, n)), null)
+    const approx = nodes.some((n) => nodeNewer(scene, n)?.approx === true)
+    return { nodes, actionable, lockedCount, frozenCount, newerOnlyCount, newerCount: newerNodes.length, newerSince, approx }
     // docRev: a lock changes without the selection changing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedIds, scene, docRev])
@@ -966,14 +976,14 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
     [frozenSingle, nodeInfo, scene, docRev],
   )
   const lockedBox = useRef<HTMLInputElement | null>(null)
-  const lockIndeterminate = lockState !== null && lockState.lockedCount > 0 && lockState.lockedCount < lockState.nodes.length
+  const lockIndeterminate = lockState !== null && lockState.lockedCount > 0 && lockState.lockedCount < lockState.actionable.length
   useEffect(() => {
     if (lockedBox.current !== null) lockedBox.current.indeterminate = lockIndeterminate
   })
   const toggleLocked = useCallback((next: boolean) => {
     if (lockState === null) return
     try {
-      setNodesLocked(scene, lockState.nodes, next)
+      setNodesLocked(scene, lockState.actionable, next)
     } catch (err) {
       const code = parseKernelErrorCode(err)
       const raw = err instanceof Error ? err.message : String(err)
@@ -1146,7 +1156,8 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
               <input
                 ref={lockedBox}
                 type="checkbox"
-                checked={lockState.lockedCount === lockState.nodes.length}
+                checked={lockState.actionable.length > 0 && lockState.lockedCount === lockState.actionable.length}
+                disabled={lockState.actionable.length === 0}
                 onChange={(e) => toggleLocked(e.target.checked)}
               />
               <span style={{ ...LABEL_STYLE, marginBottom: 0 }}><Trans>Locked</Trans></span>
@@ -1313,14 +1324,25 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
             <input
               ref={lockedBox}
               type="checkbox"
-              checked={lockState.lockedCount === lockState.nodes.length}
+              checked={lockState.actionable.length > 0 && lockState.lockedCount === lockState.actionable.length}
+              disabled={lockState.actionable.length === 0}
               onChange={(e) => toggleLocked(e.target.checked)}
             />
             <span style={{ ...LABEL_STYLE, marginBottom: 0 }}><Trans>Locked</Trans></span>
           </label>
-          {nodeInfo !== null && frozenSingle && lockState.lockedCount === 0 && (
+          {nodeInfo !== null && frozenSingle && lockState.lockedCount === 0 && lockState.newerOnlyCount === 0 && (
             <div style={{ ...VALUE_STYLE, color: 'var(--text-faint, #888)' }}>
               <Trans>Part of something that is locked.</Trans>
+            </div>
+          )}
+          {nodeInfo !== null && lockState.newerCount > 0 && (
+            <div data-testid="object-info-newer" style={{ ...VALUE_STYLE, color: 'var(--text-faint, #888)' }}>
+              {newerInfoLine(lockState.newerSince)}
+            </div>
+          )}
+          {nodeInfo !== null && lockState.approx && (
+            <div data-testid="object-info-approx" style={{ ...VALUE_STYLE, color: 'var(--text-faint, #888)' }}>
+              <Trans>Shown approximately.</Trans>
             </div>
           )}
         </div>

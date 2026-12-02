@@ -75,6 +75,9 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
+# The future-file test kit (crates/kernel/tests/common) reads and writes the
+# container with it; the version the kernel already uses.
+zip = { workspace = true }
 # Enables `test-loopback` for this package's own tests and nothing else.
 hew-cli = { path = ".", features = ["test-loopback"] }
 # Plugin command declarations for the MCP provider-labeling tests.

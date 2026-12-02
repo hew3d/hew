@@ -13,7 +13,7 @@ import type { EntityKind } from '../panels/nodeModel'
 import type { ViewerStrings } from './chrome'
 
 /** The table's keys. `{n}` stands for a part's number among its siblings. */
-export interface EmbedStrings extends Omit<ViewerStrings, 'unnamed'> {
+export interface EmbedStrings extends Omit<ViewerStrings, 'unnamed' | 'errorNewerAt'> {
   /** The button on the placeholder. */
   view3d: string
   unnamedObject: string

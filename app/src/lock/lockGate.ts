@@ -30,6 +30,7 @@ import {
   lockBlockFor,
   lockedHintCode,
   lockedMessage,
+  type GateOptions,
   type LockBlock,
   type LockScene,
 } from './lockModel'
@@ -53,7 +54,7 @@ export function leaveBehind(
   scene: LockScene,
   nodes: readonly NodeRef[],
   toast: LockToast,
-  opts: { descendants?: boolean } = {},
+  opts: GateOptions = {},
 ): NodeRef[] | null {
   const outcome = gateSelection(scene, nodes, opts)
   switch (outcome.kind) {
@@ -100,7 +101,7 @@ export function refuseIfLocked(
   scene: LockScene,
   nodes: readonly NodeRef[],
   toast: LockToast,
-  opts: { descendants?: boolean } = {},
+  opts: GateOptions = {},
 ): boolean {
   const blocked = gateAllOperands(scene, nodes, opts)
   if (blocked === null) return false

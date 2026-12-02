@@ -24,6 +24,7 @@ import { i18n } from '@lingui/core'
 import { msg, t } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { behaviorEnabled } from './preview'
+import { needsHewFrom, sinceLabel } from './lock/sinceLabel'
 import { BLEND_ERRORS } from './kernelErrorCopy/blend'
 import { LOFT_ERRORS } from './kernelErrorCopy/loft'
 import { REVOLVE_ERRORS } from './kernelErrorCopy/revolve'
@@ -480,6 +481,14 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
   Incomplete:
     msg`This Hew document looks incomplete or damaged. It may not have finished downloading or copying, so get a fresh copy and open that.`,
   UnsupportedVersion: msg`This file needs a newer version of Hew than this one. Update Hew and try again.`,
+  // The wasm boundary's codes for a node frozen by data from a newer Hew
+  // (future-proof-files D19, D23). The text with a release in it is composed
+  // in kernelErrorMessage; this is the one for an error that names none.
+  NewerNode: msg`This needs a newer Hew to change. Update Hew to edit it.`,
+  NewerNodeViaSharedShape: msg`This shape is also used by something from a newer Hew. Update Hew to change it.`,
+  // A discard that needs a history step to finish first (the wasm boundary's
+  // HistoryBracketOpen, Scene.discard_leftovers).
+  HistoryBracketOpen: msg`Finish what you're doing first, then try again.`,
   MalformedManifest: msg`This file is damaged and can't be opened.`,
   DanglingReference: msg`This file is damaged and can't be opened.`,
   MissingAsset: msg`This file is missing some of its data and can't be opened.`,
@@ -598,6 +607,20 @@ export function parseKernelErrorCode(err: unknown): string | null {
   return match ? match[1] : null
 }
 
+/** The copy for a refusal that names a release (D23, D24): an old file's
+ *  `UnsupportedVersion` says which Hew opens it, in full; a node from a newer
+ *  Hew says which release introduced it, as major.minor. Null when the raw
+ *  message names none (the table's wording then applies). */
+function versionedMessage(code: string, rawMsg: string): string | null {
+  if (code !== 'UnsupportedVersion' && code !== 'NewerNode' && code !== 'NewerNodeViaSharedShape') return null
+  const needs = needsHewFrom(rawMsg)
+  if (needs === null) return null
+  if (code === 'UnsupportedVersion') return t`This file needs Hew ${needs} or later. Update Hew and try again.`
+  const since = sinceLabel(needs) ?? needs
+  if (code === 'NewerNode') return t`This needs Hew ${since} or later to change. Update Hew to edit it.`
+  return t`This shape is also used by something from Hew ${since}. Update Hew to change it.`
+}
+
 /**
  * Plain-language copy (what happened + suggested next step) for a kernel
  * error code. An unmapped code — a new kernel error the table hasn't caught
@@ -610,6 +633,8 @@ export function kernelErrorMessage(code: string, rawMsg: string): string {
   if (code === 'DegenerateInput' && !behaviorEnabled('health-remove-degenerate')) {
     return i18n._(DEGENERATE_INPUT_PLAIN)
   }
+  const versioned = versionedMessage(code, rawMsg)
+  if (versioned !== null) return versioned
   const described = DESCRIPTIONS[code]
   if (described !== undefined) return i18n._(described)
   return t`Hew couldn't complete that (${code}: ${rawMsg}). If this keeps happening, use Report Bug.`

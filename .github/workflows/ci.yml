@@ -99,6 +99,24 @@ jobs:
       - name: Rust gate
         run: scripts/verify.sh rust
 
+  # The previous-release gate (scripts/release-gate.sh): this tree's kernel
+  # against the previous release's, extracted from its tag, so the tag must
+  # be in the checkout. Its crate sits outside the workspace with its own
+  # lockfile, so the cache is told where it is.
+  release-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-tags: true
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/release-gate
+      - name: Previous-release gate
+        run: scripts/verify.sh gate
+
   # The determinism golden and the curves scoreboard on the other desktop
   # platforms. The `rust` job checks both on Linux through the gate and
   # `replay` checks the golden in the wasm build; this job is what notices
@@ -533,7 +551,7 @@ jobs:
   # separate from the production deploy: release.yml's `web` job still
   # publishes app.hew3d.com at tag time and is unaffected.
   deploy-beta:
-    needs: [wasm, rust, web, tauri, replay, e2e-chromium, e2e-wall, e2e-visual, relay-contract, bug-intake-tests, wasm-release]
+    needs: [wasm, rust, release-gate, web, tauri, replay, e2e-chromium, e2e-wall, e2e-visual, relay-contract, bug-intake-tests, wasm-release]
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&

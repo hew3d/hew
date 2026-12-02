@@ -13,7 +13,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeRef } from '../panels/treeModel'
 import { structuralSelection } from '../panels/treeModel'
 import { inHistoryBracket } from '../tools/transformSelection'
-import { allLockableNodes, isLockableKind, isLocked, type LockScene } from './lockModel'
+import { allLockableNodes, frozenReason, isLockableKind, isLocked, type LockScene } from './lockModel'
 
 /** Lock or unlock `nodes` (a placement stands for its shape: every copy
  *  follows). Nodes of a kind that cannot be locked are skipped. */
@@ -31,9 +31,10 @@ export function lockedAmong(scene: LockScene, nodes: readonly NodeRef[]): NodeRe
   return nodes.filter((n) => isLocked(scene, n))
 }
 
-/** The unlocked lockable nodes among `nodes`. */
+/** The lockable nodes among `nodes` that Lock can still lock: not locked, and
+ *  not read-only because they come from a newer Hew. */
 export function unlockedAmong(scene: LockScene, nodes: readonly NodeRef[]): NodeRef[] {
-  return nodes.filter((n) => isLockableKind(n.kind) && !isLocked(scene, n))
+  return nodes.filter((n) => isLockableKind(n.kind) && !isLocked(scene, n) && frozenReason(scene, n) !== 'newer')
 }
 
 /** Unlock everything in the document. One undo step. Returns whether anything changed. */

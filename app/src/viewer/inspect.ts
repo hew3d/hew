@@ -3,6 +3,7 @@
  * not load (docs/design/model-viewer.md D25, D27). Pure: no DOM, no i18n.
  */
 
+import { needsHewFrom } from '../lock/sinceLabel'
 import { buildTreeIndexMap, nodeKey, nodeKindToNumber, nodeRefFromJs, resolveLabelWith, type EntityKind, type NodeRef } from '../panels/nodeModel'
 import type { ViewerSelection } from './context'
 import type { ViewerSessionScene } from './kernel'
@@ -36,6 +37,11 @@ export function loadErrorKind(thrown: unknown): 'not-hew' | 'newer' | 'damaged' 
     default:
       return 'damaged'
   }
+}
+
+/** The release a newer file asks for ("1.6.0"), when its load error names one. */
+export function loadErrorNeedsHew(thrown: unknown): string | null {
+  return needsHewFrom(thrown instanceof Error ? thrown.message : String(thrown))
 }
 
 /** The three extents of a part frame, largest first. The kernel reports them

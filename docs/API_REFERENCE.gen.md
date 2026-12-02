@@ -157,6 +157,7 @@ Copy nodes along a sketch curve or face loop, with an optional scale ramp.
 - `reflection`
 - `unimplemented`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ## hew.attr
 
@@ -259,6 +260,7 @@ Delete one attribute key or a whole namespace.
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `unknown_tag` — That tag doesn't exist in this model. Check the tag name and try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.attr.get`
 
@@ -453,6 +455,7 @@ Write one attribute key.
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `unknown_tag` — That tag doesn't exist in this model. Check the tag name and try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ## hew.component
 
@@ -516,6 +519,7 @@ Fold a selection into a definition plus one instance.
 - `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
 - `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.component.explode`
 
@@ -570,6 +574,7 @@ Bake an instance into world geometry.
 - `cannot_explode_reflected`
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.component.flip_instance`
 
@@ -646,6 +651,7 @@ Mirror one world instance across one of its definition's local axes.
 - `unknown_entity`
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.component.import_definition`
 
@@ -842,6 +848,7 @@ Give one placement its own private definition (through an occurrence path at any
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.component.place`
 
@@ -949,6 +956,7 @@ Make a set of linked copies a named component: removes its linked mark and names
 - `unknown_entity`
 - `not_linked` — This is already a component, not a set of linked copies, so there's nothing to change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.component.rebase`
 
@@ -1038,6 +1046,7 @@ Re-express a definition in a new frame; every placement is compensated, so nothi
 - `rebase_during_session` — Finish editing the component before changing its axes.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ## hew.compute
 
@@ -3984,6 +3993,7 @@ Open a group/component editing frame (transaction-balanced only).
 - `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.context.exit`
 
@@ -4946,6 +4956,109 @@ Open a .hew or SketchUp .skp document. The desktop app opens it in a new window 
         "document_id"
       ],
       "type": "object"
+    },
+    "newer_data": {
+      "allOf": [
+        {
+          "additionalProperties": false,
+          "description": "what the document holds from a newer Hew than this build understands, kept as it is when the file is saved",
+          "properties": {
+            "features": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "approx": {
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "description": "null for data no feature declaration claims",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "owners": {
+                    "description": "how many entities hold data of this feature",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "description": "keep: carried while its owner exists; tied: carried while the owner is unchanged; readonly: the owner is read-only",
+                    "enum": [
+                      "keep",
+                      "tied",
+                      "readonly"
+                    ],
+                    "type": "string"
+                  },
+                  "since": {
+                    "description": "the release that understands the feature",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "since",
+                  "rule",
+                  "approx",
+                  "owners"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "leftovers": {
+              "description": "kept data that no longer matches the model",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "feature": {
+                    "type": "string"
+                  },
+                  "label_key": {
+                    "type": "string"
+                  },
+                  "owner_sid": {
+                    "description": "the owner's stable id; null when the document owns it",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "feature",
+                  "label_key",
+                  "owner_sid"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "readonly_owners": {
+              "description": "distinct entities (or the document) holding read-only data of a feature this build does not know",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "touched": {
+              "description": "entities whose tied data a save now would not write",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "features",
+            "leftovers",
+            "touched",
+            "readonly_owners"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "present only when the file holds data from a newer Hew than this build understands (see hew.query.scene); an ordinary file's reply has no such key"
     }
   },
   "type": "object"
@@ -5323,6 +5436,7 @@ Delete an entity.
 - `definition_nested_in_definition` — This component is used inside another component's definition. Make that component's instances unique or explode them first, or delete the outer component.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.entity.flip`
 
@@ -5501,6 +5615,7 @@ Mirror a selection across a plane (Flip Along an axis through its center, the or
 - `degenerate_texture_frame` — That would stretch a picture or texture on the object so far it couldn't stay on its face, so it was refused. Try a smaller stretch.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.entity.lock`
 
@@ -5731,6 +5846,7 @@ Translate (with copy/array forms) by vector or from→to points; ids may be path
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.entity.rename`
 
@@ -5785,6 +5901,7 @@ Rename an entity.
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.entity.rotate`
 
@@ -5928,6 +6045,7 @@ Rotate about a pivot and axis by an angle; ids may be paths to members of one de
 - `component_expansion_exceeded` — That would multiply past a million rendered component parts. Reduce how many copies the nested components repeat — explode or thin out a level — and try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.entity.scale`
 
@@ -6016,6 +6134,7 @@ Scale about an anchor with per-axis factors; a negative factor mirrors. ids may 
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.entity.set_frame`
 
@@ -6106,6 +6225,7 @@ Set or clear the part frame override (hew.part / frame) of an object or group.
 - `not_a_part`
 - `invalid_frame` — That frame is not a valid right-handed set of axes. Give three unit-length, mutually perpendicular directions.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.entity.unlock`
 
@@ -6600,6 +6720,7 @@ Group sibling nodes non-destructively.
 - `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
 - `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.group.explode`
 
@@ -6643,6 +6764,7 @@ Dissolve a group, re-homing its members.
 - `unknown_entity`
 - `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.group.reparent`
 
@@ -6700,6 +6822,7 @@ Move live nodes into a group, or out to the top level, without touching their ge
 - `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
 - `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ## hew.guide
 
@@ -7847,6 +7970,7 @@ Replace linked definitions' contents with their Library items' (Update from Libr
 - `unknown_library_item` — That part's Library item is no longer in the Library, so it can't be updated.
 - `load_failed` — The Library item couldn't be read, so the part wasn't updated. The Library file may be damaged.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
 - `component_cycle` — Placing that instance here would make a component contain itself, directly or through another component. Pick a different definition, or explode/make unique the instance that closes the loop.
 - `component_depth_exceeded` — That would nest components deeper than Hew supports. Flatten one of the levels — explode an instance, or make it unique — before placing this one.
@@ -8108,6 +8232,7 @@ Paint a face (by default its whole logical face: a fillet, a cylinder wall; `log
 - `not_an_object`
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.material.position_texture`
 
@@ -8197,6 +8322,7 @@ Position a face's texture by three tile-corner pins, or reset it to the default 
 - `face_token_stale`
 - `degenerate_pins`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.material.replace`
 
@@ -8256,6 +8382,7 @@ Replace one material with another everywhere it is painted, or within one object
 - `unknown_entity`
 - `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.material.set_default`
 
@@ -8307,6 +8434,7 @@ Set an object's default material.
 - `unknown_object` — That object is no longer there — the model changed since it was picked. Click it again.
 - `unknown_material` — That material is no longer in the palette. Pick another swatch.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.material.set_opacity`
 
@@ -8811,6 +8939,7 @@ Set or clear the crease on edges, which keeps them sharp under Smooth.
 - `locator_missed`
 - `ambiguous_locator`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.object.smooth`
 
@@ -8864,6 +8993,7 @@ Set an object's Smooth level (0 = Off, 1–3): its faces become the cage of a su
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ## hew.permissions
 
@@ -9735,7 +9865,7 @@ One entity's details.
       "type": "integer"
     },
     "frozen": {
-      "description": "objects, groups, and instances: whether a lock keeps it from changing — its own, a locked group above it, or a locked shape it is part of. Edits to a frozen entity refuse locked_node",
+      "description": "objects, groups, and instances: whether a lock keeps it from changing — its own, a locked group above it, or a locked shape it is part of — or data from a newer Hew does (see newer). Edits to a frozen entity refuse locked_node, or newer_node when newer data freezes it",
       "type": "boolean"
     },
     "generation": {
@@ -9751,6 +9881,33 @@ One entity's details.
     "locked": {
       "description": "objects, groups, instances, and components: locked itself (an instance by its component's lock, shared by every copy)",
       "type": "boolean"
+    },
+    "newer": {
+      "additionalProperties": false,
+      "description": "present only when the node's row holds data from a newer Hew than this build understands, which a save keeps while the node is untouched. A node frozen only by this has frozen true and locked false",
+      "properties": {
+        "approx": {
+          "description": "this build draws the node approximately",
+          "type": "boolean"
+        },
+        "readonly": {
+          "description": "the data makes the node read-only in this build: a node is frozen, a component's contents are (its placements are not)",
+          "type": "boolean"
+        },
+        "since": {
+          "description": "the highest release among the features whose data it holds (major.minor.patch); null when none of the data names a feature",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "since",
+        "readonly",
+        "approx"
+      ],
+      "type": "object"
     }
   },
   "required": [
@@ -10343,7 +10500,7 @@ Every placement in the model with its path and world pose: objects, groups, and 
             ]
           },
           "frozen": {
-            "description": "a lock keeps the node from changing: its own, a locked group above it, or a locked shape it is part of (through any placement). Edits to it refuse locked_node",
+            "description": "a lock keeps the node from changing: its own, a locked group above it, or a locked shape it is part of (through any placement), or data from a newer Hew does (see newer). Edits to it refuse locked_node, or newer_node when newer data freezes it",
             "type": "boolean"
           },
           "hidden": {
@@ -10421,6 +10578,33 @@ Every placement in the model with its path and world pose: objects, groups, and 
               "string",
               "null"
             ]
+          },
+          "newer": {
+            "additionalProperties": false,
+            "description": "present only when the node's row holds data from a newer Hew than this build understands, which a save keeps while the node is untouched. A node frozen only by this has frozen true and locked false",
+            "properties": {
+              "approx": {
+                "description": "this build draws the node approximately",
+                "type": "boolean"
+              },
+              "readonly": {
+                "description": "the data makes the node read-only in this build: a node is frozen, a component's contents are (its placements are not)",
+                "type": "boolean"
+              },
+              "since": {
+                "description": "the highest release among the features whose data it holds (major.minor.patch); null when none of the data names a feature",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "since",
+              "readonly",
+              "approx"
+            ],
+            "type": "object"
           },
           "parent": {
             "type": [
@@ -10997,6 +11181,104 @@ The document tree with per-entity summaries.
     },
     "materials": {
       "type": "array"
+    },
+    "newer_data": {
+      "additionalProperties": false,
+      "description": "what the document holds from a newer Hew than this build understands, kept as it is when the file is saved",
+      "properties": {
+        "features": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "approx": {
+                "type": "boolean"
+              },
+              "name": {
+                "description": "null for data no feature declaration claims",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "owners": {
+                "description": "how many entities hold data of this feature",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rule": {
+                "description": "keep: carried while its owner exists; tied: carried while the owner is unchanged; readonly: the owner is read-only",
+                "enum": [
+                  "keep",
+                  "tied",
+                  "readonly"
+                ],
+                "type": "string"
+              },
+              "since": {
+                "description": "the release that understands the feature",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "since",
+              "rule",
+              "approx",
+              "owners"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "leftovers": {
+          "description": "kept data that no longer matches the model",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "feature": {
+                "type": "string"
+              },
+              "label_key": {
+                "type": "string"
+              },
+              "owner_sid": {
+                "description": "the owner's stable id; null when the document owns it",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "feature",
+              "label_key",
+              "owner_sid"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "readonly_owners": {
+          "description": "distinct entities (or the document) holding read-only data of a feature this build does not know",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "touched": {
+          "description": "entities whose tied data a save now would not write",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "features",
+        "leftovers",
+        "touched",
+        "readonly_owners"
+      ],
+      "type": "object"
     },
     "sketches": {
       "description": "each sketch's id, plane, regions, curves and edges; a detached sketch (a shape drawn with `detached`, in no plane's arrangement) also carries \"detached\": true",
@@ -12513,6 +12795,7 @@ Copy drawing units on a plane by an offset.
 - `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
 - `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.delete`
 
@@ -12621,6 +12904,7 @@ Delete drawing units from a plane.
 - `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
 - `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.draw_arc`
 
@@ -12857,6 +13141,7 @@ Draw an arc on a plane spec. On a face of a locked Object the shape is drawn det
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.draw_circle`
 
@@ -13074,6 +13359,7 @@ Draw a circle on a plane spec. On a face of a locked Object the shape is drawn d
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.draw_line`
 
@@ -13283,6 +13569,7 @@ Draw a line (chain) on a plane spec. On a face of a locked Object the shape is d
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.draw_polygon`
 
@@ -13500,6 +13787,7 @@ Draw a regular N-gon on a plane spec. On a face of a locked Object the shape is 
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.draw_rect`
 
@@ -13721,6 +14009,7 @@ Draw an axis-aligned rectangle on a plane spec. On a face of a locked Object the
 - `point_not_on_face` — Part of the line leaves the face. Keep every point on the face being split.
 - `would_corrupt` — That edit would damage the surrounding geometry, so it was refused. Adjust the shape slightly and try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.move`
 
@@ -13862,6 +14151,7 @@ Move drawing units (islands, edges, circles, regions) on a plane by an offset.
 - `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
 - `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.offset`
 
@@ -14003,6 +14293,7 @@ Offset a region boundary within its sketch, or a face or plane region by its uni
 - `unknown_unit`
 - `draft_boundary_edge_touched` — A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.rotate`
 
@@ -14156,6 +14447,7 @@ Rotate drawing units on a plane about the plane normal through a point.
 - `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
 - `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.scale`
 
@@ -14317,6 +14609,7 @@ Scale drawing units on a plane about a center, uniformly or per axis.
 - `point_off_plane` — That point isn't on the drawing surface. Draw on the highlighted face or the ground plane.
 - `degenerate_segment` — The line's two ends are the same point. Click a second, different point.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.sketch.units`
 
@@ -14566,6 +14859,7 @@ Replace a smoothed object's cage with its Smooth surface and clear the level.
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.cap`
 
@@ -14648,6 +14942,7 @@ Close an open object's flat openings with faces; an object closed all round beco
 - `non_manifold_rim` — The edges around this opening branch off in more than one direction, so Hew can't tell where a face goes. Fix those edges by hand first.
 - `caps_overlap` — A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.chamfer`
 
@@ -14807,6 +15102,7 @@ Chamfer the edges of a solid, or chamfer a 2D corner, as the Fillet tool's Chamf
 - `ambiguous_locator`
 - `angle_does_not_fit`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.deform`
 
@@ -14938,6 +15234,7 @@ Twist, bend or taper a solid along its bounding box, or bend it along a path, as
 - `follow_me_in_component_unsupported`
 - `unimplemented`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.delete_faces`
 
@@ -15018,6 +15315,7 @@ Remove faces from an open object; islands cut loose become objects of their own.
 - `face_token_unknown`
 - `face_token_stale`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.delete_imprint`
 
@@ -15074,6 +15372,7 @@ Kept for compatibility: delete a drawn shape (sub-face or chord island) back int
 - `face_token_unknown`
 - `face_token_stale`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.extrude`
 
@@ -15142,6 +15441,7 @@ Extrude a region into a new Object, consuming the profile.
 - `region_not_pushable` — That shape can't be pushed or pulled: part of it is drawn on the solid's face and part is loose, so the face can't hold it. Move the drawing clear of the edge, or push/pull the neighboring pieces instead.
 - `region_touches_hole` — This shape touches another shape at a point, so it can't be pulled as one piece. Pull the shape inside it instead, or move them a hair apart.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.fillet`
 
@@ -15323,6 +15623,7 @@ Round, cove, bullnose or profile the edges of a solid, or round a 2D corner, as 
 - `load_failed` — The Library item couldn't be read, so the part wasn't updated. The Library file may be damaged.
 - `host_capability_missing`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.follow_me`
 
@@ -15465,6 +15766,7 @@ Sweep a profile along an edge-chain path, as the tool does.
 - `ambiguous_locator`
 - `unimplemented`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.from_faces`
 
@@ -15528,6 +15830,7 @@ Make a solid from drawn faces that enclose a space (Make Solid on sketches), fir
 - `faces_not_solid`
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.imprints`
 
@@ -15871,6 +16174,7 @@ Boolean intersection of two or more solids: the material in all of them.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `would_unlink`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.loft`
 
@@ -15979,6 +16283,7 @@ Skin a new solid through closed shapes in order, optionally to an apex and along
 - `follow_me_in_component_unsupported`
 - `unimplemented`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.mark_surface`
 
@@ -16037,6 +16342,7 @@ Mark an open object as a surface on purpose (or clear the mark); hew.doc.health 
 - `object_is_solid` — This is already solid, so there's nothing to close. Use Push/Pull to change its shape.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.mend`
 
@@ -16236,6 +16542,7 @@ Mend an open object: merge nearby points, remove zero-width folds, separate pinc
 - `non_manifold_rim` — The edges around this opening branch off in more than one direction, so Hew can't tell where a face goes. Fix those edges by hand first.
 - `rim_not_planar` — This opening isn't flat, so one face can't close it. Mend in Model Health can fill small ones; otherwise draw faces across it by hand.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.move_imprint`
 
@@ -16301,6 +16608,7 @@ Kept for compatibility: slide a drawn shape (sub-face or chord island) in its pl
 - `face_token_unknown`
 - `face_token_stale`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.project`
 
@@ -16394,6 +16702,7 @@ Drape a sketch's shape onto an object's faces, then engrave or emboss it.
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.push_pull`
 
@@ -16540,6 +16849,7 @@ Push/pull a face of a solid with the tool's full semantics.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
 - `not_an_object`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.rejoin`
 
@@ -16676,6 +16986,7 @@ Rejoin one seam family of split pieces as a single solid (Model Health's Rejoin 
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.remove_blend`
 
@@ -16731,6 +17042,7 @@ Remove a fillet or chamfer, restoring the sharp edges, by naming any face of it.
 - `locator_missed`
 - `ambiguous_locator`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.remove_degenerate_faces`
 
@@ -16788,6 +17100,7 @@ Remove an object's zero-width and sub-tolerance faces, keeping it closed.
 - `invalid` — Hew couldn't make this change without damaging the object, so nothing changed. Please send the file with Help ▸ Report Bug.
 - `nothing_to_remove` — No degenerate faces found.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.resize_blend`
 
@@ -16894,6 +17207,7 @@ Resize a fillet or chamfer (or switch it between round and chamfer) by naming an
 - `locator_missed`
 - `ambiguous_locator`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.revolve`
 
@@ -17014,6 +17328,7 @@ Turn a profile about an axis in its plane into a solid, as the Revolve tool does
 - `locator_missed`
 - `ambiguous_locator`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.rotate_imprint`
 
@@ -17093,6 +17408,7 @@ Kept for compatibility: turn a drawn shape about its plane's normal through a pi
 - `face_token_stale`
 - `no_such_point`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.scale_imprint`
 
@@ -17172,6 +17488,7 @@ Kept for compatibility: uniformly scale a drawn shape about an anchor in its pla
 - `face_token_stale`
 - `no_such_point`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.shell`
 
@@ -17244,6 +17561,7 @@ Hollow a solid to a wall of one thickness, leaving chosen faces open.
 - `locator_missed`
 - `ambiguous_locator`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.slice`
 
@@ -17429,6 +17747,7 @@ Slice a solid by a plane into two solids; the object may be a path to a definiti
 - `grouped_operand` — This operation can't target an object inside a group. Ungroup it, or leave the group context, first.
 - `explode_session_scope` — That isn't available while a group or component is open for editing. Close it first (Escape, or double-click outside), then try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.soften`
 
@@ -17490,6 +17809,7 @@ Soften the edges of an object that bend less than an angle, so faceted walls rea
 - `unknown_component` — That component is no longer there — the model changed since it was picked. Click it again.
 - `unknown_entity`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.subtract`
 
@@ -17704,6 +18024,7 @@ Boolean subtraction: the first solid minus every other one; a may be a path to a
 - `mirrored_pose`
 - `compute_too_large`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.thicken`
 
@@ -17777,6 +18098,7 @@ Pull a flat surface into a solid of the given thickness.
 - `not_a_flat_sheet` — Only flat panels can get a thickness this way. Close the openings of this shape instead.
 - `thickness_too_small` — That thickness is too small. Enter at least 0.001 mm.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.solid.union`
 
@@ -17974,6 +18296,7 @@ Boolean union of two or more solids: the material in any of them.
 - `face_not_flat` — That shape is too far from the origin, or would be stretched too far, for its faces to stay flat, so it was refused. Try moving it closer to the origin, or use a smaller change.
 - `would_unlink`
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ## hew.tag
 
@@ -18032,6 +18355,7 @@ Assign a tag to nodes.
 - `unknown_group` — That group is no longer there — the model changed since it was picked. Click it again.
 - `unknown_instance` — That component instance is no longer there — the model changed since it was picked. Click it again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.tag.create`
 
@@ -18130,6 +18454,7 @@ Delete a tag path, unassigning it everywhere.
 
 - `unknown_tag` — That tag doesn't exist in this model. Check the tag name and try again.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.tag.rename`
 
@@ -18186,6 +18511,7 @@ Rename a tag path (and every tag nested under it), keeping its identity.
 - `duplicate_tag` — A tag with that name already exists. Choose a different name.
 - `invalid_tag_path` — That isn't a valid tag name — it can't be empty, and a tag can't be moved inside itself.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
 ### `hew.tag.set_visible`
 
@@ -18419,6 +18745,7 @@ Converge the user's window onto a node, opening group and component sessions lev
 - `gesture_in_progress`
 - `nested_component_in_context` — This nested component can't open for editing here — its placement is unevenly scaled or inside a group. Explode the instance, or make it unique, to edit its parts.
 - `locked_node` — Locked. Unlock it to change it.
+- `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 - `enter_refused` — Hew couldn't open that for editing.
 - `host_capability_missing`
 

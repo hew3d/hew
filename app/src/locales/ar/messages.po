@@ -53,6 +53,10 @@ msgstr "تمت إزالة \"{libraryItemGoneName}\" من المكتبة أثنا
 msgid "\"{matDeleteName}\" — used on {matDeleteUsage, plural, one {# face} other {# faces}} — delete and unpaint them?"
 msgstr "\"{matDeleteName}\" — مستخدمة على {matDeleteUsage, plural, zero {# أوجه} one {# وجه} two {وجهين} few {# أوجه} many {# وجهًا} other {# وجه}} — هل تريد حذفها وإزالة الطلاء عنها؟"
 
+#: src/library/libraryUpdates.ts
+msgid "“{name}” comes from a newer Hew and was not updated. Update Hew to change it."
+msgstr "«{name}» من إصدار أحدث من Hew ولم يتم تحديثه. حدّث Hew لتغييره."
+
 #: src/panels/library/SourceConfirm.tsx
 msgid "“{name}” has a newer version at its source. Taking it replaces the changes you made."
 msgstr "لدى “{name}” إصدار أحدث في مصدره. أخذه سيستبدل التغييرات التي أجريتها."
@@ -72,6 +76,10 @@ msgstr "سيُزال “{name}” من قائمتك. تبقى العناصر ا�
 #: src/library/libraryUpdates.ts
 msgid "“{name}” shares its shape with a locked part and was not updated. Unlock that part first."
 msgstr "يشترك “{name}” في شكله مع قطعة مقفلة ولم يُحدَّث. ألغِ قفل تلك القطعة أولاً."
+
+#: src/library/libraryUpdates.ts
+msgid "“{name}” shares its shape with a part from a newer Hew and was not updated. Update Hew to change it."
+msgstr "«{name}» يشارك شكله مع جزء من إصدار أحدث من Hew ولم يتم تحديثه. حدّث Hew لتغييره."
 
 #: src/library/libraryUpdates.ts
 msgid "“{name}” was left as it is because it was changed here or is locked; the updated “{parentName}” got its own copy of the new “{name}”."
@@ -243,6 +251,30 @@ msgstr "{count, plural, zero {لا تغييرات منذ آخر حفظ.} one {{c
 #: src/panels/changesModel.ts
 msgid "{count, plural, one {{count} change undone since last save.} other {{count} changes undone since last save.}}"
 msgstr "{count, plural, zero {لا تغييرات تم التراجع عنها منذ آخر حفظ.} one {{count} تغيير تم التراجع عنه منذ آخر حفظ.} two {تغييران تم التراجع عنهما منذ آخر حفظ.} few {{count} تغييرات تم التراجع عنها منذ آخر حفظ.} many {{count} تغييرًا تم التراجع عنها منذ آخر حفظ.} other {{count} تغيير تم التراجع عنها منذ آخر حفظ.}}"
+
+#: src/newer/newerData.ts
+msgid "{count, plural, one {{name}: # item} other {{name}: # items}}"
+msgstr "{count, plural, zero {{name}: # عناصر} one {{name}: # عنصر} two {{name}: عنصران} few {{name}: # عناصر} many {{name}: # عنصرًا} other {{name}: # عنصر}}"
+
+#: src/newer/newerData.ts
+msgid "{count, plural, one {# item in this file no longer matches the model:} other {# items in this file no longer match the model:}}"
+msgstr "{count, plural, zero {# عناصر في هذا الملف لم تعد تطابق النموذج:} one {عنصر واحد في هذا الملف لم يعد يطابق النموذج:} two {عنصران في هذا الملف لم يعودا يطابقان النموذج:} few {# عناصر في هذا الملف لم تعد تطابق النموذج:} many {# عنصرًا في هذا الملف لم تعد تطابق النموذج:} other {# عنصر في هذا الملف لم تعد تطابق النموذج:}}"
+
+#: src/lock/lockModel.ts
+msgid "{count, plural, one {# item needs a newer Hew and was left where it is.} other {# items need a newer Hew and were left where they are.}}"
+msgstr "{count, plural, zero {# عناصر تحتاج إلى إصدار أحدث من Hew وتُركت كما هي.} one {عنصر واحد يحتاج إلى إصدار أحدث من Hew وتُرك كما هو.} two {عنصران يحتاجان إلى إصدار أحدث من Hew وتُركا كما هما.} few {# عناصر تحتاج إلى إصدار أحدث من Hew وتُركت كما هي.} many {# عنصرًا تحتاج إلى إصدار أحدث من Hew وتُركت كما هي.} other {# عنصر تحتاج إلى إصدار أحدث من Hew وتُركت كما هي.}}"
+
+#: src/newer/newerData.ts
+msgid "{count, plural, one {# item needs a newer Hew to edit} other {# items need a newer Hew to edit}}"
+msgstr "{count, plural, zero {# عناصر تحتاج إلى إصدار أحدث من Hew للتحرير} one {عنصر واحد يحتاج إلى إصدار أحدث من Hew للتحرير} two {عنصران يحتاجان إلى إصدار أحدث من Hew للتحرير} few {# عناصر تحتاج إلى إصدار أحدث من Hew للتحرير} many {# عنصرًا تحتاج إلى إصدار أحدث من Hew للتحرير} other {# عنصر تحتاج إلى إصدار أحدث من Hew للتحرير}}"
+
+#: src/lock/lockModel.ts
+msgid "{count, plural, one {# item needs Hew {label} and was left where it is.} other {# items need Hew {label} and were left where they are.}}"
+msgstr "{count, plural, zero {# عناصر تحتاج إلى Hew {label} وتُركت كما هي.} one {عنصر واحد يحتاج إلى Hew {label} وتُرك كما هو.} two {عنصران يحتاجان إلى Hew {label} وتُركا كما هما.} few {# عناصر تحتاج إلى Hew {label} وتُركت كما هي.} many {# عنصرًا تحتاج إلى Hew {label} وتُركت كما هي.} other {# عنصر تحتاج إلى Hew {label} وتُركت كما هي.}}"
+
+#: src/newer/newerData.ts
+msgid "{count, plural, one {# item needs Hew {label} to edit} other {# items need Hew {label} to edit}}"
+msgstr "{count, plural, zero {# عناصر تحتاج إلى Hew {label} للتحرير} one {عنصر واحد يحتاج إلى Hew {label} للتحرير} two {عنصران يحتاجان إلى Hew {label} للتحرير} few {# عناصر تحتاج إلى Hew {label} للتحرير} many {# عنصرًا تحتاج إلى Hew {label} للتحرير} other {# عنصر تحتاج إلى Hew {label} للتحرير}}"
 
 #: src/lock/lockModel.ts
 msgid "{count, plural, one {# locked item was left alone.} other {# locked items were left alone.}}"
@@ -2317,6 +2349,10 @@ msgstr "دائرة"
 msgid "clean up"
 msgstr "تنظيف"
 
+#: src/panels/LeftoverDialog.tsx
+msgid "Clean up"
+msgstr "تنظيف"
+
 #: src/palette/registry.ts
 msgid "cleanup"
 msgstr "تنظيف"
@@ -3689,6 +3725,7 @@ msgstr "تجاهل الكل"
 msgid "discard changes"
 msgstr "تجاهل التغييرات"
 
+#: src/panels/NewerDataBar.tsx
 #: src/panels/SkpLossNotice.tsx
 #: src/viewport/Viewport.tsx
 msgid "Dismiss"
@@ -4431,6 +4468,10 @@ msgid "Finish editing the component before changing its axes."
 msgstr "أنهِ تحرير المكوّن قبل تغيير محاوره."
 
 #: src/kernelErrors.ts
+msgid "Finish what you're doing first, then try again."
+msgstr "أنهِ ما تعمل عليه أولاً، ثم حاول مرة أخرى."
+
+#: src/kernelErrors.ts
 msgid "Finishing this step needed the drawing it just closed and couldn't find it, so nothing was placed and the model was left unchanged. If this keeps happening, use Report Bug to capture the session."
 msgstr "احتاج إتمام هذه الخطوة إلى الرسم الذي أُغلق للتو فلم يُعثر عليه، لذا لم يُوضع أي شيء وبقي النموذج دون تغيير. إذا تكرر ذلك، فاستخدم الإبلاغ عن خلل لتسجيل الجلسة."
 
@@ -4681,9 +4722,25 @@ msgstr "من {sourceDoc}"
 msgid "From {sourceName}"
 msgstr "من {sourceName}"
 
+#: src/lock/lockModel.ts
+msgid "From a newer Hew"
+msgstr "من إصدار أحدث من Hew"
+
+#: src/lock/lockModel.ts
+msgid "From a newer Hew. Read-only in this version."
+msgstr "من إصدار أحدث من Hew. للقراءة فقط في هذا الإصدار."
+
 #: src/library/sourceModel.ts
 msgid "From a source that is not in your list"
 msgstr "من مصدر ليس في قائمتك"
+
+#: src/lock/lockModel.ts
+msgid "From Hew {label}"
+msgstr "من Hew {label}"
+
+#: src/lock/lockModel.ts
+msgid "From Hew {label}. Read-only in this version."
+msgstr "من Hew {label}. للقراءة فقط في هذا الإصدار."
 
 #: src/viewport/InferenceTooltip.tsx
 msgid "From Point"
@@ -5821,6 +5878,10 @@ msgstr "jpg"
 msgid "just now"
 msgstr "الآن"
 
+#: src/panels/LeftoverDialog.tsx
+msgid "Keep"
+msgstr "إبقاء"
+
 #: src/health/healthCopy.ts
 msgid "Keep all"
 msgstr "الاحتفاظ بالكل"
@@ -5989,6 +6050,10 @@ msgstr "يسار"
 #: src/health/healthCopy.ts
 msgid "Left as is, because another piece of this shape couldn't be closed."
 msgstr "بقي كما هو لأن جزءاً آخر من هذا الشكل تعذّر إغلاقه."
+
+#: src/panels/LeftoverDialog.tsx
+msgid "Leftover data from a newer Hew"
+msgstr "بيانات متبقية من إصدار أحدث من Hew"
 
 #: src/print/paper.ts
 msgid "Legal"
@@ -6969,6 +7034,10 @@ msgstr "أحدث في المصدر"
 #: src/library/sourceModel.ts
 msgid "Newer at the source · changed here"
 msgstr "أحدث في المصدر · تغيّر هنا"
+
+#: src/panels/NewerDataBar.tsx
+msgid "Newer file notice"
+msgstr "إشعار عن ملف أحدث"
 
 #: src/library/libraryUpdates.ts
 msgid "Newer in the Library"
@@ -10115,6 +10184,10 @@ msgstr "إظهار الدرج"
 msgid "Showing one object"
 msgstr "عرض كائن واحد"
 
+#: src/panels/ObjectInfoPanel.tsx
+msgid "Shown approximately."
+msgstr "معروض بشكل تقريبي."
+
 #: src/palette/registry.ts
 msgid "Shrink the tool rail to icons only, or bring the tool names back."
 msgstr "تقليص شريط الأدوات إلى أيقونات فقط، أو استعادة أسماء الأدوات."
@@ -10316,6 +10389,10 @@ msgstr "مجسّم مصمت"
 #: src/panels/ObjectInfoPanel.tsx
 msgid "Solid"
 msgstr "مجسّم مصمت"
+
+#: src/panels/NewerDataBar.tsx
+msgid "Some are shown approximately."
+msgstr "يُعرض بعضها بشكل تقريبي."
 
 #: src/panels/TextDialog.tsx
 msgid "Some glyphs in this font overlap themselves ({chars}) and may not extrude cleanly — you can still place it."
@@ -11662,6 +11739,14 @@ msgstr "هذا الوجه مقفل، لذا سيُنشئ هذا كائنًا ج�
 msgid "This file can’t be sent."
 msgstr "لا يمكن إرسال هذا الملف."
 
+#: src/newer/newerData.ts
+msgid "This file has features from a newer Hew ({label}). What this version doesn’t understand is kept as it is when you save."
+msgstr "يحتوي هذا الملف على ميزات من إصدار أحدث من Hew ({label}). ما لا يفهمه هذا الإصدار يبقى كما هو عند الحفظ."
+
+#: src/newer/newerData.ts
+msgid "This file has features from a newer Hew. What this version doesn’t understand is kept as it is when you save."
+msgstr "يحتوي هذا الملف على ميزات من إصدار أحدث من Hew. ما لا يفهمه هذا الإصدار يبقى كما هو عند الحفظ."
+
 #: src/log/reportBundle.ts
 msgid "This file is {size} compressed, over the {limit} limit."
 msgstr "هذا الملف مضغوط بحجم {size}، متجاوزاً الحد الأقصى {limit}."
@@ -11689,6 +11774,10 @@ msgstr "يبدو هذا الملف غير مكتمل أو تالفاً، لذا 
 #: src/kernelErrors.ts
 msgid "This file needs a newer version of Hew than this one. Update Hew and try again."
 msgstr "يحتاج هذا الملف إلى إصدار أحدث من Hew مقارنة بهذا الإصدار. قم بتحديث Hew وحاول مجدداً."
+
+#: src/kernelErrors.ts
+msgid "This file needs Hew {needs} or later. Update Hew and try again."
+msgstr "يحتاج هذا الملف إلى Hew {needs} أو أحدث. حدّث Hew وحاول مرة أخرى."
 
 #: src/kernelErrors.ts
 msgid "This file's geometry data is damaged and can't be opened."
@@ -11766,6 +11855,14 @@ msgstr "لا يمكن تحديث هذا العنصر من هذا المصدر."
 msgid "This item changed while Hew was reading it. Try again in a few minutes."
 msgstr "تغيّر هذا العنصر أثناء قراءة Hew له. حاول مرة أخرى بعد بضع دقائق."
 
+#: src/newer/newerData.ts
+msgid "This item has features from a newer Hew that this version can’t update. Saving removes them from the items you changed. Undo keeps them."
+msgstr "يحتوي هذا العنصر على ميزات من إصدار أحدث من Hew لا يستطيع هذا الإصدار تحديثها. يؤدي الحفظ إلى إزالتها من العناصر التي غيّرتها. أما التراجع فيُبقيها."
+
+#: src/newer/newerData.ts
+msgid "This item has features from Hew {label} that this version can’t update. Saving removes them from the items you changed. Undo keeps them."
+msgstr "يحتوي هذا العنصر على ميزات من Hew {label} لا يستطيع هذا الإصدار تحديثها. يؤدي الحفظ إلى إزالتها من العناصر التي غيّرتها. أما التراجع فيُبقيها."
+
 #: src/library/sourceMessages.ts
 msgid "This item is already in your Library from {other}."
 msgstr "هذا العنصر موجود بالفعل في مكتبتك من {other}."
@@ -11810,9 +11907,22 @@ msgstr "هذا النموذج كبير جداً بحيث لا يستطيع Hew �
 msgid "This model is too large for Hew to work on"
 msgstr "هذا النموذج أكبر من أن يعمل عليه Hew"
 
+#: src/kernelErrors.ts
+#: src/lock/lockModel.ts
+msgid "This needs a newer Hew to change. Update Hew to edit it."
+msgstr "يحتاج هذا إلى إصدار أحدث من Hew لتغييره. حدّث Hew لتحريره."
+
 #: src/kernelErrorCopy/shapeCommon.ts
 msgid "This needs a solid. This object has gaps."
 msgstr "يتطلب هذا مجسّمًا مصمتًا. في هذا الكائن فجوات."
+
+#: src/lock/lockModel.ts
+msgid "This needs Hew {label} or later to change. Update Hew to edit it."
+msgstr "يحتاج هذا إلى Hew {label} أو أحدث لتغييره. حدّث Hew لتحريره."
+
+#: src/kernelErrors.ts
+msgid "This needs Hew {since} or later to change. Update Hew to edit it."
+msgstr "يحتاج هذا إلى Hew {since} أو أحدث لتغييره. حدّث Hew لتحريره."
 
 #: src/library/sourceMessages.ts
 msgid "This needs your answer first."
@@ -11953,6 +12063,14 @@ msgstr "هذا التقرير كبير جداً للإرسال."
 #: src/kernelErrors.ts
 msgid "This shape has no circle behind it, so there's nothing to re-build. Only a circle drawn with the Circle tool has a segment count."
 msgstr "هذا الشكل ليس وراءه دائرة، لذا لا يوجد شيء لإعادة بنائه. فقط الدائرة المرسومة بأداة الدائرة تمتلك عدد شرائح."
+
+#: src/kernelErrors.ts
+msgid "This shape is also used by something from a newer Hew. Update Hew to change it."
+msgstr "يُستخدم هذا الشكل أيضًا في شيء من إصدار أحدث من Hew. حدّث Hew لتغييره."
+
+#: src/kernelErrors.ts
+msgid "This shape is also used by something from Hew {since}. Update Hew to change it."
+msgstr "يُستخدم هذا الشكل أيضًا في شيء من Hew {since}. حدّث Hew لتغييره."
 
 #: src/kernelErrors.ts
 msgid "This shape is also used inside a locked group. Make this copy unique to change it."

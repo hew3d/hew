@@ -464,6 +464,11 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "UnsupportedVersion" => {
             "This file needs a newer version of Hew than this one. Update Hew and try again."
         }
+        "NewerNode" => "This needs Hew {since} or later to change. Update Hew to edit it.",
+        "NewerNodeViaSharedShape" => {
+            "This shape is also used by something from Hew {since}. Update Hew to change it."
+        }
+        "HistoryBracketOpen" => "Finish what you're doing first, then try again.",
         "MalformedManifest" => "This file is damaged and can't be opened.",
         "DanglingReference" => "This file is damaged and can't be opened.",
         "MissingAsset" => "This file is missing some of its data and can't be opened.",

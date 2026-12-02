@@ -138,6 +138,7 @@ function tempRoot(): string {
   }
   mkdirSync(join(root, 'scripts'))
   cpSync(join(ROOT, 'scripts/check-production-artifacts.mjs'), join(root, 'scripts/check-production-artifacts.mjs'))
+  cpSync(join(ROOT, 'scripts/check-format-probe.mjs'), join(root, 'scripts/check-format-probe.mjs'))
   mkdirSync(join(root, 'shells'))
   // shells/tauri is a real directory with a copy of the wrapper script: the
   // wrapper only runs as the main module when it is not reached through a link.
@@ -152,7 +153,7 @@ function tempRoot(): string {
   return root
 }
 
-/** A built app, a kernel `.d.ts` and a web page with `csp` as its policy meta (or none). */
+/** A built app, a kernel `.d.ts` with its module, and a web page with `csp` as its policy meta (or none). */
 function fixtures(csp: string | null): { dist: string; dts: string; webDist: string } {
   const dir = mkdtempSync(join(tmpdir(), 'hew-cpa-fix-'))
   scratch.push(dir)
@@ -160,6 +161,8 @@ function fixtures(csp: string | null): { dist: string; dts: string; webDist: str
   writeFileSync(join(dir, 'dist/index.html'), '<!doctype html><html><head><meta charset="UTF-8" /></head><body></body></html>')
   writeFileSync(join(dir, 'dist/app.js'), 'const k = "hew.settings.x"')
   writeFileSync(join(dir, 'kernel.d.ts'), 'export function preview_build(): boolean;\n')
+  // The probe scan reads the kernel module beside the .d.ts: a stand-in that holds the loader text the scan wants as its control and no probe name.
+  writeFileSync(join(dir, 'wasm_api_bg.wasm'), 'stand-in kernel module: manifest.json\n')
   mkdirSync(join(dir, 'web'))
   const meta = csp === null ? '' : `\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`
   writeFileSync(join(dir, 'web/index.html'), `<!doctype html><html><head>\n    <meta charset="UTF-8" />${meta}\n  </head><body></body></html>`)

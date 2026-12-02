@@ -66,6 +66,12 @@
 //! members (world-baked for the session), so those steps are left out, as
 //! undo and redo are.
 //!
+//! Probe ops (`Op::Probe`) put newer data a build does not know into the
+//! document, and the carry oracle (`common::carry_oracle`,
+//! future-proof-files D29) holds the saved bytes to the carry rules after
+//! every step, with a masked branch applying the next ops to a masked
+//! reload.
+//!
 //! Failures shrink to a short op list. Run deeper than the default 256
 //! cases with `PROPTEST_CASES=20000 cargo test -p kernel --test all
 //! session_fuzz::`.
@@ -77,6 +83,7 @@ use kernel::{
 use proptest::prelude::*;
 use std::num::NonZeroU32;
 
+use crate::common::carry_oracle;
 use crate::lock_oracle;
 
 /// Abstract op; selectors resolve against live ids at apply time, so a
@@ -311,6 +318,10 @@ enum Op {
         linked: bool,
         stale: bool,
     },
+    /// Newer data a build does not know (the carry oracle, D29): written
+    /// into, cleared from, or copied off the document. Replaces the
+    /// document, so it runs only with no component session open.
+    Probe(carry_oracle::ProbeOp),
 }
 
 fn arb_op() -> impl Strategy<Value = Op> {
@@ -403,6 +414,7 @@ fn arb_op() -> impl Strategy<Value = Op> {
                 linked,
                 stale,
             }),
+        5 => carry_oracle::arb_probe_op().prop_map(Op::Probe),
     ]
 }
 
@@ -988,6 +1000,9 @@ fn apply(doc: &mut Document, op: &Op) -> Result<(), String> {
             }
         }
         Op::UpdateFromItem { comp, face } => return update_from_item(doc, comp, face),
+        Op::Probe(ref p) => {
+            carry_oracle::apply_probe(doc, p)?;
+        }
         Op::CloseSession => {
             let _ = doc.close_innermost_session();
         }
@@ -1243,7 +1258,10 @@ fn apply(doc: &mut Document, op: &Op) -> Result<(), String> {
                 Err(_) if (doc.state_hash(), doc.history_generation()) != before => {
                     return Err("a refused mixed delete changed the document".to_string());
                 }
-                Err(kernel::DocumentError::LockedNode { .. }) => {
+                Err(
+                    kernel::DocumentError::LockedNode { .. }
+                    | kernel::DocumentError::NewerNode { .. },
+                ) => {
                     // A lock on a listed node (or on what holds it) refuses
                     // the whole batch, and it changed nothing (checked
                     // above).
@@ -1309,7 +1327,8 @@ fn apply(doc: &mut Document, op: &Op) -> Result<(), String> {
                     }
                     let frame_frozen = frame.is_some_and(|d| doc.def_frozen(d).is_some());
                     let expected = match e {
-                        kernel::DocumentError::LockedNode { .. } => frame_frozen,
+                        kernel::DocumentError::LockedNode { .. }
+                        | kernel::DocumentError::NewerNode { .. } => frame_frozen,
                         kernel::DocumentError::ExplodeSessionScope
                         | kernel::DocumentError::UnknownComponent => true,
                         _ => false,
@@ -1405,7 +1424,10 @@ fn apply(doc: &mut Document, op: &Op) -> Result<(), String> {
                 Err(_) if (doc.state_hash(), doc.history_generation()) != before => {
                     return Err("a refused mixed transform changed the document".to_string());
                 }
-                Err(kernel::DocumentError::LockedNode { .. }) => {
+                Err(
+                    kernel::DocumentError::LockedNode { .. }
+                    | kernel::DocumentError::NewerNode { .. },
+                ) => {
                     // A lock on a listed node (or on what holds it) refuses
                     // the whole batch, and it changed nothing (checked
                     // above).
@@ -1475,7 +1497,10 @@ fn apply(doc: &mut Document, op: &Op) -> Result<(), String> {
                 Err(_) if (doc.state_hash(), doc.history_generation()) != before => {
                     return Err("a refused mixed copy changed the document".to_string());
                 }
-                Err(kernel::DocumentError::LockedNode { .. }) => {
+                Err(
+                    kernel::DocumentError::LockedNode { .. }
+                    | kernel::DocumentError::NewerNode { .. },
+                ) => {
                     // A lock on a listed node (or on what holds it) refuses
                     // the whole batch, and it changed nothing (checked
                     // above).
@@ -1730,6 +1755,7 @@ fn check_sibling_render(doc: &Document, step: usize, op: &Op) -> Result<(), Test
 }
 
 fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
+    carry_oracle::reset();
     let mut doc = Document::new();
     doc.set_torture_mode(true);
     for i in 0..boxes {
@@ -1744,7 +1770,7 @@ fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
         // The lock oracle, for forward steps (see the module comment).
         if !matches!(
             op,
-            Op::Undo | Op::Redo | Op::OpenComponentSession { .. } | Op::CloseSession
+            Op::Undo | Op::Redo | Op::OpenComponentSession { .. } | Op::CloseSession | Op::Probe(_)
         ) {
             let kind = match op {
                 Op::MakeUnique { .. }
@@ -1762,6 +1788,31 @@ fn run_case(boxes: usize, ops: Vec<Op>) -> Result<(), TestCaseError> {
         check_one_step(&mut doc, before, step, op)?;
         check_reopens(&doc, step, op)?;
         check_sibling_render(&doc, step, op)?;
+        // The carry oracle (D29): the saved bytes against what the file the
+        // document was loaded from carried, then the masked branch with
+        // the next ops applied to the masked copy.
+        let carry =
+            |e: String| TestCaseError::fail(format!("step {step} ({op:?}): carry oracle: {e}"));
+        carry_oracle::check_main(&doc).map_err(carry)?;
+        carry_oracle::check_branch(&doc, &mut |m| {
+            let next = ops
+                .iter()
+                .skip(step + 1)
+                .filter(|o| !matches!(o, Op::Probe(_) | Op::Undo | Op::Redo));
+            for next in next.take(2) {
+                apply(m, next)?;
+            }
+            // A save is taken between sessions.
+            while !m.session_stack().is_empty() {
+                let open = m.session_stack().len();
+                let _ = m.close_innermost_session();
+                if m.session_stack().len() >= open {
+                    break;
+                }
+            }
+            Ok(())
+        })
+        .map_err(carry)?;
     }
     // Close whatever is still open: the close itself is an op that can
     // corrupt the tree, and the result must reopen too.
@@ -1988,4 +2039,46 @@ fn a_locked_part_survives_its_set_turning_plain() {
         },
     ];
     run_case(3, ops).unwrap();
+}
+
+#[test]
+fn diag_lock_audit_exploded_seed() {
+    let ops = vec![
+        Op::Group {
+            a: 86817080445296943,
+            b: 12915479165621230482,
+        },
+        Op::WrapLinked {
+            sel: 6755546744897516992,
+        },
+        Op::Lock {
+            sel: 10726424748204414650,
+            locked: true,
+        },
+        Op::OpenGroupSession { sel: 0 },
+        Op::Rect3D {
+            a: 2850625110138380501,
+            b: 4677056151294486377,
+            flip: false,
+        },
+        Op::Duplicate {
+            sel: 4131241289737267774,
+        },
+        Op::CloseSession,
+        Op::Delete {
+            sel: 78838371696440251,
+        },
+        Op::DuplicateLinked {
+            sel: 8000612254452076029,
+        },
+        Op::DeleteMixed {
+            a: 75920501175143899,
+            b: 0,
+            guide: 0,
+            note: 0,
+            mask: 3,
+            stale: false,
+        },
+    ];
+    run_case(4, ops).unwrap();
 }

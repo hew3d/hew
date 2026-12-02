@@ -1,3 +1,6 @@
 //! Shared test fixtures, declared once in `tests/all.rs`; a spec file
 //! imports them with `use crate::common;`.
+pub mod carry_oracle;
 pub mod curves;
+pub mod format_scan;
+pub mod future_file;

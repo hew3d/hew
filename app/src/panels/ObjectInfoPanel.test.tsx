@@ -1056,3 +1056,82 @@ describe('ObjectInfoPanel — a linked Object reads as a plain Object', () => {
     expect(plainRows.locked && plainRows.materials && plainRows.geometry && plainRows.tags).toBe(true)
   })
 })
+
+describe('ObjectInfoPanel — a node from a newer Hew (future-proof-files, section 5)', () => {
+  const obj = (id: bigint): NodeRef => ({ kind: 'object', id })
+  // Object 1: read-only by newer data. Object 2: read-only and user-locked.
+  // Object 3: free but its row holds approximate newer data. Object 4: free.
+  function newerScene(set: ReturnType<typeof vi.fn>) {
+    const newer = new Set(['0:1', '0:2'])
+    return makeScene({
+      top_level_nodes: () => [obj(1n), obj(2n), obj(3n), obj(4n)],
+      node_tags: () => [],
+      node_parent: () => undefined,
+      object_solid: () => true,
+      object_name: (id: bigint) => `Obj${id}`,
+      group_name: () => undefined,
+      object_materials: () => [],
+      node_locked: (kind: number, id: bigint) => kind === 0 && id === 2n,
+      node_frozen: (kind: number, id: bigint) => (newer.has(`${kind}:${id}`) ? { kind: 'object', id } : undefined),
+      node_frozen_reason: (kind: number, id: bigint) => (newer.has(`${kind}:${id}`) ? 'newer' : undefined),
+      node_newer_json: (kind: number, id: bigint) => {
+        if (newer.has(`${kind}:${id}`)) return JSON.stringify({ since: '9.9.0', readonly: true, approx: false })
+        if (kind === 0 && id === 3n) return JSON.stringify({ since: '9.9.0', readonly: false, approx: true })
+        return undefined
+      },
+      set_nodes_locked: set,
+    })
+  }
+
+  it('a newer-only object: Locked unchecked and disabled, the line says where it is from, name read-only', () => {
+    render(<ObjectInfoPanel {...baseProps} scene={newerScene(vi.fn())} selectedIds={[obj(1n)]} />)
+    const box = within(screen.getByTestId('object-info-locked')).getByRole('checkbox') as HTMLInputElement
+    expect(box.checked).toBe(false)
+    expect(box.disabled).toBe(true)
+    expect(screen.getByTestId('object-info-newer').textContent).toBe('From Hew 9.9. Read-only in this version.')
+    expect((screen.getAllByRole('textbox')[0] as HTMLInputElement).readOnly).toBe(true)
+    expect(screen.queryByText('Part of something that is locked.')).toBeNull()
+  })
+
+  it('newer and user-locked: Locked checked and enabled, same line', () => {
+    const set = vi.fn()
+    render(<ObjectInfoPanel {...baseProps} scene={newerScene(set)} selectedIds={[obj(2n)]} />)
+    const box = within(screen.getByTestId('object-info-locked')).getByRole('checkbox') as HTMLInputElement
+    expect(box.checked).toBe(true)
+    expect(box.disabled).toBe(false)
+    expect(screen.getByTestId('object-info-newer').textContent).toBe('From Hew 9.9. Read-only in this version.')
+    fireEvent.click(box)
+    expect(set.mock.calls[0][2]).toBe(false)
+  })
+
+  it('an approximate node that is still editable says "Shown approximately." and nothing else', () => {
+    render(<ObjectInfoPanel {...baseProps} scene={newerScene(vi.fn())} selectedIds={[obj(3n)]} />)
+    expect(screen.getByTestId('object-info-approx').textContent).toBe('Shown approximately.')
+    expect(screen.queryByTestId('object-info-newer')).toBeNull()
+    const box = within(screen.getByTestId('object-info-locked')).getByRole('checkbox') as HTMLInputElement
+    expect(box.disabled).toBe(false)
+  })
+
+  it('a plain object carries neither line', () => {
+    render(<ObjectInfoPanel {...baseProps} scene={newerScene(vi.fn())} selectedIds={[obj(4n)]} />)
+    expect(screen.queryByTestId('object-info-newer')).toBeNull()
+    expect(screen.queryByTestId('object-info-approx')).toBeNull()
+  })
+
+  it('a mixed selection locks only the plain nodes, never the read-only ones', () => {
+    const set = vi.fn()
+    render(<ObjectInfoPanel {...baseProps} scene={newerScene(set)} selectedIds={[obj(1n), obj(4n)]} />)
+    const box = within(screen.getByTestId('object-info-locked')).getByRole('checkbox') as HTMLInputElement
+    expect(box.disabled).toBe(false)
+    fireEvent.click(box)
+    expect(set).toHaveBeenCalledTimes(1)
+    expect(Array.from(set.mock.calls[0][1] as BigUint64Array)).toEqual([4n])
+    expect(set.mock.calls[0][2]).toBe(true)
+  })
+
+  it('a selection of newer-only objects disables the box too', () => {
+    render(<ObjectInfoPanel {...baseProps} scene={newerScene(vi.fn())} selectedIds={[obj(1n), obj(1n)]} />)
+    const box = within(screen.getByTestId('object-info-locked')).getByRole('checkbox') as HTMLInputElement
+    expect(box.disabled).toBe(true)
+  })
+})

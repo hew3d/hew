@@ -27,6 +27,7 @@ pub mod annotation;
 pub mod attr;
 pub mod axes;
 pub mod camera;
+pub mod carry;
 pub mod changes;
 pub mod deform;
 pub mod document;
@@ -90,11 +91,11 @@ pub use document::{
     ClosingEdge, CompoundMeta, CompoundOutcome, CompoundToken, DocChange, DocTransaction, Document,
     DocumentError, DraftCurveRun, DraftEdge, DraftRegion, DraftRegionWhy, DraftReport, DraftStore,
     DraftUnit, DrawingInsert, DrawnInsert, DrawnSource, EntityRef, FlipAbout, FollowMePath,
-    HEW_ATTR_NS, HistoryArg, HistoryEntries, HistoryEntryInfo, HistoryKind, HistoryOrigin,
-    IngestJob, IngestProgress, InsertOptions, InsertReport, LINKED_ATTR_KEY, LibraryProvenance,
-    LinkPolicy, LinkedJoin, LinkedWrap, MAX_COMPONENT_DEPTH, MAX_OCCURRENCES, MaterialScope,
-    NodeId, Occurrence, OpenEdges, PendingActionKind, PlaneListing, PlaneUnits, PurgeReport, Remap,
-    RenderRoot, WRAPPED_DEF_SID,
+    FreezeReason, HEW_ATTR_NS, HistoryArg, HistoryEntries, HistoryEntryInfo, HistoryKind,
+    HistoryOrigin, IngestJob, IngestProgress, InsertOptions, InsertReport, LINKED_ATTR_KEY,
+    LibraryProvenance, LinkPolicy, LinkedJoin, LinkedWrap, MAX_COMPONENT_DEPTH, MAX_OCCURRENCES,
+    MaterialScope, NodeId, Occurrence, OpenEdges, PendingActionKind, PlaneListing, PlaneUnits,
+    PurgeReport, Remap, RenderRoot, WRAPPED_DEF_SID,
 };
 pub use document::{
     CONTENT_PRINT_SCHEME, LibraryLink, LibraryLinkState, LibraryPrints, LibraryStamp,
@@ -136,9 +137,9 @@ pub use ops::{
 pub use retrace::{FaceRetraceReport, RetracePath};
 pub use scenes::{DisplayState, ResolvedScene, Scene, SceneDrift, SceneProps, SectionPlaneState};
 pub use serialize::{
-    DecodeError, GEOMETRY_FORMAT_VERSION, ItemSummary, LoadError, MANIFEST_FORMAT_VERSION,
-    MaterialSummary, NO_MATERIAL, read_item_asset, read_item_summary,
-    read_item_summary_from_reader,
+    DecodeError, GEOMETRY_FORMAT_VERSION, GEOMETRY_MAX_READ, GeometryBlock, ItemSummary, LoadError,
+    MANIFEST_FORMAT_VERSION, MANIFEST_MAX_READ, MaterialSummary, NEEDS_HEW_CONTAINER_34,
+    NO_MATERIAL, read_item_asset, read_item_summary, read_item_summary_from_reader,
 };
 pub use shape_error::ShapeError;
 pub use sketch::{

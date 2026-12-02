@@ -32,9 +32,13 @@ use crate::sketch::{
 use crate::topo::Object;
 use crate::transform::Transform;
 
-/// Version of the geometry buffer layout. Bump on any layout change and
-/// extend `docs/dev/HEW_FILE_FORMAT.md` plus the golden-file tests in the same
-/// commit.
+/// The baseline geometry buffer version: what the writer emits for an
+/// object with no blocks, and what `manifest.geometry_version` names in
+/// every file. It no longer rises. An addition to an object's geometry is
+/// a tagged block in a version-12 buffer, declared as a feature
+/// (`docs/dev/DEVELOPMENT.md` rule 8); the reader's
+/// bound is [`GEOMETRY_MAX_READ`]. The history below is how the baseline
+/// got here.
 ///
 /// v1 → v2: per-face optional `UvFrame` added after the material u32
 /// (`u8` flag + 8×f64 when present; absent in v1 files → all `uv_frame = None`).
@@ -126,9 +130,13 @@ pub(crate) const ELEMENT_ATTRS_GEOMETRY_VERSION: u32 = 9;
 /// claims, crease flags and blend tags were introduced.
 pub(crate) const CURVES_GEOMETRY_VERSION: u32 = 10;
 
-/// Version of the `.hew` container / `manifest.json` shape (independent of the
-/// geometry buffer version). Bump on any manifest-shape change and extend
-/// `docs/dev/HEW_FILE_FORMAT.md` plus the golden files in the same commit.
+/// The baseline `.hew` container: the `format_version` the writer emits
+/// for output that holds nothing beyond the baseline, byte for byte what
+/// 1.5.0 writes. It no longer rises. A manifest addition is declared as a
+/// feature and written in a container-34 file (`docs/dev/DEVELOPMENT.md`
+/// rule 8, `docs/dev/HEW_FILE_FORMAT.md` §2, Container 34); the reader's
+/// bound is [`MANIFEST_MAX_READ`]. The history below is how the baseline
+/// got here.
 ///
 /// v2 (): added optional `name` fields to object/group/component/
 /// instance entries. The fields are `#[serde(default)]`, so v1 files still load
@@ -391,6 +399,87 @@ pub(crate) const CURVES_GEOMETRY_VERSION: u32 = 10;
 /// file older than v33 loads with nothing locked. Gated by
 /// [`LOCKED_MIN_VERSION`]. Geometry buffer unchanged.
 pub const MANIFEST_FORMAT_VERSION: u32 = 33;
+
+/// The highest container this build reads (D4). [`MANIFEST_FORMAT_VERSION`]
+/// is the baseline, which the writer still emits whenever the output holds
+/// nothing carried; 34 is the baseline plus extensions (D2: a `features`
+/// table, `needs_hew`, unknown keys, opaque guide and annotation entries,
+/// claimed zip entries, version-12 geometry buffers), written only when a
+/// save carries data from a newer build (D3). A `format_version` above it
+/// means the container changed and is refused with
+/// [`LoadError::UnsupportedVersion`] before the manifest is parsed (D6).
+pub const MANIFEST_MAX_READ: u32 = 34;
+
+/// The highest geometry buffer layout this build reads (D4). A buffer
+/// above it is a container change: [`Object::decode`] refuses it with
+/// [`DecodeError::UnsupportedVersion`], which a load reports as
+/// [`LoadError::UnsupportedVersion`] with no `needs_hew` (D6).
+pub const GEOMETRY_MAX_READ: u32 = 12;
+
+/// The `needs_hew` every container-34 file carries (D5): the oldest
+/// release that reads container 34. A literal, not derived from the
+/// workspace version or from the file's features.
+pub const NEEDS_HEW_CONTAINER_34: &str = "1.5.1";
+
+/// The geometry buffer version that adds the block list (D11): the
+/// version-11 body, then a little-endian `u32` count and, per block, a
+/// 4-byte tag, a little-endian `u64` length and the payload. Tags are
+/// unique and ascending; nothing follows the last block.
+pub(crate) const BLOCKS_GEOMETRY_VERSION: u32 = 12;
+
+/// One skippable block of a version-12 geometry buffer (D11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeometryBlock {
+    /// Four ASCII bytes naming the block.
+    pub tag: [u8; 4],
+    /// The payload, opaque to this build.
+    pub bytes: Vec<u8>,
+}
+
+impl Object {
+    /// [`Object::decode`] that also returns the block list of a version-12
+    /// buffer (D11); a buffer of an older version has none. Enforces the
+    /// layout: a count, length, order, duplicate-tag or trailing-byte fault
+    /// is [`DecodeError::Truncated`]. An empty list (count 0) is accepted.
+    pub fn decode_with_blocks(
+        bytes: &[u8],
+        dense_material: &impl Fn(u32) -> Option<MaterialId>,
+    ) -> Result<(Object, Vec<GeometryBlock>), DecodeError> {
+        Self::decode_parts(bytes, dense_material)
+    }
+
+    /// [`Object::encode_version`] followed by a block list (D11). With no
+    /// blocks this is `encode_version` at `version`, capped at
+    /// [`GEOMETRY_FORMAT_VERSION`]: the writer never emits an empty list.
+    /// With blocks the buffer is version 12, the version-11 body followed by
+    /// the blocks in ascending tag order. Tags must be unique.
+    pub fn encode_with_blocks(
+        &self,
+        material_dense: &impl Fn(MaterialId) -> u32,
+        version: u32,
+        blocks: &[GeometryBlock],
+    ) -> Vec<u8> {
+        if blocks.is_empty() {
+            return self.encode_version(material_dense, version.min(GEOMETRY_FORMAT_VERSION));
+        }
+        // Version 12's body is version 11's: every body field is gated by
+        // `version >= N`, so the header alone differs.
+        let mut buf = self.encode_version(material_dense, BLOCKS_GEOMETRY_VERSION);
+        let mut sorted: Vec<&GeometryBlock> = blocks.iter().collect();
+        sorted.sort_by_key(|b| b.tag);
+        debug_assert!(
+            sorted.windows(2).all(|w| w[0].tag != w[1].tag),
+            "geometry block tags must be unique"
+        );
+        buf.extend_from_slice(&(sorted.len() as u32).to_le_bytes());
+        for block in sorted {
+            buf.extend_from_slice(&block.tag);
+            buf.extend_from_slice(&(block.bytes.len() as u64).to_le_bytes());
+            buf.extend_from_slice(&block.bytes);
+        }
+        buf
+    }
+}
 
 /// The manifest version at which `objects[].locked`, `groups[].locked`
 /// and `components[].locked` were introduced. A file declaring an older
@@ -786,7 +875,7 @@ impl std::fmt::Display for DecodeError {
                 write!(
                     f,
                     "geometry buffer version {found} is not supported \
-                     (this build reads {GEOMETRY_FORMAT_VERSION})"
+                     (this build reads up to {GEOMETRY_MAX_READ})"
                 )
             }
             DecodeError::Truncated => write!(f, "geometry buffer is truncated"),
@@ -824,6 +913,12 @@ pub enum LoadError {
     UnsupportedVersion {
         /// The version found in the manifest.
         found: u32,
+        /// The oldest release that reads this container, when the file
+        /// names one (D5): the manifest's `needs_hew` for a container above
+        /// [`MANIFEST_MAX_READ`], a feature's `since` for a rule this build
+        /// does not know (D10), `None` for a geometry buffer above
+        /// [`GEOMETRY_MAX_READ`] or a malformed value.
+        needs_hew: Option<String>,
     },
     /// `manifest.json` is missing a required field or is otherwise malformed.
     MalformedManifest {
@@ -851,10 +946,23 @@ impl std::fmt::Display for LoadError {
         match self {
             LoadError::NotAContainer => write!(f, "not a readable .hew container"),
             LoadError::Incomplete => write!(f, "the .hew container is cut short or damaged"),
-            LoadError::UnsupportedVersion { found } => write!(
+            // The app reads the release from the `(needs Hew X)` tail (D23).
+            // Without one the version may be the manifest's or a geometry
+            // buffer's, so the text names neither.
+            LoadError::UnsupportedVersion {
+                found,
+                needs_hew: Some(release),
+            } => write!(
                 f,
-                "manifest format version {found} is not supported \
-                 (this build reads {MANIFEST_FORMAT_VERSION})"
+                "this file uses format version {found}, newer than this build reads \
+                 (needs Hew {release})"
+            ),
+            LoadError::UnsupportedVersion {
+                found,
+                needs_hew: None,
+            } => write!(
+                f,
+                "this file uses format version {found}, newer than this build reads"
             ),
             LoadError::MalformedManifest { what } => write!(f, "malformed manifest: {what}"),
             LoadError::DanglingReference { what } => write!(f, "dangling reference: {what}"),
@@ -874,8 +982,20 @@ impl std::error::Error for LoadError {
 }
 
 impl From<DecodeError> for LoadError {
+    /// A buffer above [`GEOMETRY_MAX_READ`] is a container change, not
+    /// damage (D6): it becomes [`LoadError::UnsupportedVersion`] with no
+    /// `needs_hew`. Every other decode failure, version 0 included, is
+    /// [`LoadError::Geometry`].
     fn from(e: DecodeError) -> LoadError {
-        LoadError::Geometry(e)
+        match e {
+            DecodeError::UnsupportedVersion { found } if found > GEOMETRY_MAX_READ => {
+                LoadError::UnsupportedVersion {
+                    found,
+                    needs_hew: None,
+                }
+            }
+            e => LoadError::Geometry(e),
+        }
     }
 }
 
@@ -2296,10 +2416,23 @@ impl Object {
     /// Roundtrip property (see `tests/serialize_specs.rs`):
     /// `decode(encode(o))` equals `o` topologically and geometrically, and
     /// `encode` is deterministic.
+    ///
+    /// A version-12 buffer's block list is checked and discarded (D11); use
+    /// [`Object::decode_with_blocks`] to keep it.
     pub fn decode(
         bytes: &[u8],
         dense_material: &impl Fn(u32) -> Option<MaterialId>,
     ) -> Result<Object, DecodeError> {
+        Self::decode_parts(bytes, dense_material).map(|(obj, _)| obj)
+    }
+
+    /// The decoder behind [`Object::decode`] and
+    /// [`Object::decode_with_blocks`]: the body of any supported version,
+    /// then, from [`BLOCKS_GEOMETRY_VERSION`] on, the block list.
+    fn decode_parts(
+        bytes: &[u8],
+        dense_material: &impl Fn(u32) -> Option<MaterialId>,
+    ) -> Result<(Object, Vec<GeometryBlock>), DecodeError> {
         let mut r = ByteReader::new(bytes);
 
         // --- header ---
@@ -2312,7 +2445,7 @@ impl Object {
         }
 
         let version = r.read_u32()?;
-        if version > GEOMETRY_FORMAT_VERSION || version == 0 {
+        if version > GEOMETRY_MAX_READ || version == 0 {
             return Err(DecodeError::UnsupportedVersion { found: version });
         }
 
@@ -2864,6 +2997,15 @@ impl Object {
             ));
         }
 
+        // The block list (v12, D11) follows the last face. Read before the
+        // topology is rebuilt, so a framing fault is reported as such. Older
+        // versions stop here and keep tolerating trailing bytes.
+        let blocks = if version >= BLOCKS_GEOMETRY_VERSION {
+            r.read_block_list()?
+        } else {
+            Vec::new()
+        };
+
         // Rebuild topology via the existing builder path.
         let mut obj = Object::from_faces_with_holes(&positions, &face_specs);
         obj.set_built_back_materials(&backs);
@@ -3051,7 +3193,7 @@ impl Object {
             });
         }
 
-        Ok(obj)
+        Ok((obj, blocks))
     }
 }
 
@@ -3219,7 +3361,6 @@ pub(crate) struct AxesFrameDto {
 /// A document-level geo-reference (manifest v25+; `geo.rs`). Empty text
 /// fields and an absent unit factor are omitted.
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct GeoReferenceDto {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
@@ -3595,7 +3736,6 @@ pub(crate) struct MaterialDto {
 
 /// A material's physically based properties (manifest v26+).
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct PbrDto {
     pub metallic: f32,
     pub roughness: f32,
@@ -3614,7 +3754,6 @@ pub(crate) struct PbrDto {
 /// One physically based map: the zip path of its verbatim image bytes and
 /// their codec (`"png"` or `"jpg"`).
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct PbrMapDto {
     pub asset: String,
     pub format: String,
@@ -4748,7 +4887,7 @@ const MAX_ENTRY_BYTES: u64 = 1024 * 1024 * 1024;
 /// [`read_item_summary_from_reader`], which wants to read ONLY the entries
 /// a summary needs without first loading a whole multi-megabyte item into
 /// memory just to list it.
-fn zip_read_entry<R: Read + Seek>(
+pub(crate) fn zip_read_entry<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
 ) -> Result<Vec<u8>, LoadError> {
@@ -4899,9 +5038,63 @@ pub(crate) struct DocSaveData {
     pub section_plane: Option<crate::scenes::SectionPlaneState>,
 }
 
-/// Encodes a complete document into `.hew` zip bytes (HEW_FILE_FORMAT.md).
-/// Called by `Document::save` after extracting the necessary data.
+/// Encodes a complete document into `.hew` zip bytes (HEW_FILE_FORMAT.md):
+/// the baseline writer, with nothing carried. Called by `Document::save`
+/// (through `Document::save_carrying` when nothing is carried) and by
+/// `Document::state_hash`.
 pub(crate) fn encode_document(data: DocSaveData) -> Vec<u8> {
+    let built = build_document(&data);
+    let manifest_json =
+        serde_json::to_vec_pretty(&built.manifest).expect("manifest serialization must not fail");
+    write_container(
+        &manifest_json,
+        &built.geometry_buffers,
+        &built.texture_entries,
+        &[],
+    )
+}
+
+/// A document as the writer lays it out, before the container is
+/// assembled: the typed manifest (dense ids assigned), one geometry buffer
+/// per `objects[]` entry in dense order, and the texture and PBR map
+/// entries. The carrying writer (`carry::write_document`) and the
+/// fingerprints (D13) start from this.
+pub(crate) struct BuiltDocument {
+    pub manifest: Manifest,
+    pub geometry_buffers: Vec<Vec<u8>>,
+    pub texture_entries: Vec<(String, Vec<u8>)>,
+}
+
+/// Assembles the zip (HEW_FILE_FORMAT.md fixed entry order): the manifest,
+/// the geometry buffers, the texture entries, then `extra` (claimed zip
+/// entries a save carries, already in path order, D12).
+pub(crate) fn write_container(
+    manifest_json: &[u8],
+    geometry_buffers: &[Vec<u8>],
+    texture_entries: &[(String, Vec<u8>)],
+    extra: &[(String, Vec<u8>)],
+) -> Vec<u8> {
+    let out_cursor = Cursor::new(Vec::<u8>::new());
+    let mut zip = zip::ZipWriter::new(out_cursor);
+
+    zip_add_stored_entry(&mut zip, "manifest.json", manifest_json)
+        .expect("zip write must not fail");
+
+    for (i, geom_buf) in geometry_buffers.iter().enumerate() {
+        let name = format!("geometry/obj_{i}.bin");
+        zip_add_stored_entry(&mut zip, &name, geom_buf).expect("zip write must not fail");
+    }
+
+    for (path, bytes) in texture_entries.iter().chain(extra) {
+        zip_add_stored_entry(&mut zip, path, bytes).expect("zip write must not fail");
+    }
+
+    zip.finish().expect("zip finish must not fail").into_inner()
+}
+
+/// Lays out a complete document (steps 1 to 4 of the writer): assigns
+/// dense ids, encodes the geometry buffers and builds the manifest.
+pub(crate) fn build_document(data: &DocSaveData) -> BuiltDocument {
     // ── 1. Assign dense ids ───────────────────────────────────────────────
     // Materials: iteration order of the slotmap (stable ascending slot).
     let mut mat_to_dense: BTreeMap<MaterialId, u32> = BTreeMap::new();
@@ -5289,29 +5482,14 @@ pub(crate) fn encode_document(data: DocSaveData) -> Vec<u8> {
         },
         geo: data.geo.as_ref().map(encode_geo),
         section_plane: data.section_plane.map(encode_section_plane),
-        scenes: encode_scenes(&data),
+        scenes: encode_scenes(data),
     };
 
-    let manifest_json =
-        serde_json::to_vec_pretty(&manifest).expect("manifest serialization must not fail");
-
-    // ── 5. Assemble zip (HEW_FILE_FORMAT.md fixed entry order) ────────────
-    let out_cursor = Cursor::new(Vec::<u8>::new());
-    let mut zip = zip::ZipWriter::new(out_cursor);
-
-    zip_add_stored_entry(&mut zip, "manifest.json", &manifest_json)
-        .expect("zip write must not fail");
-
-    for (i, geom_buf) in geometry_buffers.iter().enumerate() {
-        let name = format!("geometry/obj_{i}.bin");
-        zip_add_stored_entry(&mut zip, &name, geom_buf).expect("zip write must not fail");
+    BuiltDocument {
+        manifest,
+        geometry_buffers,
+        texture_entries,
     }
-
-    for (path, bytes) in &texture_entries {
-        zip_add_stored_entry(&mut zip, path, bytes).expect("zip write must not fail");
-    }
-
-    zip.finish().expect("zip finish must not fail").into_inner()
 }
 
 /// Encode a sketch's internal structure into a SketchDto, assigning dense ids
@@ -5690,6 +5868,10 @@ pub(crate) struct DocLoadRaw {
     /// validation (hidden sids name live entities, unique names/sids)
     /// happens in `Document::load`, which owns the restored sid table.
     pub scenes: Vec<crate::scenes::Scene>,
+    /// What a container-34 manifest carries (D7 to D9, D14); `None` below
+    /// 34. `Document::load` adds each object's geometry blocks to it and
+    /// installs it as the document's carry table.
+    pub carry: Option<crate::carry::CarryLoad>,
 }
 
 /// Why `bytes` did not open as a zip: [`LoadError::Incomplete`] when they
@@ -5708,18 +5890,37 @@ pub(crate) fn decode_document_raw(bytes: &[u8]) -> Result<DocLoadRaw, LoadError>
 
     // Read manifest.
     let manifest_bytes = zip_read_entry(&mut zip, "manifest.json")?;
-    let manifest: Manifest =
-        serde_json::from_slice(&manifest_bytes).map_err(|e| LoadError::MalformedManifest {
-            what: e.to_string(),
-        })?;
-
-    // Accept any version this build knows how to read: 0 is invalid, anything
-    // newer than we understand is rejected. Older versions (e.g. v1 without
-    // node names) still load — the missing fields default to `None`.
-    if manifest.format_version == 0 || manifest.format_version > MANIFEST_FORMAT_VERSION {
-        return Err(LoadError::UnsupportedVersion {
-            found: manifest.format_version,
-        });
+    // The container is peeked before the manifest is parsed (D6): 0 is
+    // invalid, anything above MANIFEST_MAX_READ is refused naming the
+    // file's `needs_hew`. Older versions (e.g. v1 without node names) still
+    // load — the missing fields default to `None`. Container 34 also
+    // yields what it carries (D7 to D9).
+    let (manifest, mut carry) = crate::carry::parse_manifest(&manifest_bytes)?;
+    // Claimed zip entries (D8): every entry the manifest does not name
+    // whose path starts with a claimed prefix.
+    if let Some(carry) = carry.as_mut() {
+        let mut named: std::collections::BTreeSet<String> = manifest
+            .objects
+            .iter()
+            .map(|o| o.geometry.clone())
+            .collect();
+        for m in &manifest.materials {
+            named.extend(m.texture.as_ref().map(|t| t.asset.clone()));
+            if let Some(p) = &m.pbr {
+                for map in [
+                    &p.metallic_map,
+                    &p.roughness_map,
+                    &p.normal_map,
+                    &p.occlusion_map,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    named.insert(map.asset.clone());
+                }
+            }
+        }
+        carry.collect_zip_entries(&mut zip, &named)?;
     }
 
     // The document id (manifest v29+): a smuggled one below its version is
@@ -6230,6 +6431,17 @@ pub(crate) fn decode_document_raw(bytes: &[u8]) -> Result<DocLoadRaw, LoadError>
             None => {}
         }
     }
+    // An opaque guide or annotation entry's sid counts toward the
+    // duplicate check like any other (D8).
+    if let Some(carry) = &carry {
+        for &sid in carry.opaque_sids() {
+            if let Some(other) = seen_sids.insert(sid, "an opaque entry".to_string()) {
+                return Err(LoadError::MalformedManifest {
+                    what: format!("duplicate sid {sid} on an opaque entry and {other}"),
+                });
+            }
+        }
+    }
 
     // Attribute dictionaries (manifest v14+, docs/agents/HEW_API.md §8):
     // smuggled below ATTRS_MIN_VERSION is rejected like every other
@@ -6355,6 +6567,7 @@ pub(crate) fn decode_document_raw(bytes: &[u8]) -> Result<DocLoadRaw, LoadError>
         doc_attrs,
         section_plane,
         scenes,
+        carry,
     })
 }
 
@@ -7739,6 +7952,33 @@ impl<'a> ByteReader<'a> {
         let bytes = self.read_bytes::<8>()?;
         Ok(f64::from_le_bytes(bytes))
     }
+
+    /// The version-12 block list (D11), which must end the buffer: a `u32`
+    /// count, then per block a 4-byte tag, a `u64` length and the payload.
+    /// Tags are unique and ascending. Every framing fault (a short or
+    /// overrunning count or length, tags out of order or repeated, bytes
+    /// after the last block) is [`DecodeError::Truncated`]. A count of 0 is
+    /// accepted; the writer never emits one.
+    fn read_block_list(&mut self) -> Result<Vec<GeometryBlock>, DecodeError> {
+        let count = self.read_u32()? as usize;
+        // A block is at least its tag and its length.
+        self.require_items(count, 12)?;
+        let mut blocks: Vec<GeometryBlock> = self.allocate_vec(count)?;
+        for _ in 0..count {
+            let tag = self.read_bytes::<4>()?;
+            if blocks.last().is_some_and(|prev| prev.tag >= tag) {
+                return Err(DecodeError::Truncated);
+            }
+            let len = u64::from_le_bytes(self.read_bytes::<8>()?);
+            let len = usize::try_from(len).map_err(|_| DecodeError::Truncated)?;
+            let bytes = self.read_slice(len)?.to_vec();
+            blocks.push(GeometryBlock { tag, bytes });
+        }
+        if self.pos != self.data.len() {
+            return Err(DecodeError::Truncated);
+        }
+        Ok(blocks)
+    }
 }
 
 #[cfg(test)]
@@ -7862,15 +8102,9 @@ fn read_item_summary_impl<R: Read + Seek>(
     mut zip: zip::ZipArchive<R>,
 ) -> Result<ItemSummary, LoadError> {
     let manifest_bytes = zip_read_entry(&mut zip, "manifest.json")?;
-    let manifest: Manifest =
-        serde_json::from_slice(&manifest_bytes).map_err(|e| LoadError::MalformedManifest {
-            what: e.to_string(),
-        })?;
-    if manifest.format_version == 0 || manifest.format_version > MANIFEST_FORMAT_VERSION {
-        return Err(LoadError::UnsupportedVersion {
-            found: manifest.format_version,
-        });
-    }
+    // The same peek and gates as a full load (D6); carried data plays no
+    // part in a summary.
+    let (manifest, _) = crate::carry::parse_manifest(&manifest_bytes)?;
 
     let first_root_name = manifest.roots.first().and_then(|r| match r.kind.as_str() {
         "object" => manifest

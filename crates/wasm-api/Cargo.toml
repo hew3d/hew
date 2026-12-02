@@ -7,6 +7,15 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The kernel's format probes (future-proof-files D28): test features that
+# exercise the reader for the acceptance playtest. Built only by
+# `HEW_FORMAT_PROBE=1` (app/scripts/build-wasm.mjs) or the `*-probe`
+# flavors of scripts/wasm-flavors.sh. A production build never has it:
+# scripts/check-production-artifacts.mjs scans the release module and
+# `hew-cli` for the probe names.
+format-probe = ["kernel/format-probe"]
+
 [dependencies]
 # The live desktop transport's WASM half (docs/agents/HEW_API.md §11.2): the
 # webview dispatches JSON-RPC frames straight against api::Connection, the
@@ -61,3 +70,6 @@ url.workspace = true
 # Stored `.hewplugin` fixtures for the plugin install exports' tests; the
 # version the kernel already uses.
 zip.workspace = true
+# The kernel's format probes for this package's own tests and nothing else
+# (future-proof-files D28), as the kernel's own self dev-dependency does.
+kernel = { workspace = true, features = ["format-probe"] }

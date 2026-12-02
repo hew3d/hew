@@ -246,6 +246,7 @@ pub(crate) fn occurrence_json(
         // covers the path.
         "frozen": ctx.doc.node_frozen(o.node).is_some(),
     });
+    crate::newer::add_newer(ctx.doc, node_entity(o.node), &mut row);
     if let Some(facts) = facts {
         row["members"] = members_json(ctx, o, facts.include_hidden)?;
         match o.node {

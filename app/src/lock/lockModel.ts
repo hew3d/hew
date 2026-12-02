@@ -23,6 +23,9 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeKind, NodeRef } from '../panels/treeModel'
 import { isDraftKind, nodeEq, nodeKindToNumber } from '../panels/treeModel'
 import { resolveDraft, type PlaneUnitsScene } from '../tools/planeUnits'
+import { sinceLabel } from './sinceLabel'
+
+export { sinceLabel }
 
 /** The scene reads the lock model needs. */
 export type LockScene = Pick<
@@ -38,7 +41,9 @@ export type LockScene = Pick<
   | 'group_ids'
   | 'instance_ids'
   | 'object_ids'
->
+> &
+  // A kernel without the future-proof-files read-only state has neither.
+  Partial<Pick<WasmScene, 'node_frozen_reason' | 'node_newer_json'>>
 
 /** A node kind the kernel can lock (object, group, instance). */
 export function isLockableKind(kind: NodeKind): kind is 'object' | 'group' | 'instance' {
@@ -54,6 +59,110 @@ export function isLocked(scene: Pick<LockScene, 'node_locked'>, node: NodeRef): 
   } catch {
     return false
   }
+}
+
+// ── Why a node is frozen: a lock, or data from a newer Hew ─────────────────
+
+/** Why a node refuses edits. A user lock can be undone from the app; "newer"
+ *  (data this build keeps but cannot edit, future-proof-files D19) cannot. */
+export type FreezeReason = 'lock' | 'newer'
+
+/** A node's own state from a newer Hew (the kernel's `node_newer_json`). */
+export interface NodeNewer {
+  /** Release that introduced the data, as the file says ("9.9.0"); null when unknown. */
+  since: string | null
+  /** The data makes the node read-only in this version. */
+  readonly: boolean
+  /** The node is shown approximately. */
+  approx: boolean
+}
+
+/** The node's own `newer` state, or null when its row holds no newer data. */
+export function nodeNewer(scene: Pick<LockScene, 'node_newer_json'>, node: NodeRef): NodeNewer | null {
+  if (!isLockableKind(node.kind) || typeof scene.node_newer_json !== 'function') return null
+  try {
+    const json = scene.node_newer_json(nodeKindToNumber(node.kind), node.id)
+    if (json === undefined || json === null) return null
+    const raw = JSON.parse(json) as Partial<NodeNewer>
+    return { since: raw.since ?? null, readonly: raw.readonly === true, approx: raw.approx === true }
+  } catch {
+    return null
+  }
+}
+
+/** The higher of two releases, compared number by number; null loses. */
+export function higherSince(a: string | null, b: string | null): string | null {
+  if (a === null) return b
+  if (b === null) return a
+  const pa = a.split('.').map((x) => Number.parseInt(x, 10) || 0)
+  const pb = b.split('.').map((x) => Number.parseInt(x, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0)
+    if (d !== 0) return d > 0 ? a : b
+  }
+  return a
+}
+
+/** Why `node` itself is frozen, or null when it is not. "newer" wins when both
+ *  a lock and newer data apply, as the kernel's refusal does. */
+export function frozenReason(
+  scene: Pick<LockScene, 'node_frozen'> & Partial<Pick<LockScene, 'node_frozen_reason'>>,
+  node: NodeRef,
+): FreezeReason | null {
+  if (isDraftKind(node.kind)) {
+    // A drawing is frozen with its owner: the owner's reason.
+    const cause = frozenCause(scene, node)
+    return cause === null ? null : frozenReason(scene, cause)
+  }
+  if (!isLockableKind(node.kind)) return null
+  try {
+    if (typeof scene.node_frozen_reason === 'function') {
+      const reason = scene.node_frozen_reason(nodeKindToNumber(node.kind), node.id)
+      return reason === 'newer' ? 'newer' : reason === 'lock' ? 'lock' : null
+    }
+    return scene.node_frozen(nodeKindToNumber(node.kind), node.id) === undefined ? null : 'lock'
+  } catch {
+    return null
+  }
+}
+
+/** Frozen by newer data and not by a user lock of its own: Unlock cannot
+ *  help, and Delete is allowed (D20). */
+export function isNewerOnly(scene: LockScene, node: NodeRef): boolean {
+  return frozenReason(scene, node) === 'newer' && !isLocked(scene, node)
+}
+
+/** The release that froze `node` (itself, or the node above that freezes it);
+ *  null when it names none. */
+export function newerSinceFor(scene: LockScene, node: NodeRef): string | null {
+  const own = nodeNewer(scene, node)
+  if (own !== null && own.since !== null) return own.since
+  const cause = frozenCause(scene, node)
+  if (cause !== null) {
+    const above = nodeNewer(scene, cause)
+    if (above !== null) return above.since
+  }
+  return null
+}
+
+/** "This needs Hew 9.9 or later to change. Update Hew to edit it." */
+export function newerNeedsMessage(since: string | null): string {
+  const label = sinceLabel(since)
+  return label === null
+    ? t`This needs a newer Hew to change. Update Hew to edit it.`
+    : t`This needs Hew ${label} or later to change. Update Hew to edit it.`
+}
+
+/** "From Hew 9.9. Read-only in this version." (Object Info) */
+export function newerInfoLine(since: string | null): string {
+  const label = sinceLabel(since)
+  return label === null ? t`From a newer Hew. Read-only in this version.` : t`From Hew ${label}. Read-only in this version.`
+}
+
+/** The padlock's tooltip on a node frozen by newer data. */
+export function newerPadlockTitle(since: string | null): string {
+  const label = sinceLabel(since)
+  return label === null ? t`From a newer Hew` : t`From Hew ${label}`
 }
 
 /** A drawing that belongs to a frozen Object is frozen with it (a free
@@ -97,6 +206,10 @@ export interface LockBlock {
   copies: number
   /** The placement Make Unique would split off, when there is one to offer. */
   uniqueTarget: NodeRef | null
+  /** Why the node refuses: a lock the person can undo, or newer data they cannot. */
+  reason: FreezeReason
+  /** For "newer": the release the data came from, when the file says. */
+  since: string | null
 }
 
 /** Other placements of the shape `instance` is a copy of. */
@@ -150,9 +263,15 @@ export function lockBlockFor(scene: LockScene, node: NodeRef, opts: { shape?: bo
   if (cause === null) {
     if (opts.shape === true && node.kind === 'instance') {
       const shared = sharedShapeCause(scene, node.id)
-      if (shared !== null) return { cause: shared, indirect: true, copies: 0, uniqueTarget: node }
+      if (shared !== null) {
+        const reason = frozenReason(scene, shared) ?? 'lock'
+        return { cause: shared, indirect: true, copies: 0, uniqueTarget: reason === 'newer' ? null : node, reason, since: reason === 'newer' ? newerSinceFor(scene, shared) : null }
+      }
     }
     return null
+  }
+  if (frozenReason(scene, node) === 'newer') {
+    return { cause, indirect: false, copies: 0, uniqueTarget: null, reason: 'newer', since: newerSinceFor(scene, node) }
   }
   return blockForCause(scene, cause)
 }
@@ -161,14 +280,20 @@ export function lockBlockFor(scene: LockScene, node: NodeRef, opts: { shape?: bo
  *  it is a placement (every copy shares its shape's lock); a locked group
  *  above is just one thing. */
 export function blockForCause(scene: LockScene, cause: NodeRef): LockBlock {
+  // A cause that is read-only (newer data) and not user-locked: no Unlock
+  // can help, so the block carries the newer reason and its release.
+  if (frozenReason(scene, cause) === 'newer') {
+    return { cause, indirect: false, copies: 0, uniqueTarget: null, reason: 'newer', since: newerSinceFor(scene, cause) }
+  }
   const placement = cause.kind === 'instance' ? cause : null
   const copies = placement !== null ? otherCopies(scene, placement.id) : 0
   const uniqueTarget = placement !== null && copies > 0 && isLocked(scene, placement) ? placement : null
-  return { cause, indirect: false, copies, uniqueTarget }
+  return { cause, indirect: false, copies, uniqueTarget, reason: 'lock', since: null }
 }
 
 /** The "Locked" line for a block, in plain words. */
-export function lockedMessage(block: Pick<LockBlock, 'copies' | 'indirect'>): string {
+export function lockedMessage(block: Pick<LockBlock, 'copies' | 'indirect'> & Partial<Pick<LockBlock, 'reason' | 'since'>>): string {
+  if (block.reason === 'newer') return newerNeedsMessage(block.since ?? null)
   if (block.indirect) return t`Also used in a locked group`
   if (block.copies === 1) return t`Both copies are locked`
   if (block.copies > 1) {
@@ -183,14 +308,70 @@ export function leftAloneMessage(count: number): string {
   return plural(count, { one: '# locked item was left alone.', other: '# locked items were left alone.' })
 }
 
+/** Every frozen node under `group`, depth first. */
+function frozenDescendants(scene: LockScene, group: NodeRef): NodeRef[] {
+  const out: NodeRef[] = []
+  if (group.kind !== 'group') return out
+  const seen = new Set<bigint>()
+  const walk = (id: bigint): void => {
+    if (seen.has(id)) return
+    seen.add(id)
+    let members
+    try {
+      members = scene.group_members(id)
+    } catch {
+      return
+    }
+    for (const m of members) {
+      const ref: NodeRef = { kind: m.kind as NodeKind, id: m.id }
+      if (frozenCause(scene, ref) !== null) out.push(ref)
+      if (ref.kind === 'group') walk(ref.id)
+    }
+  }
+  walk(group.id)
+  return out
+}
+
+/** "{n} items need Hew {since} and were left where they are." */
+export function leftNewerMessage(count: number, since: string | null): string {
+  const label = sinceLabel(since)
+  if (label === null) {
+    return plural(count, {
+      one: '# item needs a newer Hew and was left where it is.',
+      other: '# items need a newer Hew and were left where they are.',
+    })
+  }
+  return plural(count, {
+    one: `# item needs Hew ${label} and was left where it is.`,
+    other: `# items need Hew ${label} and were left where they are.`,
+  })
+}
+
 /** What a command that ran on the rest says about the nodes it left behind: a
  *  node that is itself locked counts as a locked item; an unlocked group that
- *  merely HOLDS something locked is said plainly, not called locked. */
+ *  merely HOLDS something locked is said plainly, not called locked. Items
+ *  held back by newer data get their own sentence naming the release. */
 export function leftBehindMessage(scene: LockScene, left: readonly NodeRef[]): string {
-  const locked = left.filter((n) => frozenCause(scene, n) !== null).length
-  const holding = left.length - locked
+  let locked = 0
+  let holding = 0
+  let newer = 0
+  let since: string | null = null
+  for (const n of left) {
+    const own = frozenCause(scene, n) !== null
+    // What freezes it, or (for a group that holds frozen members) what they are.
+    const reasons = own
+      ? [{ node: n, reason: frozenReason(scene, n) }]
+      : frozenDescendants(scene, n).map((d) => ({ node: d, reason: isLocked(scene, d) ? ('lock' as const) : frozenReason(scene, d) }))
+    const onlyNewer = reasons.length > 0 && reasons.every((r) => r.reason === 'newer') && !(own && isLocked(scene, n))
+    if (onlyNewer) {
+      newer++
+      for (const r of reasons) since = higherSince(since, newerSinceFor(scene, r.node))
+    } else if (own) locked++
+    else holding++
+  }
   const parts: string[] = []
   if (locked > 0) parts.push(leftAloneMessage(locked))
+  if (newer > 0) parts.push(leftNewerMessage(newer, since))
   if (holding > 0) {
     parts.push(
       plural(holding, {
@@ -230,7 +411,12 @@ export function parseLockedHintCode(code: string | undefined): LockedHintTarget 
 /** Whether a toast code marks a lock toast: a locked hint or the kernel's own
  *  locked refusal. There is only ever one such toast on screen. */
 export function isLockToastCode(code: string | null | undefined): boolean {
-  return (code !== undefined && code !== null && code.startsWith(LOCKED_HINT_PREFIX)) || isLockRefusalCode(code)
+  return (code !== undefined && code !== null && code.startsWith(LOCKED_HINT_PREFIX)) || isLockRefusalCode(code) || isNewerRefusalCode(code)
+}
+
+/** The kernel's refusal codes that mean "this needs a newer Hew". */
+export function isNewerRefusalCode(code: string | null | undefined): boolean {
+  return code === 'NewerNode' || code === 'NewerNodeViaSharedShape'
 }
 
 /** The kernel's refusal codes that mean "locked". */
@@ -261,7 +447,10 @@ export function lockToastSteps(
   code: string | undefined,
   selection: readonly NodeRef[],
 ): LockToastStep[] | undefined {
+  // Newer data cannot be unlocked or split off: the toast has no buttons.
+  if (isNewerRefusalCode(code)) return undefined
   let target = parseLockedHintCode(code)
+  if (target !== null && frozenReason(scene, target.node) === 'newer') return undefined
   if (target === null && isLockRefusalCode(code)) {
     for (const n of selection) {
       const cause = frozenCause(scene, n)
@@ -278,6 +467,7 @@ export function lockToastSteps(
   if (target === null) return undefined
   if (target.indirect) {
     const holder = target.node.kind === 'instance' ? sharedShapeCause(scene, target.node.id) : null
+    if (holder !== null && frozenReason(scene, holder) === 'newer') return undefined
     const unique: LockToastStep = { action: 'make-unique', node: target.node }
     return holder !== null ? [unique, { action: 'unlock', node: holder }] : [unique]
   }
@@ -320,7 +510,14 @@ export function lockHintForPick(
   opts: { shape?: boolean } = {},
 ): LockHint | null {
   const node: NodeRef = instance !== undefined ? { kind: 'instance', id: instance } : { kind: 'object', id: object }
-  return lockHintFor(scene, node, opts)
+  const hint = lockHintFor(scene, node, opts)
+  if (hint !== null || instance === undefined || opts.shape !== true) return hint
+  // A placement of a definition holding data from a newer Hew is not frozen
+  // itself (D19), but the shape under it is: the picked Object is a member
+  // of the definition, and answers for it.
+  const member: NodeRef = { kind: 'object', id: object }
+  if (frozenReason(scene, member) !== 'newer') return null
+  return lockHintFor(scene, member, opts)
 }
 
 // ── The selection split: locked items are left behind ─────────────────────
@@ -357,24 +554,46 @@ export interface SelectionSplit {
   left: NodeRef[]
 }
 
+/** How a command meets frozen nodes. */
+export interface GateOptions {
+  /** A group holding a frozen member is blocked too (Move, Delete, Group). */
+  descendants?: boolean
+  /** The command is Delete: a node frozen only by newer data may go (D20),
+   *  as long as nothing above it is frozen and nothing frozen under it is
+   *  locked by the person. */
+  deleting?: boolean
+}
+
+/** Whether Delete must leave `node` alone: it is locked, frozen from above,
+ *  or holds a locked member. Newer-only freezes do not block it. */
+export function deleteBlocked(scene: LockScene, node: NodeRef, opts: GateOptions = {}): boolean {
+  if (frozenCause(scene, node) !== null) {
+    if (isLocked(scene, node)) return true
+    if (frozenReason(scene, node) !== 'newer') return true
+    if (containerFreezeCause(scene, node) !== null) return true
+  }
+  if (opts.descendants === true && node.kind === 'group') {
+    return frozenDescendants(scene, node).some((d) => isLocked(scene, d) || frozenReason(scene, d) !== 'newer')
+  }
+  return false
+}
+
+function blockedFor(scene: LockScene, node: NodeRef, opts: GateOptions): boolean {
+  if (opts.deleting === true) return deleteBlocked(scene, node, opts)
+  const frozen = frozenCause(scene, node) !== null
+  return frozen || (opts.descendants === true && hasFrozenDescendant(scene, node))
+}
+
 /**
  * Splits a selection for a command that runs on what it can: a frozen node
  * is left behind, and so is a group holding a frozen member when
  * `descendants` is set (Move, Delete, Group). Drawing and any other kind the
  * kernel cannot lock stay in `go`; the kernel's own refusal is the backstop.
  */
-export function splitLocked(
-  scene: LockScene,
-  nodes: readonly NodeRef[],
-  opts: { descendants?: boolean } = {},
-): SelectionSplit {
+export function splitLocked(scene: LockScene, nodes: readonly NodeRef[], opts: GateOptions = {}): SelectionSplit {
   const go: NodeRef[] = []
   const left: NodeRef[] = []
-  for (const n of nodes) {
-    const frozen = frozenCause(scene, n) !== null
-    const blocked = frozen || (opts.descendants === true && hasFrozenDescendant(scene, n))
-    ;(blocked ? left : go).push(n)
-  }
+  for (const n of nodes) (blockedFor(scene, n, opts) ? left : go).push(n)
   return { go, left }
 }
 
@@ -383,7 +602,8 @@ export function splitLocked(
  *  it (a locked group above) is not: the copy would rewrite that container. */
 export function copyAllowed(scene: LockScene, node: NodeRef): boolean {
   if (frozenCause(scene, node) === null) return true
-  return isLocked(scene, node) && containerFreezeCause(scene, node) === null
+  // Data from a newer Hew freezes the node, not the copy: the copy is plain.
+  return (isLocked(scene, node) || frozenReason(scene, node) === 'newer') && containerFreezeCause(scene, node) === null
 }
 
 /**
@@ -417,9 +637,10 @@ export function containerFreezeCause(scene: LockScene, node: NodeRef): NodeRef |
 export function firstBlocked(
   scene: LockScene,
   nodes: readonly NodeRef[],
-  opts: { descendants?: boolean } = {},
+  opts: GateOptions = {},
 ): { node: NodeRef; block: LockBlock } | null {
   for (const n of nodes) {
+    if (opts.deleting === true && !deleteBlocked(scene, n, opts)) continue
     const direct = lockBlockFor(scene, n)
     if (direct !== null) return { node: n, block: direct }
     if (opts.descendants === true && hasFrozenDescendant(scene, n)) {
@@ -463,11 +684,7 @@ export type GateOutcome =
  * runs on `go`; say `leftBehindMessage(scene, left)` once), 'refused' when
  * everything is locked (do nothing; toast the "Locked." line).
  */
-export function gateSelection(
-  scene: LockScene,
-  nodes: readonly NodeRef[],
-  opts: { descendants?: boolean } = {},
-): GateOutcome {
+export function gateSelection(scene: LockScene, nodes: readonly NodeRef[], opts: GateOptions = {}): GateOutcome {
   const { go, left } = splitLocked(scene, nodes, opts)
   if (left.length === 0) return { kind: 'clear', go }
   if (go.length === 0) {
@@ -485,7 +702,7 @@ export function gateSelection(
 export function gateAllOperands(
   scene: LockScene,
   nodes: readonly NodeRef[],
-  opts: { descendants?: boolean } = {},
+  opts: GateOptions = {},
 ): { node: NodeRef; block: LockBlock } | null {
   return firstBlocked(scene, nodes, opts)
 }

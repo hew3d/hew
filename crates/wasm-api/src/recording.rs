@@ -607,6 +607,10 @@ pub enum RecordedCall {
     /// `set_node_user_hidden(kind, id, hidden)` — persisted view state
     /// (manifest v6), same rationale as [`RecordedCall::SetTagHidden`].
     SetNodeUserHidden { kind: u8, id: u64, hidden: bool },
+    /// `discard_leftovers()` — not undoable, but it changes what a save
+    /// writes (future-proof-files D27), so it must replay for the saved
+    /// bytes to match. Additive variant.
+    DiscardLeftovers,
     /// `set_camera_state(projection, fov_deg, parallel_height, eye, target, up)` — the
     /// camera's working view (docs/design/camera.md §5): not undoable, but
     /// persisted with the document (manifest v13), same rationale as

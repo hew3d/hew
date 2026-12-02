@@ -27,6 +27,15 @@
 #   use-node <production|preview>
 #       copy the Node package into tools/replay-runner/pkg-node.
 #
+# The playtest's kernel (docs/design/future-proof-files.md D28) is a third
+# axis: `production-probe` and `preview-probe` are the same flavors built with
+# the kernel's `format-probe` cargo feature, into their own directories and
+# their own cargo target directory, with a `format-probe-build` stamp ("1")
+# beside the package. `build`, `use` and `use-node` take them like any other
+# flavor. They are for the acceptance playtest only: the gate never builds
+# one, and scripts/check-format-probe.mjs fails a release module that holds
+# a probe.
+#
 # A missing flavor is an error, never a fallback to whatever is in the slot.
 set -euo pipefail
 
@@ -43,11 +52,12 @@ case "${CARGO_TARGET_DIR:-}" in
   /*) PREVIEW_TARGET="$CARGO_TARGET_DIR/preview" ;;
   *) PREVIEW_TARGET="$PWD/$CARGO_TARGET_DIR/preview" ;;
 esac
+PROBE_TARGET="$(dirname "$PREVIEW_TARGET")/probe"
 
 die() { echo "wasm-flavors: $*" >&2; exit 1; }
 
 flavor_ok() {
-  case "$1" in production|preview) ;; *) die "flavor must be production or preview, not '$1'" ;; esac
+  case "$1" in production|preview|production-probe|preview-probe) ;; *) die "flavor must be production, preview, production-probe or preview-probe, not '$1'" ;; esac
 }
 
 copy_into() { # <from> <to> <a file only a finished build leaves in <from>>
@@ -75,15 +85,29 @@ case "$cmd" in
     out="$STASH/$flavor/$target"
     rm -rf "$out"
     # NB: wasm-pack's --out-dir is relative to the crate dir.
-    if [ "$flavor" = preview ]; then
-      # Its own cargo target directory, so the two flavors do not overwrite
-      # each other's artifacts and an unchanged kernel is not recompiled.
-      HEW_PREVIEW=1 CARGO_TARGET_DIR="$PREVIEW_TARGET" wasm-pack build crates/wasm-api --target "$target" "$@" --out-dir "../../$out"
-      echo 1 > "$out/preview-build"
-    else
-      env -u HEW_PREVIEW wasm-pack build crates/wasm-api --target "$target" "$@" --out-dir "../../$out"
-      echo 0 > "$out/preview-build"
-    fi
+    case "$flavor" in
+      preview)
+        # Its own cargo target directory, so the two flavors do not overwrite
+        # each other's artifacts and an unchanged kernel is not recompiled.
+        HEW_PREVIEW=1 CARGO_TARGET_DIR="$PREVIEW_TARGET" wasm-pack build crates/wasm-api --target "$target" "$@" --out-dir "../../$out"
+        echo 1 > "$out/preview-build"
+        ;;
+      production)
+        env -u HEW_PREVIEW wasm-pack build crates/wasm-api --target "$target" "$@" --out-dir "../../$out"
+        echo 0 > "$out/preview-build"
+        ;;
+      preview-probe)
+        # wasm-pack passes what follows `--` to cargo.
+        HEW_PREVIEW=1 CARGO_TARGET_DIR="$PROBE_TARGET/preview" wasm-pack build crates/wasm-api --target "$target" "$@" --out-dir "../../$out" -- --features format-probe
+        echo 1 > "$out/preview-build"
+        echo 1 > "$out/format-probe-build"
+        ;;
+      production-probe)
+        env -u HEW_PREVIEW CARGO_TARGET_DIR="$PROBE_TARGET/production" wasm-pack build crates/wasm-api --target "$target" "$@" --out-dir "../../$out" -- --features format-probe
+        echo 0 > "$out/preview-build"
+        echo 1 > "$out/format-probe-build"
+        ;;
+    esac
     case " $* " in *" --no-opt "*) : > "$out/no-opt" ;; esac
     echo "wasm-flavors: built $flavor/$target"
     ;;
@@ -111,6 +135,6 @@ case "$cmd" in
     echo "wasm-flavors: tools/replay-runner/pkg-node is the $flavor module"
     ;;
   *)
-    die "usage: scripts/wasm-flavors.sh build <production|preview> <web|nodejs> [--no-opt] | build-viewer [--no-opt] | use <flavor> | use-node <flavor>"
+    die "usage: scripts/wasm-flavors.sh build <production|preview|production-probe|preview-probe> <web|nodejs> [--no-opt] | build-viewer [--no-opt] | use <flavor> | use-node <flavor>"
     ;;
 esac

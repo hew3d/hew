@@ -743,3 +743,69 @@ describe('DocumentTree — padlocks and drag rules for locked rows (OW-1)', () =
     fireEvent(window, new MouseEvent('pointerup', { clientX: 60, clientY: 60 }))
   })
 })
+
+describe('DocumentTree — padlock on a node from a newer Hew (future-proof-files D19, section 5)', () => {
+  beforeEach(() => {
+    document.elementFromPoint = () => null
+    Element.prototype.scrollIntoView = () => {}
+  })
+  const g = (id: number, kind: 'object' | 'group' | 'instance' = 'object') => ({ kind, id: BigInt(id) })
+  // Object 1 is read-only (newer data) alone; object 2 is read-only and also
+  // locked by the person; object 3 is free.
+  function newerScene() {
+    return makeScene({
+      top_level_nodes: () => [g(1), g(2), g(3)],
+      object_ids: () => [1n, 2n, 3n],
+      group_ids: () => [],
+      instance_ids: () => [],
+      object_name: (id: bigint) => `Box ${id}`,
+      node_locked: (kind: number, id: bigint) => kind === 0 && id === 2n,
+      node_frozen: (kind: number, id: bigint) => (kind === 0 && (id === 1n || id === 2n) ? g(Number(id)) : undefined),
+      node_frozen_reason: (kind: number, id: bigint) => (kind === 0 && (id === 1n || id === 2n) ? 'newer' : undefined),
+      node_newer_json: (kind: number, id: bigint) =>
+        kind === 0 && (id === 1n || id === 2n) ? JSON.stringify({ since: '9.9.0', readonly: true, approx: false }) : undefined,
+    })
+  }
+
+  it('shows a disabled padlock "From Hew 9.9" on a newer-only row, and one that still unlocks on a locked newer row', () => {
+    const onUnlock = vi.fn()
+    render(<DocumentTree {...baseProps} scene={newerScene()} onSelect={vi.fn()} onUnlock={onUnlock} />)
+    const locks = screen.getAllByTestId('outliner-lock') as HTMLButtonElement[]
+    expect(locks.map((l) => l.getAttribute('data-lock-state'))).toEqual(['newer', 'own'])
+    expect(locks[0].disabled).toBe(true)
+    expect(locks[0].title).toBe('From Hew 9.9')
+    fireEvent.click(locks[0])
+    expect(onUnlock).not.toHaveBeenCalled()
+    // R and user-locked: the click unlocks the user lock; the tooltip is the same.
+    expect(locks[1].disabled).toBe(false)
+    expect(locks[1].title).toBe('From Hew 9.9')
+    fireEvent.click(locks[1])
+    expect(onUnlock).toHaveBeenCalledWith(g(2))
+  })
+
+  it('a newer-only row inside a user-locked group: the padlock unlocks the group above', () => {
+    const onUnlock = vi.fn()
+    const scene = makeScene({
+      top_level_nodes: () => [g(10, 'group')],
+      object_ids: () => [1n],
+      group_ids: () => [10n],
+      instance_ids: () => [],
+      object_name: (id: bigint) => `Box ${id}`,
+      group_name: () => 'Locked group',
+      group_members: (id: bigint) => (id === 10n ? [g(1)] : []),
+      node_parent: (kind: number, id: bigint) => (kind === 0 && id === 1n ? 10n : undefined),
+      node_locked: (kind: number, id: bigint) => kind === 1 && id === 10n,
+      node_frozen: (kind: number, id: bigint) => (kind === 1 && id === 10n ? g(10, 'group') : kind === 0 && id === 1n ? g(1) : undefined),
+      node_frozen_reason: (kind: number, id: bigint) => (kind === 1 && id === 10n ? 'lock' : kind === 0 && id === 1n ? 'newer' : undefined),
+      node_newer_json: (kind: number, id: bigint) =>
+        kind === 0 && id === 1n ? JSON.stringify({ since: '9.9.0', readonly: true, approx: false }) : undefined,
+    })
+    render(<DocumentTree {...baseProps} scene={scene} onSelect={vi.fn()} onUnlock={onUnlock} selectedIds={[g(1)]} />)
+    const locks = screen.getAllByTestId('outliner-lock') as HTMLButtonElement[]
+    const inner = locks[locks.length - 1]
+    expect(inner.getAttribute('data-lock-state')).toBe('inherited')
+    expect(inner.disabled).toBe(false)
+    fireEvent.click(inner)
+    expect(onUnlock).toHaveBeenCalledWith(g(10, 'group'))
+  })
+})

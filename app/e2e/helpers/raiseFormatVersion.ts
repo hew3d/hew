@@ -1,6 +1,8 @@
 /**
  * A copy of a `.hew` file that claims to come from a newer Hew: the same
- * container with the manifest's `format_version` raised by one. A `.hew` is a
+ * container with the manifest's `format_version` set to 99, far past any
+ * container this build reads, and no `needs_hew` (so the refusal carries no
+ * release). A `.hew` is a
  * stored (uncompressed) zip, so the entry is rewritten in place and the zip
  * rebuilt with every other entry's bytes untouched. Nothing else in the
  * manifest changes, not even its formatting.
@@ -41,9 +43,9 @@ export function formatVersionOf(hew: Uint8Array): number {
   return (JSON.parse(new TextDecoder().decode(manifest[1])) as { format_version: number }).format_version
 }
 
-/** `hew` with its manifest's `format_version` raised by one. */
+/** `hew` with its manifest's `format_version` set to 99. */
 export function raiseFormatVersion(hew: Uint8Array): Uint8Array {
-  const next = formatVersionOf(hew) + 1
+  const next = 99
   return storedZip(
     readStoredZip(hew).map(([name, data]) => {
       if (name !== 'manifest.json') return [name, data] as const

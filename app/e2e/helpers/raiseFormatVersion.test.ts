@@ -9,9 +9,9 @@ const fixture = new Uint8Array(
 )
 
 describe('raiseFormatVersion', () => {
-  it('raises the manifest version by one and leaves every other byte alone', () => {
+  it('sets the manifest version to 99 and leaves every other byte alone', () => {
     const raised = raiseFormatVersion(fixture)
-    expect(formatVersionOf(raised)).toBe(formatVersionOf(fixture) + 1)
+    expect(formatVersionOf(raised)).toBe(99)
     const before = readStoredZip(fixture)
     const after = readStoredZip(raised)
     expect(after.map(([name]) => name)).toEqual(before.map(([name]) => name))
@@ -21,7 +21,7 @@ describe('raiseFormatVersion', () => {
     const text = (entries: [string, Uint8Array][]): string =>
       new TextDecoder().decode(entries.find(([name]) => name === 'manifest.json')![1])
     expect(text(after)).toBe(
-      text(before).replace(`"format_version": ${formatVersionOf(fixture)}`, `"format_version": ${formatVersionOf(fixture) + 1}`),
+      text(before).replace(`"format_version": ${formatVersionOf(fixture)}`, `"format_version": 99`),
     )
   })
 })

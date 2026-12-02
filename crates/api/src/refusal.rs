@@ -51,13 +51,28 @@ impl Refusal {
                 via_shared_shape: true,
                 ..
             } => LOCKED_VIA_SHARED_SHAPE,
+            DocumentError::NewerNode {
+                via_shared_shape: true,
+                ..
+            } => NEWER_VIA_SHARED_SHAPE,
             _ => code.as_str(),
         };
-        let explanation = ui_copy(copy_code)
+        let mut explanation = ui_copy(copy_code)
+            // A newer node's copy without a `{since}` sentence names no
+            // release; the kernel's own text does.
+            .filter(|c| !matches!(e, DocumentError::NewerNode { .. }) || c.contains("{since}"))
             .map(str::to_string)
             .unwrap_or_else(|| e.to_string());
+        // The copy for a newer node names the release: `{since}`, shown as
+        // major.minor (future-proof-files D24).
+        if let DocumentError::NewerNode { since, .. } = e {
+            explanation =
+                explanation.replace("{since}", &format!("{}.{}", since.major, since.minor));
+        }
         let locked_cause = match e {
-            DocumentError::LockedNode { node, .. } => Some(Box::new(*node)),
+            DocumentError::LockedNode { node, .. } | DocumentError::NewerNode { node, .. } => {
+                Some(Box::new(*node))
+            }
             _ => None,
         };
         Refusal {
@@ -176,6 +191,15 @@ fn refusal_detail(e: &DocumentError) -> serde_json::Value {
         DocumentError::LockedNode {
             via_shared_shape, ..
         } => serde_json::json!({ "via_shared_shape": via_shared_shape }),
+        // As `LockedNode`, plus the release that can edit it.
+        DocumentError::NewerNode {
+            since,
+            via_shared_shape,
+            ..
+        } => serde_json::json!({
+            "via_shared_shape": via_shared_shape,
+            "since": since.to_string(),
+        }),
         _ => serde_json::json!({}),
     }
 }
@@ -184,6 +208,10 @@ fn refusal_detail(e: &DocumentError) -> serde_json::Value {
 /// (`app/src/kernelErrors.ts`): not a kernel variant, a second sentence
 /// for [`DocumentError::LockedNode`] when `via_shared_shape` is set.
 const LOCKED_VIA_SHARED_SHAPE: &str = "LockedNodeViaSharedShape";
+
+/// The same for [`DocumentError::NewerNode`] (a shape that is also used
+/// inside something frozen by data from a newer Hew).
+const NEWER_VIA_SHARED_SHAPE: &str = "NewerNodeViaSharedShape";
 
 /// The error's variant code: the leading alphanumeric run of its `Debug`
 /// form — the innermost variant name for delegating variants is NOT
@@ -273,14 +301,25 @@ pub fn explanation_for(refusal_name: &str) -> Option<&'static str> {
 
 /// [`explanation_for`] as the published reference states it: the UI table's
 /// copy whatever the build, so the generated API reference is the same in a
-/// preview and a production build.
-pub fn reference_explanation_for(refusal_name: &str) -> Option<&'static str> {
+/// preview and a production build. A newer node's `{since}` placeholder
+/// reads "the Hew release named in `detail.since`" here, since the
+/// reference has no one release to name.
+pub fn reference_explanation_for(refusal_name: &str) -> Option<String> {
     refusal_copy_gen::ui_copy(&pascal_case(refusal_name))
+        .map(|c| c.replace("Hew {since}", "the Hew release named in `detail.since`"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The published reference never shows a raw `{...}` template.
+    #[test]
+    fn the_reference_copy_for_newer_node_has_no_placeholder() {
+        let text = reference_explanation_for("newer_node").expect("copy");
+        assert!(!text.contains('{'), "{text}");
+        assert!(text.contains("detail.since"), "{text}");
+    }
 
     #[test]
     fn machine_names_are_snake_case_variant_names() {
@@ -335,6 +374,36 @@ mod tests {
                 "Locked. Unlock it to change it."
             };
             assert_eq!(r.explanation, copy);
+        }
+    }
+
+    /// A node frozen by newer data answers `newer_node` with the release
+    /// in `detail`; the copy is the UI table's sentence with the release as
+    /// major.minor.
+    #[test]
+    fn a_newer_node_refusal_names_the_release() {
+        let node = kernel::NodeId::Object(kernel::ObjectId::default());
+        for via in [false, true] {
+            let r = Refusal::from_document_error(&DocumentError::NewerNode {
+                node,
+                since: kernel::carry::Since {
+                    major: 9,
+                    minor: 9,
+                    patch: 0,
+                },
+                via_shared_shape: via,
+            });
+            assert_eq!(r.name, "newer_node");
+            assert_eq!(r.detail["via_shared_shape"], via);
+            assert_eq!(r.detail["since"], "9.9.0");
+            assert!(r.explanation.contains("9.9"), "{}", r.explanation);
+            assert!(!r.explanation.contains("{since}"), "{}", r.explanation);
+            let sentence = if via {
+                "This shape is also used by something from Hew 9.9. Update Hew to change it."
+            } else {
+                "This needs Hew 9.9 or later to change. Update Hew to edit it."
+            };
+            assert_eq!(r.explanation, sentence);
         }
     }
 

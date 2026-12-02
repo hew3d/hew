@@ -212,10 +212,10 @@ describe('loadErrorKind (D27)', () => {
     expect(loadErrorKind(thrown)).toBe('not-hew')
   })
 
-  it('classes a copy whose format_version is raised by one as newer', () => {
+  it('classes a copy whose format_version is 99 as newer', () => {
     const raised = raiseFormatVersion(fixture)
-    // The precondition: the copy claims exactly one version more than the fixture.
-    expect(formatVersionOf(raised)).toBe(formatVersionOf(fixture) + 1)
+    // The precondition: the copy claims format version 99.
+    expect(formatVersionOf(raised)).toBe(99)
     const thrown = thrownBy(raised)
     expect(loadErrorKind(thrown)).toBe('newer')
   })

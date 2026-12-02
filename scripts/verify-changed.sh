@@ -161,6 +161,13 @@ if has '^(crates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|clippy\.toml$|
   fi
 fi
 
+# The previous-release gate (crates/release-gate) reads what the kernel
+# writes, so a kernel edit, or an edit to the gate itself, runs it.
+if has '^(crates/kernel/|crates/release-gate/|scripts/release-gate\.sh$)'; then
+  step "scripts/verify.sh gate (previous-release gate)"
+  scripts/verify.sh gate
+fi
+
 # ---------------------------------------------------------------------------
 # Web app
 # ---------------------------------------------------------------------------

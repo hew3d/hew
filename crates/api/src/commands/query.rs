@@ -516,6 +516,7 @@ fn scene(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         "materials": materials,
         "tags": tags,
         "components": components,
+        "newer_data": crate::newer::newer_data_value(&ctx.doc.newer_data()),
     }))
 }
 
@@ -555,7 +556,7 @@ fn entity(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             let material_default = obj
                 .default_material()
                 .and_then(|m| public_of(ctx, &EntityRef::Material(m)));
-            Ok(json!({
+            let mut row = json!({
                 "kind": "object",
                 "id": p.id,
                 "name": ctx.doc.object_name(oid),
@@ -568,7 +569,9 @@ fn entity(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
                 "smooth_level": ctx.doc.smooth_level(oid),
                 "locked": ctx.doc.node_locked(NodeId::Object(oid)),
                 "frozen": ctx.doc.node_frozen(NodeId::Object(oid)).is_some(),
-            }))
+            });
+            crate::newer::add_newer(ctx.doc, EntityRef::Object(oid), &mut row);
+            Ok(row)
         }
         EntityRef::Sketch(sid) => {
             ctx.doc.sketch(sid).ok_or_else(|| unknown_entity(&p.id))?;
@@ -585,14 +588,16 @@ fn entity(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             for m in members {
                 member_json.push(node_ref_json(ctx, m)?);
             }
-            Ok(json!({
+            let mut row = json!({
                 "kind": "group",
                 "id": p.id,
                 "name": ctx.doc.group_name(gid),
                 "members": member_json,
                 "locked": ctx.doc.node_locked(NodeId::Group(gid)),
                 "frozen": ctx.doc.node_frozen(NodeId::Group(gid)).is_some(),
-            }))
+            });
+            crate::newer::add_newer(ctx.doc, EntityRef::Group(gid), &mut row);
+            Ok(row)
         }
         EntityRef::Component(cid) => {
             let members = ctx
@@ -629,7 +634,7 @@ fn entity(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
                     member_nodes.push(node_ref_json(ctx, m)?);
                 }
             }
-            Ok(json!({
+            let mut row = json!({
                 "kind": "component",
                 "id": p.id,
                 "name": ctx.doc.component_name(cid),
@@ -638,7 +643,9 @@ fn entity(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
                 "bounds_local": ctx.doc.definition_bounds(cid).map(bbox_json),
                 "instances": instance_ids,
                 "locked": ctx.doc.component_locked(cid),
-            }))
+            });
+            crate::newer::add_newer(ctx.doc, EntityRef::Component(cid), &mut row);
+            Ok(row)
         }
         EntityRef::Instance(iid) => {
             let def = ctx
@@ -659,7 +666,7 @@ fn entity(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
                 .instance_material(iid)
                 .flatten()
                 .and_then(|m| public_of(ctx, &EntityRef::Material(m)));
-            Ok(json!({
+            let mut row = json!({
                 "kind": "instance",
                 "id": p.id,
                 "def": public_of_or_internal(ctx, &EntityRef::Component(def))?,
@@ -679,7 +686,9 @@ fn entity(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
                 "material_effective": material,
                 "locked": ctx.doc.node_locked(NodeId::Instance(iid)),
                 "frozen": ctx.doc.node_frozen(NodeId::Instance(iid)).is_some(),
-            }))
+            });
+            crate::newer::add_newer(ctx.doc, EntityRef::Instance(iid), &mut row);
+            Ok(row)
         }
         EntityRef::Guide(gid) => {
             let g = *ctx.doc.guide(gid).ok_or_else(|| unknown_entity(&p.id))?;

@@ -59,6 +59,10 @@ preview_crates() {
 #           app/src/wasm/pkg-viewer beside it)
 #   tauri   Tauri host crate fmt, then clippy and tests in both builds
 #           (needs app/dist from the web lane)
+#   gate    the previous-release gate (D30): this tree's kernel against the
+#           previous release's, extracted from its tag
+#           (scripts/release-gate.sh). Needs the tag in the local clone;
+#           CI fetches tags for it
 #   wall    the production build's wall tests alone (Rust and Tauri): the
 #           cheap part of the production half, for a caller that skips the
 #           rest (scripts/verify-full.sh SKIP_VERIFY=1)
@@ -71,8 +75,8 @@ if [ "${1:-}" = "--changed" ]; then
 fi
 LANE="${1:-all}"
 case "$LANE" in
-  all|rust|wasm|web|tauri|wall) ;;
-  *) echo "usage: scripts/verify.sh [rust|wasm|web|tauri|wall] | --changed [base]" >&2; exit 2 ;;
+  all|rust|gate|wasm|web|tauri|wall) ;;
+  *) echo "usage: scripts/verify.sh [rust|gate|wasm|web|tauri|wall] | --changed [base]" >&2; exit 2 ;;
 esac
 lane() { [ "$LANE" = "all" ] || [ "$LANE" = "$1" ]; }
 
@@ -136,12 +140,22 @@ if lane rust; then
   HEW_PREVIEW=1 CARGO_TARGET_DIR="$PREVIEW_TARGET" cargo test -p plugin-host --all-features
 fi
 
+if lane gate; then
+  echo "=== previous-release gate (kernel vs the previous release's kernel) ==="
+  scripts/release-gate.sh
+fi
+
 # Only when asked for by name: the rust and tauri lanes already run these.
 if [ "$LANE" = "wall" ]; then
   echo "=== production wall tests (Rust) ==="
   cargo test -p api --test preview_wall
   cargo test -p hew-cli --test preview_wall
   cargo test -p wasm-api --lib preview_wall
+  # The kernel's format probes (D28 of the future-proof-files design) are on
+  # in every workspace test run; a plain `-p` build must not have them.
+  echo "=== production wall: no format probe in hew-cli ==="
+  cargo build -p hew-cli
+  node scripts/check-format-probe.mjs --cli "${CARGO_TARGET_DIR:-target}/debug/hew-cli"
   echo "=== production wall tests (Tauri native menu) ==="
   node shells/tauri/scripts/stage-cli-sidecar.mjs
   cargo test --manifest-path shells/tauri/src-tauri/Cargo.toml preview_menu

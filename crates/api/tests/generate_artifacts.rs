@@ -75,6 +75,21 @@ fn api_reference_regenerates_byte_identically() {
     check_or_write(&repo_root().join("docs/API_REFERENCE.gen.md"), &fresh);
 }
 
+/// The published reference shows no raw `{since}` template for
+/// `newer_node`.
+#[test]
+fn api_reference_newer_node_has_no_placeholder() {
+    let fresh = generate_api_reference(&Registry::reference());
+    let lines: Vec<&str> = fresh
+        .lines()
+        .filter(|l| l.starts_with("- `newer_node`"))
+        .collect();
+    assert!(!lines.is_empty());
+    for l in lines {
+        assert!(!l.contains('{'), "{l}");
+    }
+}
+
 /// Three plugin commands covering a plain object, the defaulted empty
 /// schemas, and a dotted local id.
 fn plugin_types_fixture() -> Vec<plugin_manifest::CommandContribution> {

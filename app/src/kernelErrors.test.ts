@@ -458,3 +458,29 @@ describe('isErrorLevelCode', () => {
     }
   })
 })
+
+describe('refusals that name a release (future-proof-files D23, D24)', () => {
+  it('UnsupportedVersion names the Hew that opens the file, in full', () => {
+    const raw = 'UnsupportedVersion: this file uses format version 35, newer than this build reads (needs Hew 1.6.0)'
+    expect(friendlyErrorText(new Error(raw))).toBe('This file needs Hew 1.6.0 or later. Update Hew and try again.')
+  })
+
+  it('UnsupportedVersion without one keeps today\'s wording', () => {
+    expect(friendlyErrorText(new Error('UnsupportedVersion: newer file'))).toBe(
+      'This file needs a newer version of Hew than this one. Update Hew and try again.',
+    )
+  })
+
+  it('NewerNode and its shared-shape twin say the release as major.minor', () => {
+    expect(friendlyErrorText(new Error('NewerNode: this needs Hew 9.9.0 or later to change'))).toBe(
+      'This needs Hew 9.9 or later to change. Update Hew to edit it.',
+    )
+    expect(friendlyErrorText(new Error('NewerNodeViaSharedShape: this needs Hew 9.9.0 or later to change'))).toBe(
+      'This shape is also used by something from Hew 9.9. Update Hew to change it.',
+    )
+  })
+
+  it('NewerNode with no release still has plain words', () => {
+    expect(kernelErrorMessage('NewerNode', '')).toBe('This needs a newer Hew to change. Update Hew to edit it.')
+  })
+})

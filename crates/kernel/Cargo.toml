@@ -26,5 +26,14 @@ serde_json.workspace = true
 zip.workspace = true
 tracing.workspace = true
 
+[features]
+# Probe features and `Document::load_masked` for the forward-compatibility
+# tests. Test-only: enabled through the self dev-dependency, off in
+# production builds.
+format-probe = []
+
 [dev-dependencies]
 proptest.workspace = true
+# Enables `format-probe` for this package's own tests and nothing else, as
+# `test-loopback` is enabled in hew-cli.
+kernel = { path = ".", features = ["format-probe"] }

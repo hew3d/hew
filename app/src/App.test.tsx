@@ -2111,6 +2111,38 @@ describe('App — unified Open dialog', () => {
     expect(mockScene.import_stl).not.toHaveBeenCalled()
   })
 
+  it('warns about newer data the first time a document change leaves it touched', async () => {
+    let touched = 0
+    const mock = mockScene as Record<string, unknown>
+    mock.newer_data_json = () => JSON.stringify({
+      features: [{ name: 'future-a', since: '1.6.0', rule: 'tied', approx: false, owners: 1 }],
+      leftovers: [],
+      touched,
+      readonlyOwners: 0,
+    })
+    vi.mocked(fakeFileHost.openAny).mockResolvedValue({
+      kind: 'hew',
+      name: 'future.hew',
+      bytes: new Uint8Array([1]),
+      handle: null,
+    })
+    await renderAndLoad()
+    triggerOpen()
+    await waitFor(() => expect(mockScene.load).toHaveBeenCalled())
+    const changed = () => {
+      const calls = vi.mocked(Viewport).mock.calls
+      return (calls[calls.length - 1][0] as unknown as { onDocumentChanged: () => void }).onDocumentChanged
+    }
+    // A change that leaves nothing touched says nothing.
+    act(() => changed()())
+    expect(screen.queryByText(/can’t update/)).not.toBeInTheDocument()
+    // A guide commit (the Move tool's landed guide) reaches the same hook.
+    touched = 1
+    act(() => changed()())
+    expect(await screen.findByText(/can’t update/)).toBeInTheDocument()
+    delete mock.newer_data_json
+  })
+
   it('a .hew that fails to load is kept for a bug report, and the next open that lands drops it', async () => {
     clearOpenAttempt()
     mockScene.load = vi.fn(() => {
@@ -5478,6 +5510,23 @@ describe('App — the native save panel chooses the format', () => {
       await act(async () => { await opened })
 
       expect(reads()).toBe(1)
+    })
+
+    it('reports why an open failed, with the version a newer file needs', async () => {
+      await revertable()
+      const defaultLoad = mockScene.load
+      mockScene.load = vi.fn(() => {
+        throw new Error('UnsupportedVersion: this file needs Hew 9.9.0 or later')
+      })
+      try {
+        let opened!: ReturnType<NonNullable<typeof liveBridge.runOp>>
+        await act(async () => { opened = liveBridge.runOp!('open', { path: '/tmp/newer.hew' }) })
+        const result = await opened
+        expect(result).toMatchObject({ ok: false, refusal: 'load_failed' })
+        expect((result as { message: string }).message).toContain('This file needs Hew 9.9.0 or later. Update Hew and try again.')
+      } finally {
+        mockScene.load = defaultLoad
+      }
     })
   })
 

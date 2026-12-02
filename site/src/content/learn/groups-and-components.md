@@ -126,6 +126,21 @@ A locked thing cannot be changed: not moved, rotated, scaled, pushed or pulled, 
 
 In the [Outliner](#in-the-outliner), a locked row cannot be dragged and nothing can be dropped into a locked group. Locks are saved in the file.
 
+### Read-only parts from a newer Hew
+
+A file saved by a newer Hew than yours can hold parts that your version shows but can't safely change. They open read-only, and a notice at the bottom of the window counts them: "This file has features from a newer Hew (1.6). What this version doesn't understand is kept as it is when you save. 2 items need Hew 1.6 to edit."
+
+A read-only part behaves like a locked one, with these differences:
+
+- **It can't be unlocked.** The padlock on its Outliner row doesn't respond to a click, **Locked** in Object Info is unticked and grayed out, and Object Info says "From Hew 1.6. Read-only in this version." A refusal reads "This needs Hew 1.6 or later to change. Update Hew to edit it." and has no **Unlock** button. **Unlock ▸ All** leaves it read-only.
+- **It can be deleted.** Delete works, and Undo brings the part back, still read-only. Cut leaves it where it is.
+- **A copy is an ordinary part.** Copy and paste a read-only part and you can change the copy with any tool. The copy has only what your version understands, so it can differ from the original when a newer Hew opens the file.
+- **Copies of a read-only component still move.** When the read-only thing is a component's shape, you can move, rotate, copy, and delete each copy of it. With linked copies, Hew keeps the last two: deleting, unlinking, or Make Unique on one of them is refused, because the shape would go with it. You can't open one for editing, explode it, or unlink it when it is a linked copy. **Make Unique** gives that one copy an ordinary shape of its own that you can edit.
+
+You can still hide, show, select, measure, and snap to a read-only part. A move of a mixed selection leaves it behind and says so: "1 item needs Hew 1.6 and was left where it is."
+
+Other parts from a newer Hew stay editable. The first time you change one, Hew warns you: "This item has features from Hew 1.6 that this version can't update. Saving removes them from the items you changed. Undo keeps them." Everything you didn't change keeps its newer features when you save.
+
 ## What did I just click?
 
 A click in the viewport selects the outermost group a thing belongs to, so a click on a cabinet door inside a kitchen group selects the kitchen. The selection path, the strip at the top of the viewport, tells you what was under that click: Model › Kitchen › Base Cabinets › Cabinet 2 › Door. The selected level is highlighted; the levels after it run down to the thing you hit.

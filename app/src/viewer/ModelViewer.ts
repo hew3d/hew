@@ -72,7 +72,7 @@ import {
   type ViewerContextState,
   type ViewerPick,
 } from './context'
-import { loadErrorKind, partCard, type PartCard, type ViewerErrorKind } from './inspect'
+import { loadErrorKind, loadErrorNeedsHew, partCard, type PartCard, type ViewerErrorKind } from './inspect'
 import { loadViewerKernel, type ViewerKernel, type ViewerScene } from './loadViewerKernel'
 
 export type { ViewerState, ViewerStrings } from './chrome'
@@ -351,7 +351,8 @@ export class ModelViewer {
     } catch (error) {
       console.warn('[hew viewer] the file did not load', error)
       this.free(scene)
-      this.setState({ kind: 'error', error: loadErrorKind(error) })
+      const needsHew = loadErrorNeedsHew(error)
+      this.setState({ kind: 'error', error: loadErrorKind(error), ...(needsHew !== null ? { needsHew } : {}) })
       return
     }
 

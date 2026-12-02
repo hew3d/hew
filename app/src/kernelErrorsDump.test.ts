@@ -52,6 +52,18 @@ function rustEscape(s: string): string {
  * `DegenerateAnnotation` entry) are already resolved to plain strings by the
  * time `DESCRIPTIONS` is built, so there is nothing left to re-derive here.
  */
+/** A release no real file names, standing in for the `{since}` placeholder of
+ *  the refusals that name one (D24): the API substitutes the real major.minor
+ *  for it, so its explanation carries the same sentence the app shows. */
+const SINCE_SENTINEL = '987.654'
+
+function generatedText(code: string): string {
+  if (code === 'NewerNode' || code === 'NewerNodeViaSharedShape') {
+    return kernelErrorMessage(code, `needs Hew ${SINCE_SENTINEL}.0`).replace(SINCE_SENTINEL, '{since}')
+  }
+  return kernelErrorMessage(code, '')
+}
+
 function generate(): string {
   const lines: string[] = []
   lines.push('// GENERATED from app/src/kernelErrors.ts — do not edit; regenerate with:')
@@ -63,7 +75,7 @@ function generate(): string {
   lines.push('pub fn ui_copy(code: &str) -> Option<&\'static str> {')
   lines.push('    Some(match code {')
   for (const code of describedErrorCodes()) {
-    const text = kernelErrorMessage(code, '')
+    const text = generatedText(code)
     lines.push(`        "${code}" => "${rustEscape(text)}",`)
   }
   lines.push('        _ => return None,')

@@ -81,8 +81,12 @@ impl Host for CliHost {
                 skp_export::target_of(&bytes) == skp_export::Target::Skp2026Compat;
             self.skp_source = Some(source);
         } else {
-            let loaded = Document::load(&bytes)
-                .map_err(|e| Refusal::api("load_failed", &format!("{path}: {e}")))?;
+            let loaded = Document::load(&bytes).map_err(|e| {
+                // A file that needs a later Hew names the release to update
+                // to (future-proof-files D24), not the format number.
+                let why = api::newer::unsupported_version_text(&e).unwrap_or_else(|| e.to_string());
+                Refusal::api("load_failed", &format!("{path}: {why}"))
+            })?;
             *doc = loaded;
             self.working_format = DocFormat::Hew;
             self.skp_source = None;

@@ -4356,6 +4356,11 @@ export default function Viewport({
      *  guides and select `guide` (null: none). */
     function landGuideTransform(guide: bigint | null): void {
       sceneRenderer.refreshGuides()
+      // A landed transform is a document change like any other commit: dirty
+      // marking, events and the one-time newer-data warning all follow it.
+      // (A gesture that ended without landing changes nothing, and the
+      // kernel's saved-mark answer keeps that clean.)
+      onDocumentChangedRef.current?.()
       onSelectGuideRef.current?.(guide)
       scheduleRender()
     }

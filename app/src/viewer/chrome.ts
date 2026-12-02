@@ -33,6 +33,9 @@ export interface ViewerStrings {
   errorNotHew: string
   /** Differs between hosts: the app's own text in the Library. */
   errorNewer: string
+  /** Optional: the same, naming the release that opens the file. Only the
+   *  app's own viewers give it; the embed viewer keeps `errorNewer`. */
+  errorNewerAt?: (needsHew: string) => string
   errorDamaged: string
   errorWebgl: string
   /** The name of an unnamed part: "Object 3" for position `index` 2, and
@@ -44,7 +47,7 @@ export type ViewerState =
   | { kind: 'loading' }
   | { kind: 'ready' }
   | { kind: 'empty' }
-  | { kind: 'error'; error: ViewerErrorKind }
+  | { kind: 'error'; error: ViewerErrorKind; needsHew?: string }
 
 /** What the chrome shows. */
 export interface ChromeView {
@@ -259,6 +262,13 @@ const ERROR_TEXT: Record<ViewerErrorKind, 'errorFetch' | 'errorNotHew' | 'errorN
   webgl: 'errorWebgl',
 }
 
+function errorText(strings: ViewerStrings, state: { error: ViewerErrorKind; needsHew?: string }): string {
+  if (state.error === 'newer' && state.needsHew !== undefined && strings.errorNewerAt !== undefined) {
+    return strings.errorNewerAt(state.needsHew)
+  }
+  return strings[ERROR_TEXT[state.error]]
+}
+
 export class Chrome {
   /** The viewer's root: focusable, and the parent of the canvas. */
   readonly root: HTMLDivElement
@@ -361,7 +371,7 @@ export class Chrome {
     this.spinnerText.textContent = state.kind === 'loading' ? strings.loading : ''
     this.message.hidden = state.kind !== 'empty' && state.kind !== 'error'
     this.message.textContent =
-      state.kind === 'empty' ? strings.empty : state.kind === 'error' ? strings[ERROR_TEXT[state.error]] : ''
+      state.kind === 'empty' ? strings.empty : state.kind === 'error' ? errorText(strings, state) : ''
     if (this.retry !== null) {
       this.retry.hidden = state.kind !== 'error'
       this.retry.textContent = strings.retry

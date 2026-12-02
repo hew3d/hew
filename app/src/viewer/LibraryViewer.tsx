@@ -54,6 +54,8 @@ function viewerStrings(): ViewerStrings {
     errorNotHew: t`This isn't a Hew file.`,
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- a kernel error code, not copy
     errorNewer: friendlyErrorText(new Error('UnsupportedVersion: newer file')),
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- a kernel error code, not copy
+    errorNewerAt: (needsHew) => friendlyErrorText(new Error(`UnsupportedVersion: needs Hew ${needsHew}`)),
     errorDamaged: t`This file is damaged and can't be shown.`,
     errorWebgl: t`3D isn't available in this browser.`,
     unnamed: entityLabel,

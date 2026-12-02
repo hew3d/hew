@@ -15,10 +15,15 @@
 //! Record equality is the wrong test: a linked copy of a locked node
 //! re-owns it into a new definition (its lock moves onto the shape)
 //! without changing any of these.
+//!
+//! A node frozen by data from a newer Hew (future-proof-files D19, D20)
+//! is held to the same, with two differences: it may be deleted when no
+//! user lock reaches it (D20.2; the kernel refuses the delete when
+//! something above it is frozen), and an unlock never frees it (D20.1).
 
 #![allow(dead_code)]
 
-use kernel::{ComponentId, Document, NodeId, Transform};
+use kernel::{ComponentId, Document, FreezeReason, NodeId, Transform};
 
 /// What a lock keeps on one node.
 pub type Kept = (Vec<[i64; 3]>, Option<String>, Vec<Vec<String>>);
@@ -30,6 +35,10 @@ pub struct Frozen {
     pub node: NodeId,
     pub kept: Kept,
     pub owner: Option<ComponentId>,
+    /// A user lock reaches it (`Document::node_frozen_by_lock`).
+    pub by_lock: bool,
+    /// Data from a newer Hew freezes it, whether or not a lock does too.
+    pub newer: bool,
 }
 
 /// What kind of step ran, for the two transitions a step may make.
@@ -129,6 +138,11 @@ pub fn frozen_snapshot(doc: &Document) -> Vec<Frozen> {
                 NodeId::Object(o) => doc.object_owner_component(o),
                 _ => None,
             },
+            by_lock: doc.node_frozen_by_lock(node).is_some(),
+            newer: matches!(
+                doc.node_frozen_reason(node),
+                Some(FreezeReason::Newer { .. })
+            ),
         })
         .collect()
 }
@@ -158,11 +172,18 @@ pub fn check_frozen_kept(doc: &Document, before: &[Frozen], step: StepKind) -> R
             if baked {
                 continue;
             }
+            // Frozen only by newer data: a delete may take it (D20.2).
+            if !f.by_lock {
+                continue;
+            }
             return Err(format!("{n:?} was deleted while frozen"));
         }
         if doc.node_frozen(n).is_none() {
-            if step == StepKind::Unlock {
+            if step == StepKind::Unlock && !f.newer {
                 continue;
+            }
+            if f.newer {
+                return Err(format!("{n:?} was frozen by newer data and is free now"));
             }
             return Err(format!("{n:?} was moved out of its lock"));
         }
@@ -241,5 +262,171 @@ mod self_test {
         assert!(err.contains("moved out of its lock"), "{err}");
         // An unlock is the one step after which a node may be free.
         check_frozen_kept(&doc, &before, StepKind::Unlock).unwrap();
+    }
+
+    use crate::common::future_file as ff;
+    use kernel::{DocumentError, EntityRef, LinkPolicy};
+
+    fn by_sid(doc: &Document, sid: u64) -> NodeId {
+        ff::node_by_sid(doc, sid)
+    }
+
+    /// A newer-frozen node is in the snapshot, by its reason; a delete may
+    /// take it (D20.2), but not a locked one.
+    #[test]
+    fn the_oracle_lets_a_newer_frozen_node_go_but_not_a_locked_one() {
+        let fx = ff::readonly();
+        let mut doc = Document::load(&fx.bytes).unwrap();
+        let loose = by_sid(&doc, fx.sid("loose"));
+        let plain = by_sid(&doc, fx.sid("plain"));
+        doc.set_nodes_locked(&[plain], true).unwrap();
+        let before = frozen_snapshot(&doc);
+        let f = before.iter().find(|f| f.node == loose).expect("listed");
+        assert!(f.newer && !f.by_lock);
+        let p = before.iter().find(|f| f.node == plain).expect("listed");
+        assert!(!p.newer && p.by_lock);
+        doc.delete_node(loose).unwrap();
+        check_frozen_kept(&doc, &before, StepKind::Edit).unwrap();
+        // The same delete of the locked box, past its lock: caught.
+        doc.set_nodes_locked(&[plain], false).unwrap();
+        doc.delete_node(plain).unwrap();
+        let err = check_frozen_kept(&doc, &before, StepKind::Edit).unwrap_err();
+        assert!(err.contains("deleted"), "{err}");
+    }
+
+    /// An unlock never frees a newer-frozen node (D20.1): the oracle sees
+    /// one freed. The kernel cannot free one, so the snapshot is checked
+    /// against the same model loaded without the newer data.
+    #[test]
+    fn the_oracle_sees_a_newer_frozen_node_freed() {
+        let mut plain = Document::new();
+        let a = ff::board(&mut plain, 0.0);
+        let baseline = plain.save();
+        let kit = ff::Kit::from_saved(&baseline);
+        let i = kit.index_of("objects", ff::sid(&plain, EntityRef::Object(a)));
+        let bytes = kit
+            .feature(ff::Feature::new(
+                "future-ro",
+                "readonly",
+                &["objects.future_ro"],
+            ))
+            .entry_key("objects", i, "future_ro", "1")
+            .finish();
+        let newer = Document::load(&bytes).unwrap();
+        let before = frozen_snapshot(&newer);
+        assert_eq!(before.len(), 1);
+        let freed = Document::load(&baseline).unwrap();
+        assert!(live(&freed, before[0].node), "the same handle");
+        for step in [StepKind::Edit, StepKind::Unlock, StepKind::MakeUnique] {
+            let err = check_frozen_kept(&freed, &before, step).unwrap_err();
+            assert!(err.contains("newer"), "{err}");
+        }
+    }
+
+    /// The oracle over the read-only fixtures, op by op: every edit a lock
+    /// refuses is refused with `NewerNode` and keeps what the oracle
+    /// checks; what D20 allows passes it.
+    #[test]
+    fn newer_frozen_nodes_hold_across_the_commands() {
+        let fx = ff::readonly();
+        let mut doc = Document::load(&fx.bytes).unwrap();
+        let loose = by_sid(&doc, fx.sid("loose"));
+        let group = by_sid(&doc, fx.sid("group"));
+        let group_ro = by_sid(&doc, fx.sid("group_ro"));
+        let plain = by_sid(&doc, fx.sid("plain"));
+        let NodeId::Object(lo) = loose else { panic!() };
+        let NodeId::Group(g) = group else { panic!() };
+
+        type Op = Box<dyn Fn(&mut Document) -> Result<(), DocumentError>>;
+        let refused: Vec<(&str, Op)> = vec![
+            (
+                "move",
+                Box::new(move |d| d.transform_object(lo, &ff::shift(1.0)).map(|_| ())),
+            ),
+            (
+                "move the group",
+                Box::new(move |d| d.transform_group(g, &ff::shift(1.0)).map(|_| ())),
+            ),
+            (
+                "rename",
+                Box::new(move |d| d.set_node_name(loose, Some("x".into())).map(|_| ())),
+            ),
+            (
+                "tag",
+                Box::new(move |d| d.add_node_tag(loose, vec!["t".into()]).map(|_| ())),
+            ),
+            (
+                "group",
+                Box::new(move |d| d.group_nodes(&[loose, plain]).map(|_| ())),
+            ),
+            (
+                "cut",
+                Box::new(move |d| d.cut_selection(&[loose]).map(|_| ())),
+            ),
+            (
+                "cut the group",
+                Box::new(move |d| d.cut_selection(&[group]).map(|_| ())),
+            ),
+            ("rescale", Box::new(|d| d.rescale_document(2.0).map(|_| ()))),
+        ];
+        for (what, op) in &refused {
+            let before = frozen_snapshot(&doc);
+            match op(&mut doc) {
+                Err(DocumentError::NewerNode { .. }) => {}
+                other => panic!("{what}: expected NewerNode, got {other:?}"),
+            }
+            check_frozen_kept(&doc, &before, StepKind::Edit)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+        }
+
+        // Unlock All leaves it frozen.
+        doc.set_nodes_locked(&[plain], true).unwrap();
+        let before = frozen_snapshot(&doc);
+        doc.unlock_all().unwrap();
+        check_frozen_kept(&doc, &before, StepKind::Unlock).unwrap();
+        assert!(doc.node_frozen(loose).is_some());
+
+        // Copies are allowed and plain; the original holds.
+        let before = frozen_snapshot(&doc);
+        let (copy, _) = doc
+            .duplicate_node(loose, &ff::shift(9.0), LinkPolicy::Independent)
+            .unwrap();
+        check_frozen_kept(&doc, &before, StepKind::Edit).unwrap();
+        assert!(doc.node_frozen(copy).is_none(), "the copy is plain");
+
+        // Delete, undo: the loose box, the newer member of a group that is
+        // not frozen itself, and the group with it.
+        for n in [loose, group_ro, group] {
+            let before = frozen_snapshot(&doc);
+            doc.delete_node(n).unwrap();
+            check_frozen_kept(&doc, &before, StepKind::Edit).unwrap();
+            doc.undo().unwrap();
+            for back in [loose, group_ro] {
+                assert!(doc.node_frozen(back).is_some(), "back, still frozen");
+            }
+        }
+
+        // A read-only definition: a placement moves and takes Make Unique,
+        // the contents hold, and no placement explodes.
+        let fx = ff::readonly_def();
+        let mut doc = Document::load(&fx.bytes).unwrap();
+        let NodeId::Instance(i1) = by_sid(&doc, fx.sid("instance_1")) else {
+            panic!()
+        };
+        let NodeId::Instance(i2) = by_sid(&doc, fx.sid("instance_2")) else {
+            panic!()
+        };
+        let before = frozen_snapshot(&doc);
+        assert!(!before.is_empty());
+        assert!(before.iter().all(|f| f.newer && !f.by_lock));
+        doc.transform_instance(i1, &ff::shift(1.0)).unwrap();
+        check_frozen_kept(&doc, &before, StepKind::Edit).unwrap();
+        let before = frozen_snapshot(&doc);
+        doc.make_unique(i1).unwrap();
+        check_frozen_kept(&doc, &before, StepKind::MakeUnique).unwrap();
+        match doc.explode_instance(i2) {
+            Err(DocumentError::NewerNode { .. }) => {}
+            other => panic!("explode: expected NewerNode, got {other:?}"),
+        }
     }
 }

@@ -1245,26 +1245,98 @@ enum LockHolder {
     Component(ComponentId),
 }
 
-/// Why a node is frozen (OW-1): the locked node to name, and whether the
-/// lock reaches it only through a shared shape
-/// ([`DocumentError::LockedNode`]).
+/// Why a node is frozen: a user lock (OW-1), or data from a newer Hew that
+/// this build must not edit (future-proof-files D19). The "newer" reason is
+/// derived from the carry table: it is not stored, not undoable and not
+/// cleared by Unlock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreezeReason {
+    /// A lock the person set (an Object's, a group's or a definition's
+    /// `locked` flag).
+    Lock,
+    /// `readonly` data of a feature this build does not know; `since` is
+    /// the highest `since` among the features freezing the node.
+    Newer {
+        /// The release that can edit it.
+        since: crate::carry::Since,
+    },
+}
+
+/// Why a node is frozen (OW-1, D19): the frozen node to name, whether the
+/// freeze reaches it only through a shared shape, and its reason
+/// ([`DocumentError::LockedNode`], [`DocumentError::NewerNode`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Freeze {
     cause: NodeId,
     via_shared_shape: bool,
+    reason: FreezeReason,
 }
 
 impl Freeze {
     fn error(self) -> DocumentError {
-        DocumentError::LockedNode {
-            node: self.cause,
-            via_shared_shape: self.via_shared_shape,
+        match self.reason {
+            FreezeReason::Lock => DocumentError::LockedNode {
+                node: self.cause,
+                via_shared_shape: self.via_shared_shape,
+            },
+            FreezeReason::Newer { since } => DocumentError::NewerNode {
+                node: self.cause,
+                since,
+                via_shared_shape: self.via_shared_shape,
+            },
+        }
+    }
+
+    fn is_newer(self) -> bool {
+        matches!(self.reason, FreezeReason::Newer { .. })
+    }
+
+    /// `self`, found first for a node, against `other`, another freeze on
+    /// the same node (its container's): when a lock and "newer" both
+    /// apply the answer is "newer" (D19), and between two "newer" freezes
+    /// `self` is named with the higher `since`.
+    fn prefer(self, other: Option<Freeze>) -> Freeze {
+        match (self.reason, other) {
+            (FreezeReason::Lock, Some(o)) if o.is_newer() => o,
+            (
+                FreezeReason::Newer { since: a },
+                Some(Freeze {
+                    reason: FreezeReason::Newer { since: b },
+                    ..
+                }),
+            ) => Freeze {
+                reason: FreezeReason::Newer { since: a.max(b) },
+                ..self
+            },
+            _ => self,
         }
     }
 }
 
-/// Each unlocked definition's freeze cause, answered once per query.
-type FreezeMemo = BTreeMap<ComponentId, Option<NodeId>>;
+/// The state of one freeze query: each definition's placement answer
+/// (the freeze of its first frozen placement, preferring "newer"),
+/// answered once per query, and whether the query counts user locks only
+/// (`lock_only`, the delete rule of D20: a freeze by "newer" alone does not
+/// stop a delete).
+#[derive(Debug, Default)]
+struct FreezeMemo {
+    defs: BTreeMap<ComponentId, Option<Freeze>>,
+    lock_only: bool,
+}
+
+impl FreezeMemo {
+    fn new() -> FreezeMemo {
+        FreezeMemo::default()
+    }
+
+    /// A query that sees user locks only.
+    fn lock_only() -> FreezeMemo {
+        FreezeMemo {
+            defs: BTreeMap::new(),
+            lock_only: true,
+        }
+    }
+}
 
 /// The history label of [`Document::unlink_copies`]' entry: a compound of
 /// [`DocAction::Exploded`] steps, which the commit audit recognizes by it
@@ -1490,6 +1562,20 @@ fn made_unique_fresh(steps: &[DocAction]) -> Vec<EntityRef> {
         }
     }
     out
+}
+
+/// Whether `action` is one of the drawing repairs
+/// [`Document::reconcile_owned_drawing`] and
+/// [`Document::reconcile_group_drawing`] append to the entry just pushed.
+#[cfg(any(debug_assertions, test))]
+fn is_drawing_followup(action: &DocAction) -> bool {
+    matches!(
+        action,
+        DocAction::DeletedSketch { .. }
+            | DocAction::SketchGroupChanged { .. }
+            | DocAction::SketchOwnerChanged { .. }
+            | DocAction::SketchGesture { created: false, .. }
+    )
 }
 
 /// Whether `action` is, or bundles, a lock change.
@@ -4358,6 +4444,20 @@ pub enum DocumentError {
         node: NodeId,
         via_shared_shape: bool,
     },
+    /// The edit would change a node frozen by data from a newer Hew that
+    /// this build must not edit (future-proof-files D19): `readonly` data
+    /// on the node, on a group above it, or on the definition it belongs
+    /// to ([`Document::node_frozen_reason`]). Reported in preference to
+    /// [`DocumentError::LockedNode`] when a lock freezes the node as well.
+    /// Same fields as `LockedNode`, plus `since`, the highest `since`
+    /// among the features freezing it. Unlock does not clear it. Nothing
+    /// is changed. `since` is [`crate::carry::Since`], not a `String`:
+    /// `DocumentError` is `Copy` and a `String` would end that.
+    NewerNode {
+        node: NodeId,
+        since: crate::carry::Since,
+        via_shared_shape: bool,
+    },
 }
 
 impl std::fmt::Display for DocumentError {
@@ -4609,6 +4709,9 @@ impl std::fmt::Display for DocumentError {
                 f,
                 "this shape is also used inside a locked group; make this copy unique to change it"
             ),
+            DocumentError::NewerNode { since, .. } => {
+                write!(f, "this needs Hew {since} or later to change")
+            }
             DocumentError::GroupCycle => write!(
                 f,
                 "a group can't be moved into itself or into one of its own members"
@@ -5035,7 +5138,7 @@ pub struct Document {
     /// The session change ring ([`crate::changes`]): one record per
     /// history change, for events and `changes_since`. Session-only, never
     /// serialized; a snapshot restore keeps it.
-    change_ring: crate::changes::ChangeRing,
+    pub(crate) change_ring: crate::changes::ChangeRing,
     /// How many brackets are open whose children will collapse into one
     /// record: transactions ([`Document::begin_transaction`] takes `&self`,
     /// hence the atomic) and the drain-and-bundle operations. While any is
@@ -5047,6 +5150,17 @@ pub struct Document {
     /// [`crate::topo::ObjectStamp`]. Session-only, never serialized or
     /// hashed; a clone starts without it.
     blend_features_memo: curves::BlendFeaturesMemo,
+    /// Data from a newer build that this one carries through a save
+    /// (future-proof-files D14): keyed by `sid` plus one key for the
+    /// document, filled at load and changed afterwards only by
+    /// `discard_leftovers`. No record struct holds any of it; undo, redo
+    /// and snapshot restores leave it alone, and a clone shares it. Empty
+    /// for any document not loaded from a container-34 file.
+    pub(crate) carry: std::sync::Arc<crate::carry::CarryTable>,
+    /// `newer_data`'s `touched` between queries (D21): a change-ring
+    /// cursor and the `tied` owners' fingerprints as of it. Session-only,
+    /// never serialized or hashed; a clone starts without it.
+    pub(crate) touched_memo: crate::carry::TouchedMemo,
 }
 
 /// [`Document::ring_holds`]'s counter: an atomic so `begin_transaction(&self)`
@@ -5929,13 +6043,13 @@ impl Document {
     /// Writes the document id when the document has one; `save` never mints
     /// it (the kernel has no entropy source), the host does first through
     /// [`Document::ensure_document_id`].
+    ///
+    /// Data carried from a newer build is written per its rule (D15), and
+    /// the container is the lowest the output needs (D3): with nothing
+    /// carried in the output, the bytes are exactly the baseline writer's
+    /// (manifest 33, geometry 11).
     pub fn save(&self) -> Vec<u8> {
-        self.encode(
-            env!("CARGO_PKG_VERSION"),
-            crate::serialize::MANIFEST_FORMAT_VERSION,
-            crate::serialize::GEOMETRY_FORMAT_VERSION,
-            true,
-        )
+        self.save_carrying(env!("CARGO_PKG_VERSION"), true)
     }
 
     /// The document id (manifest v29+) as lowercase hyphenated UUID text,
@@ -5983,9 +6097,9 @@ impl Document {
         result
     }
 
-    /// [`save`](Document::save) with the manifest's `app_version`,
-    /// `format_version`, and geometry buffer version given, and whether the
-    /// document id is written (`false` for `state_hash`).
+    /// The baseline writer's bytes (nothing carried) with the manifest's
+    /// `app_version`, `format_version`, and geometry buffer version given,
+    /// and whether the document id is written (`false` for `state_hash`).
     fn encode(
         &self,
         app_version: &'static str,
@@ -5993,6 +6107,23 @@ impl Document {
         geometry_version: u32,
         include_document_id: bool,
     ) -> Vec<u8> {
+        encode_document(self.save_data(
+            app_version,
+            format_version,
+            geometry_version,
+            include_document_id,
+        ))
+    }
+
+    /// What the writer serializes: the document's live state extracted
+    /// from its private fields, with the given header values.
+    pub(crate) fn save_data(
+        &self,
+        app_version: &'static str,
+        format_version: u32,
+        geometry_version: u32,
+        include_document_id: bool,
+    ) -> DocSaveData {
         // ── Collect live, visible materials (in slotmap key order) ─────────
         let materials: Vec<(MaterialId, Material)> = self
             .materials
@@ -6190,7 +6321,7 @@ impl Document {
         let tag_meta: Vec<(Vec<String>, bool)> =
             self.tag_meta.iter().map(|(p, &h)| (p.clone(), h)).collect();
 
-        encode_document(DocSaveData {
+        DocSaveData {
             app_version,
             format_version,
             geometry_version,
@@ -6254,7 +6385,7 @@ impl Document {
             attrs: self.attrs.clone(),
             scenes: self.scenes.clone(),
             section_plane: self.section_plane,
-        })
+        }
     }
 
     /// A canonical, deterministic digest of the document's live state ( /
@@ -6284,7 +6415,9 @@ impl Document {
     /// (`serialize::HASHED_GEOMETRY_VERSION`), an Object with face or edge
     /// dictionaries hashing at the version that carries them. The document
     /// id is left out entirely, so a hash is the same before and after the
-    /// first save mints one, and two copies of a file hash alike.
+    /// first save mints one, and two copies of a file hash alike. Data
+    /// carried from a newer build is left out too (future-proof-files
+    /// D16): a loaded newer file hashes as the same model without it.
     ///
     /// [`save`]: Document::save
     /// [FNV-1a/64]: https://en.wikipedia.org/wiki/Fowler%E2%80%93Noll%E2%80%93Vo_hash_function
@@ -6313,6 +6446,9 @@ impl Document {
     /// [`save`]: Document::save
     pub fn load(bytes: &[u8]) -> Result<Document, LoadError> {
         let raw = decode_document_raw(bytes)?;
+        // What a container-34 file carries (future-proof-files D14); each
+        // object's geometry blocks join it below.
+        let mut carry_load = raw.carry;
 
         let mut doc = Document::new();
         doc.document_id = raw.document_id;
@@ -6338,7 +6474,16 @@ impl Document {
         let mut dense_obj_ids: Vec<ObjectId> = Vec::with_capacity(obj_count);
 
         for (i, buf) in raw.geom_buffers.iter().enumerate() {
-            let mut obj = Object::decode(buf, &dense_to_mat).map_err(LoadError::Geometry)?;
+            // A buffer above GEOMETRY_MAX_READ maps to UnsupportedVersion (D6).
+            // Below container 34 a version-12 buffer is malformed (D2); at
+            // 34 its blocks are carried under the object's sid (D8).
+            let mut obj = crate::carry::decode_object_buffer(
+                buf,
+                &dense_to_mat,
+                raw.format_version,
+                raw.obj_sids.get(i).copied(),
+                carry_load.as_mut(),
+            )?;
 
             // Patch base material from manifest (the geometry buffer also carries
             // it, but we restore it from the manifest to match exactly).
@@ -7108,6 +7253,33 @@ impl Document {
             // Scene sids share the entity counter; re-seat it past them too.
             if let Some(max) = doc.scenes.iter().map(|s| s.sid).max() {
                 doc.next_sid = doc.next_sid.max(max.saturating_add(1));
+            }
+        }
+
+        // ── Carried data (future-proof-files D8, D13, D14) ────────────────
+        // An opaque entry's sid is as taken as any other: no scene may
+        // reuse it and nothing minted later may either.
+        if let Some(load) = carry_load {
+            let table = load.into_table();
+            if let Some(scene) = doc
+                .scenes
+                .iter()
+                .find(|s| table.opaque_sids().contains(&s.sid))
+            {
+                return Err(LoadError::MalformedManifest {
+                    what: format!(
+                        "duplicate stable id {} on scene '{}' and an opaque entry",
+                        scene.sid, scene.name
+                    ),
+                });
+            }
+            if let Some(&max) = table.opaque_sids().iter().max() {
+                doc.next_sid = doc.next_sid.max(max.saturating_add(1));
+            }
+            if !table.is_empty() {
+                doc.carry = std::sync::Arc::new(table);
+                doc.take_load_fingerprints();
+                doc.validate_carried()?;
             }
         }
 
@@ -9884,6 +10056,11 @@ impl Document {
         }
         if self.sketch_freeze(id, &mut FreezeMemo::new()).is_some() {
             return None;
+        }
+        // An edit through this handle reaches no change record, so the
+        // memo of what is touched (D21) cannot be narrowed past it.
+        if !self.carry.is_empty() {
+            self.touched_memo.clear();
         }
         self.sketches.get_mut(id)
     }
@@ -12726,7 +12903,23 @@ impl Document {
     /// Moving a placement that is not itself frozen stays allowed: it does
     /// not change the shape.
     pub fn node_frozen(&self, node: NodeId) -> Option<NodeId> {
-        self.node_freeze(node, &mut BTreeMap::new())
+        self.node_freeze(node, &mut FreezeMemo::new())
+            .map(|f| f.cause)
+    }
+
+    /// Why `node` is frozen ([`Document::node_frozen`]): by a user lock,
+    /// or by data from a newer Hew (future-proof-files D19). When both
+    /// apply the answer is "newer". `None` for a node nothing freezes.
+    pub fn node_frozen_reason(&self, node: NodeId) -> Option<FreezeReason> {
+        self.node_freeze(node, &mut FreezeMemo::new())
+            .map(|f| f.reason)
+    }
+
+    /// [`Document::node_frozen`] counting user locks only: `None` for a
+    /// node only data from a newer Hew freezes (D20). Such a node can be
+    /// deleted, when nothing above it is frozen.
+    pub fn node_frozen_by_lock(&self, node: NodeId) -> Option<NodeId> {
+        self.node_freeze(node, &mut FreezeMemo::lock_only())
             .map(|f| f.cause)
     }
 
@@ -12739,8 +12932,13 @@ impl Document {
     /// its name, its attributes) is refused while this is `Some`. `None`
     /// for a stale or hidden definition, and for a locked one that has
     /// neither a placement nor a member (there is nothing to edit).
+    ///
+    /// A definition holding data from a newer Hew that freezes it
+    /// (future-proof-files D19) has its contents frozen as a locked one
+    /// does; its placements are not frozen.
     pub fn def_frozen(&self, def: ComponentId) -> Option<NodeId> {
-        self.def_freeze(def, &mut BTreeMap::new()).map(|f| f.cause)
+        self.def_freeze(def, &mut FreezeMemo::new())
+            .map(|f| f.cause)
     }
 
     /// Whether something that CONTAINS `node` freezes it (OW-1): its parent
@@ -12754,8 +12952,37 @@ impl Document {
     /// Object or group (the copy lands in the same container and a linked
     /// copy rewrites its member list), and Make Unique on a locked copy.
     pub fn frozen_by_container(&self, node: NodeId) -> Option<NodeId> {
-        self.container_freeze(node, &mut BTreeMap::new())
+        self.container_freeze(node, &mut FreezeMemo::new())
             .map(|f| f.cause)
+    }
+
+    /// The highest `since` among the features this build does not know
+    /// whose `readonly` data `entity`'s row holds (D19), unless the query
+    /// counts user locks only. `None` for a document that carries nothing.
+    /// Answers for a tombstone too: rows are keyed by `sid`.
+    fn newer_since(&self, entity: EntityRef, memo: &FreezeMemo) -> Option<crate::carry::Since> {
+        if memo.lock_only || self.carry.is_empty() {
+            return None;
+        }
+        self.carry.readonly_since(self.sid_of(&entity)?)
+    }
+
+    /// The node's own "newer" freeze (D19): an Object's or a group's row.
+    /// A placement is never frozen by its definition's newer data; only
+    /// the definition's contents are.
+    fn node_newer(&self, node: NodeId, memo: &FreezeMemo) -> Option<crate::carry::Since> {
+        match node {
+            NodeId::Object(o) => self.newer_since(EntityRef::Object(o), memo),
+            NodeId::Group(g) => self.newer_since(EntityRef::Group(g), memo),
+            NodeId::Instance(_) => None,
+        }
+    }
+
+    /// Whether a freeze query may meet a "newer" freeze at all: never in a
+    /// document that carries nothing, so every query there is the lock
+    /// machinery as it was.
+    fn newer_possible(&self, memo: &FreezeMemo) -> bool {
+        !memo.lock_only && !self.carry.is_empty()
     }
 
     /// [`Document::node_frozen`] with the cause's kind and a memo of each
@@ -12768,13 +12995,26 @@ impl Document {
         if !self.node_live(node) {
             return None;
         }
-        if self.node_locked(node) {
-            return Some(Freeze {
-                cause: node,
-                via_shared_shape: false,
-            });
+        let own = if let Some(since) = self.node_newer(node, memo) {
+            Some(FreezeReason::Newer { since })
+        } else if self.node_locked(node) {
+            Some(FreezeReason::Lock)
+        } else {
+            None
+        };
+        let Some(reason) = own else {
+            return self.container_freeze(node, memo);
+        };
+        let own = Freeze {
+            cause: node,
+            via_shared_shape: false,
+            reason,
+        };
+        if !self.newer_possible(memo) {
+            return Some(own);
         }
-        self.container_freeze(node, memo)
+        // "Newer" wins over a lock, and the highest `since` on the way up.
+        Some(own.prefer(self.container_freeze(node, memo)))
     }
 
     /// [`Document::frozen_by_container`] with the shared memo.
@@ -12790,9 +13030,10 @@ impl Document {
         match self.node_owner_def(node) {
             Ok(Some(def)) => self
                 .def_contents_freeze(def, memo)
-                .map(|(cause, via)| Freeze {
+                .map(|(cause, via, reason)| Freeze {
                     cause: cause.unwrap_or(node),
                     via_shared_shape: via,
+                    reason,
                 }),
             _ => None,
         }
@@ -12800,7 +13041,7 @@ impl Document {
 
     /// [`Document::def_frozen`] with the shared memo.
     fn def_freeze(&self, def: ComponentId, memo: &mut FreezeMemo) -> Option<Freeze> {
-        let (cause, via) = self.def_contents_freeze(def, memo)?;
+        let (cause, via, reason) = self.def_contents_freeze(def, memo)?;
         let cause = cause.or_else(|| {
             self.components[def]
                 .members
@@ -12811,44 +13052,90 @@ impl Document {
         Some(Freeze {
             cause,
             via_shared_shape: via,
+            reason,
         })
     }
 
     /// Whether `def`'s contents are frozen (rule 3 of
-    /// [`Document::node_frozen`]): `Some((Some(cause), via))` with the node
-    /// to name, `Some((None, false))` for a locked definition placed
-    /// nowhere (the caller names the member it asked about), `None` when
-    /// they are free. `via` is true when the definition is not locked
-    /// itself and a frozen placement freezes it: the lock reaches the
-    /// contents only through the shared shape.
+    /// [`Document::node_frozen`]): `Some((Some(cause), via, reason))` with
+    /// the node to name, `Some((None, false, reason))` for a definition
+    /// frozen on its own and placed nowhere (the caller names the member
+    /// it asked about), `None` when they are free. `via` is true when the
+    /// definition is not frozen itself and a frozen placement freezes it:
+    /// the freeze reaches the contents only through the shared shape.
+    ///
+    /// A definition is frozen on its own by its lock, or by `readonly`
+    /// data of its own (D19). When the document carries newer data, a
+    /// definition frozen on its own still asks its placements, so a
+    /// "newer" freeze reaching it through one is preferred to a lock.
     fn def_contents_freeze(
         &self,
         def: ComponentId,
         memo: &mut FreezeMemo,
-    ) -> Option<(Option<NodeId>, bool)> {
+    ) -> Option<(Option<NodeId>, bool, FreezeReason)> {
         let c = self.components.get(def).filter(|c| !c.hidden)?;
-        if c.locked {
-            let first = self
-                .instances
+        let own = match self.newer_since(EntityRef::Component(def), memo) {
+            Some(since) => Some(FreezeReason::Newer { since }),
+            None => c.locked.then_some(FreezeReason::Lock),
+        };
+        let first_placement = || {
+            self.instances
                 .iter()
                 .find(|(_, r)| !r.hidden && r.def == def)
-                .map(|(i, _)| NodeId::Instance(i));
-            return Some((first, false));
+                .map(|(i, _)| NodeId::Instance(i))
+        };
+        if let Some(reason) = own
+            && !self.newer_possible(memo)
+        {
+            return Some((first_placement(), false, reason));
         }
-        if let Some(answer) = memo.get(&def) {
-            return answer.map(|cause| (Some(cause), true));
+        let placed = self.placements_freeze(def, memo);
+        match (own, placed) {
+            (None, placed) => placed.map(|f| (Some(f.cause), true, f.reason)),
+            (Some(FreezeReason::Lock), Some(p)) if p.is_newer() => {
+                Some((Some(p.cause), true, p.reason))
+            }
+            (
+                Some(FreezeReason::Newer { since: a }),
+                Some(Freeze {
+                    reason: FreezeReason::Newer { since: b },
+                    ..
+                }),
+            ) => Some((
+                first_placement(),
+                false,
+                FreezeReason::Newer { since: a.max(b) },
+            )),
+            (Some(reason), _) => Some((first_placement(), false, reason)),
+        }
+    }
+
+    /// The freeze `def`'s placements put on its contents: the first frozen
+    /// placement's, or, when a "newer" freeze is possible, the first one
+    /// frozen by "newer" and else the first frozen at all. Answered once
+    /// per query.
+    fn placements_freeze(&self, def: ComponentId, memo: &mut FreezeMemo) -> Option<Freeze> {
+        if let Some(answer) = memo.defs.get(&def) {
+            return *answer;
         }
         // Mark the definition free while its placements are walked: the
         // graph is a DAG, so the walk up through them never comes back to
         // it, and a malformed cycle answers free rather than looping.
-        memo.insert(def, None);
-        let answer = self
-            .instances_of(def)
-            .into_iter()
-            .find_map(|i| self.node_freeze(NodeId::Instance(i), memo))
-            .map(|f| f.cause);
-        memo.insert(def, answer);
-        answer.map(|cause| (Some(cause), true))
+        memo.defs.insert(def, None);
+        let newer_possible = self.newer_possible(memo);
+        let mut first: Option<Freeze> = None;
+        for i in self.instances_of(def) {
+            let Some(f) = self.node_freeze(NodeId::Instance(i), memo) else {
+                continue;
+            };
+            if !newer_possible || f.is_newer() {
+                first = Some(f);
+                break;
+            }
+            first.get_or_insert(f);
+        }
+        memo.defs.insert(def, first);
+        first
     }
 
     /// Typed refusal for an edit to any of `nodes` while a lock freezes it
@@ -12982,12 +13269,154 @@ impl Document {
     /// groups and nested placements) holds a node frozen by a lock of its
     /// own ([`Document::delete_definition`], [`Document::purge_unused`]).
     fn refuse_def_holds_lock(&self, component: ComponentId) -> Result<(), DocumentError> {
+        self.refuse_frozen(&self.def_member_nodes_live(component))
+    }
+
+    /// `component`'s live member subtree, through member groups (nested
+    /// placements included, not entered).
+    fn def_member_nodes_live(&self, component: ComponentId) -> Vec<NodeId> {
         let mut nodes = Vec::new();
         for m in self.components[component].members.clone() {
             self.collect_def_subtree(m, &mut nodes);
         }
         nodes.retain(|&n| self.node_live(n));
-        self.refuse_frozen(&nodes)
+        nodes
+    }
+
+    /// [`Document::refuse_frozen`] counting user locks only (the delete
+    /// rule of D20): a node only data from a newer Hew freezes passes. A
+    /// node a lock freezes that newer data freezes as well is reported as
+    /// newer (D19).
+    fn refuse_frozen_by_lock(&self, nodes: &[NodeId]) -> Result<(), DocumentError> {
+        let mut memo = FreezeMemo::lock_only();
+        for &n in nodes {
+            if let Some(f) = self.node_freeze(n, &mut memo) {
+                let f = if self.carry.is_empty() {
+                    f
+                } else {
+                    f.prefer(self.node_freeze(n, &mut FreezeMemo::new()))
+                };
+                return Err(f.error());
+            }
+        }
+        Ok(())
+    }
+
+    /// The delete rule (OW-1, D20.2): deleting `root` with its live
+    /// `subtree` (root first) is refused while a lock freezes any of them,
+    /// or while anything above `root` (a group, an enclosing definition)
+    /// is frozen for either reason. A node frozen only by data from a
+    /// newer Hew, and every node below it frozen that way, may be deleted:
+    /// the person cannot unlock it, so without this it could never go.
+    fn refuse_delete_frozen(&self, root: NodeId, subtree: &[NodeId]) -> Result<(), DocumentError> {
+        if !self.carry.is_empty()
+            && let Some(f) = self.container_freeze(root, &mut FreezeMemo::new())
+            && f.is_newer()
+        {
+            return Err(f.error());
+        }
+        // A lock above the root freezes the root, which comes first.
+        self.refuse_frozen_by_lock(subtree)
+    }
+
+    /// The delete rule (D20.2) for a whole definition
+    /// ([`Document::delete_definition`]): refused while a lock freezes the
+    /// shape or anything in it, or while a placement of it is frozen for
+    /// either reason (deleting the placement edits what holds it). The
+    /// definition's own `readonly` data, and its members', do not stop it.
+    fn refuse_def_delete_frozen(&self, component: ComponentId) -> Result<(), DocumentError> {
+        if self.carry.is_empty() {
+            self.refuse_def_frozen(component)?;
+            return self.refuse_def_holds_lock(component);
+        }
+        if let Some(f) = self.def_freeze(component, &mut FreezeMemo::lock_only()) {
+            let f = f.prefer(self.def_freeze(component, &mut FreezeMemo::new()));
+            return Err(f.error());
+        }
+        let placements: Vec<NodeId> = self
+            .instances_of(component)
+            .into_iter()
+            .map(NodeId::Instance)
+            .collect();
+        self.refuse_frozen(&placements)?;
+        self.refuse_frozen_by_lock(&self.def_member_nodes_live(component))
+    }
+
+    /// Whether `def`'s own row holds `readonly` data of a feature this
+    /// build does not know (D19): its contents are frozen, its placements
+    /// are not.
+    fn def_newer(&self, def: ComponentId) -> Option<crate::carry::Since> {
+        self.newer_since(EntityRef::Component(def), &FreezeMemo::new())
+    }
+
+    /// The highest `since` among what in `def` is frozen by data from a
+    /// newer Hew: the definition's own row, or a member at any depth
+    /// (D19); `None` when nothing is. A linked set like that is never
+    /// baked as a side effect (its data would go): the edit that needs the
+    /// bake is refused instead ([`Document::bake_lone_copies`]).
+    fn def_holds_newer(&self, def: ComponentId) -> Option<crate::carry::Since> {
+        if self.carry.is_empty() {
+            return None;
+        }
+        let memo = FreezeMemo::new();
+        self.def_member_nodes_live(def)
+            .into_iter()
+            .filter_map(|n| self.node_newer(n, &memo))
+            .chain(self.def_newer(def))
+            .max()
+    }
+
+    /// The refusal for a last-copy bake of `def`'s copy `last` that would
+    /// make plain copies of data from a newer Hew, or `Ok` when the set
+    /// holds none.
+    fn refuse_bake_newer(&self, def: ComponentId, last: InstanceId) -> Result<(), DocumentError> {
+        match self.def_holds_newer(def) {
+            Some(since) => Err(DocumentError::NewerNode {
+                node: NodeId::Instance(last),
+                since,
+                via_shared_shape: false,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// A checkpoint for an edit whose last-copy bake may refuse
+    /// ([`Document::bake_lone_copies`]): only a document with `readonly`
+    /// data can, so every other document pays nothing.
+    fn bake_checkpoint(&self) -> Option<Document> {
+        self.carry
+            .rows()
+            .any(|(_, r)| r.has_readonly())
+            .then(|| self.clone())
+    }
+
+    /// Puts back the [`Document::bake_checkpoint`] taken before an edit
+    /// whose last-copy bake refused with `e`, and returns `e`.
+    fn put_back(&mut self, checkpoint: Option<Document>, e: DocumentError) -> DocumentError {
+        if let Some(checkpoint) = checkpoint {
+            *self = checkpoint;
+        }
+        e
+    }
+
+    /// Typed refusal for an edit that bakes or explodes `instance`'s
+    /// definition `def` while that definition's own row holds `readonly`
+    /// data (D19, section 5: Explode of an instance of a read-only
+    /// definition is refused): the copies would come out plain and the
+    /// data would be gone with the placement.
+    fn refuse_def_newer(
+        &self,
+        instance: InstanceId,
+        def: ComponentId,
+    ) -> Result<(), DocumentError> {
+        match self.def_newer(def) {
+            Some(since) => Err(DocumentError::NewerNode {
+                node: NodeId::Instance(instance),
+                since,
+                via_shared_shape: false,
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Typed refusal for an edit to `sketch` while it is frozen
@@ -14332,9 +14761,9 @@ impl Document {
         }
         // Deleting a definition deletes every placement of it and its
         // whole member subtree: refused while the shape is locked or placed
-        // inside something locked, or while it holds a locked member.
-        self.refuse_def_frozen(component)?;
-        self.refuse_def_holds_lock(component)?;
+        // inside something locked, or while it holds a locked member. Data
+        // from a newer Hew in the shape does not stop it (D20.2).
+        self.refuse_def_delete_frozen(component)?;
         {
             let mut going: Vec<NodeId> = self
                 .instances_of(component)
@@ -14344,7 +14773,7 @@ impl Document {
             for m in self.components[component].members.clone() {
                 self.collect_def_subtree(m, &mut going);
             }
-            self.refuse_emptied_sets_frozen(&going)?;
+            self.refuse_emptied_sets_frozen_in(&going, true)?;
         }
         let world_instances: Vec<InstanceId> = self
             .instances
@@ -14414,8 +14843,13 @@ impl Document {
             hidden_nodes,
             hidden_defs,
         });
-        if let Some(bake) = self.bake_lone_copies(&seeds, &[], &mut change) {
-            self.undo.push(bake);
+        match self.bake_lone_copies(&seeds, &[], &mut change) {
+            Ok(Some(bake)) => self.undo.push(bake),
+            Ok(None) => {}
+            Err(e) => {
+                *self = checkpoint;
+                return Err(e);
+            }
         }
         let actions: Vec<DocAction> = self.undo.actions.drain(undo_start..).collect();
         self.undo.push(DocAction::Compound {
@@ -19227,12 +19661,19 @@ impl Document {
     /// # Errors
     /// - [`DocumentError::UnknownObject`] / [`DocumentError::UnknownGroup`] /
     ///   [`DocumentError::UnknownInstance`] — `node` is stale or already hidden.
+    /// - [`DocumentError::NewerNode`] — the copy a linked set is left with
+    ///   would be made plain, and the set holds data from a newer Hew
+    ///   (future-proof-files D18, D19).
     ///
     /// On `Err` the document is untouched (the strong guarantee).
     pub fn delete_node(&mut self, node: NodeId) -> Result<DocChange, DocumentError> {
         info!(target: "kernel::op", op = "delete_node", node = ?node);
+        let checkpoint = self.bake_checkpoint();
         let (action, mut change, seeds) = self.delete_node_core(node)?;
-        let bake = self.bake_lone_copies(&seeds, &[], &mut change);
+        let bake = match self.bake_lone_copies(&seeds, &[], &mut change) {
+            Ok(bake) => bake,
+            Err(e) => return Err(self.put_back(checkpoint, e)),
+        };
         self.undo.push(with_last_copies(action, bake));
         self.commit_new_action();
         self.debug_validate();
@@ -19277,9 +19718,11 @@ impl Document {
         let mut hidden_subtree = Vec::new();
         self.collect_subtree(node, &mut hidden_subtree);
         // Delete refuses a frozen node, and anything holding one (OW-1),
-        // a linked set it would take with its last placement included.
-        self.refuse_frozen(&hidden_subtree)?;
-        self.refuse_emptied_sets_frozen(&hidden_subtree)?;
+        // a linked set it would take with its last placement included. A
+        // freeze by data from a newer Hew alone does not stop a delete,
+        // unless something above the node is frozen (D20.2).
+        self.refuse_delete_frozen(node, &hidden_subtree)?;
+        self.refuse_emptied_sets_frozen_in(&hidden_subtree, true)?;
         for &n in &hidden_subtree {
             match n {
                 NodeId::Object(id) => self.objects[id].hidden = true,
@@ -19415,6 +19858,18 @@ impl Document {
         if annotations.iter().any(|&a| self.annotation(a).is_none()) {
             return Err(DocumentError::UnknownAnnotation);
         }
+        // A Cut is a move through the clipboard, whose copies are plain
+        // (D18): a node frozen by data from a newer Hew stays where it is,
+        // as a locked one does (D20.3). The delete rule's exception for
+        // such a node is a delete's alone.
+        if !bake && !self.carry.is_empty() {
+            let mut subtree = Vec::new();
+            for &n in nodes {
+                self.collect_subtree(n, &mut subtree);
+            }
+            self.refuse_frozen(&subtree)?;
+            self.refuse_emptied_sets_frozen(&subtree)?;
+        }
         // The label counts distinct items: one listed twice is one deletion.
         let (nodes, guides, annotations) = (unique(nodes), unique(guides), unique(annotations));
         let (nodes, guides, annotations) = (&nodes[..], &guides[..], &annotations[..]);
@@ -19480,10 +19935,19 @@ impl Document {
             }
         }
         // The last copies, once every listed item is gone (not for a Cut).
-        if bake && let Some(baked) = self.bake_lone_copies(&seeds, &[], &mut merged) {
-            self.undo.push(baked);
-            self.commit_new_action();
-            self.debug_validate();
+        if bake {
+            match self.bake_lone_copies(&seeds, &[], &mut merged) {
+                Ok(Some(baked)) => {
+                    self.undo.push(baked);
+                    self.commit_new_action();
+                    self.debug_validate();
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    self.abort_transaction(txn);
+                    return Err(e);
+                }
+            }
         }
         self.commit_transaction(
             txn,
@@ -21529,6 +21993,17 @@ impl Document {
     /// members go with it, so the removal would remove a locked thing.
     /// Read-only: the same walk the hide makes, on the current state.
     fn refuse_emptied_sets_frozen(&self, removed: &[NodeId]) -> Result<(), DocumentError> {
+        self.refuse_emptied_sets_frozen_in(removed, false)
+    }
+
+    /// [`Document::refuse_emptied_sets_frozen`]; with `delete`, under the
+    /// delete rule (D20.2): a member frozen only by data from a newer Hew
+    /// may go with its set.
+    fn refuse_emptied_sets_frozen_in(
+        &self,
+        removed: &[NodeId],
+        delete: bool,
+    ) -> Result<(), DocumentError> {
         let mut gone: BTreeSet<InstanceId> = removed
             .iter()
             .filter_map(|&n| match n {
@@ -21565,7 +22040,11 @@ impl Document {
             hidden.extend(nodes);
         }
         hidden.retain(|&n| self.node_live(n));
-        self.refuse_frozen(&hidden)
+        if delete {
+            self.refuse_frozen_by_lock(&hidden)
+        } else {
+            self.refuse_frozen(&hidden)
+        }
     }
 
     fn hide_emptied_linked_sets_of(&mut self, removed: &[NodeId]) -> Vec<HiddenDef> {
@@ -22600,7 +23079,9 @@ impl Document {
         {
             return Err(DocumentError::UnknownObject);
         }
-        self.refuse_frozen_object(object)?;
+        // The delete rule (D20.2): a member frozen only by its own data
+        // from a newer Hew may go; a frozen definition refuses.
+        self.refuse_delete_frozen(NodeId::Object(object), &[NodeId::Object(object)])?;
         self.refuse_def_frozen(component)?;
         let live_members = self
             .objects
@@ -22689,16 +23170,23 @@ impl Document {
     ///   holds a live def-owned sketch and the pose is not a similarity
     ///   (non-uniform scale): the sketch's curve identity cannot map
     ///   exactly.
+    /// - [`DocumentError::NewerNode`] — the definition holds data from a
+    ///   newer Hew, or the copy a linked set is left with would be made
+    ///   plain and the set holds such data (future-proof-files D19).
     ///
     /// On `Err` the document is untouched.
     pub fn explode_instance(
         &mut self,
         instance: InstanceId,
     ) -> Result<(Vec<ObjectId>, DocChange), DocumentError> {
+        let checkpoint = self.bake_checkpoint();
         let (action, created, mut change, seeds) = self.explode_checked(instance)?;
         // A linked set the explode left with one copy is no set at all:
         // that copy becomes plain too, in the same entry.
-        let bake = self.bake_lone_copies(&seeds, &[], &mut change);
+        let bake = match self.bake_lone_copies(&seeds, &[], &mut change) {
+            Ok(bake) => bake,
+            Err(e) => return Err(self.put_back(checkpoint, e)),
+        };
         self.undo.push(with_last_copies(action, bake));
         self.commit_new_action();
         self.debug_validate();
@@ -22729,7 +23217,11 @@ impl Document {
         if instances.is_empty() {
             return Err(DocumentError::EmptySelection);
         }
-        let checkpoint = (instances.len() > 1).then(|| self.clone());
+        let checkpoint = if instances.len() > 1 {
+            Some(self.clone())
+        } else {
+            self.bake_checkpoint()
+        };
         let mut actions: Vec<DocAction> = Vec::with_capacity(instances.len() + 1);
         let mut roots: Vec<Vec<NodeId>> = Vec::with_capacity(instances.len());
         let mut change = DocChange::default();
@@ -22761,7 +23253,10 @@ impl Document {
                 _ => None,
             })
             .collect();
-        actions.extend(self.bake_lone_copies(&seeds, &keep, &mut change));
+        match self.bake_lone_copies(&seeds, &keep, &mut change) {
+            Ok(bake) => actions.extend(bake),
+            Err(e) => return Err(self.put_back(checkpoint, e)),
+        }
         let action = if actions.len() == 1 {
             actions.pop().expect("one action")
         } else {
@@ -22807,6 +23302,9 @@ impl Document {
         // the definition is untouched (OW-1). The last placement of a
         // linked set that holds a lock is not either: the set goes with it.
         self.refuse_frozen(&[NodeId::Instance(instance)])?;
+        // A shape holding data from a newer Hew is not exploded: the copies
+        // would be plain and the placement gone (D19).
+        self.refuse_def_newer(instance, def)?;
         self.refuse_emptied_sets_frozen(&[NodeId::Instance(instance)])?;
         let (action, created, change) = self.explode_core(instance, def, pose, parent, None)?;
         let seeds = match &action {
@@ -22868,6 +23366,10 @@ impl Document {
     ///   container (unlock the group first, as for Make Unique), or a locked
     ///   set has a component placement among its roots.
     /// - [`DocumentError::CannotExplodeNonUniformScale`] — as an explode.
+    /// - [`DocumentError::NewerNode`] — the set holds data from a newer Hew
+    ///   on its definition, or, when a copy would be left behind and made
+    ///   plain or every copy of the set is unlinked, anywhere in it
+    ///   (future-proof-files D19).
     ///
     /// On `Err` the document is untouched.
     pub fn unlink_copies(
@@ -22899,17 +23401,42 @@ impl Document {
                 defs.push(def);
             }
         }
-        // The copy each set leaves behind, when it is the only one.
+        // The copy each set leaves behind, when it is the only one. One
+        // whose set holds data from a newer Hew refuses the Unlink: its
+        // bake would make plain copies of data the person did not touch.
         for &def in &defs {
-            if let Some(last) = self.lone_copy(def, &targets) {
+            if let Some(last) = self.lone_world_copy(def, &targets)
+                && self.check_unlinkable_with(last, false).is_ok()
+            {
+                self.refuse_bake_newer(def, last)?;
                 targets.push(last);
+            }
+        }
+        // Unlinking every copy of a set is the same last-copy bake: the
+        // set's data would go with it (D19), so the same predicate refuses.
+        for &def in &defs {
+            let remaining = self.instances.iter().any(|(i, r)| {
+                !r.hidden
+                    && r.def == def
+                    && !targets.contains(&i)
+                    && r.owner_def
+                        .is_none_or(|o| self.components.get(o).is_some_and(|c| !c.hidden))
+            });
+            if !remaining
+                && let Some(&last) = targets.iter().find(|&&i| self.instances[i].def == def)
+            {
+                self.refuse_bake_newer(def, last)?;
             }
         }
 
         // Every check has passed; an explode after the first can fail only
         // on an invariant they cannot see, and the checkpoint makes even
         // that leave the document untouched.
-        let checkpoint = (targets.len() > 1).then(|| self.clone());
+        let checkpoint = if targets.len() > 1 {
+            Some(self.clone())
+        } else {
+            self.bake_checkpoint()
+        };
         let mut actions: Vec<DocAction> = Vec::with_capacity(targets.len());
         let mut change = DocChange::default();
         let mut roots: Vec<NodeId> = Vec::new();
@@ -22961,7 +23488,10 @@ impl Document {
                 _ => None,
             })
             .collect();
-        let bake = self.bake_lone_copies(&seeds, &keep, &mut change);
+        let bake = match self.bake_lone_copies(&seeds, &keep, &mut change) {
+            Ok(bake) => bake,
+            Err(e) => return Err(self.put_back(checkpoint, e)),
+        };
         let unlink = DocAction::Compound {
             actions,
             meta: Some(CompoundMeta {
@@ -22976,19 +23506,19 @@ impl Document {
         Ok((roots, change))
     }
 
-    /// The copy linked set `def` is left with when it is its only one and
-    /// turning it into plain geometry is an edit the document allows here,
+    /// The copy linked set `def` is left with when it is its only one,
     /// else `None`. The one rule [`Document::unlink_copies`] and every
     /// operation that takes copies away ([`Document::bake_lone_copies`])
     /// share: count the live placements of `def`, leaving out those in
     /// `excluding` (the copies an Unlink is baking itself) and those owned
-    /// by a hidden definition; there must be exactly one, it must be a
+    /// by a hidden definition; there must be exactly one, and it must be a
     /// world placement (a copy inside another definition stays, since
-    /// baking it would edit that definition), and
-    /// [`Document::check_unlinkable`] must pass (inside the open session if
-    /// one is, not in a frozen container, bakeable). `None` for a
-    /// definition that is not a live linked set. Pure.
-    fn lone_copy(&self, def: ComponentId, excluding: &[InstanceId]) -> Option<InstanceId> {
+    /// baking it would edit that definition). The copy is baked only when
+    /// [`Document::check_unlinkable`] passes too (inside the open session
+    /// if one is, not in a frozen container, bakeable), and only when its
+    /// set holds no data from a newer Hew ([`Document::refuse_bake_newer`]).
+    /// `None` for a definition that is not a live linked set. Pure.
+    fn lone_world_copy(&self, def: ComponentId, excluding: &[InstanceId]) -> Option<InstanceId> {
         if !self.is_linked_set(def) {
             return None;
         }
@@ -23003,7 +23533,7 @@ impl Document {
         if left.next().is_some() || rec.owner_def.is_some() {
             return None;
         }
-        self.check_unlinkable(last).ok().map(|()| last)
+        Some(last)
     }
 
     /// Bakes `instance`, a world placement of a linked set that
@@ -23051,7 +23581,7 @@ impl Document {
 
     /// After a step took placements away from the linked sets `seeds`
     /// ([`Document::sets_losing_copies`]): bakes the copy each is left
-    /// with when it is the only one ([`Document::lone_copy`]), as Unlink
+    /// with when it is the only one ([`Document::lone_world_copy`]), as Unlink
     /// bakes it, so a linked set that drops to one copy is no set at all;
     /// and again for a set a bake itself left with one world copy.
     /// Returns the [`LAST_COPY_LABEL`] compound of the bakes, not pushed
@@ -23068,29 +23598,43 @@ impl Document {
     /// fails, which only an invariant the checks cannot see can cause: the
     /// document is put back as it was before the first bake and the step
     /// that called this still succeeds.
+    ///
+    /// A copy that would be baked but whose set holds data from a newer
+    /// Hew (D18, D19) is not left behind as a set of one: the bake would
+    /// make plain copies of data the person did not touch, so it is
+    /// [`DocumentError::NewerNode`], with the document put back as it was
+    /// before the first bake. The caller puts back its own step and
+    /// refuses the whole edit ([`Document::bake_checkpoint`]); this can
+    /// happen only in a document with `readonly` data.
     fn bake_lone_copies(
         &mut self,
         seeds: &[ComponentId],
         keep: &[InstanceId],
         change: &mut DocChange,
-    ) -> Option<DocAction> {
-        let lone_among = |doc: &Document, sets: &[ComponentId]| -> Vec<InstanceId> {
-            let mut lone: Vec<InstanceId> = Vec::new();
-            for &def in sets {
-                if let Some(last) = doc.lone_copy(def, &[])
-                    && !keep.contains(&last)
-                    && !doc.annotation_anchored_to(NodeId::Instance(last))
-                    && !lone.contains(&last)
-                {
+    ) -> Result<Option<DocAction>, DocumentError> {
+        let lone_among =
+            |doc: &Document, sets: &[ComponentId]| -> Result<Vec<InstanceId>, DocumentError> {
+                let mut lone: Vec<InstanceId> = Vec::new();
+                for &def in sets {
+                    let Some(last) = doc.lone_world_copy(def, &[]) else {
+                        continue;
+                    };
+                    if keep.contains(&last)
+                        || doc.annotation_anchored_to(NodeId::Instance(last))
+                        || lone.contains(&last)
+                        || doc.check_unlinkable_with(last, false).is_err()
+                    {
+                        continue;
+                    }
+                    doc.refuse_bake_newer(def, last)?;
                     lone.push(last);
                 }
-            }
-            lone
-        };
+                Ok(lone)
+            };
         let mut sets: Vec<ComponentId> = seeds.to_vec();
-        let mut lone = lone_among(self, &sets);
+        let mut lone = lone_among(self, &sets)?;
         if lone.is_empty() {
-            return None;
+            return Ok(None);
         }
         let checkpoint = self.clone();
         let mut actions: Vec<DocAction> = Vec::new();
@@ -23128,26 +23672,43 @@ impl Document {
                             "a linked set's last copy could not be made plain; it stays a set of one"
                         );
                         *self = checkpoint;
-                        return None;
+                        return Ok(None);
                     }
                 }
             }
-            lone = lone_among(self, &sets);
+            lone = match lone_among(self, &sets) {
+                Ok(lone) => lone,
+                Err(e) => {
+                    *self = checkpoint;
+                    return Err(e);
+                }
+            };
         }
         merge_doc_change(change, baked);
-        Some(DocAction::Compound {
+        Ok(Some(DocAction::Compound {
             actions,
             meta: Some(CompoundMeta {
                 label: LAST_COPY_LABEL.to_string(),
                 origin: HistoryOrigin::User,
                 coalesce: None,
             }),
-        })
+        }))
     }
 
     /// Every check [`Document::unlink_copies`] makes on one world placement
     /// `instance` of a linked set before it bakes it. Pure.
     fn check_unlinkable(&self, instance: InstanceId) -> Result<(), DocumentError> {
+        self.check_unlinkable_with(instance, true)
+    }
+
+    /// [`Document::check_unlinkable`], with the refusal of a shape holding
+    /// data from a newer Hew left out when `newer` is false: whether the
+    /// copy would be baked but for that data.
+    fn check_unlinkable_with(
+        &self,
+        instance: InstanceId,
+        newer: bool,
+    ) -> Result<(), DocumentError> {
         self.explode_scope_node(NodeId::Instance(instance))?;
         let rec = &self.instances[instance];
         let def = rec.def;
@@ -23155,6 +23716,11 @@ impl Document {
         // Unlink is the one edit a locked copy takes (OW-1), but the copy's
         // container is rewritten: a frozen one refuses, as for Make Unique.
         self.refuse_frozen_container(NodeId::Instance(instance))?;
+        // A lock moves onto the copy's roots; data from a newer Hew cannot
+        // (D18), so a shape holding it is not unlinked (D19).
+        if newer {
+            self.refuse_def_newer(instance, def)?;
+        }
         let c = &self.components[def];
         let members: Vec<NodeId> = c
             .members
@@ -23873,6 +24439,11 @@ impl Document {
     ///   sits in a frozen group or definition, or a cascade's later
     ///   element sits inside a locked shape on the path (OW-1). A locked
     ///   copy itself may be made unique.
+    /// - [`DocumentError::NewerNode`] — the call would repoint the last
+    ///   placement of a linked set that holds data from a newer Hew, on
+    ///   its definition or a member: the retired set would take that data
+    ///   with it (D19, as for the last-copy bake). A placement that leaves
+    ///   another, and the last instance of a component, stay allowed.
     ///
     /// On `Err` the document is untouched.
     pub fn make_unique_by_path(
@@ -23910,10 +24481,25 @@ impl Document {
         } else {
             vec![last]
         };
+        // The linked sets that hold data from a newer Hew (D19): a fork
+        // that repoints such a set's last placement retires the set, and
+        // its data with it, so the call is refused (the last-copy bake's
+        // predicate). A plain component is never retired that way: it
+        // stays in the file unplaced, with its data (D20.4).
+        let newer_sets: BTreeMap<ComponentId, crate::carry::Since> =
+            if self.carry.rows().any(|(_, r)| r.has_readonly()) {
+                self.components
+                    .iter()
+                    .filter(|&(c, _)| self.is_linked_set(c))
+                    .filter_map(|(c, _)| self.def_holds_newer(c).map(|s| (c, s)))
+                    .collect()
+            } else {
+                BTreeMap::new()
+            };
         // A call that may fork more than once can fail between forks only
         // through an invariant the checks above cannot see; the checkpoint
         // makes even that leave the document untouched.
-        let checkpoint = (steps.len() > 1 || deep).then(|| self.clone());
+        let checkpoint = (steps.len() > 1 || deep || !newer_sets.is_empty()).then(|| self.clone());
         let mut remap = Remap::default();
         let mut share: BTreeMap<ComponentId, ComponentId> = BTreeMap::new();
         let mut actions: Vec<DocAction> = Vec::new();
@@ -23984,6 +24570,27 @@ impl Document {
                 _ => Vec::new(),
             })
             .collect();
+        let retired_newer = actions.iter().find_map(|a| match a {
+            DocAction::MadeUnique {
+                instance,
+                hidden_defs,
+                ..
+            } => hidden_defs
+                .iter()
+                .find_map(|(d, _)| newer_sets.get(d))
+                .map(|&since| (*instance, since)),
+            _ => None,
+        });
+        if let Some((instance, since)) = retired_newer {
+            if let Some(checkpoint) = checkpoint {
+                *self = checkpoint;
+            }
+            return Err(DocumentError::NewerNode {
+                node: NodeId::Instance(instance),
+                since,
+                via_shared_shape: false,
+            });
+        }
 
         let action = if actions.len() == 1 {
             actions.pop().expect("one action")
@@ -26371,12 +26978,9 @@ impl Document {
     /// bytes for a new, separate document built from this one (a library
     /// model item), which must not share this document's identity.
     pub fn save_for_persistence_without_document_id(&self) -> Vec<u8> {
-        self.session_closed().encode(
-            env!("CARGO_PKG_VERSION"),
-            crate::serialize::MANIFEST_FORMAT_VERSION,
-            crate::serialize::GEOMETRY_FORMAT_VERSION,
-            false,
-        )
+        // Carries like `save` (D16), fingerprints taken on the closed view.
+        self.session_closed()
+            .save_carrying(env!("CARGO_PKG_VERSION"), false)
     }
 
     /// Deep-clone a node (Object / Group / Instance) and place the copy under the
@@ -27479,13 +28083,21 @@ impl Document {
                     if meta
                         .as_ref()
                         .is_some_and(|m| m.label == UNLINK_LABEL || m.label == LAST_COPY_LABEL)
-                        && !actions.is_empty()
                         && actions
                             .iter()
-                            .all(|a| matches!(a, DocAction::Exploded { .. }))
+                            .any(|a| matches!(a, DocAction::Exploded { .. }))
+                        && actions.iter().all(|a| {
+                            matches!(a, DocAction::Exploded { .. }) || is_drawing_followup(a)
+                        })
                     {
+                        // The drawing repairs `commit_new_action` appended
+                        // after this entry's own audit (a hidden set's
+                        // group sketch going with it) ride with the bake,
+                        // as they do outside a transaction.
                         for child in actions {
-                            self.audit_unlinked(child);
+                            if matches!(child, DocAction::Exploded { .. }) {
+                                self.audit_unlinked(child);
+                            }
                         }
                         return;
                     }
@@ -27539,11 +28151,36 @@ impl Document {
             return;
         }
         let mut memo = FreezeMemo::new();
-        for r in changes.modified.iter().chain(changes.removed.iter()) {
+        // A delete may remove what only data from a newer Hew freezes
+        // (D20.2): what it removed is held to the user locks alone, while
+        // what it modified (the group or definition it was taken from) is
+        // held to both.
+        let delete = matches!(
+            action,
+            DocAction::Deleted { .. }
+                | DocAction::DefinitionDeleted { .. }
+                | DocAction::DeletedDefMember { .. }
+        );
+        let mut removed_memo = if delete {
+            FreezeMemo::lock_only()
+        } else {
+            FreezeMemo::new()
+        };
+        let named = changes
+            .modified
+            .iter()
+            .map(|r| (r, false))
+            .chain(changes.removed.iter().map(|r| (r, true)));
+        for (r, removed) in named {
             if exempt.contains(&r.entity) || fresh.contains(&r.entity) {
                 continue;
             }
-            if let Some(f) = self.audit_entity_freeze(&r.entity, &mut memo) {
+            let memo = if removed {
+                &mut removed_memo
+            } else {
+                &mut memo
+            };
+            if let Some(f) = self.audit_entity_freeze(&r.entity, memo) {
                 panic!(
                     "lock audit: {} changed {:?}, frozen by {:?} (shared shape: {})",
                     action_variant_name(action),
@@ -27618,7 +28255,30 @@ impl Document {
     /// ([`Document::rescale_document`], [`Document::rescale_session`]),
     /// naming the first: an Object, then a group, then a placement of a
     /// locked definition (or its first member when it is placed nowhere).
+    ///
+    /// A node or definition frozen by data from a newer Hew refuses as
+    /// well, first (D19): [`DocumentError::NewerNode`] naming it (a
+    /// definition by its first placement, else its first member).
     fn refuse_while_anything_locked(&self) -> Result<(), DocumentError> {
+        if !self.carry.is_empty() {
+            let newer = self.sids.iter().find_map(|(e, &sid)| {
+                let since = self.carry.readonly_since(sid)?;
+                let node = match e {
+                    EntityRef::Object(o) => Some(NodeId::Object(*o)).filter(|&n| self.node_live(n)),
+                    EntityRef::Group(g) => Some(NodeId::Group(*g)).filter(|&n| self.node_live(n)),
+                    EntityRef::Component(c) => self.def_frozen(*c),
+                    _ => None,
+                }?;
+                Some(DocumentError::NewerNode {
+                    node,
+                    since,
+                    via_shared_shape: false,
+                })
+            });
+            if let Some(e) = newer {
+                return Err(e);
+            }
+        }
         let cause = self
             .objects
             .iter()
@@ -27692,12 +28352,17 @@ impl Document {
                 (own, r.parent, r.owner_def)
             }
         };
-        let direct = Freeze {
-            cause: node,
-            via_shared_shape: false,
+        // Its own "newer" freeze first (D19), then its lock.
+        let reason = match self.node_newer(node, memo) {
+            Some(since) => Some(FreezeReason::Newer { since }),
+            None => own.then_some(FreezeReason::Lock),
         };
-        if own {
-            return Some(direct);
+        if let Some(reason) = reason {
+            return Some(Freeze {
+                cause: node,
+                via_shared_shape: false,
+                reason,
+            });
         }
         if let Some(g) = parent {
             return self.raw_node_freeze(NodeId::Group(g), memo);
@@ -27713,14 +28378,20 @@ impl Document {
             return self.def_freeze(def, memo);
         }
         // A definition removed by this entry (its last placement went):
-        // its own flag still says whether it was locked.
-        c.locked.then(|| Freeze {
+        // its own flag still says whether it was locked, and its row
+        // whether newer data froze it.
+        let reason = match self.newer_since(EntityRef::Component(def), memo) {
+            Some(since) => Some(FreezeReason::Newer { since }),
+            None => c.locked.then_some(FreezeReason::Lock),
+        };
+        reason.map(|reason| Freeze {
             cause: c
                 .members
                 .first()
                 .copied()
                 .unwrap_or(NodeId::Group(GroupId::default())),
             via_shared_shape: false,
+            reason,
         })
     }
 
@@ -28086,6 +28757,13 @@ impl Document {
     /// bookkeeping — not an action, not recorded, never serialized.
     pub fn mark_saved(&mut self) {
         self.saved = SavedMark(Some(self.content_depth()));
+    }
+
+    /// Marks the document as having unsaved changes that no undo can take
+    /// back (`discard_leftovers`, future-proof-files D27): the saved state
+    /// is unreachable until the next [`Document::mark_saved`].
+    pub(crate) fn mark_changed_not_undoable(&mut self) {
+        self.saved = SavedMark(None);
     }
 
     /// Forget the undo and redo history, keeping the document as it
@@ -28587,7 +29265,17 @@ impl Document {
         let holds = self.ring_holds.get();
         let before = self.history_generation();
         let began = snapshot.document_epoch;
+        // The carry table is not history (D14): an aborted bracket keeps it.
+        let carry = std::sync::Arc::clone(&self.carry);
+        // A table that changed inside the bracket (`discard_leftovers`)
+        // is a change no undo can take back, so the saved state stays
+        // unreachable instead of coming back clean with the snapshot.
+        let carry_changed = !std::sync::Arc::ptr_eq(&carry, &snapshot.carry);
         *self = snapshot;
+        self.carry = carry;
+        if carry_changed {
+            self.mark_changed_not_undoable();
+        }
         self.document_id = document_id;
         self.compounds = compounds;
         self.next_compound_token = next_compound_token;

@@ -5,10 +5,15 @@ JSON manifest schema, binary geometry buffer layout, and semantics — in
 enough detail for an independent implementation to produce byte-compatible
 output and correctly interpret every field, with no access to Hew's source.
 
-Two independent format numbers appear in every file: **manifest format
-version `33`**, and **geometry buffer format version `11`**. Both are covered
-below, including exactly which fields exist at each version and how a
-reader must treat versions it does not recognize.
+Two independent format numbers appear in every file: the **manifest
+format version**, also called the container number, and a **geometry
+buffer format version** in each buffer. The baseline is container `33`
+with version-`11` buffers, and a file that uses nothing beyond it is
+written that way. A file that holds data from a later feature is written
+as container `34`, where a buffer that has feature blocks is version `12`.
+Both numbers are covered below, including exactly which fields exist at
+each version and how a reader must treat versions and data it does not
+recognize.
 
 ## 1. Container
 
@@ -27,6 +32,15 @@ A file with zero textured materials has no `textures/` entries at all; a file
 with zero objects has no `geometry/` entries. `manifest.json` is always
 present — its absence, or an unreadable zip container, is a fatal read error.
 
+Every file has a **container number**, the manifest's `format_version`.
+Container `33` holds the entries above and nothing else that a reader
+uses. Container `34` (§2, Container 34) may also hold zip entries the
+manifest does not name. One whose path starts with a prefix claimed in the
+manifest's `features` table belongs to that feature: a reader that does
+not know the feature keeps the entry's bytes and writes them back on save.
+An entry that neither the manifest nor a claim names is ignored and is not
+written back, at every container.
+
 ### Determinism
 
 Writers MUST produce byte-identical output for byte-identical input — saving
@@ -35,7 +49,8 @@ This requires:
 
 - **Fixed entry order**: `manifest.json` first, then `geometry/obj_*.bin` in
   ascending dense-id order, then `textures/tex_*` in ascending dense-id order
-  — never alphabetical, never unordered-map iteration order.
+  — never alphabetical, never unordered-map iteration order. In a
+  container-34 file the claimed entries follow, in ascending path order.
 - **Fixed zip metadata**: every entry's last-modified timestamp and Unix
   permission bits are written as fixed constants on every save, never
   derived from the wall clock or filesystem. The specific constants carry no
@@ -202,11 +217,17 @@ ascending dense-id order (the array index equals the entry's own `id` field).
 
 ### Field reference
 
-- **`format_version`** (`u32`, required) — manifest schema version. Current: `33`.
-- **`geometry_version`** (`u32`, required) — geometry buffer layout version
-  used by every entry under `geometry/` in this file. Current: `11`.
-  Redundant with the per-buffer version in each buffer's own header (),
-  but lets a reader reject a whole file up front without opening buffers.
+- **`format_version`** (`u32`, required) — the container number. `33` is
+  the baseline, and what a writer emits for a file that holds nothing
+  beyond this field reference. `34` is the baseline plus the extensions of
+  §2, Container 34; a writer emits it only when the file holds one of
+  them. A reader reads this field before it parses anything else in the
+  manifest.
+- **`geometry_version`** (`u32`, required) — the baseline geometry buffer
+  layout version. Current: `11`. It stays `11` in a container-34 file even
+  when some of that file's buffers are version 12. A reader decodes each
+  buffer by the version in the buffer's own header () and does not rely on
+  this field.
 - **`app`**, **`app_version`** (`string`, required) — free-form writer
   identification, no semantic meaning. A reader MUST NOT branch on these.
   Hew writes the release that saved the file (e.g. `"1.2.1"`). Releases up
@@ -335,6 +356,15 @@ ascending dense-id order (the array index equals the entry's own `id` field).
   frame (rule 4: no silent geometry repair).
 - **`geo`** (optional object, v25+) — the document's coordinate reference
   system (§4.16). Omitted when the model has none.
+- **`features`** (object, container 34 only, optional) — the table of
+  named features whose data is in this file (§2, Container 34). In a file
+  at container 33 or below the key is a fatal, typed error.
+- **`needs_hew`** (`string`, container 34 and above) — the oldest Hew
+  release that reads this container. For container 34 it is `"1.5.1"`
+  whatever the file holds. A reader that accepts the container ignores it.
+  A reader that refuses the container shows it in the refusal, so the
+  message can name the release to update to. A value that is not a release
+  number is treated as absent.
 
 ### `NodeRef`
 
@@ -353,17 +383,28 @@ same "no material" value as the binary encoding's `0xFFFFFFFF` sentinel
 
 ### Forward and backward compatibility
 
-A reader that implements manifest format version *N*:
+A reader that implements containers through *N* (Hew 1.5.1: `34`):
 
+- MUST read `format_version` and `needs_hew` from the manifest before it
+  parses any other part of it, so that a manifest from a later container is
+  refused as "unsupported version" and never as malformed. A manifest
+  that is not JSON, is not a JSON object, or whose `format_version` is
+  missing or not an integer, is malformed. An integer `format_version`
+  too large for a `u32` is a later container: unsupported version.
 - MUST successfully load any file with `1 <= format_version <= N`. Fields
   introduced after a file's own version are absent from it; the
   field-by-version table below gives the default each absent field takes.
   A reader applies those defaults rather than treating absence as an error.
 - MUST reject `format_version == 0` or `format_version > N` with a distinct,
-  typed "unsupported version" error — never guessing at an unknown shape or
-  falling back to a partial parse.
-- MUST tolerate unrecognized JSON object keys anywhere in the manifest,
-  ignoring them, so a future minor addition can coexist with older readers.
+  typed "unsupported version" error that carries the file's `needs_hew`
+  when it has one — never guessing at an unknown shape or falling back to
+  a partial parse.
+- In a file at container 33 or below, MUST ignore JSON object keys it does
+  not recognize, with three exceptions: an unrecognized key inside `geo`,
+  inside `materials[].pbr`, or inside one of a `pbr` block's map objects is
+  malformed. Ignored keys are not written back.
+- In a container-34 file, MUST keep the keys it does not recognize, those
+  three places included, and write them back as §2, Container 34 says.
 - MUST NOT silently repair structurally invalid content (a dangling id
   reference, an out-of-range index, an unknown `kind` string) — these are
   fatal, typed errors. A file either loads exactly as written or is rejected;
@@ -516,6 +557,244 @@ tags are attached to *placements* (objects, groups, instances), not to
 definitions, since one definition may be instanced multiple times under
 different tags.
 
+### Container 34
+
+Container 34 is container 33 plus room for data a reader does not know.
+The reader keeps that data and writes it back on save, so a file can pass
+through an older Hew and still hold what a newer Hew put in it. Hew reads
+container 34 from release 1.5.1.
+
+Beyond everything a 33 manifest holds, a 34 file may hold:
+
+- a top-level `features` object and a top-level `needs_hew` string;
+- keys the reader does not know: at the top level, on any entry of a
+  top-level array at any depth, and inside a top-level object such as
+  `camera` or `geo`;
+- `guides[]` and `annotations[]` entries whose `kind` the reader does not
+  know, when a feature claims that kind;
+- zip entries the manifest does not name (§1);
+- geometry buffers at version 12 (§3.1).
+
+A file at container 33 or below holds none of these. A `features` key or a
+version-12 buffer in one is malformed.
+
+#### Which container a writer emits
+
+A writer emits the lowest container its output fits in. Output that holds
+nothing from the list above is written as container 33 with version-11
+buffers, byte for byte what a 1.5.0 writer produces. Anything else is
+written as container 34 with `"format_version": 34`. Within a 34 file a
+buffer is version 12 only when that object has blocks; every other buffer
+is version 11, and `geometry_version` is `11`.
+
+The container is chosen at each save from what that save writes. A 34 file
+whose newer data is all dropped at a save is written as 33. Kept data whose
+place is gone from the output, such as a key inside `axes` once the axes
+are back at identity and the writer omits `axes`, is dropped, and does not
+by itself make the file 34.
+
+Hew 1.5.1 defines no feature of its own, so it writes container 34 only
+when it saves a file that arrived with data from a newer Hew.
+
+#### The order of a reader's checks
+
+1. Read `format_version`, `needs_hew` and whether a `features` key is
+   present, ignoring the rest of the manifest.
+2. `format_version` 0, or above the highest container the reader
+   implements: unsupported version, with `needs_hew`.
+3. `format_version` 33 or below with a `features` key: malformed.
+4. Parse the manifest. At 34, lift out what the reader does not know and
+   check the `features` table (below).
+5. Decode each geometry buffer by its own header. A version above 12 is
+   unsupported version, never malformed and never damaged geometry. A
+   version-12 buffer in a file at container 33 or below is malformed.
+   Version 0 is damaged geometry, as before.
+
+#### The `features` table
+
+`features` maps a feature's name to its declaration:
+
+```json
+"features": {
+  "example-name": {
+    "since": "1.6.0",
+    "rule": "tied",
+    "approx": false,
+    "claims": ["objects.example_key", "manifest.example_doc",
+               "guides#example", "block:EXMP", "entry:example/"]
+  }
+}
+```
+
+| Member | Type | Meaning |
+|---|---|---|
+| name (the key) | string | One or more of `a`–`z`, `0`–`9` and `-`. Named, not numbered, so two features developed apart do not collide. |
+| `since` | string, required | The first release that understands the feature: `x.y.z`, optionally followed by `-suffix` or `+suffix`. Releases compare on the three numbers only. |
+| `rule` | string, required | `keep`, `tied` or `readonly`: what a reader that does not know the feature does with its data (Rules, below). |
+| `approx` | bool, optional | `true` when a reader that ignores the feature draws the owner in a visibly different shape. Absent means `false`. |
+| `claims` | array of strings, required, not empty | What the feature owns in this file (Claims, below). |
+
+The table in a saved file holds exactly the features whose data is in that
+file: the ones the writer wrote, and each declaration it carried that
+still has data in the output. A file never declares a feature it holds no
+data for.
+
+A reader keeps each declaration it does not know as the text it read and
+writes that text back, so a member added to the declaration later survives
+an older reader.
+
+A reader checks the table before it uses it:
+
+| Fault | Error |
+|---|---|
+| A `rule` the reader does not know | Unsupported version, with `needs_hew` taken from that feature's `since` |
+| A claim in a form the reader does not know | The same |
+| A name outside the grammar; a missing or misshapen member; an empty `claims` | Malformed |
+| A `since` that is not a release number | Malformed |
+| A feature declared twice; one claim made twice, by one feature or by two | Malformed |
+| A claim that names a key, kind or path the baseline defines | Malformed |
+
+When several features have an unknown rule or claim form, the refusal
+names the highest `since` among them.
+
+#### Claims
+
+A claim says which data belongs to a feature and which entity owns it.
+There are five forms.
+
+| Form | Example | Claims | Owner |
+|---|---|---|---|
+| `<array>.<key>` | `objects.example_key` | That key on an entry of that top-level array | The entry |
+| `manifest.<key>` | `manifest.example_doc` | That top-level manifest key | The document |
+| `guides#<kind>`, `annotations#<kind>` | `guides#example` | Every entry of that array with that `kind` | The document |
+| `block:<TAG>` | `block:EXMP` | The geometry block with that 4-byte tag (§3.1) | The object |
+| `entry:<prefix>` | `entry:example/` | Every zip entry whose path starts with the prefix | The document |
+
+A claim names only keys, kinds, tags and paths the baseline does not
+define. A feature that needs a new variant of a baseline field adds a new
+key beside it. Attribute dictionaries are not claimable; they round-trip
+as they always have. `NodeRef` kinds, sketch curve kinds, camera
+projections and texture formats are not claimable either, and an unknown
+one stays a fatal error.
+
+A guide or annotation entry of a claimed kind is **opaque** to a reader
+that does not know the feature. The reader keeps the whole entry and does
+not draw it. The entry has a `sid` and a `kind` and no dense `id` (§4.2).
+
+#### Rules
+
+The rule says how long a reader that does not know the feature keeps its
+data.
+
+| Rule | The data is written at a save when |
+|---|---|
+| `keep` | its owner exists |
+| `tied` | its owner exists and is unchanged since the file was loaded |
+| `readonly` | always: the reader refuses every change to the owner |
+
+The rule a reader applies depends on what kind of entity owns the data:
+
+| Owner | Declared `keep` | Declared `tied` | Declared `readonly` |
+|---|---|---|---|
+| Object, group, component | keep | tied | readonly |
+| Instance, sketch, guide, material, annotation | keep | tied | tied |
+| Scene, tag, the document | keep | keep | keep |
+
+A `block:` claim declared `keep` is applied as `tied`: a block indexes its
+object's faces, so it cannot outlive an edit to them.
+
+**Unchanged** is decided at each save, not when the edit happens. An owner
+edited and then returned to its loaded state, by undo or by hand, has its
+`tied` data written again. Hew decides it with a fingerprint taken at load
+and again at save: a hash of the entry the writer would emit for the
+owner, without its dense `id`, `name`, `tags`, `hidden` and `locked`, with
+every dense reference replaced by the `sid` it points at, and for an
+object also its version-11 buffer without blocks. Renaming, tagging,
+hiding and locking an owner therefore keep its `tied` data; moving it,
+painting it or changing its geometry drops it at the next save. A group's
+or a component's entry lists its members, so adding, removing or
+reordering members changes it and editing a member's geometry does not.
+The fingerprint is never written to a file.
+
+**Read-only** means the owner is frozen as a locked node is (§4.3), by a
+cause the user cannot unlock. An object or a group is frozen with
+everything inside it. A component with `readonly` data has frozen
+contents, but its placements are not frozen: an instance can be moved,
+copied and deleted. A read-only node can be deleted. Deleting is the one
+change allowed, because nothing else could ever remove it.
+
+A copy never carries. Copy, paste, Make Unique, explode and inserting the
+file into another document build new entities without the kept data, and
+the copy of a read-only node is an ordinary editable one. A new placement
+of the same definition is not a copy of it, so the definition keeps its
+data. Saving to `.skp` and every export write none of it.
+
+#### Data no feature claims
+
+In a container-34 file:
+
+| Found | Treatment |
+|---|---|
+| An unknown key on an entry of a top-level array, at any depth inside the entry | Kept under `tied`, owned by the entry. This includes keys inside `materials[].pbr` and its map objects. |
+| An unknown top-level key, or an unknown key inside a top-level object such as `camera` or `geo` | Kept under `keep`, owned by the document |
+| A guide or annotation entry of an unknown `kind` that no feature claims | Fatal error |
+| A geometry block whose tag no feature claims | Malformed |
+| A zip entry that neither the manifest nor a claim names | Ignored, and not written back |
+
+A writer declares everything it adds. The first two rows exist so that a
+missing declaration loses no data.
+
+A key the baseline defines is never "unknown", wherever it sits, even when
+the baseline writer would leave it out (`"image_width": null` inside
+`camera`). A key written twice in one object is handled by where it sits. At
+container 34 a duplicated known field is refused when the manifest is
+parsed into its typed form, as in 1.5.0. A duplicated member of a
+map-typed object keeps its last value. A duplicated unknown key is
+`MalformedManifest` ("appears twice").
+
+#### How kept data is written back
+
+A reader stores the JSON it keeps as the exact text it read: the key and
+the value, whitespace and number spelling included. It writes that text
+back unchanged. The rest of a 34 manifest is written as the baseline
+writer writes it, pretty-printed with a two-space indent, and the kept
+text is placed by the authoring rules below. A file that is loaded and
+saved with no edit therefore comes back byte for byte, except for
+`app_version`, which every writer stamps with its own, and a `document_id`
+when the file had none. The Hew app also writes the current camera.
+
+#### Authoring rules
+
+Every writer that adds data beyond the baseline follows these rules. They
+are what lets an older reader put the data back where it was.
+
+1. **Refer by `sid`, never by dense id.** Dense ids are reassigned at
+   every save, and a reader that does not know the data cannot renumber
+   it. A kind with no `sid` (textures, and a sketch's vertices, edges,
+   regions and curves, and blend records) can be referred to only from
+   inside its owner's own data.
+2. **Post-baseline keys follow the baseline keys.** In any JSON object, a
+   key the baseline does not define is written after the object's baseline
+   members, and such keys are in ascending byte order among themselves. At
+   the top level they follow `scenes`; `features` and `needs_hew` are
+   among them, and `features` is written compactly on one line.
+3. **Claimed zip entries follow the baseline entries**, in ascending path
+   order (§1).
+4. **Entries of a claimed kind follow the baseline entries of their
+   array**, in ascending `sid` order. They carry a `sid` and a `kind` and
+   no dense `id`.
+5. **`features` is sorted by name.** Within a declaration the members are
+   `since`, `rule`, `approx`, `claims`, then any later member in ascending
+   byte order.
+
+#### What 1.5.0 does with a container-34 file
+
+Hew 1.5.0 parses the manifest before it checks the container number. It
+refuses most 34 files with "unsupported version", but reports "damaged"
+for one that adds a key inside `geo`, `pbr` or a PBR map, or that holds a
+guide or annotation of a new kind. 1.5.1 and later check the number
+first.
+
 ## 3. Geometry buffer (`geometry/obj_<id>.bin`)
 
 Each buffer is a standalone binary document encoding one object's geometry
@@ -528,12 +807,12 @@ All multi-byte integers and all floats are **little-endian**. Material ids
 inside a buffer are the same dense ids used by `manifest.json`'s `materials`
 array — one shared id space, not a buffer-local one.
 
-### 3.1 Layout (current version, `11`)
+### 3.1 Layout (baseline version `11`, and version `12`)
 
 ```
 offset  type                field
 0       u8[4]               magic = "HEWG" (0x48 0x45 0x57 0x47)
-4       u32                 version (currently 11)
+4       u32                 version (11)
 8       u8                  watertight: 0 = Open (leaky), 1 = Watertight
 9       u32                 base_material id (0xFFFFFFFF = none)
 13      u8                  imported flag: 0 = strict native tolerance, 1 = imported tolerance
@@ -779,12 +1058,45 @@ flag is `0` for the overwhelmingly common face that carries no such edge
 (one byte), so plain solids grow by exactly one byte per face. A reader that
 ignores the block loses only the drawn circle's analytic identity, never shape.
 
+#### Version 12: the block list
+
+A version-12 buffer is a version-11 body followed by a list of tagged
+blocks. A block holds one feature's data for the object, claimed by a
+`block:` claim in the manifest's `features` table (§2, Container 34). A
+reader that does not know a block's feature skips it by its length and
+keeps its bytes.
+
+```
+offset  type                field
+0       u8[4]               magic = "HEWG"
+4       u32                 version = 12
+8       ...                 the version-11 body, byte for byte: everything
+                            the layout above holds from offset 8 on
+...     u32                 block_count (n)
+        --- repeated n times: ---
+        u8[4]               tag, four ASCII bytes
+        u64                 payload length (L)
+        u8[L]               payload
+```
+
+- Tags are unique within a buffer and in strictly ascending byte order.
+- Nothing follows the last block.
+- A reader accepts `block_count = 0`. A writer never emits it: an object
+  with no blocks is written as version 11.
+- A block count or payload length that runs past the end of the buffer, a
+  tag out of order or repeated, and any byte after the last block are each
+  the truncation error of §3.3.
+
+Version 12 changes nothing inside the body, so a buffer with its block
+list cut off and its version set to 11 is the same object.
+
 ### 3.2 Field availability by version
 
-A conforming writer always writes one buffer version per file, matching the
-manifest's `geometry_version`; a reader should nonetheless decode each
-buffer by its own header `version` field, not by trusting the manifest
-value uncritically. These fields are version-gated; every other field is
+A writer picks each buffer's version on its own: version 12 for an object
+that has blocks, version 11 for every other. A file at container 33 holds
+version-11 buffers only, matching the manifest's `geometry_version`. A
+reader decodes each buffer by its own header `version` field and does not
+rely on the manifest value. These fields are version-gated; every other field is
 present at every version:
 
 | Field | First appears at buffer `version` | Byte layout when absent | Effective value when absent |
@@ -800,6 +1112,7 @@ present at every version:
 | per-face surface kinds 2–4 (sphere, torus, cone) | 10 | a kind byte other than 0 or 1 is malformed | only cylinder claims |
 | per-face creases flag + payload and blend flag + tag | 10 | neither flag byte nor any payload is present — the next face's material id (or the buffer's end) follows the `edge_attrs` block directly | no edge is creased, no face belongs to a blend |
 | per-face plane flag + payload | 11 | flag byte and payload are not present at all — the `soft_edges` flag (v6) follows the last hole loop directly | the plane refit from the outer loop, with the fallbacks of §3.3 |
+| block list after the body | 12 | not present; the buffer ends with the last face, and a reader ignores any bytes after it | the object has no blocks |
 
 Buffer version 9 also widens which faces a reader accepts, with no layout
 change: §3.3's face plane rule keeps a loop under the 1e-12 m² area floor
@@ -817,8 +1130,10 @@ it, since the refit comes first.
 All gates shift subsequent byte offsets, so a reader must branch on the
 buffer's own `version` at each gated point rather than assume fixed offsets
 past byte 9 (`base_material`). A reader MUST reject `version == 0` or
-`version` greater than the highest it implements, with a distinct
-"unsupported version" error — the same rule as the manifest ().
+`version` greater than the highest it implements (Hew 1.5.1: `12`), with a
+distinct "unsupported version" error — the same rule as the manifest ().
+A buffer above the highest version a reader implements makes the whole
+file one that needs a newer Hew. It is never reported as damaged.
 
 ### 3.3 Decode obligations
 
@@ -828,6 +1143,14 @@ contents do not describe valid geometry.
 - **Bad magic** (first 4 bytes not `"HEWG"`) is a fatal, immediate error.
 - **Truncation** (buffer ends before its own announced counts are
   satisfied) is a fatal error, distinct from corruption.
+- **Block list (version 12).** After the last face a reader reads the
+  block count and each block's tag, length and payload. It must check
+  each length against the bytes that remain before it reserves anything.
+  A count or length the buffer cannot satisfy, a tag that is not greater
+  than the one before it, and any byte after the last block are each
+  reported as truncation. Buffers of version 11 and older have no block
+  list, and a reader ignores bytes after their last face, as it always
+  has.
 - **Count bounds before allocation.** Before reserving a collection, a reader
   must check that its count fits the remaining encoded bytes: at least 24 bytes
   per vertex, 4 per loop index, 16 per hole (its count and at least three
@@ -980,6 +1303,15 @@ dense ids of vertices/edges/regions have no stable counterpart: sketch
 sub-entities remain addressable only relative to their sketch and only
 within one load (docs/agents/HEW_API.md §5.1 builds its public sub-entity ids on
 exactly that contract).
+
+Data added after the baseline refers to other entities by `sid` only (§2,
+Container 34, authoring rule 1). A reader that keeps data it does not
+understand cannot renumber the dense ids inside it, and dense ids change
+at every save. For the same reason a guide or annotation entry of a
+claimed kind has a `sid` and no dense `id`, and takes no slot in the dense
+numbering of its array. Its `sid` is a full member of the file's stable
+ids: it counts in the duplicate check, a loader resumes minting above it,
+and a scene may refer to it.
 
 A *required* reference that does not resolve to a live entry of the
 expected kind — a dangling group member, an out-of-range material id, an
@@ -1819,19 +2151,42 @@ containers have no such record and omit it.
 
 ## 5. Versioning policy
 
-`format_version` (manifest shape) and `geometry_version` (buffer layout) are
-independent counters, each bumped whenever its on-disk shape changes in a
-way an older reader would misinterpret: a new required field, a changed
-field's meaning, or a reordered/resized binary layout. Purely additive
-optional fields () are backward-compatible by construction but still
-get a version bump by convention, so a reader can answer "might this file
-contain field X" with one integer comparison instead of probing the JSON.
+A file carries three kinds of version, and they change at different
+rates.
 
-A conforming reader accepts every version from `1` up to the newest it
-implements, applying each field's documented default below that field's
-introduction, and rejects — with a distinct typed error — version `0` or
-anything newer than it implements, never attempting a partial or heuristic
-read of an unrecognized version.
+**Features** are how the format grows. A change that only adds data (a
+new key, a new guide or annotation kind, a geometry block, a zip entry) is
+declared as a named feature in the `features` table with a rule and a
+`since` (§2, Container 34). It raises no number. A reader that does not
+know the feature keeps its data by the rule, and the file still opens in
+every release that reads the container.
 
-A conforming writer always writes the newest version numbers it implements;
-this format defines no mechanism for deliberately writing an older version.
+**The container number** (`format_version`) changes only when a reader of
+the previous number would misread the file: a baseline field changes
+meaning, a layout is reordered, or something is added that the five claim
+forms cannot describe. A container change stops older releases from
+opening the file at all, so it is rare and deliberate, and the refusal
+names the release to update to through `needs_hew`. Containers 1 to 33 are
+the history of the baseline, when every addition raised the number; the
+field-by-version tables in §2 and §3.2 record them. Container 34 is the
+last number raised for an addition.
+
+**The geometry buffer version** is per buffer. Versions 1 to 11 are the
+baseline's history. Version 12 adds the block list, and later additions to
+an object's geometry are blocks. A layout past 12 is a container change.
+
+A conforming reader accepts every container from `1` up to the newest it
+implements and every buffer version likewise, applying each field's
+documented default below that field's introduction. It rejects, with a
+distinct typed error, `0` or anything newer than it implements, and never
+attempts a partial or heuristic read.
+
+A conforming writer emits the lowest container and buffer version its
+output fits in: 33 and 11 for a file with nothing beyond the baseline, 34
+otherwise, and version 12 only for a buffer that has blocks. The format
+defines no way to ask for an older container than the content needs.
+
+Hew holds itself to this with a gate that runs in its checks: the previous
+release's reader must open every file the current writer produces at a
+container the previous release reads, and must refuse every other one.
+`DEVELOPMENT.md` rule 8 has the procedure for a format change.

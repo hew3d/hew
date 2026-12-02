@@ -704,6 +704,7 @@ dependencies = [
  "stl-import",
  "tessellate",
  "windows-sys 0.101.0",
+ "zip",
 ]
 
 [[package]]
@@ -1101,6 +1102,7 @@ dependencies = [
 name = "kernel"
 version = "1.5.0"
 dependencies = [
+ "kernel",
  "libm",
  "proptest",
  "serde",

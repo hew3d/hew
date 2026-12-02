@@ -373,7 +373,8 @@ fn occurrence_json_schema() -> serde_json::Value {
             "definition_name": nullable_string,
             "depth": { "type": "integer", "minimum": 0 },
             "locked": { "type": "boolean", "description": "locked itself: an object's or group's own lock, an instance's component's (shared by every copy)" },
-            "frozen": { "type": "boolean", "description": "a lock keeps the node from changing: its own, a locked group above it, or a locked shape it is part of (through any placement). Edits to it refuse locked_node" },
+            "frozen": { "type": "boolean", "description": "a lock keeps the node from changing: its own, a locked group above it, or a locked shape it is part of (through any placement), or data from a newer Hew does (see newer). Edits to it refuse locked_node, or newer_node when newer data freezes it" },
+            "newer": newer_schema(),
             "members": {
                 "type": "object",
                 "description": "the node's direct members by kind, in member order: a group's members, an instance's definition's members, three empty lists for an object. Hidden members are left out unless include_hidden",
@@ -421,6 +422,64 @@ fn document_info_schema() -> serde_json::Value {
             "attached": { "type": "boolean", "description": "this is the connection's current document" }
         },
         "required": ["id", "title", "path", "dirty", "document_id"]
+    })
+}
+
+/// A node's `newer` state: its row holds data from a newer Hew.
+fn newer_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "description": "present only when the node's row holds data from a newer Hew than this build understands, which a save keeps while the node is untouched. A node frozen only by this has frozen true and locked false",
+        "properties": {
+            "since": { "type": ["string", "null"], "description": "the highest release among the features whose data it holds (major.minor.patch); null when none of the data names a feature" },
+            "readonly": { "type": "boolean", "description": "the data makes the node read-only in this build: a node is frozen, a component's contents are (its placements are not)" },
+            "approx": { "type": "boolean", "description": "this build draws the node approximately" }
+        },
+        "required": ["since", "readonly", "approx"],
+        "additionalProperties": false
+    })
+}
+
+/// What a file holds from a newer Hew: `Document::newer_data`.
+fn newer_data_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "description": "what the document holds from a newer Hew than this build understands, kept as it is when the file is saved",
+        "properties": {
+            "features": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": ["string", "null"], "description": "null for data no feature declaration claims" },
+                        "since": { "type": ["string", "null"], "description": "the release that understands the feature" },
+                        "rule": { "type": "string", "enum": ["keep", "tied", "readonly"], "description": "keep: carried while its owner exists; tied: carried while the owner is unchanged; readonly: the owner is read-only" },
+                        "approx": { "type": "boolean" },
+                        "owners": { "type": "integer", "minimum": 0, "description": "how many entities hold data of this feature" }
+                    },
+                    "required": ["name", "since", "rule", "approx", "owners"],
+                    "additionalProperties": false
+                }
+            },
+            "leftovers": {
+                "type": "array",
+                "description": "kept data that no longer matches the model",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "feature": { "type": "string" },
+                        "label_key": { "type": "string" },
+                        "owner_sid": { "type": ["string", "null"], "description": "the owner's stable id; null when the document owns it" }
+                    },
+                    "required": ["feature", "label_key", "owner_sid"],
+                    "additionalProperties": false
+                }
+            },
+            "touched": { "type": "integer", "minimum": 0, "description": "entities whose tied data a save now would not write" },
+            "readonly_owners": { "type": "integer", "minimum": 0, "description": "distinct entities (or the document) holding read-only data of a feature this build does not know" }
+        },
+        "required": ["features", "leftovers", "touched", "readonly_owners"],
+        "additionalProperties": false
     })
 }
 
@@ -2064,7 +2123,8 @@ impl Registry {
                     "guides": { "type": "array" },
                     "materials": { "type": "array" },
                     "tags": { "type": "array" },
-                    "components": { "type": "array" }
+                    "components": { "type": "array" },
+                    "newer_data": newer_data_schema()
                 },
                 "required": ["document", "tree", "sketches", "guides", "materials", "tags", "components"]
             });
@@ -2092,7 +2152,8 @@ impl Registry {
                     "kind": { "type": "string" },
                     "id": { "type": "string" },
                     "locked": { "type": "boolean", "description": "objects, groups, instances, and components: locked itself (an instance by its component's lock, shared by every copy)" },
-                    "frozen": { "type": "boolean", "description": "objects, groups, and instances: whether a lock keeps it from changing — its own, a locked group above it, or a locked shape it is part of. Edits to a frozen entity refuse locked_node" }
+                    "frozen": { "type": "boolean", "description": "objects, groups, and instances: whether a lock keeps it from changing — its own, a locked group above it, or a locked shape it is part of — or data from a newer Hew does (see newer). Edits to a frozen entity refuse locked_node, or newer_node when newer data freezes it" },
+                    "newer": newer_schema()
                 },
                 "required": ["kind", "id"]
             });
@@ -2556,6 +2617,10 @@ impl Registry {
                     "already_open": {
                         "type": "boolean",
                         "description": "the file was already open in a window; the connection was attached to it instead of opening a second copy"
+                    },
+                    "newer_data": {
+                        "description": "present only when the file holds data from a newer Hew than this build understands (see hew.query.scene); an ordinary file's reply has no such key",
+                        "allOf": [newer_data_schema()]
                     }
                 }
             });
@@ -3712,6 +3777,7 @@ impl Registry {
                 "unknown_library_item",
                 "load_failed",
                 "locked_node",
+                "newer_node",
                 "explode_session_scope",
                 "component_cycle",
                 "component_depth_exceeded",
@@ -4038,6 +4104,7 @@ impl Registry {
                         "gesture_in_progress",
                         "nested_component_in_context",
                         "locked_node",
+                        "newer_node",
                         "enter_refused",
                         "host_capability_missing",
                     ],
@@ -8086,6 +8153,14 @@ impl Registry {
                 && !draft.refusals.contains(&"locked_node")
             {
                 draft.refusals.push("locked_node");
+            }
+            // A node frozen by data from a newer Hew refuses the same
+            // edits, with a code of its own (future-proof-files D19).
+            if (edits || *name == "hew.view.enter")
+                && draft.implemented
+                && !draft.refusals.contains(&"newer_node")
+            {
+                draft.refusals.push("newer_node");
             }
         }
 

@@ -43,6 +43,15 @@
 //!   a node frozen before a forward step is still there after it, still
 //!   frozen unless the step unlocked, and keeps its geometry where it
 //!   stands, its name and its tags (`lock_oracle`).
+//! - carried newer data (future-proof-files D29, `common::carry_oracle`):
+//!   probe ops write data a build does not know into the document (by
+//!   injecting it into saved bytes and loading them), clear it, touch the
+//!   node that carries it, and copy it by the duplication paths. After
+//!   every op the saved bytes are held to the carry rules from the
+//!   harness's own per-entity digest of the public save bytes, a masked
+//!   branch loads, edits, saves and reloads them, and every read-only node
+//!   holds the lock oracle's refused set. `carry_gate_stream` is the
+//!   reduced stream the previous-release gate reuses.
 
 use kernel::trig;
 use kernel::{
@@ -53,6 +62,7 @@ use kernel::{
 };
 use proptest::prelude::*;
 
+use crate::common::carry_oracle;
 use crate::face_arrangement_support;
 use crate::lock_oracle;
 use face_arrangement_support::{draw_loop, face_plane, group_faces, no_pinch};
@@ -764,6 +774,11 @@ enum DocOp {
         origin: u8,
         value: i64,
     },
+    /// Newer data a build does not know, written into the document as a
+    /// newer build would (the carry oracle, future-proof-files D29): a
+    /// set, a clear, or a copy by one of the duplication paths. Applied
+    /// in `run_doc_case`; `apply_doc_op` ignores it.
+    Probe(carry_oracle::ProbeOp),
 }
 
 fn arb_offset() -> impl Strategy<Value = (f64, f64, f64)> {
@@ -1208,6 +1223,7 @@ fn arb_doc_op() -> impl Strategy<Value = DocOp> {
         1 => Just(DocOp::AbortCompound),
         2 => (0..3u8, 0..2u8, -50..50i64)
             .prop_map(|(key, origin, value)| DocOp::CoalescedAttr { key, origin, value }),
+        3 => carry_oracle::arb_probe_op().prop_map(DocOp::Probe),
     ]
 }
 
@@ -1623,6 +1639,8 @@ fn check_persistence(doc: &Document, what: &str) -> Result<(), TestCaseError> {
         "{}: save -> load -> save is not byte-identical",
         what
     );
+    carry_oracle::check_main(doc)
+        .map_err(|e| TestCaseError::fail(format!("{what}: carry oracle: {e}")))?;
     Ok(())
 }
 
@@ -1659,6 +1677,8 @@ fn check_save_and_sketch_owners(doc: &Document, what: &str) -> Result<(), TestCa
             "{what}: load(save(doc)) failed: {e}"
         )));
     }
+    carry_oracle::check_main(doc)
+        .map_err(|e| TestCaseError::fail(format!("{what}: carry oracle: {e}")))?;
     Ok(())
 }
 
@@ -2644,6 +2664,20 @@ fn def_subtree_frozen(doc: &Document, def: kernel::ComponentId) -> bool {
         }
     }
     false
+}
+
+/// Whether something is frozen by newer data (a node, or a definition's
+/// contents): a whole-document rescale refuses while it is.
+fn anything_newer_frozen(doc: &Document) -> bool {
+    lock_oracle::all_live_nodes(doc).into_iter().any(|n| {
+        matches!(
+            doc.node_frozen_reason(n),
+            Some(kernel::FreezeReason::Newer { .. })
+        )
+    }) || doc
+        .component_ids()
+        .into_iter()
+        .any(|c| doc.def_frozen(c).is_some())
 }
 
 /// Whether a whole-document rescale must refuse for a lock (OW-1): a live
@@ -4678,10 +4712,13 @@ fn apply_doc_op(
             // something is locked (OW-1, D1 decision 7), with the document
             // untouched.
             let before = doc.state_hash();
-            let locked = anything_locked(doc);
+            // Newer data freezes too: a rescale is refused while any
+            // read-only node or definition exists (future-proof-files
+            // section 5).
+            let locked = anything_locked(doc) || anything_newer_frozen(doc);
             match doc.rescale_document(*factor) {
                 Ok(_) => prop_assert!(!locked, "a rescale ran while something is locked"),
-                Err(DocumentError::LockedNode { .. }) => {
+                Err(DocumentError::LockedNode { .. } | DocumentError::NewerNode { .. }) => {
                     prop_assert!(locked, "a rescale refused LockedNode with nothing locked");
                     prop_assert_eq!(
                         doc.state_hash(),
@@ -4719,7 +4756,7 @@ fn apply_doc_op(
                 // geometry: an edit to the shape, refused while its
                 // contents or any member in them is frozen (OW-1), with
                 // the document untouched.
-                Err(DocumentError::LockedNode { .. }) => {
+                Err(DocumentError::LockedNode { .. } | DocumentError::NewerNode { .. }) => {
                     prop_assert!(frozen, "a rebase refused LockedNode on a free shape");
                     prop_assert_eq!(
                         doc.state_hash(),
@@ -5010,7 +5047,8 @@ fn apply_doc_op(
             match result {
                 None | Some(Ok(_)) | Some(Err(DocumentError::UnknownAttr)) => {}
                 // A frozen object's dictionaries are part of it (OW-1).
-                Some(Err(DocumentError::LockedNode { .. })) if frozen => {}
+                Some(Err(DocumentError::LockedNode { .. } | DocumentError::NewerNode { .. }))
+                    if frozen => {}
                 Some(Err(e)) => {
                     return Err(TestCaseError::fail(format!(
                         "step {step}: an attribute write on a live element refused: {e}"
@@ -5422,6 +5460,8 @@ fn apply_doc_op(
         | DocOp::CoalescedAttr { .. } => {
             unreachable!("applied by apply_compound_op")
         }
+        // Applied by `run_doc_case`, which replaces the document.
+        DocOp::Probe(_) => {}
         DocOp::Undo => {
             if doc.can_undo()
                 && let Err(e) = doc.undo()
@@ -5459,12 +5499,13 @@ type BoxSeed = ((f64, f64), (f64, f64), f64);
 /// One fuzz case: seed boxes, apply `ops` checking every invariant after
 /// each, then unwind/replay the whole log twice (see the module docs).
 fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseError> {
+    carry_oracle::reset();
     let mut doc = Document::new();
     doc.set_torture_mode(true);
     for ((x, y), (dx, dy), h) in seeds {
         add_box(&mut doc, x, y, dx, dy, h);
     }
-    let materials = seed_materials(&mut doc);
+    let mut materials = seed_materials(&mut doc);
     check_doc(&doc, 0, "seed")?;
 
     if std::env::var("FUZZ_TRACE").is_ok() {
@@ -5473,6 +5514,21 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
 
     let mut open = Vec::new();
     for (step, op) in ops.iter().enumerate() {
+        // The carry oracle's ops replace the document with one loaded from
+        // bytes that hold probe data (or copy a node that carries some), so
+        // the per-step snapshots below do not apply to them.
+        if let DocOp::Probe(p) = op {
+            if open.is_empty() {
+                carry_oracle::apply_probe(&mut doc, p).map_err(|e| {
+                    TestCaseError::fail(format!("step {step} ({op:?}): carry oracle: {e}"))
+                })?;
+                materials = doc.material_ids();
+                check_doc(&doc, step, "probe")?;
+                check_save_and_sketch_owners(&doc, &format!("step {step}"))?;
+                check_persistence(&doc, &format!("step {step}"))?;
+            }
+            continue;
+        }
         let detached_before = detached_snapshot(&doc);
         let target = op_target_sketch(&doc, op);
         let frozen = lock_oracle::frozen_snapshot(&doc);
@@ -5502,6 +5558,28 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
         // Every committed state reopens: an op that left a face the
         // loader rejects would lose the user's file on the next save.
         check_persistence(&doc, &format!("step {step}"))?;
+        // The masked branch: load as a build that does not know the probe
+        // features, apply the next ops there, save, load unmasked.
+        carry_oracle::check_branch(&doc, &mut |m| {
+            let mats = m.material_ids();
+            let next = ops.iter().skip(step + 1).filter(|o| {
+                !matches!(
+                    o,
+                    DocOp::Probe(_)
+                        | DocOp::Undo
+                        | DocOp::Redo
+                        | DocOp::BeginCompound
+                        | DocOp::EndCompound
+                        | DocOp::AbortCompound
+                        | DocOp::CoalescedAttr { .. }
+                )
+            });
+            for (k, next) in next.take(2).enumerate() {
+                apply_doc_op(m, step + 1 + k, next, &mats).map_err(|e| format!("{e}"))?;
+            }
+            Ok(())
+        })
+        .map_err(|e| TestCaseError::fail(format!("step {step} ({op:?}): carry oracle: {e}")))?;
     }
 
     // Close what the ops left open, innermost first, so the round-trip
@@ -6022,6 +6100,64 @@ proptest! {
     ) {
         run_doc_case(seeds, ops)?;
     }
+}
+
+/// The case count of the carry-oracle test: proptest's own variable when set,
+/// else 128 (each step also runs the masked branch).
+fn carry_cases() -> u32 {
+    std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(128)
+}
+
+fn arb_carry_case() -> impl Strategy<Value = (Vec<BoxSeed>, Vec<DocOp>)> {
+    (
+        proptest::collection::vec(
+            (
+                (-6.0..6.0f64, -6.0..6.0f64),
+                (1.0..6.0f64, 1.0..6.0f64),
+                0.5..5.0f64,
+            ),
+            2..4,
+        ),
+        proptest::collection::vec(
+            prop_oneof![
+                3 => arb_doc_op(),
+                2 => carry_oracle::arb_probe_op().prop_map(DocOp::Probe),
+            ],
+            3..16,
+        ),
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(carry_cases()))]
+
+    /// Probe-dense sequences: the carry oracle (D29) with two in five of the
+    /// ops writing, clearing, touching or copying newer data, over the ordinary ops.
+    #[test]
+    fn carried_data_survives_exactly_as_the_design_says(case in arb_carry_case()) {
+        run_doc_case(case.0, case.1)?;
+    }
+}
+
+/// The reduced stream of the previous-release gate (W6): runs only when
+/// `HEW_CARRY_GATE_OUT` names a directory, then writes every file the
+/// carry oracle saved to it. `HEW_CARRY_GATE_CASES` sets the case count.
+#[test]
+fn carry_gate_stream() {
+    let Some(cases) = carry_oracle::gate_cases() else {
+        return;
+    };
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        cases,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    });
+    runner
+        .run(&arb_carry_case(), |case| run_doc_case(case.0, case.1))
+        .unwrap();
 }
 
 /// The same root cause through an erase: a tangent circle on a box, the

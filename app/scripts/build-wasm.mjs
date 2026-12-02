@@ -23,6 +23,15 @@
 // put there by any route is read correctly. Pure-UI edits leave the WASM
 // untouched and start instantly.
 //
+// `HEW_FORMAT_PROBE=1` builds the main kernel with the kernel's `format-probe`
+// cargo feature (docs/design/future-proof-files.md D28), for the acceptance
+// playtest only: it adds test features to the file reader that no real file
+// uses. It is read with `--dev` alone (a production build, `vite build`, is
+// refused with it set), builds in its own cargo target directory, and leaves
+// a `format-probe-build` stamp ("1") beside the module, so a module of the
+// other kind in place is rebuilt either way. `0`, unset or empty is off.
+// scripts/check-format-probe.mjs fails a release module that holds a probe.
+//
 // `--dev` builds skip wasm-opt (`--no-opt`), as the gate's preview builds do:
 // it is the slowest step and only a shipped module needs it. Such a build
 // leaves a `dev-build` mark beside the module, and a later `build` rebuilds
@@ -44,7 +53,7 @@
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const appDir = dirname(dirname(fileURLToPath(import.meta.url))); // app/
@@ -126,7 +135,23 @@ function flavorInPlace(packageDir) {
   return out === "1" ? "preview" : out === "0" ? "production" : null;
 }
 
+// Whether the main kernel is built with the format probes (HEW_FORMAT_PROBE=1).
+function wantsProbe() {
+  const raw = process.env.HEW_FORMAT_PROBE;
+  if (raw === undefined || raw === "" || raw === "0") return false;
+  if (raw !== "1") {
+    console.error(`[build-wasm] HEW_FORMAT_PROBE must be 1 (probe build), 0, or unset/empty; got "${raw}".`);
+    process.exit(1);
+  }
+  if (!dev) {
+    console.error("[build-wasm] HEW_FORMAT_PROBE=1 is for the dev server and the playtest (--dev); a production build never has format probes.");
+    process.exit(1);
+  }
+  return true;
+}
+
 const want = wantsPreview() ? "preview" : "production";
+const probe = wantsProbe();
 const sourcesMtime = newestSourceMtime();
 const acceptUnoptimized = process.env.HEW_UNOPTIMIZED_WASM === "1";
 
@@ -142,7 +167,17 @@ function ensureBuilt({ label, crateName, pkg, stem, flavored }) {
   const devMark = join(packageDir, "dev-build");
   const fresh = outputsPresent && built >= sourcesMtime;
   const have = fresh && flavored ? flavorInPlace(packageDir) : null;
-  const rightFlavor = !flavored || have === want;
+  // Whether the module in place was built with the probes, as its stamp says
+  // (a module with no stamp was not).
+  const probeInPlace = (() => {
+    try {
+      return readFileSync(join(packageDir, "format-probe-build"), "utf8").trim() === "1";
+    } catch {
+      return false;
+    }
+  })();
+  const wantProbe = flavored && probe;
+  const rightFlavor = !flavored || (have === want && probeInPlace === wantProbe);
   // The mark names the module it was written for by that module's mtime, so a
   // mark left behind by a build that some other route has since replaced does
   // not count.
@@ -168,7 +203,9 @@ function ensureBuilt({ label, crateName, pkg, stem, flavored }) {
           ? `[build-wasm] ${label} source changed — rebuilding the ${moduleName}…`
           : unoptimized
             ? `[build-wasm] the ${label} WASM in place was built without optimization (for the dev server or the gate) — rebuilding the ${moduleName}…`
-            : `[build-wasm] the ${label} WASM in place is ${have ?? "not a module this build can read"}; this command needs ${want} — rebuilding…`,
+            : have === want && flavored
+              ? `[build-wasm] the ${label} WASM in place ${probeInPlace ? "has" : "lacks"} the format probes; this command needs it ${wantProbe ? "with" : "without"} them — rebuilding…`
+              : `[build-wasm] the ${label} WASM in place is ${have ?? "not a module this build can read"}; this command needs ${want} — rebuilding…`,
   );
 
   // The Rust build reads HEW_PREVIEW itself and treats only exactly `1` as on,
@@ -176,12 +213,25 @@ function ensureBuilt({ label, crateName, pkg, stem, flavored }) {
   const env = { ...process.env };
   if (flavored && want === "preview") env.HEW_PREVIEW = "1";
   else delete env.HEW_PREVIEW;
+  // A probe kernel has a cargo target directory of its own, so it neither
+  // overwrites nor is overwritten by the build every other command wants.
+  if (wantProbe) env.CARGO_TARGET_DIR = join(process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(repoRoot, "target"), "probe");
 
   // wasm-pack resolves --out-dir relative to the crate manifest dir, not cwd.
   const outDir = join("..", "..", "app", "src", "wasm", pkg);
   const result = spawnSync(
     "wasm-pack",
-    ["build", join(cratesDir, crateName), "--target", "web", ...(dev ? ["--no-opt"] : []), "--out-dir", outDir],
+    [
+      "build",
+      join(cratesDir, crateName),
+      "--target",
+      "web",
+      ...(dev ? ["--no-opt"] : []),
+      "--out-dir",
+      outDir,
+      // wasm-pack passes what follows `--` to cargo.
+      ...(wantProbe ? ["--", "--features", "format-probe"] : []),
+    ],
     { stdio: "inherit", cwd: repoRoot, env },
   );
 
@@ -200,6 +250,7 @@ function ensureBuilt({ label, crateName, pkg, stem, flavored }) {
   if (result.status !== 0) process.exit(result.status ?? 1);
   // The stamp scripts/wasm-flavors.sh leaves beside a package it built.
   if (flavored) writeFileSync(join(packageDir, "preview-build"), want === "preview" ? "1\n" : "0\n");
+  if (flavored) writeFileSync(join(packageDir, "format-probe-build"), wantProbe ? "1\n" : "0\n");
   if (dev) writeFileSync(devMark, `${mtime(wasmFile)}\n`);
   else rmSync(devMark, { force: true });
 }

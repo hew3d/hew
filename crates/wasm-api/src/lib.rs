@@ -352,6 +352,12 @@ fn doc_err(e: DocumentError) -> ApiError {
             via_shared_shape: true,
             ..
         } => ApiError::new("LockedNodeViaSharedShape", &e.to_string()),
+        // The same for data from a newer Hew (future-proof-files D23): the
+        // plain `NewerNode` is the variant name `api_err` finds.
+        DocumentError::NewerNode {
+            via_shared_shape: true,
+            ..
+        } => ApiError::new("NewerNodeViaSharedShape", &e.to_string()),
         // UnknownSketch/UnknownObject/UnknownFace/UnknownMaterial/NothingTo{Undo,Redo}/
         // InverseFailed carry no separate inner code: the variant name is the code.
         _ => api_err(&e, &e),
@@ -8882,6 +8888,93 @@ impl Scene {
         Ok(self.doc.node_frozen(node).map(node_js))
     }
 
+    /// Why `(kind, id)` is frozen (future-proof-files D19): `"lock"` for a
+    /// user lock, `"newer"` for data from a newer Hew that this build must
+    /// not edit (the answer when both apply), `undefined` when nothing
+    /// freezes it ([`kernel::Document::node_frozen_reason`]). Read-only.
+    ///
+    /// `kind`: 0 = object, 1 = group, 2 = instance.
+    pub fn node_frozen_reason(&self, kind: u8, id: u64) -> Result<Option<String>, ApiError> {
+        let node = node_id(kind, id)?;
+        Ok(self.doc.node_frozen_reason(node).map(|r| match r {
+            kernel::FreezeReason::Lock => "lock".to_string(),
+            kernel::FreezeReason::Newer { .. } => "newer".to_string(),
+        }))
+    }
+
+    /// The node's own `newer` state as JSON, `{ "since": "9.9.0" | null,
+    /// "readonly": bool, "approx": bool }`, or `undefined` when its row
+    /// holds no data from a newer Hew ([`api::newer::node_newer`]). Reads
+    /// the node's own row: an instance's, not its definition's.
+    ///
+    /// `kind`: 0 = object, 1 = group, 2 = instance.
+    pub fn node_newer_json(&self, kind: u8, id: u64) -> Result<Option<String>, ApiError> {
+        let node = node_id(kind, id)?;
+        let entity = match node {
+            kernel::NodeId::Object(o) => kernel::EntityRef::Object(o),
+            kernel::NodeId::Group(g) => kernel::EntityRef::Group(g),
+            kernel::NodeId::Instance(i) => kernel::EntityRef::Instance(i),
+        };
+        Ok(api::newer::node_newer(&self.doc, entity).map(|v| v.to_string()))
+    }
+
+    /// What the document holds from a newer Hew than this build
+    /// understands (future-proof-files D22), as JSON:
+    /// `{ "features": [{ "name": string|null, "since": string|null,
+    /// "rule": "keep"|"tied"|"readonly", "approx": bool, "owners": n }],
+    /// "leftovers": [{ "feature": string, "labelKey": string,
+    /// "ownerSid": string|null }], "touched": n, "readonlyOwners": n }`.
+    /// `name` is null for data no feature declaration claims; `ownerSid` is a decimal string
+    /// and null when the document owns the leftover; `touched` counts the
+    /// owners whose `tied` data a save now would not write, and can fall
+    /// again after an undo, and `readonlyOwners` counts the distinct owners
+    /// holding `readonly` data of a feature this build does not know.
+    /// Read-only.
+    pub fn newer_data_json(&self) -> String {
+        let report = self.doc.newer_data();
+        serde_json::json!({
+            "features": report.features.iter().map(|f| serde_json::json!({
+                "name": f.name,
+                "since": f.since,
+                "rule": f.rule.token(),
+                "approx": f.approx,
+                "owners": f.owners,
+            })).collect::<Vec<_>>(),
+            "leftovers": report.leftovers.iter().map(|l| serde_json::json!({
+                "feature": l.feature,
+                "labelKey": l.label_key,
+                "ownerSid": l.owner_sid.map(|s| s.to_string()),
+            })).collect::<Vec<_>>(),
+            "touched": report.touched,
+            "readonlyOwners": report.readonly_owners,
+        })
+        .to_string()
+    }
+
+    /// Removes the leftover data `newer_data_json` lists
+    /// (future-proof-files D27) and marks the document changed. Not
+    /// undoable. Returns how many items were removed; with none, nothing
+    /// changes.
+    ///
+    /// # Errors
+    /// - `HistoryBracketOpen` — a history bracket is open: what it does is
+    ///   undone whole on an abort, and this change cannot be. The kernel's
+    ///   restore keeps a table changed inside a bracket all the same.
+    pub fn discard_leftovers(&mut self) -> Result<u32, ApiError> {
+        self.ensure_not_busy()?;
+        if self.open_bracket.is_some() {
+            return Err(ApiError(
+                "HistoryBracketOpen: leftover data cannot be discarded inside a history bracket"
+                    .into(),
+            ));
+        }
+        let removed = self.doc.discard_leftovers();
+        if removed > 0 {
+            recording::record(recording::RecordedCall::DiscardLeftovers);
+        }
+        Ok(removed)
+    }
+
     /// Locks (`locked = true`) or unlocks the nodes as ONE undo step
     /// labeled "Lock" or "Unlock" ([`kernel::Document::set_nodes_locked`]).
     /// An instance stands for its definition, so every copy changes with
@@ -14317,6 +14410,18 @@ impl Scene {
         let rows: Vec<serde_json::Value> = links
             .iter()
             .map(|l| {
+                // Why a frozen row is frozen (future-proof-files D25): "newer"
+                // data from a newer Hew, with the release that can edit it,
+                // or a plain "lock". `library_update_lock` is the check
+                // `frozen` came from; the kernel's own answer wins.
+                let (locked_reason, locked_since) = match self.doc.library_update_lock(l.definition)
+                {
+                    Some(kernel::DocumentError::NewerNode { since, .. }) => {
+                        (Some("newer"), Some(since.to_string()))
+                    }
+                    Some(_) => (Some("lock"), None),
+                    None => (None, None),
+                };
                 let mut row = serde_json::json!({
                     "definition": l.definition.data().as_ffi().to_string(),
                     "item": l.source_id,
@@ -14326,6 +14431,16 @@ impl Scene {
                     "mine": l.mine,
                 });
                 let obj = row.as_object_mut().expect("built as an object above");
+                if l.frozen
+                    && let Some(reason) = locked_reason
+                {
+                    obj.insert("lockedReason".into(), reason.into());
+                }
+                if l.frozen
+                    && let Some(since) = locked_since
+                {
+                    obj.insert("lockedSince".into(), since.into());
+                }
                 if let Some(name) = self.doc.component_name(l.definition) {
                     obj.insert("name".into(), name.into());
                 }
@@ -14472,8 +14587,15 @@ impl Scene {
                 continue;
             };
             let item = loaded.entry(stamp.source_id.clone()).or_insert_with(|| {
-                Document::load(input.bytes.as_deref().expect("filtered above"))
-                    .map_err(|e: LoadError| ApiError::new("LoadFailed", &format!("{e:?}")))
+                Document::load(input.bytes.as_deref().expect("filtered above")).map_err(
+                    |e: LoadError| {
+                        ApiError::new(
+                            "LoadFailed",
+                            &api::newer::unsupported_version_text(&e)
+                                .unwrap_or_else(|| format!("{e:?}")),
+                        )
+                    },
+                )
             });
             match item {
                 Err(e) => skipped.push((def, ApiError(e.0.clone()), None)),
@@ -14543,7 +14665,9 @@ impl Scene {
         }
         for &(def, e) in &report.skipped {
             let locked = match e {
-                DocumentError::LockedNode { node, .. } => Some(node),
+                DocumentError::LockedNode { node, .. } | DocumentError::NewerNode { node, .. } => {
+                    Some(node)
+                }
                 _ => None,
             };
             skipped.push((def, doc_err(e), locked));
@@ -15328,6 +15452,9 @@ impl Scene {
                 }
                 SetNodeUserHidden { kind, id, hidden } => {
                     self.set_node_user_hidden(kind, id, hidden)?;
+                }
+                DiscardLeftovers => {
+                    self.discard_leftovers()?;
                 }
                 SetCameraState {
                     projection,
@@ -16510,6 +16637,9 @@ pub fn demo_mesh() -> DemoMesh {
         watertight: object.watertight() == WatertightState::Watertight,
     }
 }
+
+#[cfg(test)]
+mod newer_tests;
 
 #[cfg(test)]
 mod tests {

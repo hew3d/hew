@@ -146,13 +146,15 @@ Every message comes with a **Try again** button.
 |---|---|
 | This model couldn't be loaded. | The `.hew` file or `hew-viewer.wasm` didn't arrive: a wrong or missing `src`, a file that isn't there, a network failure, or a policy on the site that blocks it. The browser console has the detail. |
 | This isn't a Hew file. | `src` points at something else, often the site's "not found" page. |
-| This model needs a newer Hew viewer. | The file was saved by a newer Hew than the viewer on your site. |
+| This model needs a newer Hew viewer. | The file uses a file format newer than the viewer on your site reads. Most files saved by a newer Hew still show; this one does not. [Update the viewer](#updating-the-viewer). |
 | This file is damaged and can't be shown. | The file is incomplete or corrupt. Upload it again. |
 | 3D isn't available in this browser. | The browser has WebGL turned off, or it shut the 3D view down, which happens on a device short of graphics memory. |
 
 ## Updating the viewer
 
-A viewer opens files saved by its own version of Hew or an older one. After you update Hew and save a model with the new version, download the viewer from that release and replace the `hew-viewer` folder on your site. The first lines of `hew-viewer.js` name the version it came from.
+A viewer opens files saved by its own version of Hew or an older one, and from version 1.5.1 it opens most files saved by a newer Hew too. It shows what it understands and leaves out what it doesn't, with no message, so a part made with a newer feature can look different from how it looks in Hew, or be missing a detail.
+
+Update the viewer when a model shows "This model needs a newer Hew viewer.", or when it doesn't look the way it does in Hew. Download the viewer from the release you saved the model with and replace the `hew-viewer` folder on your site. The first lines of `hew-viewer.js` name the version it came from.
 
 ## License
 

@@ -288,10 +288,11 @@ struct UpdateMetaParams {
     collection: Option<String>,
 }
 
-fn load_failed(e: impl std::fmt::Debug) -> CmdError {
+fn load_failed(e: kernel::LoadError) -> CmdError {
     CmdError::Refusal(Refusal::api(
         "load_failed",
-        &format!("this item's bytes are not a valid .hew document: {e:?}"),
+        &crate::newer::unsupported_version_text(&e)
+            .unwrap_or_else(|| format!("this item's bytes are not a valid .hew document: {e:?}")),
     ))
 }
 
@@ -997,15 +998,17 @@ fn update_from_library(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError>
                             .map_err(Some)
                             .and_then(|read| {
                                 Document::load(&read.bytes)
-                            .map(|doc| (doc, read.content_hash))
-                            .map_err(|e| {
-                                Some(Refusal::api(
+                                    .map(|doc| (doc, read.content_hash))
+                                    .map_err(|e| {
+                                        Some(Refusal::api(
                                     "load_failed",
-                                    &format!(
-                                        "this item's bytes are not a valid .hew document: {e:?}"
-                                    ),
+                                    &crate::newer::unsupported_version_text(&e).unwrap_or_else(|| {
+                                        format!(
+                                            "this item's bytes are not a valid .hew document: {e:?}"
+                                        )
+                                    }),
                                 ))
-                            })
+                                    })
                             })
                     }
                 };

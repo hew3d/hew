@@ -53,7 +53,7 @@ import { OutlinerSortToggle } from './OutlinerSortToggle'
 import { useViewSetting } from '../settings/useViewSetting'
 import lockSvg from '@material-symbols/svg-400/outlined/lock.svg?raw'
 import { InlineIcon } from './InlineIcon'
-import { frozenCause, isLockableKind, isLocked } from '../lock/lockModel'
+import { containerFreezeCause, frozenCause, frozenReason, isLockableKind, isLocked, higherSince, isNewerOnly, newerNeedsMessage, newerPadlockTitle, newerSinceFor } from '../lock/lockModel'
 import type { LibraryLink } from '../library/libraryUpdates'
 import { LibraryMark } from './LibraryMark'
 import { linkedCountLabel, unlinkLabel, unlinkAllLabel, makeComponentLabel, selectAllCopiesLabel } from '../linkedCopyCopy'
@@ -191,8 +191,11 @@ const LockRowCtx = createContext<LockRowContext>({ onUnlock: undefined })
  *  one when it is inside something locked (the way a row hidden by its
  *  parent shows a dimmed eye). `target` is what clicking unlocks. */
 interface RowLock {
-  state: 'own' | 'inherited'
+  /** `newer`: frozen by data from a newer Hew only; the padlock cannot unlock it. */
+  state: 'own' | 'inherited' | 'newer'
   target: NodeRef
+  /** The release that froze the row, when a newer Hew did. */
+  since?: string | null
 }
 
 const EMPTY_KEYS: ReadonlySet<string> = new Set()
@@ -701,9 +704,20 @@ export function DocumentTree({
       } else if (sessionOpen) {
         onDropRefused?.(t`Close the group you are editing before moving items between groups.`)
       } else if (st.dragged.some(isFrozen)) {
-        onDropRefused?.(t`A locked item can't be moved. Unlock it first.`)
+        // Data from a newer Hew has no Unlock: say what it needs instead.
+        const frozen = st.dragged.filter(isFrozen)
+        const newerOnly = frozen.every((n) => isNewerOnly(scene, n))
+        onDropRefused?.(
+          newerOnly
+            ? newerNeedsMessage(frozen.map((n) => newerSinceFor(scene, n)).reduce<string | null>(higherSince, null))
+            : t`A locked item can't be moved. Unlock it first.`,
+        )
       } else if (resolved !== null && resolved.node !== 'root' && isFrozen(resolved.node)) {
-        onDropRefused?.(t`A locked group can't take new items. Unlock it first.`)
+        onDropRefused?.(
+          isNewerOnly(scene, resolved.node)
+            ? newerNeedsMessage(newerSinceFor(scene, resolved.node))
+            : t`A locked group can't take new items. Unlock it first.`,
+        )
       } else if (resolved !== null) {
         onDropRefused?.(
           resolved.node === 'root'
@@ -1305,9 +1319,21 @@ const NodeRow = memo(function NodeRowInner({
   const lockCtx = useContext(LockRowCtx)
   const rowLock = useMemo<RowLock | null>(() => {
     if (!isLockableKind(node.kind)) return null
-    if (isLocked(scene, node)) return { state: 'own', target: node }
+    // A node a newer Hew froze and the person also locked: the padlock still
+    // unlocks the lock, and says where the rest comes from.
+    const newerToo = frozenReason(scene, node) === 'newer'
+    if (isLocked(scene, node)) return { state: 'own', target: node, ...(newerToo ? { since: newerSinceFor(scene, node) } : {}) }
     const cause = frozenCause(scene, node)
-    return cause === null ? null : { state: 'inherited', target: cause }
+    if (cause === null) return null
+    if (newerToo) {
+      // Read-only AND inside a group the person locked: the padlock stays
+      // the group's lock (click unlocks it), as for any member. Only a node
+      // with no user lock above it shows the disabled "from a newer Hew".
+      const above = containerFreezeCause(scene, node)
+      if (above !== null && frozenReason(scene, above) !== 'newer') return { state: 'inherited', target: above }
+      return { state: 'newer', target: cause, since: newerSinceFor(scene, node) }
+    }
+    return { state: 'inherited', target: cause }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.kind, node.id, scene, docRev])
   const lockProps = { lock: rowLock, onUnlock: lockCtx.onUnlock }
@@ -2027,18 +2053,25 @@ function Row({
         <button
           data-testid="outliner-lock"
           data-lock-state={lock.state}
+          disabled={lock.state === 'newer'}
           onClick={(e) => {
             e.stopPropagation()
-            onUnlock?.(lock.target)
+            if (lock.state !== 'newer') onUnlock?.(lock.target)
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          title={lock.state === 'own' ? t`Locked. Click to unlock.` : t`Inside something that is locked. Click to unlock it.`}
-          aria-label={lock.state === 'own' ? t`Unlock` : t`Unlock the locked item above`}
+          title={
+            lock.since !== undefined
+              ? newerPadlockTitle(lock.since)
+              : lock.state === 'own'
+                ? t`Locked. Click to unlock.`
+                : t`Inside something that is locked. Click to unlock it.`
+          }
+          aria-label={lock.state === 'newer' ? newerPadlockTitle(lock.since ?? null) : lock.state === 'own' ? t`Unlock` : t`Unlock the locked item above`}
           style={{
             background: 'none',
             border: 'none',
             color: 'var(--text-muted)',
-            cursor: onUnlock !== undefined ? 'pointer' : 'default',
+            cursor: onUnlock !== undefined && lock.state !== 'newer' ? 'pointer' : 'default',
             padding: '0 2px',
             lineHeight: 1,
             flexShrink: 0,

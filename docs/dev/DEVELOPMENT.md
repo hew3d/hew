@@ -220,7 +220,12 @@ heavyweight C++ dependency the kernel has no business depending on); see
 The native `.hew` file format is an open, documented container (a zip
 holding a JSON manifest and binary geometry buffers). Its spec lives in
 `docs/dev/HEW_FILE_FORMAT.md` and any serialization change must update that spec
-in the same commit.
+in the same commit. The format grows by named features, not by raising a
+version number: a file saved with a new feature still opens in every
+release from 1.5.1 on, which keeps the data it cannot read and writes it
+back. Rule 8 in section 3 has the procedure, and `crates/release-gate`
+checks on every verify run that the previous release still reads what
+`main` writes.
 
 **The website** (`site/`) is built by Cloudflare Pages from the `site-live`
 branch, not from `main`, so hew3d.com describes the release people can
@@ -319,6 +324,32 @@ this list.
    refactor that crosses crate boundaries is proposed and discussed (an
    issue or a PR description laying out the change) before it lands — never
    landed silently inside an unrelated change.
+
+   A file format change that adds data follows this procedure once it is
+   agreed:
+
+   1. Add an entry to the kernel's feature registry (`FEATURES` in
+      `crates/kernel/src/carry.rs`) with the feature's name, its `since`
+      release, its rule (`keep`, `tied` or `readonly`) and its claims. The
+      rule is what every older release will do with the data, so choose it
+      for them: `keep` for data that stays true whatever happens to its
+      owner, `tied` for data an edit to the owner makes wrong, `readonly`
+      only when an edit by a build that ignores the data would corrupt
+      the model.
+   2. Follow the authoring rules in `HEW_FILE_FORMAT.md` §2, Container 34:
+      refer to other entities by `sid`, write new keys after the baseline
+      keys in ascending order, write new zip entries and new guide or
+      annotation kinds after the baseline ones.
+   3. Extend the fuzz ops in `document_fuzz` and `session_fuzz` so the
+      carry oracle sets, clears and round-trips the new data.
+   4. Update `HEW_FILE_FORMAT.md` in the same commit. A test fails when a
+      registry entry is not named there.
+   5. Leave `MANIFEST_FORMAT_VERSION`, `GEOMETRY_FORMAT_VERSION` and
+      `MANIFEST_MAX_READ` alone. Raising `MANIFEST_MAX_READ` stops every
+      earlier release from opening the files that need it. Do it only for
+      a change no feature can express, and add the new number to
+      `crates/release-gate/container-breaks.txt` in the same change, or
+      the gate fails.
 9. **History replay is guard-exempt, with proof.** A recorded inverse
    (undo) or recorded forward op (redo) re-enters a state the kernel
    already accepted, so the best-effort obstruction heuristics that forward

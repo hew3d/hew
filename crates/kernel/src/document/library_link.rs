@@ -1156,7 +1156,13 @@ impl Document {
         let mut excluded: BTreeMap<usize, DocumentError> = BTreeMap::new();
         loop {
             match self.apply_library_updates(updates, &excluded, digest) {
-                Ok(done) => return Ok(self.commit_library_updates(done)),
+                Ok(done) => {
+                    // A last copy the run would make plain whose set holds
+                    // data from a newer Hew refuses the whole update.
+                    return self.commit_library_updates(done).inspect_err(|_| {
+                        *self = checkpoint.clone();
+                    });
+                }
                 Err((index, e)) => {
                     *self = checkpoint.clone();
                     excluded.insert(index, e);
@@ -1505,7 +1511,7 @@ impl Document {
     fn commit_library_updates(
         &mut self,
         run: LibraryUpdateRun,
-    ) -> (LibraryUpdateReport, DocChange) {
+    ) -> Result<(LibraryUpdateReport, DocChange), DocumentError> {
         let LibraryUpdateRun {
             report,
             swaps,
@@ -1518,7 +1524,7 @@ impl Document {
             tags,
         } = run;
         if swaps.is_empty() {
-            return (report, DocChange::default());
+            return Ok((report, DocChange::default()));
         }
         // A linked set the old contents placed, left with one copy, has
         // that copy made plain in the same entry (the last-copy rule).
@@ -1541,11 +1547,11 @@ impl Document {
             tags,
         };
         let mut change = self.library_update_change(&action);
-        let bake = self.bake_lone_copies(&seeds, &[], &mut change);
+        let bake = self.bake_lone_copies(&seeds, &[], &mut change)?;
         self.undo.push(with_last_copies(action, bake));
         self.commit_new_action();
         self.debug_validate();
-        (report, change)
+        Ok((report, change))
     }
 
     /// Hides or reveals one member row, nothing else.

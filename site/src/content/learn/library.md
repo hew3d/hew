@@ -108,7 +108,7 @@ The viewer leaves some things out:
 - Parts that are hidden in the item, or that carry a hidden tag. The viewer has no way to show them.
 - An item with no geometry. It reads **Nothing to show**.
 
-An item saved by a newer Hew than yours still has the **3D** button, and the viewer says the file needs a newer version of Hew. A large item can freeze the window for a moment while it loads. On the web the viewer works offline once Hew has been opened online.
+An item saved by a newer Hew than yours usually opens here like any other. The viewer shows what your version understands, with no notice. When the item's file format is newer than your version reads, the viewer says so and names the version: "This file needs Hew 1.6.0 or later. Update Hew and try again." A large item can freeze the window for a moment while it loads. On the web the viewer works offline once Hew has been opened online.
 
 To show a model the same way on your own website, see [Showing a model on a web page](/learn/embedding-a-model/).
 

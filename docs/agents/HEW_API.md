@@ -2767,6 +2767,28 @@ copy, which gives it a shape of its own that keeps a lock of its own
 sits inside a locked component). Locking refuses
 `explode_session_scope` while a component is open for editing.
 
+Data from a newer Hew freezes an entity the same way. A file written by a
+newer build can carry data this build does not understand (see
+`HEW_FILE_FORMAT.md`); a save keeps it. When that data is `readonly`, the
+entity is frozen, with `locked` false: `hew.query.entity` and every
+`hew.query.occurrences` row then carry
+`newer: {since, readonly, approx}`, and any entity whose row holds such
+data carries `newer` whether or not it is frozen. `since` is the highest
+release among the features whose data the row holds
+(`major.minor.patch`, `null` when none names a feature), `readonly` says
+the data freezes it (a component's contents, not its placements), and
+`approx` says this build draws it approximately. Every edit a lock
+refuses is refused with `newer_node` instead, with `detail`
+`{node, via_shared_shape, since}`; when a lock and newer data both apply
+it is `newer_node`. Unlock does not clear it. Deleting such an entity is
+allowed, and so is copying it (the copy is plain). `hew.query.scene` and
+the result of `hew.doc.open` carry `newer_data`:
+`{features: [{name, since, rule, approx, owners}], leftovers:
+[{feature, label_key, owner_sid}], touched}`, empty for a document that
+carries nothing. A file that needs a later Hew than this one refuses
+`hew.doc.open` with `load_failed`, and the explanation reads "This file
+needs Hew {release} or later. Update Hew and try again."
+
 The app's Link identical copies (not a bus command) leaves a joined
 Object's `hew.part` / `frame` behind: its new placement has none, and
 the shared member's override serves every placement through the pose.

@@ -66,7 +66,7 @@ import { ChangesPanel } from './panels/ChangesPanel'
 import { ModelHealthPanel, selectionObjectIds } from './panels/ModelHealthPanel'
 import { bakeSmooth, setSmoothLevel, smoothDenseToasts, smoothLevels, smoothRefusal } from './panels/smoothActions'
 import { ACTION_TOAST_MS, toastActionFor, type ToastAction } from './toastActions'
-import { anyLocked, allLockableNodes, isLocked, isLockToastCode, gateSelection, leftBehindMessage, lockHintFor, parseLockedHintCode, lockToastSteps } from './lock/lockModel'
+import { anyLocked, allLockableNodes, isLocked, isLockToastCode, gateSelection, leftBehindMessage, lockBlockFor, lockHintFor, parseLockedHintCode, lockToastSteps } from './lock/lockModel'
 import { lockedAmong, setNodesLocked, unlockedAmong } from './lock/lockActions'
 import { leaveBehind, refuseIfLocked, toastLocked } from './lock/lockGate'
 import { HISTORY_TRIM_NOTE_MS, HISTORY_TRIM_TOOLTIP, historyTrimNote, takeHistoryTrim } from './historyTrim'
@@ -157,6 +157,9 @@ import { listRecents, recordRecent, type RecentEntry } from './io/recents'
 import { ImportReportDialog } from './panels/ImportReportDialog'
 import { SaveFormatDialog, type SaveFormatAnswer } from './panels/SaveFormatDialog'
 import { SkpLossNotice, type SkpLossNoticeData } from './panels/SkpLossNotice'
+import { NewerDataBar } from './panels/NewerDataBar'
+import { LeftoverDialog } from './panels/LeftoverDialog'
+import { newerBarFor, newerWarningText, readNewerData, type Leftover, type NewerBar } from './newer/newerData'
 import { BusyOverlay, ImportingOverlay, type OpenProgress, ensureSpinnerKeyframes } from './panels/ImportingOverlay'
 import { RecoveryDialog } from './panels/RecoveryDialog'
 import { WelcomeScreen, type SampleEntry } from './panels/WelcomeScreen'
@@ -1023,6 +1026,17 @@ export default function App() {
   /** Result of a `.skp` write that could not hold everything exactly (a
    * Save / Save As / Export notice); null = none showing. */
   const [skpNotice, setSkpNotice] = useState<SkpLossNoticeData | null>(null)
+  // Features from a newer Hew (future-proof-files D24, D25): the bar after
+  // open, the leftover dialog, and the one-time warning when an edit first
+  // drops data this build cannot update. All are per loaded document.
+  const [newerBar, setNewerBar] = useState<NewerBar | null>(null)
+  const [leftoverPrompt, setLeftoverPrompt] = useState<Leftover[] | null>(null)
+  const newerCarriedRef = useRef(false)
+  const newerWarnedRef = useRef(false)
+  const newerWarnRef = useRef<(() => void) | null>(null)
+  /** Why the last load refused — the live API's `open` reports it (a file
+   *  from a newer Hew says which version it needs). */
+  const lastLoadErrorRef = useRef<string | null>(null)
   /** Save As format dialog: the format pre-selected, plus the resolver of
    * the promise `promptSaveFormat` hands the Save As flow; null = closed. */
   const [saveFormatPrompt, setSaveFormatPrompt] = useState<{ initial: DocFormat; compat: boolean } | null>(null)
@@ -2219,7 +2233,8 @@ export default function App() {
       // on the node itself or a group above it is not indirect.
       return {
         refused: {
-          name: 'locked_node',
+          // Data from a newer Hew has no Unlock: its refusal is its own.
+          name: lockBlockFor(scene, target, { shape: true })?.reason === 'newer' ? 'newer_node' : 'locked_node',
           ...(parseLockedHintCode(locked.code)?.indirect === true ? { detail: { indirect: true } } : {}),
         },
       }
@@ -2546,6 +2561,8 @@ export default function App() {
     // Every commit, undo, and redo reconciles here: subscribers hear of it
     // (docs/agents/HEW_API.md §4.5).
     if (sceneRef.current !== null) pumpEvents(sceneRef.current)
+    // The warning about data an edit would drop reads after the change landed.
+    if (!suppressDirtyRef.current) newerWarnRef.current?.()
   }, [activeContext, trimContextPath, armAutosaveTick, pruneSelection])
 
   /** Re-tessellate + re-render after a kernel mutation committed OUTSIDE a
@@ -2819,6 +2836,19 @@ export default function App() {
   }, [])
   const handleToastRef = useRef(handleToast)
   handleToastRef.current = handleToast
+
+  // The first time an edit leaves data from a newer Hew that this build cannot
+  // update (`touched` above zero), say so once for this document. Undo can
+  // bring the count back down; the warning does not repeat.
+  newerWarnRef.current = () => {
+    if (!newerCarriedRef.current || newerWarnedRef.current) return
+    const scene = sceneRef.current
+    if (scene === null) return
+    const report = readNewerData(scene)
+    if (report.touched === 0) return
+    newerWarnedRef.current = true
+    handleToastRef.current(newerWarningText(report))
+  }
 
   // A lock changes the color of a selected thing's edges and nothing else the
   // renderer reads, so every document change (Lock, Unlock, undo, redo, Make
@@ -3514,6 +3544,7 @@ export default function App() {
     if (file !== undefined) beginOpenAttempt({ name: file.name, label: file.label, bytes })
     const loaded = loadHewBytes(scene, bytes)
     if (!loaded.ok) {
+      lastLoadErrorRef.current = friendlyErrorText(loaded.error)
       if (file !== undefined) noteOpenFailure('Open', loaded.error, { name: file.name, bytes })
       if (loaded.panicked) {
         setKernelPanicked(true)
@@ -3553,6 +3584,19 @@ export default function App() {
     skpNoticeShownRef.current = false
     skpCompatRef.current = false
     setSkpNotice(null)
+    // What the file carries from a newer Hew: the bar now (its counts are those
+    // at load), the leftover dialog once the document is on screen.
+    newerWarnedRef.current = false
+    const carried = readNewerData(scene)
+    newerCarriedRef.current = carried.features.length > 0
+    setNewerBar(newerBarFor(carried))
+    setLeftoverPrompt(null)
+    if (carried.leftovers.length > 0) {
+      const seq = loadSeqRef.current
+      requestAnimationFrame(() => {
+        if (loadSeqRef.current === seq) setLeftoverPrompt(carried.leftovers)
+      })
+    }
     setDocGeneration((g) => g + 1)
     // A new document starts in normal rendering. Revert keeps the window as
     // it is, so it keeps the person's render mode too.
@@ -7016,10 +7060,11 @@ export default function App() {
       if (op === 'open') {
         const path = typeof args.path === 'string' ? args.path : ''
         try {
+          lastLoadErrorRef.current = null
           const landed = await openPathInPlace(path)
           return landed
             ? { ok: true }
-            : { ok: false, refusal: 'load_failed', message: 'the file could not be loaded' }
+            : { ok: false, refusal: 'load_failed', message: lastLoadErrorRef.current ?? 'the file could not be loaded' }
         } catch (err) {
           return {
             ok: false,
@@ -7092,7 +7137,7 @@ export default function App() {
       const scene = sceneRef.current
       const go = scene === null || selectedIds.length === 0
         ? selectedIds
-        : (leaveBehind(scene, selectedIds, handleToast, { descendants: true }) ?? [])
+        : (leaveBehind(scene, selectedIds, handleToast, { descendants: true, deleting: true }) ?? [])
       if (go.length === 0 && selectedGuides.length === 0 && selectedAnnotations.length === 0) return
       viewportApi.current?.runDelete(go, selectedGuides, selectedAnnotations)
       setSelection(selectedIds.filter((n) => !go.some((c) => nodeEq(c, n))))
@@ -10698,6 +10743,31 @@ export default function App() {
           notice={skpNotice}
           onSaveHewCopy={() => { void saveHewCopy() }}
           onDismiss={() => setSkpNotice(null)}
+        />
+      )}
+
+      {/* The file came from a newer Hew: what the save will keep. */}
+      {newerBar !== null && <NewerDataBar bar={newerBar} onDismiss={() => setNewerBar(null)} />}
+
+      {/* Data in the file that no longer matches the model: Keep or Clean up,
+          after the document is on screen. */}
+      {leftoverPrompt !== null && (
+        <LeftoverDialog
+          leftovers={leftoverPrompt}
+          onKeep={() => setLeftoverPrompt(null)}
+          onCleanUp={() => {
+            const scene = sceneRef.current
+            setLeftoverPrompt(null)
+            if (scene === null) return
+            try {
+              scene.discard_leftovers()
+            } catch (err) {
+              handleToast(friendlyErrorText(err))
+              return
+            }
+            // The kernel marked the document changed; undo cannot bring it back.
+            handleDocumentChanged()
+          }}
         />
       )}
 
