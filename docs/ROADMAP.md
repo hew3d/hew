@@ -74,7 +74,8 @@ puts the model on any phone via a QR code: tap a part for its size,
 check the parts list, view it in AR on an iPhone or iPad.
 
 **Files that are yours.** The native `.hew` format is an open,
-documented container. A SketchUp `.skp` opens as a document and saves
+documented container, and from 1.5.1 an older Hew opens a file saved by
+a newer one and keeps what it doesn't understand. A SketchUp `.skp` opens as a document and saves
 back in the format it came in, scenes and tags included.
 File ▸ Revert to Saved goes back to the last saved state.
 

@@ -80,7 +80,7 @@
           "protocol": 1,
           "app": {
             "name": "hew",
-            "version": "1.5.0"
+            "version": "1.5.1"
           },
           "profile": "core",
           "encoding": "json",

@@ -1364,6 +1364,15 @@ below.
   buffers) with deterministic, byte-stable output
 - Save/load, autosave, and crash recovery — unsaved work survives an
   unexpected quit and is offered back on the next launch
+- Forward-compatible files, from 1.5.1: a file written by a newer build
+  opens in an older one, which keeps the data it does not understand and
+  writes it back on save. New data is declared in the file as a named
+  feature with a rule (keep, keep until its owner changes, or read-only),
+  so the format grows without raising its version (HEW_FILE_FORMAT.md §2,
+  Container 34; DEVELOPMENT.md rule 8). A previous-release gate
+  (`scripts/release-gate.sh`, `crates/release-gate`) builds the last
+  release's kernel and checks on every verify run that it still reads
+  what `main` writes
 
 ### Import & export
 

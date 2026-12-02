@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "kernel"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libm",
  "serde",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-prev"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libm",
  "serde",

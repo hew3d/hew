@@ -4,9 +4,44 @@ Installers for macOS, Windows, and Linux and the self-hosting tarball
 are on each version's [GitHub release page](https://github.com/hew3d/hew/releases).
 The same build runs in the browser at [app.hew3d.com](https://app.hew3d.com).
 
-A newer Hew always opens documents saved by an older one. The reverse
-is not guaranteed: releases that change the `.hew` format say so under
-**Changed**.
+A newer Hew always opens documents saved by an older one. From 1.5.1
+on, the reverse holds too: an older Hew opens a file saved by a newer
+one, keeps the features it doesn't understand, and writes them back when
+you save. Hew 1.5.0 and earlier refuse a file that uses features newer
+than they are. A release that stops older versions from opening its
+files altogether says so under **Changed**.
+
+## [1.5.1] (2026-12-02) - The "Looking Ahead" Release
+
+Hew now opens files saved by a newer Hew. Until this release, a file from a newer version was refused outright. From 1.5.1 on, an older Hew shows what it understands, keeps what it doesn't, and writes that back when you save, so a file can go back and forth between two versions without losing anything along the way.
+
+No feature uses this yet. 1.5.1 saves the same files 1.5.0 does, and 1.5.0 opens them. It matters when the next feature arrives: people on 1.5.1 will still open the files that use it.
+
+### Added
+
+- A file saved by a newer Hew opens. A notice says it has features from a newer Hew, and what this version doesn't understand is kept as it is when you save. (8106d77c)
+- Changing an item that holds newer features warns once. Saving then removes those features from the items you changed and from nothing else; Undo back to where you started keeps them. (8106d77c)
+- Items this version can't safely change open read-only, labeled with the Hew version they need in the Outliner and Object Info. They can be hidden, copied, and deleted, and a copy is an ordinary part you can edit. (8106d77c)
+- A file this version can't read at all says which one can: "This file needs Hew 1.6.0 or later. Update Hew and try again." It used to be reported as damaged in some cases. (8106d77c)
+- When a file holds newer data that no longer matches the model, Hew asks whether to keep it or clean it up. (8106d77c)
+- API and `hew-cli`: `hew.query.scene` reports a document's newer features as `newer_data`, each node reports whether it is read-only and why, and a write to a read-only node is refused with the code `NewerNode`. (8106d77c)
+
+### Changed
+
+- The `.hew` format gains container 34, used only by files that hold features newer than the baseline. A file with nothing new is saved exactly as 1.5.0 saves it, at manifest 33 and geometry 11, and 1.5.0 opens it. Hew 1.5.0 and earlier cannot open a container-34 file. (8106d77c)
+- Saving as `.skp` and every export leave out features this version doesn't understand. (8106d77c)
+- The Library's 3D view, Shop Mode, and `<hew-viewer>` show a file from a newer Hew without a notice. (8106d77c)
+
+### Fixed
+
+- Orbit turns about the vertical again after a plan view. After a Scene that looks straight down, a level drag made the model climb and swing, and only a restart put it right. (a9f433b7)
+
+### Development
+
+- The file format grows by named features, each declared in the file with a rule for builds that don't know it; `HEW_FILE_FORMAT.md` has the spec and `DEVELOPMENT.md` rule 8 the procedure for a format change. (8106d77c)
+- A release gate builds the previous release's kernel and checks on every verify run that it still reads the files `main` writes, or refuses them on purpose. (8106d77c)
+- A debug-only lock check no longer fails on a delete that unlinks the last copy of a linked set. (8106d77c)
+- Rust moves to 1.100.1, and cargo, npm, and CI action dependencies are brought up to date. (ceef60e2, f0d71068, f4e1c559, 71ed6bbc, 71730d72)
 
 ## [1.5.0] (2026-11-29) - The "Closing the Loop" Release
 
