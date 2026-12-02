@@ -211,6 +211,21 @@ test('Eraser: anywhere along a curved rim takes the solid, though the snap there
   await expectStatus(page, /Click an edge of the object to erase it/)
 })
 
+test('Eraser: a solid with no sharp edge at all goes with a click anywhere on it', async ({ page }) => {
+  await setup(page, CAMERA)
+  const box = await page.evaluate(() => window.__hew_test!.drawBox([0, 0, 0], [1, 1, 0], 1))
+  // Every edge softened: no edge is left to aim at.
+  expect(await page.evaluate((id) => window.__hew_test!.softenByAngle(id, 100), box)).toBeGreaterThan(0)
+  await page.keyboard.press('e')
+  await page.waitForTimeout(100)
+  await moveToWorld(page, [0.5, 0.5, 1])
+  await expect.poll(() => page.evaluate(() => window.__hew_test!.getHoverHighlight()?.objects ?? [])).toEqual([box])
+  await expectStatus(page, /^Click to erase this item\./)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect.poll(() => page.evaluate(() => window.__hew_test!.getObjectCount())).toBe(0)
+})
+
 test('Eraser: Ctrl-click on a solid edge erases the solid as a plain click does, and no hint mentions creasing', async ({ page }) => {
   // The gated-off half: only the production-shape build has the crease modifier off.
   // The preview build creases on Ctrl-click; eraser-crease.spec.ts drives that.

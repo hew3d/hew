@@ -219,6 +219,26 @@ describe('EraserTool — a click', () => {
     expect(t.host.select).not.toHaveBeenCalled()
   })
 
+  it('after an erase, asks again what is under the still cursor', () => {
+    const t = makeTool({}, { crease: false })
+    let gone = false
+    t.setPickFn(() => (gone ? null : at(object(7n))))
+    vi.mocked(t.host.runDelete).mockImplementation(() => { gone = true })
+    click(t.tool, null)
+    expect(t.host.runDelete).toHaveBeenCalledOnce()
+    expect(t.tool.statusHint()).toBe('Click an item to erase it. Drag across several to erase them all.')
+  })
+
+  it('when the view moves under a still cursor, asks again what is there', () => {
+    const t = makeTool({}, { crease: false })
+    t.setPick(at(drawn('a')))
+    hover(t)
+    expect(t.tool.statusHint()).toBe('Click to erase this item.')
+    t.setPick(at(object(7n), true))
+    t.tool.onViewChanged()
+    expect(t.tool.statusHint()).toBe('Click an edge of the object to erase it, not a face.')
+  })
+
   it('a click opens no bracket of its own: the delete names the step', () => {
     const t = makeTool()
     t.setPick(at(object(7n)))
@@ -445,6 +465,24 @@ describe('EraserTool — the crease half', () => {
     hover(t)
     expect(t.tool.statusHint()).toContain('Click an edge of the object to erase it')
     expect(t.tool.statusHint()).toContain('-click an edge of a solid to crease it.')
+  })
+
+  it('Ctrl going down or up under a still cursor switches at once between erasing and creasing', (ctx) => {
+    requiresPreview(ctx, 'smooth')
+    const t = makeCreaseTool()
+    t.setPick(at(object(7n)))
+    hover(t)
+    expect(t.tool.statusHint()).toContain('Click to erase this item.')
+    expect(t.tool.clickAcquire()).not.toBeNull()
+    t.tool.setCreaseModifier(true)
+    // Nothing to erase is highlighted, and nothing to crease is claimed
+    // until the pointer moves.
+    expect(t.tool.clickAcquire()).toBeNull()
+    expect(t.tool.statusHint()).toContain('-click an edge of a solid to crease it.')
+    expect(t.tool.statusHint()).not.toContain('Click to erase this item.')
+    t.tool.setCreaseModifier(false)
+    expect(t.tool.clickAcquire()).not.toBeNull()
+    expect(t.tool.statusHint()).toContain('Click to erase this item.')
   })
 
   it('a plain click on a solid edge erases the solid; Ctrl-click creases it instead', (ctx) => {

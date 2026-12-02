@@ -4141,14 +4141,23 @@ export default function Viewport({
      * within the snap radius; and a point snap that lies just off the
      * solid, where the ray meets no face, is asked again along a ray aimed
      * at the point. Lines drawn on a face are edges that bend nowhere, so
-     * neither question ever answers with one of them.
+     * neither question ever answers with one of them. A solid with no
+     * sharp edge at all (a sphere, a torus, an Object whose edges were all
+     * softened) has no edge to aim at, so anywhere on it counts.
      */
     function onSolidEdge(snap: Snap | null, ray: Ray): boolean {
       if (snapOnSharpEdge(snap)) return true
       if (sharpEdgeNear(ray, snap)) return true
-      if (snap === null || snap.object === undefined || snap.elementKind === 'edge') return false
-      // A point on the solid's outline is grazed by a ray aimed right at
-      // it, so the ray is also aimed a couple of pixels to each side.
+      if (snap === null || snap.object === undefined) return false
+      if (snap.elementKind !== 'edge' && pointNearSharpEdge(snap, ray)) return true
+      return !hasSharpEdge(snap.object)
+    }
+
+    /** Whether a ray aimed at point `snap`, from `ray`'s origin, finds a
+     *  sharp edge (`sharpEdgeNear`). A point on the solid's outline is
+     *  grazed by a ray aimed right at it, so the ray is also aimed a couple
+     *  of pixels to each side. */
+    function pointNearSharpEdge(snap: Snap, ray: Ray): boolean {
       const point = new THREE.Vector3(snap.x, snap.y, snap.z)
       const nudge = POINT_AIM_NUDGE_PX * rig.worldPerPixel(camera.position.distanceTo(point), el.clientHeight)
       const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).multiplyScalar(nudge)
@@ -4162,6 +4171,16 @@ export default function Viewport({
         if (sharpEdgeNear({ origin: ray.origin, direction: [d.x / len, d.y / len, d.z / len] }, snap)) return true
       }
       return false
+    }
+
+    /** Whether Object `object` has any sharp edge. An unknown one is
+     *  answered yes, so it is never taken through a face. */
+    function hasSharpEdge(object: bigint): boolean {
+      try {
+        return wasmScene.object_sharp_edges(object).length > 0
+      } catch {
+        return true
+      }
     }
 
     /** Whether the face `ray` meets first has a sharp edge within the snap
@@ -10388,6 +10407,10 @@ export default function Viewport({
         return
       }
       active?.reg.onKeyUp?.(active.tool, ev, toolContext)
+      // A held modifier let go can change what a click would take (the
+      // Eraser's crease modifier): the hover highlight asks again. A key
+      // going down re-polls it already (`onKeyDownTracked`).
+      if (isHeldModifierKey(ev.key)) refreshAcquireHover()
     }
     window.addEventListener('keydown', onRegisteredToolKeyDown)
     window.addEventListener('keyup', onRegisteredToolKeyUp)

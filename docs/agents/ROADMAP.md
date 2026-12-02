@@ -528,7 +528,8 @@ below.
 - Eraser (`E`): erases what a Select click takes, through the same delete
   (drawn lines and curves, guides, annotations, and an Object, group, or
   instance through one of its sharp edges, never a face, so the lines
-  drawn on a face erase without the solid). A drag selects what it
+  drawn on a face erase without the solid; a solid with no sharp edge at
+  all goes from anywhere on it). A drag selects what it
   touches, sampled between pointer events, and erases it all in one undo
   step; Escape drops what it touched and the drag carries on. Hovering
   highlights what a click takes, with no inference shown. Locked items are

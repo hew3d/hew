@@ -114,3 +114,19 @@ test('Eraser: Ctrl-drag across two solid edges creases both; one undo clears bot
   expect(await page.evaluate((id) => window.__hew_test!.getCreasedEdgeCount(id), box)).toBe(0)
 })
 
+
+test('Eraser: Ctrl going down under a still pointer drops the erase highlight at once, and up brings it back', async ({ page }) => {
+  await setup(page, CAMERA)
+  const box = await page.evaluate(() => window.__hew_test!.drawBox([0, 0, 0], [1, 1, 0], 1))
+  await page.keyboard.press('e')
+  await page.waitForTimeout(100)
+  await moveToWorld(page, [1, 0, 0.5])
+  const highlighted = () => page.evaluate(() => window.__hew_test!.getHoverHighlight()?.objects ?? [])
+  await expect.poll(highlighted).toEqual([box])
+  await page.keyboard.down('Control')
+  await expect.poll(highlighted).toEqual([])
+  await expect(page.getByText(/-click an edge of a solid to crease it/).first()).toBeVisible()
+  await page.keyboard.up('Control')
+  await expect.poll(highlighted).toEqual([box])
+  await expect(page.getByText(/^Click to erase this item\./).first()).toBeVisible()
+})

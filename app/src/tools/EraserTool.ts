@@ -12,7 +12,9 @@
  * lands on an edge when a sharp edge of the face under the cursor is within
  * the snap radius, even where the snap itself took a corner or a curve's
  * quadrant (along a curved rim it nearly always does); the lines drawn on a
- * face bend nowhere, so they never count. A drawn
+ * face bend nowhere, so they never count. A solid with no sharp edge at all
+ * (a sphere, or one whose edges were all softened) has none to aim at, so
+ * a click anywhere on it takes it. A drawn
  * region or shape is never erased on its own: a click on the inside of one
  * only says to click a line.
  *
@@ -175,9 +177,32 @@ export class EraserTool implements Tool {
     this.collectLine = new LineSlot(preview, 996)
   }
 
-  /** The crease modifier (Ctrl, or Cmd on a Mac), read live from each pointer event. */
+  /** The crease modifier (Ctrl, or Cmd on a Mac), read live from each
+   *  pointer event and from its own key going down or up. */
   setCreaseModifier(on: boolean): void {
-    this.crease = on && this.creaseEnabled()
+    const crease = on && this.creaseEnabled()
+    if (crease === this.crease) return
+    this.crease = crease
+    if (this.pressed) return
+    // What the other half was over means nothing now: erasing picks again
+    // at once, creasing at the next pointer move.
+    this._clearHover()
+    this.target = null
+    this._repick()
+  }
+
+  /** Pick again what a click would erase at the last pointer pixel, as a
+   *  move there would: after an erase took what was under the cursor, or
+   *  after the view moved under a still one. Only while erasing with no
+   *  button down. */
+  private _repick(): void {
+    if (this.pressed || !this.erasing || this.currentPx === null) return
+    this.target = this.eraseTargetAt(this.currentPx[0], this.currentPx[1])
+  }
+
+  /** The camera moved under a still cursor (a wheel zoom, a Scene tween). */
+  onViewChanged(): void {
+    this._repick()
   }
 
   /** Erasing answers each pixel the way the pointer would be picked, so a
@@ -442,16 +467,17 @@ export class EraserTool implements Tool {
     if (dragged) {
       if (collected.length > 0) this._apply(mode, collected)
       else if (mode === 'erase') this.host.clearSelection()
-      return
+    } else if (target !== null) {
+      if (mode === 'erase') {
+        // A fill or a solid's face only explains itself in the status bar.
+        if (target.kind === 'erase') this._apply('erase', [target])
+      } else if (target.kind === 'solid' || target.kind === 'seam') {
+        // Crease mode: solid edges toggle; a seam asks the kernel and shows its refusal.
+        this._apply('crease', [target])
+      }
     }
-    if (target === null) return
-    if (mode === 'erase') {
-      if (target.kind === 'erase') this._apply('erase', [target])
-      // A fill or a solid's face only explains itself in the status bar.
-      return
-    }
-    // Crease mode: solid edges toggle; a seam asks the kernel and shows its refusal.
-    if (target.kind === 'solid' || target.kind === 'seam') this._apply('crease', [target])
+    // What the cursor was over may be gone now.
+    if (mode === 'erase') this._repick()
   }
 
   private _endPress(): void {
