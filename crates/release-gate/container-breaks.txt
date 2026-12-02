@@ -1,4 +1,3 @@
 # Containers a release deliberately stopped the previous release from reading.
 # One number per line, ascending. Add a line in the same change that raises
 # MANIFEST_MAX_READ (DEVELOPMENT.md rule 8).
-34
