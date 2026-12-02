@@ -1325,7 +1325,7 @@ below.
   come from the embed's own table (`app/src/viewer/embedStrings.ts`,
   English and German), and a plain "Hew" link to hew3d.com sits in the
   lower right. Hew hosts nothing, and the `.hew` file is public. CI
-  holds the wasm to 650 KB gzipped and the script to 450 KB. Site
+  holds the wasm to 750 KB gzipped and the script to 450 KB. Site
   requirements: HTTP(S), the `.hew` same-origin or with CORS, and under
   a CSP `script-src 'wasm-unsafe-eval'`, `connect-src` for the wasm and
   the `.hew`, and `img-src blob:` for textures

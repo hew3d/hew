@@ -72,7 +72,7 @@ the Tauri host crate's fmt/clippy. It also builds the model viewer's bundle
 for other websites and checks which files it holds, without judging their
 sizes: the kernel in that build is unoptimized. CI's `wasm-release` job and
 the release workflow run `pnpm --dir app build:viewer` on the optimized
-module, and that command fails when `hew-viewer.wasm` passes 650 KB gzipped
+module, and that command fails when `hew-viewer.wasm` passes 750 KB gzipped
 or `hew-viewer.js` passes 450 KB. It is deliberately dependency-light and
 fast, so it does **not** run the browser- and runner-heavy CI lanes — the
 replay gate and the Playwright E2E suite. A green `verify.sh` is therefore

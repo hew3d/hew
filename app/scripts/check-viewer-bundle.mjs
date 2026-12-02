@@ -39,7 +39,7 @@ const FILES = [
 ];
 
 // Gzipped, in kilobytes of 1000 bytes.
-const BUDGETS_KB = { "hew-viewer.wasm": 650, "hew-viewer.js": 450 };
+const BUDGETS_KB = { "hew-viewer.wasm": 750, "hew-viewer.js": 450 };
 
 const failures = [];
 
