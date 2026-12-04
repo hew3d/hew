@@ -823,6 +823,34 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
   })
 
+  it('ends a review notice on a change notice that arrives as soon as it shows', async () => {
+    const refuse = () => {
+      throw new PluginError('manifest_malformed', 'hew-plugin.json is not a valid manifest: x. Fix the file and Hew reads it again.')
+    }
+    const { inst, devChanged } = devFake([folderRow({ needs_consent: true, needs_consent_reason: 'permissions_changed' })])
+    inst.review.mockImplementation(async () => refuse())
+    render(<PluginsPane installer={inst} />)
+    const review = await screen.findByRole('button', { name: 'Review' })
+    // Sent from the mutation that puts the notice on screen, before any
+    // later task can run.
+    let sent = false
+    const seen = new MutationObserver(() => {
+      if (sent || document.querySelector('[role="status"]') === null) return
+      sent = true
+      devChanged({ id: DEV, manifest_changed: false, reason: null, problem: null })
+    })
+    seen.observe(document.body, { childList: true, subtree: true })
+    try {
+      fireEvent.click(review)
+      await waitFor(() => {
+        expect(sent).toBe(true)
+        expect(screen.queryByRole('status')).toBeNull()
+      })
+    } finally {
+      seen.disconnect()
+    }
+  })
+
   it('shows a waiting live API request and loads it through the picker, the sheet and the commit', async () => {
     const { inst } = devFake([])
     const id = 'f'.repeat(32)

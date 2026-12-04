@@ -18,7 +18,7 @@
  * browser has a folder picker, "From folder…" installs a copy of a folder.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { ConsentSheet } from './ConsentSheet'
 import { DevRequestNotice } from './DevRequestNotice'
@@ -266,9 +266,10 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
   }, [items, problems, noticeScope, setNotice])
 
   // A folder notice for the plugin also ends on any change the watcher
-  // reports for it.
+  // reports for it. The pane listens in the commit that shows the notice:
+  // a change that arrived between the two would be lost.
   const scopedId = noticeScope?.id
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (scopedId === undefined) return
     return inst.onDevChanged?.((change) => {
       if (change.id === scopedId) setNotice(null)
