@@ -1,13 +1,32 @@
 /**
- * EraserTool — erase drawn lines. With the Smooth preview, also crease the
- * edges of solids.
+ * EraserTool — erase what a Select click would take. With the Smooth
+ * preview, also crease the edges of solids.
  *
- * Hover an edge to see what a click would do:
- *   - a drawn line (a line, a curve, a shape's edge, on the ground or on a
- *     face): a click erases it, the whole curve if it is one. Drag across
- *     several lines to erase them all as one undo step.
- *   - an edge of a solid: a plain click only explains that solid edges can't
- *     be erased.
+ * A click erases what a Select click at that point would select: a drawn
+ * line or curve (the whole curve if it is one), a construction guide, a
+ * dimension or leader text, or the Object, group, or component instance
+ * whose edge is under the cursor (in a component or group being edited, the
+ * member). A solid is taken only through its edges, never its faces, as in
+ * SketchUp, so the lines drawn on a face can be erased without taking the
+ * face's Object; a click on a face only says to click an edge. The pick
+ * lands on an edge when a sharp edge of the face under the cursor is within
+ * the snap radius, even where the snap itself took a corner or a curve's
+ * quadrant (along a curved rim it nearly always does); the lines drawn on a
+ * face bend nowhere, so they never count. A solid with no sharp edge at all
+ * (a sphere, or one whose edges were all softened) has none to aim at, so
+ * a click anywhere on it takes it. A drawn
+ * region or shape is never erased on its own: a click on the inside of one
+ * only says to click a line.
+ *
+ * Drag across several things to erase them all as one undo step. The first
+ * press drops any earlier selection without erasing it; what the stroke
+ * touches joins the selection as it is touched, so the selection highlight
+ * shows what the release will erase. Between two pointer events the
+ * stroke is sampled every few pixels, so a fast drag still catches a thin
+ * guide. Escape during a drag drops what it has touched so far and
+ * deselects it, while the drag carries on from there; a tool change, or an
+ * undo or redo during a drag, abandons it: nothing is erased and what it
+ * selected is deselected.
  *
  * The crease half is a Preview behavior (`eraser-crease`, part of the Smooth
  * feature). While it is on: Ctrl-click (Cmd on a Mac) creases an edge, which
@@ -17,15 +36,15 @@
  * is ignored and the tool behaves as if it were never held, and none of the
  * crease words (`eraserCreaseCopy.ts`) are reachable.
  *
- * The kernel owns every rule; drawn lines erase through the same path as the
- * dock's Erase (`runDelete`), creases through `set_crease`.
+ * The kernel owns every rule; erasing goes through the same delete as the
+ * Delete key (`runDelete`), creases through `set_crease`.
  */
 
 import * as THREE from 'three'
-import type { Tool, Snap } from './types'
+import type { ClickAcquire, Tool, Snap } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
-import type { NodeRef } from '../panels/treeModel'
+import { isNodeItem, selKey, type NodeRef, type SelItem } from '../panels/treeModel'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { t } from '@lingui/core/macro'
 import { behaviorEnabled } from '../preview'
@@ -49,12 +68,53 @@ function words(): CreaseCopy {
   return creaseCopy
 }
 
+/** What a Select click at a canvas pixel takes, and whether it took a solid
+ *  through one of its edges (a face otherwise): a drag takes a solid only
+ *  along its edges. */
+export interface EraserPick {
+  item: SelItem
+  viaEdge: boolean
+}
+
+/** Whether the Eraser erases `item` when a Select click would take it: a
+ *  drawn region or shape, or a whole sketch, is never erased on its own. */
+function erasableKind(item: SelItem): boolean {
+  switch (item.kind) {
+    case 'draft-region':
+    case 'draft-island':
+    case 'sketch':
+      return false
+    default:
+      return true
+  }
+}
+
+/** Whether `item` is a solid: an Object, group, or component instance. */
+function isSolid(item: SelItem): boolean {
+  return item.kind === 'object' || item.kind === 'group' || item.kind === 'instance'
+}
+
+/** Whether the Eraser erases what a Select click takes: never a drawn
+ *  region on its own, and a solid only through one of its edges, so the
+ *  lines drawn on a face can be erased without taking the solid. */
+export function erasable(item: SelItem, viaEdge: boolean): boolean {
+  return erasableKind(item) && (!isSolid(item) || viaEdge)
+}
+
 /** What the viewport lends the tool. */
 export interface EraserHost {
-  /** The selectable thing under the snap, as the Select tool would pick it. */
+  /** What a Select click at canvas pixel (`xPx`, `yPx`) would take, or null. */
+  pickAt(xPx: number, yPx: number): EraserPick | null
+  /** The selectable thing under the snap, as the Select tool would pick it
+   *  (the crease half's fall-through for drawn lines). */
   resolveRef(snap: Snap | null, ray: Ray): NodeRef | null
-  /** Erase drawn things exactly as the dock's Erase does (refreshes itself). */
-  runDelete(nodes: NodeRef[]): void
+  /** Add `item` to the selection, leaving the rest of it as it is. */
+  select(item: SelItem): void
+  /** Drop the whole selection: nodes, guides, and annotations. */
+  clearSelection(): void
+  /** Erase exactly as the Delete key does, in one undo step that the delete
+   *  names ("Delete guide", "Delete 3 items"); it refreshes itself. */
+  runDelete(nodes: NodeRef[], guides: bigint[], annotations: bigint[]): void
   /** Crease changes were committed; refresh these objects. */
   onCreaseCommit(touched: TouchedIds): void
 }
@@ -67,11 +127,22 @@ const SEAM = 2
 /** Screen pixels the pointer may move between press and release and still be a click. */
 export const CLICK_SLOP_PX = 4
 
+/** Stroke sampling step between two pointer events, in CSS pixels: under
+ *  the guide and annotation pick radius, so a crossed one is never skipped. */
+export const SAMPLE_STEP_PX = 4
+
+/** The most samples one pointer event runs, each a full Select pick: a
+ *  flick longer than this many steps between two events is sampled more
+ *  coarsely instead of stalling the event. */
+export const MAX_SAMPLES_PER_EVENT = 64
+
 export type EraserTarget =
+  | { kind: 'erase'; key: string; item: SelItem }
   | { kind: 'drawn'; key: string; ref: NodeRef }
   | { kind: 'solid'; key: string; object: bigint; edges: bigint[] }
   | { kind: 'seam'; key: string; object: bigint; edges: bigint[] }
   | { kind: 'fill'; key: string }
+  | { kind: 'face'; key: string }
   | { kind: 'component'; key: string }
 
 export class EraserTool implements Tool {
@@ -87,6 +158,8 @@ export class EraserTool implements Tool {
    *  be creased; the rest of the drag creases what it can. */
   private seamToasted = false
   private currentPx: [number, number] | null = null
+  /** The last pixel an erase drag was sampled at. */
+  private samplePx: [number, number] | null = null
   private readonly collected = new Map<string, EraserTarget>()
   private readonly hoverLine: LineSlot
   private readonly collectLine: LineSlot
@@ -104,9 +177,45 @@ export class EraserTool implements Tool {
     this.collectLine = new LineSlot(preview, 996)
   }
 
-  /** The crease modifier (Ctrl, or Cmd on a Mac), read live from each pointer event. */
+  /** The crease modifier (Ctrl, or Cmd on a Mac), read live from each
+   *  pointer event and from its own key going down or up. */
   setCreaseModifier(on: boolean): void {
-    this.crease = on && this.creaseEnabled()
+    const crease = on && this.creaseEnabled()
+    if (crease === this.crease) return
+    this.crease = crease
+    if (this.pressed) return
+    // What the other half was over means nothing now: erasing picks again
+    // at once, creasing at the next pointer move.
+    this._clearHover()
+    this.target = null
+    this._repick()
+  }
+
+  /** Pick again what a click would erase at the last pointer pixel, as a
+   *  move there would: after an erase took what was under the cursor, or
+   *  after the view moved under a still one. Only while erasing with no
+   *  button down. */
+  private _repick(): void {
+    if (this.pressed || !this.erasing || this.currentPx === null) return
+    this.target = this.eraseTargetAt(this.currentPx[0], this.currentPx[1])
+  }
+
+  /** The camera moved under a still cursor (a wheel zoom, a Scene tween). */
+  onViewChanged(): void {
+    this._repick()
+  }
+
+  /** Erasing answers each pixel the way the pointer would be picked, so a
+   *  press decides from its own mode, and hover from the modifier now. */
+  private get erasing(): boolean {
+    return this.pressed ? this.pressMode === 'erase' : !this.crease
+  }
+
+  /** While erasing (not creasing, no button down) the viewport highlights
+   *  what a click would take, through the same pick the click runs. */
+  clickAcquire(): ClickAcquire | null {
+    if (!this.erasing) return null
+    return { guides: false, nodes: false, select: erasable }
   }
 
   // ----------------------------------------------------------------- status
@@ -114,26 +223,37 @@ export class EraserTool implements Tool {
   statusHint(): string {
     const t_ = this.target
     const creasing = this.creaseEnabled()
+    const withCrease = (base: string): string => (creasing ? words().idle(base) : base)
     if (t_ === null) {
-      const base = t`Click a drawn line to erase it. Drag across lines to erase several.`
-      return creasing ? words().idle(base) : base
+      return withCrease(t`Click an item to erase it. Drag across several to erase them all.`)
     }
     switch (t_.kind) {
+      case 'erase':
+        return withCrease(t`Click to erase this item.`)
+      // The crease half's targets only exist while it is on and pressing or
+      // held, so their words are always reachable here.
       case 'drawn':
-        return this.crease ? words().drawnWithModifier() : t`Click to erase this line.`
+        return words().drawnWithModifier()
       case 'solid': {
-        if (!creasing) return t`Edges of a solid can't be erased.`
-        if (!this.crease) return words().solidEdge()
         const creased = t_.edges.length > 0 && this.wasmScene.edge_is_creased(t_.object, t_.edges[0])
         return creased ? words().creaseOff : words().creaseOn
       }
       case 'seam':
-        return this.crease ? words().seamWithModifier : t`That edge is a soft seam.`
+        return words().seamWithModifier
       case 'fill':
         return t`Click a line to erase it, not the inside of a shape.`
+      case 'face':
+        return withCrease(t`Click an edge of the object to erase it, not a face.`)
       case 'component':
-        return creasing ? words().componentEdge : t`Open the component first to erase its edges.`
+        return words().componentEdge
     }
+  }
+
+  /** The Eraser places no point, so it shows no inference: the hover
+   *  highlight (or the crease half's own line) is its only cue, and it is
+   *  exactly what a click acts on. */
+  hidesSnapCue(): boolean {
+    return true
   }
 
   capturingInput(): boolean {
@@ -146,8 +266,9 @@ export class EraserTool implements Tool {
 
   // ---------------------------------------------------------------- targets
 
-  /** What the pointer is over. */
-  private targetAt(snap: Snap | null, ray: Ray): EraserTarget | null {
+  /** What the pointer is over for a crease: an edge of a solid, or a drawn
+   *  line the modifier does not work on. */
+  private creaseTargetAt(snap: Snap | null, ray: Ray): EraserTarget | null {
     if (snap !== null && snap.object !== undefined && snap.elementKind === 'edge' && snap.element !== undefined) {
       if (snap.instance !== undefined) return { kind: 'component', key: `i:${snap.instance}` }
       const object = snap.object
@@ -183,13 +304,38 @@ export class EraserTool implements Tool {
     return null
   }
 
-  /** Whether the current press collects `t`: erase takes drawn lines, crease takes solid edges. */
-  private collects(t: EraserTarget | null): t is Extract<EraserTarget, { kind: 'drawn' | 'solid' }> {
-    if (t === null) return false
-    return this.pressMode === 'erase' ? t.kind === 'drawn' : t.kind === 'solid'
+  /** What a click at canvas pixel (`x`, `y`) would erase. */
+  private eraseTargetAt(x: number, y: number): EraserTarget | null {
+    let pick: EraserPick | null
+    try {
+      pick = this.host.pickAt(x, y)
+    } catch {
+      pick = null
+    }
+    if (pick === null) return null
+    const key = selKey(pick.item)
+    if (!erasableKind(pick.item)) return { kind: 'fill', key: `f:${key}` }
+    if (!erasable(pick.item, pick.viaEdge)) return { kind: 'face', key: `x:${key}` }
+    return { kind: 'erase', key, item: pick.item }
   }
 
-  /** The line work of a target, as flat segment endpoints. */
+  /** Whether the current press collects `t` as it drags: an erase takes
+   *  lines, guides, annotations, and solids crossed along an edge; a crease
+   *  takes solid edges. */
+  private collects(t: EraserTarget | null): boolean {
+    if (t === null) return false
+    return t.kind === (this.pressMode === 'crease' ? 'solid' : 'erase')
+  }
+
+  /** Add `t` to the drag's list, once. An erase also selects it. */
+  private collect(t: EraserTarget | null): void {
+    if (t === null || !this.collects(t) || this.collected.has(t.key)) return
+    this.collected.set(t.key, t)
+    if (t.kind === 'erase') this.host.select(t.item)
+    else this._drawCollected()
+  }
+
+  /** The line work of a crease target, as flat segment endpoints. */
   private segmentsOf(t: EraserTarget): number[] {
     if (t.kind === 'drawn') return Array.from(geometryOf(this.wasmScene as unknown as PlaneUnitsScene, t.ref))
     if (t.kind === 'solid' || t.kind === 'seam') {
@@ -203,33 +349,35 @@ export class EraserTool implements Tool {
     return []
   }
 
-  /** The line beside the cursor while a locked thing's line or edge is
-   *  hovered (OW-1): a drawing on a locked Object, or one of its edges,
-   *  cannot be erased or creased. */
+  /** The line beside the cursor while a locked thing is hovered (OW-1): a
+   *  locked Object, a drawing on one, or one of its edges, cannot be erased
+   *  or creased. */
   hoverHint(): string | null {
     const t_ = this.target
     if (t_ === null || this.pressed) return null
     const node: NodeRef | null =
-      t_.kind === 'drawn' ? t_.ref : t_.kind === 'solid' || t_.kind === 'seam' ? { kind: 'object', id: t_.object } : null
+      t_.kind === 'erase'
+        ? (isNodeItem(t_.item) ? t_.item : null)
+        : t_.kind === 'drawn' ? t_.ref : t_.kind === 'solid' || t_.kind === 'seam' ? { kind: 'object', id: t_.object } : null
     return lockHintFor(this.wasmScene, node)?.message ?? null
   }
 
   // ---------------------------------------------------------------- pointer
 
   onPointerMove(snap: Snap | null, ray: Ray): void {
+    // Erasing is picked from canvas pixels (onPointerScreenMove).
+    if (this.erasing) {
+      this._clearHover()
+      return
+    }
     let t: EraserTarget | null
     try {
-      t = this.targetAt(snap, ray)
+      t = this.creaseTargetAt(snap, ray)
     } catch {
       t = null
     }
     this.target = t
-    if (this.pressed && this.dragging && this.collects(t)) {
-      if (!this.collected.has(t.key)) {
-        this.collected.set(t.key, t)
-        this._drawCollected()
-      }
-    }
+    if (this.pressed && this.dragging) this.collect(t)
     this._noteSeamInDrag(t)
     this._showHover(t)
   }
@@ -248,31 +396,64 @@ export class EraserTool implements Tool {
       if (Math.hypot(x - this.pressPx[0], y - this.pressPx[1]) > CLICK_SLOP_PX) {
         this.dragging = true
         // The press itself counts as the first thing swept over.
-        if (this.collects(this.target)) {
-          this.collected.set(this.target.key, this.target)
-          this._drawCollected()
+        if (this.pressMode === 'erase') {
+          this.samplePx = this.pressPx
+          this.collect(this.eraseTargetAt(this.pressPx[0], this.pressPx[1]))
+        } else {
+          this.collect(this.target)
+          this._noteSeamInDrag(this.target)
         }
-        this._noteSeamInDrag(this.target)
       }
     }
+    if (!this.erasing) return
+    if (this.pressed && this.dragging) {
+      this._sampleTo(x, y)
+      return
+    }
+    if (!this.pressed) this.target = this.eraseTargetAt(x, y)
+  }
+
+  /** Sample the stroke from the last sampled pixel up to (`x`, `y`). */
+  private _sampleTo(x: number, y: number): void {
+    const [fx, fy] = this.samplePx ?? [x, y]
+    const steps = Math.min(MAX_SAMPLES_PER_EVENT, Math.max(1, Math.ceil(Math.hypot(x - fx, y - fy) / SAMPLE_STEP_PX)))
+    let last: EraserTarget | null = null
+    for (let i = 1; i <= steps; i++) {
+      const f = i / steps
+      last = this.eraseTargetAt(fx + (x - fx) * f, fy + (y - fy) * f)
+      this.collect(last)
+    }
+    this.samplePx = [x, y]
+    this.target = last
   }
 
   onPointerRawDown(x: number, y: number): void {
     this.pressPx = [x, y]
+    if (this.pressed && this.pressMode === 'erase') this.target = this.eraseTargetAt(x, y)
   }
 
   onPointerDown(snap: Snap | null, ray: Ray): void {
-    try {
-      this.target = this.targetAt(snap, ray)
-    } catch {
-      this.target = null
-    }
     this.pressed = true
     this.dragging = false
     this.seamToasted = false
     this.pressMode = this.crease ? 'crease' : 'erase'
     this.collected.clear()
     this.collectLine.clear()
+    this.samplePx = null
+    if (this.pressMode === 'crease') {
+      try {
+        this.target = this.creaseTargetAt(snap, ray)
+      } catch {
+        this.target = null
+      }
+    } else {
+      // The stroke selects what it touches; whatever was selected before
+      // is dropped, not erased.
+      this.host.clearSelection()
+      this._clearHover()
+      const at = this.pressPx ?? this.currentPx
+      this.target = at === null ? null : this.eraseTargetAt(at[0], at[1])
+    }
     if (this.pressPx === null) this.pressPx = this.currentPx
   }
 
@@ -285,24 +466,36 @@ export class EraserTool implements Tool {
     this._endPress()
     if (dragged) {
       if (collected.length > 0) this._apply(mode, collected)
-      return
+      else if (mode === 'erase') this.host.clearSelection()
+    } else if (target !== null) {
+      if (mode === 'erase') {
+        // A fill or a solid's face only explains itself in the status bar.
+        if (target.kind === 'erase') this._apply('erase', [target])
+      } else if (target.kind === 'solid' || target.kind === 'seam') {
+        // Crease mode: solid edges toggle; a seam asks the kernel and shows its refusal.
+        this._apply('crease', [target])
+      }
     }
-    if (target === null) return
-    if (mode === 'erase') {
-      if (target.kind === 'drawn') this._apply('erase', [target])
-      // A solid edge, seam or fill only explains itself in the status bar.
-      return
-    }
-    // Crease mode: solid edges toggle; a seam asks the kernel and shows its refusal.
-    if (target.kind === 'solid' || target.kind === 'seam') this._apply('crease', [target])
+    // What the cursor was over may be gone now.
+    if (mode === 'erase') this._repick()
   }
 
   private _endPress(): void {
     this.pressed = false
     this.dragging = false
     this.pressPx = null
+    this.samplePx = null
     this.collected.clear()
     this.collectLine.clear()
+  }
+
+  /** Give up the press in progress: nothing is erased or creased, and what
+   *  an erase drag selected is deselected. */
+  private _abandonPress(): void {
+    if (!this.pressed) return
+    const selected = this.pressMode === 'erase' && this.collected.size > 0
+    this._endPress()
+    if (selected) this.host.clearSelection()
   }
 
   // ------------------------------------------------------------------ apply
@@ -312,21 +505,25 @@ export class EraserTool implements Tool {
       run()
       return
     }
-    // The shared helper: a runDelete inside `run` joins this bracket.
     inHistoryBracket(this.wasmScene, label, run)
   }
 
   private _apply(mode: 'erase' | 'crease', targets: EraserTarget[]): void {
     this._clearHover()
     if (mode === 'erase') {
-      let refs = targets.flatMap((t) => (t.kind === 'drawn' ? [t.ref] : []))
-      if (refs.length === 0) return
-      // Locked drawing is left behind, with one toast saying so.
-      const go = leaveBehind(this.wasmScene, refs, this.onToast)
-      if (go === null) return
-      refs = go
+      const items = targets.flatMap((t) => (t.kind === 'erase' ? [t.item] : []))
+      this.host.clearSelection()
+      if (items.length === 0) return
+      let nodes = items.filter(isNodeItem)
+      const guides = items.flatMap((i) => (i.kind === 'guide' ? [i.id] : []))
+      const annotations = items.flatMap((i) => (i.kind === 'annotation' ? [i.id] : []))
+      // Locked things are left behind, with one toast saying so, as Delete
+      // does; guides and annotations carry no lock and always go.
+      if (nodes.length > 0) nodes = leaveBehind(this.wasmScene, nodes, this.onToast, { descendants: true, deleting: true }) ?? []
+      if (nodes.length + guides.length + annotations.length === 0) return
+      // The delete names its own Undo step, as the Delete key's does.
       try {
-        this._inBracket(t`Erase`, refs.length, () => this.host.runDelete(refs))
+        this.host.runDelete(nodes, guides, annotations)
       } catch (err) {
         this._toast(err)
       }
@@ -379,8 +576,9 @@ export class EraserTool implements Tool {
 
   // ------------------------------------------------------------- highlights
 
+  /** The crease half's own hover line (erasing uses the viewport's). */
   private _showHover(t: EraserTarget | null): void {
-    if (t === null || t.kind === 'fill' || t.kind === 'component') {
+    if (t === null || t.kind === 'fill' || t.kind === 'face' || t.kind === 'component' || t.kind === 'erase') {
       this._clearHover()
       return
     }
@@ -398,20 +596,44 @@ export class EraserTool implements Tool {
   private _drawCollected(): void {
     const segs: number[] = []
     for (const t of this.collected.values()) segs.push(...this.segmentsOf(t))
-    this.collectLine.set(segs, this.pressMode === 'erase' ? cueColors().blocked : pathHoverColors().path)
+    this.collectLine.set(segs, pathHoverColors().path)
   }
 
   // ----------------------------------------------------------------- keys
 
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
-      if (this.pressed) this._endPress()
+      if (this.pressed) this._restartStroke()
       else this.cancel()
     }
   }
 
+  /** Escape during a press: drop what the stroke has touched so far (and
+   *  deselect it), but keep the press going, so the drag carries on from
+   *  where the pointer is now without letting go. A click in progress
+   *  erases nothing on release. */
+  private _restartStroke(): void {
+    const selected = this.pressMode === 'erase' && this.collected.size > 0
+    this.collected.clear()
+    this.collectLine.clear()
+    this.seamToasted = false
+    this.target = null
+    this.samplePx = this.currentPx
+    // A press that had not moved yet is a drag from here on: its release
+    // must not erase what the press was over.
+    this.dragging = true
+    if (selected) this.host.clearSelection()
+  }
+
+  /** An undo or redo during a drag can take away what it touched: erasing
+   *  the rest would not be what was drawn across, so the press is
+   *  abandoned. */
+  onHistoryChanged(): void {
+    this._abandonPress()
+  }
+
   cancel(): void {
-    this._endPress()
+    this._abandonPress()
     this._clearHover()
     this.target = null
   }

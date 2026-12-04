@@ -5,7 +5,7 @@
 
 import type * as THREE from 'three'
 import type { Ray } from '../viewport/math'
-import type { NodeRef } from '../panels/treeModel'
+import type { NodeRef, SelItem } from '../panels/treeModel'
 
 /**
  * The single editing-context channel (component-edit-parity.md phase A1):
@@ -184,6 +184,11 @@ export interface SnapConstraint {
 export interface ClickAcquire {
   guides: boolean
   nodes: boolean
+  /** The click takes what a Select click takes instead (an annotation, a
+   *  guide, a drawn line, or a node), when this says it would act on it, as
+   *  the Eraser's does; `viaEdge` says a solid was taken through one of its
+   *  edges rather than a face. `guides` and `nodes` are then not read. */
+  select?: (item: SelItem, viaEdge: boolean) => boolean
 }
 
 /** A face or sketch region a tool is about to act on, plus what the click

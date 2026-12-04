@@ -2433,8 +2433,8 @@ msgid "Click a colored plane to flip across it, or click a face to flip across t
 msgstr ""
 
 #: src/tools/EraserTool.ts
-msgid "Click a drawn line to erase it. Drag across lines to erase several."
-msgstr ""
+#~ msgid "Click a drawn line to erase it. Drag across lines to erase several."
+#~ msgstr ""
 
 #: src/tools/OffsetTool.ts
 msgid "Click a face or a closed profile to offset its boundary."
@@ -2526,6 +2526,14 @@ msgstr ""
 
 #: src/tools/PositionTextureTool.ts
 msgid "Click a textured face to position its texture."
+msgstr ""
+
+#: src/tools/EraserTool.ts
+msgid "Click an edge of the object to erase it, not a face."
+msgstr ""
+
+#: src/tools/EraserTool.ts
+msgid "Click an item to erase it. Drag across several to erase them all."
 msgstr ""
 
 #: src/tools/FlipTool.ts
@@ -2645,8 +2653,12 @@ msgid "Click to drop an angular guide at the measured angle — or type exact de
 msgstr ""
 
 #: src/tools/EraserTool.ts
-msgid "Click to erase this line."
+msgid "Click to erase this item."
 msgstr ""
+
+#: src/tools/EraserTool.ts
+#~ msgid "Click to erase this line."
+#~ msgstr ""
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Click to measure from the crossing."
@@ -4085,8 +4097,8 @@ msgid "Edge shape"
 msgstr ""
 
 #: src/tools/EraserTool.ts
-msgid "Edges of a solid can't be erased."
-msgstr ""
+#~ msgid "Edges of a solid can't be erased."
+#~ msgstr ""
 
 #: src/palette/registry.ts
 msgid "edges only"
@@ -4209,12 +4221,15 @@ msgid "erase"
 msgstr ""
 
 #: src/panels/dockLogic.ts
-#: src/tools/EraserTool.ts
 msgid "Erase"
 msgstr ""
 
 #: src/palette/registry.ts
-msgid "Erase drawn lines. Click one, or drag across several."
+#~ msgid "Erase drawn lines. Click one, or drag across several."
+#~ msgstr ""
+
+#: src/palette/registry.ts
+msgid "Erase items. Click one, or drag across several."
 msgstr ""
 
 #: src/i18n/nativeMenu.ts
@@ -7901,8 +7916,8 @@ msgid "Open the browser print dialog instead"
 msgstr ""
 
 #: src/tools/EraserTool.ts
-msgid "Open the component first to erase its edges."
-msgstr ""
+#~ msgid "Open the component first to erase its edges."
+#~ msgstr ""
 
 #: src/App.tsx
 msgid "Open the Library from an empty window to open this item as its own document."
@@ -10990,8 +11005,8 @@ msgid "That drawing can't belong to this object: it doesn't lie on any of the ob
 msgstr ""
 
 #: src/tools/EraserTool.ts
-msgid "That edge is a soft seam."
-msgstr ""
+#~ msgid "That edge is a soft seam."
+#~ msgstr ""
 
 #: src/kernelErrorCopy/blend.ts
 msgid "That edge is already smooth."

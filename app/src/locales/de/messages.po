@@ -2392,8 +2392,8 @@ msgid "Click a colored plane to flip across it, or click a face to flip across t
 msgstr "Klicken Sie auf eine farbige Ebene, um daran zu spiegeln, oder auf eine Fläche, um an dieser Fläche zu spiegeln. {COPY_MODIFIER_LABEL} drücken für eine gespiegelte Kopie."
 
 #: src/tools/EraserTool.ts
-msgid "Click a drawn line to erase it. Drag across lines to erase several."
-msgstr "Klicken Sie auf eine gezeichnete Linie, um sie zu löschen. Ziehen Sie über Linien, um mehrere zu löschen."
+#~ msgid "Click a drawn line to erase it. Drag across lines to erase several."
+#~ msgstr "Klicken Sie auf eine gezeichnete Linie, um sie zu löschen. Ziehen Sie über Linien, um mehrere zu löschen."
 
 #: src/tools/OffsetTool.ts
 msgid "Click a face or a closed profile to offset its boundary."
@@ -2474,6 +2474,14 @@ msgstr "Klicken Sie auf einen Startpunkt für den Winkel. Umschalt oder → / �
 #: src/tools/PositionTextureTool.ts
 msgid "Click a textured face to position its texture."
 msgstr "Klicken Sie auf eine texturierte Fläche, um ihre Textur zu positionieren."
+
+#: src/tools/EraserTool.ts
+msgid "Click an edge of the object to erase it, not a face."
+msgstr ""
+
+#: src/tools/EraserTool.ts
+msgid "Click an item to erase it. Drag across several to erase them all."
+msgstr ""
 
 #: src/tools/FlipTool.ts
 msgid "Click an object to flip it"
@@ -2592,8 +2600,12 @@ msgid "Click to drop an angular guide at the measured angle — or type exact de
 msgstr "Klicken Sie, um eine Winkelhilfslinie im gemessenen Winkel zu setzen – oder geben Sie genaue Grad ein."
 
 #: src/tools/EraserTool.ts
-msgid "Click to erase this line."
-msgstr "Klicken, um diese Linie zu löschen."
+msgid "Click to erase this item."
+msgstr ""
+
+#: src/tools/EraserTool.ts
+#~ msgid "Click to erase this line."
+#~ msgstr "Klicken, um diese Linie zu löschen."
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Click to measure from the crossing."
@@ -4009,8 +4021,8 @@ msgid "Edge shape"
 msgstr "Kantenform"
 
 #: src/tools/EraserTool.ts
-msgid "Edges of a solid can't be erased."
-msgstr "Kanten eines Volumenkörpers können nicht gelöscht werden."
+#~ msgid "Edges of a solid can't be erased."
+#~ msgstr "Kanten eines Volumenkörpers können nicht gelöscht werden."
 
 #: src/palette/registry.ts
 msgid "edges only"
@@ -4133,13 +4145,16 @@ msgid "erase"
 msgstr "löschen"
 
 #: src/panels/dockLogic.ts
-#: src/tools/EraserTool.ts
 msgid "Erase"
 msgstr "Löschen"
 
 #: src/palette/registry.ts
-msgid "Erase drawn lines. Click one, or drag across several."
-msgstr "Gezeichnete Linien löschen. Eine anklicken oder über mehrere ziehen."
+#~ msgid "Erase drawn lines. Click one, or drag across several."
+#~ msgstr "Gezeichnete Linien löschen. Eine anklicken oder über mehrere ziehen."
+
+#: src/palette/registry.ts
+msgid "Erase items. Click one, or drag across several."
+msgstr ""
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -7799,8 +7814,8 @@ msgid "Open the browser print dialog instead"
 msgstr "Stattdessen den Druckdialog des Browsers öffnen"
 
 #: src/tools/EraserTool.ts
-msgid "Open the component first to erase its edges."
-msgstr "Öffnen Sie zuerst die Komponente, um ihre Kanten zu löschen."
+#~ msgid "Open the component first to erase its edges."
+#~ msgstr "Öffnen Sie zuerst die Komponente, um ihre Kanten zu löschen."
 
 #: src/App.tsx
 msgid "Open the Library from an empty window to open this item as its own document."
@@ -10799,8 +10814,8 @@ msgid "That drawing can't belong to this object: it doesn't lie on any of the ob
 msgstr "Diese Zeichnung kann nicht zu diesem Objekt gehören: Sie liegt auf keiner Fläche des Objekts."
 
 #: src/tools/EraserTool.ts
-msgid "That edge is a soft seam."
-msgstr "Diese Kante ist eine weiche Naht."
+#~ msgid "That edge is a soft seam."
+#~ msgstr "Diese Kante ist eine weiche Naht."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "That edge is already smooth."

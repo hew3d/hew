@@ -786,10 +786,6 @@ export default function App() {
      * (docs/design/dimensions-text.md). */
     annotations: selectedAnnotations,
   } = useSelectionViews(selection)
-  /** The guide or the annotation when it is the whole selection: what keeps
-   * its own Object Info panel and its own single-entity commands. */
-  const loneGuide = selection.length === 1 && selection[0].kind === 'guide' ? selection[0].id : null
-  const loneAnnotation = selection.length === 1 && selection[0].kind === 'annotation' ? selection[0].id : null
   // The whole selection, readable inside stable callbacks.
   const selectionRef = useRef(selection)
   selectionRef.current = selection
@@ -7125,28 +7121,17 @@ export default function App() {
   // sees the current `selectedIds` (the ref is reassigned fresh every render;
   // see the Fast-Refresh note above `menuActionRef`).
   const deleteSelection = () => {
-    // A lone guide or annotation deletes through its own call, whose Undo
-    // step is named by its kind.
-    if (loneGuide !== null) {
-      viewportApi.current?.runDeleteGuide(loneGuide)
-    } else if (loneAnnotation !== null) {
-      viewportApi.current?.runDeleteAnnotation(loneAnnotation)
-    } else if (selection.length > 0) {
-      // Locked items are left behind: the delete runs on the rest (OW-1).
-      // Guides and annotations carry no lock and always go.
-      const scene = sceneRef.current
-      const go = scene === null || selectedIds.length === 0
-        ? selectedIds
-        : (leaveBehind(scene, selectedIds, handleToast, { descendants: true, deleting: true }) ?? [])
-      if (go.length === 0 && selectedGuides.length === 0 && selectedAnnotations.length === 0) return
-      viewportApi.current?.runDelete(go, selectedGuides, selectedAnnotations)
-      setSelection(selectedIds.filter((n) => !go.some((c) => nodeEq(c, n))))
-      setDocRev((r) => r + 1)
-      return
-    } else {
-      return
-    }
-    setSelection([])
+    if (selection.length === 0) return
+    // Locked items are left behind: the delete runs on the rest (OW-1).
+    // Guides and annotations carry no lock and always go; a lone one is
+    // named by its kind in the Undo step (`runDelete`).
+    const scene = sceneRef.current
+    const go = scene === null || selectedIds.length === 0
+      ? selectedIds
+      : (leaveBehind(scene, selectedIds, handleToast, { descendants: true, deleting: true }) ?? [])
+    if (go.length === 0 && selectedGuides.length === 0 && selectedAnnotations.length === 0) return
+    viewportApi.current?.runDelete(go, selectedGuides, selectedAnnotations)
+    setSelection(selectedIds.filter((n) => !go.some((c) => nodeEq(c, n))))
     setDocRev((r) => r + 1)
   }
 
