@@ -8,7 +8,13 @@
 //!   member comes out as a new node, and one that is frozen with the same
 //!   name, tags and vertex count must be there in its place;
 //! - is still frozen, unless the step was an unlock: nothing moves a node
-//!   out of its lock (out of a locked group, or out of a locked shape);
+//!   out of its lock (out of a locked group, or out of a locked shape).
+//!   One release is legal: a deep Make Unique of a locked placement gives
+//!   it private locked copies of everything nested, so a node of an old
+//!   nested shape is free once no lock reaches it any more. While a locked
+//!   copy of the outer shape remains, it stays frozen, and the fork may
+//!   repoint no frozen placement, and no member of a locked definition,
+//!   but its own target;
 //! - keeps its geometry where it stands (in its own frame, through
 //!   placements' poses), its name and its tags.
 //!
@@ -23,7 +29,29 @@
 
 #![allow(dead_code)]
 
-use kernel::{ComponentId, Document, FreezeReason, NodeId, Transform};
+use kernel::{ComponentId, Document, FreezeReason, InstanceId, NodeId, Point3, Transform};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+thread_local! {
+    /// How many nodes this thread's checks have let go free after a deep
+    /// Make Unique, so a spec can tell the release it is about happened.
+    pub static DEEP_RELEASED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many frozen nodes a component session boundary compared in world
+/// space, and how many it could not (no pose known for the session).
+pub static GEO_CHECKED: AtomicU64 = AtomicU64::new(0);
+pub static GEO_SKIPPED: AtomicU64 = AtomicU64::new(0);
+
+/// The float tolerance for world-space comparisons across a session
+/// boundary: absolute plus relative, a few orders above the drift the
+/// session pose composition shows and far below the 1e-6 grid.
+pub const FLOAT_EPS: f64 = 1e-13;
+
+pub fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= FLOAT_EPS * (1.0 + a.abs().max(b.abs()))
+}
 
 /// What a lock keeps on one node.
 pub type Kept = (Vec<[i64; 3]>, Option<String>, Vec<Vec<String>>);
@@ -39,11 +67,23 @@ pub struct Frozen {
     pub by_lock: bool,
     /// Data from a newer Hew freezes it, whether or not a lock does too.
     pub newer: bool,
+    /// Every vertex in its own frame, as floats (the quantized `kept` is
+    /// too coarse for a pose comparison).
+    pub world: Vec<Point3>,
+    /// The definition whose members include this node (or, for an Object
+    /// owned by one, that definition), `None` for a world node.
+    pub enclosing: Option<ComponentId>,
+    /// The node carried its own lock (not a freeze inherited from a
+    /// locked group or placement around it).
+    pub own: bool,
+    /// The definitions that hold `enclosing` nested inside them: each
+    /// places it, directly or through further definitions.
+    pub outer: Vec<ComponentId>,
 }
 
 /// What kind of step ran, for the two transitions a step may make.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StepKind {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StepKind<'a> {
     /// Any other forward step.
     Edit,
     /// An unlock (or a lock op that may unlock): a node may stop being
@@ -52,6 +92,35 @@ pub enum StepKind {
     /// A Make Unique (or Unlink): it promotes a placement's own name onto
     /// its new shape, and may take an emptied linked set with it.
     MakeUnique,
+    /// A deep Make Unique of a locked placement: a
+    /// [`StepKind::MakeUnique`] that may also free a node of a shape
+    /// nested in the one the placement left ([`deep_fork_may_free`]).
+    DeepMakeUnique { fork: &'a DeepFork },
+    /// Opening a COMPONENT editing session on `instance` (placing `def`,
+    /// at `pose`): the members are baked into world ownership, so each
+    /// frozen member now sits where `pose` maps its definition-frame
+    /// points, every other frozen node where it was, and no lock may be
+    /// lost.
+    SessionOpen {
+        instance: InstanceId,
+        def: ComponentId,
+        pose: Transform,
+    },
+    /// Closing it: the members are unbaked, so each frozen node now owned
+    /// by `def` sits where the inverse of `pose` maps its points (`None`
+    /// when the session's pose is not known, which skips only the
+    /// geometry). A frozen node may stop being frozen only if it carried
+    /// its OWN lock, it is now a top-level member of `def`, and `def` is
+    /// now frozen because one of its placements carries its own lock (the
+    /// close moved the lock onto the linked set; an open definition is
+    /// never locked, so the set cannot have been before). A node frozen
+    /// through a locked group or placement that loses its freeze is a
+    /// failure.
+    SessionClose {
+        instance: InstanceId,
+        def: ComponentId,
+        pose: Option<Transform>,
+    },
 }
 
 /// Every live node a harness can name: every live Object (definition
@@ -79,6 +148,22 @@ pub fn live(doc: &Document, node: NodeId) -> bool {
 
 /// Every vertex `node` renders in its own frame, quantized and sorted.
 pub fn points(doc: &Document, node: NodeId) -> Vec<[i64; 3]> {
+    let mut out: Vec<[i64; 3]> = points_f(doc, node)
+        .into_iter()
+        .map(|p| {
+            [
+                (p.x * 1e6).round() as i64,
+                (p.y * 1e6).round() as i64,
+                (p.z * 1e6).round() as i64,
+            ]
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// [`points`] as unrounded floats, in traversal order.
+pub fn points_f(doc: &Document, node: NodeId) -> Vec<Point3> {
     let mut out = Vec::new();
     let mut stack = vec![(node, Transform::IDENTITY)];
     while let Some((n, xf)) = stack.pop() {
@@ -86,12 +171,7 @@ pub fn points(doc: &Document, node: NodeId) -> Vec<[i64; 3]> {
             NodeId::Object(o) => {
                 if let Some(object) = doc.object(o) {
                     for v in object.vertices().values() {
-                        let p = xf.apply_point(v.position);
-                        out.push([
-                            (p.x * 1e6).round() as i64,
-                            (p.y * 1e6).round() as i64,
-                            (p.z * 1e6).round() as i64,
-                        ]);
+                        out.push(xf.apply_point(v.position));
                     }
                 }
             }
@@ -109,8 +189,50 @@ pub fn points(doc: &Document, node: NodeId) -> Vec<[i64; 3]> {
             }
         }
     }
-    out.sort_unstable();
     out
+}
+
+/// The definition whose member tree holds `node` (an Object owned by a
+/// definition, or a group or instance listed under one, through nested
+/// groups; nested instances are members, their own contents are not
+/// searched).
+pub fn enclosing_def(doc: &Document, node: NodeId) -> Option<ComponentId> {
+    if let NodeId::Object(o) = node
+        && let Some(d) = doc.object_owner_component(o)
+    {
+        return Some(d);
+    }
+    doc.component_ids().into_iter().find(|&d| {
+        let mut stack = doc.def_member_nodes(d).unwrap_or_default();
+        while let Some(n) = stack.pop() {
+            if n == node {
+                return true;
+            }
+            if let NodeId::Group(g) = n {
+                stack.extend(doc.group_members(g).unwrap_or_default());
+            }
+        }
+        false
+    })
+}
+
+/// Whether `a` and `b` hold the same points up to [`FLOAT_EPS`], as
+/// multisets.
+fn same_points(a: &[Point3], b: &[Point3]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut free: Vec<bool> = vec![true; b.len()];
+    a.iter().all(|p| {
+        b.iter().enumerate().any(|(i, q)| {
+            if free[i] && near(p.x, q.x) && near(p.y, q.y) && near(p.z, q.z) {
+                free[i] = false;
+                true
+            } else {
+                false
+            }
+        })
+    })
 }
 
 pub fn kept(doc: &Document, n: NodeId) -> Kept {
@@ -124,6 +246,143 @@ pub fn kept(doc: &Document, n: NodeId) -> Kept {
         name.map(str::to_string),
         doc.node_tags(n).to_vec(),
     )
+}
+
+/// Every node in the member trees of the definition `def`: its members and,
+/// through nested groups, theirs.
+fn member_tree(doc: &Document, def: ComponentId) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    let mut stack = doc.def_member_nodes(def).unwrap_or_default();
+    while let Some(n) = stack.pop() {
+        out.push(n);
+        if let NodeId::Group(g) = n {
+            stack.extend(doc.group_members(g).unwrap_or_default());
+        }
+    }
+    out
+}
+
+/// Whether `outer` places `inner`, directly or through further definitions.
+fn nests(doc: &Document, outer: ComponentId, inner: ComponentId) -> bool {
+    member_tree(doc, outer).into_iter().any(|n| match n {
+        NodeId::Instance(i) => doc
+            .instance_def(i)
+            .is_some_and(|d| d == inner || nests(doc, d, inner)),
+        _ => false,
+    })
+}
+
+/// Whether a user lock reaches `node`, worked out from the lock flags and
+/// containment alone, not from the kernel's own freeze queries: the node is
+/// locked, a group above it is, or it belongs to a definition that is
+/// locked or has a placement a lock reaches.
+pub fn lock_reaches(doc: &Document, node: NodeId) -> bool {
+    if doc.node_locked(node) {
+        return true;
+    }
+    let mut groups = doc.group_ids();
+    for d in doc.component_ids() {
+        groups.extend(member_tree(doc, d).into_iter().filter_map(|n| match n {
+            NodeId::Group(g) => Some(g),
+            _ => None,
+        }));
+    }
+    let above = groups.into_iter().any(|g| {
+        doc.group_members(g).unwrap_or_default().contains(&node)
+            && lock_reaches(doc, NodeId::Group(g))
+    });
+    if above {
+        return true;
+    }
+    let Some(def) = enclosing_def(doc, node) else {
+        return false;
+    };
+    if doc.component_locked(def) {
+        return true;
+    }
+    all_placements(doc)
+        .into_iter()
+        .any(|i| doc.instance_def(i) == Some(def) && lock_reaches(doc, NodeId::Instance(i)))
+}
+
+/// Every placement, the world's and the members of definitions.
+fn all_placements(doc: &Document) -> Vec<InstanceId> {
+    let mut out = doc.instance_ids();
+    for d in doc.component_ids() {
+        out.extend(member_tree(doc, d).into_iter().filter_map(|n| match n {
+            NodeId::Instance(i) => Some(i),
+            _ => None,
+        }));
+    }
+    out
+}
+
+/// A placement a deep Make Unique must leave alone.
+#[derive(Debug, Clone, PartialEq)]
+struct Holder {
+    placement: InstanceId,
+    def: ComponentId,
+    /// The definition it is a member of, `None` in the world.
+    within: Option<ComponentId>,
+}
+
+/// What a deep Make Unique of a locked placement is held to, taken before
+/// it runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeepFork {
+    /// The definition the forked placement places.
+    pub old: ComponentId,
+    /// Every other placement that is frozen or is a member of a locked
+    /// definition, with what it places.
+    holders: Vec<Holder>,
+}
+
+impl DeepFork {
+    /// The snapshot for a deep Make Unique that forks `target`, a
+    /// placement of `old`, and repoints the placement `repointed` in place
+    /// (`target` itself, or the outermost placement of a cascade).
+    pub fn before(doc: &Document, old: ComponentId, repointed: InstanceId) -> DeepFork {
+        let holders = all_placements(doc)
+            .into_iter()
+            .filter(|&i| i != repointed)
+            .filter_map(|placement| {
+                let node = NodeId::Instance(placement);
+                let within = enclosing_def(doc, node);
+                let held = doc.node_frozen(node).is_some()
+                    || within.is_some_and(|d| doc.component_locked(d));
+                Some(Holder {
+                    placement,
+                    def: doc.instance_def(placement).filter(|_| held)?,
+                    within,
+                })
+            })
+            .collect();
+        DeepFork { old, holders }
+    }
+
+    /// Whether every holder still places what it placed. One may be gone
+    /// only along with the definition it was a member of.
+    fn holders_kept(&self, doc: &Document) -> bool {
+        self.holders
+            .iter()
+            .all(|h| match doc.instance_def(h.placement) {
+                Some(now) => now == h.def,
+                None => h.within.is_some_and(|d| doc.def_member_nodes(d).is_none()),
+            })
+    }
+}
+
+/// Whether a deep Make Unique may have left `f` free: it was frozen by a
+/// lock it did not carry itself, as part of a shape nested in the one the
+/// forked placement left, no lock reaches it in `doc` any more (a remaining
+/// locked copy of that shape would), and the fork repointed no other
+/// placement that could have been holding it.
+pub fn deep_fork_may_free(doc: &Document, f: &Frozen, fork: &DeepFork) -> bool {
+    !f.newer
+        && !f.own
+        && f.outer.contains(&fork.old)
+        && !lock_reaches(doc, f.node)
+        && fork.holders_kept(doc)
 }
 
 /// The frozen nodes and what each must keep.
@@ -143,20 +402,46 @@ pub fn frozen_snapshot(doc: &Document) -> Vec<Frozen> {
                 doc.node_frozen_reason(node),
                 Some(FreezeReason::Newer { .. })
             ),
+            world: points_f(doc, node),
+            enclosing: enclosing_def(doc, node),
+            own: doc.node_frozen(node) == Some(node),
+            outer: enclosing_def(doc, node)
+                .map(|inner| {
+                    doc.component_ids()
+                        .into_iter()
+                        .filter(|&d| nests(doc, d, inner))
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
         .collect()
+}
+
+fn made_unique(step: StepKind) -> bool {
+    matches!(step, StepKind::MakeUnique | StepKind::DeepMakeUnique { .. })
 }
 
 /// Checks every node of `before` against `doc` after one forward step of
 /// kind `step` (see the module comment).
 pub fn check_frozen_kept(doc: &Document, before: &[Frozen], step: StepKind) -> Result<(), String> {
+    // The entered instance is hidden for the session, by design.
+    let entered = match step {
+        StepKind::SessionOpen { instance, .. } | StepKind::SessionClose { instance, .. } => {
+            Some(NodeId::Instance(instance))
+        }
+        _ => None,
+    };
+    let boundary = entered.is_some();
     for f in before {
         let n = f.node;
+        if Some(n) == entered {
+            continue;
+        }
         if !live(doc, n) {
             // A Make Unique that emptied a linked set hid the set with its
             // members; nothing else removes a frozen node.
-            let set_went = step == StepKind::MakeUnique
-                && f.owner.is_some_and(|d| doc.def_member_nodes(d).is_none());
+            let set_went =
+                made_unique(step) && f.owner.is_some_and(|d| doc.def_member_nodes(d).is_none());
             if set_went {
                 continue;
             }
@@ -178,8 +463,30 @@ pub fn check_frozen_kept(doc: &Document, before: &[Frozen], step: StepKind) -> R
             }
             return Err(format!("{n:?} was deleted while frozen"));
         }
-        if doc.node_frozen(n).is_none() {
-            if step == StepKind::Unlock && !f.newer {
+        let released = doc.node_frozen(n).is_none()
+            && matches!(
+                step,
+                StepKind::DeepMakeUnique { fork } if deep_fork_may_free(doc, f, fork)
+            );
+        if released {
+            DEEP_RELEASED.set(DEEP_RELEASED.get() + 1);
+        }
+        if doc.node_frozen(n).is_none() && !released {
+            // An unlock never frees a node newer data froze (D20.1).
+            if matches!(step, StepKind::Unlock) && !f.newer {
+                continue;
+            }
+            // A close may move a member's lock onto the linked set that
+            // owns it: only when that set became locked in this very step
+            // and the node is now one of its top-level members.
+            if let StepKind::SessionClose { def, .. } = step
+                && !f.newer
+                && f.own
+                && doc.def_member_nodes(def).is_some_and(|m| m.contains(&n))
+                && doc
+                    .def_frozen(def)
+                    .is_some_and(|cause| doc.node_frozen(cause) == Some(cause))
+            {
                 continue;
             }
             if f.newer {
@@ -188,14 +495,45 @@ pub fn check_frozen_kept(doc: &Document, before: &[Frozen], step: StepKind) -> R
             return Err(format!("{n:?} was moved out of its lock"));
         }
         let now = kept(doc, n);
-        if now.0 != f.kept.0 {
+        if boundary {
+            // Across a session boundary the frame changes by the session
+            // pose: compare in world space.
+            let expect: Option<Vec<Point3>> = match step {
+                StepKind::SessionOpen { pose, def, .. } => Some(if f.enclosing == Some(def) {
+                    f.world.iter().map(|&p| pose.apply_point(p)).collect()
+                } else {
+                    f.world.clone()
+                }),
+                StepKind::SessionClose { def, pose, .. } => {
+                    if enclosing_def(doc, n) == Some(def) {
+                        pose.and_then(|p| p.inverse().ok())
+                            .map(|inv| f.world.iter().map(|&p| inv.apply_point(p)).collect())
+                    } else {
+                        Some(f.world.clone())
+                    }
+                }
+                _ => None,
+            };
+            match expect {
+                Some(want) => {
+                    GEO_CHECKED.fetch_add(1, Relaxed);
+                    if !same_points(&want, &points_f(doc, n)) {
+                        return Err(format!(
+                            "{n:?} is not where the session pose puts it while frozen"
+                        ));
+                    }
+                }
+                None => {
+                    GEO_SKIPPED.fetch_add(1, Relaxed);
+                }
+            }
+        } else if now.0 != f.kept.0 {
             return Err(format!("{n:?} moved or changed shape while frozen"));
         }
         if now.2 != f.kept.2 {
             return Err(format!("{n:?} was retagged while frozen"));
         }
-        if now.1 != f.kept.1 && !(step == StepKind::MakeUnique && matches!(n, NodeId::Instance(_)))
-        {
+        if now.1 != f.kept.1 && !(made_unique(step) && matches!(n, NodeId::Instance(_))) {
             return Err(format!("{n:?} was renamed while frozen"));
         }
     }
@@ -262,6 +600,184 @@ mod self_test {
         assert!(err.contains("moved out of its lock"), "{err}");
         // An unlock is the one step after which a node may be free.
         check_frozen_kept(&doc, &before, StepKind::Unlock).unwrap();
+    }
+
+    /// A locked placement of a linked set that holds a placement of a
+    /// component also placed, unlocked, in the world: the document, the
+    /// locked placement, the set's definition, the nested definition and
+    /// the board inside it.
+    fn nested_locked() -> (Document, InstanceId, ComponentId, ComponentId, NodeId) {
+        let mut doc = Document::new();
+        let n = board(&mut doc, 0.0);
+        let (inner, i, _) = doc.make_component(&[n]).unwrap();
+        doc.place_instance(inner, shift(9.0)).unwrap();
+        let (g, _) = doc.group_nodes(&[NodeId::Instance(i)]).unwrap();
+        doc.wrap_linked(NodeId::Group(g)).unwrap();
+        let outer = doc
+            .component_ids()
+            .into_iter()
+            .find(|&d| d != inner)
+            .expect("the wrap made a set");
+        let p = doc
+            .instance_ids()
+            .into_iter()
+            .find(|&p| doc.instance_def(p) == Some(outer))
+            .expect("the set is placed");
+        doc.set_nodes_locked(&[NodeId::Instance(p)], true).unwrap();
+        let n = doc.def_member_nodes(inner).unwrap()[0];
+        (doc, p, outer, inner, n)
+    }
+
+    fn shift(x: f64) -> Transform {
+        Transform::translation(kernel::Vec3::new(x, 0.0, 0.0))
+    }
+
+    fn reach_matches_the_kernel(doc: &Document) {
+        for n in all_live_nodes(doc) {
+            assert_eq!(
+                lock_reaches(doc, n),
+                doc.node_frozen_by_lock(n).is_some(),
+                "{n:?}"
+            );
+        }
+    }
+
+    /// A deep Make Unique of the only locked placement frees the old nested
+    /// shape, and only a step that is that, of that shape, may.
+    #[test]
+    fn a_deep_make_unique_may_free_the_old_nested_shape() {
+        let (mut doc, p, outer, inner, n) = nested_locked();
+        reach_matches_the_kernel(&doc);
+        let before = frozen_snapshot(&doc);
+        let f = before.iter().find(|f| f.node == n).expect("nested, frozen");
+        assert!(!f.own && f.outer == [outer]);
+        let fork = DeepFork::before(&doc, outer, p);
+        let elsewhere = DeepFork::before(&doc, inner, p);
+        doc.make_unique_by_path(&[p], true, true).unwrap();
+        reach_matches_the_kernel(&doc);
+        assert!(live(&doc, n) && doc.node_frozen(n).is_none());
+        assert!(deep_fork_may_free(&doc, f, &fork));
+        let nested: Vec<Frozen> = vec![f.clone()];
+        check_frozen_kept(&doc, &nested, StepKind::DeepMakeUnique { fork: &fork }).unwrap();
+        for step in [
+            StepKind::Edit,
+            StepKind::MakeUnique,
+            StepKind::DeepMakeUnique { fork: &elsewhere },
+        ] {
+            let err = check_frozen_kept(&doc, &nested, step).unwrap_err();
+            assert!(err.contains("moved out of its lock"), "{err}");
+        }
+        // A node that carried its own lock is never freed this way.
+        let mut own = f.clone();
+        own.own = true;
+        assert!(!deep_fork_may_free(&doc, &own, &fork));
+    }
+
+    /// While a locked copy of the outer shape remains, the old nested shape
+    /// stays frozen, and the oracle would not excuse its release.
+    #[test]
+    fn a_remaining_locked_copy_keeps_the_old_nested_shape_frozen() {
+        let (mut doc, p, outer, _, n) = nested_locked();
+        let (q, _) = doc
+            .duplicate_node(NodeId::Instance(p), &shift(5.0), kernel::LinkPolicy::Linked)
+            .unwrap();
+        assert!(doc.node_locked(q));
+        let before = frozen_snapshot(&doc);
+        let f = before.iter().find(|f| f.node == n).expect("nested, frozen");
+        let fork = DeepFork::before(&doc, outer, p);
+        doc.make_unique_by_path(&[p], true, true).unwrap();
+        reach_matches_the_kernel(&doc);
+        assert!(doc.node_frozen(n).is_some() && lock_reaches(&doc, n));
+        assert!(!deep_fork_may_free(&doc, f, &fork));
+        check_frozen_kept(&doc, &before, StepKind::DeepMakeUnique { fork: &fork }).unwrap();
+    }
+
+    /// [`nested_locked`] with the loose placement of the nested shape put
+    /// inside a holder that is then locked: a linked set when `linked`, a
+    /// world group otherwise. Returns what [`nested_locked`] does, then the
+    /// holder's lockable world node and the path to the placement in it.
+    fn nested_locked_with_holder(
+        linked: bool,
+    ) -> (
+        Document,
+        InstanceId,
+        ComponentId,
+        ComponentId,
+        NodeId,
+        NodeId,
+        Vec<InstanceId>,
+    ) {
+        let (mut doc, p, outer, inner, n) = nested_locked();
+        let loose = doc
+            .instance_ids()
+            .into_iter()
+            .find(|&i| doc.instance_def(i) == Some(inner))
+            .expect("the loose placement");
+        let (g, _) = doc.group_nodes(&[NodeId::Instance(loose)]).unwrap();
+        let (top, path) = if linked {
+            doc.wrap_linked(NodeId::Group(g)).unwrap();
+            let (h, m) = doc
+                .instance_ids()
+                .into_iter()
+                .filter(|&h| h != p)
+                .find_map(|h| {
+                    let def = doc.instance_def(h)?;
+                    member_tree(&doc, def).into_iter().find_map(|m| match m {
+                        NodeId::Instance(m) if doc.instance_def(m) == Some(inner) => Some((h, m)),
+                        _ => None,
+                    })
+                })
+                .expect("the wrap made a holding set");
+            (NodeId::Instance(h), vec![h, m])
+        } else {
+            (NodeId::Group(g), vec![loose])
+        };
+        doc.set_nodes_locked(&[top], true).unwrap();
+        (doc, p, outer, inner, n, top, path)
+    }
+
+    /// A deep Make Unique that also repointed another frozen placement of
+    /// the nested shape would leave no lock on it, and must not be excused.
+    /// The kernel does not do that, so the second repoint is made through
+    /// an unlock the check is not told about.
+    fn the_oracle_sees_a_holder_repointed(linked: bool) {
+        let (mut doc, p, outer, inner, n, top, path) = nested_locked_with_holder(linked);
+        let m = *path.last().expect("a path");
+        assert!(doc.node_frozen(NodeId::Instance(m)).is_some());
+        let before = frozen_snapshot(&doc);
+        let f = before.iter().find(|f| f.node == n).expect("nested, frozen");
+        let fork = DeepFork::before(&doc, outer, p);
+        let nested = vec![f.clone()];
+        let step = StepKind::DeepMakeUnique { fork: &fork };
+
+        // The honest fork: the holder keeps the shape frozen.
+        let mut honest = doc.clone();
+        honest.make_unique_by_path(&[p], false, true).unwrap();
+        assert!(honest.node_frozen(n).is_some());
+        check_frozen_kept(&honest, &nested, step).unwrap();
+
+        doc.make_unique_by_path(&[p], false, true).unwrap();
+        doc.set_nodes_locked(&[top], false).unwrap();
+        doc.make_unique_by_path(&path, false, false).unwrap();
+        doc.set_nodes_locked(&[top], true).unwrap();
+        reach_matches_the_kernel(&doc);
+        assert_ne!(doc.instance_def(m), Some(inner));
+        // Everything but the holder check would excuse it.
+        assert!(live(&doc, n) && doc.node_frozen(n).is_none());
+        assert!(!f.own && f.outer.contains(&outer) && !lock_reaches(&doc, n));
+        assert!(!deep_fork_may_free(&doc, f, &fork));
+        let err = check_frozen_kept(&doc, &nested, step).unwrap_err();
+        assert!(err.contains("moved out of its lock"), "{err}");
+    }
+
+    #[test]
+    fn the_oracle_sees_a_member_of_a_locked_set_repointed_by_a_deep_fork() {
+        the_oracle_sees_a_holder_repointed(true);
+    }
+
+    #[test]
+    fn the_oracle_sees_a_placement_in_a_locked_group_repointed_by_a_deep_fork() {
+        the_oracle_sees_a_holder_repointed(false);
     }
 
     use crate::common::future_file as ff;

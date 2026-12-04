@@ -55,10 +55,10 @@
 
 use kernel::trig;
 use kernel::{
-    Anchor, Annotation, BooleanOp, CapturedCurve, Document, DocumentError, FaceId, KernelOp,
-    KernelOpError, Material, MaterialId, MaterialScope, NodeId, ObjectId, PendingActionKind, Plane,
-    Point3, PushPullError, RadialKind, Rgba8, SketchError, SketchRegionId, Transform, UvFrame,
-    Vec3,
+    Anchor, Annotation, BooleanOp, CapturedCurve, Document, DocumentError, FaceId, FollowMePath,
+    KernelOp, KernelOpError, Material, MaterialId, MaterialScope, NodeId, ObjectId,
+    PendingActionKind, Plane, Point3, PushPullError, RadialKind, Rgba8, SketchError,
+    SketchRegionId, SweepOptions, Transform, UvFrame, Vec3,
 };
 use proptest::prelude::*;
 
@@ -449,6 +449,98 @@ enum DocOp {
         member_sel: usize,
         face_sel: usize,
         stop_len: Option<f64>,
+    },
+    /// Follow Me along a path drawn in a fresh sketch, with the profile
+    /// drawn square to the path's start in another (the real gesture:
+    /// draw a profile, pick a path). `inst: None` works in the world,
+    /// `Some(_)` inside that instance's definition (an instance is made
+    /// from `pose` when none exists). `entry % 5`: `follow_me`,
+    /// `follow_me_to` (always with a stop), `follow_me_with`,
+    /// `follow_me_grouped`, `follow_me_grouped_with` (a group is made
+    /// when none exists); in an instance every entry is
+    /// `follow_me_in_instance_with`. `shape % 3`: an open polyline of up
+    /// to three segments (turns up to hairpins), a closed rectangle, a
+    /// drawn circle (a lathe, its profile touching or crossing the axis per
+    /// `lathe`). `tilt % 4` stands the path's plane up (flat, 30, 60, 90
+    /// degrees), `heading` picks an axis or any direction in it, `skew`
+    /// leans the profile off square, `pshape % 3` is a rectangle, a
+    /// circle (a pipe) or a rectangle with a hole. Twist and end scale
+    /// ride only on open paths. `bad % 4` asks for a refusal on purpose
+    /// and holds the kernel to it: 1 twist or scale on a closed path
+    /// (`TwistNeedsOpenPath`), 2 a negative stop on an open path, 3 a
+    /// stop of nothing (`EmptyPath`).
+    FollowAlongSketch {
+        inst: Option<usize>,
+        pose: PoseSeed,
+        shape: u8,
+        start: (i32, i32),
+        heading: u8,
+        lens: [u8; 3],
+        turns: [u8; 2],
+        segs: usize,
+        t: f64,
+        prof: (f64, f64, f64),
+        attach: bool,
+        entry: u8,
+        stop: Option<f64>,
+        twist: f64,
+        end_scale: f64,
+        group_sel: usize,
+        tilt: u8,
+        skew: f64,
+        pshape: u8,
+        lathe: u8,
+        bad: u8,
+    },
+    /// Follow Me around the outer loop of a face (a molding), the profile
+    /// a sketch region drawn across one rim edge. `inst: None` is the
+    /// world (`follow_me`, `follow_me_merged`, `follow_me_merged_with`,
+    /// picked by `entry % 3`); `Some(_)` the same inside that instance's
+    /// definition (`follow_me_in_instance_with`,
+    /// `follow_me_merged_in_instance`,
+    /// `follow_me_merged_in_instance_with`). The merging entries carve or
+    /// add to the face's own solid.
+    FollowAroundFace {
+        inst: Option<usize>,
+        pose: PoseSeed,
+        obj_sel: usize,
+        face_sel: usize,
+        edge_sel: usize,
+        t: f64,
+        prof: (f64, f64, f64, f64),
+        entry: u8,
+        stop: Option<f64>,
+    },
+    /// Follow Me with a solid FACE as the profile. The path is either a
+    /// one or two segment sketch chain leaving the face along its normal
+    /// (`path_face: None`), or the outer loop of another face:
+    /// `Some((obj_sel, face_sel, adjacent))`, where `adjacent` takes a face
+    /// of the profile's own solid that shares an edge with it (the merge
+    /// of design 3b, at a perpendicular seam), else any face of any
+    /// object. `inst: None` calls `follow_me_face` / `follow_me_face_with`
+    /// (`entry % 2`); `Some(_)` the matching `_in_instance` forms.
+    FollowFromFace {
+        inst: Option<usize>,
+        pose: PoseSeed,
+        obj_sel: usize,
+        face_sel: usize,
+        path_face: Option<(usize, usize, bool)>,
+        back: bool,
+        len: (f64, f64),
+        turn: bool,
+        entry: u8,
+        stop: Option<f64>,
+        twist: f64,
+        end_scale: f64,
+    },
+    /// Ctrl/Cmd push/pull: extrude a face's boundary into a NEW object
+    /// (`extrude_face_as_new_object`, or `_in_instance` with `inst`).
+    ExtrudeFaceAsNew {
+        inst: Option<usize>,
+        pose: PoseSeed,
+        obj_sel: usize,
+        face_sel: usize,
+        distance: f64,
     },
     /// Places 3D Text: a glyph-like ring+counter (a rect with a smaller
     /// rect hole, mirroring `document.rs`'s `glyph_o_sketch` unit-test
@@ -984,6 +1076,20 @@ fn arb_world_sketch_op() -> impl Strategy<Value = DocOp> {
     ]
 }
 
+/// A campaign knob: `FUZZ_FOLLOW_BOOST=<n>` multiplies the weights of the
+/// Follow Me and extrude-as-new ops (read once; unset or invalid is 1, which
+/// leaves the strategy exactly as written).
+fn follow_boost() -> u32 {
+    static BOOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BOOST.get_or_init(|| {
+        std::env::var("FUZZ_FOLLOW_BOOST")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&n| n >= 1)
+            .map_or(1, |n: u32| n.min(1000))
+    })
+}
+
 fn arb_doc_op() -> impl Strategy<Value = DocOp> {
     let distance = || (-4.0..4.0f64).prop_filter("degenerate distance", |d| d.abs() >= 0.05);
     prop_oneof![
@@ -1224,16 +1330,265 @@ fn arb_doc_op() -> impl Strategy<Value = DocOp> {
         2 => (0..3u8, 0..2u8, -50..50i64)
             .prop_map(|(key, origin, value)| DocOp::CoalescedAttr { key, origin, value }),
         3 => carry_oracle::arb_probe_op().prop_map(DocOp::Probe),
+        2 * follow_boost() => arb_follow_along_sketch(),
+        2 * follow_boost() => arb_follow_around_face(),
+        2 * follow_boost() => arb_follow_from_face(),
+        follow_boost() => (
+            proptest::option::weighted(0.25, any::<usize>()),
+            arb_pose(),
+            any::<usize>(),
+            any::<usize>(),
+            distance(),
+        )
+            .prop_map(|(inst, pose, obj_sel, face_sel, distance)| DocOp::ExtrudeFaceAsNew {
+                inst, pose, obj_sel, face_sel, distance,
+            }),
     ]
+}
+
+/// What a compound began on: both history depths and the state hash. A
+/// rollback (an abort, or a refused end) restores the whole snapshot taken
+/// at begin, both stacks included, so all three come back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BeginRecord {
+    undo_depth: usize,
+    redo_depth: usize,
+    state_hash: u64,
+}
+
+impl BeginRecord {
+    fn of(doc: &Document) -> Self {
+        Self {
+            undo_depth: doc.undo_depth(),
+            redo_depth: doc.redo_depth(),
+            state_hash: doc.state_hash(),
+        }
+    }
+}
+
+/// One open compound in `run_doc_case`: its token, what it began on, and
+/// whether a commit landed inside it.
+struct OpenCompound {
+    token: kernel::CompoundToken,
+    begin: BeginRecord,
+    wrote: bool,
+}
+
+/// A rollback restores exactly what the compound began on: undo depth,
+/// redo depth and state hash, each checked on its own.
+fn check_rolled_back_to(
+    doc: &Document,
+    begin: &BeginRecord,
+    step: usize,
+    what: &str,
+) -> Result<(), TestCaseError> {
+    prop_assert_eq!(
+        doc.undo_depth(),
+        begin.undo_depth,
+        "step {}: {} restores its undo history",
+        step,
+        what
+    );
+    prop_assert_eq!(
+        doc.redo_depth(),
+        begin.redo_depth,
+        "step {}: {} restores its redo history",
+        step,
+        what
+    );
+    prop_assert_eq!(
+        doc.state_hash(),
+        begin.state_hash,
+        "step {}: {} restores its begin state",
+        step,
+        what
+    );
+    Ok(())
+}
+
+/// The refusals `end_compound` makes after restoring the begin snapshot
+/// (`bracket_disturbance`): an undo ran inside, the session stack or a
+/// sketch gesture is unbalanced. Each is an abort.
+fn is_end_refusal(e: &kernel::DocumentError) -> bool {
+    matches!(
+        e,
+        kernel::DocumentError::TransactionHistoryDisturbed
+            | kernel::DocumentError::TransactionSessionUnbalanced
+            | kernel::DocumentError::TransactionGestureUnbalanced
+    )
+}
+
+thread_local! {
+    /// Steps of the current thread's case that rolled back to a compound's
+    /// begin, so a pinned case can assert its rollback really happened.
+    static ROLLBACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A fraction of the path's length to stop a partial sweep at, sometimes.
+fn arb_stop() -> impl Strategy<Value = Option<f64>> {
+    proptest::option::weighted(0.3, 0.1..1.0f64)
+}
+
+/// A pose for an instance made on demand: the strategy `PlaceInstance`
+/// uses (any rotation, reflections and non-uniform scales included).
+fn arb_pose() -> impl Strategy<Value = PoseSeed> {
+    (arb_axis(), -3.0..3.0f64, arb_scale(), arb_offset()).prop_map(
+        |(axis, angle, scale, offset)| PoseSeed {
+            axis,
+            angle,
+            scale,
+            offset,
+        },
+    )
+}
+
+fn arb_follow_along_sketch() -> impl Strategy<Value = DocOp> {
+    (
+        (
+            proptest::option::weighted(0.25, any::<usize>()),
+            arb_pose(),
+            any::<u8>(),
+            (-6..6i32, -6..6i32),
+            any::<u8>(),
+            [any::<u8>(), any::<u8>(), any::<u8>()],
+            [any::<u8>(), any::<u8>()],
+            any::<usize>(),
+            0.2..0.8f64,
+        ),
+        (
+            (0.1..0.6f64, -0.9..0.9f64, -0.9..0.9f64),
+            proptest::bool::weighted(0.5),
+            any::<u8>(),
+            arb_stop(),
+            -1.5..1.5f64,
+            0.5..1.5f64,
+            any::<usize>(),
+        ),
+        (
+            prop_oneof![8 => Just(0u8), 1 => 1u8..4],
+            prop_oneof![6 => Just(0.0f64), 1 => 0.1..0.6f64],
+            prop_oneof![8 => Just(0u8), 1 => Just(1u8), 1 => Just(2u8)],
+            any::<u8>(),
+            prop_oneof![14 => Just(0u8), 1 => Just(1u8), 1 => Just(2u8), 1 => Just(3u8)],
+        ),
+    )
+        .prop_map(
+            |(
+                (inst, pose, shape, start, heading, lens, turns, segs, t),
+                (prof, attach, entry, stop, twist, end_scale, group_sel),
+                (tilt, skew, pshape, lathe, bad),
+            )| DocOp::FollowAlongSketch {
+                inst,
+                pose,
+                shape,
+                start,
+                heading,
+                lens,
+                turns,
+                segs,
+                t,
+                prof,
+                attach,
+                entry,
+                stop,
+                twist,
+                end_scale,
+                group_sel,
+                tilt,
+                skew,
+                pshape,
+                lathe,
+                bad,
+            },
+        )
+}
+
+fn arb_follow_around_face() -> impl Strategy<Value = DocOp> {
+    (
+        proptest::option::weighted(0.25, any::<usize>()),
+        arb_pose(),
+        any::<usize>(),
+        any::<usize>(),
+        any::<usize>(),
+        0.2..0.8f64,
+        (-0.4..0.4f64, -0.4..0.4f64, 0.1..0.5f64, 0.1..0.5f64),
+        any::<u8>(),
+        arb_stop(),
+    )
+        .prop_map(
+            |(inst, pose, obj_sel, face_sel, edge_sel, t, prof, entry, stop)| {
+                DocOp::FollowAroundFace {
+                    inst,
+                    pose,
+                    obj_sel,
+                    face_sel,
+                    edge_sel,
+                    t,
+                    prof,
+                    entry,
+                    stop,
+                }
+            },
+        )
+}
+
+fn arb_follow_from_face() -> impl Strategy<Value = DocOp> {
+    (
+        (
+            proptest::option::weighted(0.25, any::<usize>()),
+            arb_pose(),
+            any::<usize>(),
+            any::<usize>(),
+            proptest::option::weighted(
+                0.4,
+                (
+                    any::<usize>(),
+                    any::<usize>(),
+                    proptest::bool::weighted(0.7),
+                ),
+            ),
+            proptest::bool::ANY,
+            (0.5..3.0f64, 0.5..2.0f64),
+            proptest::bool::ANY,
+        ),
+        (any::<u8>(), arb_stop(), -1.5..1.5f64, 0.5..1.5f64),
+    )
+        .prop_map(
+            |(
+                (inst, pose, obj_sel, face_sel, path_face, back, len, turn),
+                (entry, stop, twist, end_scale),
+            )| DocOp::FollowFromFace {
+                inst,
+                pose,
+                obj_sel,
+                face_sel,
+                path_face,
+                back,
+                len,
+                turn,
+                entry,
+                stop,
+                twist,
+                end_scale,
+            },
+        )
 }
 
 /// The compound and coalescing ops, applied in `run_doc_case` (they need
 /// the stack of open compounds). `Ok(true)` when `op` was one of them.
+/// `rolled_back` is set when the document went back to a compound's begin,
+/// by an `AbortCompound` or a refused `EndCompound` (any refusal of
+/// `is_end_refusal`): that step moves
+/// between accepted states, as undo does, rather than forward, so the
+/// per-step oracles that compare against the pre-step state skip it. In
+/// their place the op checks both history depths and the state hash are
+/// those the compound began on (`check_rolled_back_to`).
 fn apply_compound_op(
     doc: &mut Document,
     step: usize,
     op: &DocOp,
-    open: &mut Vec<(kernel::CompoundToken, usize, bool)>,
+    open: &mut Vec<OpenCompound>,
+    rolled_back: &mut bool,
 ) -> Result<bool, TestCaseError> {
     let meta = |label: &str, origin: u8, coalesce: Option<String>| kernel::CompoundMeta {
         label: label.to_string(),
@@ -1242,11 +1597,20 @@ fn apply_compound_op(
     };
     match op {
         DocOp::BeginCompound => {
-            let depth = doc.undo_depth();
-            open.push((doc.begin_compound(meta("compound", 0, None)), depth, false));
+            let begin = BeginRecord::of(doc);
+            open.push(OpenCompound {
+                token: doc.begin_compound(meta("compound", 0, None)),
+                begin,
+                wrote: false,
+            });
         }
         DocOp::EndCompound => {
-            if let Some((token, depth, wrote)) = open.pop() {
+            if let Some(OpenCompound {
+                token,
+                begin,
+                wrote,
+            }) = open.pop()
+            {
                 match doc.end_compound(token) {
                     // Everything the compound held is one entry on top of
                     // the history it began on: nothing leaked below it
@@ -1254,7 +1618,7 @@ fn apply_compound_op(
                     Ok(outcome) => {
                         prop_assert_eq!(
                             doc.undo_depth(),
-                            depth + usize::from(outcome.committed),
+                            begin.undo_depth + usize::from(outcome.committed),
                             "step {}: a compound's work is one entry above its start",
                             step
                         );
@@ -1266,12 +1630,19 @@ fn apply_compound_op(
                         if outcome.committed
                             && let Some(outer) = open.last_mut()
                         {
-                            outer.2 = true;
+                            outer.wrote = true;
                         }
                     }
-                    // An undo inside disturbs the compound: refused and
-                    // restored, which is the contract.
-                    Err(kernel::DocumentError::TransactionHistoryDisturbed) => {}
+                    // An undo inside, or a session or gesture left
+                    // unbalanced, disturbs the compound: refused and
+                    // restored to exactly what it began on, which is the
+                    // contract. Anything done inside, a lock included, is
+                    // gone with it.
+                    Err(e) if is_end_refusal(&e) => {
+                        check_rolled_back_to(doc, &begin, step, "a refused compound end")?;
+                        *rolled_back = true;
+                        ROLLBACKS.with(|r| r.set(r.get() + 1));
+                    }
                     Err(e) => {
                         return Err(TestCaseError::fail(format!(
                             "step {step}: end_compound failed: {e}"
@@ -1281,12 +1652,15 @@ fn apply_compound_op(
             }
         }
         DocOp::AbortCompound => {
-            if let Some((token, _, _)) = open.pop() {
+            if let Some(OpenCompound { token, begin, .. }) = open.pop() {
                 let before = doc.document_epoch();
                 doc.abort_compound(token).map_err(|e| {
                     TestCaseError::fail(format!("step {step}: abort_compound failed: {e}"))
                 })?;
                 prop_assert!(doc.document_epoch() > before, "abort moves the epoch");
+                check_rolled_back_to(doc, &begin, step, "an abort")?;
+                *rolled_back = true;
+                ROLLBACKS.with(|r| r.set(r.get() + 1));
             }
         }
         DocOp::CoalescedAttr { key, origin, value } => {
@@ -1302,7 +1676,7 @@ fn apply_compound_op(
             doc.commit_transaction(txn, meta("edit", *origin, coalesce))
                 .map_err(|e| TestCaseError::fail(format!("step {step}: commit failed: {e}")))?;
             if let Some(top) = open.last_mut() {
-                top.2 = true;
+                top.wrote = true;
             }
         }
         _ => return Ok(false),
@@ -1605,6 +1979,15 @@ fn check_doc(doc: &Document, step: usize, what: &str) -> Result<(), TestCaseErro
                 obj.watertight(),
                 kernel::WatertightState::Watertight,
                 "step {} ({}): definition member {:?} opened up",
+                step,
+                what,
+                oid
+            );
+            // As for world objects: a right-side-out closed shell has
+            // positive signed volume.
+            prop_assert!(
+                obj.signed_volume() > 0.0,
+                "step {} ({}): definition member {:?} is inside out",
                 step,
                 what,
                 oid
@@ -2046,8 +2429,9 @@ fn take_gesture() -> Option<Gesture> {
 /// rules allow. After a detached draw or edit whose gesture was recorded
 /// (`gesture`), [`check_detached_take`] (R34); after any other op, a live
 /// one is `==` (plane, flag, drawing, handles): no plane arrangement ever
-/// reached it. Undo, redo, and a whole-document rescale legitimately change
-/// every sketch and are not checked.
+/// reached it. Undo, redo, a rollback to a compound's begin (`rolled_back`)
+/// and a whole-document rescale legitimately change every sketch and are
+/// not checked.
 fn check_detached_untouched(
     doc: &Document,
     step: usize,
@@ -2055,6 +2439,7 @@ fn check_detached_untouched(
     before: &[(kernel::SketchId, kernel::Sketch)],
     target: Option<kernel::SketchId>,
     gesture: Option<&Gesture>,
+    rolled_back: bool,
 ) -> Result<(), TestCaseError> {
     for s in detached_sketch_ids(doc) {
         prop_assert!(
@@ -2064,7 +2449,7 @@ fn check_detached_untouched(
             s
         );
     }
-    if matches!(op, DocOp::Undo | DocOp::Redo | DocOp::Rescale { .. }) {
+    if rolled_back || matches!(op, DocOp::Undo | DocOp::Redo | DocOp::Rescale { .. }) {
         return Ok(());
     }
     if let Some(g) = gesture
@@ -2234,10 +2619,11 @@ fn same_region(a: &[Vec<Point3>], b: &[Vec<Point3>]) -> bool {
 /// 3. every part it lost lay on an old edge of D bounding no region of D,
 ///    lies along edges of regions in F, and lay in P;
 /// 4. every part of an edge of a region in F that the gesture did not draw
-///    itself, lying along a loose old edge of a sketch in S, is no longer
-///    held there (a take that copied and left the line is no take; a side
-///    the gesture drew over another sketch's line is a deliberate copy,
-///    R24, R32);
+///    itself and that the target did not already hold before the step,
+///    lying along a loose old edge of a sketch in S, is no longer held
+///    there (a take that copied and left the line is no take; a side the
+///    gesture drew over another sketch's line is a deliberate copy, R24,
+///    R32, and a side the target held before was not made by this step);
 /// 5. missing: in S, held no faced region, and every old edge was lost as
 ///    (3) allows;
 ///
@@ -2445,6 +2831,12 @@ fn check_detached_take(
         );
     }
     // ---- (4) the converse: a taken face edge along a loose linked line left home ----
+    // What was already the step's: the segments the gesture drew, and the
+    // edges the target held before it.
+    let mut already: Vec<Seg> = g.segs.clone();
+    if let Some((_, sk)) = target.and_then(|t| before.iter().find(|(s, _)| *s == t)) {
+        already.extend(edges_of(sk).into_iter().map(|(e, _)| e));
+    }
     for (d, old) in before {
         if Some(*d) == target || !in_s.contains(d) {
             continue;
@@ -2459,15 +2851,15 @@ fn check_detached_take(
             if !is_loose {
                 continue;
             }
-            // Only the parts of a face edge the gesture did not draw itself:
-            // a drawn side laid over another sketch's line is a deliberate
+            // Only the parts of a face edge the gesture did not draw itself
+            // and the target did not hold before: a drawn side laid over another sketch's line is a deliberate
             // copy (detached sketches on one plane never arrange together,
             // §16 R6; side-sharing shapes each keep their side, R24, R32),
             // while a take moves the lines the draft gathered.
             let materialized: Vec<Seg> = f_segs
                 .iter()
                 .filter(|&&(a, b)| seg_along(a, b, c, e))
-                .flat_map(|&(a, b)| gaps(a, b, &g.segs))
+                .flat_map(|&(a, b)| gaps(a, b, &already))
                 .collect();
             for (a, b) in materialized {
                 // No positive-length part of a–b is still held by D.
@@ -2680,6 +3072,17 @@ fn anything_newer_frozen(doc: &Document) -> bool {
         .any(|c| doc.def_frozen(c).is_some())
 }
 
+/// Whether `e` is a freeze refusal the document's state accounts for: a
+/// lock while something is locked, newer data (future-proof-files D19)
+/// while something is frozen by it.
+fn freeze_refusal(e: &DocumentError, locked: bool, newer: bool) -> bool {
+    match e {
+        DocumentError::LockedNode { .. } => locked,
+        DocumentError::NewerNode { .. } => newer,
+        _ => false,
+    }
+}
+
 /// Whether a whole-document rescale must refuse for a lock (OW-1): a live
 /// Object or group (definition members included) carries one, or a
 /// definition with something to edit (a placement or a member) does.
@@ -2826,6 +3229,46 @@ fn draft_lattice(
     }
 }
 
+/// The new sketch among those a detached draw reports. Beside it the draw
+/// may report a second one only when it took a line from it: a detached
+/// sketch of `before` that held edges and is gone, or no longer holds all
+/// of one of them. Whether that take was allowed is [`check_detached_take`]'s to say.
+fn new_sketch_of_draw(
+    doc: &Document,
+    before: &[(kernel::SketchId, kernel::Sketch)],
+    reported: &[kernel::SketchId],
+) -> Result<kernel::SketchId, String> {
+    let (old, new): (Vec<kernel::SketchId>, Vec<kernel::SketchId>) = reported
+        .iter()
+        .partition(|&&s| before.iter().any(|(b, _)| *b == s));
+    let [new] = new[..] else {
+        return Err(format!("one new sketch, the draw reports {reported:?}"));
+    };
+    if old.len() > 1 {
+        return Err(format!(
+            "at most a second sketch beside the new one, the draw reports {reported:?}"
+        ));
+    }
+    for s in old {
+        let Some((_, was)) = before.iter().find(|(b, _)| *b == s) else {
+            continue;
+        };
+        let held: Vec<Seg> = doc
+            .sketch(s)
+            .map(|now| edges_of(now).into_iter().map(|(e, _)| e).collect())
+            .unwrap_or_default();
+        let took = edges_of(was)
+            .into_iter()
+            .any(|((a, b), _)| !gaps(a, b, &held).is_empty());
+        if !took {
+            return Err(format!(
+                "one new sketch, the draw also reports {s:?} and took no line from it"
+            ));
+        }
+    }
+    Ok(new)
+}
+
 /// One [`DocOp::DrawDetached`]: a new detached shape, one undo step.
 #[allow(clippy::too_many_arguments)]
 fn apply_draw_detached(
@@ -2845,6 +3288,7 @@ fn apply_draw_detached(
     let v = plane.normal().cross(u);
     let at = |x: i32, y: i32| origin + u * (f64::from(x) * 0.5) + v * (f64::from(y) * 0.5);
     let depth0 = doc.undo_depth();
+    let before = detached_snapshot(doc);
     let mut drawn: Vec<Point3> = Vec::new();
     let mut segs: Vec<Seg> = Vec::new();
     let result = doc.draft_detached_new(plane, None, "Fuzz detached", |sk| {
@@ -2883,9 +3327,12 @@ fn apply_draw_detached(
                 "step {}: an object changed",
                 step
             );
-            prop_assert_eq!(report.sketches.len(), 1, "step {}: one new sketch", step);
-            let s = report.sketches[0];
-            record_gesture(plane, drawn, segs, &report);
+            let s = new_sketch_of_draw(doc, &before, &report.sketches)
+                .map_err(|e| TestCaseError::fail(format!("step {step}: {e}")))?;
+            // A donor is no sketch of the step: R34 holds it to take-only.
+            let mut own = report.clone();
+            own.sketches = vec![s];
+            record_gesture(plane, drawn, segs, &own);
             prop_assert!(
                 doc.sketch(s).is_some_and(|sk| sk.detached()),
                 "step {}: the new sketch is not detached",
@@ -4702,6 +5149,12 @@ fn apply_doc_op(
             };
             let _ = doc.follow_me_in_instance(iid, sid, region, &path, *stop_len);
         }
+        DocOp::FollowAlongSketch { .. }
+        | DocOp::FollowAroundFace { .. }
+        | DocOp::FollowFromFace { .. }
+        | DocOp::ExtrudeFaceAsNew { .. } => {
+            apply_follow_op(doc, op)?;
+        }
         DocOp::PlaceText { x, y, depth } => {
             let _ = place_glyph(doc, *x, *y, *depth);
         }
@@ -4972,7 +5425,12 @@ fn apply_doc_op(
                 // the atomic-undo contract, fuzzed against random document
                 // states/scopes/materials on top of the targeted
                 // `document_specs.rs` unit specs.
+                // The probe runs on a clone so the live history is left
+                // alone: an undo on the document itself would disturb an
+                // open compound and have its end refused every time.
                 if after != before {
+                    let mut probe = doc.clone();
+                    let doc = &mut probe;
                     doc.undo().map_err(|e| {
                         TestCaseError::fail(format!(
                             "step {step}: replace_material's own undo failed: {e}"
@@ -5474,6 +5932,7 @@ fn apply_doc_op(
                 // Tolerated UnbuildPushPull gap: undo failed typed, the
                 // document is untouched but its log can no longer unwind past
                 // the refused inverse — abandon the round-trip for this case.
+                note_round_trip("abandoned at a tolerated undo refusal");
                 return Ok(false);
             }
         }
@@ -5486,11 +5945,1488 @@ fn apply_doc_op(
                         "step {step}: document redo failed: {e}"
                     )));
                 }
+                note_round_trip("abandoned at a tolerated redo refusal");
                 return Ok(false);
             }
         }
     }
     Ok(true)
+}
+
+/// Counts how a case's undo/redo round trip ended, split by whether the
+/// case ran a Follow Me or extrude-as-new op (`FUZZ_STATS`).
+fn note_round_trip(outcome: &str) {
+    let kind = if CASE_HAS_FOLLOW.with(std::cell::Cell::get) {
+        "follow"
+    } else {
+        "other"
+    };
+    fuzz_stat("RoundTrip", &format!("{outcome} {kind}"));
+}
+
+// ---------------------------------------------------------------------
+// Follow Me and extrude-face-as-new-object ops (`apply_follow_op`).
+//
+// Each op draws what a person would — a profile square to a path, a path
+// of sketch edges, a molding around a face rim, a face used as the
+// profile — through ordinary sketch gestures, then calls the
+// document-level entry point. The call is held to the kernel's documented
+// contract (`run_follow`): a refusal must be one the entry point
+// documents and leave the document and its history exactly as they were;
+// a success adds exactly one undo step, clears redo, puts the new object
+// where the entry point says (in the group, in the definition, at the top
+// level), consumes the base of a merge and leaves every other source
+// solid bit-identical.
+//
+// Setup steps that are legal by construction must succeed; the few that
+// may legitimately refuse (a lock, nothing to pick from) skip with their
+// own `FUZZ_STATS` label. `FUZZ_STATS=1` prints one `FUZZ_STAT <op>
+// <outcome>` line per attempt.
+// ---------------------------------------------------------------------
+
+/// A pose for an instance made on demand (see [`arb_pose`]).
+#[derive(Debug, Clone)]
+struct PoseSeed {
+    axis: (f64, f64, f64),
+    angle: f64,
+    scale: Vec3,
+    offset: (f64, f64, f64),
+}
+
+impl PoseSeed {
+    fn transform(&self) -> Option<Transform> {
+        let rotate =
+            Transform::rotation(Vec3::new(self.axis.0, self.axis.1, self.axis.2), self.angle)
+                .ok()?;
+        Some(
+            rotate
+                .then(&Transform::scale(self.scale))
+                .then(&Transform::translation(Vec3::new(
+                    self.offset.0,
+                    self.offset.1,
+                    self.offset.2,
+                ))),
+        )
+    }
+}
+
+thread_local! {
+    /// Whether the current case ran a Follow Me or extrude-as-new op, so a
+    /// round trip abandoned at a tolerated undo refusal can be counted
+    /// against them.
+    static CASE_HAS_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Where a Follow Me gesture happens: the world, or inside an instance's
+/// definition (geometry then in definition-local coordinates).
+#[derive(Clone, Copy)]
+struct FollowFrame {
+    inst: Option<(kernel::InstanceId, Transform)>,
+    def: Option<kernel::ComponentId>,
+}
+
+fn fuzz_stat(op: &str, outcome: &str) {
+    if std::env::var_os("FUZZ_STATS").is_some() {
+        eprintln!("FUZZ_STAT {op} {outcome}");
+    }
+}
+
+/// The frame an op works in and the objects it may pick from: every
+/// visible world object, or the live members of the `sel`-th instance's
+/// definition. An existing instance is preferred; one is made from `pose`
+/// (a component from a top-level node, then a placement) only when there
+/// is none, and counted. `None` (with a labeled stat) when there is
+/// nothing to pick from or the setup legitimately refused.
+fn follow_frame(
+    doc: &mut Document,
+    stat: &str,
+    inst: Option<usize>,
+    pose: &PoseSeed,
+) -> Option<(FollowFrame, Vec<ObjectId>)> {
+    let Some(sel) = inst else {
+        return Some((
+            FollowFrame {
+                inst: None,
+                def: None,
+            },
+            doc.visible_object_ids(),
+        ));
+    };
+    if doc.instance_ids().is_empty() {
+        if doc.component_ids().is_empty() {
+            let Some(node) = nth(&doc.top_level_nodes(), sel) else {
+                fuzz_stat(stat, "skipped nothing to make an instance from");
+                return None;
+            };
+            // A node may legitimately refuse to become a component (a
+            // lock, an open session).
+            if let Err(e) = doc.make_component(&[node]) {
+                fuzz_stat(
+                    stat,
+                    &format!("skipped make_component {}", refusal_name(&e)),
+                );
+                return None;
+            }
+        }
+        let cid = nth(&doc.component_ids(), sel).expect("a component exists");
+        let pose = pose
+            .transform()
+            .unwrap_or(Transform::translation(Vec3::new(3.0, 0.0, 0.0)));
+        if let Err(e) = doc.place_instance(cid, pose) {
+            fuzz_stat(
+                stat,
+                &format!("skipped place_instance {}", refusal_name(&e)),
+            );
+            return None;
+        }
+        fuzz_stat("InstanceBootstrap", "made");
+    }
+    let iid = nth(&doc.instance_ids(), sel).expect("an instance exists");
+    let cid = doc
+        .instance_def(iid)
+        .expect("a live instance has a definition");
+    let pose = doc.instance_pose(iid).expect("a live instance has a pose");
+    let live: Vec<ObjectId> = doc
+        .def_members(cid)
+        .expect("live component resolves")
+        .into_iter()
+        .filter(|&o| doc.object(o).is_some())
+        .collect();
+    Some((
+        FollowFrame {
+            inst: Some((iid, pose)),
+            def: Some(cid),
+        },
+        live,
+    ))
+}
+
+/// A visible group, made from two top-level nodes when there is none.
+fn follow_group(doc: &mut Document, stat: &str, sel: usize) -> Option<kernel::GroupId> {
+    if let Some(g) = nth(&doc.group_ids(), sel) {
+        return Some(g);
+    }
+    let nodes = doc.top_level_nodes();
+    if nodes.len() < 2 {
+        fuzz_stat(
+            stat,
+            "skipped no group to pick and too few nodes to make one",
+        );
+        return None;
+    }
+    match doc.group_nodes(&nodes[..2]) {
+        Ok((g, _)) => {
+            fuzz_stat("GroupBootstrap", "made");
+            Some(g)
+        }
+        Err(e) => {
+            fuzz_stat(stat, &format!("skipped group_nodes {}", refusal_name(&e)));
+            None
+        }
+    }
+}
+
+/// The `face_sel`-th face of `oid`: its id, outer-loop corners, and normal.
+fn pick_face(
+    doc: &Document,
+    oid: ObjectId,
+    face_sel: usize,
+) -> Option<(FaceId, Vec<Point3>, Vec3)> {
+    let obj = doc.object(oid)?;
+    let faces: Vec<FaceId> = obj.faces().keys().collect();
+    let face = nth(&faces, face_sel)?;
+    face_ring(obj, face)
+}
+
+fn face_ring(obj: &kernel::Object, face: FaceId) -> Option<(FaceId, Vec<Point3>, Vec3)> {
+    let f = obj.faces().get(face)?;
+    let corners: Vec<Point3> = obj.loop_positions(f.outer_loop).collect();
+    if corners.len() < 3 {
+        return None;
+    }
+    Some((face, corners, f.plane.normal()))
+}
+
+/// What a fresh sketch is inked with.
+enum Ink {
+    Loop(Vec<Point3>),
+    /// Loops drawn in one gesture (an outer ring and a hole).
+    Loops(Vec<Vec<Point3>>),
+    Chain(Vec<Point3>),
+    /// A faceted circle carrying its exact circle, in the plane spanned
+    /// by `a` and `b`.
+    Circle {
+        center: Point3,
+        radius: f64,
+        segments: usize,
+        a: Vec3,
+        b: Vec3,
+    },
+}
+
+fn seg(sk: &mut kernel::Sketch, failure: &mut Option<SketchError>, p: Point3, q: Point3) {
+    if failure.is_none()
+        && let Err(e) = sk.add_segment(p, q)
+    {
+        *failure = Some(e);
+    }
+}
+
+/// The variant name of a refusal, for the `FUZZ_STATS` tallies.
+fn refusal_name(e: &DocumentError) -> String {
+    let head: String = format!("{e:?}")
+        .chars()
+        .take_while(|c| c.is_alphanumeric())
+        .collect();
+    let inner = match e {
+        DocumentError::Blend(b) => format!("{b:?}"),
+        DocumentError::FollowMe(b) => format!("{b:?}"),
+        DocumentError::Extrude(b) => format!("{b:?}"),
+        DocumentError::Boolean(b) => format!("{b:?}"),
+        _ => String::new(),
+    };
+    let inner: String = inner.chars().take_while(|c| c.is_alphanumeric()).collect();
+    if inner.is_empty() {
+        head
+    } else {
+        format!("{head}.{inner}")
+    }
+}
+
+/// Opens a fresh sketch on `plane` (frame-local) and inks it in ONE sketch
+/// gesture. `Ok(None)` only for the refusals a lock or session can
+/// legitimately give (a labeled skip); every other failure of a step that
+/// is legal by construction fails the case.
+fn ink_sketch(
+    doc: &mut Document,
+    stat: &str,
+    frame: &FollowFrame,
+    plane: Plane,
+    ink: &Ink,
+) -> Result<Option<kernel::SketchId>, TestCaseError> {
+    let sid = match frame.inst {
+        None => doc.add_sketch(plane),
+        Some((iid, pose)) => {
+            let world_plane = pose.apply_plane_keeping_side(&plane).map_err(|e| {
+                TestCaseError::fail(format!("{stat}: a live pose will not map a plane: {e:?}"))
+            })?;
+            match doc.begin_sketch_on_plane_in_instance(iid, world_plane) {
+                Ok((sid, _)) => sid,
+                Err(
+                    e @ (DocumentError::LockedNode { .. }
+                    | DocumentError::NewerNode { .. }
+                    | DocumentError::ExplodeSessionOpen),
+                ) => {
+                    fuzz_stat(
+                        stat,
+                        &format!("skipped begin sketch in instance {}", refusal_name(&e)),
+                    );
+                    return Ok(None);
+                }
+                Err(e) => {
+                    return Err(TestCaseError::fail(format!(
+                        "{stat}: beginning a sketch in an instance failed: {e:?}"
+                    )));
+                }
+            }
+        }
+    };
+    doc.begin_sketch_gesture(sid).map_err(|e| {
+        TestCaseError::fail(format!("{stat}: opening a sketch gesture failed: {e:?}"))
+    })?;
+    let mut failure = None;
+    {
+        let sk = doc.sketch_mut(sid).expect("sketch just created");
+        match ink {
+            Ink::Loop(pts) => {
+                for k in 0..pts.len() {
+                    seg(sk, &mut failure, pts[k], pts[(k + 1) % pts.len()]);
+                }
+            }
+            Ink::Loops(loops) => {
+                for pts in loops {
+                    for k in 0..pts.len() {
+                        seg(sk, &mut failure, pts[k], pts[(k + 1) % pts.len()]);
+                    }
+                }
+            }
+            Ink::Chain(pts) => {
+                for w in pts.windows(2) {
+                    seg(sk, &mut failure, w[0], w[1]);
+                }
+            }
+            Ink::Circle {
+                center,
+                radius,
+                segments,
+                a,
+                b,
+            } => {
+                let at = |i: usize| {
+                    let t = std::f64::consts::TAU * (i as f64) / (*segments as f64);
+                    *center + *a * (radius * trig::cos(t)) + *b * (radius * trig::sin(t))
+                };
+                match sk.begin_curve_with(kernel::CurveGeom {
+                    center: *center,
+                    radius: *radius,
+                }) {
+                    Err(e) => failure = Some(e),
+                    Ok(_) => {
+                        for i in 0..*segments {
+                            seg(sk, &mut failure, at(i), at(i + 1));
+                        }
+                        sk.end_curve();
+                    }
+                }
+            }
+        }
+    }
+    if let Some(e) = failure {
+        doc.cancel_sketch_gesture();
+        return Err(TestCaseError::fail(format!(
+            "{stat}: a segment of a legal drawing was refused: {e:?}"
+        )));
+    }
+    doc.end_sketch_gesture(sid).map_err(|e| {
+        TestCaseError::fail(format!(
+            "{stat}: closing a follow-me drawing gesture failed: {e:?}"
+        ))
+    })?;
+    Ok(Some(sid))
+}
+
+/// The profile shapes a Follow Me drawing uses.
+#[derive(Clone, Copy, PartialEq)]
+enum ProfKind {
+    Rect,
+    Circle,
+    Hole,
+}
+
+#[allow(clippy::too_many_arguments)]
+/// Draws a profile in the plane through `o` spanned by `a` and `b`,
+/// covering `[u.0, u.1] x [v.0, v.1]` (a circle fills the smaller side; a
+/// hole is a quarter-size rectangle inside), and returns its sketch and
+/// the region to sweep. `Ok(None)` is a labeled skip.
+fn ink_profile(
+    doc: &mut Document,
+    stat: &str,
+    frame: &FollowFrame,
+    kind: ProfKind,
+    o: Point3,
+    a: Vec3,
+    b: Vec3,
+    u: (f64, f64),
+    v: (f64, f64),
+) -> Result<Option<(kernel::SketchId, SketchRegionId)>, TestCaseError> {
+    let outer = vec![
+        o + a * u.0 + b * v.0,
+        o + a * u.1 + b * v.0,
+        o + a * u.1 + b * v.1,
+        o + a * u.0 + b * v.1,
+    ];
+    let (plane, ink) = match kind {
+        ProfKind::Rect | ProfKind::Hole => {
+            let Ok(plane) = Plane::from_polygon(&outer) else {
+                // A degenerate rectangle (a collapsed edge) has no plane.
+                fuzz_stat(stat, "skipped degenerate profile rectangle");
+                return Ok(None);
+            };
+            let ink = if kind == ProfKind::Hole {
+                let (cu, cv) = ((u.0 + u.1) * 0.5, (v.0 + v.1) * 0.5);
+                let (hu, hv) = ((u.1 - u.0) * 0.125, (v.1 - v.0) * 0.125);
+                Ink::Loops(vec![
+                    outer,
+                    vec![
+                        o + a * (cu - hu) + b * (cv - hv),
+                        o + a * (cu + hu) + b * (cv - hv),
+                        o + a * (cu + hu) + b * (cv + hv),
+                        o + a * (cu - hu) + b * (cv + hv),
+                    ],
+                ])
+            } else {
+                Ink::Loop(outer)
+            };
+            (plane, ink)
+        }
+        ProfKind::Circle => {
+            let center = o + a * ((u.0 + u.1) * 0.5) + b * ((v.0 + v.1) * 0.5);
+            let radius = ((u.1 - u.0).abs().min((v.1 - v.0).abs()) * 0.5).max(0.02);
+            let Ok(normal) = a.cross(b).normalized() else {
+                fuzz_stat(stat, "skipped degenerate profile frame");
+                return Ok(None);
+            };
+            (
+                Plane::from_point_normal(center, normal).expect("unit normal"),
+                Ink::Circle {
+                    center,
+                    radius,
+                    segments: 24,
+                    a,
+                    b,
+                },
+            )
+        }
+    };
+    let Some(sid) = ink_sketch(doc, stat, frame, plane, &ink)? else {
+        return Ok(None);
+    };
+    let sk = doc.sketch(sid).expect("just drawn");
+    let region = if kind == ProfKind::Hole {
+        sk.regions()
+            .iter()
+            .find(|(_, r)| !r.holes.is_empty())
+            .map(|(id, _)| id)
+    } else {
+        sk.regions().keys().next()
+    };
+    match region {
+        Some(r) => Ok(Some((sid, r))),
+        None if kind == ProfKind::Hole => {
+            fuzz_stat(stat, "skipped no region with a hole formed");
+            Ok(None)
+        }
+        None => Err(TestCaseError::fail(format!(
+            "{stat}: a closed profile drawing made no region"
+        ))),
+    }
+}
+
+/// Draws a path and returns the sketch-edge path over all its edges.
+fn ink_path(
+    doc: &mut Document,
+    stat: &str,
+    frame: &FollowFrame,
+    plane: Plane,
+    ink: &Ink,
+) -> Result<Option<FollowMePath>, TestCaseError> {
+    let Some(sketch) = ink_sketch(doc, stat, frame, plane, ink)? else {
+        return Ok(None);
+    };
+    let edges: Vec<kernel::SketchEdgeId> = doc
+        .sketch(sketch)
+        .map(|s| s.edges().keys().collect())
+        .unwrap_or_default();
+    prop_assert!(!edges.is_empty(), "{stat}: a drawn path has no edges");
+    Ok(Some(FollowMePath::SketchEdges { sketch, edges }))
+}
+
+type FollowResult = Result<(ObjectId, kernel::DocChange), DocumentError>;
+
+/// The refusals an entry point may give a legal call, per its contract.
+#[derive(Clone, Copy, Default)]
+struct Allow {
+    /// `FollowMe(_)`: the sweep's own typed refusals, except the ones
+    /// below that a legal-by-construction call cannot raise
+    /// (`UnknownPathEdge` is never allowed).
+    follow: bool,
+    /// `FollowMe(EmptyPath)`: only when the stop is nothing (or less than
+    /// the merge tolerance).
+    empty_path: bool,
+    /// `FollowMe(PathBranches | PathDisconnected)`: only for a path whose
+    /// drawing can overlap itself (a polyline of several segments).
+    branches: bool,
+    /// `FollowMe(PathDetachedFromProfile)`: only for a closed path (an open
+    /// one is carried to the profile) whose profile plane may miss it.
+    detached: bool,
+    /// `Extrude(_)`: a degenerate profile or distance;
+    /// `DistanceTooSmall` only when `tiny_distance`.
+    extrude: bool,
+    /// `Extrude(DistanceTooSmall)`: the (local) distance is below the
+    /// merge tolerance.
+    tiny_distance: bool,
+    /// `Boolean(_)`: a merge the boolean engine refuses.
+    boolean: bool,
+    /// `LockedNode` or `NewerNode`, only while something is locked or
+    /// frozen by newer data (a grouped birth, a merge consuming its base, a
+    /// definition edit).
+    lock: bool,
+    /// `GroupedOperand`: a merge whose base really sits in a group.
+    grouped_operand: bool,
+    /// `AmbiguousInstanceScale`: a length mapped through a pose that is
+    /// not a similarity (a stop, an extrusion distance).
+    scale: bool,
+    /// `UnknownFace`: a face whose boundary cannot make a profile (the
+    /// implementation also answers it then, `profile_from_face`).
+    face: bool,
+}
+
+fn refusal_ok(
+    e: &DocumentError,
+    a: &Allow,
+    (locked, newer): (bool, bool),
+    base_in_group: bool,
+) -> bool {
+    use kernel::FollowMeError as F;
+    match e {
+        DocumentError::FollowMe(f) => {
+            a.follow
+                && match f {
+                    F::UnknownPathEdge => false,
+                    F::EmptyPath => a.empty_path,
+                    F::PathBranches | F::PathDisconnected => a.branches,
+                    F::PathDetachedFromProfile => a.detached,
+                    _ => true,
+                }
+        }
+        DocumentError::Extrude(x) => {
+            a.extrude && (a.tiny_distance || *x != kernel::ExtrudeError::DistanceTooSmall)
+        }
+        DocumentError::Boolean(_) => a.boolean,
+        DocumentError::LockedNode { .. } | DocumentError::NewerNode { .. } => {
+            a.lock && freeze_refusal(e, locked, newer)
+        }
+        DocumentError::GroupedOperand => a.grouped_operand && base_in_group,
+        DocumentError::AmbiguousInstanceScale => a.scale,
+        DocumentError::UnknownFace => a.face,
+        _ => false,
+    }
+}
+
+/// What a successful call must have done.
+#[derive(Default)]
+struct Expect {
+    /// The result is born inside this group.
+    group: Option<kernel::GroupId>,
+    /// The result is a member of this definition (and no world object).
+    def: Option<kernel::ComponentId>,
+    /// A merge: this base object is consumed.
+    consumes: Option<ObjectId>,
+    /// These objects must come out bit-identical.
+    untouched: Vec<ObjectId>,
+}
+
+/// A refusal the call is asked for on purpose.
+struct Must {
+    what: &'static str,
+    holds: fn(&DocumentError) -> bool,
+}
+
+/// Runs one kernel call and holds it to the contract (see the section
+/// header). Returns whether it succeeded.
+fn run_follow(
+    doc: &mut Document,
+    stat: &str,
+    allow: Allow,
+    expect: &Expect,
+    must: Option<Must>,
+    call: impl FnOnce(&mut Document) -> FollowResult,
+) -> Result<bool, TestCaseError> {
+    let before = doc.state_hash();
+    let (undo, redo) = (doc.undo_depth(), doc.redo_depth());
+    let locked = anything_locked(doc);
+    let newer = anything_newer_frozen(doc);
+    let base_in_group = expect.consumes.is_some_and(|b| {
+        doc.group_ids().into_iter().any(|g| {
+            doc.group_members(g)
+                .is_some_and(|m| m.contains(&NodeId::Object(b)))
+        })
+    });
+    let polygons: Vec<_> = expect
+        .untouched
+        .iter()
+        .map(|&o| doc.object(o).map(|x| x.to_polygons()))
+        .collect();
+    let base_volume = expect
+        .consumes
+        .and_then(|b| doc.object(b))
+        .map(|o| o.signed_volume());
+    match call(doc) {
+        Ok((id, _)) => {
+            if let Some(m) = &must {
+                return Err(TestCaseError::fail(format!(
+                    "{stat}: the call succeeded, but {} must refuse",
+                    m.what
+                )));
+            }
+            let mut label = String::from("ok");
+            prop_assert!(
+                doc.object(id).is_some(),
+                "{stat}: the new object {id:?} does not resolve"
+            );
+            prop_assert_eq!(
+                doc.undo_depth(),
+                undo + 1,
+                "{}: not exactly one undo step",
+                stat
+            );
+            prop_assert_eq!(doc.redo_depth(), 0, "{}: redo was not cleared", stat);
+            match (expect.group, expect.def) {
+                (Some(g), _) => prop_assert!(
+                    doc.group_members(g)
+                        .is_some_and(|m| m.contains(&NodeId::Object(id))),
+                    "{}: the result is not inside its group",
+                    stat
+                ),
+                (None, Some(cid)) => {
+                    prop_assert!(
+                        doc.def_members(cid).is_some_and(|m| m.contains(&id)),
+                        "{}: the result is not a member of the definition",
+                        stat
+                    );
+                    prop_assert!(
+                        !doc.visible_object_ids().contains(&id),
+                        "{}: an in-instance result is also a world object",
+                        stat
+                    );
+                }
+                (None, None) => prop_assert!(
+                    doc.visible_object_ids().contains(&id)
+                        && doc.top_level_nodes().contains(&NodeId::Object(id)),
+                    "{}: the result is not a top-level world object",
+                    stat
+                ),
+            }
+            if let Some(base) = expect.consumes {
+                prop_assert!(
+                    doc.object(base).is_none(),
+                    "{}: a merge left its base live",
+                    stat
+                );
+                if let (Some(bv), Some(now)) =
+                    (base_volume, doc.object(id).map(|o| o.signed_volume()))
+                {
+                    label += if now < bv - 1e-9 {
+                        ".carve"
+                    } else if now > bv + 1e-9 {
+                        ".union"
+                    } else {
+                        ".same"
+                    };
+                }
+            }
+            for (&o, was) in expect.untouched.iter().zip(&polygons) {
+                prop_assert_eq!(
+                    doc.object(o).map(|x| x.to_polygons()),
+                    was.clone(),
+                    "{}: source solid {:?} was changed",
+                    stat,
+                    o
+                );
+            }
+            fuzz_stat(stat, &label);
+            Ok(true)
+        }
+        Err(e) => {
+            fuzz_stat(stat, &format!("refused {}", refusal_name(&e)));
+            if let Some(m) = &must {
+                // A lock refuses before the sweep is tried.
+                prop_assert!(
+                    (m.holds)(&e) || freeze_refusal(&e, locked, newer),
+                    "{}: expected {}, the kernel answered {:?}",
+                    stat,
+                    m.what,
+                    e
+                );
+            } else {
+                prop_assert!(
+                    refusal_ok(&e, &allow, (locked, newer), base_in_group),
+                    "{}: an entry point's refusal outside its contract: {:?}",
+                    stat,
+                    e
+                );
+            }
+            prop_assert_eq!(
+                doc.state_hash(),
+                before,
+                "{} refused ({:?}) but changed the document",
+                stat,
+                e
+            );
+            prop_assert_eq!(doc.undo_depth(), undo, "{} refused but moved undo", stat);
+            prop_assert_eq!(doc.redo_depth(), redo, "{} refused but moved redo", stat);
+            Ok(false)
+        }
+    }
+}
+
+/// Sweep options for an op: twist and end scale only on an open path.
+fn follow_opts(open: bool, twist: f64, end_scale: f64) -> SweepOptions {
+    if open {
+        SweepOptions {
+            twist,
+            end_scale,
+            stations: None,
+        }
+    } else {
+        SweepOptions::default()
+    }
+}
+
+fn path_length(points: &[Point3], closed: bool) -> f64 {
+    let n = points.len();
+    let mut total = 0.0;
+    for i in 0..n.saturating_sub(1) {
+        total += (points[i + 1] - points[i]).length();
+    }
+    if closed && n > 1 {
+        total += (points[0] - points[n - 1]).length();
+    }
+    total
+}
+
+/// A sketch path in a (possibly stood-up) plane and the frame its profile
+/// sits in.
+struct SketchPathPlan {
+    ink: Ink,
+    plane: Plane,
+    /// Where the profile is centered when attached, and its two axes; the
+    /// profile plane's normal is the path's direction there.
+    origin: Point3,
+    axes: (Vec3, Vec3),
+    /// The path's direction at the profile (the profile plane's normal).
+    dir: Vec3,
+    length: f64,
+    open: bool,
+    circle: Option<f64>,
+    /// How many segments the drawn path has.
+    segments: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_sketch_path(
+    shape: u8,
+    start: (i32, i32),
+    heading: u8,
+    tilt: u8,
+    lens: [u8; 3],
+    turns: [u8; 2],
+    segs: usize,
+    t: f64,
+) -> SketchPathPlan {
+    // The path's plane: the ground turned about x by 0, 30, 60 or 90
+    // degrees; (ex, ey) span it and ez is its normal.
+    let theta = [
+        0.0,
+        std::f64::consts::FRAC_PI_6,
+        std::f64::consts::FRAC_PI_3,
+        std::f64::consts::FRAC_PI_2,
+    ][usize::from(tilt % 4)];
+    let ex = Vec3::new(1.0, 0.0, 0.0);
+    let ey = Vec3::new(0.0, trig::cos(theta), trig::sin(theta));
+    let ez = ex.cross(ey);
+    let p0 = Point3::ORIGIN + ex * (f64::from(start.0) * 0.5) + ey * (f64::from(start.1) * 0.5);
+    // Even headings are the four axis directions, odd ones any direction.
+    let d0 = if heading.is_multiple_of(2) {
+        [ex, ey, -ex, -ey][usize::from(heading / 2 % 4)]
+    } else {
+        let a = f64::from(heading) / 255.0 * std::f64::consts::TAU;
+        ex * trig::cos(a) + ey * trig::sin(a)
+    };
+    let side = |d: Vec3| d.cross(ez);
+    // Short segments against wide profiles hit the tight-bend limits.
+    let table = [0.25, 0.5, 0.8, 1.0, 1.5, 2.0, 2.5, 3.0];
+    let len = |k: usize| table[usize::from(lens[k] % 8)];
+    let plane = Plane::from_point_normal(p0, ez).expect("unit normal");
+    match shape % 3 {
+        0 => {
+            // Quarter and eighth turns, and sharp ones up to hairpins.
+            let angles = [
+                std::f64::consts::FRAC_PI_2,
+                -std::f64::consts::FRAC_PI_2,
+                std::f64::consts::FRAC_PI_4,
+                -std::f64::consts::FRAC_PI_4,
+                2.356_194_5,
+                -2.356_194_5,
+                2.967_059_7,
+                -3.054_326_2,
+            ];
+            let count = 1 + segs % 3;
+            let mut pts = vec![p0];
+            let mut d = d0;
+            for k in 0..count {
+                let last = *pts.last().expect("starts with p0");
+                pts.push(last + d * len(k));
+                if k < 2 {
+                    let a = angles[usize::from(turns[k] % 8)];
+                    d = d * trig::cos(a) + ez.cross(d) * trig::sin(a);
+                }
+            }
+            let length = path_length(&pts, false);
+            SketchPathPlan {
+                ink: Ink::Chain(pts),
+                plane,
+                origin: p0,
+                axes: (side(d0), ez),
+                dir: d0,
+                length,
+                open: true,
+                circle: None,
+                segments: count,
+            }
+        }
+        1 => {
+            let (w, h) = (
+                1.5 + f64::from(lens[0] % 4) * 0.5,
+                1.5 + f64::from(lens[1] % 4) * 0.5,
+            );
+            let e1 = ez.cross(d0);
+            let mut pts = vec![p0, p0 + d0 * w, p0 + d0 * w + e1 * h, p0 + e1 * h];
+            if heading >= 128 {
+                pts.reverse();
+            }
+            let first = (pts[1] - pts[0]).normalized().unwrap_or(d0);
+            let origin = pts[0] + (pts[1] - pts[0]) * t;
+            let length = path_length(&pts, true);
+            SketchPathPlan {
+                ink: Ink::Loop(pts),
+                plane,
+                origin,
+                axes: (side(first), ez),
+                dir: first,
+                length,
+                open: false,
+                circle: None,
+                segments: 4,
+            }
+        }
+        _ => {
+            let radius = 1.0 + f64::from(lens[0] % 4) * 0.5;
+            let e1 = ez.cross(d0);
+            let rim = p0 + d0 * radius;
+            SketchPathPlan {
+                ink: Ink::Circle {
+                    center: p0,
+                    radius,
+                    segments: 24,
+                    a: d0,
+                    b: e1,
+                },
+                plane,
+                origin: rim,
+                // Radial and along the axis; the circle's tangent at the
+                // rim is the profile plane's normal.
+                axes: (d0, ez),
+                dir: e1,
+                length: std::f64::consts::TAU * radius,
+                open: false,
+                circle: Some(radius),
+                segments: 24,
+            }
+        }
+    }
+}
+
+fn mark_follow_case() {
+    CASE_HAS_FOLLOW.with(|c| c.set(true));
+}
+
+fn apply_follow_op(doc: &mut Document, op: &DocOp) -> Result<(), TestCaseError> {
+    mark_follow_case();
+    match op {
+        DocOp::FollowAlongSketch {
+            inst,
+            pose,
+            shape,
+            start,
+            heading,
+            lens,
+            turns,
+            segs,
+            t,
+            prof,
+            attach,
+            entry,
+            stop,
+            twist,
+            end_scale,
+            group_sel,
+            tilt,
+            skew,
+            pshape,
+            lathe,
+            bad,
+        } => {
+            let base = format!(
+                "FollowAlongSketch{}",
+                if inst.is_some() { "/inst" } else { "" }
+            );
+            let Some((frame, _)) = follow_frame(doc, &base, *inst, pose) else {
+                return Ok(());
+            };
+            // A refusal asked for on purpose needs a path that otherwise
+            // sweeps: attached, a plain rectangle or open polyline.
+            let (shape, attach) = match bad % 4 {
+                1 => (1, true),
+                2 | 3 => (0, true),
+                _ => (*shape, *attach),
+            };
+            // A straight single segment, so the only refusal in play is the
+            // one asked for.
+            let segs = if matches!(bad % 4, 2 | 3) { 0 } else { *segs };
+            let plan = plan_sketch_path(shape, *start, *heading, *tilt, *lens, *turns, segs, *t);
+            let Some(path) = ink_path(doc, &base, &frame, plan.plane, &plan.ink)? else {
+                return Ok(());
+            };
+            let (half, du, dv) = *prof;
+            let (du, dv) = if attach { (0.0, 0.0) } else { (du, dv) };
+            let mut ulo = du - half;
+            let mut uhi = du + half;
+            // A lathe profile may touch or cross the axis of revolution.
+            if let Some(r) = plan.circle {
+                match lathe % 4 {
+                    1 => {
+                        ulo = -r;
+                        uhi = -r + 4.0 * half;
+                    }
+                    2 => {
+                        ulo = -r - half;
+                        uhi = -r + 3.0 * half;
+                    }
+                    _ => {}
+                }
+            }
+            // Lean the profile off square (the sweep folds it back).
+            let (a, mut b) = plan.axes;
+            if *skew != 0.0 {
+                b = b * trig::cos(*skew) + plan.dir * trig::sin(*skew);
+            }
+            let kind = match pshape % 3 {
+                1 => ProfKind::Circle,
+                2 => ProfKind::Hole,
+                _ => ProfKind::Rect,
+            };
+            let Some((sid, region)) = ink_profile(
+                doc,
+                &base,
+                &frame,
+                kind,
+                plan.origin,
+                a,
+                b,
+                (ulo, uhi),
+                (dv - half * 0.7, dv + half * 0.7),
+            )?
+            else {
+                return Ok(());
+            };
+            let mut stop_len = stop.map(|f| f * plan.length);
+            let mut opts = follow_opts(plan.open, *twist, *end_scale);
+            // The refusals asked for on purpose (the sweep's contract:
+            // twist and scale need an open path; a negative stop sweeps
+            // the other way round a closed loop and refuses on an open
+            // one; a stop of nothing is `EmptyPath`).
+            let must = match bad % 4 {
+                1 => {
+                    stop_len = None;
+                    // A non-default option, whatever was drawn: an end scale of
+                    // exactly 1 with no twist would be no request at all.
+                    let scale = if (*end_scale - 1.0).abs() < 1e-9 {
+                        0.75
+                    } else {
+                        *end_scale
+                    };
+                    opts = SweepOptions {
+                        twist: *twist,
+                        end_scale: scale,
+                        stations: None,
+                    };
+                    Some(Must {
+                        what: "twist and end scale on a closed path",
+                        holds: |e| {
+                            matches!(
+                                e,
+                                DocumentError::FollowMe(kernel::FollowMeError::TwistNeedsOpenPath)
+                            )
+                        },
+                    })
+                }
+                2 => {
+                    stop_len = Some(-(0.2 + 0.5 * plan.length.min(2.0)));
+                    Some(Must {
+                        what: "a negative stop on an open path (EmptyPath)",
+                        holds: |e| {
+                            matches!(e, DocumentError::FollowMe(kernel::FollowMeError::EmptyPath))
+                        },
+                    })
+                }
+                3 => {
+                    stop_len = Some(0.0);
+                    Some(Must {
+                        what: "a stop of nothing",
+                        holds: |e| {
+                            matches!(e, DocumentError::FollowMe(kernel::FollowMeError::EmptyPath))
+                        },
+                    })
+                }
+                _ => None,
+            };
+            if frame
+                .inst
+                .is_some_and(|(_, p)| p.similarity_scale().is_none())
+                && stop_len.is_some()
+                && matches!(bad % 4, 2 | 3)
+            {
+                fuzz_stat(&base, "skipped a stop through a non-similarity pose");
+                return Ok(());
+            }
+            let is_bad = must.is_some();
+            let tag = |s: &str| format!("{base}.{s}{}", if is_bad { ".bad" } else { "" });
+            let non_similarity = frame
+                .inst
+                .is_some_and(|(_, p)| p.similarity_scale().is_none());
+            let mut allow = Allow {
+                follow: true,
+                empty_path: stop_len.is_some_and(|x| x.abs() < 1e-6),
+                branches: plan.open && plan.segments > 1,
+                detached: !plan.open && *skew != 0.0,
+                scale: non_similarity && stop_len.is_some(),
+                lock: frame.inst.is_some(),
+                ..Allow::default()
+            };
+            match frame.inst {
+                Some((iid, _)) => {
+                    let cid = frame.def.expect("an instance frame has its definition");
+                    let ex = Expect {
+                        def: Some(cid),
+                        ..Expect::default()
+                    };
+                    let o = opts;
+                    run_follow(doc, &tag("in_instance_with"), allow, &ex, must, |d| {
+                        d.follow_me_in_instance_with(iid, sid, region, &path, stop_len, o)
+                    })?;
+                }
+                None => {
+                    // The form actually called names the stat; a grouped
+                    // form with no group to pick makes one.
+                    // Only the `_with` forms carry twist and scale.
+                    let mut which = if bad % 4 == 1 { 2 } else { *entry % 5 };
+                    let group = if which >= 3 {
+                        match follow_group(doc, &base, *group_sel) {
+                            Some(g) => Some(g),
+                            None => {
+                                which = 2;
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let ex = Expect {
+                        group,
+                        ..Expect::default()
+                    };
+                    allow.lock = group.is_some();
+                    match (which, group) {
+                        (0, _) if stop_len.is_none() && opts.is_default() => {
+                            run_follow(doc, &tag("follow_me"), allow, &ex, must, |d| {
+                                d.follow_me(sid, region, &path)
+                            })?;
+                        }
+                        (1, _) => {
+                            let s = stop_len.unwrap_or(plan.length * 0.6);
+                            run_follow(doc, &tag("follow_me_to"), allow, &ex, must, |d| {
+                                d.follow_me_to(sid, region, &path, s)
+                            })?;
+                        }
+                        (3, Some(g)) if opts.is_default() => {
+                            run_follow(doc, &tag("follow_me_grouped"), allow, &ex, must, |d| {
+                                d.follow_me_grouped(sid, region, &path, stop_len, g)
+                            })?;
+                        }
+                        (3 | 4, Some(g)) => {
+                            let o = opts;
+                            run_follow(
+                                doc,
+                                &tag("follow_me_grouped_with"),
+                                allow,
+                                &ex,
+                                must,
+                                |d| d.follow_me_grouped_with(sid, region, &path, stop_len, g, o),
+                            )?;
+                        }
+                        _ => {
+                            let o = opts;
+                            run_follow(doc, &tag("follow_me_with"), allow, &ex, must, |d| {
+                                d.follow_me_with(sid, region, &path, stop_len, o)
+                            })?;
+                        }
+                    }
+                }
+            }
+        }
+        DocOp::FollowAroundFace {
+            inst,
+            pose,
+            obj_sel,
+            face_sel,
+            edge_sel,
+            t,
+            prof,
+            entry,
+            stop,
+        } => {
+            let base = format!(
+                "FollowAroundFace{}",
+                if inst.is_some() { "/inst" } else { "" }
+            );
+            let Some((frame, objs)) = follow_frame(doc, &base, *inst, pose) else {
+                return Ok(());
+            };
+            let Some(oid) = nth(&objs, *obj_sel) else {
+                fuzz_stat(&base, "skipped no object");
+                return Ok(());
+            };
+            let Some((face, ring, normal)) = pick_face(doc, oid, *face_sel) else {
+                fuzz_stat(&base, "skipped no face with a loop");
+                return Ok(());
+            };
+            let n = ring.len();
+            let i = edge_sel % n;
+            let (p, q) = (ring[i], ring[(i + 1) % n]);
+            let Ok(d) = (q - p).normalized() else {
+                fuzz_stat(&base, "skipped degenerate edge");
+                return Ok(());
+            };
+            let Ok(w) = d.cross(normal).normalized() else {
+                fuzz_stat(&base, "skipped degenerate frame");
+                return Ok(());
+            };
+            let m = p + (q - p) * *t;
+            let (u0, v0, su, sv) = *prof;
+            let Some((sid, region)) = ink_profile(
+                doc,
+                &base,
+                &frame,
+                ProfKind::Rect,
+                m,
+                w,
+                normal,
+                (u0, u0 + su),
+                (v0, v0 + sv),
+            )?
+            else {
+                return Ok(());
+            };
+            let path = FollowMePath::FaceLoop { object: oid, face };
+            let stop_len = stop.map(|f| f * path_length(&ring, true));
+            let which = *entry % 3;
+            let merges = which != 0;
+            let non_similarity = frame
+                .inst
+                .is_some_and(|(_, p)| p.similarity_scale().is_none());
+            let allow = Allow {
+                follow: true,
+                empty_path: stop_len.is_some_and(|x| x.abs() < 1e-6),
+                boolean: merges,
+                grouped_operand: merges,
+                lock: merges || frame.inst.is_some(),
+                scale: non_similarity && stop_len.is_some(),
+                ..Allow::default()
+            };
+            let ex = Expect {
+                def: frame.def,
+                consumes: merges.then_some(oid),
+                // A plain sweep around a face leaves that solid alone.
+                untouched: if merges { Vec::new() } else { vec![oid] },
+                ..Expect::default()
+            };
+            match (frame.inst, which) {
+                (None, 0) => {
+                    run_follow(doc, &format!("{base}.follow_me"), allow, &ex, None, |d| {
+                        d.follow_me(sid, region, &path)
+                    })?;
+                }
+                (None, 1) => {
+                    run_follow(doc, &format!("{base}.merged"), allow, &ex, None, |d| {
+                        d.follow_me_merged(sid, region, &path, stop_len)
+                    })?;
+                }
+                (None, _) => {
+                    run_follow(doc, &format!("{base}.merged_with"), allow, &ex, None, |d| {
+                        d.follow_me_merged_with(
+                            sid,
+                            region,
+                            &path,
+                            stop_len,
+                            SweepOptions::default(),
+                        )
+                    })?;
+                }
+                (Some((iid, _)), 0) => {
+                    run_follow(
+                        doc,
+                        &format!("{base}.in_instance_with"),
+                        allow,
+                        &ex,
+                        None,
+                        |d| {
+                            d.follow_me_in_instance_with(
+                                iid,
+                                sid,
+                                region,
+                                &path,
+                                stop_len,
+                                SweepOptions::default(),
+                            )
+                        },
+                    )?;
+                }
+                (Some((iid, _)), 1) => {
+                    run_follow(
+                        doc,
+                        &format!("{base}.merged_in_instance"),
+                        allow,
+                        &ex,
+                        None,
+                        |d| d.follow_me_merged_in_instance(iid, sid, region, &path, stop_len),
+                    )?;
+                }
+                (Some((iid, _)), _) => {
+                    run_follow(
+                        doc,
+                        &format!("{base}.merged_in_instance_with"),
+                        allow,
+                        &ex,
+                        None,
+                        |d| {
+                            d.follow_me_merged_in_instance_with(
+                                iid,
+                                sid,
+                                region,
+                                &path,
+                                stop_len,
+                                SweepOptions::default(),
+                            )
+                        },
+                    )?;
+                }
+            }
+        }
+        DocOp::FollowFromFace {
+            inst,
+            pose,
+            obj_sel,
+            face_sel,
+            path_face,
+            back,
+            len,
+            turn,
+            entry,
+            stop,
+            twist,
+            end_scale,
+        } => {
+            let base = format!(
+                "FollowFromFace{}",
+                if inst.is_some() { "/inst" } else { "" }
+            );
+            let Some((frame, objs)) = follow_frame(doc, &base, *inst, pose) else {
+                return Ok(());
+            };
+            let Some(oid) = nth(&objs, *obj_sel) else {
+                fuzz_stat(&base, "skipped no object");
+                return Ok(());
+            };
+            let Some((face, ring, normal)) = pick_face(doc, oid, *face_sel) else {
+                fuzz_stat(&base, "skipped no face with a loop");
+                return Ok(());
+            };
+            // A closed path refuses twist and end scale typed; only an open
+            // sketch chain carries them.
+            let mut open = false;
+            let mut length;
+            let mut merges = false;
+            let path = match path_face {
+                Some((po, pf, adjacent)) => {
+                    let (path_obj, path_face_id) = if *adjacent {
+                        // A face of the profile's own solid that shares an
+                        // edge with it.
+                        let obj = doc.object(oid).expect("picked object");
+                        let neighbors: Vec<FaceId> = obj
+                            .edges()
+                            .keys()
+                            .filter_map(|e| obj.edge_faces_for_test(e))
+                            .filter_map(|(a, b)| {
+                                if a == face {
+                                    Some(b)
+                                } else if b == face {
+                                    Some(a)
+                                } else {
+                                    None
+                                }
+                            })
+                            .filter(|&g| g != face)
+                            .collect();
+                        let Some(g) = nth(&neighbors, *pf) else {
+                            fuzz_stat(&base, "skipped face has no neighbor");
+                            return Ok(());
+                        };
+                        (oid, g)
+                    } else {
+                        let Some(po) = nth(&objs, *po) else {
+                            fuzz_stat(&base, "skipped no path object");
+                            return Ok(());
+                        };
+                        let Some((g, _, _)) = pick_face(doc, po, *pf) else {
+                            fuzz_stat(&base, "skipped no path face");
+                            return Ok(());
+                        };
+                        (po, g)
+                    };
+                    let Some((_, path_ring, _)) =
+                        face_ring(doc.object(path_obj).expect("picked object"), path_face_id)
+                    else {
+                        fuzz_stat(&base, "skipped path face has no loop");
+                        return Ok(());
+                    };
+                    length = path_length(&path_ring, true);
+                    merges = path_obj == oid;
+                    FollowMePath::FaceLoop {
+                        object: path_obj,
+                        face: path_face_id,
+                    }
+                }
+                None => {
+                    let sum = ring.iter().fold(Vec3::new(0.0, 0.0, 0.0), |acc, p| {
+                        acc + Vec3::new(p.x, p.y, p.z)
+                    });
+                    let c = sum / ring.len() as f64;
+                    let s = Point3::new(c.x, c.y, c.z);
+                    let Ok(e) = (ring[1] - ring[0]).normalized() else {
+                        fuzz_stat(&base, "skipped degenerate edge");
+                        return Ok(());
+                    };
+                    let dir = if *back { -normal } else { normal };
+                    let mut pts = vec![s, s + dir * len.0];
+                    if *turn {
+                        pts.push(pts[1] + e * len.1);
+                    }
+                    length = path_length(&pts, false);
+                    open = true;
+                    let Ok(plane_normal) = normal.cross(e).normalized() else {
+                        fuzz_stat(&base, "skipped degenerate frame");
+                        return Ok(());
+                    };
+                    let plane = Plane::from_point_normal(s, plane_normal).expect("unit normal");
+                    let Some(path) = ink_path(doc, &base, &frame, plane, &Ink::Chain(pts))? else {
+                        return Ok(());
+                    };
+                    path
+                }
+            };
+            length = length.max(1e-9);
+            let stop_len = stop.map(|f| f * length);
+            let opts = follow_opts(open, *twist, *end_scale);
+            let non_similarity = frame
+                .inst
+                .is_some_and(|(_, p)| p.similarity_scale().is_none());
+            let allow = Allow {
+                follow: true,
+                empty_path: stop_len.is_some_and(|x| x.abs() < 1e-6),
+                // Only the loop path can miss the profile plane; the chain
+                // leaves the face square to it.
+                detached: path_face.is_some(),
+                boolean: merges,
+                grouped_operand: merges,
+                lock: merges || frame.inst.is_some(),
+                scale: non_similarity && stop_len.is_some(),
+                face: true,
+                ..Allow::default()
+            };
+            let ex = Expect {
+                def: frame.def,
+                consumes: merges.then_some(oid),
+                // A face profile that does not merge leaves its solid alone.
+                untouched: if merges { Vec::new() } else { vec![oid] },
+                ..Expect::default()
+            };
+            let kind = if merges { "merge" } else { "new" };
+            let route = if path_face.is_some() { "loop" } else { "chain" };
+            let label = |f: &str| format!("{base}.{f}.{route}.{kind}");
+            match (frame.inst, *entry % 2) {
+                (None, 0) => {
+                    run_follow(doc, &label("follow_me_face"), allow, &ex, None, |d| {
+                        d.follow_me_face(oid, face, &path, stop_len)
+                    })?;
+                }
+                (None, _) => {
+                    run_follow(doc, &label("follow_me_face_with"), allow, &ex, None, |d| {
+                        d.follow_me_face_with(oid, face, &path, stop_len, opts)
+                    })?;
+                }
+                (Some((iid, _)), 0) => {
+                    run_follow(
+                        doc,
+                        &label("follow_me_face_in_instance"),
+                        allow,
+                        &ex,
+                        None,
+                        |d| d.follow_me_face_in_instance(iid, oid, face, &path, stop_len),
+                    )?;
+                }
+                (Some((iid, _)), _) => {
+                    run_follow(
+                        doc,
+                        &label("follow_me_face_in_instance_with"),
+                        allow,
+                        &ex,
+                        None,
+                        |d| {
+                            d.follow_me_face_in_instance_with(iid, oid, face, &path, stop_len, opts)
+                        },
+                    )?;
+                }
+            }
+        }
+        DocOp::ExtrudeFaceAsNew {
+            inst,
+            pose,
+            obj_sel,
+            face_sel,
+            distance,
+        } => {
+            let base = format!(
+                "ExtrudeFaceAsNew{}",
+                if inst.is_some() { "/inst" } else { "" }
+            );
+            let Some((frame, objs)) = follow_frame(doc, &base, *inst, pose) else {
+                return Ok(());
+            };
+            let Some(oid) = nth(&objs, *obj_sel) else {
+                fuzz_stat(&base, "skipped no object");
+                return Ok(());
+            };
+            let Some((face, _, _)) = pick_face(doc, oid, *face_sel) else {
+                fuzz_stat(&base, "skipped no face with a loop");
+                return Ok(());
+            };
+            let non_similarity = frame
+                .inst
+                .is_some_and(|(_, p)| p.similarity_scale().is_none());
+            let scale = frame
+                .inst
+                .and_then(|(_, p)| p.similarity_scale())
+                .unwrap_or(1.0);
+            let allow = Allow {
+                extrude: true,
+                tiny_distance: distance.abs() / scale < 1e-6,
+                scale: non_similarity,
+                face: true,
+                ..Allow::default()
+            };
+            let ex = Expect {
+                // The result is a top-level world object even from an
+                // instance's member (it rides the pose into the world).
+                untouched: vec![oid],
+                ..Expect::default()
+            };
+            match frame.inst {
+                None => {
+                    run_follow(doc, &base, allow, &ex, None, |d| {
+                        d.extrude_face_as_new_object(oid, face, *distance)
+                    })?;
+                }
+                Some((iid, _)) => {
+                    run_follow(doc, &base, allow, &ex, None, |d| {
+                        d.extrude_face_as_new_object_in_instance(iid, oid, face, *distance)
+                    })?;
+                }
+            }
+        }
+        _ => unreachable!("not a follow-me op"),
+    }
+    Ok(())
 }
 
 /// A seed box: lower corner, footprint size, height.
@@ -5500,6 +7436,7 @@ type BoxSeed = ((f64, f64), (f64, f64), f64);
 /// each, then unwind/replay the whole log twice (see the module docs).
 fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseError> {
     carry_oracle::reset();
+    CASE_HAS_FOLLOW.with(|c| c.set(false));
     let mut doc = Document::new();
     doc.set_torture_mode(true);
     for ((x, y), (dx, dy), h) in seeds {
@@ -5533,14 +7470,24 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
         let target = op_target_sketch(&doc, op);
         let frozen = lock_oracle::frozen_snapshot(&doc);
         take_gesture();
-        if !apply_compound_op(&mut doc, step, op, &mut open)?
+        let mut rolled_back = false;
+        if !apply_compound_op(&mut doc, step, op, &mut open, &mut rolled_back)?
             && !apply_doc_op(&mut doc, step, op, &materials)?
         {
             return Ok(());
         }
-        // The lock oracle, for forward steps: undo, redo and an aborted
-        // compound move between accepted states.
-        if !matches!(op, DocOp::Undo | DocOp::Redo | DocOp::AbortCompound) {
+        // Only the compound ops roll back: a forward op never sets it.
+        prop_assert!(
+            !rolled_back || matches!(op, DocOp::EndCompound | DocOp::AbortCompound),
+            "step {}: {:?} claims a rollback",
+            step,
+            op
+        );
+        // The lock oracle, for forward steps: undo, redo, and a rollback
+        // to a compound's begin (an abort or a refused end, checked in
+        // `apply_compound_op` against the state it began on) move between
+        // accepted states.
+        if !rolled_back && !matches!(op, DocOp::Undo | DocOp::Redo) {
             let kind = match op {
                 DocOp::MakeUnique { .. } => lock_oracle::StepKind::MakeUnique,
                 DocOp::Lock { locked: false, .. } | DocOp::UnlockAll => {
@@ -5553,7 +7500,15 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
         }
         let gesture = take_gesture();
         check_doc(&doc, step, "apply")?;
-        check_detached_untouched(&doc, step, op, &detached_before, target, gesture.as_ref())?;
+        check_detached_untouched(
+            &doc,
+            step,
+            op,
+            &detached_before,
+            target,
+            gesture.as_ref(),
+            rolled_back,
+        )?;
         check_save_and_sketch_owners(&doc, &format!("step {step}"))?;
         // Every committed state reopens: an op that left a face the
         // loader rejects would lose the user's file on the next save.
@@ -5584,12 +7539,16 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
 
     // Close what the ops left open, innermost first, so the round-trip
     // below unwinds a history no compound is holding.
-    while let Some((token, _, _)) = open.pop() {
+    while let Some(OpenCompound { token, begin, .. }) = open.pop() {
         match doc.end_compound(token) {
-            Ok(_) | Err(kernel::DocumentError::TransactionHistoryDisturbed) => {}
+            Ok(_) => {}
+            Err(e) if is_end_refusal(&e) => {
+                check_rolled_back_to(&doc, &begin, ops.len(), "a refused compound end")?;
+            }
             Err(e) => return Err(TestCaseError::fail(format!("closing compounds: {e}"))),
         }
     }
+    check_doc(&doc, ops.len(), "close")?;
     check_persistence(&doc, "post-sequence")?;
 
     // Unwind the whole document log, replay it, and do both again; the
@@ -5608,7 +7567,10 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
         while doc.can_undo() {
             match doc.undo() {
                 Ok(_) => {}
-                Err(e) if is_known_inverse_guard_gap(doc, &e, false) => return Ok(false),
+                Err(e) if is_known_inverse_guard_gap(doc, &e, false) => {
+                    note_round_trip("abandoned in unwind");
+                    return Ok(false);
+                }
                 Err(e) => {
                     return Err(TestCaseError::fail(format!("{label}, undo #{n}: {e}")));
                 }
@@ -5624,7 +7586,10 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
         while doc.can_redo() {
             match doc.redo() {
                 Ok(_) => {}
-                Err(e) if is_known_inverse_guard_gap(doc, &e, true) => return Ok(false),
+                Err(e) if is_known_inverse_guard_gap(doc, &e, true) => {
+                    note_round_trip("abandoned in replay");
+                    return Ok(false);
+                }
                 Err(e) => {
                     return Err(TestCaseError::fail(format!("{label}, redo #{n}: {e}")));
                 }
@@ -5680,6 +7645,7 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
         maximal_print,
         "second full redo did not reproduce the maximal state"
     );
+    note_round_trip("complete");
     Ok(())
 }
 
@@ -5712,7 +7678,7 @@ fn a_side_drawn_along_a_stray_post_is_kept_under_the_harness() {
     apply_draw_detached(&mut doc, 0, 0, 0, true, false, (2, 0), (2, 2), 24)
         .expect("the Rectangle lowers");
     let gesture = take_gesture().expect("the draw recorded its gesture");
-    check_detached_untouched(&doc, 0, &op, &before, None, Some(&gesture))
+    check_detached_untouched(&doc, 0, &op, &before, None, Some(&gesture), false)
         .expect("the side along the post is kept and the post untouched");
 }
 
@@ -6231,6 +8197,99 @@ fn erase_of_a_tangent_circle_on_a_deformed_face() {
     run_doc_case(seeds, ops).expect("the circle erases whole");
 }
 
+/// Seed `3e7d75b8`: an undo inside an open compound, then a lock, then the
+/// compound's end. The undo disturbs the compound, so the end refuses
+/// typed (`TransactionHistoryDisturbed`) and restores the document as it
+/// was at the compound's begin, where the box was not locked yet. That
+/// refusal is the compound's abort, a move back to an accepted state, not
+/// a forward step that unlocked a node.
+#[test]
+fn a_refused_compound_end_rolls_back_a_lock_set_inside_it() {
+    let seeds: Vec<BoxSeed> = vec![((0.0, 0.0), (1.0, 1.0), 0.5), ((0.0, 0.0), (1.0, 1.0), 0.5)];
+    let ops = vec![
+        DocOp::BeginCompound,
+        DocOp::Undo,
+        DocOp::Lock {
+            node_sel: 0,
+            locked: true,
+        },
+        DocOp::EndCompound,
+    ];
+    run_pinned(seeds, ops, 1).expect("a refused compound end restores its begin state");
+}
+
+/// Seed `cc755250`: a detached circle, then a compound that removes an
+/// edge from its sketch and is aborted. The abort restores the document
+/// to the compound's begin, so the sketch is its pre-compound self again;
+/// that is a move back to an accepted state, not a forward step that
+/// changed a detached sketch the op did not target.
+#[test]
+fn an_aborted_compound_rolls_back_a_detached_sketch_edit_inside_it() {
+    let seeds: Vec<BoxSeed> = vec![((0.0, 0.0), (1.0, 1.0), 0.5), ((0.0, 0.0), (1.0, 1.0), 0.5)];
+    let ops = vec![
+        DocOp::DrawDetached {
+            obj_sel: 0,
+            face_sel: 16986798263992419618,
+            ground: false,
+            circle: true,
+            a: (2, 0),
+            b: (1, 1),
+            segments: 24,
+        },
+        DocOp::BeginCompound,
+        DocOp::RemoveSketchEdge {
+            sk_sel: 0,
+            edge_sel: 0,
+        },
+        DocOp::AbortCompound,
+    ];
+    run_pinned(seeds, ops, 1).expect("an abort restores its begin state");
+}
+
+/// Whether the pinned replays below rolled back: a rollback step must
+/// have really happened, or the case would pass without testing it.
+fn run_pinned(seeds: Vec<BoxSeed>, ops: Vec<DocOp>, rollbacks: usize) -> Result<(), TestCaseError> {
+    ROLLBACKS.with(|r| r.set(0));
+    run_doc_case(seeds, ops)?;
+    let got = ROLLBACKS.with(std::cell::Cell::get);
+    prop_assert_eq!(got, rollbacks, "rolled-back steps");
+    Ok(())
+}
+
+/// The rollback check has teeth: it passes on the begin record itself and
+/// fails on each of the undo depth, the redo depth and the state hash, and
+/// on a real edit made since.
+#[test]
+fn the_rollback_check_fails_on_each_difference() {
+    let mut doc = Document::new();
+    add_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.5);
+    let begin = BeginRecord::of(&doc);
+    check_rolled_back_to(&doc, &begin, 0, "test").expect("the begin state itself passes");
+    for off in [
+        BeginRecord {
+            undo_depth: begin.undo_depth + 1,
+            ..begin
+        },
+        BeginRecord {
+            redo_depth: begin.redo_depth + 1,
+            ..begin
+        },
+        BeginRecord {
+            state_hash: begin.state_hash ^ 1,
+            ..begin
+        },
+    ] {
+        assert!(check_rolled_back_to(&doc, &off, 0, "test").is_err());
+    }
+    add_box(&mut doc, 3.0, 0.0, 1.0, 1.0, 0.5);
+    assert!(check_rolled_back_to(&doc, &begin, 0, "test").is_err());
+    doc.undo().expect("undoes");
+    assert!(
+        check_rolled_back_to(&doc, &begin, 0, "test").is_err(),
+        "an undo leaves a redo entry the begin did not have"
+    );
+}
+
 /// Seed `97eca029`: Make Unique, a solid drawn into the private copy, undo,
 /// then another edit. The full unwind and replay redid the Make Unique by
 /// revealing every member its definition listed, the undone and discarded
@@ -6255,4 +8314,406 @@ fn redo_of_make_unique_keeps_an_undone_drawing_hidden() {
         },
     ];
     run_doc_case(seeds, ops).expect("the full replay reproduces the built state");
+}
+
+/// Wireframe faces §16 R34: a detached draw that takes a line from another
+/// detached sketch reports that sketch beside the new one.
+#[test]
+fn a_detached_draw_that_takes_a_line_reports_both_sketches() {
+    use DocOp::*;
+    run_doc_case(
+        vec![],
+        vec![
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (12, 5),
+                b: (3, 4),
+                segments: 24,
+            },
+            MoveSketchVertex {
+                sk_sel: 0,
+                v_sel: 13178451371695874650,
+                mode: 1,
+                target_sel: 10412507387442398495,
+                dx: 0,
+                dy: 0,
+            },
+            ExtrudeDetached {
+                sk_sel: 0,
+                reg_sel: 0,
+                distance: 1.6477944019153148,
+            },
+            FrozenFaceDraft {
+                obj_sel: 0,
+                face_sel: 13975555966102896859,
+                circle: false,
+                a: (-1, 0),
+                b: (1, 1),
+                segments: 24,
+            },
+        ],
+    )
+    .expect("the first case holds");
+    run_doc_case(
+        vec![],
+        vec![
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (0, 11),
+                b: (1, 1),
+                segments: 24,
+            },
+            MoveIsland {
+                sk_sel: 0,
+                isl_sel: 0,
+                dx: 0,
+                dy: -4,
+            },
+            ExtrudeDetached {
+                sk_sel: 0,
+                reg_sel: 0,
+                distance: 1.770365370501999,
+            },
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 13692423502316990186,
+                ground: false,
+                circle: false,
+                a: (0, 0),
+                b: (1, 1),
+                segments: 24,
+            },
+            EditDetached {
+                sk_sel: 0,
+                mode: 1,
+                sel: 3601850649199897365,
+                d: (0, 0),
+            },
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: true,
+                circle: false,
+                a: (0, 7),
+                b: (1, 1),
+                segments: 24,
+            },
+        ],
+    )
+    .expect("the second case holds");
+}
+
+/// The second sketch a detached draw reports is excused only as the donor
+/// of a take, and the take is still held to R34: here a rectangle's side
+/// overlaps part of a line it shares no end with, and the kernel takes the
+/// overlap, a known defect the harness must keep seeing.
+#[test]
+fn a_take_from_a_line_the_draw_does_not_reach_still_fails() {
+    use DocOp::*;
+    let err = run_doc_case(
+        vec![((0.0, 0.0), (1.0, 1.0), 0.5)],
+        vec![
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 951107744752052040,
+                ground: false,
+                circle: false,
+                a: (0, 3),
+                b: (1, 5),
+                segments: 24,
+            },
+            MoveSketchVertex {
+                sk_sel: 0,
+                v_sel: 5400831573724030330,
+                mode: 0,
+                target_sel: 9034087841919368684,
+                dx: 0,
+                dy: 0,
+            },
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 15109808982419437859,
+                ground: false,
+                circle: false,
+                a: (1, 0),
+                b: (3, 1),
+                segments: 24,
+            },
+        ],
+    )
+    .expect_err("R34 1 holds");
+    assert!(
+        err.to_string().contains("does not reach changed (R34 1)"),
+        "{err}"
+    );
+}
+
+/// A reported sketch that gave up nothing is not excused, nor is a third.
+#[test]
+fn a_draw_may_report_only_a_donor_beside_its_new_sketch() {
+    let mut doc = Document::new();
+    let ground = Plane::from_point_normal(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0))
+        .expect("unit normal");
+    let line = |doc: &mut Document, y: f64| {
+        let (a, b) = (Point3::new(0.0, y, 0.0), Point3::new(1.0, y, 0.0));
+        doc.draft_detached_new(ground, None, "Line", |w| w.add_segment(a, b).map(|_| ()))
+            .expect("the line lowers")
+            .0
+            .sketches[0]
+    };
+    let (a, b) = (line(&mut doc, 0.0), line(&mut doc, 2.0));
+    let before = detached_snapshot(&doc);
+    let new = line(&mut doc, 4.0);
+    assert_eq!(new_sketch_of_draw(&doc, &before, &[new]), Ok(new));
+    let err = new_sketch_of_draw(&doc, &before, &[new, a]).expect_err("nothing taken");
+    assert!(err.contains("took no line"), "{err}");
+    for s in [a, b] {
+        let edge = doc.sketch(s).expect("live").edges().keys().next();
+        let sk = doc.sketch_mut(s).expect("live");
+        sk.remove_edge(edge.expect("one edge")).expect("removes");
+    }
+    assert_eq!(new_sketch_of_draw(&doc, &before, &[a, new]), Ok(new));
+    assert!(new_sketch_of_draw(&doc, &before, &[new, a, b]).is_err());
+    assert!(new_sketch_of_draw(&doc, &before, &[a]).is_err());
+
+    // A sketch that is gone gave a line only if it had one.
+    let gone = line(&mut doc, 6.0);
+    let full = doc.sketch(gone).expect("live").clone();
+    let mut empty = full.clone();
+    let edge = empty.edges().keys().next();
+    empty.remove_edge(edge.expect("one edge")).expect("removes");
+    doc.undo().expect("the last line undoes");
+    assert!(doc.sketch(gone).is_none());
+    assert_eq!(
+        new_sketch_of_draw(&doc, &[(gone, full)], &[new, gone]),
+        Ok(new)
+    );
+    let err = new_sketch_of_draw(&doc, &[(gone, empty)], &[new, gone]).expect_err("no edge");
+    assert!(err.contains("took no line"), "{err}");
+}
+
+/// Wireframe faces §16 R34 (4): a side the edited sketch already held along
+/// another sketch's loose line was not made by the edit, so no take was
+/// due when the edit splits its face.
+#[test]
+fn an_edit_owes_no_take_for_a_side_its_sketch_already_held() {
+    use DocOp::*;
+    run_doc_case(
+        vec![],
+        vec![
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (8, 8),
+                b: (3, 2),
+                segments: 24,
+            },
+            MoveIsland {
+                sk_sel: 0,
+                isl_sel: 0,
+                dx: 3,
+                dy: 1,
+            },
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (13, 5),
+                b: (1, 6),
+                segments: 24,
+            },
+            EditDetached {
+                sk_sel: 14147820660507568746,
+                mode: 1,
+                sel: 13704586665655055163,
+                d: (0, 0),
+            },
+            EditDetached {
+                sk_sel: 1036941879710295889,
+                mode: 2,
+                sel: 200960750355468952,
+                d: (1, 0),
+            },
+        ],
+    )
+    .expect("the first case holds");
+    run_doc_case(
+        vec![],
+        vec![
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (1, 8),
+                b: (5, 1),
+                segments: 24,
+            },
+            EditDetached {
+                sk_sel: 0,
+                mode: 0,
+                sel: 0,
+                d: (0, 1),
+            },
+            Undo,
+            MoveSketchVertex {
+                sk_sel: 0,
+                v_sel: 2694987902808423761,
+                mode: 2,
+                target_sel: 0,
+                dx: 0,
+                dy: -5,
+            },
+            EditDetached {
+                sk_sel: 0,
+                mode: 1,
+                sel: 1999436107075669070,
+                d: (0, 0),
+            },
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (0, 0),
+                b: (1, 1),
+                segments: 24,
+            },
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (0, 0),
+                b: (1, 1),
+                segments: 24,
+            },
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (6, 3),
+                b: (1, 1),
+                segments: 24,
+            },
+            EditDetached {
+                sk_sel: 2552386907249400535,
+                mode: 2,
+                sel: 6003546425380297896,
+                d: (1, -1),
+            },
+        ],
+    )
+    .expect("the second case holds");
+    run_doc_case(
+        vec![],
+        vec![
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (2, 9),
+                b: (1, 1),
+                segments: 24,
+            },
+            Draft {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                shape: 0,
+                a: (0, 0),
+                b: (1, 1),
+                sel: 0,
+                segments: 24,
+            },
+            Undo,
+            DrawDetached {
+                obj_sel: 0,
+                face_sel: 0,
+                ground: false,
+                circle: false,
+                a: (0, 7),
+                b: (3, 2),
+                segments: 24,
+            },
+            RemoveSketchEdge {
+                sk_sel: 514474551689365771,
+                edge_sel: 793532006195983791,
+            },
+            EditDetached {
+                sk_sel: 3152398421217032916,
+                mode: 2,
+                sel: 4484377984133330911,
+                d: (-1, -1),
+            },
+        ],
+    )
+    .expect("the third case holds");
+}
+
+/// R34 (4) still sees a face edge the step made along a loose linked line
+/// that stayed home: neither drawn by the gesture nor held before.
+#[test]
+fn a_copied_line_the_step_did_not_hold_before_still_fails() {
+    let mut doc = Document::new();
+    let ground = Plane::from_point_normal(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0))
+        .expect("unit normal");
+    let c = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+    ];
+    let mut draw = |sides: &[usize]| {
+        doc.draft_detached_new(ground, None, "Sides", |w| {
+            for &k in sides {
+                w.add_segment(c[k], c[(k + 1) % 4])?;
+            }
+            Ok(())
+        })
+        .expect("the sides lower")
+        .0
+        .sketches[0]
+    };
+    let line = draw(&[0]);
+    let target = draw(&[2]);
+    for k in [1, 3] {
+        doc.sketch_mut(target)
+            .expect("live")
+            .add_segment(c[k], c[(k + 1) % 4])
+            .expect("a side");
+    }
+    let before = detached_snapshot(&doc);
+    // The missing side arrives as a copy: the line stays where it was.
+    doc.sketch_mut(target)
+        .expect("live")
+        .add_segment(c[0], c[1])
+        .expect("closes the square");
+    assert!(doc.sketch(line).is_some_and(|sk| sk.edges().len() == 1));
+    let op = DocOp::EditDetached {
+        sk_sel: 0,
+        mode: 0,
+        sel: 0,
+        d: (0, 0),
+    };
+    let gesture = Gesture {
+        plane: ground,
+        verts: c.to_vec(),
+        segs: Vec::new(),
+        made: Vec::new(),
+    };
+    let err = check_detached_untouched(&doc, 0, &op, &before, Some(target), Some(&gesture), false)
+        .expect_err("the copy is seen");
+    assert!(err.to_string().contains("copied, not taken"), "{err}");
 }

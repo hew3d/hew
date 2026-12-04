@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use kernel::{
     AttrTarget, AttrValue, BooleanOp, ComponentId, DefRecipe, Document, DocumentError, EntityRef,
-    GroupId, ImportNode, ImportScene, ImportSketch, ImportTag, InstanceId, KernelOp, MeshRecipe,
-    NodeId, ObjectId, Plane, Point3, Remap, Transform, Vec3,
+    GroupId, ImportNode, ImportScene, ImportSketch, ImportTag, InstanceId, KernelOp, LinkPolicy,
+    MeshRecipe, NodeId, ObjectId, Plane, Point3, Remap, Transform, Vec3,
 };
 use proptest::prelude::*;
 
@@ -394,6 +394,121 @@ fn a_deep_fork_refuses_when_a_nested_definition_is_on_loan() {
         DocumentError::ExplodeSessionScope
     );
     assert_eq!(doc.state_hash(), hash);
+}
+
+/// Every occurrence row as (depth, kind, hidden): the shape of the model
+/// without its ids, so a forked model compares with an unforked one.
+fn row_shape(doc: &Document) -> Vec<(usize, char, bool)> {
+    doc.occurrences(None, true)
+        .unwrap()
+        .iter()
+        .map(|o| {
+            let kind = match o.node {
+                NodeId::Object(_) => 'o',
+                NodeId::Group(_) => 'g',
+                NodeId::Instance(_) => 'i',
+            };
+            (o.depth, kind, o.hidden)
+        })
+        .collect()
+}
+
+/// Instance rows not reached through any of `loaned`, the placements of
+/// the definition a component edit has on loan.
+fn instance_rows_outside(doc: &Document, loaned: &[InstanceId]) -> usize {
+    doc.occurrences(None, true)
+        .unwrap()
+        .iter()
+        .filter(|o| {
+            matches!(o.node, NodeId::Instance(_)) && !o.path.iter().any(|p| loaned.contains(p))
+        })
+        .count()
+}
+
+/// Inside a component edit, a member group holding a placement is wrapped
+/// as a linked set of one, and that one placement is made unique. The fork
+/// empties the set, so the set and the group it wrapped are hidden; the
+/// group is still named by the definition record on loan to the edit, so
+/// the occurrence rows expanded from that record (hidden under the entered
+/// instance, shown under its live sibling) lose the group's subtree. That
+/// is the whole difference: every other row, what renders (the sibling
+/// draws the edit's own geometry, not the record), and the model the
+/// close and a save leave are those of the same edit without the fork.
+/// Each form of the call (cascade, deep) and the plain entry point agree.
+#[test]
+fn a_fork_of_a_wrap_made_in_a_component_edit_changes_only_the_loaned_rows() {
+    fork_of_a_wrap_made_in_a_component_edit(false);
+}
+
+/// The fuzz find's shape: the wrapped group holds a linked pair, made by
+/// a linked copy of one of its boxes during the edit.
+#[test]
+fn a_fork_of_a_wrap_of_a_linked_pair_made_in_a_component_edit_changes_only_the_loaned_rows() {
+    fork_of_a_wrap_made_in_a_component_edit(true);
+}
+
+fn fork_of_a_wrap_made_in_a_component_edit(linked_pair: bool) {
+    let mut doc = Document::new();
+    let b1 = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 1.0);
+    let b2 = extrude_box(&mut doc, 2.0, 0.0, 3.0, 1.0, 1.0);
+    let members = if linked_pair {
+        vec![NodeId::Object(b1), NodeId::Object(b2)]
+    } else {
+        let (_, inner) = make_component_of(&mut doc, &[NodeId::Object(b2)]);
+        vec![NodeId::Object(b1), NodeId::Instance(inner)]
+    };
+    let (g, _) = doc.group_nodes(&members).unwrap();
+    let (def, entered) = make_component_of(&mut doc, &[NodeId::Group(g)]);
+    let (sibling, _) = doc.place_instance(def, shift(10.0)).unwrap();
+    doc.open_explode_session(entered).unwrap();
+    if linked_pair {
+        let (_, change) = doc
+            .duplicate_node(
+                NodeId::Object(b2),
+                &Transform::translation(Vec3::new(0.0, 2.0, 0.0)),
+                LinkPolicy::Linked,
+            )
+            .unwrap();
+        assert_eq!(change.linked.len(), 1, "the box became a linked set");
+    }
+    let loaned = [entered, sibling];
+    let (set, wrap, _) = doc.wrap_linked(NodeId::Group(g)).unwrap();
+    assert!(doc.is_linked_set(set));
+
+    let mut plain = doc.clone();
+    let outside = instance_rows_outside(&doc, &loaned);
+    let drawn = doc.expanded_placements().len();
+    let objects = doc.visible_object_ids().len();
+    plain.close_innermost_session().unwrap();
+    let closed = row_shape(&plain);
+    let saved = row_shape(&Document::load(&plain.save()).unwrap());
+
+    // Forms 0..4 are (cascade, deep) of the path form; 4 is `make_unique`.
+    for form in 0..5 {
+        let mut forked = doc.clone();
+        if form == 4 {
+            forked.make_unique(wrap).unwrap();
+        } else {
+            forked
+                .make_unique_by_path(&[wrap], form & 1 == 1, form & 2 == 2)
+                .unwrap();
+        }
+        assert!(!forked.is_linked_set(set), "form {form}: the set emptied");
+        assert_eq!(
+            instance_rows_outside(&forked, &loaned),
+            outside,
+            "form {form}"
+        );
+        assert_eq!(forked.expanded_placements().len(), drawn, "form {form}");
+        assert_eq!(forked.visible_object_ids().len(), objects, "form {form}");
+        forked.close_innermost_session().unwrap();
+        assert_eq!(row_shape(&forked), closed, "form {form}: closed");
+        assert_eq!(
+            row_shape(&Document::load(&forked.save()).unwrap()),
+            saved,
+            "form {form}: saved"
+        );
+    }
 }
 
 // ------------------------------------------------------------- deep
