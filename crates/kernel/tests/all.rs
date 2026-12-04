@@ -37,6 +37,7 @@ mod lock_oracle;
 mod arc_on_face_specs;
 mod asset_lifecycle_specs;
 mod attr_specs;
+mod blend_chamfer_degenerate_specs;
 mod blend_corner_specs;
 mod blend_document_specs;
 mod blend_edit_specs;

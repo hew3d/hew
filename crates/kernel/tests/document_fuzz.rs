@@ -5898,6 +5898,42 @@ fn kb30_sketch_on_face_after_coincident_intersect() {
     run_doc_case(seeds, ops).expect("KB-30 replay holds every invariant");
 }
 
+/// A tapered box, a circle tangent to one of its faces' edges, then a
+/// push/pull: the object validated in memory, yet `load(save(doc))`
+/// refused with "dangling handle: half-edge edge".
+#[test]
+fn save_after_push_pull_of_a_tangent_circle_on_a_tapered_box_loads() {
+    let seeds: Vec<BoxSeed> = vec![
+        ((0.0, 0.0), (1.0, 1.0), 0.5),
+        (
+            (0.0, -1.405756466475738),
+            (3.188385948362555, 5.291538450780271),
+            0.9656615024837073,
+        ),
+    ];
+    let ops = vec![
+        DocOp::Deform {
+            obj_sel: 1335302375083205623,
+            mode: 2,
+            amount_frac: 0.5696025927314007,
+        },
+        DocOp::TangentCircle {
+            obj_sel: 1611971181606782827,
+            face_sel: 10638141474911845291,
+            side: 2371872781933188956,
+            t: 0.6312504704238264,
+            frac: 0.8107193887646101,
+            twin: false,
+        },
+        DocOp::PushPull {
+            obj_sel: 3625570681064811683,
+            face_sel: 2189684341552142772,
+            distance: 2.8902503926332503,
+        },
+    ];
+    run_doc_case(seeds, ops).expect("the saved document loads");
+}
+
 /// KB-34: a circle tangent to a box's edge, then a face split. Redoing the
 /// split after a full unwind refused with "cut path crosses itself or
 /// grazes the boundary".
@@ -6193,4 +6229,30 @@ fn erase_of_a_tangent_circle_on_a_deformed_face() {
         },
     ];
     run_doc_case(seeds, ops).expect("the circle erases whole");
+}
+
+/// Seed `97eca029`: Make Unique, a solid drawn into the private copy, undo,
+/// then another edit. The full unwind and replay redid the Make Unique by
+/// revealing every member its definition listed, the undone and discarded
+/// solid included. The direct spec is
+/// `redo_of_make_unique_does_not_revive_an_undone_member` in
+/// `make_unique_by_path_specs.rs`.
+#[test]
+fn redo_of_make_unique_keeps_an_undone_drawing_hidden() {
+    let seeds: Vec<BoxSeed> = vec![((0.0, 0.0), (1.0, 1.0), 0.5); 3];
+    let ops = vec![
+        DocOp::MakeComponent { node_sel: 0 },
+        DocOp::MakeUnique { inst_sel: 0 },
+        DocOp::DrawAndExtrudeInInstance {
+            inst_sel: 0,
+            distance: -1.7089160225959565,
+        },
+        DocOp::Undo,
+        DocOp::PaintFace {
+            obj_sel: 0,
+            face_sel: 0,
+            mat_sel: 0,
+        },
+    ];
+    run_doc_case(seeds, ops).expect("the full replay reproduces the built state");
 }

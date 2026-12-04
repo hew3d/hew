@@ -966,6 +966,177 @@ fn a_member_duplicated_in_a_session_folds_its_sketch_in_at_close() {
     assert_eq!(doc.save(), after);
 }
 
+/// Draws a loose line from `a` to `b` over the face below it at `z = 1`,
+/// the way the Line tool does: one draft on the objects the plane reaches.
+/// The line touches no face edge, so it stays drawing, owned by the object.
+fn draft_loose_line(doc: &mut Document, a: Point3, b: Point3) {
+    let objects = doc.draft_participants(plane_z(1.0), None);
+    doc.draft(plane_z(1.0), None, &objects, "Line", |w| {
+        w.add_segment(a, b).map(|_| ())
+    })
+    .expect("draft the line");
+}
+
+/// The line as the first pass left it: its world place while the session
+/// was open, and its definition-local place once the session closed.
+struct FirstPass {
+    sketch: SketchId,
+    world: Vec<Point3>,
+    local: Vec<Point3>,
+}
+
+/// With the session open, the line is the member's drawing in the
+/// session's world frame, at its first-pass world place.
+fn assert_open_line(doc: &Document, member: ObjectId, first: &FirstPass) {
+    assert_eq!(doc.object_owned_sketches(member), vec![first.sketch]);
+    assert_eq!(
+        doc.sketch_owner_component(first.sketch),
+        None,
+        "drawn in the open session, the line is world drawing like its owner"
+    );
+    assert!(doc.sketch_ids().contains(&first.sketch));
+    assert!(same_points(&verts(doc, first.sketch), &first.world));
+}
+
+/// With the session closed, the line is the member's drawing in the
+/// definition at its first-pass local place, and the saved file reopens
+/// with it there.
+fn assert_closed_line(
+    doc: &Document,
+    comp: kernel::ComponentId,
+    member: ObjectId,
+    first: &FirstPass,
+) {
+    assert!(doc.session_stack().is_empty());
+    assert_eq!(doc.object_owned_sketches(member), vec![first.sketch]);
+    assert_eq!(doc.sketch_owner_component(first.sketch), Some(comp));
+    assert!(same_points(&verts(doc, first.sketch), &first.local));
+    let back = Document::load(&doc.save()).expect("the closed document reloads");
+    let comps = back.component_ids();
+    assert_eq!(comps.len(), 1);
+    let held = back.def_member_sketches(comps[0]).expect("live component");
+    assert_eq!(held.len(), 1, "the reloaded definition holds the line");
+    assert_eq!(back.sketch_owner_component(held[0]), Some(comps[0]));
+    assert!(back.sketch_owner_object(held[0]).is_some());
+    assert!(same_points(&verts(&back, held[0]), &first.local));
+}
+
+/// Undoes everything. Once the session's open is undone (the line's
+/// creation is already undone, so the line is hidden), saves and reloads
+/// once: the file reopens without the hidden line.
+fn unwind_saving_the_hidden_line(doc: &mut Document, sketch: SketchId) {
+    let mut saved = false;
+    while doc.can_undo() {
+        doc.undo().expect("undo");
+        if !saved && doc.session_stack().is_empty() {
+            assert!(!doc.sketch_ids().contains(&sketch));
+            let back = Document::load(&doc.save()).expect("reloads mid-unwind");
+            assert!(back.sketch_ids().is_empty(), "no world drawing");
+            for c in back.component_ids() {
+                assert_eq!(
+                    back.def_member_sketches(c).expect("live component"),
+                    Vec::<SketchId>::new(),
+                    "the hidden line is not saved"
+                );
+            }
+            saved = true;
+        }
+    }
+    assert!(saved, "the unwind passed the session's open");
+}
+
+fn replay(doc: &mut Document) {
+    while doc.can_redo() {
+        doc.redo().expect("redo");
+    }
+}
+
+/// Draws the line in the open session, closes it, and records the first
+/// pass; then, twice, unwinds to an empty document and replays, and
+/// checks the replay against the first pass, open (by undoing the close)
+/// and closed (by redoing it).
+fn check_session_line_replays(
+    doc: &mut Document,
+    comp: kernel::ComponentId,
+    inst: kernel::InstanceId,
+    world: [Point3; 2],
+    local: [Point3; 2],
+) {
+    let member = doc.def_members(comp).expect("live component")[0];
+    draft_loose_line(doc, world[0], world[1]);
+    let owned = doc.object_owned_sketches(member);
+    assert_eq!(owned.len(), 1, "the line is the member's drawing");
+    let sketch = owned[0];
+    let first_world = verts(doc, sketch);
+    assert!(same_points(&first_world, &world));
+    doc.close_explode_session().expect("close session");
+    let first = FirstPass {
+        sketch,
+        world: first_world,
+        local: verts(doc, sketch),
+    };
+    assert!(same_points(&first.local, &local));
+    assert_closed_line(doc, comp, member, &first);
+
+    for _ in 0..2 {
+        unwind_saving_the_hidden_line(doc, sketch);
+        replay(doc);
+        assert_closed_line(doc, comp, member, &first);
+        doc.undo().expect("undo the close");
+        assert_eq!(doc.session_stack(), vec![NodeId::Instance(inst)]);
+        assert_open_line(doc, member, &first);
+        doc.redo().expect("redo the close");
+        assert_closed_line(doc, comp, member, &first);
+    }
+}
+
+/// A loose line drawn on a member inside an open linked-copy session,
+/// unwound to an empty document and replayed back through the session:
+/// the replayed line is the session's world drawing, not a sketch left in
+/// the definition's frame by the linked copy's redo while its creation was
+/// undone.
+#[test]
+fn a_line_drawn_in_a_linked_copy_session_replays_in_the_session_frame() {
+    let mut doc = Document::new();
+    let b = unit_box(&mut doc);
+    let shift = Transform::translation(Vec3::new(0.5, 0.5, 0.0));
+    let (copy, _) = doc
+        .duplicate_node(NodeId::Object(b), &shift, kernel::LinkPolicy::Linked)
+        .expect("linked copy");
+    let NodeId::Instance(inst) = copy else {
+        panic!("a linked copy is a placement");
+    };
+    let comp = doc.instance_def(inst).expect("live placement");
+    doc.open_explode_session(inst).expect("open session");
+    check_session_line_replays(
+        &mut doc,
+        comp,
+        inst,
+        [p(0.7, 0.7, 1.0), p(0.9, 0.8, 1.0)],
+        [p(0.2, 0.2, 1.0), p(0.4, 0.3, 1.0)],
+    );
+}
+
+/// The same replay through Make Component's redo, on a placement moved
+/// off the definition's origin.
+#[test]
+fn a_line_drawn_in_a_component_session_replays_in_the_session_frame() {
+    let mut doc = Document::new();
+    let b = unit_box(&mut doc);
+    let (comp, inst, _) = doc.make_component(&[NodeId::Object(b)]).expect("component");
+    let shift = Transform::translation(Vec3::new(2.0, 0.0, 0.0));
+    doc.transform_instance(inst, &shift)
+        .expect("move placement");
+    doc.open_explode_session(inst).expect("open session");
+    check_session_line_replays(
+        &mut doc,
+        comp,
+        inst,
+        [p(2.2, 0.2, 1.0), p(2.4, 0.3, 1.0)],
+        [p(0.2, 0.2, 1.0), p(0.4, 0.3, 1.0)],
+    );
+}
+
 // ----------------------------------------- explode / make unique / library
 
 #[test]

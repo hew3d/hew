@@ -1248,8 +1248,11 @@ contents do not describe valid geometry.
   fatal error (cheap tamper detection), never silently corrected.
 - **Full topology validation.** The normal topology validator (manifold
   edges, closed face loops, no orphan geometry, every loop simple, no edge
-  with both sides on one face) must pass before a decode counts as
-  successful.
+  with both sides on one face, no two edges joining the same two vertices)
+  must pass before a decode counts as successful. The last clause adds
+  nothing a reader ever accepted: edges are rebuilt from the directed
+  vertex pairs the loops traverse, so a buffer in which two loops run the
+  same pair the same way was never loadable.
 
 There is no repair path: any failed check above rejects the whole buffer
 outright with a typed reason — never a partially-loaded document.

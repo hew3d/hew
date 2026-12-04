@@ -1352,6 +1352,21 @@ const UNLINK_LABEL: &str = "Unlink";
 /// operation's own label and never this one.
 const LAST_COPY_LABEL: &str = "Unlink last copy";
 
+/// The label of the nested step that moves a definition's root-member
+/// locks onto it when an attribute write makes it a linked set
+/// ([`Document::attr_set`]). Internal like [`LAST_COPY_LABEL`]: the entry
+/// reads as the attribute write.
+const SET_LOCK_LABEL: &str = "Move lock onto linked set";
+
+/// Whether `action` is the nested lock move of an attribute write
+/// ([`SET_LOCK_LABEL`]).
+fn is_set_lock_step(action: &DocAction) -> bool {
+    matches!(
+        action,
+        DocAction::Compound { meta: Some(m), .. } if m.label == SET_LOCK_LABEL
+    )
+}
+
 /// Whether `action` is the nested last-copy step
 /// ([`LAST_COPY_LABEL`]).
 fn is_last_copy_step(action: &DocAction) -> bool {
@@ -1433,6 +1448,17 @@ fn audit_exempt(action: &DocAction) -> Vec<EntityRef> {
             out
         }
         DocAction::LinkedCopies { wraps, .. } => wraps.iter().flat_map(audit_exempt).collect(),
+        // The close's move of a part's lock onto the linked set is a lock
+        // change, as a Lock entry is, not an edit of what it locked.
+        DocAction::SessionClosed {
+            component,
+            hoisted_locks,
+            ..
+        } if !hoisted_locks.is_empty() => {
+            let mut out = vec![EntityRef::Component(*component)];
+            out.extend(hoisted_locks.iter().map(|&n| change_entity(n)));
+            out
+        }
         DocAction::MadeUnique {
             instance,
             prev_def,
@@ -2467,6 +2493,12 @@ enum DocAction {
         /// The top-level created nodes, in member order — the exact set
         /// spliced into the exploded instance's parent in its place.
         created_roots: Vec<NodeId>,
+        /// The parent group's member list immediately before the explode,
+        /// for an exact undo (mirrors [`DocAction::Deleted::prev_parent_members`]):
+        /// a definition with no member nodes splices nothing into the
+        /// instance's slot, so `created_roots` cannot say where it was.
+        /// `None` at the top level.
+        prev_parent_members: Option<Vec<NodeId>>,
         created_sketches: Vec<SketchId>,
         /// The exact before/after `detached` snapshot of every annotation
         /// [`Document::reevaluate_liveness_recorded`] changed for the hidden
@@ -2509,8 +2541,9 @@ enum DocAction {
         /// Every entity this step created, as `(new, source)` pairs in
         /// creation order: the new definition first, then its member
         /// objects, groups, and instances, then its cloned sketches. Undo
-        /// and redo ignore it (the copies hide and reveal with `new_def`'s
-        /// subtree); change sets list the new entities as added.
+        /// hides `new_def`'s whole subtree; redo reveals exactly the nodes
+        /// listed here, so a member added to the copy later (and undone)
+        /// stays hidden. Change sets list the new entities as added.
         copied: Vec<(EntityRef, EntityRef)>,
         /// Other instances, all created earlier in the same deep
         /// `make_unique_by_path` call, that placed `prev_def` and were
@@ -2623,8 +2656,10 @@ enum DocAction {
         /// no-re-derivation reason as `members` above.
         surfaced_groups: Vec<GroupId>,
         surfaced_instances: Vec<(InstanceId, Transform)>,
-        /// True when the close found the definition EMPTIED (every member
-        /// deleted mid-session, nothing folded in) and no live definition
+        /// True when the close found the definition EMPTIED (every live
+        /// member deleted mid-session, nothing folded in; rows already
+        /// hidden before it, a deleted member or an undone birth, are not
+        /// members) and no live definition
         /// still nests it: the definition and its instances were deleted
         /// outright (hidden, ids stable), matching `delete_def_member`'s
         /// documented SketchUp posture for a now-empty component. A
@@ -2651,6 +2686,15 @@ enum DocAction {
         /// hiding a sibling they were anchored to — recorded exactly as
         /// `delete_node` records them, replayed verbatim on undo.
         reanchored: Vec<AnnotationReanchor>,
+        /// The root members of a linked-set definition whose own lock the
+        /// close moved onto the definition (OW-1): a locked node the
+        /// session made (an explode carries a member's lock onto its baked
+        /// copy) folds in as a root member, and a lock there is the set's,
+        /// as the loader reads it. Undo gives each its lock back and
+        /// unlocks the definition, which was unlocked at the close: a
+        /// frozen definition is never opened, no lock is taken while one
+        /// is open, and an inner close moves locks onto its own definition.
+        hoisted_locks: Vec<NodeId>,
     },
     /// `open_group_session` applied the ungroup posture to a top-level
     /// group for an editing session (docs/design/group-session.md):
@@ -3008,8 +3052,14 @@ enum DocAction {
     /// its `hew.library` stamp is re-made. Undo reveals the old rows,
     /// restores each member list and stamp exactly, hides every created
     /// row, tombstones the created sketches and unregisters the new tags;
-    /// redo reverses. Palette materials the update added are not undone,
-    /// like every palette addition.
+    /// redo reverses. Rows and member lists always flip; each definition's
+    /// stamp flips only while it is still the step's own, the one the step
+    /// left (undo) or found (redo). A stamp written outside history since
+    /// the step (Save to Library, [`Document::stamp_library_source`]) stays,
+    /// so a part whose contents an undo or redo moved away from what that
+    /// save wrote reads as edited here ([`LibraryLinkState::EditedHere`],
+    /// or both changed when its item has moved on too). Palette materials
+    /// the update added are not undone, like every palette addition.
     UpdatedFromLibrary {
         /// One entry per replaced definition, in update order.
         swaps: Vec<DefinitionSwap>,
@@ -3558,6 +3608,21 @@ impl DocAction {
             | DocAction::SessionClosed { .. }
             | DocAction::GroupSessionOpened { .. }
             | DocAction::GroupSessionClosed { .. } => Vec::new(),
+        }
+    }
+
+    /// The groups this action dissolved, looking inside a
+    /// [`DocAction::Compound`]: an ungroup whose group held drawing is
+    /// recorded together with that drawing's release
+    /// ([`Document::reconcile_group_drawing`]), and an API transaction
+    /// wraps whatever it commits.
+    fn ungrouped_groups(&self) -> Vec<GroupId> {
+        match self {
+            DocAction::Compound { actions, .. } | DocAction::PlaceTextCompound(actions) => {
+                actions.iter().flat_map(|a| a.ungrouped_groups()).collect()
+            }
+            DocAction::Ungrouped { group, .. } => vec![*group],
+            _ => Vec::new(),
         }
     }
 
@@ -5388,6 +5453,12 @@ impl Document {
     /// undoable mutation, one undo entry per call. The value is validated
     /// whole before anything changes (non-finite numbers refuse typed —
     /// rule 4 posture); on `Err` the document is untouched.
+    ///
+    /// Writing `hew` / `linked` = `true` onto a component makes it a linked
+    /// set, and a lock a root member carries moves onto the set in the
+    /// same entry (OW-1). While another definition is open for editing,
+    /// that write refuses [`DocumentError::ExplodeSessionScope`], as a Lock
+    /// does.
     pub fn attr_set(
         &mut self,
         target: AttrTarget,
@@ -5405,15 +5476,73 @@ impl Document {
             crate::attr::AttrValueError::TooDeep => DocumentError::AttrValueTooDeep,
             _ => DocumentError::NonFiniteAttrValue,
         })?;
+        // A write that makes a definition a linked set makes each root
+        // member stand for the set, so a lock one carries becomes the
+        // set's (OW-1), as a wrap moves it: in the same entry, as the two
+        // lock changes a Lock would record. A definition open for editing
+        // keeps its members' locks until the close moves them. While any
+        // definition is open no lock is taken (as a Lock is refused,
+        // `refuse_lock_into_session`), so a write that would move one onto
+        // another definition is refused, before anything changes.
+        let moved = match &target {
+            AttrTarget::Entity(EntityRef::Component(c))
+                if ns == HEW_ATTR_NS
+                    && key == LINKED_ATTR_KEY
+                    && value == crate::attr::AttrValue::Bool(true)
+                    && !self.is_linked_set(*c)
+                    && self.frame_on_loan(*c).is_none() =>
+            {
+                self.linked_root_locks(*c).map(|members| (*c, members))
+            }
+            _ => None,
+        };
+        if moved.is_some() && !self.defs_on_loan().is_empty() {
+            return Err(DocumentError::ExplodeSessionScope);
+        }
         let prior = self.apply_attr_set(&target, ns, key, value.clone());
-        let change = curves::attr_display_change(&target, ns);
-        self.undo.push(DocAction::AttrSet {
-            target,
+        let mut change = curves::attr_display_change(&target, ns);
+        let write = DocAction::AttrSet {
+            target: target.clone(),
             ns: ns.to_string(),
             key: key.to_string(),
             prior,
             value,
-        });
+        };
+        match moved {
+            Some((c, members)) => {
+                // `refuse_frozen_attr_target` refused a locked definition.
+                let set = vec![LockHolder::Component(c)];
+                merge_doc_change(&mut change, self.apply_locks(&members, false));
+                merge_doc_change(&mut change, self.apply_locks(&set, true));
+                // The lock move is part of the write, as a last copy made
+                // plain is part of its delete: nested under its own label,
+                // so the entry reads as the attribute write.
+                self.undo.push(DocAction::Compound {
+                    actions: vec![
+                        write,
+                        DocAction::Compound {
+                            actions: vec![
+                                DocAction::NodeLockChanged {
+                                    holders: members,
+                                    locked: false,
+                                },
+                                DocAction::NodeLockChanged {
+                                    holders: set,
+                                    locked: true,
+                                },
+                            ],
+                            meta: Some(CompoundMeta {
+                                label: SET_LOCK_LABEL.to_string(),
+                                origin: HistoryOrigin::User,
+                                coalesce: None,
+                            }),
+                        },
+                    ],
+                    meta: None,
+                });
+            }
+            None => self.undo.push(write),
+        }
         self.commit_new_action();
         self.debug_validate();
         Ok(change)
@@ -7872,7 +8001,7 @@ impl Document {
         // sets; a root member of one stands for the set, so a lock the
         // recipe put on it is the set's: hoisted onto the definition, as
         // the loader does. Part of the import, undone with it.
-        self.hoist_linked_root_locks_of(&all_components);
+        let _ = self.hoist_linked_root_locks_of(&all_components);
 
         let scene_sids: Vec<Option<u64>> = scenes
             .into_iter()
@@ -10190,11 +10319,22 @@ impl Document {
     /// sketch is a world sketch, a member of `C`'s is `C`'s. For changes of
     /// membership that keep the frame (Make Component folds with an
     /// identity pose); a change that moves the frame bakes the sketch itself.
+    ///
+    /// A sketch in `hidden_sketches` (deleted, or its creation undone) keeps
+    /// the frame it had when it was hidden. Only the history step that hid
+    /// it brings it back, and by then every later step has been undone or
+    /// replayed, so that frame is its owner's again. Re-deriving it here
+    /// would go stale: a redone explode-session open bakes only the
+    /// sketches that were live when the open was recorded, so a hidden
+    /// sketch that a Make Component or linked-copy redo had filed into the
+    /// definition stayed there while its owner was baked into the session,
+    /// and the redo of the draft that drew it brought it back in the
+    /// definition's frame.
     fn resync_owned_frames(&mut self) {
         let pairs: Vec<(SketchId, ObjectId)> =
             self.object_sketches.iter().map(|(&s, &o)| (s, o)).collect();
         for (s, o) in pairs {
-            if self.objects.get(o).is_none() {
+            if self.objects.get(o).is_none() || self.hidden_sketches.contains(&s) {
                 continue;
             }
             match self.object_owner_component(o) {
@@ -10213,6 +10353,9 @@ impl Document {
             let Some(rec) = self.groups.get(g) else {
                 continue;
             };
+            if self.hidden_sketches.contains(&s) {
+                continue;
+            }
             match rec.owner_def {
                 Some(c) => {
                     self.def_sketches.insert(s, c);
@@ -16658,9 +16801,10 @@ impl Document {
     /// (`parent_group` is meaningless there and ignored). Records
     /// [`DocAction::CreatedObject`] either way: undo hides the Object (never
     /// deleting it — its id and, for a definition member, its listing in
-    /// `ComponentDef.members`, both stay put, exactly like a hidden world
-    /// object stays listed in its parent group's `members`) and restores the
-    /// consumed scaffolding atomically; redo re-applies both. Ownership never
+    /// `ComponentDef.members`, both stay put; a world object born in a group
+    /// leaves the group's `members`, which lists only live nodes, and redo
+    /// puts it back) and restores the consumed scaffolding atomically; redo
+    /// re-applies both. Ownership never
     /// changes across undo/redo — only visibility does.
     fn commit_region_object_owned(
         &mut self,
@@ -21149,7 +21293,34 @@ impl Document {
                 new.push(n);
             }
         }
+        // An empty span, or one the list does not hold, would drop the
+        // replacement: a node whose parent no longer lists it.
+        debug_assert!(inserted, "splice_in found no span to replace — kernel bug");
         self.components[def].members = new;
+    }
+
+    /// Puts `list` back as `def`'s member list, for an undo or redo that
+    /// recorded the whole list, keeping every row the list holds now that
+    /// is neither in `list` nor one of `replaced` (the rows the step being
+    /// reversed put there itself). A definition keeps an undone member
+    /// listed, hidden (hide-not-delete: [`DocAction::DeletedDefMember`],
+    /// an undone in-definition birth, an undone duplicate), so the rows a
+    /// later, now undone step added are still on the list, after the ones
+    /// this step recorded; dropping them would leave that step's redo
+    /// revealing members the definition no longer lists. They keep their
+    /// order, after `list`, where they stood after this step's rows.
+    fn restore_def_members(&mut self, def: ComponentId, list: &[NodeId], replaced: &[NodeId]) {
+        let skip: BTreeSet<NodeId> = list.iter().chain(replaced).copied().collect();
+        let later: Vec<NodeId> = self.components[def]
+            .members
+            .iter()
+            .copied()
+            .filter(|n| !skip.contains(n))
+            .collect();
+        let members = &mut self.components[def].members;
+        members.clear();
+        members.extend_from_slice(list);
+        members.extend(later);
     }
 
     /// The definition that owns a live node, `None` for a world node, or
@@ -21470,12 +21641,15 @@ impl Document {
     /// a load starts with an empty history.
     fn hoist_linked_root_locks(&mut self) {
         let all: Vec<ComponentId> = self.components.keys().collect();
-        self.hoist_linked_root_locks_of(&all);
+        let _ = self.hoist_linked_root_locks_of(&all);
     }
 
     /// [`Document::hoist_linked_root_locks`] over `components` alone (an
-    /// import hoists in the definitions it made). Not recorded.
-    fn hoist_linked_root_locks_of(&mut self, components: &[ComponentId]) {
+    /// import hoists in the definitions it made, a component session's
+    /// close the definition it folded into). Not recorded; returns the
+    /// root members whose lock moved, for a caller that records it.
+    fn hoist_linked_root_locks_of(&mut self, components: &[ComponentId]) -> Vec<NodeId> {
+        let mut moved = Vec::new();
         let sets: Vec<ComponentId> = components
             .iter()
             .copied()
@@ -21498,9 +21672,35 @@ impl Document {
                 if *flag {
                     *flag = false;
                     self.components[c].locked = true;
+                    moved.push(m);
                 }
             }
         }
+        moved
+    }
+
+    /// The root members of linked set `component` that carry their own
+    /// lock, as lock holders, or `None` when none does: what
+    /// [`Document::hoist_linked_root_locks_of`] would move. Pure.
+    fn linked_root_locks(&self, component: ComponentId) -> Option<Vec<LockHolder>> {
+        let holders: Vec<LockHolder> = self.components[component]
+            .members
+            .iter()
+            .filter_map(|&m| match m {
+                NodeId::Object(o) => self
+                    .objects
+                    .get(o)
+                    .is_some_and(|r| !r.hidden && r.group_parent().is_none() && r.locked)
+                    .then_some(LockHolder::Object(o)),
+                NodeId::Group(g) => self
+                    .groups
+                    .get(g)
+                    .is_some_and(|r| !r.hidden && r.parent.is_none() && r.locked)
+                    .then_some(LockHolder::Group(g)),
+                NodeId::Instance(_) => None,
+            })
+            .collect();
+        (!holders.is_empty()).then_some(holders)
     }
 
     /// Moves a wrapped node's own lock onto its new definition (`forward`)
@@ -23978,6 +24178,7 @@ impl Document {
         }
 
         self.instances[instance].hidden = true;
+        let prev_parent_members = parent.map(|pg| self.groups[pg].members.clone());
         if let Some(pg) = parent {
             self.splice_out_parent(pg, NodeId::Instance(instance), &created_roots);
         }
@@ -23996,6 +24197,7 @@ impl Document {
             created_groups: created_groups.clone(),
             created_instances: created_instances.clone(),
             created_roots,
+            prev_parent_members,
             created_sketches: created_sketches.clone(),
             reanchored,
             baked_materials,
@@ -24204,6 +24406,22 @@ impl Document {
         let members = self.components[def].members.clone();
         for m in members {
             walk(self, m, hidden);
+        }
+    }
+
+    /// Reveals the member objects, groups and instances a
+    /// [`DocAction::MadeUnique`] step created (its `copied` list), for its
+    /// redo. Every copy was made visible, so revealing them restores the
+    /// step exactly; nodes added to the definition after the step keep
+    /// their own visibility.
+    fn reveal_made_unique_copies(&mut self, copied: &[(EntityRef, EntityRef)]) {
+        for (new, _) in copied {
+            match *new {
+                EntityRef::Object(o) => self.objects[o].hidden = false,
+                EntityRef::Group(g) => self.groups[g].hidden = false,
+                EntityRef::Instance(i) => self.instances[i].hidden = false,
+                _ => {}
+            }
         }
     }
 
@@ -26142,7 +26360,13 @@ impl Document {
                 && r.owner_def
                     .is_some_and(|o| self.components.get(o).is_some_and(|c| !c.hidden))
         });
-        let emptied = self.components[session.component].members.is_empty()
+        // A definition lists a deleted member or an undone birth as a
+        // hidden row (hide-not-delete); a row is not a member. Only live
+        // rows keep the definition, as `delete_def_member` counts them.
+        let emptied = !self.components[session.component]
+            .members
+            .iter()
+            .any(|&m| self.node_live(m))
             && !holds_drawing
             && !nested_in_live_def;
         // Outer placements re-render the returned content; read before an
@@ -26187,6 +26411,21 @@ impl Document {
                 self.instances[i].hidden = false;
             }
         }
+        // A lock on a root member of a linked set is the set's lock
+        // (OW-1, HEW_FILE_FORMAT.md 4.4). Nothing in the session can take
+        // a lock, but a node made in it can carry one (an explode carries a
+        // member's lock onto its baked copy), and the fold just made it a
+        // root member: the lock moves onto the set, as the loader would
+        // move it, so the document is what its saved file reopens to.
+        debug_assert!(
+            !self.components[session.component].locked,
+            "an open definition is never locked"
+        );
+        let hoisted_locks = if emptied {
+            Vec::new()
+        } else {
+            self.hoist_linked_root_locks_of(&[session.component])
+        };
 
         let mut change = DocChange {
             objects_touched: session
@@ -26265,6 +26504,7 @@ impl Document {
             emptied_instances,
             emptied_parent_members,
             reanchored,
+            hoisted_locks,
         };
 
         (change, action)
@@ -26757,8 +26997,8 @@ impl Document {
                     out.push(n);
                 }
             }
-            if let DocAction::Ungrouped { group, .. } = action {
-                for &m in &self.groups[*group].members {
+            for group in action.ungrouped_groups() {
+                for &m in &self.groups[group].members {
                     if !out.contains(&m) {
                         out.push(m);
                     }
@@ -27837,6 +28077,9 @@ impl Document {
                 new.push(n);
             }
         }
+        // An empty span, or one the list does not hold, would drop the
+        // replacement: a node whose parent no longer lists it.
+        debug_assert!(inserted, "splice_in found no span to replace — kernel bug");
         self.groups[pg].members = new;
     }
 
@@ -28012,8 +28255,10 @@ impl Document {
     ///
     /// A compound is audited child by child, except one that holds a lock
     /// entry: its children were each audited when they were committed (a
-    /// lock is only ever committed on its own), and auditing them again
-    /// against the state after the lock would flag an edit made before it.
+    /// lock is committed on its own, or with the attribute write that made
+    /// its definition a linked set, whose target `attr_set` found unfrozen
+    /// before writing), and auditing them again against the state after
+    /// the lock would flag an edit made before it.
     /// Undo and redo never pass here (DEVELOPMENT.md rule 9).
     ///
     /// Make Unique is checked for where it repoints as well as what: the
@@ -29104,10 +29349,11 @@ impl Document {
         }
         // The last copy of a linked set made plain after a delete or an
         // explode is part of that step, not a step of its own: the entry
-        // reads as the delete or explode it follows.
+        // reads as the delete or explode it follows. So is the lock an
+        // attribute write moves onto the linked set it makes.
         let kinds: Vec<HistoryKind> = actions
             .iter()
-            .filter(|a| !is_last_copy_step(a))
+            .filter(|a| !is_last_copy_step(a) && !is_set_lock_step(a))
             .map(|a| self.describe_action(a, undo_index))
             .collect();
         // Grouped by rendered label, exactly as the labels-only version did,
@@ -31211,7 +31457,7 @@ impl Document {
                     self.groups[pg].members = prev.clone();
                 }
                 if let (Some(d), Some(prev)) = (owner_def, prev_owner_members) {
-                    self.components[d].members = prev.clone();
+                    self.restore_def_members(d, prev, &[NodeId::Instance(instance)]);
                 }
                 self.resync_owned_frames();
                 let sketches_touched = self.live_def_sketches_of(def);
@@ -31481,7 +31727,8 @@ impl Document {
                 created,
                 created_groups,
                 created_instances,
-                created_roots,
+                created_roots: _,
+                prev_parent_members,
                 created_sketches,
                 reanchored,
                 baked_materials,
@@ -31493,7 +31740,8 @@ impl Document {
                 }
                 // Hide every created entity (baked objects, copied groups
                 // and instances, sketches), bring the instance back, and
-                // re-splice it into its parent in the roots' place. The
+                // restore its parent's member list as it was (the roots may
+                // be none, which leaves no slot to splice it back into). The
                 // instance material baked onto copies comes off again, so a
                 // tombstoned copy holds no reference the instance did not.
                 let instance = *instance;
@@ -31517,8 +31765,8 @@ impl Document {
                 }
                 self.instances[instance].hidden = false;
                 let parent = self.instances[instance].parent;
-                if let Some(pg) = parent {
-                    self.splice_in_parent(pg, created_roots, NodeId::Instance(instance));
+                if let (Some(pg), Some(prev)) = (parent, prev_parent_members) {
+                    self.groups[pg].members = prev.clone();
                 }
                 // Verbatim restore, not a re-derived liveness check — see
                 // `Document::reevaluate_liveness_recorded`'s doc comment.
@@ -31662,6 +31910,7 @@ impl Document {
                 ref emptied_instances,
                 ref emptied_parent_members,
                 ref reanchored,
+                ref hoisted_locks,
             } => {
                 // Re-opens the session (docs/design/explode-session-
                 // prototype.md): un-delete an emptied definition (and the
@@ -31675,6 +31924,19 @@ impl Document {
                 // variant's `members` field doc). This is a reconstruction,
                 // not a stored inverse; see the type's doc comment for the
                 // accepted drift this implies.
+                //
+                // The locks the close moved onto a linked set go back to
+                // the nodes that carried them.
+                if !hoisted_locks.is_empty() {
+                    self.components[component].locked = false;
+                    for &m in hoisted_locks {
+                        match m {
+                            NodeId::Object(o) => self.objects[o].locked = true,
+                            NodeId::Group(g) => self.groups[g].locked = true,
+                            NodeId::Instance(_) => {}
+                        }
+                    }
+                }
                 if emptied {
                     self.components[component].hidden = false;
                     for &i in emptied_instances {
@@ -31712,7 +31974,27 @@ impl Document {
                     self.instances[i].pose = rebaked;
                     self.instances[i].owner_def = None;
                 }
-                self.components[component].members = prev_members.clone();
+                // The close listed folded-in nodes and nodes a mid-session
+                // ungroup released, all of them the session's own.
+                let own: Vec<NodeId> = folded_objects
+                    .iter()
+                    .chain(members)
+                    .map(|&o| NodeId::Object(o))
+                    .chain(
+                        folded_groups
+                            .iter()
+                            .chain(surfaced_groups)
+                            .map(|&g| NodeId::Group(g)),
+                    )
+                    .chain(
+                        folded_instances
+                            .iter()
+                            .copied()
+                            .chain(surfaced_instances.iter().map(|&(i, _)| i))
+                            .map(NodeId::Instance),
+                    )
+                    .collect();
+                self.restore_def_members(component, prev_members, &own);
 
                 let mut session = self.bake_explode_session(
                     instance,
@@ -33489,6 +33771,7 @@ impl Document {
                 created_groups,
                 created_instances,
                 created_roots,
+                prev_parent_members: _,
                 created_sketches,
                 reanchored,
                 baked_materials,
@@ -33546,10 +33829,10 @@ impl Document {
                 prev_def,
                 new_def,
                 prev_instance_name,
+                copied,
                 shared,
                 hidden_defs,
                 moved_material,
-                ..
             } => {
                 let (instance, prev_def, new_def) = (*instance, *prev_def, *new_def);
                 let placing_before = self.made_unique_placings(prev_def, new_def);
@@ -33557,7 +33840,11 @@ impl Document {
                     self.instances[instance].material = None;
                 }
                 self.components[new_def].hidden = false;
-                self.set_def_subtree_hidden(new_def, false);
+                // Reveal exactly the copies the step made, never whatever
+                // `new_def` lists now: a member created inside the copy
+                // later, undone, and dropped from the redo stack by another
+                // edit is still listed (hidden), and must stay hidden.
+                self.reveal_made_unique_copies(copied);
                 // Revealing `new_def` brings back the sketches it owned when
                 // it was dissolved (derived, see the undo arm above).
                 let sketches_touched = self.live_def_sketches_of(new_def);
@@ -33620,7 +33907,23 @@ impl Document {
                     .push(SessionFrame::Component(Box::new(session)));
                 change
             }
-            &DocAction::SessionClosed { .. } => {
+            &DocAction::SessionClosed {
+                component,
+                ref prev_members,
+                ..
+            } => {
+                // Rows a later step added to the definition and its undo
+                // left listed, hidden (`restore_def_members` kept them past
+                // `prev_members` when this close was undone). The fresh
+                // close below appends what it folds in at the end; the
+                // later rows go back after it, where they stood.
+                let before: BTreeSet<NodeId> = prev_members.iter().copied().collect();
+                let later: Vec<NodeId> = self.components[component]
+                    .members
+                    .iter()
+                    .copied()
+                    .filter(|n| !before.contains(n))
+                    .collect();
                 // Re-closes fresh via the same core `close` uses (re-derives
                 // the dirty set from the undo stack as it currently stands,
                 // reproducing the original close's result bit-for-bit when
@@ -33631,6 +33934,12 @@ impl Document {
                 // pushing both left a phantom duplicate that corrupted the
                 // next undos (adversarial-review finding).
                 let (change, _fresh_action) = self.exit_explode_session();
+                if !later.is_empty() {
+                    let moved: BTreeSet<NodeId> = later.iter().copied().collect();
+                    let members = &mut self.components[component].members;
+                    members.retain(|n| !moved.contains(n));
+                    members.extend(later);
+                }
                 change
             }
             DocAction::GroupSessionOpened {
@@ -34049,30 +34358,37 @@ impl Document {
         }
     }
 
-    /// Lock invariants (OW-1): the sole live root member of a linked-set
-    /// definition never carries its own lock — a wrap moves it onto the
-    /// definition and the loader hoists it there, so a set's lock is one
-    /// flag every placement reads.
+    /// Lock invariants (OW-1): no live root member of a linked-set
+    /// definition carries its own lock. A lock there is the set's (a wrap
+    /// moves it onto the definition, a component session's close and an
+    /// import hoist it there, and so does the loader), so a set's lock is
+    /// one flag every placement reads, and the document is what its saved
+    /// file reopens to. A definition open for editing is exempt: its
+    /// members are on loan as world geometry until the close moves any
+    /// lock they carry.
     fn debug_validate_locks(&self) {
+        let on_loan = self.defs_on_loan();
         for (c, def) in self.components.iter().filter(|(_, d)| !d.hidden) {
-            if !self.is_linked_set(c) {
+            if !self.is_linked_set(c) || on_loan.contains(&c) {
                 continue;
             }
-            let live: Vec<NodeId> = def
-                .members
-                .iter()
-                .copied()
-                .filter(|&m| self.node_live(m))
-                .collect();
-            if let [only] = live.as_slice() {
-                let own = match *only {
-                    NodeId::Object(o) => self.objects[o].locked,
-                    NodeId::Group(g) => self.groups[g].locked,
+            for &m in &def.members {
+                // The loader's hoist reads the same members: live and at
+                // the definition's top level.
+                let own = match m {
+                    NodeId::Object(o) => self
+                        .objects
+                        .get(o)
+                        .is_some_and(|r| !r.hidden && r.group_parent().is_none() && r.locked),
+                    NodeId::Group(g) => self
+                        .groups
+                        .get(g)
+                        .is_some_and(|r| !r.hidden && r.parent.is_none() && r.locked),
                     NodeId::Instance(_) => false,
                 };
                 assert!(
                     !own,
-                    "the sole root member {only:?} of linked set {c:?} carries its own lock"
+                    "the root member {m:?} of linked set {c:?} carries its own lock"
                 );
             }
         }
@@ -34375,6 +34691,45 @@ impl Document {
                         "a definition member instance's owner disagrees — kernel bug"
                     ),
                 }
+            }
+        }
+        // The reverse: a live definition-owned node at its definition's
+        // top level (no parent group) is one of that definition's listed
+        // members. Unlisted, the definition owns a node it cannot reach,
+        // and a save writes an owner the loader's tree walk does not
+        // derive. Unlike the check above, this one needs no exemption for
+        // a definition on loan to a session: the open surfaces the loaned
+        // definition's whole live subtree as world nodes, so no live node
+        // names it as owner until the close hands them back and relists
+        // them. A node that does is exactly the state this check exists
+        // to catch.
+        let listed = |d: ComponentId, n: NodeId| {
+            self.components
+                .get(d)
+                .is_none_or(|c| c.hidden || c.members.contains(&n))
+        };
+        for (id, rec) in self.objects.iter().filter(|(_, r)| !r.hidden) {
+            if let ObjectOwner::Definition { def, parent: None } = rec.owner {
+                debug_assert!(
+                    listed(def, NodeId::Object(id)),
+                    "a top-level definition object is not listed by its definition — kernel bug"
+                );
+            }
+        }
+        for (id, rec) in self.groups.iter().filter(|(_, r)| !r.hidden) {
+            if let (Some(def), None) = (rec.owner_def, rec.parent) {
+                debug_assert!(
+                    listed(def, NodeId::Group(id)),
+                    "a top-level definition group is not listed by its definition — kernel bug"
+                );
+            }
+        }
+        for (id, rec) in self.instances.iter().filter(|(_, r)| !r.hidden) {
+            if let (Some(def), None) = (rec.owner_def, rec.parent) {
+                debug_assert!(
+                    listed(def, NodeId::Instance(id)),
+                    "a top-level definition instance is not listed by its definition — kernel bug"
+                );
             }
         }
         // A live row belongs to a live definition (a linked set hidden with

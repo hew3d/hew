@@ -469,3 +469,100 @@ fn a_group_of_lines_alone_has_its_lines_as_its_frames_drawing() {
     doc.open_group_session(g).unwrap();
     assert_eq!(doc.session_frame_sketches(), vec![s]);
 }
+
+/// A line drawn inside a group opened within a component session, kept by
+/// the group at its close, then unwound to an empty document and replayed
+/// (twice): the replayed line is held by the group in the session's world
+/// frame at its first-pass place, not left in the definition's frame by
+/// Make Component's redo while its creation was undone, and folds into
+/// the definition at its first-pass local place.
+#[test]
+fn a_line_kept_by_a_group_inside_a_component_session_replays_in_the_session_frame() {
+    let pts = |doc: &Document, s: kernel::SketchId| -> Vec<Point3> {
+        doc.sketch(s)
+            .unwrap()
+            .vertices()
+            .values()
+            .map(|v| v.position)
+            .collect()
+    };
+    let same = |a: &[Point3], b: &[Point3]| {
+        a.len() == b.len()
+            && a.iter()
+                .all(|x| b.iter().any(|y| x.approx_eq(*y, kernel::tol::POINT_MERGE)))
+    };
+    let mut doc = Document::new();
+    let a = box_at(&mut doc, 0.0);
+    let (g, _) = doc.group_nodes(&[NodeId::Object(a)]).unwrap();
+    let (comp, inst, _) = doc.make_component(&[NodeId::Group(g)]).unwrap();
+    let shift = kernel::Transform::translation(kernel::Vec3::new(2.0, 0.0, 0.0));
+    doc.transform_instance(inst, &shift).unwrap();
+    doc.open_explode_session(inst).unwrap();
+    doc.open_group_session(g).unwrap();
+    let s = drawn_line(&mut doc, 10.0);
+    doc.close_group_session().unwrap();
+    assert_eq!(doc.sketch_owner_group(s), Some(g));
+    let world = pts(&doc, s);
+    doc.close_explode_session().unwrap();
+    let local = pts(&doc, s);
+    let moved_back: Vec<Point3> = world
+        .iter()
+        .map(|&q| q - kernel::Vec3::new(2.0, 0.0, 0.0))
+        .collect();
+    assert!(same(&local, &moved_back), "folded in at its local place");
+
+    let assert_closed = |doc: &Document| {
+        assert!(doc.session_stack().is_empty());
+        assert_eq!(doc.sketch_owner_group(s), Some(g));
+        assert_eq!(doc.sketch_owner_component(s), Some(comp));
+        assert!(same(&pts(doc, s), &local));
+        let back = Document::load(&doc.save()).unwrap();
+        let comps = back.component_ids();
+        assert_eq!(comps.len(), 1);
+        let held = back.def_member_sketches(comps[0]).unwrap();
+        assert_eq!(held.len(), 1, "the reloaded definition holds the line");
+        assert!(
+            back.sketch_owner_group(held[0]).is_some(),
+            "held by the reloaded group"
+        );
+        assert_eq!(back.sketch_owner_component(held[0]), Some(comps[0]));
+        assert!(same(&pts(&back, held[0]), &local));
+    };
+    assert_closed(&doc);
+
+    for _ in 0..2 {
+        let mut saved = false;
+        while doc.can_undo() {
+            doc.undo().unwrap();
+            if !saved && doc.session_stack().is_empty() {
+                assert!(!doc.sketch_ids().contains(&s));
+                let back = Document::load(&doc.save()).unwrap();
+                assert!(back.sketch_ids().is_empty(), "no world drawing");
+                for bg in back.group_ids() {
+                    assert!(back.group_member_sketches(bg).is_empty());
+                }
+                for c in back.component_ids() {
+                    assert!(back.def_member_sketches(c).unwrap().is_empty());
+                }
+                saved = true;
+            }
+        }
+        assert!(saved, "the unwind passed the session's open");
+        while doc.can_redo() {
+            doc.redo().unwrap();
+        }
+        assert_closed(&doc);
+        doc.undo().unwrap();
+        assert_eq!(doc.session_stack(), vec![NodeId::Instance(inst)]);
+        assert_eq!(doc.sketch_owner_group(s), Some(g));
+        assert_eq!(
+            doc.sketch_owner_component(s),
+            None,
+            "held by a surfaced group, the line is world drawing"
+        );
+        assert!(doc.sketch_ids().contains(&s));
+        assert!(same(&pts(&doc, s), &world));
+        doc.redo().unwrap();
+        assert_closed(&doc);
+    }
+}

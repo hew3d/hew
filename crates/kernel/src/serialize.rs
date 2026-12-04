@@ -1523,6 +1523,27 @@ impl Object {
         material_dense: &impl Fn(MaterialId) -> u32,
         version: u32,
     ) -> Vec<u8> {
+        // The reader rebuilds each edge from the directed vertex pair its
+        // loops traverse, so a pair two half-edges share would write a
+        // buffer that never reopens. Fail here, at the save, in tests and
+        // fuzzers, naming the pair, rather than at the next load.
+        #[cfg(debug_assertions)]
+        {
+            let mut pairs: Vec<(crate::ids::VertexId, crate::ids::VertexId)> = self
+                .half_edges
+                .values()
+                .map(|he| (he.origin, self.half_edges[he.next].origin))
+                .collect();
+            pairs.sort_unstable();
+            if let Some(w) = pairs.windows(2).find(|w| w[0] == w[1]) {
+                let (a, b) = w[0];
+                panic!(
+                    "encode: two half-edges run {a:?} -> {b:?} ({:?} -> {:?}); \
+                     the buffer would not reopen",
+                    self.vertices[a].position, self.vertices[b].position
+                );
+            }
+        }
         let version = if self.has_curve_geometry() {
             version.max(CURVES_GEOMETRY_VERSION)
         } else if self.has_element_attrs() {

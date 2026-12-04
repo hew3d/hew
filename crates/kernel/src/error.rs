@@ -142,6 +142,16 @@ pub enum TopologyError {
         /// The offending edge.
         edge: EdgeId,
     },
+    /// Two edges join the same two vertices: one straight segment held by
+    /// more than two faces. The file format stores faces as vertex loops
+    /// and rebuilds each edge from the vertex pair its loops traverse, so
+    /// such an object would save bytes that never reopen.
+    EdgesShareEndpoints {
+        /// One of the two edges.
+        edge: EdgeId,
+        /// The other edge between the same two vertices.
+        other: EdgeId,
+    },
     /// A face's inner (hole) loop lies entirely outside the face's outer
     /// boundary: the hole belongs to some other region of the plane, so the
     /// face's ring structure does not describe its geometry.
@@ -278,6 +288,9 @@ impl std::fmt::Display for TopologyError {
             }
             EdgeWithinOneFace { edge } => {
                 write!(f, "both sides of edge {edge:?} lie on one face")
+            }
+            EdgesShareEndpoints { edge, other } => {
+                write!(f, "edges {edge:?} and {other:?} join the same two vertices")
             }
             HoleOutsideFace { face, loop_id } => {
                 write!(

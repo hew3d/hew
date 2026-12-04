@@ -10,13 +10,41 @@ use slotmap::SecondaryMap;
 use crate::error::TopologyError;
 use crate::topo::{LoopKind, Object, WatertightState};
 
+/// One edge keyed by its endpoints, lower vertex first.
+type JoinedPair = (
+    crate::ids::VertexId,
+    crate::ids::VertexId,
+    crate::ids::EdgeId,
+);
+
+fn joined_pair(
+    a: crate::ids::VertexId,
+    b: crate::ids::VertexId,
+    e: crate::ids::EdgeId,
+) -> JoinedPair {
+    if a < b { (a, b, e) } else { (b, a, e) }
+}
+
+/// The first two distinct edges in `pairs` that join the same two
+/// vertices, if any. Sorts `pairs` (O(n log n) whatever a vertex's
+/// valence); an edge listed more than once is one edge.
+fn first_shared_endpoints(
+    pairs: &mut [JoinedPair],
+) -> Option<(crate::ids::EdgeId, crate::ids::EdgeId)> {
+    pairs.sort_unstable();
+    pairs.windows(2).find_map(|w| {
+        (w[0].0 == w[1].0 && w[0].1 == w[1].1 && w[0].2 != w[1].2).then_some((w[1].2, w[0].2))
+    })
+}
+
 impl Object {
     /// Checks all structural invariants, returning the first violation found.
     ///
     /// Invariants: every stored handle resolves; `next`/`prev` are mutually
     /// inverse; twins are a proper involution agreeing with their edge and
     /// with vertex incidence; every half-edge lies in exactly one loop and
-    /// every loop closes; edges and half-edges agree about each other; loops
+    /// every loop closes; edges and half-edges agree about each other, and
+    /// no two edges join the same two vertices; loops
     /// and faces agree about each other; every loop is simple (no vertex
     /// twice), and loops of one face share at most isolated vertices, never
     /// an edge (no edge has both sides on one face); face boundaries lie on their stored
@@ -110,6 +138,21 @@ impl Object {
         for (e, edge) in &self.edges {
             self.validate_edge(e, edge)?;
         }
+        // No two edges join the same two vertices: a straight segment is
+        // one edge, bounded by at most two faces. The file stores loops of
+        // vertex indices and the loader rebuilds each edge from the vertex
+        // pair, so a second edge there would save but never reopen.
+        let mut joined: Vec<JoinedPair> = self
+            .edges
+            .iter()
+            .map(|(e, edge)| {
+                let he = &self.half_edges[edge.half_edge];
+                joined_pair(he.origin, self.half_edges[he.next].origin, e)
+            })
+            .collect();
+        if let Some((edge, other)) = first_shared_endpoints(&mut joined) {
+            return Err(TopologyError::EdgesShareEndpoints { edge, other });
+        }
 
         // Loops and faces agree; face boundaries are planar.
         for (f, face) in &self.faces {
@@ -183,7 +226,8 @@ impl Object {
     /// broken, for an object that was valid before the edit and changed
     /// only there: each listed face, its loops, their half-edges and the
     /// twins across them (the neighbours' sides of the seams), the edges of
-    /// both, the vertices on the loops, the face's shell membership, and
+    /// both (none joining the same two vertices as any other edge at its
+    /// endpoints), the vertices on the loops, the face's shell membership, and
     /// the watertight flag of a closed object. The same per-element checks
     /// as the whole-object pass, in the same order per element, so a
     /// violation there is reported with the same error. Callers that edited
@@ -284,11 +328,32 @@ impl Object {
             .collect();
         edges.sort_unstable();
         edges.dedup();
-        for e in edges {
+        for &e in &edges {
             let edge = self.edges.get(e).ok_or(TopologyError::DanglingHandle {
                 context: "half-edge edge",
             })?;
             self.validate_edge(e, edge)?;
+        }
+        // No two edges join the same two vertices: each edge of the faces
+        // against every edge at its endpoints, changed or not (one pass
+        // over the half-edges, keeping those that leave an endpoint).
+        let mut ends: SecondaryMap<crate::ids::VertexId, ()> = SecondaryMap::new();
+        for &e in &edges {
+            let he = &self.half_edges[self.edges[e].half_edge];
+            ends.insert(he.origin, ());
+            ends.insert(self.half_edges[he.next].origin, ());
+        }
+        let mut joined: Vec<JoinedPair> = self
+            .half_edges
+            .values()
+            .filter(|he| ends.contains_key(he.origin))
+            .filter_map(|he| {
+                let dest = self.half_edges.get(he.next)?.origin;
+                Some(joined_pair(he.origin, dest, he.edge))
+            })
+            .collect();
+        if let Some((edge, other)) = first_shared_endpoints(&mut joined) {
+            return Err(TopologyError::EdgesShareEndpoints { edge, other });
         }
         for &f in faces {
             self.validate_face(f, &self.faces[f])?;
@@ -1292,6 +1357,82 @@ pub(crate) mod tests {
             "{:?}",
             obj.validate()
         );
+    }
+
+    /// Two open triangles laid on one segment (0,0,0)-(1,0,0), each with
+    /// its own edge there and both rooted on the same two vertices: every
+    /// link holds, and the segment is two edges, which a file's vertex
+    /// loops cannot tell apart. `same_way` runs both along the segment in
+    /// the same direction (the second triangle below it, facing down);
+    /// otherwise in opposite directions.
+    fn two_triangles_on_one_segment(same_way: bool) -> Object {
+        let (a, b) = (Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0));
+        let second = if same_way { [a, b] } else { [b, a] };
+        let p = [
+            a,
+            b,
+            Point3::new(0.0, 1.0, 0.0),
+            second[0],
+            second[1],
+            Point3::new(0.0, -1.0, 0.0),
+        ];
+        let mut obj = Object::from_polygons(&p, &[vec![0, 1, 2], vec![3, 4, 5]]).unwrap();
+        assert_eq!(obj.validate(), Ok(()));
+        for q in [a, b] {
+            let ids: Vec<crate::ids::VertexId> = obj
+                .vertices
+                .iter()
+                .filter(|(_, v)| v.position == q)
+                .map(|(id, _)| id)
+                .collect();
+            let (keep, gone) = (ids[0], ids[1]);
+            for he in obj.half_edges.values_mut() {
+                if he.origin == gone {
+                    he.origin = keep;
+                }
+            }
+            obj.vertices.remove(gone);
+        }
+        obj
+    }
+
+    #[test]
+    fn validator_catches_two_edges_joining_the_same_vertices() {
+        let obj = two_triangles_on_one_segment(false);
+        assert!(
+            matches!(
+                obj.validate(),
+                Err(TopologyError::EdgesShareEndpoints { .. })
+            ),
+            "{:?}",
+            obj.validate()
+        );
+        // The local pass, given either face alone, finds the duplicate it
+        // makes with the other, unlisted one.
+        for f in obj.faces.keys() {
+            assert!(
+                matches!(
+                    obj.validate_local(&[f]),
+                    Err(TopologyError::EdgesShareEndpoints { .. })
+                ),
+                "{:?}",
+                obj.validate_local(&[f])
+            );
+        }
+    }
+
+    /// The same two edges both running (0,0,0) -> (1,0,0): debug builds
+    /// refuse to write the buffer, which would never reopen.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "the buffer would not reopen")]
+    fn encoding_a_repeated_directed_vertex_pair_panics_in_debug() {
+        let obj = two_triangles_on_one_segment(true);
+        assert!(matches!(
+            obj.validate(),
+            Err(TopologyError::EdgesShareEndpoints { .. })
+        ));
+        let _ = obj.encode(&|_| 0);
     }
 
     #[test]

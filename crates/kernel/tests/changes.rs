@@ -907,3 +907,78 @@ proptest! {
         }
     }
 }
+
+/// A close that moves a baked part's lock onto the linked set it folds
+/// into names, as a Lock does, every record whose flag flipped: the set
+/// and the part. Its undo names them too. The close commits through the
+/// lock audit with the set locked, which must not count its own lock move
+/// as an edit of something frozen.
+#[test]
+fn a_close_that_moves_a_lock_names_the_set_and_the_part() {
+    let mut doc = Document::new();
+    let a = boxed(&mut doc, 0.0);
+    let b = boxed(&mut doc, 3.0);
+    let (part, _, _) = doc.make_component(&[NodeId::Object(a)]).unwrap();
+    doc.set_nodes_locked(&[NodeId::Object(a)], true).unwrap();
+    let (set, copy, _) = doc.wrap_linked(NodeId::Object(b)).unwrap();
+    doc.open_explode_session(copy).unwrap();
+    let (placed, _) = doc
+        .place_instance(part, Transform::translation(Vec3::new(1.0, 2.0, 0.0)))
+        .unwrap();
+    let (baked, _) = doc.explode_instance(placed).unwrap();
+    doc.close_explode_session().unwrap();
+    assert!(doc.component_locked(set));
+    let r = last(&doc);
+    let modified = names(&r.changes.modified);
+    assert!(
+        modified.contains(&EntityRef::Component(set)),
+        "{modified:?}"
+    );
+    assert!(
+        modified.contains(&EntityRef::Object(baked[0])),
+        "{modified:?}"
+    );
+    doc.undo().unwrap();
+    let modified = names(&last(&doc).changes.modified);
+    assert!(
+        modified.contains(&EntityRef::Component(set)),
+        "{modified:?}"
+    );
+    assert!(
+        modified.contains(&EntityRef::Object(baked[0])),
+        "{modified:?}"
+    );
+}
+
+/// Marking a definition linked moves a member's lock onto it in the same
+/// entry, and the change names both flags that flipped.
+#[test]
+fn marking_a_definition_linked_names_the_lock_it_moves() {
+    let mut doc = Document::new();
+    let a = boxed(&mut doc, 0.0);
+    let b = boxed(&mut doc, 3.0);
+    let (def, _, _) = doc
+        .make_component(&[NodeId::Object(a), NodeId::Object(b)])
+        .unwrap();
+    doc.set_nodes_locked(&[NodeId::Object(a)], true).unwrap();
+    doc.attr_set(
+        AttrTarget::Entity(EntityRef::Component(def)),
+        "hew",
+        "linked",
+        AttrValue::Bool(true),
+    )
+    .unwrap();
+    let modified = names(&last(&doc).changes.modified);
+    assert!(
+        modified.contains(&EntityRef::Component(def)),
+        "{modified:?}"
+    );
+    assert!(modified.contains(&EntityRef::Object(a)), "{modified:?}");
+    doc.undo().unwrap();
+    let modified = names(&last(&doc).changes.modified);
+    assert!(
+        modified.contains(&EntityRef::Component(def)),
+        "{modified:?}"
+    );
+    assert!(modified.contains(&EntityRef::Object(a)), "{modified:?}");
+}

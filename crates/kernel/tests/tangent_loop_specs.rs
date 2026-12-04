@@ -562,6 +562,324 @@ fn pulling_the_disc_then_the_parent_stacks_and_undoes() {
     assert_eq!(w.doc.save(), bytes0);
 }
 
+/// What a push/pull is expected to do, recorded from the kernel's behavior
+/// so that a change either way is noticed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Expect {
+    /// Commits a result that validates, stays watertight, reopens from its
+    /// saved bytes, and undoes exactly.
+    Succeeds,
+    /// Refused typed (`NonManifoldResult`), the document untouched: its
+    /// bytes, state hash, and undo and redo depths.
+    Refused,
+}
+
+/// Push/pulls `face` of `id` by each of `distances` with a plain `PushPull`
+/// (the app's route for a face that holds a hole) and checks the outcome
+/// is `expect`.
+fn push_expecting(
+    doc: &mut Document,
+    id: ObjectId,
+    face: FaceId,
+    distances: &[f64],
+    expect: Expect,
+) {
+    for &d in distances {
+        let before = (
+            doc.save(),
+            doc.state_hash(),
+            doc.undo_depth(),
+            doc.redo_depth(),
+        );
+        let result = doc
+            .apply_object_op(id, KernelOp::PushPull { face, distance: d })
+            .map(|_| ());
+        match (expect, result) {
+            (Expect::Succeeds, Ok(())) => {
+                let obj = doc.object(id).expect("the object");
+                obj.validate().expect("the result validates");
+                assert_eq!(obj.watertight(), WatertightState::Watertight);
+                assert_reopens(&doc.save());
+                doc.undo().expect("undo");
+                assert_eq!(doc.save(), before.0, "push by {d}: undo restores the bytes");
+                assert_eq!(doc.state_hash(), before.1, "push by {d}: and the state");
+                assert_eq!(
+                    doc.undo_depth(),
+                    before.2,
+                    "push by {d}: and the undo depth"
+                );
+            }
+            (
+                Expect::Refused,
+                Err(kernel::DocumentError::Op(kernel::KernelOpError::PushPull(
+                    kernel::PushPullError::NonManifoldResult,
+                ))),
+            ) => {
+                let after = (
+                    doc.save(),
+                    doc.state_hash(),
+                    doc.undo_depth(),
+                    doc.redo_depth(),
+                );
+                assert_eq!(after, before, "push by {d}: the document is as it was");
+            }
+            (expect, got) => panic!("push by {d}: expected {expect:?}, got {got:?}"),
+        }
+    }
+}
+
+/// A 24-gon of radius `r` on `face` of `id`, its vertex 0 exactly at the
+/// point `t` of the way along the face's outer-loop edge `a`-`b`, the rest
+/// inside the face: a circle tangent to that edge, drawn as the Circle
+/// tool draws one. Returns the face around the touching hole it leaves.
+fn draw_tangent_circle(
+    doc: &mut Document,
+    id: ObjectId,
+    face: FaceId,
+    (a, b): (Point3, Point3),
+    t: f64,
+    r: f64,
+) -> FaceId {
+    let obj = doc.object(id).expect("the object");
+    let normal = obj.faces()[face].plane.normal();
+    let touch = a + (b - a) * t;
+    let inward = normal
+        .cross((b - a).normalized().expect("a side"))
+        .normalized()
+        .expect("inward");
+    let center = touch + inward * r;
+    let start = inward * -1.0;
+    let across = normal.cross(start);
+    let mut circle: Vec<Point3> = (0..24)
+        .map(|k| {
+            let ang = std::f64::consts::TAU * k as f64 / 24.0;
+            center + start * (r * trig::cos(ang)) + across * (r * trig::sin(ang))
+        })
+        .collect();
+    circle[0] = touch;
+    draw_loop(
+        doc,
+        None,
+        id,
+        face,
+        &circle,
+        Some(CurveGeom { center, radius: r }),
+    )
+    .expect("the tangent circle");
+    let obj = doc.object(id).expect("the object");
+    obj.faces()
+        .iter()
+        .find(|(_, f)| {
+            (f.plane.normal() - normal).length() < 1e-9
+                && f.inner_loops.len() == 1
+                && obj.loop_positions(f.outer_loop).any(|p| p == touch)
+        })
+        .map(|(f, _)| f)
+        .expect("the face around the touching hole")
+}
+
+/// The prism `ring` (on the sketch plane through the origin with normal
+/// `normal`) extrudes by `depth`.
+fn prism(doc: &mut Document, normal: Vec3, ring: &[Point3], depth: f64) -> ObjectId {
+    let plane = Plane::from_point_normal(Point3::new(0.0, 0.0, 0.0), normal).expect("unit normal");
+    let s = doc.add_sketch(plane);
+    doc.begin_sketch_gesture(s).expect("gesture opens");
+    {
+        let sk = doc.sketch_mut(s).expect("sketch");
+        for k in 0..ring.len() {
+            sk.add_segment(ring[k], ring[(k + 1) % ring.len()])
+                .expect("segment");
+        }
+    }
+    doc.end_sketch_gesture(s).expect("gesture closes");
+    let region = doc.sketch(s).expect("sketch").regions().keys().next();
+    doc.extrude_region(s, region.expect("a region"), depth)
+        .expect("the prism")
+        .0
+}
+
+/// The outer-loop edge of `face` whose two ends both satisfy `on`.
+fn edge_where(
+    doc: &Document,
+    id: ObjectId,
+    face: FaceId,
+    on: impl Fn(Point3) -> bool,
+) -> (Point3, Point3) {
+    let obj = doc.object(id).expect("the object");
+    let ring: Vec<Point3> = obj.loop_positions(obj.faces()[face].outer_loop).collect();
+    let n = ring.len();
+    (0..n)
+        .map(|k| (ring[k], ring[(k + 1) % n]))
+        .find(|&(a, b)| on(a) && on(b))
+        .expect("the edge")
+}
+
+/// The face of `id` whose plane normal satisfies `pick`.
+fn face_where(doc: &Document, id: ObjectId, pick: impl Fn(Vec3) -> bool) -> FaceId {
+    let obj = doc.object(id).expect("the object");
+    obj.faces()
+        .iter()
+        .find(|(_, f)| pick(f.plane.normal()))
+        .map(|(f, _)| f)
+        .expect("the face")
+}
+
+// A face whose loops share a vertex, each loop with a wall to raise at it
+// (a hole edge, or an outer edge beside a coplanar or slanted face):
+// pushing the face would raise one vertical at the shared vertex per loop,
+// two edges between the same two vertices. The sweep's contact guard
+// caught most such results; the one it missed (a tapered side, below)
+// validated in memory, and its saved file never reopened, the loader
+// rebuilding edges from vertex pairs ("dangling handle: half-edge edge").
+// The wall builder refuses every such push now. Where the shared vertex
+// is a wall corner in one loop only, the push succeeds.
+
+/// A box tapered by Deform, a circle tangent to the foot of its slanted
+/// +y side, and that side pulled out: the fuzz find, without the harness.
+#[test]
+fn pulling_a_tapered_side_with_a_circle_tangent_to_its_foot_is_refused() {
+    let (x0, y0, dx, dy, h) = (
+        0.0,
+        -1.405756466475738,
+        3.188385948362555,
+        5.291538450780271,
+        0.9656615024837073,
+    );
+    let mut doc = Document::new();
+    let foot = [
+        Point3::new(x0, y0, 0.0),
+        Point3::new(x0 + dx, y0, 0.0),
+        Point3::new(x0 + dx, y0 + dy, 0.0),
+        Point3::new(x0, y0 + dy, 0.0),
+    ];
+    let id = prism(&mut doc, Vec3::new(0.0, 0.0, 1.0), &foot, h);
+    // The origin rounded as the harness rounds it (the midpoint of the
+    // box's extent): a last-bit difference in the taper hands the result
+    // to the sweep's contact guard, which then refuses it on its own.
+    let frame = kernel::deform::DeformFrame {
+        origin: Point3::new(0.5 * (x0 + (x0 + dx)), 0.5 * (y0 + (y0 + dy)), 0.0),
+        axis: Vec3::new(0.0, 0.0, 1.0),
+        u: Vec3::new(1.0, 0.0, 0.0),
+        length: h,
+    };
+    let taper = kernel::deform::DeformSpec::Taper {
+        frame,
+        ratio: 1.0 - 0.5696025927314007 / 2.0,
+        stations: None,
+    };
+    doc.deform(id, &taper).expect("the taper");
+
+    // The slanted +y side and its foot, and the radius the fuzz harness
+    // picks: a share of the touch point's clearance to the rest of the
+    // boundary.
+    let side = face_where(&doc, id, |n| n.y > 0.5 && n.z > 0.5);
+    let (a, b) = edge_where(&doc, id, side, |p| p.z == 0.0);
+    let t = 0.6312504704238264;
+    let touch = a + (b - a) * t;
+    let obj = doc.object(id).expect("the box");
+    let ring: Vec<Point3> = obj.loop_positions(obj.faces()[side].outer_loop).collect();
+    let n = ring.len();
+    let clearance = (0..n)
+        .map(|k| (ring[k], ring[(k + 1) % n]))
+        .filter(|&(p, q)| (p, q) != (a, b))
+        .map(|(p, q)| {
+            let d = q - p;
+            let u = ((touch - p).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+            (touch - (p + d * u)).length()
+        })
+        .fold(f64::INFINITY, f64::min)
+        .min((b - a).length() * t.min(1.0 - t));
+    let r = 0.4 * 0.8107193887646101 * clearance;
+    let side = draw_tangent_circle(&mut doc, id, side, (a, b), t, r);
+    push_expecting(&mut doc, id, side, &[2.8902503926332503], Expect::Refused);
+}
+
+/// The mixed case beside a slanted face: a prism whose top runs between a
+/// vertical side and a slanted one, a circle tangent to the vertical
+/// side's top edge. At the touch the top's outer loop turns between two
+/// transverse edges (the side stretches to follow) and only the hole's
+/// corner raises a wall, while the slanted side takes a wall of its own:
+/// one vertical at the touch, and the push succeeds either way.
+#[test]
+fn pushing_a_top_beside_a_slanted_side_with_a_circle_tangent_to_a_vertical_one_succeeds() {
+    let mut doc = Document::new();
+    let profile = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(1.5, 0.0, 1.0),
+        Point3::new(0.0, 0.0, 1.0),
+    ];
+    let id = prism(&mut doc, Vec3::new(0.0, -1.0, 0.0), &profile, 2.0);
+    let top = face_where(&doc, id, |n| n.z > 0.9);
+    let edge = edge_where(&doc, id, top, |p| p.x == 0.0);
+    let top = draw_tangent_circle(&mut doc, id, top, edge, 0.5, 0.3);
+    push_expecting(&mut doc, id, top, &[0.25, -0.25], Expect::Succeeds);
+}
+
+#[test]
+fn pushing_a_sub_face_with_a_hole_tangent_to_its_edge_is_refused() {
+    let mut w = top_2x2();
+    let seed = w.face;
+    let rect = w.rect(0.25, 0.25, 1.5, 1.0);
+    let sub = draw_and_check(&mut w, seed, rect, None);
+    let (ring, g) = tool_circle(&w, 1.0, 0.5, 1.0, 0.25);
+    draw_and_check(&mut w, sub, ring, Some(g));
+    let rect_face = face_at(&w, 0.3, 1.2);
+    assert_eq!(w.obj().faces()[rect_face].inner_loops.len(), 1);
+    let id = w.id;
+    push_expecting(&mut w.doc, id, rect_face, &[0.25, -0.25], Expect::Refused);
+}
+
+#[test]
+fn pushing_a_half_with_a_circle_tangent_to_the_cut_is_refused() {
+    let mut w = top_2x2();
+    let top = w.face;
+    let cut = vec![w.at(1.0, 0.0), w.at(1.0, 2.0)];
+    split_and_check(&mut w, top, cut);
+    let half = face_at(&w, 0.2, 0.2);
+    let (ring, g) = tool_circle(&w, 0.7, 1.0, 1.0, 1.0);
+    draw_and_check(&mut w, half, ring, Some(g));
+    let half = face_at(&w, 0.2, 0.2);
+    assert_eq!(w.obj().faces()[half].inner_loops.len(), 1);
+    let id = w.id;
+    push_expecting(&mut w.doc, id, half, &[0.25, -0.25], Expect::Refused);
+}
+
+#[test]
+fn pushing_a_face_with_two_touching_circles_is_refused() {
+    let mut w = top_2x2();
+    let r = 0.3;
+    let (a, ga) = (w.ring(0.6, 1.0, r, 24, 0.0), w.circle_geom(0.6, 1.0, r));
+    let mut b = w.ring(1.2, 1.0, r, 24, 0.0);
+    b[12] = a[0];
+    let gb = w.circle_geom(1.2, 1.0, r);
+    let seed = w.face;
+    draw_and_check(&mut w, seed, a, Some(ga));
+    let seed = face_at(&w, 1.8, 1.8);
+    draw_and_check(&mut w, seed, b, Some(gb));
+    let top = face_at(&w, 1.8, 1.8);
+    assert_eq!(w.obj().faces()[top].inner_loops.len(), 2);
+    let id = w.id;
+    push_expecting(&mut w.doc, id, top, &[0.25, -0.25], Expect::Refused);
+}
+
+#[test]
+fn pushing_a_face_with_a_circle_touching_an_imprint_corner_is_refused() {
+    let mut w = top_2x2();
+    let seed = w.face;
+    let rect = w.rect(0.5, 0.5, 1.0, 1.0);
+    draw_and_check(&mut w, seed, rect, None);
+    let mut ring = w.ring(1.7, 1.5, 0.2, 24, PI);
+    ring[0] = w.at(1.5, 1.5);
+    let g = w.circle_geom(1.7, 1.5, 0.2);
+    let seed = face_at(&w, 1.9, 0.2);
+    draw_and_check(&mut w, seed, ring, Some(g));
+    let top = face_at(&w, 1.9, 0.2);
+    assert_eq!(w.obj().faces()[top].inner_loops.len(), 2);
+    let id = w.id;
+    push_expecting(&mut w.doc, id, top, &[0.25, -0.25], Expect::Refused);
+}
+
 // ------------------------------------------------------------- 3. erase
 
 #[test]

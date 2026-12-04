@@ -1257,3 +1257,261 @@ proptest! {
         prop_assert_eq!(doc.state_hash(), after);
     }
 }
+
+/// Redoing a Make Unique reveals the copies it made and nothing else. A
+/// solid drawn into the private copy afterwards, undone, and then dropped
+/// from the redo stack by another edit stays hidden in the definition's
+/// member list; a full undo past the Make Unique and a redo of it must
+/// not bring that solid back, live or in the saved file.
+#[test]
+fn redo_of_make_unique_does_not_revive_an_undone_member() {
+    let mut doc = Document::new();
+    let bx = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.5);
+    let (_, inst) = make_component_of(&mut doc, &[NodeId::Object(bx)]);
+    let (new_def, _) = doc.make_unique(inst).expect("make unique");
+    let live_after_unique = doc.live_object_ids();
+    let copy = match doc.def_member_nodes(new_def).unwrap()[..] {
+        [NodeId::Object(o)] => o,
+        ref other => panic!("one copied box, got {other:?}"),
+    };
+
+    let (sid, _) = doc
+        .begin_sketch_on_plane_in_instance(inst, ground())
+        .expect("sketch in the private copy");
+    let rect = [
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(3.0, 0.0, 0.0),
+        Point3::new(3.0, 1.0, 0.0),
+        Point3::new(2.0, 1.0, 0.0),
+    ];
+    {
+        let sk = doc.sketch_mut(sid).expect("sketch is live");
+        for k in 0..4 {
+            sk.add_segment(rect[k], rect[(k + 1) % 4]).expect("segment");
+        }
+    }
+    let region = doc.extrudable_regions(sid).expect("sketch is live")[0];
+    let (drawn, _) = doc
+        .extrude_region_in_instance(inst, sid, region, -1.0)
+        .expect("extrude in the private copy");
+    assert!(
+        doc.def_member_nodes(new_def)
+            .unwrap()
+            .contains(&NodeId::Object(drawn))
+    );
+
+    doc.undo().expect("undo the extrusion");
+    assert!(doc.object(drawn).is_none(), "undo hides the drawn solid");
+    // Any edit clears the redo stack: the extrusion can never come back.
+    doc.add_guide_line(Point3::ORIGIN, Vec3::new(1.0, 0.0, 0.0))
+        .expect("guide");
+    assert!(!doc.can_redo());
+
+    doc.undo().expect("undo the guide");
+    doc.undo().expect("undo make unique");
+    doc.redo().expect("redo make unique");
+
+    let check = |doc: &Document| {
+        assert!(
+            doc.object(copy).is_some(),
+            "the box Make Unique copied is live"
+        );
+        assert!(
+            doc.object(drawn).is_none(),
+            "redoing Make Unique revived a member whose creation was undone and discarded"
+        );
+        assert_eq!(doc.live_object_ids(), live_after_unique);
+        let reloaded = Document::load(&doc.save()).expect("reload");
+        assert_eq!(reloaded.live_object_ids().len(), live_after_unique.len());
+    };
+    check(&doc);
+
+    // A second cycle of the same entry lands in the same place.
+    doc.undo().expect("undo make unique again");
+    assert!(doc.object(copy).is_none(), "undo hides the copy");
+    doc.redo().expect("redo make unique again");
+    check(&doc);
+}
+
+/// A replay redoes entries one at a time, and each depth must be the state
+/// the document had there. Copies duplicated inside a private copy, with
+/// that duplicate and the Make Unique both undone, stay hidden when the
+/// Make Unique alone is redone: they come back with the duplicate's redo.
+#[test]
+fn redo_of_make_unique_leaves_a_later_duplicate_on_the_redo_stack() {
+    let mut doc = Document::new();
+    let bx = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.5);
+    let (_, inst) = make_component_of(&mut doc, &[NodeId::Object(bx)]);
+    let (new_def, _) = doc.make_unique(inst).expect("make unique");
+    let at_unique = doc.state_hash();
+    let member = doc.def_member_nodes(new_def).unwrap()[0];
+    let (roots, _) = doc
+        .duplicate_def_members_array(
+            new_def,
+            &[member],
+            &Transform::translation(Vec3::new(0.0, 1.5, 0.0)),
+            std::num::NonZeroU32::new(2).expect("nonzero"),
+        )
+        .expect("duplicate inside the private copy");
+    let at_duplicate = doc.state_hash();
+    let copies: Vec<ObjectId> = roots
+        .iter()
+        .map(|&n| match n {
+            NodeId::Object(o) => o,
+            other => panic!("a box member duplicates as an object, got {other:?}"),
+        })
+        .collect();
+
+    doc.undo().expect("undo the duplicate");
+    doc.undo().expect("undo make unique");
+    doc.redo().expect("redo make unique");
+    for &o in &copies {
+        assert!(
+            doc.object(o).is_none(),
+            "redoing Make Unique revealed a copy the duplicate's redo owns"
+        );
+    }
+    assert_eq!(doc.state_hash(), at_unique, "the state after Make Unique");
+
+    doc.redo().expect("redo the duplicate");
+    for &o in &copies {
+        assert!(
+            doc.object(o).is_some(),
+            "the duplicate's redo reveals its copies"
+        );
+    }
+    assert_eq!(
+        doc.state_hash(),
+        at_duplicate,
+        "the state after the duplicate"
+    );
+}
+
+/// Draws a 1 x 1 square at `(x, y)` on the ground into `inst`'s
+/// definition as the app does, one gesture, and extrudes it `h`: two
+/// undo entries. Returns the new member.
+fn draw_into_instance(doc: &mut Document, inst: InstanceId, x: f64, y: f64, h: f64) -> ObjectId {
+    let (sid, _) = doc
+        .begin_sketch_on_plane_in_instance(inst, ground())
+        .expect("sketch in the definition");
+    let to_local = doc
+        .instance_pose(inst)
+        .expect("pose")
+        .inverse()
+        .expect("invertible");
+    let c = [(x, y), (x + 1.0, y), (x + 1.0, y + 1.0), (x, y + 1.0)]
+        .map(|(a, b)| to_local.apply_point(Point3::new(a, b, 0.0)));
+    doc.begin_sketch_gesture(sid).expect("gesture opens");
+    {
+        let sk = doc.sketch_mut(sid).expect("sketch is live");
+        for k in 0..4 {
+            sk.add_segment(c[k], c[(k + 1) % 4]).expect("segment");
+        }
+    }
+    doc.end_sketch_gesture(sid).expect("gesture closes");
+    let region = doc.extrudable_regions(sid).expect("sketch is live")[0];
+    doc.extrude_region_in_instance(inst, sid, region, h)
+        .expect("extrude in the definition")
+        .0
+}
+
+/// Redoing Make Unique reveals every kind of copy it made: a member
+/// object, a member group with the object inside it, and a member
+/// instance, each by id, while a member drawn into the copy later, undone,
+/// and dropped from the redo stack stays hidden.
+#[test]
+fn redo_of_make_unique_reveals_copied_groups_and_instances_too() {
+    let mut doc = Document::new();
+    let a = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.5);
+    let b = extrude_box(&mut doc, 2.0, 0.0, 3.0, 1.0, 0.5);
+    let c = extrude_box(&mut doc, 4.0, 0.0, 5.0, 1.0, 0.5);
+    let d = extrude_box(&mut doc, 6.0, 0.0, 7.0, 1.0, 0.5);
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Object(b), NodeId::Object(c)])
+        .expect("group");
+    let (_, inner) = make_component_of(&mut doc, &[NodeId::Object(d)]);
+    let (_, inst) = make_component_of(
+        &mut doc,
+        &[NodeId::Object(a), NodeId::Group(g), NodeId::Instance(inner)],
+    );
+    let (new_def, _) = doc.make_unique(inst).expect("make unique");
+    let at_unique = doc.state_hash();
+
+    let members = doc.def_member_nodes(new_def).expect("live");
+    let (mut objects, mut groups, mut instances) = (Vec::new(), Vec::new(), Vec::new());
+    for &m in &members {
+        match m {
+            NodeId::Object(o) => objects.push(o),
+            NodeId::Group(g) => groups.push(g),
+            NodeId::Instance(i) => instances.push(i),
+        }
+    }
+    assert_eq!((objects.len(), groups.len(), instances.len()), (1, 1, 1));
+    let children: Vec<ObjectId> = doc
+        .group_members(groups[0])
+        .expect("live")
+        .into_iter()
+        .map(|n| match n {
+            NodeId::Object(o) => o,
+            other => panic!("the copied group holds the two boxes, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(children.len(), 2);
+
+    let drawn = draw_into_instance(&mut doc, inst, 0.0, 3.0, 1.0);
+    doc.undo().expect("undo the extrusion");
+    doc.add_guide_line(Point3::ORIGIN, Vec3::new(1.0, 0.0, 0.0))
+        .expect("guide");
+    doc.undo().expect("undo the guide");
+    doc.undo().expect("undo the drawing");
+    doc.undo().expect("undo make unique");
+    assert!(doc.object(objects[0]).is_none());
+    assert!(doc.group_members(groups[0]).is_none());
+    assert!(doc.instance_def(instances[0]).is_none());
+    doc.redo().expect("redo make unique");
+
+    assert!(doc.object(objects[0]).is_some(), "the copied object");
+    assert!(doc.group_members(groups[0]).is_some(), "the copied group");
+    for &o in &children {
+        assert!(doc.object(o).is_some(), "an object inside the copied group");
+    }
+    assert!(
+        doc.instance_def(instances[0]).is_some(),
+        "the copied instance"
+    );
+    assert!(
+        doc.object(drawn).is_none(),
+        "the abandoned member stays hidden"
+    );
+    assert_eq!(doc.state_hash(), at_unique);
+}
+
+/// A member created inside the private copy by its own action comes back
+/// with that action's redo, after the Make Unique's: neither redo leans on
+/// the other to reveal it.
+#[test]
+fn a_member_drawn_into_a_private_copy_comes_back_with_its_own_redo() {
+    let mut doc = Document::new();
+    let bx = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.5);
+    let (_, inst) = make_component_of(&mut doc, &[NodeId::Object(bx)]);
+    let (new_def, _) = doc.make_unique(inst).expect("make unique");
+    let at_unique = doc.state_hash();
+    let drawn = draw_into_instance(&mut doc, inst, 2.0, 0.0, 1.0);
+    let at_drawn = doc.state_hash();
+
+    doc.undo().expect("undo the extrusion");
+    doc.undo().expect("undo the drawing");
+    doc.undo().expect("undo make unique");
+    doc.redo().expect("redo make unique");
+    assert!(doc.object(drawn).is_none());
+    assert_eq!(doc.state_hash(), at_unique);
+    doc.redo().expect("redo the drawing");
+    doc.redo().expect("redo the extrusion");
+    assert!(doc.object(drawn).is_some(), "the drawn member is live");
+    assert!(
+        doc.def_member_nodes(new_def)
+            .expect("live")
+            .contains(&NodeId::Object(drawn))
+    );
+    assert_eq!(doc.state_hash(), at_drawn);
+}

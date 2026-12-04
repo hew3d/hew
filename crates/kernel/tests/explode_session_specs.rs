@@ -2165,3 +2165,865 @@ fn a_loose_line_on_a_member_mid_session_folds_in_with_its_owner() {
     );
     Document::load(&doc.save()).expect("the closed document reopens");
 }
+
+/// Draws one free line on the ground plane, clear of every box the specs
+/// build, with the document's current frames open, and returns the sketch
+/// it landed in.
+fn draw_free_line(doc: &mut Document) -> kernel::SketchId {
+    let objects = doc.draft_participants(ground(), None);
+    let (report, _) = doc
+        .draft(ground(), None, &objects, "Line", |s| {
+            s.add_segment(Point3::new(20.0, 0.0, 0.0), Point3::new(21.0, 0.0, 0.0))
+                .map(|_| ())
+        })
+        .expect("a free line drafts");
+    report.sketches[0]
+}
+
+/// Saves `doc` and asserts the bytes reopen into the same state.
+fn reopens_unchanged(doc: &Document, what: &str) {
+    let back = Document::load(&doc.save()).unwrap_or_else(|e| panic!("{what}: {e}"));
+    assert_eq!(back.state_hash(), doc.state_hash(), "{what}");
+}
+
+/// The mid-session autosave reopens into the session-closed state.
+fn autosave_reopens_unchanged(doc: &Document) {
+    let back = Document::load(&doc.save_for_persistence()).expect("the autosave bytes reopen");
+    assert_eq!(back.state_hash(), doc.session_closed().state_hash());
+}
+
+/// Component `comp`, placed by `outer`, whose one member is group `g`
+/// holding a linked placement and a box (and, with `drawing`, a line),
+/// plus an unrelated world box that must stay out of it.
+struct UngroupFixture {
+    comp: ComponentId,
+    outer: InstanceId,
+    g: kernel::GroupId,
+    linked: InstanceId,
+    b: ObjectId,
+    outside: ObjectId,
+}
+
+fn ungroup_fixture(doc: &mut Document, drawing: bool) -> UngroupFixture {
+    let a = build_box(doc, 0.0, 0.0, 0.0, 2.0, 2.0, 1.0);
+    let b = build_box(doc, 4.0, 0.0, 0.0, 6.0, 2.0, 1.0);
+    let outside = build_box(doc, 30.0, 0.0, 0.0, 31.0, 1.0, 1.0);
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Object(a), NodeId::Object(b)])
+        .expect("group");
+    if drawing {
+        doc.open_group_session(g).expect("open group");
+        let line = draw_free_line(doc);
+        doc.close_innermost_session().expect("close group");
+        assert_eq!(
+            doc.sketch_owner_group(line),
+            Some(g),
+            "the group holds the line"
+        );
+    }
+    let (_, linked, _) = doc.wrap_linked(NodeId::Object(a)).expect("wrap");
+    let (comp, outer, _) = doc.make_component(&[NodeId::Group(g)]).expect("make");
+    UngroupFixture {
+        comp,
+        outer,
+        g,
+        linked,
+        b,
+        outside,
+    }
+}
+
+/// Opens the fixture's component, draws a box at the session's top level,
+/// runs `ungroup` on the member group, then closes. Checks the
+/// definition's exact member list, the unrelated box, the autosave and the
+/// saves, and undo/redo through the close and the ungroup.
+fn ungroup_in_session_round_trip(
+    doc: &mut Document,
+    f: &UngroupFixture,
+    ungroup: impl FnOnce(&mut Document, kernel::GroupId),
+) {
+    doc.open_explode_session(f.outer).expect("open component");
+    let drawn = build_box(doc, 0.0, 8.0, 0.0, 1.0, 9.0, 1.0);
+    let opened = doc.state_hash();
+    ungroup(doc, f.g);
+    let ungrouped = doc.state_hash();
+    autosave_reopens_unchanged(doc);
+
+    doc.close_innermost_session().expect("close component");
+    let closed = doc.state_hash();
+    assert_eq!(
+        doc.def_member_nodes(f.comp).expect("live definition"),
+        vec![
+            NodeId::Instance(f.linked),
+            NodeId::Object(f.b),
+            NodeId::Object(drawn),
+        ]
+    );
+    assert_eq!(doc.object_owner_component(f.outside), None);
+    assert_eq!(doc.node_parent(NodeId::Object(f.outside)), None);
+    reopens_unchanged(doc, "after the close");
+
+    doc.undo().expect("undo the close");
+    assert_eq!(doc.state_hash(), ungrouped);
+    doc.undo().expect("undo the ungroup");
+    assert_eq!(doc.state_hash(), opened);
+    doc.redo().expect("redo the ungroup");
+    assert_eq!(doc.state_hash(), ungrouped);
+    doc.redo().expect("redo the close");
+    assert_eq!(doc.state_hash(), closed);
+    reopens_unchanged(doc, "after redo");
+}
+
+/// Ungrouping a member group that holds drawing, inside a component
+/// session: the ungroup's history entry carries the drawing's release
+/// alongside it, and the close must still list the released contents (an
+/// object and a linked placement) as direct members of the definition.
+/// Before, they stayed definition-owned but unlisted: the close emptied the
+/// definition's member list, and both the mid-session autosave and the
+/// saved file after a real close were refused by the loader.
+#[test]
+fn ungrouping_a_drawing_group_in_a_component_session_keeps_its_contents_in_the_definition() {
+    let mut doc = Document::new();
+    let f = ungroup_fixture(&mut doc, true);
+    ungroup_in_session_round_trip(&mut doc, &f, |doc, g| {
+        doc.ungroup(g).expect("ungroup inside the session");
+    });
+}
+
+/// The same for a plain group ungrouped through a transaction, as an API
+/// envelope runs it: the commit records the ungroup inside one compound
+/// entry, so this failed the same way with no drawing involved.
+#[test]
+fn ungrouping_in_a_transaction_in_a_component_session_keeps_the_contents() {
+    let mut doc = Document::new();
+    let f = ungroup_fixture(&mut doc, false);
+    ungroup_in_session_round_trip(&mut doc, &f, |doc, g| {
+        let txn = doc.begin_transaction();
+        doc.ungroup(g).expect("ungroup inside the session");
+        doc.commit_transaction(
+            txn,
+            kernel::CompoundMeta {
+                label: "Ungroup".to_string(),
+                origin: kernel::HistoryOrigin::Connection("spec".to_string()),
+                coalesce: None,
+            },
+        )
+        .expect("commit");
+    });
+}
+
+/// Draws a `w` x `w` square at `(x, y)` on the ground as the app does (one
+/// gesture, then the extrusion: two undo entries, each marked) and
+/// returns the solid.
+fn draw_solid_marked(
+    doc: &mut Document,
+    depths: &mut crate::common::replay::Depths,
+    x: f64,
+    y: f64,
+    w: f64,
+) -> ObjectId {
+    let s = doc.add_sketch(ground());
+    doc.begin_sketch_gesture(s).expect("gesture opens");
+    {
+        let sk = doc.sketch_mut(s).expect("sketch is live");
+        let c = [
+            Point3::new(x, y, 0.0),
+            Point3::new(x + w, y, 0.0),
+            Point3::new(x + w, y + w, 0.0),
+            Point3::new(x, y + w, 0.0),
+        ];
+        for k in 0..4 {
+            sk.add_segment(c[k], c[(k + 1) % 4]).expect("segment");
+        }
+    }
+    doc.end_sketch_gesture(s).expect("gesture closes");
+    depths.mark(doc);
+    let region = doc.extrudable_regions(s).expect("sketch is live")[0];
+    let (solid, _) = doc.extrude_region(s, region, 1.0).expect("extrude");
+    depths.mark(doc);
+    solid
+}
+
+/// Duplicates `member` twice inside `def`, marked, and returns the copies.
+fn duplicate_marked(
+    doc: &mut Document,
+    depths: &mut crate::common::replay::Depths,
+    def: ComponentId,
+    member: NodeId,
+) -> Vec<NodeId> {
+    let (copies, _) = doc
+        .duplicate_def_members_array(
+            def,
+            &[member],
+            &Transform::translation(Vec3::new(0.0, 8.0, 0.0)),
+            std::num::NonZeroU32::new(2).expect("nonzero"),
+        )
+        .expect("duplicate inside the definition");
+    depths.mark(doc);
+    copies
+}
+
+/// Copies duplicated inside a definition after an editing session on it
+/// closed come back with a full unwind and replay. Undoing the close puts
+/// back the member list the session opened on; it may not drop the
+/// duplicate's copies, which stay listed (hidden) while the duplicate is
+/// undone, so that its redo has members to reveal.
+#[test]
+fn copies_made_after_a_session_close_survive_a_full_unwind_and_replay() {
+    use crate::common::replay::{Depths, rows, then};
+    let mut doc = Document::new();
+    let (component, instance, member_a, member_b) = two_member_component(&mut doc);
+    let mut depths = Depths::watching(&[component]);
+    depths.mark(&doc);
+    let prev = rows(&doc, component);
+    doc.open_explode_session(instance).expect("open session");
+    depths.mark(&doc);
+    doc.delete_node(NodeId::Object(member_b))
+        .expect("delete mid-session");
+    depths.mark(&doc);
+    doc.close_explode_session().expect("close session");
+    depths.mark(&doc);
+    let closed = rows(&doc, component);
+    assert_eq!(
+        closed,
+        vec![NodeId::Object(member_a)],
+        "the deleted member is dropped"
+    );
+    let copies = duplicate_marked(&mut doc, &mut depths, component, NodeId::Object(member_a));
+
+    doc.undo().expect("undo the duplicate");
+    doc.undo().expect("undo the close");
+    assert_eq!(
+        rows(&doc, component),
+        then(&prev, &copies),
+        "the open's list, then the copies"
+    );
+    doc.redo().expect("redo the close");
+    assert_eq!(
+        rows(&doc, component),
+        then(&closed, &copies),
+        "the close's list, then the copies"
+    );
+    doc.redo().expect("redo the duplicate");
+
+    depths.assert_unwind_and_replay(&mut doc);
+    let listed = rows(&doc, component);
+    for n in &copies {
+        assert!(listed.contains(n), "a copy left the definition: {n:?}");
+    }
+}
+
+/// As above, with a solid drawn during the session and folded into the
+/// definition at close: undoing the close drops the folded solid's row
+/// and keeps the copies', and the redo puts the solid back before them,
+/// member order and all.
+#[test]
+fn copies_made_after_a_session_that_folded_a_solid_survive_a_full_unwind_and_replay() {
+    use crate::common::replay::{Depths, rows, then};
+    let mut doc = Document::new();
+    let (component, instance, member_a, _) = two_member_component(&mut doc);
+    let mut depths = Depths::watching(&[component]);
+    depths.mark(&doc);
+    let prev = rows(&doc, component);
+    doc.open_explode_session(instance).expect("open session");
+    depths.mark(&doc);
+    let solid = draw_solid_marked(&mut doc, &mut depths, 0.0, 4.0, 2.0);
+    doc.close_explode_session().expect("close session");
+    depths.mark(&doc);
+    let closed = rows(&doc, component);
+    assert_eq!(
+        closed,
+        then(&prev, &[NodeId::Object(solid)]),
+        "the solid folded in"
+    );
+    let copies = duplicate_marked(&mut doc, &mut depths, component, NodeId::Object(member_a));
+
+    doc.undo().expect("undo the duplicate");
+    doc.undo().expect("undo the close");
+    assert_eq!(
+        rows(&doc, component),
+        then(&prev, &copies),
+        "no folded row, then the copies"
+    );
+    doc.redo().expect("redo the close");
+    assert_eq!(
+        rows(&doc, component),
+        then(&closed, &copies),
+        "the close's list, then the copies"
+    );
+    doc.redo().expect("redo the duplicate");
+
+    depths.assert_unwind_and_replay(&mut doc);
+}
+
+/// The re-close that redoes a session close lists what it folds in and
+/// what a mid-session ungroup released after the rows it keeps; rows a
+/// later step added go back after all of them. A close that dissolved a
+/// member group and folded in a new solid, redone with a duplicate's
+/// copies listed, gives exactly the first close's list, then the copies.
+#[test]
+fn a_redone_close_that_released_and_folded_members_keeps_its_order() {
+    use crate::common::replay::{Depths, rows, then};
+    let mut doc = Document::new();
+    let a = build_box(&mut doc, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+    let b = build_box(&mut doc, 2.0, 0.0, 0.0, 3.0, 1.0, 1.0);
+    let c = build_box(&mut doc, 4.0, 0.0, 0.0, 5.0, 1.0, 1.0);
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Object(b), NodeId::Object(c)])
+        .expect("group");
+    let (component, instance, _) = doc
+        .make_component(&[NodeId::Object(a), NodeId::Group(g)])
+        .expect("component");
+    let mut depths = Depths::watching(&[component]);
+    depths.mark(&doc);
+    let prev = rows(&doc, component);
+    doc.open_explode_session(instance).expect("open session");
+    depths.mark(&doc);
+    doc.ungroup(g).expect("ungroup mid-session");
+    depths.mark(&doc);
+    let solid = draw_solid_marked(&mut doc, &mut depths, 0.0, 4.0, 2.0);
+    doc.close_explode_session().expect("close session");
+    depths.mark(&doc);
+    let closed = rows(&doc, component);
+    for n in [NodeId::Object(b), NodeId::Object(c), NodeId::Object(solid)] {
+        assert!(closed.contains(&n), "{n:?} is listed after the close");
+    }
+    assert!(
+        !closed.contains(&NodeId::Group(g)),
+        "the dissolved group is not"
+    );
+    let copies = duplicate_marked(&mut doc, &mut depths, component, NodeId::Object(a));
+
+    doc.undo().expect("undo the duplicate");
+    doc.undo().expect("undo the close");
+    assert_eq!(
+        rows(&doc, component),
+        then(&prev, &copies),
+        "the open's list, then the copies"
+    );
+    doc.redo().expect("redo the close");
+    assert_eq!(
+        rows(&doc, component),
+        then(&closed, &copies),
+        "the first close's list, then the copies"
+    );
+    doc.redo().expect("redo the duplicate");
+
+    depths.assert_unwind_and_replay(&mut doc);
+}
+
+/// What an emptied close leaves, seen from outside: the definition and
+/// every placement of it are gone, and the saved file reopens without it.
+fn assert_emptied(doc: &Document, component: ComponentId, placements: &[kernel::InstanceId]) {
+    assert!(
+        doc.def_members(component).is_none(),
+        "the emptied definition is gone"
+    );
+    assert!(!doc.component_ids().contains(&component));
+    for i in placements {
+        assert!(
+            !doc.instance_ids().contains(i),
+            "a placement is gone with it"
+        );
+    }
+    let reopened = Document::load(&doc.save()).expect("the document reopens");
+    assert!(
+        reopened.component_ids().is_empty(),
+        "the reopened file holds no definition"
+    );
+}
+
+/// The forward baseline both specs below are held to: a one-box
+/// definition, its only member deleted in a session, closed.
+#[test]
+fn an_emptied_close_baseline_deletes_the_definition() {
+    let mut doc = Document::new();
+    let a = build_box(&mut doc, 0.0, 0.0, 0.0, 2.0, 2.0, 1.0);
+    let (component, instance, _) = doc.make_component(&[NodeId::Object(a)]).expect("component");
+    let (sibling, _) = doc
+        .place_instance(component, Transform::translation(Vec3::new(10.0, 0.0, 0.0)))
+        .expect("second placement");
+    doc.open_explode_session(instance).expect("open");
+    doc.delete_node(NodeId::Object(a))
+        .expect("delete the only member");
+    doc.close_explode_session().expect("close");
+    assert_emptied(&doc, component, &[instance, sibling]);
+}
+
+/// A definition whose other member was deleted outside any session
+/// (`delete_def_member`: hidden, still listed) is emptied when a session
+/// deletes its last live member, exactly like the baseline: a tombstone
+/// row is not a member. Undo reopens the session over the same rows, and
+/// the steps below it still undo, down to the member deleted first.
+#[test]
+fn a_close_that_leaves_only_deleted_rows_deletes_the_definition() {
+    let mut doc = Document::new();
+    let (component, instance, member_a, member_b) = two_member_component(&mut doc);
+    let (sibling, _) = doc
+        .place_instance(component, Transform::translation(Vec3::new(10.0, 0.0, 0.0)))
+        .expect("second placement");
+    doc.delete_def_member(component, member_b)
+        .expect("delete one member outside a session");
+    let rows = doc.def_member_nodes(component).expect("live");
+    assert_eq!(
+        rows,
+        vec![NodeId::Object(member_a), NodeId::Object(member_b)]
+    );
+
+    doc.open_explode_session(instance).expect("open");
+    doc.delete_node(NodeId::Object(member_a))
+        .expect("delete the last live member");
+    doc.close_explode_session().expect("close");
+    assert_emptied(&doc, component, &[instance, sibling]);
+
+    // Undo the close: the session is open again over the same rows.
+    doc.undo().expect("undo close");
+    assert_eq!(doc.explode_session_instance(), Some(instance));
+    assert_eq!(doc.def_member_nodes(component).expect("live"), rows);
+    doc.redo().expect("redo close");
+    assert_emptied(&doc, component, &[instance, sibling]);
+
+    // Undo order runs through the close first, then the rest still undoes.
+    doc.undo().expect("undo close");
+    doc.undo().expect("undo the session delete");
+    doc.undo().expect("undo open");
+    assert_eq!(doc.explode_session_instance(), None);
+    let live = |doc: &Document| -> Vec<ObjectId> {
+        doc.def_members(component)
+            .expect("live")
+            .into_iter()
+            .filter(|&o| doc.object(o).is_some())
+            .collect()
+    };
+    assert_eq!(live(&doc), vec![member_a], "b is still deleted");
+    doc.undo().expect("undo delete_def_member");
+    assert_eq!(
+        doc.def_members(component).expect("live"),
+        vec![member_a, member_b],
+        "both members are back"
+    );
+    assert!(doc.instance_ids().contains(&instance));
+    assert!(doc.instance_ids().contains(&sibling));
+}
+
+/// A definition that lists a solid whose drawing was undone and then
+/// dropped from the redo stack (hidden, still listed) is emptied when a
+/// session deletes its only live member, like the baseline. Undo reopens
+/// the session, and the history below it still undoes to the start.
+#[test]
+fn a_close_that_leaves_only_an_undone_birth_deletes_the_definition() {
+    let mut doc = Document::new();
+    let a = build_box(&mut doc, 0.0, 0.0, 0.0, 2.0, 2.0, 1.0);
+    let (component, instance, _) = doc.make_component(&[NodeId::Object(a)]).expect("component");
+    let start = doc.undo_depth();
+    let (sid, _) = doc
+        .begin_sketch_on_plane_in_instance(instance, ground())
+        .expect("sketch in the definition");
+    doc.begin_sketch_gesture(sid).expect("gesture opens");
+    draw_rect(
+        &mut doc,
+        sid,
+        [
+            Point3::new(4.0, 0.0, 0.0),
+            Point3::new(5.0, 0.0, 0.0),
+            Point3::new(5.0, 1.0, 0.0),
+            Point3::new(4.0, 1.0, 0.0),
+        ],
+    );
+    doc.end_sketch_gesture(sid).expect("gesture closes");
+    let region = doc.extrudable_regions(sid).expect("live")[0];
+    let (drawn, _) = doc
+        .extrude_region_in_instance(instance, sid, region, 1.0)
+        .expect("extrude in the definition");
+    doc.undo().expect("undo the extrusion");
+    doc.undo().expect("undo the drawing");
+    doc.add_guide_line(Point3::ORIGIN, Vec3::new(1.0, 0.0, 0.0))
+        .expect("a fresh edit drops the redo stack");
+    let rows = doc.def_member_nodes(component).expect("live");
+    assert_eq!(rows, vec![NodeId::Object(a), NodeId::Object(drawn)]);
+
+    doc.open_explode_session(instance).expect("open");
+    doc.delete_node(NodeId::Object(a))
+        .expect("delete the only live member");
+    doc.close_explode_session().expect("close");
+    assert_emptied(&doc, component, &[instance]);
+
+    doc.undo().expect("undo close");
+    assert_eq!(doc.explode_session_instance(), Some(instance));
+    assert_eq!(doc.def_member_nodes(component).expect("live"), rows);
+    doc.undo().expect("undo the session delete");
+    doc.undo().expect("undo open");
+    doc.undo().expect("undo the guide");
+    assert_eq!(doc.undo_depth(), start);
+    let live: Vec<ObjectId> = doc
+        .def_members(component)
+        .expect("live")
+        .into_iter()
+        .filter(|&o| doc.object(o).is_some())
+        .collect();
+    assert_eq!(live, vec![a], "the undone birth stays hidden");
+    while doc.can_undo() {
+        doc.undo().expect("the rest undoes");
+    }
+}
+
+/// The live members of `component`, hidden rows left out.
+fn live_members(doc: &Document, component: ComponentId) -> Vec<NodeId> {
+    doc.def_member_nodes(component)
+        .expect("the definition is live")
+        .into_iter()
+        .filter(|&n| match n {
+            NodeId::Object(o) => doc.object(o).is_some(),
+            NodeId::Group(g) => doc.group_members(g).is_some(),
+            NodeId::Instance(i) => doc.instance_def(i).is_some(),
+        })
+        .collect()
+}
+
+/// A hidden row does not empty a definition on its own: with a member
+/// deleted earlier (`delete_def_member`), a session that deletes nothing,
+/// or only adds a solid, closes on a live definition whose placements
+/// stay.
+#[test]
+fn a_close_that_deletes_nothing_keeps_a_definition_with_deleted_rows() {
+    for adds in [false, true] {
+        let mut doc = Document::new();
+        let (component, instance, member_a, member_b) = two_member_component(&mut doc);
+        let (sibling, _) = doc
+            .place_instance(component, Transform::translation(Vec3::new(10.0, 0.0, 0.0)))
+            .expect("second placement");
+        doc.delete_def_member(component, member_b)
+            .expect("delete one member outside a session");
+        doc.open_explode_session(instance).expect("open");
+        let added = adds.then(|| build_box(&mut doc, 0.0, 4.0, 0.0, 2.0, 6.0, 1.0));
+        doc.close_explode_session().expect("close");
+
+        let mut want = vec![NodeId::Object(member_a)];
+        want.extend(added.map(NodeId::Object));
+        assert_eq!(live_members(&doc, component), want, "adds: {adds}");
+        assert!(doc.instance_ids().contains(&instance));
+        assert!(doc.instance_ids().contains(&sibling));
+    }
+}
+
+/// A member the user hid, or locked, is still a member: a session that
+/// deletes every other live member closes on a live definition holding
+/// it, beside a deleted row.
+#[test]
+fn a_hidden_or_locked_member_keeps_its_definition_through_a_close() {
+    for locked in [false, true] {
+        let mut doc = Document::new();
+        let a = build_box(&mut doc, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+        let b = build_box(&mut doc, 2.0, 0.0, 0.0, 3.0, 1.0, 1.0);
+        let c = build_box(&mut doc, 4.0, 0.0, 0.0, 5.0, 1.0, 1.0);
+        let (component, instance, _) = doc
+            .make_component(&[NodeId::Object(a), NodeId::Object(b), NodeId::Object(c)])
+            .expect("component");
+        doc.delete_def_member(component, b).expect("delete b");
+        if locked {
+            doc.set_nodes_locked(&[NodeId::Object(c)], true)
+                .expect("lock c");
+        } else {
+            doc.set_node_user_hidden(NodeId::Object(c), true);
+        }
+        doc.open_explode_session(instance).expect("open");
+        doc.delete_node(NodeId::Object(a)).expect("delete a");
+        doc.close_explode_session().expect("close");
+
+        assert_eq!(
+            live_members(&doc, component),
+            vec![NodeId::Object(c)],
+            "locked: {locked}"
+        );
+        assert!(doc.instance_ids().contains(&instance));
+    }
+}
+
+/// A live member group and a live member instance keep their definition
+/// through a close that deleted its only member object, beside a deleted
+/// row.
+#[test]
+fn a_member_group_and_instance_keep_their_definition_through_a_close() {
+    let mut doc = Document::new();
+    let a = build_box(&mut doc, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+    let b = build_box(&mut doc, 2.0, 0.0, 0.0, 3.0, 1.0, 1.0);
+    let c = build_box(&mut doc, 4.0, 0.0, 0.0, 5.0, 1.0, 1.0);
+    let d = build_box(&mut doc, 6.0, 0.0, 0.0, 7.0, 1.0, 1.0);
+    let e = build_box(&mut doc, 8.0, 0.0, 0.0, 9.0, 1.0, 1.0);
+    let (g, _) = doc
+        .group_nodes(&[NodeId::Object(b), NodeId::Object(c)])
+        .expect("group");
+    let (_, inner, _) = doc
+        .make_component(&[NodeId::Object(d)])
+        .expect("inner part");
+    let (component, instance, _) = doc
+        .make_component(&[
+            NodeId::Object(a),
+            NodeId::Group(g),
+            NodeId::Instance(inner),
+            NodeId::Object(e),
+        ])
+        .expect("component");
+    doc.delete_def_member(component, e).expect("delete e");
+    doc.open_explode_session(instance).expect("open");
+    doc.delete_node(NodeId::Object(a)).expect("delete a");
+    doc.close_explode_session().expect("close");
+
+    assert_eq!(
+        live_members(&doc, component),
+        vec![NodeId::Group(g), NodeId::Instance(inner)]
+    );
+    assert!(doc.instance_ids().contains(&instance));
+}
+
+/// Turns the component placed by `instance` into drawing only: its one
+/// member is deleted inside a session and a free line drawn there, so the
+/// definition survives the close with no member nodes.
+fn make_drawing_only(doc: &mut Document, instance: InstanceId, member: ObjectId) {
+    doc.open_explode_session(instance).expect("open");
+    doc.delete_node(NodeId::Object(member))
+        .expect("delete the member");
+    let objects = doc.draft_participants(ground(), None);
+    doc.draft(ground(), None, &objects, "Line", |s| {
+        s.add_segment(Point3::new(20.0, 0.0, 0.0), Point3::new(21.0, 0.0, 0.0))
+            .map(|_| ())
+    })
+    .expect("a free line drafts");
+    doc.close_innermost_session().expect("close");
+}
+
+/// A box at `x`, clear of every other box these specs build.
+fn spare_box(doc: &mut Document, x: f64) -> ObjectId {
+    build_box(doc, x, 0.0, 0.0, x + 1.0, 1.0, 1.0)
+}
+
+/// A group of two boxes with `instance` at member index `slot` (0, 1 or 2).
+fn group_around(
+    doc: &mut Document,
+    instance: InstanceId,
+    slot: usize,
+) -> (kernel::GroupId, Vec<NodeId>) {
+    let mut nodes = vec![
+        NodeId::Object(spare_box(doc, 40.0 + 4.0 * slot as f64)),
+        NodeId::Object(spare_box(doc, 60.0 + 4.0 * slot as f64)),
+    ];
+    nodes.insert(slot, NodeId::Instance(instance));
+    let (g, _) = doc.group_nodes(&nodes).expect("group");
+    let members = doc.group_members(g).expect("live group");
+    assert_eq!(members, nodes);
+    (g, members)
+}
+
+/// A component whose one placement holds only drawing.
+fn drawing_only_placement(doc: &mut Document, x: f64) -> InstanceId {
+    let a = spare_box(doc, x);
+    let (comp, inst, _) = doc.make_component(&[NodeId::Object(a)]).expect("make");
+    make_drawing_only(doc, inst, a);
+    assert!(
+        doc.def_member_nodes(comp)
+            .expect("live")
+            .iter()
+            .all(|&n| !doc.node_is_live(n))
+    );
+    inst
+}
+
+/// A linked set of two copies, the first returned; with `drawing_only`
+/// its definition holds only drawing.
+fn linked_pair(doc: &mut Document, x: f64, drawing_only: bool) -> (InstanceId, InstanceId) {
+    let a = spare_box(doc, x);
+    let (_, inst, _) = doc.wrap_linked(NodeId::Object(a)).expect("wrap");
+    let (other, _) = doc
+        .duplicate_node(
+            NodeId::Instance(inst),
+            &Transform::translation(Vec3::new(0.0, 4.0, 0.0)),
+            kernel::LinkPolicy::Linked,
+        )
+        .expect("linked copy");
+    let NodeId::Instance(other) = other else {
+        panic!("a placement copies as a placement");
+    };
+    if drawing_only {
+        make_drawing_only(doc, inst, a);
+    }
+    (inst, other)
+}
+
+/// After one step that took `before` to `after`: undo, redo, undo, redo,
+/// undo, each landing on the recorded state, with every group in `groups`
+/// holding exactly its recorded members after each undo; then the saved
+/// bytes reopen unchanged.
+fn undo_redo_lands_exactly(
+    doc: &mut Document,
+    groups: &[(kernel::GroupId, Vec<NodeId>)],
+    before: u64,
+    after: u64,
+) {
+    for round in 0..3 {
+        doc.undo().expect("undo");
+        for (g, members) in groups {
+            assert_eq!(&doc.group_members(*g).expect("live group"), members);
+        }
+        assert_eq!(doc.state_hash(), before);
+        if round < 2 {
+            doc.redo().expect("redo");
+            assert_eq!(doc.state_hash(), after);
+        }
+    }
+    let back = Document::load(&doc.save()).expect("the saved bytes reopen");
+    assert_eq!(back.state_hash(), before);
+}
+
+/// Undo of an explode puts the placement back in its group at the slot it
+/// held, first, middle or last, even when the definition holds only
+/// drawing, so the explode spliced nothing into that slot. Before, undo had
+/// no created node to find the slot by: the placement came back with the
+/// group as its parent but missing from the group's member list.
+#[test]
+fn undoing_the_explode_of_a_grouped_drawing_only_placement_restores_its_slot() {
+    for slot in 0..3 {
+        let mut doc = Document::new();
+        let inst = drawing_only_placement(&mut doc, 0.0);
+        let (g, members) = group_around(&mut doc, inst, slot);
+        let before = doc.state_hash();
+
+        doc.explode_instance(inst).expect("explode");
+        let mut left = members.clone();
+        left.remove(slot);
+        assert_eq!(doc.group_members(g).expect("live group"), left);
+        let after = doc.state_hash();
+        undo_redo_lands_exactly(&mut doc, &[(g, members)], before, after);
+    }
+}
+
+/// The same slot through Unlink, and through deleting a linked set's other
+/// copy, which makes the grouped copy left behind plain geometry.
+#[test]
+fn undoing_the_unlink_of_a_grouped_drawing_only_copy_restores_its_slot() {
+    for slot in 0..3 {
+        for via_delete in [false, true] {
+            let mut doc = Document::new();
+            let (inst, other) = linked_pair(&mut doc, 0.0, true);
+            let (g, members) = group_around(&mut doc, inst, slot);
+            let before = doc.state_hash();
+
+            if via_delete {
+                doc.delete_node(NodeId::Instance(other))
+                    .expect("delete the other copy");
+            } else {
+                doc.unlink_copies(&[inst]).expect("unlink");
+            }
+            let mut left = members.clone();
+            left.remove(slot);
+            assert_eq!(doc.group_members(g).expect("live group"), left);
+            let after = doc.state_hash();
+            undo_redo_lands_exactly(&mut doc, &[(g, members)], before, after);
+        }
+    }
+}
+
+/// Two placements of one group, one drawing-only and one that bakes a
+/// box into its slot, exploded or unlinked as one step: one undo puts
+/// both back where they were.
+#[test]
+fn undoing_a_batch_explode_or_unlink_in_one_group_restores_both_slots() {
+    for unlink in [false, true] {
+        let mut doc = Document::new();
+        let (bare, full) = if unlink {
+            (
+                linked_pair(&mut doc, 0.0, true).0,
+                linked_pair(&mut doc, 10.0, false).0,
+            )
+        } else {
+            let bare = drawing_only_placement(&mut doc, 0.0);
+            let a = spare_box(&mut doc, 10.0);
+            let (_, full, _) = doc.make_component(&[NodeId::Object(a)]).expect("make");
+            (bare, full)
+        };
+        let nodes = vec![
+            NodeId::Object(spare_box(&mut doc, 40.0)),
+            NodeId::Instance(bare),
+            NodeId::Object(spare_box(&mut doc, 44.0)),
+            NodeId::Instance(full),
+            NodeId::Object(spare_box(&mut doc, 48.0)),
+        ];
+        let (g, _) = doc.group_nodes(&nodes).expect("group");
+        assert_eq!(doc.group_members(g).expect("live group"), nodes);
+        let before = doc.state_hash();
+
+        if unlink {
+            doc.unlink_copies(&[bare, full]).expect("unlink both");
+        } else {
+            doc.explode_instances(&[bare, full]).expect("explode both");
+        }
+        let members = doc.group_members(g).expect("live group");
+        assert!(!members.contains(&NodeId::Instance(bare)));
+        assert!(!members.contains(&NodeId::Instance(full)));
+        assert_eq!(members.len(), 4, "the full placement's box takes its slot");
+        let after = doc.state_hash();
+        undo_redo_lands_exactly(&mut doc, &[(g, nodes)], before, after);
+    }
+}
+
+/// The slot is restored in a group nested in another group, and the outer
+/// group is untouched.
+#[test]
+fn undoing_the_explode_of_a_placement_in_a_nested_group_restores_its_slot() {
+    let mut doc = Document::new();
+    let inst = drawing_only_placement(&mut doc, 0.0);
+    let (inner, inner_members) = group_around(&mut doc, inst, 1);
+    let side = spare_box(&mut doc, 80.0);
+    let (outer, _) = doc
+        .group_nodes(&[NodeId::Object(side), NodeId::Group(inner)])
+        .expect("outer group");
+    let outer_members = doc.group_members(outer).expect("live group");
+    let before = doc.state_hash();
+
+    doc.explode_instance(inst).expect("explode");
+    let after = doc.state_hash();
+    undo_redo_lands_exactly(
+        &mut doc,
+        &[(inner, inner_members), (outer, outer_members)],
+        before,
+        after,
+    );
+}
+
+/// Exploded inside an open group session, where the group's members sit at
+/// the top level: the close regroups what is left, and undo across the
+/// close and the explode returns the placement to its slot.
+#[test]
+fn exploding_a_drawing_only_placement_in_a_group_session_undoes_across_the_close() {
+    let mut doc = Document::new();
+    let inst = drawing_only_placement(&mut doc, 0.0);
+    let (g, members) = group_around(&mut doc, inst, 1);
+    let before_open = doc.state_hash();
+
+    doc.open_group_session(g).expect("open group");
+    assert_eq!(doc.node_parent(NodeId::Instance(inst)), None);
+    let opened = doc.state_hash();
+    doc.explode_instance(inst).expect("explode");
+    let exploded = doc.state_hash();
+    doc.close_innermost_session().expect("close group");
+    let closed = doc.state_hash();
+    assert_eq!(
+        doc.group_members(g).expect("live group"),
+        vec![members[0], members[2]]
+    );
+
+    doc.undo().expect("undo the close");
+    assert_eq!(doc.state_hash(), exploded);
+    doc.undo().expect("undo the explode");
+    assert_eq!(doc.state_hash(), opened);
+    doc.redo().expect("redo the explode");
+    assert_eq!(doc.state_hash(), exploded);
+    doc.redo().expect("redo the close");
+    assert_eq!(doc.state_hash(), closed);
+    doc.undo().expect("undo the close");
+    doc.undo().expect("undo the explode");
+    doc.undo().expect("undo the open");
+    assert_eq!(doc.group_members(g).expect("live group"), members);
+    assert_eq!(doc.state_hash(), before_open);
+    let back = Document::load(&doc.save()).expect("the saved bytes reopen");
+    assert_eq!(back.state_hash(), before_open);
+}

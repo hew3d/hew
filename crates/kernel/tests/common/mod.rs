@@ -4,3 +4,4 @@ pub mod carry_oracle;
 pub mod curves;
 pub mod format_scan;
 pub mod future_file;
+pub mod replay;

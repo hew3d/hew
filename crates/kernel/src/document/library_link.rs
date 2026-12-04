@@ -1563,6 +1563,28 @@ impl Document {
         }
     }
 
+    /// Undo or redo of an update's re-stamp: definition `def`'s `hew.library`
+    /// namespace becomes `to`, but only while it is still `from`, the stamp
+    /// the step left (undo) or found (redo). A stamp written outside
+    /// history since then (a Save to Library,
+    /// [`Document::stamp_library_source`]) is the last word on what the
+    /// definition is the source of, and undoing or redoing model work never
+    /// un-labels it, as with any other edit made before that save.
+    fn replay_library_stamp(
+        &mut self,
+        def: ComponentId,
+        from: &Option<BTreeMap<String, crate::attr::AttrValue>>,
+        to: &Option<BTreeMap<String, crate::attr::AttrValue>>,
+    ) {
+        let live = self
+            .attrs
+            .get(&AttrTarget::Entity(EntityRef::Component(def)))
+            .and_then(|d| d.get(LIBRARY_ATTR_NS));
+        if live == from.as_ref() {
+            self.put_library_stamp(def, to);
+        }
+    }
+
     /// Writes a definition's `hew.library` namespace as recorded, removing
     /// it (and an emptied dictionary) for `None`.
     fn put_library_stamp(
@@ -1591,8 +1613,9 @@ impl Document {
 
     /// Undo (`forward: false`) or redo (`true`) of a
     /// [`DocAction::UpdatedFromLibrary`]: the exact rows, sketches, member
-    /// lists and stamps flip back and forth. Palette materials the update
-    /// added stay either way, like every palette addition.
+    /// lists and stamps flip back and forth (a stamp re-made outside history
+    /// since is kept, [`Document::replay_library_stamp`]). Palette materials
+    /// the update added stay either way, like every palette addition.
     pub(super) fn replay_library_update(&mut self, action: &DocAction, forward: bool) -> DocChange {
         let DocAction::UpdatedFromLibrary {
             swaps,
@@ -1640,8 +1663,8 @@ impl Document {
                 for &s in &swap.retired_sketches {
                     self.hidden_sketches.insert(s);
                 }
-                self.components[swap.def].members = swap.next_members.clone();
-                self.put_library_stamp(swap.def, &swap.next_stamp);
+                self.restore_def_members(swap.def, &swap.next_members, &swap.prior_members);
+                self.replay_library_stamp(swap.def, &swap.prior_stamp, &swap.next_stamp);
             }
             for (d, nodes) in hidden_defs {
                 self.set_definition_hidden(*d, nodes, true);
@@ -1651,8 +1674,8 @@ impl Document {
                 self.set_definition_hidden(*d, nodes, false);
             }
             for swap in swaps.iter().rev() {
-                self.put_library_stamp(swap.def, &swap.prior_stamp);
-                self.components[swap.def].members = swap.prior_members.clone();
+                self.replay_library_stamp(swap.def, &swap.next_stamp, &swap.prior_stamp);
+                self.restore_def_members(swap.def, &swap.prior_members, &swap.next_members);
                 for &s in &swap.retired_sketches {
                     self.hidden_sketches.remove(&s);
                 }

@@ -77,8 +77,8 @@
 //! session_fuzz::`.
 
 use kernel::{
-    Anchor, Document, EntityRef, GuideId, InstanceId, KernelOp, LibraryProvenance, LibraryUpdate,
-    LinkPolicy, NodeId, ObjectId, Plane, Point3, Transform, Vec3,
+    Anchor, ComponentId, Document, EntityRef, GuideId, InstanceId, KernelOp, LibraryProvenance,
+    LibraryUpdate, LinkPolicy, NodeId, ObjectId, Plane, Point3, Transform, Vec3,
 };
 use proptest::prelude::*;
 use std::num::NonZeroU32;
@@ -2081,4 +2081,296 @@ fn diag_lock_audit_exploded_seed() {
         },
     ];
     run_case(4, ops).unwrap();
+}
+
+/// Fuzz find: ungrouping, inside an open component session, a member group
+/// that holds drawing (the line drawn in its own session) records the
+/// ungroup together with the drawing's release in one compound entry. The
+/// close missed the released linked placement and object, so the
+/// definition owned nodes it no longer listed, and the autosave bytes did
+/// not reopen.
+#[test]
+fn ungroup_inside_a_component_session_autosaves_reopenably() {
+    let ops = vec![
+        Op::Group {
+            a: 2132782872254391470,
+            b: 9879182987081302824,
+        },
+        Op::OpenGroupSession { sel: 0 },
+        Op::Line3D {
+            a: 5820,
+            b: 0,
+            tilt: 0,
+            detached: false,
+        },
+        Op::CloseSession,
+        Op::WrapLinked {
+            sel: 7691158941876915398,
+        },
+        Op::MakeComponent {
+            sel: 9568765302231140898,
+        },
+        Op::OpenComponentSession { sel: 0 },
+        Op::Ungroup { sel: 0 },
+    ];
+    run_case(3, ops).unwrap();
+}
+
+/// Fuzz find: a placement of a component whose member is locked is placed
+/// and exploded while a linked copy is open. The explode carries the
+/// member's lock onto its baked copy, and the close folds that copy into
+/// the linked set as a root member. A lock on a root member of a linked set
+/// is the set's lock (HEW_FILE_FORMAT.md 4.4), so the close moves it onto
+/// the set, as the loader does: the saved file reopens to the same lock
+/// state and saves the same bytes again.
+#[test]
+fn a_locked_part_exploded_into_a_linked_copy_reopens_as_saved() {
+    let ops = vec![
+        Op::InsertAsDefinition { sel: 0, key: 0 },
+        Op::Lock {
+            sel: 8215683696543913379,
+            locked: true,
+        },
+        Op::OutsideParticipant { sel: 0 },
+        Op::Duplicate {
+            sel: 6596770906644245916,
+        },
+        Op::WrapLinked {
+            sel: 231689463823300008,
+        },
+        Op::InsertAsDefinition {
+            sel: 77608185183759530,
+            key: 1,
+        },
+        Op::Redo,
+        Op::OpenComponentSession { sel: 0 },
+        Op::Place {
+            comp: 3893974922537398419,
+        },
+        Op::Explode { sel: 0 },
+    ];
+    run_case(5, ops).unwrap();
+}
+
+/// A linked copy open for editing, with a component `part` placed inside
+/// it and exploded there: `part`'s members are `parts` (each a box, or a
+/// group of two boxes), and those `locked` carry their own lock. Returns
+/// the set, its open placement, and the root nodes the explode baked out,
+/// in member order.
+fn linked_copy_with_baked_parts(
+    doc: &mut Document,
+    groups: bool,
+    locked: &[bool],
+) -> (ComponentId, InstanceId, Vec<NodeId>) {
+    let mut members = Vec::new();
+    for i in 0..locked.len() {
+        let x = 3.0 * i as f64;
+        let a = add_box(doc, x);
+        members.push(if groups {
+            let b = add_box(doc, x + 1.5);
+            let (g, _) = doc
+                .group_nodes(&[NodeId::Object(a), NodeId::Object(b)])
+                .expect("group");
+            NodeId::Group(g)
+        } else {
+            NodeId::Object(a)
+        });
+    }
+    let (part, _, _) = doc.make_component(&members).expect("component");
+    for (&m, &lock) in members.iter().zip(locked) {
+        if lock {
+            doc.set_nodes_locked(&[m], true).expect("lock the member");
+        }
+    }
+    let wrapped = add_box(doc, 30.0);
+    let (set, copy, _) = doc.wrap_linked(NodeId::Object(wrapped)).expect("wrap");
+    doc.open_explode_session(copy)
+        .expect("open the linked copy");
+    let (placed, _) = doc
+        .place_instance(part, Transform::translation(Vec3::new(1.0, 2.0, 0.0)))
+        .expect("place");
+    let groups_before = doc.group_ids();
+    let (objects, _) = doc.explode_instance(placed).expect("explode");
+    let baked: Vec<NodeId> = if groups {
+        doc.group_ids()
+            .into_iter()
+            .filter(|g| !groups_before.contains(g))
+            .map(NodeId::Group)
+            .collect()
+    } else {
+        objects.into_iter().map(NodeId::Object).collect()
+    };
+    assert_eq!(baked.len(), locked.len(), "one root per member: {baked:?}");
+    for (&n, &lock) in baked.iter().zip(locked) {
+        assert_eq!(doc.node_locked(n), lock, "the explode carries the lock");
+    }
+    (set, copy, baked)
+}
+
+/// The same find reduced to its parts: closing a linked copy whose session
+/// baked out a locked part leaves the lock on the set, not on the part,
+/// so every copy is locked in memory exactly as it is after a reopen, and
+/// one undo of the close gives the part its own lock back, however often
+/// the close is redone and undone.
+#[test]
+fn closing_a_linked_copy_moves_a_baked_parts_lock_onto_the_set() {
+    let mut doc = Document::new();
+    doc.set_torture_mode(true);
+    let (set, copy, baked) = linked_copy_with_baked_parts(&mut doc, false, &[true]);
+    let open = doc.state_hash();
+
+    doc.close_innermost_session().expect("close");
+    let closed = doc.state_hash();
+    assert!(doc.component_locked(set), "the part's lock is the set's");
+    for m in doc.def_member_nodes(set).expect("members") {
+        assert!(
+            !doc.node_locked(m),
+            "a root member of a linked set keeps no lock: {m:?}"
+        );
+    }
+    assert_eq!(
+        doc.node_frozen(NodeId::Instance(copy)),
+        Some(NodeId::Instance(copy))
+    );
+    check_reopens(&doc, 0, &Op::CloseSession).unwrap();
+
+    doc.undo().expect("undo the close");
+    assert_eq!(
+        doc.state_hash(),
+        open,
+        "one undo reopens the copy as it was"
+    );
+    assert!(!doc.component_locked(set));
+    assert!(doc.node_locked(baked[0]));
+    doc.redo().expect("redo the close");
+    assert_eq!(doc.state_hash(), closed, "redo closes it the same way");
+    // The second undo reads the original entry the redo pushed back.
+    doc.undo().expect("undo the close again");
+    assert_eq!(doc.state_hash(), open, "and undoes the same way again");
+    assert!(!doc.component_locked(set));
+    assert!(doc.node_locked(baked[0]));
+}
+
+/// After the close the baked part is a member of the set, and unlocking it
+/// unlocks the set it stands for: nothing is left locked that the person
+/// cannot unlock.
+#[test]
+fn unlocking_the_baked_part_after_the_close_unlocks_the_set() {
+    let mut doc = Document::new();
+    doc.set_torture_mode(true);
+    let (set, copy, baked) = linked_copy_with_baked_parts(&mut doc, false, &[true]);
+    doc.close_innermost_session().expect("close");
+    doc.set_nodes_locked(&[baked[0]], false)
+        .expect("unlock the part");
+    assert!(!doc.component_locked(set));
+    assert!(!doc.node_locked(baked[0]));
+    assert_eq!(doc.node_frozen(NodeId::Instance(copy)), None);
+    check_reopens(&doc, 0, &Op::CloseSession).unwrap();
+}
+
+/// Two parts baked out in one session, one locked and one not: the close
+/// locks the set once, and its undo gives the lock back to the locked part
+/// alone.
+#[test]
+fn a_close_with_a_locked_and_a_plain_part_locks_the_set_once() {
+    let mut doc = Document::new();
+    doc.set_torture_mode(true);
+    let (set, _, baked) = linked_copy_with_baked_parts(&mut doc, false, &[true, false]);
+    let open = doc.state_hash();
+    doc.close_innermost_session().expect("close");
+    assert!(doc.component_locked(set));
+    assert!(!doc.node_locked(baked[0]) && !doc.node_locked(baked[1]));
+    check_reopens(&doc, 0, &Op::CloseSession).unwrap();
+    doc.undo().expect("undo the close");
+    assert_eq!(doc.state_hash(), open);
+    assert!(!doc.component_locked(set));
+    assert!(doc.node_locked(baked[0]));
+    assert!(!doc.node_locked(baked[1]));
+}
+
+/// A locked group baked out of a placement inside the open copy: the
+/// close moves the group's lock onto the set, and one undo gives it back.
+#[test]
+fn closing_a_linked_copy_moves_a_baked_groups_lock_onto_the_set() {
+    let mut doc = Document::new();
+    doc.set_torture_mode(true);
+    let (set, _, baked) = linked_copy_with_baked_parts(&mut doc, true, &[true]);
+    assert!(matches!(baked[0], NodeId::Group(_)));
+    let open = doc.state_hash();
+    doc.close_innermost_session().expect("close");
+    assert!(doc.component_locked(set));
+    assert!(!doc.node_locked(baked[0]));
+    check_reopens(&doc, 0, &Op::CloseSession).unwrap();
+    doc.undo().expect("undo the close");
+    assert_eq!(doc.state_hash(), open);
+    assert!(!doc.component_locked(set));
+    assert!(doc.node_locked(baked[0]));
+}
+
+/// The reopened file holds the lock where the closed document does: on
+/// the set, with no member locked of its own.
+#[test]
+fn the_reopened_file_holds_the_lock_on_the_set() {
+    let mut doc = Document::new();
+    doc.set_torture_mode(true);
+    linked_copy_with_baked_parts(&mut doc, false, &[true]);
+    doc.close_innermost_session().expect("close");
+    let back = Document::load(&doc.save()).expect("reopen");
+    let sets: Vec<ComponentId> = back
+        .component_ids()
+        .into_iter()
+        .filter(|&c| back.is_linked_set(c))
+        .collect();
+    assert_eq!(sets.len(), 1);
+    assert!(back.component_locked(sets[0]));
+    for m in back.def_member_nodes(sets[0]).expect("members") {
+        assert!(!back.node_locked(m), "{m:?}");
+    }
+}
+
+/// Fuzz find: deleting one copy of a linked set whose definition holds
+/// only drawing made the other copy, inside a group, plain geometry; undo
+/// brought that copy back without relisting it in its group.
+#[test]
+fn undoing_a_last_copy_bake_inside_a_group_relists_the_copy() {
+    let ops = vec![
+        Op::DuplicateLinked {
+            sel: 7910912278408866842,
+        },
+        Op::DuplicateLinked { sel: 27238795160 },
+        Op::MakeComponentPair {
+            a: 0,
+            b: 4948056201733978509,
+        },
+        Op::Delete {
+            sel: 11344172116474911731,
+        },
+        Op::Group {
+            a: 11921680595740322972,
+            b: 832714071054344731,
+        },
+        Op::OpenComponentSession {
+            sel: 2047292205197598613,
+        },
+        Op::DeleteSessionMembers,
+        Op::Line3D {
+            a: 486546090575,
+            b: 6126,
+            tilt: 0,
+            detached: false,
+        },
+        Op::DeleteSelection {
+            sel: 321587356779135870,
+        },
+        Op::CloseSession,
+        Op::DeleteMixed {
+            a: 12941263799089561925,
+            b: 0,
+            guide: 0,
+            note: 0,
+            mask: 3,
+            stale: false,
+        },
+    ];
+    run_case(5, ops).unwrap();
 }

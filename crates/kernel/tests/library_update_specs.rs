@@ -1360,6 +1360,268 @@ fn a_step_that_updates_something_also_refreshes_an_old_base() {
     assert_eq!(state_of(&doc, &library(&[("leg", &v3)]), leg), BothChanged);
 }
 
+// ------------------------------------- a save between an update and its undo
+
+/// Saves `inst`'s definition to the Library as the API's Save to Library
+/// does (outside history): the item extracted from the model as it is now,
+/// stamped onto the source with each definition's own id in the item.
+fn save_to_library(doc: &mut Document, inst: InstanceId, id: &str, hash: &str) -> Document {
+    let nodes = [NodeId::Instance(inst)];
+    let item = Document::load(&doc.extract_item(&nodes, true).unwrap().save()).unwrap();
+    let sids = doc.library_save_def_sids(&nodes).unwrap();
+    doc.stamp_library_save(&nodes, &prov(id, hash, &item), &sids);
+    item
+}
+
+#[test]
+fn undo_and_redo_of_an_update_keep_a_later_save_to_a_new_item() {
+    use LibraryLinkState::*;
+    let (mut doc, c, _v1, v2) = two_legs();
+    let inst = doc.instance_ids()[0];
+    doc.update_definitions_from_items(&[update(c, &v2, prov("leg", "h2", &v2))], digest)
+        .unwrap();
+    // The updated part is saved to the Library as a new item: the source
+    // now links to it, outside history.
+    let mine = save_to_library(&mut doc, inst, "tall-leg", "t1");
+    let saved = doc.library_stamp(c).unwrap();
+    assert_eq!(saved.source_id, "tall-leg");
+    let lib = library(&[("leg", &v2), ("tall-leg", &mine)]);
+    assert_eq!(state_of(&doc, &lib, c), InStep);
+
+    // Undoing the update puts the old contents back, but must not move the
+    // link back to "leg": the save is the last word on what this part is
+    // the source of.
+    doc.undo().unwrap();
+    assert_eq!(
+        doc.library_stamp(c).unwrap(),
+        saved,
+        "undo keeps the stamp the later save wrote"
+    );
+    assert_eq!(
+        state_of(&doc, &lib, c),
+        EditedHere,
+        "the old contents differ from the item saved from this part"
+    );
+    doc.redo().unwrap();
+    assert_eq!(
+        doc.library_stamp(c).unwrap(),
+        saved,
+        "redo keeps the stamp the later save wrote"
+    );
+    assert_eq!(state_of(&doc, &lib, c), InStep);
+    // And it is what the file keeps.
+    let reopened = Document::load(&doc.save()).unwrap();
+    let rc = reopened.component_ids()[0];
+    assert_eq!(reopened.library_stamp(rc).unwrap(), saved);
+}
+
+#[test]
+fn undo_and_redo_of_an_update_keep_a_later_save_over_the_same_item() {
+    use LibraryLinkState::*;
+    let (mut doc, c, _v1, v2) = two_legs();
+    let inst = doc.instance_ids()[0];
+    doc.update_definitions_from_items(&[update(c, &v2, prov("leg", "h2", &v2))], digest)
+        .unwrap();
+    // The part is saved back over "leg" (Save to Library, replace).
+    let mine = save_to_library(&mut doc, inst, "leg", "h3");
+    let saved = doc.library_stamp(c).unwrap();
+    let lib = library(&[("leg", &mine)]);
+    assert_eq!(state_of(&doc, &lib, c), InStep);
+
+    // The Library holds what this model last saved, so the old contents
+    // read as changed here, not as an update the Library offers.
+    doc.undo().unwrap();
+    assert_eq!(doc.library_stamp(c).unwrap(), saved);
+    assert_eq!(state_of(&doc, &lib, c), EditedHere);
+    doc.redo().unwrap();
+    assert_eq!(doc.library_stamp(c).unwrap(), saved);
+    assert_eq!(state_of(&doc, &lib, c), InStep);
+}
+
+#[test]
+fn a_save_after_an_undone_update_is_kept_by_its_redo() {
+    use LibraryLinkState::*;
+    let (mut doc, c, _v1, v2) = two_legs();
+    let inst = doc.instance_ids()[0];
+    doc.update_definitions_from_items(&[update(c, &v2, prov("leg", "h2", &v2))], digest)
+        .unwrap();
+    doc.undo().unwrap();
+    // Nothing saved yet: the undo restored the old link exactly.
+    assert_eq!(state_of(&doc, &library(&[("leg", &v2)]), c), LibraryNewer);
+    let mine = save_to_library(&mut doc, inst, "short-leg", "s1");
+    let saved = doc.library_stamp(c).unwrap();
+    let lib = library(&[("leg", &v2), ("short-leg", &mine)]);
+    assert_eq!(state_of(&doc, &lib, c), InStep);
+    doc.redo().unwrap();
+    assert_eq!(
+        doc.library_stamp(c).unwrap(),
+        saved,
+        "redo keeps the stamp the later save wrote"
+    );
+    assert_eq!(
+        state_of(&doc, &lib, c),
+        EditedHere,
+        "the new contents differ from the item saved from this part"
+    );
+    let reopened = Document::load(&doc.save()).unwrap();
+    let rc = reopened.component_ids()[0];
+    assert_eq!(reopened.library_stamp(rc).unwrap(), saved);
+    assert_eq!(state_of(&reopened, &lib, rc), EditedHere);
+}
+
+/// The fuzz harness's Update from Library twice in a row (session_fuzz
+/// `UpdateFromItem`): each time the part is saved as item "fuzz-item"
+/// (hash "v1"), the item is edited, and the part is updated from it (hash
+/// "v2"). The Library ends holding the second edited item.
+#[test]
+fn two_saved_and_updated_rounds_unwind_and_replay_to_the_forward_stamps() {
+    use LibraryLinkState::*;
+    let mut doc = Document::new();
+    let (c, inst) = part(&mut doc, 1.0);
+    let round = |doc: &mut Document| {
+        let saved = save_to_library(doc, inst, "fuzz-item", "v1");
+        let mut item = saved.clone();
+        let (ic, _) = item_def(&item);
+        raise(&mut item, ic, 0.25);
+        let item = Document::load(&item.save()).unwrap();
+        let saved_stamp = doc.library_stamp(c).unwrap();
+        doc.update_definitions_from_items(
+            &[update(c, &item, prov("fuzz-item", "v2", &item))],
+            digest,
+        )
+        .unwrap();
+        (saved_stamp, doc.library_stamp(c).unwrap(), item)
+    };
+    let (_saved1, updated1, _) = round(&mut doc);
+    let (saved2, updated2, item2) = round(&mut doc);
+    assert_eq!(updated1.content_hash.as_deref(), Some("v2"));
+    assert_eq!(saved2.content_hash.as_deref(), Some("v1"));
+    let lib = library(&[("fuzz-item", &item2)]);
+    assert_eq!(state_of(&doc, &lib, c), InStep);
+
+    // Undoing the second update goes back to the stamp it found: the
+    // second save's.
+    doc.undo().unwrap();
+    assert_eq!(doc.library_stamp(c).unwrap(), saved2);
+    assert_eq!(state_of(&doc, &lib, c), LibraryNewer);
+    // The first update's undo must not reach past that save. The part
+    // now differs from both the saved base and the Library's item.
+    doc.undo().unwrap();
+    assert_eq!(
+        doc.library_stamp(c).unwrap(),
+        saved2,
+        "undo of the first update keeps the later save's stamp"
+    );
+    assert_eq!(state_of(&doc, &lib, c), BothChanged);
+    doc.redo().unwrap();
+    assert_eq!(
+        doc.library_stamp(c).unwrap(),
+        saved2,
+        "redo of the first update keeps the later save's stamp"
+    );
+    assert_eq!(state_of(&doc, &lib, c), LibraryNewer);
+    doc.redo().unwrap();
+    assert_eq!(
+        doc.library_stamp(c).unwrap(),
+        updated2,
+        "redo of the second update lands on the forward stamp"
+    );
+    assert_eq!(state_of(&doc, &lib, c), InStep);
+    let reopened = Document::load(&doc.save()).unwrap();
+    let rc = reopened.component_ids()[0];
+    assert_eq!(reopened.library_stamp(rc).unwrap(), updated2);
+    assert_eq!(state_of(&reopened, &lib, rc), InStep);
+}
+
+/// One update replaces a table and the leg it nests; only the leg is then
+/// saved to the Library. Undo reverts both contents, flips the table's
+/// stamp back (it is still the one the update left) and keeps the leg's
+/// (the save's); redo does the reverse.
+#[test]
+fn a_save_of_a_nested_part_keeps_its_stamp_while_the_outer_one_flips() {
+    use LibraryLinkState::*;
+    let (v1, v2) = table_items();
+    let mut doc = Document::new();
+    insert(&mut doc, &v1, prov("table", "t1", &v1), 0.0);
+    let (table, leg) = table_and_leg(&doc);
+    let lone = doc.place_instance(leg, shift(8.0)).unwrap().0;
+    let (v1_table, v1_leg) = table_and_leg(&v1);
+    let (v2_table, v2_leg) = table_and_leg(&v2);
+    let table_before = doc.library_stamp(table).unwrap();
+    let (report, _) = doc
+        .update_definitions_from_items(&[update(table, &v2, prov("table", "t2", &v2))], digest)
+        .unwrap();
+    assert_eq!(report.also_updated, vec![leg], "one step swaps both");
+    let table_after = doc.library_stamp(table).unwrap();
+
+    // Only the leg is saved, as a new item.
+    let leg_item = save_to_library(&mut doc, lone, "leg-item", "l1");
+    let leg_saved = doc.library_stamp(leg).unwrap();
+    assert_eq!(leg_saved.source_id, "leg-item");
+    let lib = library(&[("table", &v2), ("leg-item", &leg_item)]);
+    assert_eq!(state_of(&doc, &lib, table), InStep);
+    assert_eq!(state_of(&doc, &lib, leg), InStep);
+
+    doc.undo().unwrap();
+    assert_eq!(
+        print(&doc, table),
+        print(&v1, v1_table),
+        "the table reverts"
+    );
+    assert_eq!(print(&doc, leg), print(&v1, v1_leg), "the leg reverts");
+    assert_eq!(doc.library_stamp(table).unwrap(), table_before);
+    assert_eq!(doc.library_stamp(leg).unwrap(), leg_saved);
+    assert_eq!(state_of(&doc, &lib, table), LibraryNewer);
+    assert_eq!(state_of(&doc, &lib, leg), EditedHere);
+
+    doc.redo().unwrap();
+    assert_eq!(print(&doc, table), print(&v2, v2_table));
+    assert_eq!(print(&doc, leg), print(&v2, v2_leg));
+    assert_eq!(doc.library_stamp(table).unwrap(), table_after);
+    assert_eq!(doc.library_stamp(leg).unwrap(), leg_saved);
+    assert_eq!(state_of(&doc, &lib, table), InStep);
+    assert_eq!(state_of(&doc, &lib, leg), InStep);
+}
+
+// Known limit, not covered here: a save that writes a stamp equal, key for
+// key, to the one the update left cannot be told from no save at all, so
+// undo puts the update's prior stamp back over it. Through the API that
+// needs the re-saved item file to hash exactly as the item the update read,
+// and every save writes a fresh `savedAt` (milliseconds) into the file, so
+// it takes a save in the same millisecond as the item read or a host with a
+// frozen clock.
+
+#[test]
+fn without_a_save_in_between_two_updates_unwind_and_replay_exactly() {
+    let (mut doc, c, v1, v2) = two_legs();
+    let mut v3 = v2.clone();
+    let (v3c, _) = item_def(&v3);
+    raise(&mut v3, v3c, 0.25);
+    let v3 = Document::load(&v3.save()).unwrap();
+    let s1 = doc.library_stamp(c).unwrap();
+    let h1 = doc.state_hash();
+    doc.update_definitions_from_items(&[update(c, &v2, prov("leg", "h2", &v2))], digest)
+        .unwrap();
+    let s2 = doc.library_stamp(c).unwrap();
+    let h2 = doc.state_hash();
+    doc.update_definitions_from_items(&[update(c, &v3, prov("leg", "h3", &v3))], digest)
+        .unwrap();
+    let s3 = doc.library_stamp(c).unwrap();
+    let h3 = doc.state_hash();
+    assert_eq!(s1.print, Some(print(&v1, item_def(&v1).0)));
+    doc.undo().unwrap();
+    assert_eq!(
+        (doc.library_stamp(c).unwrap(), doc.state_hash()),
+        (s2.clone(), h2)
+    );
+    doc.undo().unwrap();
+    assert_eq!((doc.library_stamp(c).unwrap(), doc.state_hash()), (s1, h1));
+    doc.redo().unwrap();
+    assert_eq!((doc.library_stamp(c).unwrap(), doc.state_hash()), (s2, h2));
+    doc.redo().unwrap();
+    assert_eq!((doc.library_stamp(c).unwrap(), doc.state_hash()), (s3, h3));
+}
+
 // ------------------------------------------------------- blends and paint
 
 fn plate(doc: &mut Document, color: Rgba8, name: &str) -> ComponentId {
@@ -1593,4 +1855,106 @@ proptest! {
         let want = if push.is_some() { LibraryLinkState::EditedHere } else { LibraryLinkState::InStep };
         prop_assert!(open.iter().all(|l| l.state == want), "{:?}", open);
     }
+}
+
+/// Copies duplicated inside a definition after an update from the Library
+/// come back with a full unwind and replay. Undoing the update restores the
+/// definition's prior member list, and redoing it the updated one; neither
+/// may drop the duplicate's copies, which stay listed (hidden) while the
+/// duplicate is undone, so that its redo has a member to reveal. Nor may
+/// either keep the rows the other side put there.
+#[test]
+fn copies_made_after_an_update_survive_a_full_unwind_and_replay() {
+    use crate::common::replay::{Depths, rows, then};
+    let (mut doc, c, _v1, v2) = two_legs();
+    let mut depths = Depths::watching(&[c]);
+    depths.mark(&doc);
+    let prior = rows(&doc, c);
+    doc.update_definitions_from_items(&[update(c, &v2, prov("leg", "h2", &v2))], digest)
+        .expect("update");
+    depths.mark(&doc);
+    let next = rows(&doc, c);
+    let member = next[0];
+    let (copies, _) = doc
+        .duplicate_def_members_array(
+            c,
+            &[member],
+            &Transform::translation(Vec3::new(0.0, 1.5, 0.0)),
+            std::num::NonZeroU32::new(2).expect("nonzero"),
+        )
+        .expect("duplicate inside the definition");
+    depths.mark(&doc);
+    assert_eq!(rows(&doc, c), then(&next, &copies));
+
+    doc.undo().expect("undo the duplicate");
+    assert_eq!(
+        rows(&doc, c),
+        then(&next, &copies),
+        "the copies stay listed"
+    );
+    doc.undo().expect("undo the update");
+    assert_eq!(
+        rows(&doc, c),
+        then(&prior, &copies),
+        "the prior list, then the copies"
+    );
+    doc.redo().expect("redo the update");
+    assert_eq!(
+        rows(&doc, c),
+        then(&next, &copies),
+        "the updated list, then the copies"
+    );
+    doc.redo().expect("redo the duplicate");
+    assert_eq!(rows(&doc, c), then(&next, &copies));
+
+    depths.assert_unwind_and_replay(&mut doc);
+    let listed = rows(&doc, c);
+    for n in &copies {
+        assert!(listed.contains(n), "a copy left the definition: {n:?}");
+    }
+}
+
+/// The app's route to the same history: Update from Library, then a solid
+/// drawn into one of the updated part's copies. Undo all and redo all
+/// reach every depth again, the drawn solid is listed in its definition,
+/// and the result saves and reopens.
+#[test]
+fn a_solid_drawn_into_an_updated_part_survives_a_full_unwind_and_replay() {
+    let (mut doc, c, _v1, v2) = two_legs();
+    let mut depths = crate::common::replay::Depths::watching(&[c]);
+    depths.mark(&doc);
+    doc.update_definitions_from_items(&[update(c, &v2, prov("leg", "h2", &v2))], digest)
+        .expect("update");
+    depths.mark(&doc);
+    let inst = doc.instance_ids()[0];
+    let (sid, _) = doc
+        .begin_sketch_on_plane_in_instance(inst, ground())
+        .expect("sketch in the part");
+    let pose = doc.instance_pose(inst).expect("pose");
+    let to_local = pose.inverse().expect("invertible");
+    let corners = [(2.0, 0.0), (3.0, 0.0), (3.0, 1.0), (2.0, 1.0)]
+        .map(|(x, y)| to_local.apply_point(Point3::new(x, y, 0.0)));
+    // Drawn as the app draws: one gesture, then the extrusion.
+    doc.begin_sketch_gesture(sid).expect("gesture opens");
+    {
+        let sk = doc.sketch_mut(sid).expect("sketch is live");
+        for k in 0..4 {
+            sk.add_segment(corners[k], corners[(k + 1) % 4])
+                .expect("segment");
+        }
+    }
+    doc.end_sketch_gesture(sid).expect("gesture closes");
+    depths.mark(&doc);
+    let region = doc.extrudable_regions(sid).expect("sketch is live")[0];
+    let (drawn, _) = doc
+        .extrude_region_in_instance(inst, sid, region, 1.0)
+        .expect("extrude in the part");
+    depths.mark(&doc);
+    depths.assert_unwind_and_replay(&mut doc);
+    assert!(
+        doc.def_member_nodes(c)
+            .expect("live")
+            .contains(&NodeId::Object(drawn)),
+        "the drawn solid is listed in its definition"
+    );
 }

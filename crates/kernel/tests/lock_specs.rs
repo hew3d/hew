@@ -21,8 +21,8 @@
 use std::num::NonZeroU32;
 
 use kernel::{
-    ComponentId, CompoundMeta, Document, DocumentError, EntityRef, InstanceId, LinkPolicy, NodeId,
-    ObjectId, Plane, Point3, Transform, Vec3,
+    AttrTarget, AttrValue, ComponentId, CompoundMeta, Document, DocumentError, EntityRef,
+    InstanceId, LinkPolicy, NodeId, ObjectId, Plane, Point3, Transform, Vec3,
 };
 use proptest::prelude::*;
 
@@ -665,4 +665,154 @@ proptest! {
         }
         prop_assert_eq!(snapshot(&doc), end);
     }
+}
+
+/// Marking a component whose member carries its own lock as a set of
+/// linked copies (`hew` / `linked`) moves that lock onto the set, as a
+/// wrap and the loader do: a lock on a root member of a linked set is the
+/// set's. One undo entry; undo gives the member its lock back and the set
+/// its previous state, redo moves it again, and the file reopens to the
+/// same document.
+#[test]
+fn marking_a_definition_linked_moves_its_members_lock_onto_the_set() {
+    let mut doc = Document::new();
+    let a = board(&mut doc, 0.0);
+    let b = board(&mut doc, 3.0);
+    let (def, inst, _) = doc
+        .make_component(&[NodeId::Object(a), NodeId::Object(b)])
+        .expect("component");
+    doc.set_nodes_locked(&[NodeId::Object(a)], true)
+        .expect("lock a member of a plain component");
+    assert!(!doc.component_locked(def));
+    let before = doc.state_hash();
+    let depth = undo_depth(&doc);
+
+    doc.attr_set(
+        AttrTarget::Entity(EntityRef::Component(def)),
+        "hew",
+        "linked",
+        AttrValue::Bool(true),
+    )
+    .expect("mark the definition linked");
+    assert_eq!(undo_depth(&doc), depth + 1, "one entry");
+    assert_eq!(
+        last_label(&doc),
+        "Set attribute hew.linked",
+        "the entry reads as the attribute write"
+    );
+    let after = doc.state_hash();
+    assert!(doc.is_linked_set(def));
+    assert!(doc.component_locked(def), "the member's lock is the set's");
+    assert!(!doc.node_locked(NodeId::Object(a)));
+    assert_eq!(
+        doc.node_frozen(NodeId::Instance(inst)),
+        Some(NodeId::Instance(inst))
+    );
+    let saved = doc.save();
+    assert_eq!(Document::load(&saved).expect("reopen").save(), saved);
+
+    doc.undo().expect("undo");
+    assert_eq!(doc.state_hash(), before);
+    assert!(!doc.component_locked(def));
+    assert!(doc.node_locked(NodeId::Object(a)));
+    doc.redo().expect("redo");
+    assert_eq!(doc.state_hash(), after);
+    doc.undo().expect("undo again");
+    assert_eq!(doc.state_hash(), before);
+}
+
+/// The same mark written while the component is open for editing leaves
+/// the member's lock where it is (a lock on the open definition would
+/// freeze what is being edited); the close moves it onto the set.
+#[test]
+fn marking_an_open_definition_linked_moves_the_lock_at_the_close() {
+    let mut doc = Document::new();
+    let a = board(&mut doc, 0.0);
+    let b = board(&mut doc, 3.0);
+    let (def, inst, _) = doc
+        .make_component(&[NodeId::Object(a), NodeId::Object(b)])
+        .expect("component");
+    doc.set_nodes_locked(&[NodeId::Object(a)], true)
+        .expect("lock a member");
+    doc.open_explode_session(inst).expect("open");
+    doc.attr_set(
+        AttrTarget::Entity(EntityRef::Component(def)),
+        "hew",
+        "linked",
+        AttrValue::Bool(true),
+    )
+    .expect("mark the definition linked");
+    assert!(
+        !doc.component_locked(def),
+        "the open definition stays unlocked"
+    );
+    assert!(doc.node_locked(NodeId::Object(a)));
+    let open = doc.state_hash();
+    doc.close_explode_session().expect("close");
+    assert!(doc.component_locked(def));
+    assert!(!doc.node_locked(NodeId::Object(a)));
+    let saved = doc.save();
+    assert_eq!(Document::load(&saved).expect("reopen").save(), saved);
+    doc.undo().expect("undo the close");
+    assert_eq!(doc.state_hash(), open);
+}
+
+/// A component `c` holding a box `o` and a placement of a component `d`,
+/// with `d` open for editing through a separate placement; `o` is locked
+/// when `locked`. Returns `c`.
+fn outer_component_while_inner_is_open(doc: &mut Document, locked: bool) -> ComponentId {
+    let o = board(doc, 0.0);
+    let d = board(doc, 5.0);
+    let (dd, dinst, _) = doc.make_component(&[NodeId::Object(d)]).expect("inner");
+    let (cc, _, _) = doc
+        .make_component(&[NodeId::Object(o), NodeId::Instance(dinst)])
+        .expect("outer");
+    if locked {
+        doc.set_nodes_locked(&[NodeId::Object(o)], true)
+            .expect("lock a member");
+    }
+    let (dw, _) = doc.place_instance(dd, shift(20.0)).expect("place inner");
+    doc.open_explode_session(dw).expect("open inner");
+    cc
+}
+
+/// While a definition is open for editing no lock is taken (a Lock is
+/// refused), so marking another definition linked, which would move its
+/// member's lock onto it, is refused the same way, with nothing changed.
+#[test]
+fn marking_a_definition_linked_is_refused_while_another_is_open() {
+    let mut doc = Document::new();
+    let cc = outer_component_while_inner_is_open(&mut doc, true);
+    let before = doc.state_hash();
+    let depth = undo_depth(&doc);
+    assert_eq!(
+        doc.attr_set(
+            AttrTarget::Entity(EntityRef::Component(cc)),
+            "hew",
+            "linked",
+            AttrValue::Bool(true),
+        ),
+        Err(DocumentError::ExplodeSessionScope)
+    );
+    assert_eq!(doc.state_hash(), before);
+    assert_eq!(undo_depth(&doc), depth);
+    assert!(!doc.is_linked_set(cc));
+    assert!(!doc.component_locked(cc));
+}
+
+/// The same mark with no lock to move goes through while another
+/// definition is open.
+#[test]
+fn marking_a_definition_linked_with_nothing_locked_goes_through_while_another_is_open() {
+    let mut doc = Document::new();
+    let cc = outer_component_while_inner_is_open(&mut doc, false);
+    doc.attr_set(
+        AttrTarget::Entity(EntityRef::Component(cc)),
+        "hew",
+        "linked",
+        AttrValue::Bool(true),
+    )
+    .expect("nothing to lock");
+    assert!(doc.is_linked_set(cc));
+    assert!(!doc.component_locked(cc));
 }

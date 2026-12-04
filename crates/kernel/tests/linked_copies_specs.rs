@@ -4936,3 +4936,54 @@ fn replacing_unpainted_model_wide_leaves_copies_under_a_member_base_alone() {
         assert_eq!(shown_material(&doc, c), Some(red));
     }
 }
+
+/// A member wrapped as a linked copy inside its definition, then that copy
+/// duplicated there: a full unwind and replay reaches every depth again.
+/// Undoing the wrap restores the definition's member order from before it;
+/// it may not drop the duplicate's copies, which stay listed (hidden) while
+/// the duplicate is undone, so that its redo has members to reveal, nor
+/// keep the placement the wrap put there.
+#[test]
+fn copies_of_a_wrapped_member_survive_a_full_unwind_and_replay() {
+    use crate::common::replay::{Depths, rows, then};
+    let mut doc = Document::new();
+    let o = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 1.0);
+    let (outer, _, _) = doc.make_component(&[NodeId::Object(o)]).expect("component");
+    let mut depths = Depths::watching(&[outer]);
+    depths.mark(&doc);
+    let prev = rows(&doc, outer);
+    let (_, placement, _) = doc.wrap_linked(NodeId::Object(o)).expect("wrap the member");
+    let wrapped = vec![NodeId::Instance(placement)];
+    assert_eq!(rows(&doc, outer), wrapped);
+    depths.mark(&doc);
+    let (copies, _) = doc
+        .duplicate_def_members_array(
+            outer,
+            &[NodeId::Instance(placement)],
+            &Transform::translation(Vec3::new(0.0, 1.5, 0.0)),
+            NonZeroU32::new(2).expect("nonzero"),
+        )
+        .expect("duplicate the placement inside the definition");
+    depths.mark(&doc);
+
+    doc.undo().expect("undo the duplicate");
+    doc.undo().expect("undo the wrap");
+    assert_eq!(
+        rows(&doc, outer),
+        then(&prev, &copies),
+        "the member, then the copies"
+    );
+    doc.redo().expect("redo the wrap");
+    assert_eq!(
+        rows(&doc, outer),
+        then(&wrapped, &copies),
+        "the placement, then the copies"
+    );
+    doc.redo().expect("redo the duplicate");
+
+    depths.assert_unwind_and_replay(&mut doc);
+    let listed = rows(&doc, outer);
+    for n in &copies {
+        assert!(listed.contains(n), "a copy left the definition: {n:?}");
+    }
+}
