@@ -5040,12 +5040,11 @@ export default function App() {
     // elsewhere, closed, or opened another file meanwhile, this revert is
     // for a document that is gone; and if the document was saved or undone
     // back to clean, there is nothing left to throw away.
-    let latest = docSessionRef.current
     const savedDuringRead = documentWriteCountRef.current !== writesAtStart
-    if (savedDuringRead) {
-      await documentWritesSettled()
-      latest = await readLatestSession()
-    }
+    if (savedDuringRead) await documentWritesSettled()
+    // Not `docSessionRef`: it is a render behind, and a New or Open made
+    // during the read may not have reached it yet.
+    const latest = await readLatestSession()
     if (latest.currentRef !== ref || sceneRef.current !== scene || scene.undo_depth() !== depthAtStart) {
       const message = t`Revert canceled: the document changed while the file was being read.`
       handleToast(message)

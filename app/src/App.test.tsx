@@ -2715,6 +2715,35 @@ describe('App — unified Open dialog', () => {
       expect(screen.queryByText('Reverted to the saved file.')).not.toBeInTheDocument()
     })
 
+    it('a read that lands before a New document has settled still cancels the revert', async () => {
+      await openSaved()
+      dirtyIt()
+      let finishRead: (f: File) => void = () => {}
+      savedHandle.getFile.mockImplementationOnce(() => new Promise<File>((r) => { finishRead = r }))
+      await confirmRevert()
+      await waitFor(() => expect(savedHandle.getFile).toHaveBeenCalledTimes(1))
+      fireEvent.click(screen.getByRole('button', { name: /^file$/i }))
+      fireEvent.mouseDown(menubar().getByText('New'))
+      const discard = await screen.findByRole('dialog', { name: /unsaved changes/i })
+      const loadsBefore = mockScene.load.mock.calls.length
+
+      // One act scope: the New document's state is still queued, with nothing
+      // rendered or committed, when the read lands.
+      await act(async () => {
+        fireEvent.click(within(discard).getByRole('button', { name: /don.t save/i }))
+        await new Promise((r) => setTimeout(r, 0))
+        finishRead(new File([savedBytes], 'my-house.hew'))
+        await new Promise((r) => setTimeout(r, 50))
+      })
+
+      expect(
+        await screen.findByText('Revert canceled: the document changed while the file was being read.'),
+      ).toBeInTheDocument()
+      expect(screen.getByText('Untitled')).toBeInTheDocument()
+      // The one load is New's blank document.
+      expect(mockScene.load).toHaveBeenCalledTimes(loadsBefore + 1)
+    })
+
     it('a document that went clean while the file was being read is left alone, quietly', async () => {
       await openSaved()
       dirtyIt()
