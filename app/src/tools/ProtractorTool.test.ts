@@ -444,3 +444,41 @@ describe('ProtractorTool — a clicked angle is exactly the displayed angle', ()
     expect(d[1]).toBeCloseTo(Math.sin(raw), 14)
   })
 })
+
+// A typed value is committed as typed or not at all: no key is dropped on the
+// way to the parser, and an entry that cannot be read says so.
+describe('ProtractorTool — an angle that cannot be read is refused, never rewritten', () => {
+  it.each(['22,5', '3:12', '1.2.3', '3d'])('%s places no guide and says why', (text) => {
+    const { tool, wasmScene, onToast } = makeTool()
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), RAY)
+    for (const ch of text) tool.onKey(makeKeyEvent(ch))
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(wasmScene.add_guide_line).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+  })
+})
+
+describe('ProtractorTool — keys that used to commit still do', () => {
+  it.each([['x45'], ['?45'], ['45 '], ['45degrees']])('%j places the guide', (text) => {
+    const { tool, wasmScene, onToast } = makeTool()
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), RAY)
+    for (const ch of text) tool.onKey(makeKeyEvent(ch))
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(wasmScene.add_guide_line).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ProtractorTool — a typed angle is never snapped to an axis', () => {
+  it.each([1, 1.5, 89])('typed %s° from a red baseline places the guide at that angle', (deg) => {
+    const { tool, wasmScene } = makeTool()
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), RAY)
+    for (const ch of String(deg)) tool.onKey(makeKeyEvent(ch))
+    tool.onKey(makeKeyEvent('Enter'))
+    const args = (wasmScene.add_guide_line as ReturnType<typeof vi.fn>).mock.calls[0] as number[]
+    expect(Math.atan2(args[4], args[3]) * (180 / Math.PI)).toBeCloseTo(deg, 9)
+  })
+})

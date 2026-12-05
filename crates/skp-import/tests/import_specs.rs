@@ -311,6 +311,82 @@ fn no_complete_fixture_is_called_incomplete() {
     assert!(checked > 20, "the sweep reached the fixtures ({checked})");
 }
 
+/// `name` with the 64 bytes at `offset` overwritten with `fill`: damage
+/// inside a file that still has its whole length.
+fn damaged_inside(name: &str, offset: usize, fill: u8) -> Vec<u8> {
+    let mut b = fixture(name);
+    b[offset..offset + 64].fill(fill);
+    b
+}
+
+/// What the reader reports for `bytes`, so a damage spec fails loudly if a
+/// Skpwright bump changes what its damage does.
+fn diagnostics(bytes: &[u8]) -> Vec<skp_import::skpwright::Diagnostic> {
+    skp_import::skpwright::Model::parse(bytes)
+        .unwrap()
+        .diagnostics
+}
+
+#[test]
+fn a_2017_file_damaged_inside_that_still_reads_opens_with_the_incomplete_note() {
+    let bytes = damaged_inside("feature-pack.skp", 125_002, 0);
+    let diags = diagnostics(&bytes);
+    assert!(
+        diags.iter().any(|d| matches!(
+            d,
+            skp_import::skpwright::Diagnostic::Resync { .. }
+                | skp_import::skpwright::Diagnostic::ContinuousFallback { .. }
+        )),
+        "the damage no longer upsets the reader: {diags:?}"
+    );
+    let out = skp_import::import(&bytes).unwrap();
+    assert_eq!(
+        out.warnings.first().map(String::as_str),
+        Some(skp_import::INCOMPLETE_NOTE)
+    );
+    let mut doc = Document::new();
+    let (report, _) = doc.ingest(out.scene, out.textures_missing).unwrap();
+    assert!(report.objects_created > 0, "something survives the damage");
+}
+
+#[test]
+fn a_2026_file_with_a_skipped_record_opens_with_the_incomplete_note() {
+    let bytes = damaged_inside("2026/feature-pack.skp", 36_084, 0);
+    let diags = diagnostics(&bytes);
+    assert!(
+        diags.iter().any(|d| matches!(
+            d,
+            skp_import::skpwright::Diagnostic::Skipped { class, .. } if *class == "material"
+        )),
+        "the damage no longer costs a material record: {diags:?}"
+    );
+    let out = skp_import::import(&bytes).unwrap();
+    assert_eq!(
+        out.warnings.first().map(String::as_str),
+        Some(skp_import::INCOMPLETE_NOTE)
+    );
+}
+
+#[test]
+fn a_file_of_which_the_fallback_reads_nothing_is_refused_as_unreadable() {
+    let bytes = damaged_inside("box-component.skp", 10_752, 0xff);
+    let diags = diagnostics(&bytes);
+    assert!(
+        diags.iter().any(|d| matches!(
+            d,
+            skp_import::skpwright::Diagnostic::ContinuousFallback { .. }
+        )) && !diags.iter().any(|d| d.is_desync()),
+        "the damage no longer leaves only the fallback: {diags:?}"
+    );
+    match skp_import::import(&bytes) {
+        Err(e @ skp_import::SkpError::Unreadable) => {
+            let msg = e.to_string();
+            assert!(msg.contains("could not read the model"), "{msg}");
+        }
+        other => panic!("expected Unreadable, ok={}", other.is_ok()),
+    }
+}
+
 #[test]
 fn non_skp_bytes_are_refused() {
     assert!(matches!(
@@ -1308,4 +1384,111 @@ fn a_sketchup_file_s_solids_and_drawing_come_in_marked_imported() {
             "{name}: every sketch is marked"
         );
     }
+}
+
+/// A mesh whose every face is a zero-area sliver heals to nothing, and the
+/// open says so instead of dropping it without a word.
+#[test]
+fn a_mesh_of_only_collinear_slivers_is_reported() {
+    use skp_import::skpwright::{Mesh, MeshEdge, MeshFace};
+    let mut m = skp_import::skpwright::Model::parse(&fixture("box.skp")).unwrap();
+    let run = m
+        .geometry
+        .iter()
+        .position(|r| r.def_index.is_none())
+        .unwrap();
+    m.geometry[run].mesh = Mesh {
+        vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        faces: vec![MeshFace {
+            outer: vec![0, 1, 2],
+            normal: [0.0, 0.0, 1.0],
+            ..Default::default()
+        }],
+        edges: [(0, 1), (1, 2), (2, 0)]
+            .into_iter()
+            .map(|(v0, v1)| MeshEdge {
+                v0,
+                v1,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    m.geometry[run].curves.clear();
+    let bytes = skp_import::skpwright::StreamDocument::from_model(&m, skpwright::Release::R2017)
+        .unwrap()
+        .write();
+    let out = skp_import::import(&bytes).unwrap();
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w == "'Model' was left out because none of its faces could be built"),
+        "{:?}",
+        out.warnings
+    );
+}
+
+/// A loose run of two pieces on `fixture("box.skp")`: a sliver, and a hidden
+/// second triangle with the given corners, so the run is read piece by piece.
+/// Returns the warnings about geometry left out.
+fn left_out_of_two_loose_pieces(second: [[f64; 3]; 3]) -> Vec<String> {
+    use skp_import::skpwright::{Mesh, MeshEdge, MeshFace};
+    let mut m = skp_import::skpwright::Model::parse(&fixture("box.skp")).unwrap();
+    let run = m
+        .geometry
+        .iter()
+        .position(|r| r.def_index.is_none())
+        .unwrap();
+    let sliver = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+    m.geometry[run].mesh = Mesh {
+        vertices: sliver.into_iter().chain(second).collect(),
+        faces: [(0, false), (3, true)]
+            .into_iter()
+            .map(|(base, hidden)| MeshFace {
+                outer: vec![base, base + 1, base + 2],
+                normal: [0.0, 0.0, 1.0],
+                hidden,
+                ..Default::default()
+            })
+            .collect(),
+        edges: [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)]
+            .into_iter()
+            .map(|(v0, v1)| MeshEdge {
+                v0,
+                v1,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    m.geometry[run].curves.clear();
+    let bytes = skp_import::skpwright::StreamDocument::from_model(&m, skpwright::Release::R2017)
+        .unwrap()
+        .write();
+    let mut warnings = skp_import::import(&bytes).unwrap().warnings;
+    warnings.retain(|w| w.contains("left out because none of its faces"));
+    warnings
+}
+
+/// When every piece of a loose run heals to nothing, the whole of it was
+/// left out, and the report does not call it a part.
+#[test]
+fn loose_geometry_whose_every_piece_heals_to_nothing_is_not_called_a_part() {
+    let warnings =
+        left_out_of_two_loose_pieces([[0.0, 5.0, 0.0], [1.0, 5.0, 0.0], [2.0, 5.0, 0.0]]);
+    assert_eq!(
+        warnings,
+        ["'Model' was left out because none of its faces could be built"]
+    );
+}
+
+/// When another piece of the run did build, only a part was left out.
+#[test]
+fn a_loose_piece_that_heals_to_nothing_beside_a_built_one_is_called_a_part() {
+    let warnings =
+        left_out_of_two_loose_pieces([[0.0, 5.0, 0.0], [1.0, 5.0, 0.0], [0.0, 6.0, 0.0]]);
+    assert_eq!(
+        warnings,
+        ["Part of 'Model' was left out because none of its faces could be built"]
+    );
 }

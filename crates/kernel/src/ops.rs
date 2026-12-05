@@ -6500,8 +6500,10 @@ impl Object {
 
     /// [`Object::merge_faces`], with merges along several separate runs
     /// allowed (`multi_run`) or refused [`StickyError::SharedChainDisconnected`]
-    /// as they were before the re-trace existed — the boolean seam cleanup
-    /// keeps that answer, so its outputs do not change.
+    /// as they were before the re-trace existed. The boolean seam cleanup
+    /// merges with `!multi_run` until no such merge is left, so that
+    /// answer does not change, and only then closes what remains (a ring
+    /// of coplanar faces) with `multi_run`.
     fn merge_faces_impl(
         &mut self,
         edge: EdgeId,
@@ -6755,7 +6757,10 @@ impl Object {
     /// (boundary, same face on both sides, not coplanar within tolerance)
     /// are skipped, never forced — every dissolve goes
     /// through that validated primitive, so watertightness is preserved by
-    /// construction. Returns the number of edges dissolved.
+    /// construction. Two faces meeting along several separate runs (the
+    /// last two pieces of a ring, say, an annulus the boolean built in
+    /// pieces) merge into one face with a hole, but only once no pair
+    /// meeting along one run is left. Returns the number of edges dissolved.
     pub fn merge_coplanar_faces(&mut self, preserve: &[(Point3, Point3)]) -> usize {
         self.merge_coplanar_faces_impl(preserve, None)
     }
@@ -6797,6 +6802,14 @@ impl Object {
         within: Option<&[FaceId]>,
     ) -> usize {
         let mut dissolved = 0;
+        // Pairs meeting along several separate runs (the last two pieces of
+        // a ring of coplanar faces, closing it into one face with a hole)
+        // dissolve only once no pair meeting along one run is left, one
+        // per round: until then the cleanup's answer is the one it gave
+        // before such merges were possible, and a pair that a later
+        // single-run merge would have joined whole never encloses the
+        // face between its runs as a hole.
+        let mut several_runs = false;
         let mut set: slotmap::SecondaryMap<FaceId, ()> = slotmap::SecondaryMap::new();
         for &f in within.unwrap_or(&[]) {
             set.insert(f, ());
@@ -6850,12 +6863,30 @@ impl Object {
                 if preserved {
                     continue;
                 }
-                if self.merge_faces_impl(eid, false, &[]).is_ok() {
+                if several_runs {
+                    let (he, tw) = (
+                        self.half_edges[edge.half_edge],
+                        self.half_edges[edge.twin_half_edge.expect("mergeable edge")],
+                    );
+                    if self.shared_run_half_edges(he.loop_id, tw.loop_id).len() < 2 {
+                        continue;
+                    }
+                }
+                if self.merge_faces_impl(eid, several_runs, &[]).is_ok() {
                     dissolved += 1;
                     progress = true;
+                    // Back to single runs: the merge may have opened
+                    // ordinary seams, which go first as always.
+                    if several_runs {
+                        break;
+                    }
                 }
             }
-            if !progress {
+            if progress {
+                several_runs = false;
+            } else if !several_runs {
+                several_runs = true;
+            } else {
                 break;
             }
         }
@@ -8146,6 +8177,12 @@ impl Object {
         let mut merged = BooleanTidy::default();
         match Object::boolean_reported(op, self, &tool, &Transform::IDENTITY, &mut merged) {
             Ok(mut result) => {
+                // A swept wall whose profile edge had no circle claim (a rim
+                // chord the face's own edges cut short, or one whose curve
+                // was lost) came out unclaimed; where it lies flush in a
+                // claimed cylinder facet it is part of that facet, so it
+                // takes the claim the merge below needs to join them.
+                result.adopt_flush_cylinder_claims(&tool, &self.faces[face].plane, distance);
                 // Dissolve coplanar seams the boolean introduced (a cut or
                 // grown wall flush with an existing wall must read as ONE
                 // face), but
@@ -8168,6 +8205,107 @@ impl Object {
             // not damaged geometry.
             Err(BooleanError::NothingRemoved) => Err(PushPullError::DistanceTooSmall),
             Err(_) => Err(PushPullError::NonManifoldResult),
+        }
+    }
+
+    /// [`Object::push_through_reported`]'s claim pass: an unclaimed face of
+    /// this push-through result that the swept `tool` made — it lies in the
+    /// plane of one of the tool's side walls and inside the slab the sweep of
+    /// `distance` from `base` covers — takes the cylinder claim of a neighbor
+    /// it shares an edge with, when the two lie in one plane facing the same
+    /// way and the claim holds on the face
+    /// ([`crate::surface::validate_face_claim`]). Only the claim changes,
+    /// and with it the soft mark on the face's joints with same-surface
+    /// neighbors; no vertex moves. Repeats until nothing changes, so a wall
+    /// split into several strips claims every one of them.
+    fn adopt_flush_cylinder_claims(&mut self, tool: &Object, base: &Plane, distance: f64) {
+        use crate::topo::SurfaceRef;
+        let sweep = base.normal();
+        let walls: Vec<Plane> = tool
+            .faces
+            .values()
+            .filter(|f| f.plane.normal().dot(sweep).abs() <= tol::NORMAL_DIRECTION)
+            .map(|f| f.plane)
+            .collect();
+        let (lo, hi) = (distance.min(0.0), distance.max(0.0));
+        let same_plane = |a: &Plane, b: &Plane| {
+            (a.normal() - b.normal()).length() < tol::NORMAL_DIRECTION
+                && (a.offset() - b.offset()).abs() <= tol::PLANE_DIST
+        };
+        let mut all_adopted: Vec<FaceId> = Vec::new();
+        loop {
+            let mut adopted: Vec<(FaceId, SurfaceRef)> = Vec::new();
+            for (fid, f) in &self.faces {
+                if f.surface.is_some() || !walls.iter().any(|w| same_plane(w, &f.plane)) {
+                    continue;
+                }
+                let points: Vec<Point3> = std::iter::once(f.outer_loop)
+                    .chain(f.inner_loops.iter().copied())
+                    .flat_map(|l| self.loop_positions(l))
+                    .collect();
+                if !points.iter().all(|&p| {
+                    let s = base.signed_distance(p);
+                    s >= lo - tol::PLANE_DIST && s <= hi + tol::PLANE_DIST
+                }) {
+                    continue;
+                }
+                let claim = self
+                    .loop_half_edges(f.outer_loop)
+                    .filter_map(|h| self.half_edges[h].twin)
+                    .map(|t| self.loops[self.half_edges[t].loop_id].face)
+                    .filter(|&n| n != fid)
+                    .find_map(|n| {
+                        let nf = &self.faces[n];
+                        let claim = nf.surface?;
+                        (matches!(claim, SurfaceRef::Cylinder { .. })
+                            && same_plane(&nf.plane, &f.plane)
+                            && crate::surface::validate_face_claim(
+                                &claim,
+                                &f.plane,
+                                &points,
+                                self.planarity_tol,
+                            ))
+                        .then_some(claim)
+                    });
+                if let Some(claim) = claim {
+                    adopted.push((fid, claim));
+                }
+            }
+            if adopted.is_empty() {
+                break;
+            }
+            for &(fid, claim) in &adopted {
+                self.faces[fid].surface = Some(claim);
+            }
+            all_adopted.extend(adopted.into_iter().map(|(fid, _)| fid));
+        }
+        // The boolean's rederivation marked an edge soft where both faces
+        // claim one surface (R1), before these faces had their claim: mark
+        // the joints of the adopted faces the same way, so a facet joint
+        // reads as one soft seam and its pieces can rejoin.
+        for fid in all_adopted {
+            let Some(claim) = self.faces[fid].surface else {
+                continue;
+            };
+            let hes: Vec<HalfEdgeId> = std::iter::once(self.faces[fid].outer_loop)
+                .chain(self.faces[fid].inner_loops.iter().copied())
+                .flat_map(|l| self.loop_half_edges(l).collect::<Vec<_>>())
+                .collect();
+            for h in hes {
+                let Some(t) = self.half_edges[h].twin else {
+                    continue;
+                };
+                let other = self.loops[self.half_edges[t].loop_id].face;
+                let eid = self.half_edges[h].edge;
+                if other != fid
+                    && !self.edges[eid].crease
+                    && self.faces[other]
+                        .surface
+                        .is_some_and(|s| s.same_surface(&claim))
+                {
+                    self.edges[eid].soft = true;
+                }
+            }
         }
     }
 }

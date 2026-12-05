@@ -702,11 +702,17 @@ impl PendingOpen {
 }
 
 /// [`import_report_to_js`] for a `.skp` open or import, plus `incomplete`:
-/// true when the file is incomplete or damaged but something of it was read
-/// ([`skp_import::INCOMPLETE_NOTE`]). That note leaves `warnings`, so the UI
-/// can say it out loud instead of folding it away with the rest.
-fn skp_report_to_js(report: &kernel::ImportReport, warnings: &[String]) -> JsValue {
-    let incomplete = warnings.iter().any(|w| w == skp_import::INCOMPLETE_NOTE);
+/// true when Hew did not take in the whole file: it was read only in part
+/// ([`skp_import::INCOMPLETE_NOTE`]), or `drops_content`
+/// ([`skp_export::SkpSource::drops_file_content`], opens only: an import
+/// never binds a file). The note leaves `warnings`, so the UI can say it out
+/// loud instead of folding it away with the rest.
+fn skp_report_to_js(
+    report: &kernel::ImportReport,
+    warnings: &[String],
+    drops_content: bool,
+) -> JsValue {
+    let incomplete = drops_content || warnings.iter().any(|w| w == skp_import::INCOMPLETE_NOTE);
     let rest: Vec<String> = warnings
         .iter()
         .filter(|w| *w != skp_import::INCOMPLETE_NOTE)
@@ -13418,7 +13424,7 @@ impl Scene {
         let (report, warnings) = self
             .import_skp_core(skp_bytes)
             .map_err(|e| JsError::new(&e.0))?;
-        Ok(skp_report_to_js(&report, &warnings))
+        Ok(skp_report_to_js(&report, &warnings, false))
     }
 
     /// Open a `.skp` file as this document's own file: [`Scene::import_skp`]
@@ -13624,11 +13630,11 @@ impl Scene {
             .forget_history()
             .map_err(|e| JsError::new(&format!("SKP: {e}")))?;
         let compat = skp_export::target_of(&skp_bytes) == skp_export::Target::Skp2026Compat;
-        self.skp_source = Some(skp_export::SkpSource::after_open(
-            skp_bytes, &self.doc, provenance, &report,
-        ));
+        let source = skp_export::SkpSource::after_open(skp_bytes, &self.doc, provenance, &report);
+        let drops_content = source.drops_file_content(provenance);
+        self.skp_source = Some(source);
         self.pending_skp_source = None;
-        let report = skp_report_to_js(&report, warnings);
+        let report = skp_report_to_js(&report, warnings, drops_content);
         Reflect::set(
             &report,
             &JsValue::from_str("container"),

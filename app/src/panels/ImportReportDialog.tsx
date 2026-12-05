@@ -7,7 +7,8 @@
  *     normal for a SketchUp model, so the text is neutral. OK is always the
  *     primary button; when anything isn't solid a secondary Make Solid…
  *     button opens the Make Solid wizard on this import.
- *   - a notice when a .skp looks incomplete or damaged (`incomplete`)
+ *   - a notice when Hew did not take in the whole .skp (`incomplete`), which
+ *     for an opened file also says Save will not write over it
  *   - skipped meshes (name + reason), if any
  *   - missing texture URIs, if any
  *   - warnings, if any: parser recovery notes from damaged SketchUp files
@@ -172,17 +173,22 @@ export function ImportReportDialog({ report, opened = false, onClose, onMakeSoli
           )}
         </div>
 
-        {/* A damaged or cut-short .skp that still yielded something: said
-            out loud, since what is missing can't be listed. */}
+        {/* A .skp Hew did not take in whole: said out loud, since what is
+            missing can't be listed. */}
         {report.incomplete === true && (
           <div
             style={{ ...SECTION_STYLE, fontSize: '13px', color: 'var(--status-warning)' }}
             data-import-incomplete
           >
             <Trans>
-              This file looks incomplete or damaged, so parts of the model may be missing. If it was downloaded or
+              Hew couldn’t read all of this file, so parts of the model may be missing. If it was downloaded or
               copied, a fresh copy may open whole.
             </Trans>
+            {opened && (
+              <div style={{ marginTop: '6px' }}>
+                <Trans>Hew won’t save over the original file. Save will ask where to put this document.</Trans>
+              </div>
+            )}
           </div>
         )}
 

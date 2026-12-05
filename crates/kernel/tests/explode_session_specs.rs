@@ -3027,3 +3027,66 @@ fn exploding_a_drawing_only_placement_in_a_group_session_undoes_across_the_close
     let back = Document::load(&doc.save()).expect("the saved bytes reopen");
     assert_eq!(back.state_hash(), before_open);
 }
+
+// -------------------------------------------------------------- spec 21
+
+/// **Spec 17 for a member group that holds drawing**: ungrouping a group
+/// with a line in it releases the line too, and that ungroup is recorded
+/// with the release as one compound step. The close read only a bare
+/// ungroup step, so it missed this one: the definition came out listing
+/// none of the released objects, and the file it saved reopened as a
+/// different document (the loader put the unlisted objects at the top).
+#[test]
+fn ungrouping_a_member_group_that_holds_drawing_keeps_the_objects() {
+    let mut doc = Document::new();
+    let a = build_box(&mut doc, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+    let b = build_box(&mut doc, 3.0, 0.0, 0.0, 4.0, 1.0, 1.0);
+    let (group, _) = doc
+        .group_nodes(&[NodeId::Object(a), NodeId::Object(b)])
+        .expect("group");
+    let line = doc.add_sketch(ground());
+    doc.sketch_mut(line)
+        .expect("sketch")
+        .add_segment(Point3::new(0.0, 3.0, 0.0), Point3::new(4.0, 3.0, 0.0))
+        .expect("line");
+    doc.set_sketch_group(line, Some(group))
+        .expect("the line joins the group");
+    let (component, instance, _) = doc
+        .make_component(&[NodeId::Group(group)])
+        .expect("wrap the group");
+
+    doc.open_explode_session(instance).expect("open");
+    doc.ungroup(group).expect("ungroup the member group");
+    assert_eq!(
+        doc.sketch_owner_group(line),
+        None,
+        "the ungroup released the line"
+    );
+    doc.close_explode_session().expect("close");
+
+    let members = doc.def_member_nodes(component).expect("component survives");
+    assert!(
+        members.contains(&NodeId::Object(a)) && members.contains(&NodeId::Object(b)),
+        "the released objects are direct members of the definition: {members:?}"
+    );
+    assert_eq!(
+        doc.sketch_owner_component(line),
+        Some(component),
+        "the released line stays in the definition"
+    );
+    let saved = doc.save();
+    let back = Document::load(&saved).expect("the saved document must reopen");
+    assert!(
+        back.save() == saved,
+        "the reopened document saves the same bytes"
+    );
+
+    doc.undo().expect("undo close");
+    doc.redo().expect("redo close");
+    let saved = doc.save();
+    let back = Document::load(&saved).expect("the redone state reopens");
+    assert!(
+        back.save() == saved,
+        "the redone state saves the same bytes"
+    );
+}

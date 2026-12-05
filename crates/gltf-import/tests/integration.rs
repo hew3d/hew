@@ -1083,3 +1083,86 @@ fn thin_plate_survives_translation_back_from_large_mesh_coordinates() {
     assert_ne!(recentred, plain, "the node was translated");
     assert_one_solid(recentred.as_bytes(), 12);
 }
+
+// ── A mesh that heals to nothing must say so ─────────────────────────────────
+
+/// Import `bytes` and require that it creates no object AND says why: a mesh
+/// whose every face is dropped must not vanish without a word (the import
+/// report would read only "No objects were created."). The report names what
+/// the object would have been named: here its one node, "Soup".
+fn assert_vanished_mesh_is_reported(bytes: &[u8]) {
+    let GltfScene {
+        scene,
+        missing,
+        warnings,
+    } = gltf_import::import(bytes).expect("import");
+    let mut doc = Document::new();
+    let (report, _) = doc.ingest(scene, missing).expect("ingest");
+    assert_eq!(report.objects_created, 0, "nothing in this mesh can build");
+    assert_eq!(
+        warnings,
+        ["'Soup' was left out because none of its faces could be built"]
+    );
+    assert!(report.skipped.is_empty());
+}
+
+/// Every triangle is a zero-area sliver (three collinear corners).
+#[test]
+fn mesh_of_only_collinear_slivers_is_reported() {
+    let tris: Vec<Triangle> = vec![
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [2.0, 1.0, 0.0]],
+        [[0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 2.0, 1.0]],
+    ];
+    assert_vanished_mesh_is_reported(&soup_gltf(&tris, &[]));
+}
+
+/// Every triangle has a NaN corner (the bounds `soup_gltf` writes skip it).
+#[test]
+fn mesh_of_only_non_finite_triangles_is_reported() {
+    let nan = f32::NAN;
+    let tris: Vec<Triangle> = vec![
+        [[nan, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        [[1.0, 0.0, 0.0], [1.0, nan, 0.0], [0.0, 1.0, 1.0]],
+        [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, nan]],
+    ];
+    assert_vanished_mesh_is_reported(&soup_gltf(&tris, &[]));
+}
+
+/// Node scales that compose past what a float can hold leave no vertex
+/// anywhere, so the mesh under them is lost whole.
+#[test]
+fn mesh_under_node_scales_composing_to_infinity_is_reported() {
+    // Nine nested nodes of scale 1e38: 1e342 overflows an f64.
+    let mut nodes: Vec<String> = (1..9)
+        .map(|child| format!(r#"{{ "scale": [1e38, 1e38, 1e38], "children": [{child}] }}"#))
+        .collect();
+    nodes.push(r#"{ "scale": [1e38, 1e38, 1e38], "mesh": 0, "name": "Soup" }"#.to_string());
+    let plain = String::from_utf8(soup_gltf(&cube_soup([0.0, 0.0, 0.0], 1.0), &[])).expect("utf8");
+    let one_node = r#""nodes": [{ "mesh": 0, "name": "Soup" }]"#;
+    assert!(plain.contains(one_node));
+    let nested = plain.replace(one_node, &format!(r#""nodes": [{}]"#, nodes.join(",")));
+    assert_vanished_mesh_is_reported(nested.as_bytes());
+}
+
+/// A shared mesh is healed once for its definition and again under each
+/// node when that leaves nothing; it is still reported once.
+#[test]
+fn shared_mesh_that_heals_to_nothing_is_reported_once() {
+    let tris: Vec<Triangle> = vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]];
+    let plain = String::from_utf8(soup_gltf(&tris, &[])).expect("utf8");
+    let one = plain
+        .replace(
+            r#""scenes": [{ "nodes": [0] }]"#,
+            r#""scenes": [{ "nodes": [0, 1] }]"#,
+        )
+        .replace(
+            r#""nodes": [{ "mesh": 0, "name": "Soup" }]"#,
+            r#""nodes": [{ "mesh": 0, "name": "A" }, { "mesh": 0, "name": "B" }]"#,
+        );
+    let out = gltf_import::import(one.as_bytes()).expect("import");
+    assert_eq!(
+        out.warnings,
+        ["'mesh_0' was left out because none of its faces could be built"]
+    );
+}

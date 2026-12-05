@@ -29,6 +29,13 @@ export function isTextFieldFocused(): boolean {
   return el !== null && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable === true)
 }
 
+/** Whether the Outliner's filter has focus. It is a search box over the
+ *  model, not an edit in progress, so Select None still acts on the scene
+ *  from there. */
+export function isOutlinerFilterFocused(): boolean {
+  return document.activeElement?.hasAttribute('data-outliner-filter') === true
+}
+
 /** Run a text editing command on the focused text field and report
  *  whether one had focus (so the scene action must not run). */
 export function forwardToTextField(command: 'copy' | 'cut' | 'selectAll'): boolean {

@@ -465,6 +465,7 @@ fn a_file_without_provenance_is_written_whole() {
         layers: BTreeMap::new(),
         scenes: BTreeMap::new(),
         loose_sketches: BTreeMap::new(),
+        root_drawing: false,
     };
     let saved = save(
         &doc,
@@ -484,6 +485,422 @@ fn a_file_without_provenance_is_written_whole() {
         a == b || common::near(&a, &b),
         "the document doubled or changed"
     );
+}
+
+#[test]
+fn a_source_drops_file_content_only_when_the_document_took_none_of_it() {
+    let (_, full) = open(&fixture("house.skp")).unwrap();
+    let empty = SkpSource {
+        nodes: Default::default(),
+        defs: Default::default(),
+        ..full.clone()
+    };
+    let provenance = |root_content| skp_import::Provenance {
+        root_content,
+        ..Default::default()
+    };
+    assert!(empty.drops_file_content(&provenance(true)));
+    assert!(!empty.drops_file_content(&provenance(false)));
+    assert!(!full.nodes.is_empty());
+    let nodes_only = SkpSource {
+        defs: Default::default(),
+        ..full.clone()
+    };
+    assert!(!nodes_only.drops_file_content(&provenance(true)));
+}
+
+#[test]
+fn a_save_back_never_builds_on_a_file_whose_content_was_all_rejected() {
+    // One corner of the box moved onto the origin: read without complaint,
+    // refused by the kernel. What the open reports as dropped, the exporter
+    // writes over.
+    let mut bytes = fixture("box.skp");
+    bytes[73_390..73_414].fill(0);
+    let out = skp_import::import(&bytes).unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let (doc, src) = open(&bytes).unwrap();
+    assert!(src.drops_file_content(&out.provenance));
+    let target = Target::Stream(skpwright::Release::R2017);
+    let over = save(&doc, target, env(), Some(&src)).unwrap();
+    let alone = save(&doc, target, env(), None).unwrap();
+    assert!(
+        over.export.bytes == alone.export.bytes,
+        "the save back built on the file"
+    );
+}
+
+#[test]
+fn a_save_back_never_builds_on_a_file_read_in_part() {
+    // What the open reports as read in part, the exporter writes afresh:
+    // the save over such a source is the save with no source at all.
+    let mut bytes = fixture("feature-pack.skp");
+    bytes[125_002..125_066].fill(0);
+    let out = skp_import::import(&bytes).unwrap();
+    assert_eq!(
+        out.warnings.first().map(String::as_str),
+        Some(skp_import::INCOMPLETE_NOTE)
+    );
+    let (doc, src) = open(&bytes).unwrap();
+    let target = Target::Stream(skpwright::Release::R2017);
+    let over = save(&doc, target, env(), Some(&src)).unwrap();
+    let alone = save(&doc, target, env(), None).unwrap();
+    assert!(
+        over.export.bytes == alone.export.bytes,
+        "the save back built on the damaged file"
+    );
+}
+
+/// A segment on the ground, end to end.
+type Segment = ((f64, f64), (f64, f64));
+
+/// A new document holding only free drawing and guides: `region` a closed
+/// rectangle on the ground, `lines` two open segments, `guides` a guide
+/// line and a guide point.
+fn drawing_only(shape: &str) -> Document {
+    let mut doc = Document::new();
+    let p = |x: f64, y: f64| kernel::Point3::new(x, y, 0.0);
+    let segments: &[Segment] = if shape.contains("region") {
+        &[
+            ((0.0, 0.0), (2.0, 0.0)),
+            ((2.0, 0.0), (2.0, 1.0)),
+            ((2.0, 1.0), (0.0, 1.0)),
+            ((0.0, 1.0), (0.0, 0.0)),
+        ]
+    } else if shape.contains("lines") {
+        &[((0.0, 0.0), (2.0, 0.0)), ((2.0, 0.0), (2.0, 1.0))]
+    } else {
+        &[]
+    };
+    if !segments.is_empty() {
+        let s = doc.add_sketch(
+            kernel::Plane::from_point_normal(
+                kernel::Point3::ORIGIN,
+                kernel::Vec3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        );
+        doc.begin_sketch_gesture(s).unwrap();
+        let sk = doc.sketch_mut(s).unwrap();
+        for &(a, b) in segments {
+            sk.add_segment(p(a.0, a.1), p(b.0, b.1)).unwrap();
+        }
+        doc.end_sketch_gesture(s).unwrap();
+    }
+    if shape.contains("guides") {
+        doc.add_guide_line(p(0.0, 3.0), kernel::Vec3::new(1.0, 0.0, 0.0))
+            .unwrap();
+        doc.add_guide_point(kernel::Point3::new(1.0, 1.0, 1.0))
+            .unwrap();
+    }
+    doc
+}
+
+#[test]
+fn a_hew_file_of_drawing_alone_is_the_documents_own_and_built_on() {
+    // Hew writes a document's free drawing as the file's loose faces and
+    // edges, marked as drawing, and an open takes all of it back as
+    // sketches. Nothing in such a file is left out of the document, so it
+    // is not reported as dropped, and a save back builds on it: the file's
+    // own units stay over the display units a fresh file would take.
+    for shape in ["region", "lines", "guides", "region+guides"] {
+        for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+            let doc = drawing_only(shape);
+            let bytes = save(&doc, target, env(), None).unwrap().export.bytes;
+            let out = skp_import::import(&bytes).unwrap();
+            assert!(out.warnings.is_empty(), "{shape}: {:?}", out.warnings);
+            let (back, src) = open(&bytes).unwrap();
+            assert!(
+                !src.drops_file_content(&out.provenance),
+                "{shape} {target:?}: reported as content the document never took"
+            );
+            let over = skp_export::save_in(
+                &back,
+                target,
+                env(),
+                Some(&src),
+                skp_export::SaveUnits::New(skp_export::DisplayUnits::Millimeters),
+            )
+            .unwrap();
+            let units = Model::parse(&over.export.bytes).unwrap().units;
+            assert_ne!(
+                units.length_unit, 2,
+                "{shape} {target:?}: the save back wrote a fresh file"
+            );
+            let (again, _) = open(&over.export.bytes).unwrap();
+            assert_eq!(
+                (again.sketch_ids().len(), again.guide_ids().len()),
+                (doc.sketch_ids().len(), doc.guide_ids().len()),
+                "{shape} {target:?}: the save back doubled or lost the drawing"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_file_of_one_loose_face_without_hews_mark_is_the_documents_own() {
+    // The same rectangle with Hew's model dictionary gone, as a file saved
+    // again by SketchUp: its loose face is read as geometry, which the
+    // document takes, so the file is still its own.
+    let doc = drawing_only("region");
+    let target = Target::Stream(skpwright::Release::R2017);
+    let bytes = save(&doc, target, env(), None).unwrap().export.bytes;
+    let mut model = Model::parse(&bytes).unwrap();
+    model.dictionaries.retain(|a| a.owner != Owner::Model);
+    let bytes =
+        skpwright::StreamDocument::from_model_with(&model, skpwright::Release::R2017, env())
+            .unwrap()
+            .write();
+    let out = skp_import::import(&bytes).unwrap();
+    let (back, src) = open(&bytes).unwrap();
+    assert!(
+        back.sketch_ids().len() + back.live_object_ids().len() > 0,
+        "the face was read"
+    );
+    assert!(!src.drops_file_content(&out.provenance));
+}
+
+/// `doc` saved as a fresh `.skp` for `target`, then `edit` made to the
+/// file's model and written again with Hew's dictionaries kept, as a
+/// SketchUp save of the file would.
+fn hew_file_edited(doc: &Document, target: Target, edit: impl Fn(&mut Model)) -> Vec<u8> {
+    let bytes = save(doc, target, env(), None).unwrap().export.bytes;
+    let mut model = Model::parse(&bytes).unwrap();
+    edit(&mut model);
+    match target {
+        Target::Stream(r) => skpwright::StreamDocument::from_model_with(&model, r, env())
+            .unwrap()
+            .write(),
+        _ => skpwright::Document::from_model_with(&model, env())
+            .unwrap()
+            .write()
+            .unwrap(),
+    }
+}
+
+/// The file's root list of loose geometry.
+fn root_mesh(model: &mut Model) -> &mut skpwright::Mesh {
+    &mut model
+        .geometry
+        .iter_mut()
+        .find(|r| r.def_index.is_none())
+        .unwrap()
+        .mesh
+}
+
+/// A fresh persistent id for `mesh`.
+fn next_pid(mesh: &skpwright::Mesh) -> u32 {
+    mesh.vertex_pids
+        .iter()
+        .copied()
+        .chain(mesh.faces.iter().map(|f| f.pid))
+        .chain(mesh.edges.iter().map(|e| e.pid))
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+/// Add a vertex at `p` (metres) to `mesh`; its index.
+fn add_vertex(mesh: &mut skpwright::Mesh, p: [f64; 3]) -> u32 {
+    let pid = next_pid(mesh);
+    mesh.vertices.push(p);
+    mesh.vertex_pids.push(pid);
+    if !mesh.vertices_in.is_empty() {
+        mesh.vertices_in.push(p.map(|v| v / 0.0254));
+    }
+    (mesh.vertices.len() - 1) as u32
+}
+
+/// The vertex of `mesh` at `p` (metres).
+fn vertex_at(mesh: &skpwright::Mesh, p: [f64; 3]) -> u32 {
+    mesh.vertices
+        .iter()
+        .position(|v| (0..3).all(|k| (v[k] - p[k]).abs() < 1e-9))
+        .unwrap() as u32
+}
+
+/// Add the closed face through `ring` (vertex indices) to `mesh`, with
+/// an edge along each side that has none.
+fn add_face(mesh: &mut skpwright::Mesh, ring: &[u32], normal: [f64; 3]) {
+    for k in 0..ring.len() {
+        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+        if !mesh
+            .edges
+            .iter()
+            .any(|e| (e.v0, e.v1) == (a, b) || (e.v0, e.v1) == (b, a))
+        {
+            let pid = next_pid(mesh);
+            mesh.edges.push(skpwright::MeshEdge {
+                pid,
+                v0: a,
+                v1: b,
+                ..Default::default()
+            });
+        }
+    }
+    let pid = next_pid(mesh);
+    mesh.faces.push(skpwright::MeshFace {
+        pid,
+        outer: ring.to_vec(),
+        normal,
+        ..Default::default()
+    });
+}
+
+/// The file `bytes` (written for `target`) opens unbound: the document
+/// left part of its root out, so the open reports it dropped, and the
+/// exporter writes a fresh file over it rather than build on it.
+fn assert_not_the_documents_own(label: &str, bytes: &[u8], target: Target) {
+    let out = skp_import::import(bytes).unwrap();
+    let (doc, src) = open(bytes).unwrap();
+    assert!(
+        src.drops_file_content(&out.provenance),
+        "{label}: the file is the document's own though the document left part of it out \
+         (warnings {:?})",
+        out.warnings
+    );
+    let over = save(&doc, target, env(), Some(&src)).unwrap();
+    let alone = save(&doc, target, env(), None).unwrap();
+    assert!(
+        over.export.bytes == alone.export.bytes,
+        "{label}: the save back built on the file"
+    );
+}
+
+/// The file `bytes` opens bound: nothing in it is left out.
+fn assert_the_documents_own(label: &str, bytes: &[u8]) {
+    let out = skp_import::import(bytes).unwrap();
+    assert!(out.warnings.is_empty(), "{label}: {:?}", out.warnings);
+    let (_, src) = open(bytes).unwrap();
+    assert!(
+        !src.drops_file_content(&out.provenance),
+        "{label}: reported as content the document never took"
+    );
+}
+
+const BOTH: [Target; 2] = [Target::Stream(skpwright::Release::R2017), Target::Skp2026];
+
+#[test]
+fn a_hew_drawing_push_pulled_into_a_box_elsewhere_is_not_the_documents_own() {
+    // The ground rectangle pulled up into a box (as SketchUp would, keeping
+    // Hew's model dictionary): its walls and top lie on no recorded sketch
+    // plane, so the open reads only the ground drawing and a save in place
+    // would lose the box.
+    for target in BOTH {
+        let doc = drawing_only("region");
+        let bytes = hew_file_edited(&doc, target, |_| {});
+        assert_the_documents_own(&format!("{target:?} as written"), &bytes);
+        let bytes = hew_file_edited(&doc, target, |m| {
+            let mesh = root_mesh(m);
+            let corners = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]];
+            let bottom: Vec<u32> = corners
+                .iter()
+                .map(|&[x, y]| vertex_at(mesh, [x, y, 0.0]))
+                .collect();
+            let top: Vec<u32> = corners
+                .iter()
+                .map(|&[x, y]| add_vertex(mesh, [x, y, 1.0]))
+                .collect();
+            add_face(mesh, &top, [0.0, 0.0, 1.0]);
+            let sides = [
+                [0.0, -1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [-1.0, 0.0, 0.0],
+            ];
+            for k in 0..4 {
+                let j = (k + 1) % 4;
+                add_face(mesh, &[bottom[k], bottom[j], top[j], top[k]], sides[k]);
+            }
+        });
+        assert_not_the_documents_own(&format!("{target:?} box"), &bytes, target);
+    }
+}
+
+#[test]
+fn a_hew_drawing_painted_elsewhere_is_not_the_documents_own() {
+    // A paint on either side of a drawn region's face: a sketch holds no
+    // paint, so a save in place would strip it.
+    for target in BOTH {
+        for side in ["front", "back"] {
+            let mut doc = drawing_only("region");
+            doc.add_material(kernel::Material::solid(
+                "Red",
+                kernel::Rgba8::rgb(200, 30, 30),
+            ));
+            let bytes = hew_file_edited(&doc, target, |_| {});
+            assert_the_documents_own(&format!("{target:?} {side} as written"), &bytes);
+            let bytes = hew_file_edited(&doc, target, |m| {
+                let slot = m.material_links.first().expect("the material is written").0;
+                let face = &mut root_mesh(m).faces[0];
+                if side == "front" {
+                    face.front_material = Some(slot);
+                } else {
+                    face.back_material = Some(slot);
+                }
+            });
+            assert_not_the_documents_own(&format!("{target:?} {side} paint"), &bytes, target);
+        }
+    }
+}
+
+#[test]
+fn a_hew_drawing_with_a_vertex_moved_off_its_sketch_is_not_the_documents_own() {
+    // Two sketches, so each drawn edge names its sketch: an edge named for
+    // the ground sketch whose end was lifted off the ground cannot be
+    // drawn there.
+    for target in BOTH {
+        let mut doc = drawing_only("region");
+        let s = doc.add_sketch(
+            kernel::Plane::from_point_normal(
+                kernel::Point3::new(5.0, 0.0, 0.0),
+                kernel::Vec3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        doc.begin_sketch_gesture(s).unwrap();
+        {
+            let sk = doc.sketch_mut(s).unwrap();
+            let p = |y: f64, z: f64| kernel::Point3::new(5.0, y, z);
+            for (a, b) in [
+                ((0.0, 0.0), (1.0, 0.0)),
+                ((1.0, 0.0), (1.0, 1.0)),
+                ((1.0, 1.0), (0.0, 1.0)),
+                ((0.0, 1.0), (0.0, 0.0)),
+            ] {
+                sk.add_segment(p(a.0, a.1), p(b.0, b.1)).unwrap();
+            }
+        }
+        doc.end_sketch_gesture(s).unwrap();
+        let bytes = hew_file_edited(&doc, target, |_| {});
+        assert_the_documents_own(&format!("{target:?} as written"), &bytes);
+        let bytes = hew_file_edited(&doc, target, |m| {
+            let mesh = root_mesh(m);
+            let v = vertex_at(mesh, [2.0, 1.0, 0.0]) as usize;
+            mesh.vertices[v][2] = 0.3;
+            if let Some(x) = mesh.vertices_in.get_mut(v) {
+                x[2] = 0.3 / 0.0254;
+            }
+        });
+        assert_not_the_documents_own(&format!("{target:?} moved vertex"), &bytes, target);
+    }
+}
+
+#[test]
+fn a_hew_drawing_with_a_face_added_off_its_planes_is_not_the_documents_own() {
+    // A wall drawn beside the ground rectangle, on a plane the file records
+    // no sketch on.
+    for target in BOTH {
+        let doc = drawing_only("region");
+        let bytes = hew_file_edited(&doc, target, |m| {
+            let mesh = root_mesh(m);
+            let ring: Vec<u32> = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+                .iter()
+                .map(|&[x, z]| add_vertex(mesh, [x, -1.0, z]))
+                .collect();
+            add_face(mesh, &ring, [0.0, -1.0, 0.0]);
+        });
+        assert_not_the_documents_own(&format!("{target:?} wall"), &bytes, target);
+    }
 }
 
 #[test]

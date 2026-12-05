@@ -22,7 +22,7 @@ order: 19
 
 After every import, an **Import Complete** report says what came in. For example: "Imported 66 objects. 27 are solid. The other 39 are panels, sheets, and open shapes, like glass, terrain, and pipes, which SketchUp models often have. They work as they are." It also lists any meshes that had to be skipped and why, and any texture images the file referenced but Hew couldn't find. Nothing is repaired or dropped behind your back.
 
-**OK** closes the report and leaves everything as it came in. **Make Solid…** opens [Make Solid](#making-imported-shapes-solid) on what you imported. Opening a `.skp` with File ▸ Open shows the same report, titled **Open Complete**, and its summary starts with "Opened".
+**OK** closes the report and leaves everything as it came in. **Make Solid…** opens [Make Solid](#making-imported-shapes-solid) on what you imported. Opening a `.skp` with File ▸ Open shows the same report, titled **Open Complete**, and its summary starts with "Opened". If Hew can read only part of a `.skp`, the report says so, and Hew won't save over the original: **Save** asks where to put the document.
 
 ### SketchUp (`.skp`)
 

@@ -715,7 +715,7 @@ fn save_item(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let source_doc = p
         .source_doc
         .clone()
-        .or_else(|| ctx.host.working_document_path().map(str::to_string));
+        .or_else(|| ctx.host.document_source_path().map(str::to_string));
     if let Some(source_doc) = source_doc {
         set("sourceDoc", AttrValue::Text(source_doc))?;
     }

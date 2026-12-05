@@ -1671,6 +1671,16 @@ impl Sketch {
     /// (its members in `edges` order). Curve geometry maps when `t` restricted
     /// to this sketch's plane is a similarity and drops otherwise. `target` is
     /// left partially written on `Err`; callers pass a clone or a fresh sketch.
+    ///
+    /// The replayed drawing keeps its own arrangement: while it replays, its
+    /// transformed lines are rigid in `target` (see the field `rigid`), so a
+    /// replayed point lying on another replayed chain's exact circle (two
+    /// chains drawn on one circle) never bends that chain's facet out to it.
+    /// Only `target`'s other geometry arranges against the landing, as a
+    /// draw there would. That includes a stationary vertex of `target`
+    /// lying on a replayed facet's circle: a draw splits a facet only at
+    /// its own new endpoints, so drawing the chain there would not split it
+    /// at that vertex either, and the replay does not.
     pub(crate) fn replay_edges_into(
         &self,
         edges: &[SketchEdgeId],
@@ -1680,6 +1690,31 @@ impl Sketch {
         if edges.iter().any(|e| !self.edges.contains_key(*e)) {
             return Err(SketchError::UnknownEdge);
         }
+        let own: Vec<(Point3, Point3)> = edges
+            .iter()
+            .map(|&eid| {
+                let e = self.edges[eid];
+                (
+                    t.apply_point(self.vertices[e.from].position),
+                    t.apply_point(self.vertices[e.to].position),
+                )
+            })
+            .collect();
+        let saved_rigid = target.rigid.clone();
+        target.rigid.extend(own);
+        let replayed = self.replay_edges_arranged(edges, t, target);
+        target.rigid = saved_rigid;
+        replayed
+    }
+
+    /// [`Sketch::replay_edges_into`]'s replay proper, `edges` already
+    /// checked live.
+    fn replay_edges_arranged(
+        &self,
+        edges: &[SketchEdgeId],
+        t: &crate::Transform,
+        target: &mut Sketch,
+    ) -> Result<(), SketchError> {
         let scale = in_plane_similarity_scale(t, self.plane.normal());
         let mut emitted: std::collections::BTreeSet<SketchCurveId> =
             std::collections::BTreeSet::new();
@@ -2281,12 +2316,6 @@ impl Sketch {
             if p.approx_eq(a, m) || p.approx_eq(b, m) {
                 return None;
             }
-            if self.rigid.iter().any(|&(r0, r1)| {
-                crate::geom2d::point_near_segment(a, r0, r1, m)
-                    && crate::geom2d::point_near_segment(b, r0, r1, m)
-            }) {
-                return None;
-            }
             let ab = b - a;
             let len2 = ab.length_squared();
             if len2 <= 0.0 {
@@ -2296,8 +2325,17 @@ impl Sketch {
             // the side of the center the chord's arc bulges to.
             let t = (p - a).dot(ab) / len2;
             let mid = a + ab * 0.5;
-            (t > 0.0 && t < 1.0 && (mid - g.center).dot(p - g.center) > 0.0)
-                .then_some((id, a, b, c))
+            if !(t > 0.0 && t < 1.0 && (mid - g.center).dot(p - g.center) > 0.0) {
+                return None;
+            }
+            // The rigid scan is linear in the rigid lines (every replayed
+            // line during a replay), so it runs only on the facet the span
+            // test kept.
+            let on_rigid = self.rigid.iter().any(|&(r0, r1)| {
+                crate::geom2d::point_near_segment(a, r0, r1, m)
+                    && crate::geom2d::point_near_segment(b, r0, r1, m)
+            });
+            (!on_rigid).then_some((id, a, b, c))
         });
         let Some((e, a, b, c)) = found else {
             return Ok(false);
@@ -5003,6 +5041,63 @@ mod tests {
             s.add_segment(*a, *b).unwrap();
         }
         s
+    }
+
+    /// Two circle chains drawn on one exact circle (a 25-gon and a 31-gon of
+    /// radius 3 about one center) cross each other's facets. Moving both
+    /// together in a drafting working sketch replays them through the
+    /// sticky rules; a replayed 31-gon corner lies on the 25-gon's exact
+    /// circle inside one of its facets, and must not bend that facet out to
+    /// it: a pure translation lands every edge exactly where it was, moved.
+    #[test]
+    fn moving_two_chains_on_one_circle_keeps_every_facet() {
+        let mut s = Sketch::on_plane(xy_plane());
+        let center = pt(3.5, 1.0);
+        for n in [25usize, 31] {
+            let ring: Vec<Point3> = (0..n)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * i as f64 / n as f64;
+                    pt(
+                        center.x + 3.0 * crate::trig::cos(a),
+                        center.y + 3.0 * crate::trig::sin(a),
+                    )
+                })
+                .collect();
+            s.begin_curve_with(CurveGeom {
+                center,
+                radius: 3.0,
+            })
+            .unwrap();
+            for i in 0..n {
+                s.add_segment(ring[i], ring[(i + 1) % n]).unwrap();
+            }
+            s.end_curve();
+        }
+        s.set_snap_to_existing(true);
+        let by = Vec3::new(1.0, -2.5, 0.0);
+        let segs = |sk: &Sketch| -> Vec<(Point3, Point3)> {
+            sk.edges()
+                .values()
+                .map(|e| (sk.vertices()[e.from].position, sk.vertices()[e.to].position))
+                .collect()
+        };
+        let before = segs(&s);
+        let all: Vec<SketchEdgeId> = s.edges().keys().collect();
+        s.apply_transform_edges(&all, &crate::Transform::translation(by))
+            .unwrap();
+        let after = segs(&s);
+        let m = tol::POINT_MERGE;
+        assert_eq!(after.len(), before.len(), "no facet merged or bent away");
+        for (a, b) in before {
+            let (a, b) = (a + by, b + by);
+            assert!(
+                after
+                    .iter()
+                    .any(|&(c, d)| (c.approx_eq(a, m) && d.approx_eq(b, m))
+                        || (c.approx_eq(b, m) && d.approx_eq(a, m))),
+                "edge {a:?}-{b:?} kept, moved"
+            );
+        }
     }
 
     /// A copy that lands across its own source splits the source's edges in

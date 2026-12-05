@@ -77,6 +77,7 @@ export class PositionCameraTool implements Tool {
     private onAutoSwitchToLookAround: () => void,
     private onEscapeToSelect: () => void,
     private onMeasurement: OnMeasurement = () => { /* no-op */ },
+    private onToast: (message: string) => void = () => { /* no-op */ },
   ) {}
 
   statusHint(): string {
@@ -117,8 +118,9 @@ export class PositionCameraTool implements Tool {
       this.onEscapeToSelect()
       return
     }
-    const { typed, committed, readout } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
+    const { typed, committed, readout, refusal } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
     this.typed = typed
+    if (refusal !== null) this.onToast(refusal)
     if (committed !== null) this.setEyeHeight(committed)
     this.onMeasurement(readout)
   }

@@ -9,6 +9,7 @@ import {
   scaleCameraAboutOrigin,
   scaleViewLimits,
   zoomExtentsViewLimits,
+  viewLimitsWideningRatio,
   MOUNT_FIT_DISTANCE,
   MOUNT_LIMITS,
   LEGACY_REFERENCE_FOV_DEG,
@@ -521,5 +522,28 @@ describe('zoomExtentsViewLimits', () => {
       expect(limits.near).toBeLessThan(limits.far)
       expect(limits.minDistance).toBeLessThan(limits.maxDistance)
     }
+  })
+})
+
+describe('viewLimitsWideningRatio', () => {
+  it('leaves the limits alone for a distance they already admit, or a degenerate one', () => {
+    for (const d of [0, 1e-9, MOUNT_FIT_DISTANCE, MOUNT_LIMITS.maxDistance, -3, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(viewLimitsWideningRatio(MOUNT_LIMITS, d)).toBe(1)
+    }
+  })
+
+  it('widens past maxDistance to the Zoom Extents limits of that distance', () => {
+    for (const d of [50.001, 245.8, 1e5]) {
+      const widened = scaleViewLimits(MOUNT_LIMITS, viewLimitsWideningRatio(MOUNT_LIMITS, d))
+      const expected = zoomExtentsViewLimits(d)
+      expect(widened.far).toBeCloseTo(expected.far, 6)
+      expect(widened.maxDistance).toBeCloseTo(expected.maxDistance, 6)
+      expect(widened.maxDistance).toBeGreaterThan(d)
+    }
+  })
+
+  it('never narrows limits that are already wider', () => {
+    const wide = zoomExtentsViewLimits(1000)
+    expect(viewLimitsWideningRatio(wide, 60)).toBe(1)
   })
 })

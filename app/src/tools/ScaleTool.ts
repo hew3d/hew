@@ -92,12 +92,13 @@ import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { resolveDraft } from './planeUnits'
 import { clearPreview } from './transformPreview'
 import { leaveBehind } from '../lock/lockGate'
-import { commitSelectionTransform, buildSelectionPreview } from './transformSelection'
+import { commitSelectionTransform, buildSelectionPreview, transformedEdges } from './transformSelection'
 import { withGuidePreviews } from './guidePreview'
 import { surfaceSketchTransformReports } from './draftCommit'
 import { editLengthBuffer, isLengthInputKey, parseDistance } from './moveInput'
+import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
-import { parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { rayPlaneIntersect } from '../viewport/geoHelpers'
 import { axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
@@ -127,6 +128,30 @@ const MIN_SCALE = 0.01
 export function floorScaleFactor(raw: number): number | null {
   if (!Number.isFinite(raw) || Math.abs(raw) < 1e-9) return null
   return Math.sign(raw) * Math.max(Math.abs(raw), MIN_SCALE)
+}
+
+/** Keys a scale buffer takes: the length grammar plus the comma that
+ *  separates one value per driven axis (`2,3`, `24cm,24cm`). Scale-local, so
+ *  other tools keep the plain length grammar. */
+function isScaleInputKey(key: string): boolean {
+  return key === ',' || isLengthInputKey(key)
+}
+
+/** Edit a scale buffer by one key. A leading comma means nothing and is
+ *  dropped. Every other key is the length grammar (`editLengthBuffer`),
+ *  applied to the value being typed: after a comma that is the text past the
+ *  comma and any spaces following it, so its decimal point and minus sign
+ *  work as they do in the first value. */
+function editScaleBuffer(buf: string, key: string): string {
+  if (key === 'Backspace') return buf.slice(0, -1)
+  if (key === ',') return buf === '' ? buf : buf + ','
+  const head = /^(?:.*, *)?/.exec(buf)?.[0] ?? ''
+  return head + editLengthBuffer(buf.slice(head.length), key, getLengthUnit())
+}
+
+/** A typed factor without the "times" mark of "2x" (and the space around it). */
+function bareFactor(buf: string): string {
+  return buf.trim().replace(/\s*x$/i, '')
 }
 
 /** A grip on the gizmo box: its world position, the grip that anchors it by
@@ -648,11 +673,14 @@ export class ScaleTool implements Tool {
 
   /** Per-key capture (see Tool.capturesKey): a drag keeps the whole
    *  keyboard as before; the IDLE retype window takes only what a typed
-   *  factor or dimension needs (`idleRetypeCapturesKey`). */
+   *  factor or dimension needs (`idleRetypeCapturesKey`), plus a space typed
+   *  right after a list's comma. */
   capturesKey(key: string): boolean {
     if (this.capturingInput()) return true
     if (!this.retype.isOpen) return false
-    return idleRetypeCapturesKey(key, this.typed, isLengthInputKey)
+    // A space right after a list's comma is part of the list being typed.
+    if (key === ' ' && this.typed.endsWith(',')) return true
+    return idleRetypeCapturesKey(key, this.typed, isScaleInputKey)
   }
 
   /** Quietly close the retype window — the host calls this before an
@@ -720,15 +748,18 @@ export class ScaleTool implements Tool {
     // `toggleCenterAnchor()`, driven by a dedicated Ctrl listener in the
     // Viewport (the same reason Shift has its own listener).
     // Idle retype window (see `RetypeSpec`).
-    if (this.stage.kind === 'idle' && this.retype.isOpen && this.capturesKey(ev.key)) {
+    if (this.stage.kind === 'idle' && this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
       if (ev.key === 'Enter') {
         const buf = this.typed
+        const spec = this.retype.spec
+        // A refused entry stays in the box, for Backspace to correct.
+        if (spec !== null && this._refuseEntry(buf, spec.axisIndex, spec.axisIndex2, spec.boxExtent)) return
         this.typed = ''
         this.onMeasurementCb('')
         this._retypeFrom(buf)
         return
       }
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+      this.typed = typeInto(this.typed, ev.key, editScaleBuffer)
       if (this.typed === '') this.onMeasurementCb('')
       else this._reportTyped()
       return
@@ -741,8 +772,8 @@ export class ScaleTool implements Tool {
       return
     }
 
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isScaleInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, editScaleBuffer)
       this._reportTyped()
     }
   }
@@ -832,13 +863,13 @@ export class ScaleTool implements Tool {
       : null
     for (const node of nodes) {
       if (isDraftKind(node.kind)) {
-        // A drawn shape: its own line work (world coordinates, instanced or
-        // not) bounds the gizmo. An edge or curve bounds the shape it moves.
+        // Drawing: its own line work (world coordinates, instanced or not)
+        // bounds the gizmo, exactly the edges the scale will take.
         const r = resolveDraft(this.wasmScene, node)
         // A stale ref (the commit just re-keyed it, React's prune follows
         // asynchronously) contributes nothing to this synchronous rebuild.
         if (r === null || r.unit === null) continue
-        for (const e of r.unit.edges) {
+        for (const e of transformedEdges(r, node)) {
           for (const p of [e.a, e.b]) {
             pt.set(p[0], p[1], p[2])
             box.expandByPoint(pt)
@@ -1333,7 +1364,7 @@ export class ScaleTool implements Tool {
    * `.`, a leading `-`) is a bare FACTOR; anything else (unit letters, `'`,
    * `"`, `/`, a space) is a length — a TARGET DIMENSION. */
   private _isBareFactor(buf: string): boolean {
-    return /^[-0-9.]*$/.test(buf)
+    return /^[-0-9.]*$/.test(bareFactor(buf))
   }
 
   /** Parse `this.typed` into [sx,sy,sz], or null while it's empty/incomplete
@@ -1342,26 +1373,64 @@ export class ScaleTool implements Tool {
   private _parseTypedFactors(): Vec3 | null {
     if (this.stage.kind !== 'dragging' || this.typed === '') return null
     const { axisIndex, axisIndex2, boxExtent } = this.stage
+    return this._factorsFor(this.typed, axisIndex, axisIndex2, boxExtent)
+  }
 
-    if (this._isBareFactor(this.typed)) {
-      const n = parseDistance(this.typed)
-      if (n === null) return null
-      const s = floorScaleFactor(n)
-      return s === null ? null : this._factorsForScalar(axisIndex, axisIndex2, s)
+  /** One typed value as a scalar against `extent`: a bare number is a factor,
+   *  a length is a target dimension along that extent. Null when it is not a
+   *  usable nonzero factor. */
+  private _scalarFor(value: string, extent: number): number | null {
+    if (this._isBareFactor(value)) {
+      const n = parseDistance(bareFactor(value))
+      return n === null ? null : floorScaleFactor(n)
     }
+    const meters = parseLengthToMeters(value, getLengthUnit())
+    if (meters === null || extent < 1e-9) return null
+    return floorScaleFactor(meters / extent)
+  }
 
-    const meters = parseLengthToMeters(this.typed, getLengthUnit())
-    if (meters === null) return null
-    const extent = this._referenceExtent(axisIndex, axisIndex2, boxExtent)
-    if (extent < 1e-9) return null
-    const s = floorScaleFactor(meters / extent)
-    return s === null ? null : this._factorsForScalar(axisIndex, axisIndex2, s)
+  /** The driven axes a comma list fills, lower axis first (red before green
+   *  before blue, the order the readout shows). Null for a corner, which takes
+   *  no list. */
+  private _listAxes(axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null): (0 | 1 | 2)[] | null {
+    if (axisIndex === null) return null
+    if (axisIndex2 === null) return [axisIndex]
+    return [Math.min(axisIndex, axisIndex2), Math.max(axisIndex, axisIndex2)] as (0 | 1 | 2)[]
+  }
+
+  /** A comma list, one value per driven axis: each part follows the single
+   *  value rules against its own axis extent. Null when the count does not
+   *  match the axes or any part is unusable. */
+  private _factorsForList(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null, boxExtent: Vec3): Vec3 | null {
+    const axes = this._listAxes(axisIndex, axisIndex2)
+    const parts = buf.split(',')
+    if (axes === null || parts.length !== axes.length) return null
+    const f: Vec3 = [1, 1, 1]
+    for (let i = 0; i < axes.length; i++) {
+      const s = this._scalarFor(parts[i].trim(), boxExtent[axes[i]])
+      if (s === null) return null
+      f[axes[i]] = s
+    }
+    return f
+  }
+
+  /** Why a comma list on this grip commits nothing, as the toast text, or
+   *  null when the buffer has no comma or is a usable list. Shown on Enter. */
+  private _listRefusal(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null, boxExtent: Vec3): string | null {
+    if (!buf.includes(',')) return null
+    if (axisIndex === null) return t`A corner grip scales all three axes by one value: type one value, without a comma.`
+    if (axisIndex2 === null) return t`A face grip scales one axis: type one value, without a comma.`
+    if (buf.split(',').length !== 2) return t`An edge grip scales two axes: type two values, separated by a comma.`
+    if (this._factorsForList(buf, axisIndex, axisIndex2, boxExtent) === null) {
+      return t`Could not read one of those values. Type a factor such as 2, or a length such as 24cm.`
+    }
+    return null
   }
 
   /** The extent a typed target dimension divides against: a face grip's
    * single driven axis, a corner's full box diagonal, or — for an edge grip,
-   * whose single typed value scales BOTH axes proportionally (comma-separated
-   * per-axis VCB is out of scope) — the two axes' 2D diagonal, so "type 50mm"
+   * whose single typed value scales BOTH axes proportionally (a comma list
+   * takes a value per axis instead, see `_factorsForList`) — the two axes' 2D diagonal, so "type 50mm"
    * on an edge grip means "make this face's diagonal 50mm". A face or corner
    * value targets the same |grab − pivot| distance its live drag already
    * measures, so typed and dragged entry agree for those. */
@@ -1437,8 +1506,19 @@ export class ScaleTool implements Tool {
   }
 
   private _reportTyped(): void {
+    if (this.typed.includes(',')) {
+      // A comma list: each part reads as its own value (a bare factor or a length).
+      this.onMeasurementCb(
+        this.typed
+          .split(',')
+          .map((p) => p.trim())
+          .map((p) => (p === '' ? '' : this._isBareFactor(p) ? `×${bareFactor(p)}` : typedLengthReadout(p, getLengthUnit())))
+          .join(', '),
+      )
+      return
+    }
     this.onMeasurementCb(
-      this._isBareFactor(this.typed) ? `×${this.typed}` : typedReadout(this.typed, getLengthUnit()),
+      this._isBareFactor(this.typed) ? `×${bareFactor(this.typed)}` : typedLengthReadout(this.typed, getLengthUnit()),
     )
   }
 
@@ -1448,7 +1528,11 @@ export class ScaleTool implements Tool {
   private _commitFromTyped(): void {
     if (this.stage.kind !== 'dragging') return
     const factors = this._parseTypedFactors()
-    if (factors === null) return
+    if (factors === null) {
+      const { axisIndex, axisIndex2, boxExtent } = this.stage
+      this._refuseEntry(this.typed, axisIndex, axisIndex2, boxExtent)
+      return
+    }
     const { nodes, guides, axisIndex, axisIndex2, boxExtent } = this.stage
     const pivot = this._pivot()
 
@@ -1457,6 +1541,26 @@ export class ScaleTool implements Tool {
     clearPreview(this.preview)
     this.onMeasurementCb('')
     this._commitAndArm({ nodes, guides, pivot, factors, axisIndex, axisIndex2, boxExtent })
+  }
+
+  /** Say why `buf` commits nothing on this grip, and return true. A comma
+   *  list is refused in the list's own terms; anything else only when it
+   *  cannot be read. */
+  private _refuseEntry(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null, boxExtent: Vec3): boolean {
+    if (!buf.includes(',')) return this._refuseUnreadable(buf)
+    const refusal = this._listRefusal(buf, axisIndex, axisIndex2, boxExtent)
+    if (refusal !== null) this.onToast(refusal)
+    return refusal !== null
+  }
+
+  /** Say so, and return true, when `buf` holds a number but is neither a
+   *  factor nor a length (a readable value that gives no usable factor, such
+   *  as 0, stays a quiet no-op). */
+  private _refuseUnreadable(buf: string): boolean {
+    if (parseDistance(bareFactor(buf)) !== null || parseLengthToMeters(buf, getLengthUnit()) !== null) return false
+    const refusal = refusalFor(buf)
+    if (refusal !== null) this.onToast(refusal)
+    return refusal !== null
   }
 
   /** Commit, then open the retype window on the result (an identity scale
@@ -1500,17 +1604,8 @@ export class ScaleTool implements Tool {
   /** `_parseTypedFactors` over explicit grip axes and box extent instead of
    *  the live stage. */
   private _factorsFor(buf: string, axisIndex: 0 | 1 | 2 | null, axisIndex2: 0 | 1 | 2 | null, boxExtent: Vec3): Vec3 | null {
-    if (this._isBareFactor(buf)) {
-      const n = parseDistance(buf)
-      if (n === null) return null
-      const s = floorScaleFactor(n)
-      return s === null ? null : this._factorsForScalar(axisIndex, axisIndex2, s)
-    }
-    const meters = parseLengthToMeters(buf, getLengthUnit())
-    if (meters === null) return null
-    const extent = this._referenceExtent(axisIndex, axisIndex2, boxExtent)
-    if (extent < 1e-9) return null
-    const s = floorScaleFactor(meters / extent)
+    if (buf.includes(',')) return this._factorsForList(buf, axisIndex, axisIndex2, boxExtent)
+    const s = this._scalarFor(buf, this._referenceExtent(axisIndex, axisIndex2, boxExtent))
     return s === null ? null : this._factorsForScalar(axisIndex, axisIndex2, s)
   }
 

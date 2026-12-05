@@ -187,9 +187,10 @@ import {
   formatPercent,
 } from './shapeInput'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
+import { isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
 import { behaviorEnabled } from '../preview'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import {
   evaluateStart,
   refusalGuidance,
@@ -1288,6 +1289,12 @@ export class FollowMeTool implements Tool {
     return Math.max(-total, Math.min(total, signedLen))
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (!isBareModifier(ev.key)) this.note = ''
     if (ev.key === 'Escape') {
@@ -1340,7 +1347,7 @@ export class FollowMeTool implements Tool {
     if (ev.key === 'Enter') {
       // A twist (30°), end size (40%) or station count (8s) sets an option
       // and keeps the gesture going; a plain number is a partial-sweep length.
-      const token = parseToken(this.typed)
+      const token = parseToken(this.typed.trim())
       if (token !== null) {
         this.opts = this._withToken(this.opts, token)
         this.typed = ''
@@ -1354,7 +1361,10 @@ export class FollowMeTool implements Tool {
         return
       }
       const meters = parseLengthToMeters(this.typed)
-      if (meters === null) return
+      if (meters === null) {
+        if (this.typed !== '') this._refuse(this.typed)
+        return
+      }
       // K2: typed entry always commits FORWARD. The signed drag-direction
       // concept (see `_advanceDragLen`) only exists for the pointer
       // gesture's own history — a typed length has no direction to read a
@@ -1392,9 +1402,9 @@ export class FollowMeTool implements Tool {
       return
     }
 
-    if (isInputKey(ev.key)) {
-      this.typed = editBuffer(this.typed, ev.key, getLengthUnit())
-      this.onMeasurementCb(typedReadout(this.typed))
+    if (isEntryKey(this.typed, ev.key, isInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editBuffer(b, k, getLengthUnit()))
+      this.onMeasurementCb(typedLengthReadout(this.typed))
     }
   }
 
@@ -1417,7 +1427,13 @@ export class FollowMeTool implements Tool {
     if (!this.retype.isOpen) return
     if (ev.key === 'Enter') {
       const buf = this.typed
-      const token = parseToken(buf)
+      const token = parseToken(buf.trim())
+      const unreadable = token === null && !isZeroPercent(buf) && parseLengthToMeters(buf) === null
+      const refusal = unreadable ? refusalFor(buf) : null
+      if (refusal !== null) {
+        this.onToast(refusal) // the entry stays, for Backspace to correct
+        return
+      }
       this.typed = ''
       this.onMeasurementCb('')
       if (token === null) {
@@ -1427,9 +1443,9 @@ export class FollowMeTool implements Tool {
       this._retypeApply(token)
       return
     }
-    if (isInputKey(ev.key)) {
-      this.typed = editBuffer(this.typed, ev.key, getLengthUnit())
-      this.onMeasurementCb(typedReadout(this.typed))
+    if (isEntryKey(this.typed, ev.key, isInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editBuffer(b, k, getLengthUnit()))
+      this.onMeasurementCb(typedLengthReadout(this.typed))
     }
   }
 
@@ -2433,7 +2449,7 @@ export class FollowMeTool implements Tool {
    *  own short word prefix, not a sign the readout expects to be parsed. */
   private _reportDragMeasurement(signedLen: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(typedReadout(this.typed))
+      this.onMeasurementCb(typedLengthReadout(this.typed))
       return
     }
     const tag = signedLen < 0 ? 'reverse ' : ''

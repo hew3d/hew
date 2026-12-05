@@ -364,6 +364,9 @@ fn parse_script(text: &str) -> Result<Vec<serde_json::Value>, String> {
 pub struct DispatchResult {
     pub exit_code: i32,
     pub response: Option<serde_json::Value>,
+    /// Why the save back after the command refused (`--file` only), as
+    /// printed to stderr.
+    pub save_refusal: Option<serde_json::Value>,
 }
 
 /// `hew-cli dispatch <method> [params] --file <model.hew>` (docs/agents/HEW_API.md
@@ -383,6 +386,7 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         return DispatchResult {
             exit_code: 1,
             response: None,
+            save_refusal: None,
         };
     };
 
@@ -397,6 +401,7 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         return DispatchResult {
             exit_code: 1,
             response: None,
+            save_refusal: None,
         };
     }
     if let Some(failure) = run_silently(
@@ -410,6 +415,7 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         return DispatchResult {
             exit_code: 1,
             response: None,
+            save_refusal: None,
         };
     }
 
@@ -440,6 +446,7 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
             return DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             };
         }
     };
@@ -449,24 +456,39 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         return DispatchResult {
             exit_code: 1,
             response: Some(value),
+            save_refusal: None,
         };
     }
     print(format_args!("{value}\n"));
 
     if !read_only && let Err(refusal) = host.save_document(&doc, None, None, None, false) {
-        eprintln!(
-            "{}",
-            serde_json::to_string(&refusal_data(&refusal)).unwrap()
-        );
+        // This command has no save path to pass, so the host's remedy for
+        // a file read in part does not apply: say what does.
+        let refusal = if refusal.name == "path_required" && host.opened_in_part() {
+            api::Refusal::api(
+                "path_required",
+                "Hew could not read all of this SketchUp file, so parts of the model may be \
+                 missing, and dispatch --file does not save over it: the command ran, but \
+                 its change to the document was not saved. To keep the change, open the \
+                 file in a script for hew-cli run and save it with hew.doc.save and the \
+                 path of another file.",
+            )
+        } else {
+            refusal
+        };
+        let data = refusal_data(&refusal);
+        eprintln!("{}", serde_json::to_string(&data).unwrap());
         return DispatchResult {
             exit_code: 1,
             response: Some(value),
+            save_refusal: Some(data),
         };
     }
 
     DispatchResult {
         exit_code: 0,
         response: Some(value),
+        save_refusal: None,
     }
 }
 
@@ -508,6 +530,7 @@ pub fn dispatch_live(
         return DispatchResult {
             exit_code: if response.error.is_some() { 1 } else { 0 },
             response: Some(value),
+            save_refusal: None,
         };
     }
 
@@ -519,6 +542,7 @@ pub fn dispatch_live(
             return DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             };
         }
     };
@@ -527,6 +551,7 @@ pub fn dispatch_live(
         return DispatchResult {
             exit_code: 1,
             response: None,
+            save_refusal: None,
         };
     }
 
@@ -542,6 +567,7 @@ pub fn dispatch_live(
             return DispatchResult {
                 exit_code: 1,
                 response: Some(value),
+                save_refusal: None,
             };
         }
     };
@@ -573,6 +599,7 @@ pub fn dispatch_live(
                 return DispatchResult {
                     exit_code: 1,
                     response: Some(value),
+                    save_refusal: None,
                 };
             }
             if let Some(outcome) = crate::live_library::finish_save(method, &client_params, &value)
@@ -594,6 +621,7 @@ pub fn dispatch_live(
                         DispatchResult {
                             exit_code: 0,
                             response: Some(wrapped),
+                            save_refusal: None,
                         }
                     }
                     Err(msg) => {
@@ -601,6 +629,7 @@ pub fn dispatch_live(
                         DispatchResult {
                             exit_code: 1,
                             response: Some(value),
+                            save_refusal: None,
                         }
                     }
                 };
@@ -616,6 +645,7 @@ pub fn dispatch_live(
                         return DispatchResult {
                             exit_code: 1,
                             response: Some(failed),
+                            save_refusal: None,
                         };
                     }
                 }
@@ -625,6 +655,7 @@ pub fn dispatch_live(
             DispatchResult {
                 exit_code: 0,
                 response: Some(value),
+                save_refusal: None,
             }
         }
         Ok(DispatchOutcome::Dropped | DispatchOutcome::Forward(_)) => {
@@ -635,6 +666,7 @@ pub fn dispatch_live(
             DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             }
         }
     }
@@ -943,6 +975,7 @@ pub fn list_documents_live(opts: &LiveOptions) -> DispatchResult {
             return DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             };
         }
     };
@@ -961,6 +994,7 @@ pub fn list_documents_live(opts: &LiveOptions) -> DispatchResult {
                 return DispatchResult {
                     exit_code: 1,
                     response: Some(value),
+                    save_refusal: None,
                 };
             }
             if let Some(documents) = value
@@ -974,6 +1008,7 @@ pub fn list_documents_live(opts: &LiveOptions) -> DispatchResult {
             DispatchResult {
                 exit_code: 0,
                 response: Some(value),
+                save_refusal: None,
             }
         }
         Ok(DispatchOutcome::Dropped | DispatchOutcome::Forward(_)) => {
@@ -984,6 +1019,7 @@ pub fn list_documents_live(opts: &LiveOptions) -> DispatchResult {
             DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             }
         }
     }

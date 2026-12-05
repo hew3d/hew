@@ -45,6 +45,8 @@ struct Ctx<'a> {
     /// glTF material index → dense (deduped) kernel material index.
     mat_remap: &'a [u32],
     mesh_to_def: &'a HashMap<usize, usize>,
+    /// glTF mesh index → how many node references the scene holds to it.
+    refcount: &'a HashMap<usize, usize>,
     world_tf: Transform,
 }
 
@@ -95,6 +97,7 @@ pub fn build_scene(
         buffers,
         mat_remap: &mat_table.remap,
         mesh_to_def: &mesh_to_def,
+        refcount: &refcount,
         world_tf,
     };
     let mut roots: Vec<ImportNode> = Vec::new();
@@ -113,6 +116,7 @@ pub fn build_scene(
         messages,
         index_messages,
         degenerate_messages,
+        vanished_messages,
         ..
     } = warnings;
     let mut warnings = messages;
@@ -122,6 +126,7 @@ pub fn build_scene(
     // non-manifold aggregate.
     warnings.extend(index_messages);
     warnings.extend(degenerate_messages);
+    warnings.extend(vanished_messages);
     Ok((
         ImportScene {
             materials: mat_table.materials,
@@ -188,6 +193,18 @@ impl Ctx<'_> {
                     mesh.index(),
                     warnings,
                 );
+                if recipes.is_empty() && !raw.faces.is_empty() {
+                    // Said here and not in the definition pass: a shared
+                    // mesh that built nothing there heals again under each
+                    // node's own bake.
+                    // One node's mesh is named as its object would have
+                    // been; a shared mesh is no one node's.
+                    let shared = self.refcount.get(&mesh.index()).is_some_and(|&n| n > 1);
+                    let lost = node_name(node)
+                        .filter(|_| !shared)
+                        .unwrap_or_else(|| mesh_name(&mesh));
+                    warnings.note_vanished(mesh.index(), &lost);
+                }
                 match recipes.len() {
                     0 => None,
                     1 => Some(ImportNode::Mesh(recipes.pop().expect("len checked"))),
@@ -274,6 +291,12 @@ struct SplitWarnings {
     /// could not build a plane through), kept apart from `messages` for the
     /// same cap reason as `index_messages`.
     degenerate_messages: Vec<String>,
+    /// glTF mesh indices that have already been reported as left out whole
+    /// (same re-extraction dedup as `warned_bad_indices`).
+    warned_vanished: HashSet<usize>,
+    /// Reports of meshes the heal pass left nothing of, kept apart from
+    /// `messages` for the same cap reason as `index_messages`.
+    vanished_messages: Vec<String>,
 }
 
 impl SplitWarnings {
@@ -293,6 +316,24 @@ impl SplitWarnings {
             },
             skipped,
             if skipped == 1 { "" } else { "s" },
+        ));
+    }
+
+    /// Report a mesh whose faces the heal pass all removed (rule 4), once
+    /// per glTF mesh. Silent when the mesh already has a degenerate-drop
+    /// report.
+    fn note_vanished(&mut self, mesh_index: usize, name: &str) {
+        if self.warned_degenerate.contains(&mesh_index) || !self.warned_vanished.insert(mesh_index)
+        {
+            return;
+        }
+        self.vanished_messages.push(format!(
+            "'{}' was left out because none of its faces could be built",
+            if name.is_empty() {
+                "unnamed mesh"
+            } else {
+                name
+            },
         ));
     }
 

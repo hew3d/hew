@@ -214,6 +214,19 @@ export function zoomExtentsViewLimits(fitDistance: number): CameraViewLimits {
   return scaleViewLimits(MOUNT_LIMITS, fitDistance / MOUNT_FIT_DISTANCE)
 }
 
+/**
+ * The `scaleViewLimits` factor that makes `limits` admit an eye→target
+ * distance of `distance`: 1 (leave them alone) unless `distance` lies
+ * beyond `maxDistance`, where `OrbitControls.update()` would pull the eye
+ * in, and then the factor that lands on `zoomExtentsViewLimits(distance)`,
+ * the limits Zoom Extents derives for a framing that far out. Never
+ * narrows.
+ */
+export function viewLimitsWideningRatio(limits: CameraViewLimits, distance: number): number {
+  if (!Number.isFinite(distance) || !(distance > limits.maxDistance)) return 1
+  return zoomExtentsViewLimits(distance).far / limits.far
+}
+
 // ── screen-constant sizing ───────────────────────────────────────────────────
 //
 // Shared math for widgets that must keep a fixed apparent PIXEL size on screen

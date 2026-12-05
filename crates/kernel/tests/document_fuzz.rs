@@ -7735,6 +7735,67 @@ fn seed_0452ee2a_a_line_from_a_lent_circles_point() {
     run_doc_case(vec![], ops).expect("the seed's case holds");
 }
 
+/// Seed `20f22110`, replayed under every harness invariant: a detached
+/// circle offset in, re-faceted, and offset back out leaves two circle
+/// chains on one exact circle; moving the whole drawing in its own context
+/// bent facets of one chain out to the other's corners, and the gesture's
+/// own segments were lost (§16 R34). The minimized spec is
+/// `moving_two_chains_on_one_circle_keeps_every_facet` in `sketch.rs`.
+#[test]
+fn seed_20f22110_edit_detached_after_offsets_and_a_merge() {
+    let ops = vec![
+        DocOp::DrawDetached {
+            obj_sel: 0,
+            face_sel: 0,
+            ground: false,
+            circle: true,
+            a: (7, 2),
+            b: (6, 1),
+            segments: 25,
+        },
+        DocOp::OffsetRegion {
+            sk_sel: 0,
+            reg_sel: 0,
+            dist_sel: 760_871_388_233_000_891,
+        },
+        DocOp::RefacetCurve {
+            sk_sel: 0,
+            curve_sel: 667_353_544_395_616_109,
+            segments: 31,
+        },
+        DocOp::OffsetRegion {
+            sk_sel: 0,
+            reg_sel: 1_882_058_702_315_742_467,
+            dist_sel: 12_029_251_268_121_217_670,
+        },
+        DocOp::DrawDetached {
+            obj_sel: 0,
+            face_sel: 0,
+            ground: false,
+            circle: false,
+            a: (0, 0),
+            b: (1, 1),
+            segments: 24,
+        },
+        DocOp::Undo,
+        DocOp::MoveSketchVertex {
+            sk_sel: 0,
+            v_sel: 3_748_611_489_451_912_353,
+            mode: 0,
+            target_sel: 914_856_823_178_011_550,
+            dx: 0,
+            dy: 0,
+        },
+        DocOp::EditDetached {
+            sk_sel: 660_450_047_784_456_541,
+            mode: 0,
+            sel: 11_266_214_692_846_234_133,
+            d: (-5, -2),
+        },
+    ];
+    run_doc_case(vec![], ops).expect("the seed's case holds");
+}
+
 /// KB-22, the fuzzer's original seed: a sketch drawn into a definition
 /// (by a refused in-instance Follow Me) while its `delete_definition` sat
 /// undone on the redo stack made `save()` panic on the redo. The minimized

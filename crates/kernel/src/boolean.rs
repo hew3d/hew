@@ -4017,13 +4017,133 @@ mod tests {
         }
     }
 
+    /// The boolean of `a` and `b` (turned by `t`) with no tidy at all.
+    fn untidied(
+        op: BooleanOp,
+        a: &Object,
+        b: &Object,
+        t: &Transform,
+    ) -> Result<Object, BooleanError> {
+        tidy::SKIP_TIDY.with(|c| c.set(true));
+        let out = execute(op, a, b, t, &mut BooleanTidy::default());
+        tidy::SKIP_TIDY.with(|c| c.set(false));
+        out
+    }
+
+    /// Every ring of every face of `obj`.
+    fn rings(obj: &Object) -> Vec<Vec<Point3>> {
+        obj.faces()
+            .values()
+            .flat_map(|f| std::iter::once(f.outer_loop).chain(f.inner_loops.iter().copied()))
+            .map(|l| obj.loop_positions(l).collect())
+            .collect()
+    }
+
+    /// Whether `obj` has a sliver: a face ring narrower than the smallest
+    /// feature size. Read from the result itself, not from the tidy's
+    /// report, which stays empty on every refusal by contract.
+    fn has_sliver(obj: &Object) -> bool {
+        rings(obj)
+            .iter()
+            .any(|r| crate::math::ring_width(r) < tol::FEATURE_MIN)
+    }
+
+    /// Whether `obj` is wholly below the smallest feature size: it lies in
+    /// a slab across one of its own faces no thicker than the tidy's floor
+    /// allows. The tidy judges a face by its ring width, which for a
+    /// triangle is never less than two thirds of its height across its
+    /// longest side, so a sliver it rightly merges away can stand up to half
+    /// again `tol::FEATURE_MIN` tall; anything a person drew is far thicker.
+    fn wholly_below_floor(obj: &Object) -> bool {
+        let pts: Vec<Point3> = rings(obj).into_iter().flatten().collect();
+        obj.faces().values().any(|f| {
+            let n = f.plane.normal();
+            let (lo, hi) = pts
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                    let d = n.dot(p.to_vec());
+                    (lo.min(d), hi.max(d))
+                });
+            hi - lo < 1.5 * tol::FEATURE_MIN
+        })
+    }
+
+    /// The tidy's oracle for one pair of operands, every op: with no sliver
+    /// below the smallest feature size in the untidied result (or nothing
+    /// in the tidy's report), the tidied answer is byte for byte the
+    /// untidied one; where the tidy refuses a result the untidied boolean
+    /// gave (`EmptyResult`, `NothingRemoved`), what it refused is wholly
+    /// below the smallest feature size. A tidy refusal where the untidied
+    /// boolean refused too as too thin (`ResultTooThin`,
+    /// `DegenerateContact`) agrees with it: both say there is no result.
+    fn tidy_changes_only_slivers(a: &Object, b: &Object, t: &Transform) -> Result<(), String> {
+        for op in [BooleanOp::Union, BooleanOp::Intersect, BooleanOp::Subtract] {
+            let mut tidy = BooleanTidy::default();
+            let with = execute(op, a, b, t, &mut tidy);
+            let without = untidied(op, a, b, t);
+            match (&with, &without) {
+                (Err(e @ (BooleanError::EmptyResult | BooleanError::NothingRemoved)), Ok(y)) => {
+                    // What the refusal threw away: the whole result, or for a
+                    // cutter that removed nothing, the piece it cut out.
+                    let cut;
+                    let gone = if *e == BooleanError::NothingRemoved {
+                        cut = untidied(BooleanOp::Intersect, a, b, t);
+                        match &cut {
+                            Ok(piece) => piece,
+                            Err(BooleanError::EmptyResult) => continue,
+                            Err(other) => {
+                                return Err(format!("{op:?}: tidied {e:?}, cut piece {other:?}"));
+                            }
+                        }
+                    } else {
+                        y
+                    };
+                    if !wholly_below_floor(gone) {
+                        return Err(format!(
+                            "{op:?}: tidied {e:?}, but the untidied result ({} vertices) is not \
+                             wholly below the smallest feature size",
+                            y.vertices().len()
+                        ));
+                    }
+                }
+                (
+                    Err(BooleanError::EmptyResult | BooleanError::NothingRemoved),
+                    Err(BooleanError::ResultTooThin | BooleanError::DegenerateContact),
+                ) => {}
+                _ if tidy.is_empty() || matches!(&without, Ok(y) if !has_sliver(y)) => {
+                    let same = match (&with, &without) {
+                        (Ok(x), Ok(y)) => x.encode(&|_| 0) == y.encode(&|_| 0),
+                        (x, y) => x.as_ref().err() == y.as_ref().err(),
+                    };
+                    if !same {
+                        return Err(format!(
+                            "{op:?} with no sliver: tidied {:?}, untidied {:?}",
+                            with.map(|o| o.vertices().len()),
+                            without.map(|o| o.vertices().len()),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The case count of the tidy's oracle: proptest's own variable when
+    /// set, else 96.
+    fn tidy_cases() -> u32 {
+        std::env::var("PROPTEST_CASES")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(96)
+    }
+
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(96))]
+        #![proptest_config(ProptestConfig::with_cases(tidy_cases()))]
 
         /// Booleans of boxes, native or flat imported, at millimeter to
-        /// meter scale and turned a little: whenever the cut leaves no face
-        /// under the feature floor (the tidy reports nothing), the answer
-        /// is byte for byte the one with no tidy at all.
+        /// meter scale and turned a little: the tidy touches only slivers
+        /// below the smallest feature size (`tidy_changes_only_slivers`).
         #[test]
         fn booleans_with_no_sliver_are_byte_identical_to_no_tidy(
             scale in prop::sample::select(vec![1e-3, 1e-2, 1.0]),
@@ -4040,20 +4160,90 @@ mod tests {
                 b_imp,
             );
             let t = Transform::rotation(Vec3::new(0.3, -0.2, 1.0), turn).unwrap();
-            for op in [BooleanOp::Union, BooleanOp::Intersect, BooleanOp::Subtract] {
-                let mut tidy = BooleanTidy::default();
-                let with = execute(op, &a, &b, &t, &mut tidy);
-                tidy::SKIP_TIDY.with(|c| c.set(true));
-                let without = execute(op, &a, &b, &t, &mut BooleanTidy::default());
-                tidy::SKIP_TIDY.with(|c| c.set(false));
-                if tidy.is_empty() {
-                    match (with, without) {
-                        (Ok(x), Ok(y)) => prop_assert_eq!(x.encode(&|_| 0), y.encode(&|_| 0)),
-                        (x, y) => prop_assert_eq!(x.err(), y.err()),
-                    }
-                }
-            }
+            let checked = tidy_changes_only_slivers(&a, &b, &t);
+            prop_assert!(checked.is_ok(), "{}", checked.unwrap_err());
         }
+    }
+
+    /// The saved case of `booleans_with_no_sliver_are_byte_identical_to_no_tidy`,
+    /// with `b` raised by `dz` and native or imported: a 1 mm cube and a
+    /// small turned box whose overlap is a sliver below the smallest
+    /// feature size.
+    fn saved_sliver_case(dz: f64, b_imp: bool) -> (Object, Object, Transform) {
+        let scale = 1e-3;
+        let (ax, ay, az) = (0.0, 0.5003745418730935, 0.04755886730599678);
+        let (bx, by, bz) = (0.13963524586179393, 1.2825152134884514, 1.0947383259458143);
+        let (sx, sy, sz) = (0.5254841039337553, 0.5311685084621357, 0.2);
+        let turn = -0.08336175533336852;
+        let a = any_box(
+            (ax * scale, ay * scale, az * scale),
+            (scale, scale, scale),
+            false,
+        );
+        let b = any_box(
+            (bx * scale, by * scale, bz * scale + dz),
+            (sx * scale, sy * scale, sz * scale),
+            b_imp,
+        );
+        let t = Transform::rotation(Vec3::new(0.3, -0.2, 1.0), turn).unwrap();
+        (a, b, t)
+    }
+
+    /// The saved case as a plain test: the boxes overlap only in a sliver
+    /// below the smallest feature size. The tidy merges the intersection
+    /// away to `EmptyResult` and, refusing, reports nothing, so "the tidy
+    /// reported nothing" cannot stand for "there was no sliver".
+    #[test]
+    fn booleans_overlapping_in_a_sliver_below_the_smallest_feature_size() {
+        let (a, b, t) = saved_sliver_case(0.0, false);
+        let sliver = untidied(BooleanOp::Intersect, &a, &b, &t).expect("the untidied sliver");
+        assert!(has_sliver(&sliver) && wholly_below_floor(&sliver));
+        assert_eq!(
+            execute(
+                BooleanOp::Intersect,
+                &a,
+                &b,
+                &t,
+                &mut BooleanTidy::default()
+            )
+            .err(),
+            Some(BooleanError::EmptyResult)
+        );
+        tidy_changes_only_slivers(&a, &b, &t).unwrap();
+    }
+
+    /// A thinner overlap of the saved case: the untidied intersection
+    /// refuses as too thin while the tidied one is empty, and the two
+    /// refusals agree.
+    #[test]
+    fn booleans_overlapping_in_a_sliver_too_thin_to_build_agree_on_no_result() {
+        let (a, b, t) = saved_sliver_case(20e-9, false);
+        assert_eq!(
+            untidied(BooleanOp::Intersect, &a, &b, &t).err(),
+            Some(BooleanError::ResultTooThin)
+        );
+        tidy_changes_only_slivers(&a, &b, &t).unwrap();
+    }
+
+    /// A thicker overlap of the saved case, `b` imported: the tidy still
+    /// merges the intersection away, and it lies within the tidy's floor.
+    #[test]
+    fn booleans_overlapping_in_a_sliver_at_the_tidy_floor_are_nothing() {
+        let (a, b, t) = saved_sliver_case(-78e-9, true);
+        let sliver = untidied(BooleanOp::Intersect, &a, &b, &t).expect("the untidied sliver");
+        assert!(wholly_below_floor(&sliver));
+        assert_eq!(
+            execute(
+                BooleanOp::Intersect,
+                &a,
+                &b,
+                &t,
+                &mut BooleanTidy::default()
+            )
+            .err(),
+            Some(BooleanError::EmptyResult)
+        );
+        tidy_changes_only_slivers(&a, &b, &t).unwrap();
     }
 
     const MM: f64 = 1e-3;

@@ -225,6 +225,14 @@ function commitRequest(id: string, token: string, headers: Record<string, string
   })
 }
 
+/** What PIECE and COMMIT answer for any upload they will not touch. The
+ *  code is deliberately not `forbidden`: that one tells a client a followed
+ *  report is gone, and these requests only speak for their own upload. */
+async function assertUploadRefused(res: Response): Promise<void> {
+  assert.equal(res.status, 403)
+  assert.deepEqual(await res.json(), { error: 'refused' })
+}
+
 /** Starts an upload with a single-piece compressed bundle. */
 async function startBundle(
   env: BugIntakeEnv,
@@ -704,7 +712,7 @@ describe('PIECE', () => {
     assert.deepEqual(await res.json(), { error: 'out-of-order', expected: 1 })
   })
 
-  test('403 forbidden when the token is missing', async () => {
+  test('403 refused when the token is missing', async () => {
     const env = makeEnv()
     const { id, pieces } = await startTwoPieceUpload(env)
     const req = new Request(`https://app.hew3d.com/report/${id}/1`, {
@@ -713,27 +721,27 @@ describe('PIECE', () => {
       headers: { 'content-length': String(pieces[1].byteLength) },
     })
     const res = await handleRequest(req, env, NOOP_MAILER)
-    assert.equal(res.status, 403)
+    await assertUploadRefused(res)
   })
 
-  test('403 forbidden when the token is wrong', async () => {
+  test('403 refused when the token is wrong', async () => {
     const env = makeEnv()
     const { id, pieces } = await startTwoPieceUpload(env)
     const res = await handleRequest(pieceRequest(id, 1, pieces[1], 'wrong-token-value-wrong-token-value-wrongx'), env, NOOP_MAILER)
-    assert.equal(res.status, 403)
+    await assertUploadRefused(res)
   })
 
-  test('404 not-found for an upload that was never started', async () => {
+  test('403 refused for an upload that was never started', async () => {
     const env = makeEnv()
     const res = await handleRequest(pieceRequest('HEW-0000-0000', 1, new Uint8Array(10), 'sometoken'), env, NOOP_MAILER)
-    assert.equal(res.status, 404)
+    await assertUploadRefused(res)
   })
 
-  test('404 not-found once the upload is already committed', async () => {
+  test('403 refused once the upload is already committed', async () => {
     const env = makeEnv()
     const { id, token } = await uploadAndCommit(env)
     const res = await handleRequest(pieceRequest(id, 1, new Uint8Array(10), token), env, NOOP_MAILER)
-    assert.equal(res.status, 404)
+    await assertUploadRefused(res)
   })
 
   test('400 and abandonment when a piece is over PIECE_BYTES', async () => {
@@ -763,7 +771,7 @@ describe('PIECE', () => {
     const env = makeEnv()
     const { id, token, pieces } = await startTwoPieceUpload(env)
     const forbidden = await handleRequest(pieceRequest(id, 1, pieces[1], 'totally-wrong-token-value-thats-43-charsx'), env, NOOP_MAILER)
-    assert.equal(forbidden.status, 403)
+    await assertUploadRefused(forbidden)
     // The real upload must still be alive and completable with the right token.
     const ok = await handleRequest(pieceRequest(id, 1, pieces[1], token), env, NOOP_MAILER)
     assert.equal(ok.status, 204)
@@ -789,31 +797,31 @@ describe('PIECE', () => {
     const { id } = await uploadAndCommit(env)
     const tooBig = new Uint8Array(PIECE_BYTES + 1)
     const res = await handleRequest(tokenlessPieceRequest(id, 1, tooBig), env, NOOP_MAILER)
-    assert.equal(res.status, 403)
+    await assertUploadRefused(res)
     const index = env.REPORT_INDEX.get(env.REPORT_INDEX.idFromName(INDEX_DO_NAME))
     assert.equal((await index.getReport(id))?.committed, true, 'the index row must still be committed')
     const head = await env.REPORT_DROP.get(env.REPORT_DROP.idFromName(id)).head()
     assert.ok(head !== null, 'the drop must not be destroyed')
   })
 
-  test('a wrong-token oversized PUT against a COMMITTED report is 404 (not-found collapses "already committed", same as a normal-sized piece) and leaves it intact', async () => {
+  test('a wrong-token oversized PUT against a COMMITTED report is 403 refused (the same as a normal-sized piece) and leaves it intact', async () => {
     const env = makeEnv()
     const { id } = await uploadAndCommit(env)
     const tooBig = new Uint8Array(PIECE_BYTES + 1)
     const res = await handleRequest(pieceRequest(id, 1, tooBig, 'totally-wrong-token-value-thats-43-charsx'), env, NOOP_MAILER)
-    assert.equal(res.status, 404)
+    await assertUploadRefused(res)
     const index = env.REPORT_INDEX.get(env.REPORT_INDEX.idFromName(INDEX_DO_NAME))
     assert.equal((await index.getReport(id))?.committed, true, 'the index row must still be committed')
     const head = await env.REPORT_DROP.get(env.REPORT_DROP.idFromName(id)).head()
     assert.ok(head !== null, 'the drop must not be destroyed')
   })
 
-  test('a RIGHT-token oversized PUT against a COMMITTED report is also 404, never abandons a finished report', async () => {
+  test('a RIGHT-token oversized PUT against a COMMITTED report is also 403, never abandons a finished report', async () => {
     const env = makeEnv()
     const { id, token } = await uploadAndCommit(env)
     const tooBig = new Uint8Array(PIECE_BYTES + 1)
     const res = await handleRequest(pieceRequest(id, 1, tooBig, token), env, NOOP_MAILER)
-    assert.equal(res.status, 404)
+    await assertUploadRefused(res)
     const index = env.REPORT_INDEX.get(env.REPORT_INDEX.idFromName(INDEX_DO_NAME))
     assert.equal((await index.getReport(id))?.committed, true, 'the index row must still be committed')
     const head = await env.REPORT_DROP.get(env.REPORT_DROP.idFromName(id)).head()
@@ -825,7 +833,7 @@ describe('PIECE', () => {
     const { id, token, pieces } = await startTwoPieceUpload(env)
     const tooBig = new Uint8Array(PIECE_BYTES + 1)
     const res = await handleRequest(tokenlessPieceRequest(id, 1, tooBig), env, NOOP_MAILER)
-    assert.equal(res.status, 403)
+    await assertUploadRefused(res)
     const index = env.REPORT_INDEX.get(env.REPORT_INDEX.idFromName(INDEX_DO_NAME)) as unknown as IndexStore
     assert.ok((await index.totalStoredBytes()) > 0, 'the reservation must still be held')
     const head = await env.REPORT_DROP.get(env.REPORT_DROP.idFromName(id)).head()
@@ -841,7 +849,7 @@ describe('PIECE', () => {
     const { id, token, pieces } = await startTwoPieceUpload(env)
     const tooBig = new Uint8Array(PIECE_BYTES + 1)
     const res = await handleRequest(pieceRequest(id, 1, tooBig, 'totally-wrong-token-value-thats-43-charsx'), env, NOOP_MAILER)
-    assert.equal(res.status, 403)
+    await assertUploadRefused(res)
     const head = await env.REPORT_DROP.get(env.REPORT_DROP.idFromName(id)).head()
     assert.ok(head !== null, 'the drop must not be destroyed')
     const ok = await handleRequest(pieceRequest(id, 1, pieces[1], token), env, NOOP_MAILER)
@@ -850,11 +858,11 @@ describe('PIECE', () => {
     assert.equal(commitRes.status, 201)
   })
 
-  test('an oversized PUT against an unknown id, even with a token, is 404', async () => {
+  test('an oversized PUT against an unknown id, even with a token, is 403', async () => {
     const env = makeEnv()
     const tooBig = new Uint8Array(PIECE_BYTES + 1)
     const res = await handleRequest(pieceRequest('HEW-0000-0000', 1, tooBig, 'x'.repeat(43)), env, NOOP_MAILER)
-    assert.equal(res.status, 404)
+    await assertUploadRefused(res)
   })
 
   test('503 unavailable when ReportDrop.putPiece throws', async () => {
@@ -914,20 +922,20 @@ describe('COMMIT', () => {
     assert.equal(head, null)
   })
 
-  test('403 forbidden when the token is missing or wrong', async () => {
+  test('403 refused when the token is missing or wrong', async () => {
     const env = makeEnv()
     const { res } = await startBundle(env, validBundle())
     const { id } = (await res.json()) as { id: string }
     const noToken = await handleRequest(new Request(`https://app.hew3d.com/report/${id}/commit`, { method: 'POST' }), env, NOOP_MAILER)
-    assert.equal(noToken.status, 403)
+    await assertUploadRefused(noToken)
     const wrongToken = await handleRequest(commitRequest(id, 'x'.repeat(43)), env, NOOP_MAILER)
-    assert.equal(wrongToken.status, 403)
+    await assertUploadRefused(wrongToken)
   })
 
-  test('404 not-found for an upload that was never started', async () => {
+  test('403 refused for an upload that was never started', async () => {
     const env = makeEnv()
     const res = await handleRequest(commitRequest('HEW-0000-0000', 'x'.repeat(43)), env, NOOP_MAILER)
-    assert.equal(res.status, 404)
+    await assertUploadRefused(res)
   })
 
   test('a second commit with the right token is idempotent: 201 again, no second email', async () => {
@@ -945,11 +953,11 @@ describe('COMMIT', () => {
     assert.equal((await index.getReport(id))?.committed, true)
   })
 
-  test('a commit with the wrong token on an already-committed report is forbidden', async () => {
+  test('a commit with the wrong token on an already-committed report is refused', async () => {
     const env = makeEnv()
     const { id } = await uploadAndCommit(env)
     const res = await handleRequest(commitRequest(id, 'x'.repeat(43)), env, NOOP_MAILER)
-    assert.equal(res.status, 403)
+    await assertUploadRefused(res)
   })
 
   test('a retry after ReportIndex.commitReport fails once still lands: 503 then 201, the row committed, exactly one email', async () => {
@@ -1590,20 +1598,20 @@ describe('unknown ids leave no Durable Object storage behind', () => {
     return storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").toArray()[0].n
   }
 
-  test('a PUT, a COMMIT, and an oversized PUT naming a never-started id all 404 and create no tables', async () => {
+  test('a PUT, a COMMIT, and an oversized PUT naming a never-started id all 403 and create no tables', async () => {
     const { env, dropStorages } = makeEnvCapturingDrops()
     const token = 'A'.repeat(43)
 
     const put = await handleRequest(pieceRequest('HEW-ZZZZ-0000', 1, new Uint8Array(16), token), env, NOOP_MAILER)
-    assert.equal(put.status, 404)
+    await assertUploadRefused(put)
     const commit = await handleRequest(commitRequest('HEW-ZZZZ-0000', token), env, NOOP_MAILER)
-    assert.equal(commit.status, 404)
+    await assertUploadRefused(commit)
     const oversized = await handleRequest(
       pieceRequest('HEW-ZZZZ-0000', 1, new Uint8Array(PIECE_BYTES + 1), token),
       env,
       NOOP_MAILER,
     )
-    assert.equal(oversized.status, 404)
+    await assertUploadRefused(oversized)
 
     assert.equal(dropStorages.length, 1, 'one DO was addressed')
     assert.equal(tableCount(dropStorages[0]), 0, 'and it holds no schema — nothing durable for a guessed id')
@@ -1629,7 +1637,7 @@ describe('unknown ids leave no Durable Object storage behind', () => {
     assert.equal(tableCount(dropStorages[0]), 0)
 
     const commit = await handleRequest(commitRequest(id, token), env, NOOP_MAILER)
-    assert.equal(commit.status, 404)
+    await assertUploadRefused(commit)
     assert.equal(tableCount(dropStorages[0]), 0)
   })
 })

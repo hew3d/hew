@@ -1,8 +1,8 @@
 /**
  * ObjectInfoPanel — draft-ref (the drawing on a plane — planeUnits.ts)
- * selection: one kind word (Shape / Curve / Line / Region) with a subtitle for
- * where it is drawn (on an object, on the ground, or just "drawing"), a Points
- * row, and — for a selection made only of facets of ONE circle — an editable
+ * selection: one kind word (Shape / Line / Region, or the Outliner's Circle /
+ * Arc / Polygon for a single drawn curve) with a subtitle for where it is
+ * drawn (on an object, on the ground, or just "drawing"), a Points row, and — for a selection made only of facets of ONE circle — an editable
  * Segments field that re-facets the circle through a draft. It is checked
  * BEFORE the whole-sketch branch it would otherwise fall into (a draft ref
  * carries no sketch handle).
@@ -182,7 +182,7 @@ describe('ObjectInfoPanel — drawn-thing selection', () => {
     }
   })
 
-  it('a Curve shows Length as the sum of its edges; a Shape and a Region show none', () => {
+  it('a curve shows Length as the sum of its edges; a Shape and a Region show none', () => {
     const edges = circleFacets(24, 100, 0.5, topo(1))
     const scene = panelScene({
       [FACE]: {
@@ -206,12 +206,42 @@ describe('ObjectInfoPanel — drawn-thing selection', () => {
     expect(screen.getByText('Region on Panel')).toBeInTheDocument()
   })
 
-  it('a Curve (a circle) on an object: Type "Curve", Name "Curve on Panel"', () => {
+  it('a circle on an object takes the Outliner\'s name: Type "Circle", Name "Circle on Panel"', () => {
     const scene = panelScene({ [FACE]: { units: [{ key: 10, edges: circleFacets(24, 100, 0.5, topo(1)) }] } })
-    render(<ObjectInfoPanel {...baseProps} scene={scene} selectedIds={[draftRef('draft-curve', FACE, CURVE)]} />)
-    expect(screen.getByText('Curve')).toBeInTheDocument()
-    expect(screen.getByText('Curve on Panel')).toBeInTheDocument()
+    const view = render(<ObjectInfoPanel {...baseProps} scene={scene} selectedIds={[draftRef('draft-curve', FACE, CURVE)]} />)
+    expect(screen.getByText('Circle')).toBeInTheDocument()
+    expect(screen.getByText('Circle on Panel')).toBeInTheDocument()
     expect(screen.getByTestId('object-info-store')).toHaveTextContent('on Panel')
+    // The same circle picked by its Outliner row (the whole shape).
+    view.rerender(<ObjectInfoPanel {...baseProps} scene={scene} selectedIds={[draftRef('draft-island', FACE, 10)]} />)
+    expect(screen.getByText('Circle')).toBeInTheDocument()
+    expect(screen.getByText('Circle on Panel')).toBeInTheDocument()
+  })
+
+  it('a polygon on an object reads "Polygon", whether its curve or its Outliner row is selected', () => {
+    const edges: PEdge[] = square(1, 0.5, topo(1)).map((e) => ({ ...e, polygon: true }))
+    const scene = panelScene({ [FACE]: { units: [{ key: 10, edges }] } })
+    const view = render(<ObjectInfoPanel {...baseProps} scene={scene} selectedIds={[draftRef('draft-curve', FACE, CURVE + 1)]} />)
+    expect(screen.getByText('Polygon')).toBeInTheDocument()
+    expect(screen.getByText('Polygon on Panel')).toBeInTheDocument()
+    view.rerender(<ObjectInfoPanel {...baseProps} scene={scene} selectedIds={[draftRef('draft-island', FACE, 10)]} />)
+    expect(screen.getByText('Polygon')).toBeInTheDocument()
+    expect(screen.getByText('Polygon on Panel')).toBeInTheDocument()
+  })
+
+  it('an open run of a circle reads "Arc"', () => {
+    const scene = panelScene({ [FACE]: { units: [{ key: 10, edges: circleFacets(24, 100, 0.5, topo(1)).slice(0, 6) }] } })
+    render(<ObjectInfoPanel {...baseProps} scene={scene} selectedIds={[draftRef('draft-curve', FACE, CURVE)]} />)
+    expect(screen.getByText('Arc')).toBeInTheDocument()
+    expect(screen.getByText('Arc on Panel')).toBeInTheDocument()
+  })
+
+  it('a circle that is part of a larger shape still reads "Circle" when only the circle is selected', () => {
+    const edges = [...circleFacets(24, 100, 0.5, topo(1)), ...square(1, 0.5, topo(1))]
+    const scene = panelScene({ [FACE]: { units: [{ key: 10, edges }] } })
+    render(<ObjectInfoPanel {...baseProps} scene={scene} selectedIds={[draftRef('draft-curve', FACE, CURVE)]} />)
+    expect(screen.getByText('Circle')).toBeInTheDocument()
+    expect(screen.getByText('Circle on Panel')).toBeInTheDocument()
   })
 
   it('a drawing on the ground reads "on the ground"; any other free drawing reads "drawing"', () => {

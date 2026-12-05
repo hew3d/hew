@@ -233,6 +233,9 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "NotInPlane" => {
             "A shape on a face can only move within the face's plane. Slide, turn, or scale it on the face, or delete it and draw it again where you want it."
         }
+        "DrawingKeepsTags" => {
+            "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
+        }
         "NestedNotFlat" => {
             "Something inside this shape has already been pushed or pulled, so the shape cannot move. Undo that push/pull or flatten it first."
         }

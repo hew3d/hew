@@ -1213,3 +1213,29 @@ describe('RectangleTool — hovering inside a standing sketch\'s fill', () => {
     expect(scene.draft_begin_plane).not.toHaveBeenCalled()
   })
 })
+
+// A typed value is committed as typed or not at all: no key is dropped on the
+// way to the parser, and an entry that cannot be read says so.
+describe('RectangleTool — a size that cannot be read is refused, never rewritten', () => {
+  it.each(['2,5x3,5', '2,5;3,5', '-3,5', ',5', 'x3', '3,', '3yd', '1+1'])('%s draws nothing and says why', (text) => {
+    const scene = makeWasmScene({})
+    const { tool, onToast } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    for (const ch of text) tool.onKey({ key: ch } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(scene.draft_add_segment).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+  })
+})
+
+describe('RectangleTool — a size of zero is named as such', () => {
+  it.each(['3x0', '0'])('%s asks for a size greater than zero', (text) => {
+    const scene = makeWasmScene({})
+    const { tool, onToast } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    for (const ch of text) tool.onKey({ key: ch } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('greater than zero'))
+    expect(scene.draft_add_segment).not.toHaveBeenCalled()
+  })
+})

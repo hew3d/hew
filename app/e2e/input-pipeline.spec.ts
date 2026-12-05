@@ -361,13 +361,14 @@ test('Rotate: X-locked 90° (arrow lock, two clicks, typed angle) stands a drawn
   expect(ids0).toHaveLength(1)
   const sketch = ids0[0]
 
-  // Select the shape by clicking one of its EDGES — the shape-granularity
-  // path: the transform plan resolves the edge to the island it rides with.
+  // Select the whole shape by triple-clicking one of its edges (a single
+  // click takes that line alone).
   await page.keyboard.press(' ')
-  await clickWorld(page, ctx, 0.5, 0, 0)
+  const edge = px(ctx, 0.5, 0, 0)
+  await page.mouse.click(edge.x, edge.y, { clickCount: 3 })
   await page.waitForFunction(() => {
     const sel = window.__hew_test!.getSelection()
-    return sel.length === 1 && sel[0].kind === 'draft-edge'
+    return sel.length === 1 && sel[0].kind === 'draft-island'
   })
 
   // Rotate: lock the X axis with the arrow key (the tilt no ground hover

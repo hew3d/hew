@@ -33,6 +33,7 @@
  */
 
 import { useIsRtl } from '../i18n/direction'
+import { readTextureSize, unreadableEntry } from '../tools/typedEntry'
 import { useEffect, useRef, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -436,12 +437,13 @@ export function MaterialPalette({
       return
     }
     const name = texName.trim() || file.name
-    const ww = parseFloat(texWorldW)
-    const wh = parseFloat(texWorldH)
-    if (isNaN(ww) || ww <= 0 || isNaN(wh) || wh <= 0) {
-      setTexError(t`World size must be positive numbers.`)
+    // A bare number is meters; a unit ("600mm", "2'") is read as written.
+    const size = readTextureSize(texWorldW, texWorldH)
+    if (size.kind !== 'ok') {
+      setTexError(size.kind === 'unreadable' ? unreadableEntry(size.value) : t`World size must be positive numbers.`)
       return
     }
+    const { width: ww, height: wh } = size
     const format = file.type === 'image/jpeg' ? 1 : 0
     const bytes = new Uint8Array(await file.arrayBuffer())
     try {
@@ -892,19 +894,19 @@ export function MaterialPalette({
           <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
             <span style={{ color: 'var(--text-faint, #888)', flexShrink: 0 }}>{t({ comment: 'Abbreviation for width, label beside the texture width field', message: 'W:' })}</span>
             <input
-              type="number"
+              type="text"
+              inputMode="decimal"
+              aria-label={t`Texture width`}
               value={texWorldW}
-              min="0.01"
-              step="0.1"
               onChange={(e) => setTexWorldW(e.target.value)}
               style={{ ...INPUT_STYLE, width: '60px' }}
             />
             <span style={{ color: 'var(--text-faint, #888)', flexShrink: 0 }}>{t({ comment: 'Abbreviation for height, label beside the texture height field', message: 'H:' })}</span>
             <input
-              type="number"
+              type="text"
+              inputMode="decimal"
+              aria-label={t`Texture height`}
               value={texWorldH}
-              min="0.01"
-              step="0.1"
               onChange={(e) => setTexWorldH(e.target.value)}
               style={{ ...INPUT_STYLE, width: '60px' }}
             />

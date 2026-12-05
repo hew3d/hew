@@ -880,6 +880,7 @@ export function DocumentTree({
         </span>
         <input
           ref={filterInputRef}
+          data-outliner-filter=""
           type="text"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}

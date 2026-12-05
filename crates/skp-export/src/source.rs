@@ -45,6 +45,13 @@ pub struct SkpSource {
     /// Sketch stable id -> its drawing's hash, for the sketches read from
     /// the file's loose edges: kept as those edges while unchanged.
     pub loose_sketches: BTreeMap<u64, u64>,
+    /// In a file Hew wrote whose loose geometry is drawn sketches, the
+    /// document holds all of that geometry: the open took every face and
+    /// edge of it as sketches and built each one, or a save wrote it from
+    /// the document. A save back then rewrites it in place; otherwise it
+    /// counts as content the document never took
+    /// ([`skp_import::has_root_content`]). Meaningless for other files.
+    pub root_drawing: bool,
 }
 
 /// Where one annotation came from, and its content then.
@@ -85,6 +92,19 @@ pub struct DefSource {
 }
 
 impl SkpSource {
+    /// True when a save back would write a fresh file over one whose root
+    /// content the document never took: nothing came from the file, but the
+    /// file's root holds placements, or faces, or Hew drawing the document
+    /// did not take whole ([`skp_import::has_root_content`]).
+    pub fn drops_file_content(&self, provenance: &skp_import::Provenance) -> bool {
+        // Mirrors `!(known || !content)` in `merge::save_in`: change the two
+        // together. The import judged the drawing by what it read; a
+        // drawing it read whole but the document did not build all of
+        // counts too (`root_drawing`).
+        let drawing_lost = provenance.drawing_sketches.is_some() && !self.root_drawing;
+        self.nodes.is_empty() && self.defs.is_empty() && (provenance.root_content || drawing_lost)
+    }
+
     /// The provenance of a document just built by importing `bytes`:
     /// `provenance` from the importer, `report` from `Document::ingest`.
     pub fn after_open(
@@ -193,6 +213,12 @@ impl SkpSource {
                 Some((sid, sketch_hash(doc, id)?))
             })
             .collect();
+        // The drawing read whole from the root, and every sketch of it
+        // built.
+        let root_drawing = provenance.drawing_sketches.as_ref().is_some_and(|ix| {
+            ix.iter()
+                .all(|&i| report.sketches.get(i).is_some_and(Option::is_some))
+        });
         SkpSource {
             bytes,
             nodes,
@@ -203,6 +229,7 @@ impl SkpSource {
             layers,
             scenes,
             loose_sketches,
+            root_drawing,
         }
     }
 
@@ -254,6 +281,7 @@ impl SkpSource {
             "layers": layers,
             "scenes": scenes,
             "loose_sketches": loose_sketches,
+            "root_drawing": self.root_drawing,
         })
         .to_string();
         let mut out = Vec::with_capacity(MAGIC.len() + 8 + json.len() + self.bytes.len());
@@ -373,6 +401,12 @@ impl SkpSource {
             layers,
             scenes,
             loose_sketches,
+            // Absent from a blob written before it was kept: counting the
+            // drawing as the file's own content is the safe reading.
+            root_drawing: v
+                .get("root_drawing")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
         })
     }
 }
@@ -904,6 +938,7 @@ mod tests {
             layers: [(7u64, "Walls".to_string())].into(),
             scenes: [(11u64, 2usize), (12, 0)].into(),
             loose_sketches: [(9u64, 77u64)].into(),
+            root_drawing: true,
         };
         let back = SkpSource::from_blob(&s.to_blob()).expect("reads");
         assert_eq!(back.bytes, s.bytes);
@@ -912,6 +947,7 @@ mod tests {
         assert_eq!(back.layers, s.layers);
         assert_eq!(back.scenes, s.scenes);
         assert_eq!(back.loose_sketches, s.loose_sketches);
+        assert_eq!(back.root_drawing, s.root_drawing);
         assert_eq!(back.annotations, s.annotations);
         assert_eq!(back.unread, s.unread);
         assert_eq!(back.loose, 1);

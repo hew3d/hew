@@ -107,6 +107,23 @@ pub fn world_transform(unit_meter: f32, up_axis: &str) -> Transform {
 
 // ── Weld ──────────────────────────────────────────────────────────────────────
 
+/// Quantize a single coordinate of a finite position to a weld bucket.
+///
+/// A quotient past the integer range cannot be floored into a distinct
+/// bucket: saturating would pile every such coordinate into one cell. Out
+/// there neighboring floats are farther apart than `weld_tol`, so only equal
+/// values can weld, and the value's own bits serve as its bucket.
+#[inline]
+fn weld_bucket(v: f64, weld_tol: f64) -> i64 {
+    /// 2^62: far beyond where an `f64`'s spacing exceeds the tolerance.
+    const LIMIT: f64 = 4_611_686_018_427_387_904.0;
+    if (v / weld_tol).abs() < LIMIT {
+        bucket(v, weld_tol)
+    } else {
+        v.to_bits() as i64
+    }
+}
+
 /// Quantize a single coordinate to a bucket key.
 #[inline]
 fn bucket(v: f64, weld_tol: f64) -> i64 {
@@ -136,28 +153,48 @@ pub fn weld(positions: &[Point3]) -> (Vec<Point3>, Vec<usize>) {
 }
 
 /// Weld positions, merging any two within `weld_tol` (Euclidean). See [`weld`].
+///
+/// Each position joins an earlier representative within the tolerance if
+/// there is one, and otherwise becomes a representative itself; the unique
+/// positions keep the order of their first occurrence. A position with a
+/// non-finite coordinate has no distance to anything: it stays its own
+/// vertex and takes no weld cell.
 pub fn weld_with_tol(positions: &[Point3], weld_tol: f64) -> (Vec<Point3>, Vec<usize>) {
-    // Map (bucket_key) → index in the representative list.
+    // Map weld cell → its newest representative; `earlier_in_cell[i]` links
+    // representative `i` to the previous one of the same cell. A cell's
+    // diagonal is √3 × the tolerance, so it can hold several.
     let mut cell_to_rep = CellIndex::with_capacity(positions.len() / 3);
     let mut unique: Vec<Point3> = Vec::new();
+    let mut earlier_in_cell: Vec<Option<usize>> = Vec::new();
     let mut old_to_new: Vec<usize> = Vec::with_capacity(positions.len());
 
     for &p in positions {
-        let key = bucket_key(p, weld_tol);
+        if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) {
+            old_to_new.push(unique.len());
+            unique.push(p);
+            earlier_in_cell.push(None);
+            continue;
+        }
+        let key = (
+            weld_bucket(p.x, weld_tol),
+            weld_bucket(p.y, weld_tol),
+            weld_bucket(p.z, weld_tol),
+        );
         // Probe the 3×3×3 neighbourhood for an existing representative within
         // tol::POINT_MERGE (Euclidean).
         let mut found = None;
         'outer: for dk0 in -1i64..=1 {
             for dk1 in -1i64..=1 {
                 for dk2 in -1i64..=1 {
-                    // Saturating: corrupted input can carry coordinates that
-                    // bucket to i64::MAX/MIN, where +1 overflows in debug.
+                    // Saturating: a bit-pattern bucket (see `weld_bucket`)
+                    // can sit near i64::MAX/MIN, where +1 overflows in debug.
                     let probe = (
                         key.0.saturating_add(dk0),
                         key.1.saturating_add(dk1),
                         key.2.saturating_add(dk2),
                     );
-                    if let Some(rep_idx) = cell_to_rep.get(probe) {
+                    let mut next = cell_to_rep.get(probe);
+                    while let Some(rep_idx) = next {
                         let rep = unique[rep_idx];
                         let dx = p.x - rep.x;
                         let dy = p.y - rep.y;
@@ -166,6 +203,7 @@ pub fn weld_with_tol(positions: &[Point3], weld_tol: f64) -> (Vec<Point3>, Vec<u
                             found = Some(rep_idx);
                             break 'outer;
                         }
+                        next = earlier_in_cell[rep_idx];
                     }
                 }
             }
@@ -175,6 +213,7 @@ pub fn weld_with_tol(positions: &[Point3], weld_tol: f64) -> (Vec<Point3>, Vec<u
         } else {
             let new_idx = unique.len();
             unique.push(p);
+            earlier_in_cell.push(cell_to_rep.get(key));
             cell_to_rep.insert(key, new_idx);
             old_to_new.push(new_idx);
         }
@@ -183,10 +222,10 @@ pub fn weld_with_tol(positions: &[Point3], weld_tol: f64) -> (Vec<Point3>, Vec<u
     (unique, old_to_new)
 }
 
-/// One slot of [`CellIndex`]: a cell key and its representative.
+/// One slot of [`CellIndex`]: a cell key and its newest representative.
 type CellSlot = Option<((i64, i64, i64), usize)>;
 
-/// Cell key → representative index for [`weld_with_tol`]: an open-addressing
+/// Cell key → newest representative index for [`weld_with_tol`]: an open-addressing
 /// table with a fixed hash (no random state, nothing iterated), so lookups
 /// and overwrites answer exactly as the ordered map they replace while
 /// costing one probe instead of a tree walk on a dense scan's ~10⁶ cells.
@@ -231,7 +270,7 @@ impl CellIndex {
         }
     }
 
-    /// Inserts or overwrites.
+    /// Inserts or overwrites (the caller keeps the link to the old value).
     fn insert(&mut self, k: (i64, i64, i64), v: usize) {
         if (self.len + 1) * 2 > self.slots.len() {
             let old = std::mem::take(&mut self.slots);
@@ -1409,11 +1448,17 @@ pub fn normalize_hole_winding(
         .collect()
 }
 
-/// Whether every vertex of `loop_verts` lies within `tol::PLANE_DIST` of the
-/// loop's best-fit (Newell normal + centroid) plane — i.e. planar to the same
-/// tolerance the kernel's `from_polygons` enforces. A degenerate normal → not
-/// planar (caller falls back).
-fn loop_is_planar(loop_verts: &[usize], positions: &[Point3], plane_tol: f64) -> bool {
+/// Whether every vertex of `loop_verts`, and every vertex in `covered`, lies
+/// within `plane_tol` of the loop's best-fit (Newell normal + centroid) plane.
+/// `covered` is the vertices of the faces the loop is to replace: those
+/// inside the loop disappear with the merge, so they must lie in its plane
+/// too. A degenerate normal → not planar (caller falls back).
+fn loop_is_planar(
+    loop_verts: &[usize],
+    covered: impl Iterator<Item = usize>,
+    positions: &[Point3],
+    plane_tol: f64,
+) -> bool {
     let normal = match face_normal(loop_verts, positions) {
         Some(n) => n,
         None => return false,
@@ -1426,7 +1471,9 @@ fn loop_is_planar(loop_verts: &[usize], positions: &[Point3], plane_tol: f64) ->
     centroid = centroid / n;
     loop_verts
         .iter()
-        .all(|&v| normal.dot(positions[v].to_vec() - centroid).abs() <= plane_tol)
+        .copied()
+        .chain(covered)
+        .all(|v| normal.dot(positions[v].to_vec() - centroid).abs() <= plane_tol)
 }
 
 /// Minimal union-find over `0..n`.
@@ -1638,14 +1685,17 @@ pub fn merge_coplanar(
         }
 
         // Planarity gate: a single triangle is always exactly planar, but a
-        // merged polygon off an angled face may not be. `plane_tol` must match
+        // merged polygon off an angled face may not be. The vertices the merge
+        // would swallow are held to the same plane: a shallow fan or dome with
+        // a flat rim would otherwise come in flattened. `plane_tol` must match
         // what the kernel will accept for this source: 1 nm (`PLANE_DIST`) for
         // exact f64 (COLLADA text), but ~1 mm (`IMPORT_PLANE_DIST`) for f32
         // (glTF) where coincident-plane vertices land microns off — otherwise
         // every flat surface falls back to triangles, exploding face count and
         // memory. Falling back to triangles is always safe (never trades an
         // importable mesh for a skipped one).
-        if !loop_is_planar(&loop_verts, positions, plane_tol) {
+        let covered = group.iter().flat_map(|&fi| faces[fi].iter().copied());
+        if !loop_is_planar(&loop_verts, covered, positions, plane_tol) {
             keep_original(&mut out_faces, &mut out_mats, &mut out_uvs, &mut out_holes);
             continue;
         }
@@ -2189,6 +2239,42 @@ mod tests {
         assert_eq!(map[0], map[1]);
     }
 
+    /// A NaN position must not hide an earlier representative from later
+    /// points. `bucket` maps NaN to cell 0, the NaN point never welds (its
+    /// distance is NaN), and `CellIndex::insert` then overwrites the cell's
+    /// representative, so a later copy of the first point no longer finds it.
+    #[test]
+    fn weld_nan_does_not_overwrite_cell_representative() {
+        let p = Point3::new(1e-10, 1e-10, 1e-10); // cell (0, 0, 0) at 1 nm
+        let nan = Point3::new(f64::NAN, f64::NAN, f64::NAN);
+        let (unique, map) = weld(&[p, nan, p]);
+        assert_eq!(
+            map[0], map[2],
+            "two copies of one point must weld despite a NaN between them: {unique:?}"
+        );
+    }
+
+    /// The same overwrite without any NaN: two points in one cell farther
+    /// apart than the tolerance (a cell's diagonal is √3 × tol) leave only
+    /// the second as the cell's representative, so a third point within
+    /// tolerance of the first, in the neighboring cell, misses it.
+    #[test]
+    fn weld_finds_first_point_after_same_cell_overwrite() {
+        let t = 1.0e-3;
+        let p1 = Point3::new(0.05 * t, 0.05 * t, 0.05 * t);
+        let p2 = Point3::new(0.95 * t, 0.95 * t, 0.95 * t); // same cell, 1.56 t away
+        let p3 = Point3::new(-0.05 * t, 0.05 * t, 0.05 * t); // 0.1 t from p1
+        let (unique, map) = weld_with_tol(&[p1, p2, p3], t);
+        assert_ne!(
+            map[0], map[1],
+            "p1 and p2 are farther apart than the tolerance"
+        );
+        assert_eq!(
+            map[2], map[0],
+            "p3 is within tolerance of p1 and must weld to it: {unique:?}"
+        );
+    }
+
     /// Weld is idempotent: running it twice gives the same result.
     #[test]
     fn weld_idempotent() {
@@ -2230,6 +2316,70 @@ mod tests {
         assert_eq!(f1, f2);
         assert_eq!(m1, m2);
         assert_eq!(f1.len(), 1, "back face removed");
+    }
+
+    /// Coordinates whose quotient by the tolerance is past the integer range
+    /// weld only when equal, and distinct ones do not share one cell (which
+    /// would make welding them quadratic).
+    #[test]
+    fn weld_far_coordinates_weld_only_equal_values() {
+        let mut points: Vec<Point3> = (0..20_000)
+            .map(|i| Point3::new(1e30 * (1.0 + f64::from(i)), -1e30, 0.5))
+            .collect();
+        points.push(points[7]);
+        let (unique, map) = weld(&points);
+        assert_eq!(unique.len(), 20_000);
+        assert_eq!(map[20_000], map[7]);
+        let cells: std::collections::BTreeSet<i64> = points[..20_000]
+            .iter()
+            .map(|p| weld_bucket(p.x, tol::POINT_MERGE))
+            .collect();
+        assert_eq!(cells.len(), 20_000);
+    }
+
+    proptest::proptest! {
+        /// The weld against its definition, on points dense enough to put
+        /// several representatives in one cell, with non-finite ones mixed
+        /// in: every position lands within the tolerance of the vertex it
+        /// maps to, a new vertex appears only where no earlier one is within
+        /// the tolerance, vertices keep first-occurrence order, and a second
+        /// run answers the same.
+        #[test]
+        fn weld_matches_its_definition(
+            raw in proptest::collection::vec(
+                (proptest::array::uniform3(-3.0..3.0f64), 0u8..12),
+                0..60,
+            ),
+        ) {
+            let t = 1.0e-3;
+            let points: Vec<Point3> = raw
+                .iter()
+                .map(|&([x, y, z], kind)| match kind {
+                    0 => Point3::new(f64::NAN, y * t, z * t),
+                    1 => Point3::new(x * t, f64::INFINITY, z * t),
+                    _ => Point3::new(x * t, y * t, z * t),
+                })
+                .collect();
+            let finite = |p: Point3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
+            let (unique, map) = weld_with_tol(&points, t);
+            proptest::prop_assert_eq!(map.len(), points.len());
+            let mut made = 0usize;
+            for (&p, &to) in points.iter().zip(&map) {
+                let near = |r: &Point3| (p - *r).length() <= t;
+                if to == made {
+                    proptest::prop_assert!(!unique[..made].iter().any(near));
+                    proptest::prop_assert_eq!(unique[to].x.to_bits(), p.x.to_bits());
+                    proptest::prop_assert_eq!(unique[to].y.to_bits(), p.y.to_bits());
+                    proptest::prop_assert_eq!(unique[to].z.to_bits(), p.z.to_bits());
+                    made += 1;
+                } else {
+                    proptest::prop_assert!(to < made);
+                    proptest::prop_assert!(finite(p) && near(&unique[to]));
+                }
+            }
+            proptest::prop_assert_eq!(made, unique.len());
+            proptest::prop_assert_eq!(weld_with_tol(&points, t).1, map);
+        }
     }
 
     /// Compaction drops positions referenced by no face and remaps indices.
@@ -2883,6 +3033,119 @@ mod tests {
             f.len(),
             2,
             "non-planar union must fall back to its triangles"
+        );
+    }
+
+    /// A slightly folded three-face cap: an equilateral triangle 20 m on a
+    /// side, fanned from an interior vertex lifted 3.2 mm off its plane.
+    /// Returns `(positions, cap_faces)`; the apex is index 3. Each fan
+    /// triangle tilts ~5.5e-4 rad, so every pair of adjacent normals passes
+    /// `COPLANAR_DOT`, while the apex sits 3.2 mm off the plane of the
+    /// cap's boundary — far outside both `PLANE_DIST` and
+    /// `IMPORT_PLANE_DIST`.
+    fn folded_cap() -> (Vec<Point3>, Vec<Vec<usize>>) {
+        let h = 17.320_508_075_688_775; // 20 · √3 / 2
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(20.0, 0.0, 0.0),
+            Point3::new(10.0, h, 0.0),
+            Point3::new(10.0, h / 3.0, 0.0032),
+        ];
+        let cap = vec![vec![0usize, 1, 3], vec![1, 2, 3], vec![2, 0, 3]];
+        (positions, cap)
+    }
+
+    /// The cap's faces really are "coplanar" by the normal test, so the
+    /// merge tests below exercise the planarity gate, not the adjacency
+    /// test.
+    #[test]
+    fn folded_cap_normals_pass_coplanar_dot() {
+        let (positions, cap) = folded_cap();
+        let normals: Vec<Vec3> = cap
+            .iter()
+            .map(|f| face_normal(f, &positions).expect("non-degenerate"))
+            .collect();
+        for i in 0..normals.len() {
+            for j in (i + 1)..normals.len() {
+                assert!(
+                    normals[i].dot(normals[j]) >= COPLANAR_DOT,
+                    "cap faces {i} and {j} must pass COPLANAR_DOT"
+                );
+            }
+        }
+    }
+
+    /// A cluster whose boundary loop is planar but whose INTERIOR vertex is
+    /// off the plane must not merge: merging would silently drop the
+    /// interior vertex (3.2 mm of real geometry). Checked at both the
+    /// native and the import plane tolerance.
+    #[test]
+    fn merge_coplanar_keeps_off_plane_interior_vertex() {
+        let (positions, cap) = folded_cap();
+        let n = cap.len();
+        let mats = vec![0u32; n];
+        let uvs: Vec<Vec<[f64; 2]>> = vec![Vec::new(); n];
+        let holes: Vec<Vec<Vec<usize>>> = vec![Vec::new(); n];
+
+        for plane_tol in [tol::PLANE_DIST, tol::IMPORT_PLANE_DIST] {
+            let (f, _, _, _) = merge_coplanar(&cap, &mats, &uvs, &holes, &positions, plane_tol);
+            assert!(
+                f.iter().any(|face| face.contains(&3)),
+                "interior vertex 3.2 mm off the plane was dropped by the merge \
+                 (plane_tol {plane_tol}): {f:?}"
+            );
+            assert_eq!(
+                f.len(),
+                3,
+                "a non-planar fan must fall back to its triangles (plane_tol {plane_tol})"
+            );
+        }
+    }
+
+    /// The same cap closed by its base is a near-flat tetrahedron (a real
+    /// solid, ~0.55 m³). Healing must keep all four vertices and four
+    /// faces, not collapse the cap onto the base as a doubled zero-volume
+    /// triangle.
+    #[test]
+    fn heal_keeps_near_flat_tetrahedron() {
+        let (positions, mut faces) = folded_cap();
+        faces.push(vec![0, 2, 1]); // base, facing -Z
+        let n = faces.len();
+        let mats = vec![0u32; n];
+        let uvs: Vec<Vec<[f64; 2]>> = vec![Vec::new(); n];
+        let holes: Vec<Vec<Vec<usize>>> = vec![Vec::new(); n];
+
+        let (p, f, _, _, _) = heal_mesh(
+            &positions,
+            &faces,
+            &mats,
+            &uvs,
+            &holes,
+            &Transform::IDENTITY,
+        );
+        assert_eq!(p.len(), 4, "all four tetrahedron vertices survive: {p:?}");
+        assert_eq!(f.len(), 4, "all four tetrahedron faces survive: {f:?}");
+
+        let (p, f, _, _, _, dropped) = heal_mesh_with_tol(
+            &positions,
+            &faces,
+            &mats,
+            &uvs,
+            &holes,
+            &Transform::IDENTITY,
+            tol::POINT_MERGE,
+            tol::IMPORT_PLANE_DIST,
+        );
+        assert_eq!(dropped, 0);
+        assert_eq!(
+            p.len(),
+            4,
+            "import tolerance: all four vertices survive: {p:?}"
+        );
+        assert_eq!(
+            f.len(),
+            4,
+            "import tolerance: all four faces survive: {f:?}"
         );
     }
 

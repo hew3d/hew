@@ -46,6 +46,26 @@ describe('ErrorBoundary', () => {
     expect(localStorage.getItem(LAST_ERROR_KEY)).toContain('Out of memory opening Big.skp')
   })
 
+  it('shows the command a kernel stop offers, on its own left-to-right line', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(
+      <ErrorBoundary>
+        <p>still running</p>
+      </ErrorBoundary>,
+    )
+    act(() => {
+      recordKernelStop('Out of memory opening Big.skp', {
+        headline: 'This model is too large for Hew to open',
+        detail: 'Hew ran out of memory opening Big.skp.',
+        route: { text: 'Run the command below.', command: `hew-cli dispatch hew.doc.save '{"path":"model.hew"}' --file "model.skp"` },
+      })
+    })
+    expect(screen.getByText('Run the command below.')).toBeInTheDocument()
+    const command = screen.getByTestId('kernel-stop-command')
+    expect(command).toHaveTextContent(`hew-cli dispatch hew.doc.save '{"path":"model.hew"}' --file "model.skp"`)
+    expect(command).toHaveAttribute('dir', 'ltr')
+  })
+
   it('renders children when nothing throws', () => {
     render(
       <ErrorBoundary>

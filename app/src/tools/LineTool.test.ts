@@ -810,3 +810,45 @@ describe('LineTool — a hidden point that is no part of the face, clicked first
     expect(tool.snapProjected()).toBe(false)
   })
 })
+
+// A typed value is committed as typed or not at all: no key is dropped on the
+// way to the parser, and an entry that cannot be read says so.
+describe('LineTool — an entry that cannot be read is refused, never rewritten', () => {
+  it.each(['2,5', '3yd', '1+1', '2*3', '2)', '2.5.1', '1,2,0]', '48s'])('%s draws nothing and says why', (text) => {
+    const scene = makeWasmScene()
+    const { tool, onToast, onMeasurement } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onPointerMove(makeSnap({ x: 1, y: 0, z: 0 }), rayThrough(1, 0))
+    for (const ch of text) {
+      expect(tool.capturesKey(ch)).toBe(true)
+      tool.onKey({ key: ch } as KeyboardEvent)
+    }
+    expect(onMeasurement.mock.calls.at(-1)?.[0]).toContain(text)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(scene.draft_add_segment).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+  })
+})
+
+describe('LineTool — keys that must not change what was already good', () => {
+  it.each(['[', 'x', ';'])('a stray %j does not open an entry: Enter still ends the chain', (stray) => {
+    const scene = makeWasmScene()
+    const { tool, onToast } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onKey({ key: stray } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it("5'-6\" draws a segment 1.6764 m long", () => {
+    const scene = makeWasmScene()
+    const { tool, onToast } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onPointerMove(makeSnap({ x: 1, y: 0, z: 0 }), rayThrough(1, 0))
+    for (const ch of "5'-6\"") tool.onKey({ key: ch } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(onToast).not.toHaveBeenCalled()
+    const call = (scene.draft_add_segment as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call[4]).toBeCloseTo(1.6764, 6)
+  })
+})

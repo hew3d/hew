@@ -2640,3 +2640,333 @@ fn an_arc_closed_by_a_secant_pushed_up_stamps_and_carries_only_its_arc() {
         "the raised rim carries the arc, never the secant"
     );
 }
+
+// ----------------------------------------- pulled cap beside a raised block
+
+/// A 24-facet cylinder (r = 1, h = 1) unioned with a block standing on its
+/// cap and overhanging the rim on the -Y side: the cap left between them is
+/// a U whose two arms end on PARTIAL rim chords (the block's side faces
+/// cross two facets mid-chord). Returns (object, the U cap).
+fn cylinder_with_overhanging_block() -> (Object, kernel::FaceId) {
+    let cyl = extrude(&circle_sketch(Point3::new(0.0, 0.0, 0.0), 1.0, 24), 1.0);
+    // Block x in [-0.4, 0.4], y in [-1.3, 0.3], z in [1, 1.5]: it stands
+    // on the cap and overhangs the rim past y = -1, so its underside shows
+    // beyond the rim as small downward faces at the cap's height.
+    let block = rect_solid(-0.4, 0.4, -1.3, 0.3, 0.5);
+    let obj = Object::boolean(
+        kernel::BooleanOp::Union,
+        &cyl,
+        &block,
+        &Transform::translation(Vec3::new(0.0, 0.0, 1.0)),
+    )
+    .unwrap();
+    obj.validate().unwrap();
+    let cap = obj
+        .faces()
+        .iter()
+        .filter(|(_, f)| {
+            f.plane.normal().z > 1.0 - tol::NORMAL_DIRECTION
+                && (f.plane.signed_distance(Point3::new(0.0, 0.0, 1.0))).abs() <= tol::PLANE_DIST
+        })
+        .max_by_key(|(_, f)| obj.loop_positions(f.outer_loop).count())
+        .map(|(fid, _)| fid)
+        .expect("the U-shaped cap at z = 1");
+    (obj, cap)
+}
+
+/// Pulling up the cap a block stands on (issue #93 follow-up, reporter's
+/// "Cylinder face raising error" model): the pull is routed through the
+/// boolean (`push_through`), and the grown strip on every cylinder facet
+/// must read as that facet — one face per facet plane, carrying the
+/// cylinder claim — not a separate flat strip that renders as a hard-edged
+/// patch on the smooth wall. Facets whose rim chord the block's side cuts
+/// mid-chord, and facets whose rim edge lost its circle claim, are the
+/// cases the bug hits.
+#[test]
+fn pulled_cap_beside_a_block_grows_every_facet_as_one_claimed_face() {
+    let (obj, cap) = cylinder_with_overhanging_block();
+    let (before, _) = surface_census(&obj);
+    assert_eq!(before.len(), 1, "one cylinder before the pull");
+    let cylinder = before[0];
+    // Every facet plane of the cylinder, from the claimed walls.
+    let mut facet_planes: Vec<Plane> = Vec::new();
+    for f in obj.faces().values() {
+        if f.surface.is_some()
+            && !facet_planes.iter().any(|p| {
+                (p.normal() - f.plane.normal()).length() < tol::NORMAL_DIRECTION
+                    && (p.offset() - f.plane.offset()).abs() <= tol::PLANE_DIST
+            })
+        {
+            facet_planes.push(f.plane);
+        }
+    }
+    assert_eq!(facet_planes.len(), 24, "24 facets");
+
+    let d = 0.2;
+    assert!(
+        obj.push_pull_overshoots(cap, d),
+        "the U cap's pull routes through the boolean, as in the app"
+    );
+    let pulled = obj.push_through(cap, d).unwrap();
+    pulled.validate().unwrap();
+
+    for plane in &facet_planes {
+        let on_plane: Vec<&kernel::topo::Face> = pulled
+            .faces()
+            .values()
+            .filter(|f| {
+                (plane.normal() - f.plane.normal()).length() < tol::NORMAL_DIRECTION
+                    && (plane.offset() - f.plane.offset()).abs() <= tol::PLANE_DIST
+            })
+            .collect();
+        let n = plane.normal();
+        assert_eq!(
+            on_plane.len(),
+            1,
+            "facet with normal ({:.3}, {:.3}) is split into {} faces (a seam where the \
+             grown strip meets the wall)",
+            n.x,
+            n.y,
+            on_plane.len()
+        );
+        assert!(
+            on_plane[0]
+                .surface
+                .is_some_and(|s| s.same_surface(&cylinder)),
+            "facet with normal ({:.3}, {:.3}) lost its cylinder claim",
+            n.x,
+            n.y
+        );
+    }
+}
+
+/// The other side of the same pull: the cylinder claim reaches only the
+/// grown strips that lie in a facet plane. The block's faces, the cap and
+/// every other face beside a claimed wall stay unclaimed, and each claimed
+/// face is one of the 24 facets.
+#[test]
+fn pulled_cap_beside_a_block_claims_nothing_off_the_facet_planes() {
+    let (obj, cap) = cylinder_with_overhanging_block();
+    let (before, _) = surface_census(&obj);
+    let cylinder = before[0];
+    let pulled = obj.push_through(cap, 0.2).unwrap();
+    pulled.validate().unwrap();
+    let mut claimed = 0;
+    for f in pulled.faces().values() {
+        let Some(s) = f.surface else { continue };
+        claimed += 1;
+        assert!(s.same_surface(&cylinder), "only the cylinder is claimed");
+        assert!(
+            f.plane.normal().z.abs() < tol::NORMAL_DIRECTION,
+            "a claimed face is a wall"
+        );
+        // A facet face of r = 1: every vertex within the radius, and its
+        // plane at the 24-gon's apothem.
+        let apothem = trig::cos(std::f64::consts::PI / 24.0);
+        assert!(
+            (f.plane.signed_distance(Point3::ORIGIN).abs() - apothem).abs() <= tol::PLANE_DIST,
+            "a claimed face lies in a facet plane"
+        );
+        for p in pulled.loop_positions(f.outer_loop) {
+            assert!((p.x * p.x + p.y * p.y).sqrt() <= 1.0 + tol::PLANE_DIST);
+        }
+    }
+    assert_eq!(claimed, 24, "one claimed face per facet");
+}
+
+/// A 24-facet circle of radius `r` about `center` on the ground, turned so
+/// that one facet faces +X.
+fn x_facing_circle_sketch(center: Point3, r: f64) -> Sketch {
+    let mut s = Sketch::on_plane(ground());
+    s.begin_curve_with(CurveGeom { center, radius: r }).unwrap();
+    let p = |i: usize| {
+        let a = std::f64::consts::PI * (2.0 * i as f64 - 1.0) / 24.0;
+        Point3::new(
+            center.x + r * trig::cos(a),
+            center.y + r * trig::sin(a),
+            0.0,
+        )
+    };
+    for i in 0..24 {
+        s.add_segment(p(i), p(i + 1)).unwrap();
+    }
+    s.end_curve();
+    s
+}
+
+/// A strip grown flush with a claimed facet must not take that facet's
+/// claim when the claim does not hold on it: a slim cylinder (r = 0.3, its
+/// own axis) stands on a 2 × 2 block with one facet flush with the block's
+/// +X side. Pulling the block's top up grows strips in that plane, side by
+/// side with the facet and facing the same way, that reach far past the
+/// slim cylinder's chord: they stay plain block wall, and the facet keeps
+/// its own claim as a face of its own.
+#[test]
+fn a_strip_flush_with_another_cylinders_facet_takes_no_claim() {
+    let r = 0.3;
+    let apothem = r * trig::cos(std::f64::consts::PI / 24.0);
+    let axis = Point3::new(1.0 - apothem, 0.0, 0.0);
+    let block = rect_solid(-1.0, 1.0, -1.0, 1.0, 1.0);
+    let post = extrude(&x_facing_circle_sketch(axis, r), 0.5);
+    let obj = Object::boolean(
+        kernel::BooleanOp::Union,
+        &block,
+        &post,
+        &Transform::translation(Vec3::new(0.0, 0.0, 1.0)),
+    )
+    .unwrap();
+    obj.validate().unwrap();
+    let (before, _) = surface_census(&obj);
+    assert_eq!(before.len(), 1, "the post's cylinder");
+    let slim = before[0];
+    let flush = |f: &kernel::topo::Face| {
+        (f.plane.normal() - Vec3::new(1.0, 0.0, 0.0)).length() < tol::NORMAL_DIRECTION
+            && f.plane.signed_distance(Point3::new(1.0, 0.0, 0.0)).abs() <= tol::PLANE_DIST
+    };
+    assert!(
+        obj.faces()
+            .values()
+            .any(|f| flush(f) && f.surface.is_some()),
+        "the post's +X facet is flush with the block's side and claimed"
+    );
+    let top = obj
+        .faces()
+        .iter()
+        .filter(|(_, f)| {
+            f.plane.normal().z > 1.0 - tol::NORMAL_DIRECTION
+                && f.plane.signed_distance(Point3::new(0.0, 0.0, 1.0)).abs() <= tol::PLANE_DIST
+        })
+        .max_by_key(|(_, f)| obj.loop_positions(f.outer_loop).count())
+        .map(|(fid, _)| fid)
+        .expect("the block's top around the post");
+
+    let pulled = obj.push_through(top, 0.2).unwrap();
+    pulled.validate().unwrap();
+    let mut facet_kept = false;
+    for f in pulled.faces().values() {
+        let far = pulled
+            .loop_positions(f.outer_loop)
+            .any(|p| ((p.x - axis.x).powi(2) + p.y * p.y).sqrt() > r + tol::PLANE_DIST);
+        if far {
+            assert!(
+                f.surface.is_none(),
+                "a face reaching past the post's radius claims no cylinder"
+            );
+        } else if flush(f) && f.surface.is_some_and(|s| s.same_surface(&slim)) {
+            facet_kept = true;
+        }
+    }
+    assert!(facet_kept, "the post's flush facet keeps its claim");
+}
+
+/// The push-through that grows every facet as one claimed face is one
+/// undoable step: undo restores the document exactly, redo returns it.
+#[test]
+fn pulled_cap_beside_a_block_undoes_in_one_step() {
+    let mut doc = Document::new();
+    let sk = doc.add_sketch(ground());
+    {
+        let s = doc.sketch_mut(sk).unwrap();
+        s.begin_curve_with(CurveGeom {
+            center: Point3::ORIGIN,
+            radius: 1.0,
+        })
+        .unwrap();
+        let p = |i: usize| {
+            let a = 2.0 * std::f64::consts::PI * (i as f64) / 24.0;
+            Point3::new(trig::cos(a), trig::sin(a), 0.0)
+        };
+        for i in 0..24 {
+            s.add_segment(p(i), p(i + 1)).unwrap();
+        }
+        s.end_curve();
+    }
+    let region = doc.sketch(sk).unwrap().regions().keys().next().unwrap();
+    let (cyl, _) = doc.extrude_region(sk, region, 1.0).unwrap();
+    let lid = Plane::from_polygon(&[
+        Point3::new(0.0, 0.0, 1.0),
+        Point3::new(1.0, 0.0, 1.0),
+        Point3::new(0.0, 1.0, 1.0),
+    ])
+    .unwrap();
+    let sk2 = doc.add_sketch(lid);
+    {
+        let s = doc.sketch_mut(sk2).unwrap();
+        let c = [(-0.4, -1.3), (0.4, -1.3), (0.4, 0.3), (-0.4, 0.3)];
+        for i in 0..4 {
+            let (a, b) = (c[i], c[(i + 1) % 4]);
+            s.add_segment(Point3::new(a.0, a.1, 1.0), Point3::new(b.0, b.1, 1.0))
+                .unwrap();
+        }
+    }
+    let region = doc.sketch(sk2).unwrap().regions().keys().next().unwrap();
+    let (block, _) = doc.extrude_region(sk2, region, 0.5).unwrap();
+    let (id, _) = doc.boolean(kernel::BooleanOp::Union, cyl, block).unwrap();
+    let obj = doc.object(id).unwrap();
+    let cap = obj
+        .faces()
+        .iter()
+        .filter(|(_, f)| {
+            f.plane.normal().z > 1.0 - tol::NORMAL_DIRECTION
+                && (f.plane.signed_distance(Point3::new(0.0, 0.0, 1.0))).abs() <= tol::PLANE_DIST
+        })
+        .max_by_key(|(_, f)| obj.loop_positions(f.outer_loop).count())
+        .map(|(fid, _)| fid)
+        .expect("the U-shaped cap");
+    assert!(obj.push_pull_overshoots(cap, 0.2));
+    let census_before = surface_census(obj);
+    let before = doc.state_hash();
+
+    let (pieces, _) = doc.push_pull_through(id, cap, 0.2).unwrap();
+    assert_eq!(pieces.len(), 1);
+    assert_eq!(
+        surface_census(doc.object(pieces[0]).unwrap()).1,
+        24,
+        "every facet one claimed face"
+    );
+    let after = doc.state_hash();
+    doc.undo().expect("undo");
+    assert_eq!(doc.state_hash(), before, "one undo restores the document");
+    assert_eq!(surface_census(doc.object(id).unwrap()), census_before);
+    doc.redo().expect("redo");
+    assert_eq!(doc.state_hash(), after, "redo returns the pull");
+}
+
+/// The strips that take the wall's claim join the wall's soft seams too:
+/// after the pull every edge between two claimed facets is soft (the joint
+/// of one smooth surface, as rederivation marks every other claimed seam),
+/// and no stray two-edge vertex is left where a soft and a hard piece of
+/// one facet joint failed to rejoin.
+#[test]
+fn pulled_cap_beside_a_block_softens_every_facet_joint() {
+    let (obj, cap) = cylinder_with_overhanging_block();
+    let pulled = obj.push_through(cap, 0.2).unwrap();
+    pulled.validate().unwrap();
+    let face_of = |h: kernel::HalfEdgeId| {
+        &pulled.faces()[pulled.loops()[pulled.half_edges()[h].loop_id].face]
+    };
+    let mut joints = 0;
+    let mut degree: std::collections::BTreeMap<kernel::VertexId, usize> =
+        std::collections::BTreeMap::new();
+    for e in pulled.edges().values() {
+        *degree
+            .entry(pulled.half_edges()[e.half_edge].origin)
+            .or_default() += 1;
+        let Some(t) = e.twin_half_edge else { continue };
+        *degree.entry(pulled.half_edges()[t].origin).or_default() += 1;
+        let (a, b) = (face_of(e.half_edge), face_of(t));
+        if a.surface.is_some() && b.surface.is_some() {
+            joints += 1;
+            let (p, q) = (
+                pulled.vertices()[pulled.half_edges()[e.half_edge].origin].position,
+                pulled.vertices()[pulled.half_edges()[t].origin].position,
+            );
+            assert!(e.soft, "the facet joint {p:?}-{q:?} is soft");
+        }
+    }
+    assert!(joints >= 24, "every facet joint was checked ({joints})");
+    for (v, n) in degree {
+        let p = pulled.vertices()[v].position;
+        assert!(n >= 3, "vertex {p:?} has only {n} edges");
+    }
+}

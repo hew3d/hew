@@ -116,13 +116,14 @@ import {
   pointAlong,
   type ArraySpec,
 } from './moveInput'
+import { isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
 import { buildGuidePreview, withGuidePreviews } from './guidePreview'
 import { GuideTarget, type OnGuideCommit } from './guideTarget'
 import type { NodeRef } from '../panels/treeModel'
 import { isSketchScopedKind, nodeKindToNumber, nodeRefFromJs } from '../panels/treeModel'
 import { displayedLength, isFreePick } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { isMac, COPY_MODIFIER_LABEL } from '../platform'
 import { nextCopyState, linkedFor, type CopyState, type OnCopyModeChange } from './copyMode'
 import { getCopiesLinked } from '../settings/editing'
@@ -789,6 +790,12 @@ export class MoveTool implements Tool {
     }
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.refusedClick = false
@@ -824,6 +831,12 @@ export class MoveTool implements Tool {
       if (this.arrayHot === null && !this.retype.isOpen) return
       if (ev.key === 'Enter') {
         const buf = this.typed
+        const isArray = this.arrayHot !== null && parseArraySpec(buf) !== null
+        const refusal = !isArray && parseLengthToMeters(buf) === null ? refusalFor(buf) : null
+        if (refusal !== null) {
+          this.onToast(refusal) // the entry stays, for Backspace to correct
+          return
+        }
         this.typed = ''
         this.onMeasurementCb('')
         if (this.arrayHot !== null && parseArraySpec(buf) !== null) {
@@ -866,16 +879,15 @@ export class MoveTool implements Tool {
     // ── Numeric VCB ──
     if (ev.key === 'Enter') {
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) {
-        this._commitFromTyped(meters)
-      }
+      if (meters !== null) this._commitFromTyped(meters)
+      else if (this.typed !== '') this._refuse(this.typed)
       return
     }
 
     // Feed length-input keys (digits, dot, minus, feet/inch/fraction marks,
     // explicit unit-suffix letters, Backspace) into the buffer.
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       // Report the typed buffer as the measurement readout, tagged with the
       // current display unit so the user knows what they're typing in.
       this.onMeasurementCb(this._decorate(this._typedReadout()))
@@ -885,7 +897,7 @@ export class MoveTool implements Tool {
   /** The typed-buffer readout, suffixed for metric formats (imperial tokens
    * like `'`/`"` are already visible in the buffer itself). */
   private _typedReadout(): string {
-    return typedReadout(this.typed)
+    return typedLengthReadout(this.typed)
   }
 
   cancel(): void {
@@ -1209,6 +1221,10 @@ export class MoveTool implements Tool {
    *  holding one follows the array grammar; everything else the length
    *  grammar. */
   private _editIdleBuffer(buf: string, key: string): string {
+    return typeInto(buf, key, (b, k) => this._editIdleGrammar(b, k))
+  }
+
+  private _editIdleGrammar(buf: string, key: string): string {
     const multiplyKey = key === 'x' || key === 'X' || key === '*'
     if (this.arrayHot !== null) {
       // A copy is hot: the full array grammar, `/` included (divide).

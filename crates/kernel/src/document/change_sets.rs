@@ -552,6 +552,7 @@ impl Document {
                 objects,
                 groups,
                 instances,
+                sketches: _,
                 copied,
             } => {
                 b.node(Added, *root);
@@ -567,6 +568,7 @@ impl Document {
                 groups,
                 instances,
                 guides,
+                sketches: _,
                 copied,
             } => {
                 for g in guides {

@@ -308,6 +308,29 @@ a document you did not create unless asked. hew.doc.focus brings a window
 to the front; do that only when the person should look at it.
 "#;
 
+/// One request of a live server's startup: its result, or `None` when the
+/// app refused it and the connection lives on. Fails when the connection
+/// did not survive it: closed, silent, or answered with the internal fault
+/// the app sends as it gives up on a frame and closes the socket. A server
+/// started on such a connection would answer `initialize` and then fail
+/// every tool call.
+fn startup_result(
+    session: &mut live::LiveSession,
+    request: Request,
+) -> Result<Option<Value>, live::LiveError> {
+    let method = request.method.clone();
+    let DispatchOutcome::Reply(response) = session.dispatch(request)? else {
+        return Ok(None);
+    };
+    match response.error {
+        Some(error) if error.code == api::codes::INTERNAL_FAULT => Err(live::LiveError::Protocol(
+            format!("{method} failed: {} (code {})", error.message, error.code),
+        )),
+        Some(_) => Ok(None),
+        None => Ok(response.result),
+    }
+}
+
 impl McpServer {
     /// Headless: `hello` (protocol 1) then `hew.doc.new`, both internal —
     /// `hew.doc.new` auto-attaches on success (docs/agents/HEW_API.md §4.2), so no
@@ -370,17 +393,18 @@ impl McpServer {
         let hello_request = live::build_hello_request("hew-cli:mcp");
         let session = live::connect_live(opts, hello_request)?;
         let mut server = McpServer::from_live_session(session, opts.document.as_deref())?;
-        server.subscribe_plugin_state();
+        server.subscribe_plugin_state()?;
         Ok(server)
     }
 
     /// Asks the app for `plugin_state` events (docs/agents/HEW_API.md §4.5),
     /// so the tool registry follows plugins loading and unloading
     /// ([`McpServer::refresh_on_plugin_state`]). An app too old to know
-    /// events refuses; the registry then stays as connected.
-    fn subscribe_plugin_state(&mut self) {
+    /// events refuses; the registry then stays as connected. Fails when the
+    /// connection did not survive the call ([`startup_result`]).
+    fn subscribe_plugin_state(&mut self) -> Result<(), live::LiveError> {
         let Backend::Live(session) = &mut self.backend else {
-            return;
+            return Ok(());
         };
         let request = Request {
             document: None,
@@ -389,7 +413,8 @@ impl McpServer {
             method: "hew.event.subscribe".to_string(),
             params: Some(json!({ "events": ["plugin_state"] })),
         };
-        let _ = session.dispatch(request);
+        startup_result(session, request)?;
+        Ok(())
     }
 
     /// Before each tool call and after each live dispatch: when a
@@ -430,8 +455,9 @@ impl McpServer {
 
     /// The rest of [`McpServer::new_live`] once the handshake is done:
     /// attach, then read the remote's capabilities once so the registry
-    /// knows the plugin commands it serves (a capabilities call that fails
-    /// leaves protocol 1 alone).
+    /// knows the plugin commands it serves (a capabilities call the app
+    /// refuses leaves protocol 1 alone; one the connection did not survive
+    /// fails, see [`startup_result`]).
     fn from_live_session(
         mut session: live::LiveSession,
         document: Option<&str>,
@@ -447,12 +473,9 @@ impl McpServer {
             method: "hew.meta.capabilities".to_string(),
             params: Some(json!({})),
         };
-        let registry = match session.dispatch(capabilities)? {
-            DispatchOutcome::Reply(api::Response {
-                result: Some(result),
-                ..
-            }) => Registry::from_capabilities(&result),
-            _ => Registry::protocol_1(),
+        let registry = match startup_result(&mut session, capabilities)? {
+            Some(result) => Registry::from_capabilities(&result),
+            None => Registry::protocol_1(),
         };
         Ok(McpServer {
             backend: Backend::Live(Box::new(session)),
@@ -1479,7 +1502,7 @@ mod tests {
             live::LiveSession::handshake(instance, live::build_hello_request("hew-cli:mcp"))
                 .expect("handshake");
         let mut mcp = McpServer::from_live_session(session, None).expect("live MCP connects");
-        mcp.subscribe_plugin_state();
+        mcp.subscribe_plugin_state().expect("subscribes");
         assert!(mcp.registry.get("com.example.lib.sum").is_none());
         let _ = tool_text(
             &mut mcp,

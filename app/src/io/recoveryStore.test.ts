@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { i18n } from '@lingui/core'
 import { formatRecoveryTime, normalizeRecoveryMeta, shouldPromptRecovery } from './recoveryStore'
 import type { RecoveryListing, RecoveryMeta } from './recoveryStore'
-import { INITIAL_SESSION } from './documentSession'
+import { INITIAL_SESSION, afterPartialOpen } from './documentSession'
 import type { DocSessionState } from './documentSession'
 import type { FileRef } from './fileHost'
 
@@ -86,6 +86,10 @@ describe('shouldPromptRecovery', () => {
   it('returns false when the session is already dirty', () => {
     const session: DocSessionState = { currentRef: null, dirty: true, lastEditAt: null, lastSavedAt: null, nonUndoableReasons: new Set() }
     expect(shouldPromptRecovery(session, [mockListing()])).toBe(false)
+  })
+
+  it('returns false over a clean file that opened only in part (named, but bound to no file)', () => {
+    expect(shouldPromptRecovery(afterPartialOpen('cut.skp', 0), [mockListing()])).toBe(false)
   })
 
   it('returns false when both currentRef is set and dirty is true', () => {

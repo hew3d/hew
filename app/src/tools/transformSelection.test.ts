@@ -365,7 +365,7 @@ function makeScene(opts: FakeOpts = {}) {
 }
 
 describe('planDraftTransforms', () => {
-  it('lifts an edge and a curve to their owning unit', () => {
+  it('takes an edge alone, and lifts a curve to its owning unit', () => {
     const circle: FakeEdge[] = [0n, 1n].map((i) => ({
       key: 20n + i,
       a: [i === 0n ? 1.5 : 1, i === 0n ? 2 : 2.5, 0] as V3,
@@ -381,7 +381,9 @@ describe('planDraftTransforms', () => {
     const [group] = planDraftTransforms(scene, [de(7n), dc(99n)])
     expect(group.ctx).toBe(CTX)
     expect(group.unitKeys).toEqual([hex(40n), hex(41n)])
-    expect(group.edges.map((e) => e.key)).toEqual([hex(7n), hex(8n), hex(20n), hex(21n)])
+    expect(group.edges.map((e) => e.key)).toEqual([hex(7n), hex(20n), hex(21n)])
+    // Only the selected line's shape is partly selected.
+    expect([...group.loose]).toEqual([hex(7n)])
     // The run key lifts the same way as the circle's curve key.
     const [byRun] = planDraftTransforms(scene, [de(7n), dc(98n)])
     expect(byRun.unitKeys).toEqual([hex(40n), hex(41n)])
@@ -442,7 +444,7 @@ describe('planSketchTransforms', () => {
 })
 
 describe('commitSelectionTransform', () => {
-  it('a selected draft-edge transforms its unit: draft_transform_edges gets ALL the unit\'s edge keys (no silent no-op)', () => {
+  it('a selected draft-edge transforms alone: draft_transform_edges gets exactly its key (no silent no-op)', () => {
     const { scene, raw } = makeScene({
       listing: { [CTX]: [chain(40n, [7n, 8n, 9n]), chain(41n, [10n], [0, 5, 0])] },
     })
@@ -452,7 +454,7 @@ describe('commitSelectionTransform', () => {
     expect(raw.draft_transform_edges).toHaveBeenCalledTimes(1)
     const [d, keys, affine] = raw.draft_transform_edges.mock.calls[0]
     expect(d).toBe(1n)
-    expect([...keys]).toEqual([7n, 8n, 9n])
+    expect([...keys]).toEqual([7n])
     expect(affine).toBe(AFFINE)
     expect(raw.draft_end).toHaveBeenCalledWith(1n)
     expect(raw.transform_selection).not.toHaveBeenCalled()
@@ -1935,7 +1937,7 @@ describe('buildNodePreview — drawn-shape ghost', () => {
     expect(pos.count).toBe(6) // three edges, two vertices each
   })
 
-  it('previews the WHOLE unit for an edge ref, whatever store the edge lives in (a face shape too)', () => {
+  it('previews the edge ALONE for an edge ref, whatever store the edge lives in (a face shape too)', () => {
     const preview = buildNodePreview(
       sceneWithListing([chain(40n, [7n, 8n], [0, 0, 0], TOPO1)]),
       null,
@@ -1943,7 +1945,10 @@ describe('buildNodePreview — drawn-shape ghost', () => {
       de(8n),
     )
     expect(preview).toBeInstanceOf(THREE.LineSegments)
-    expect((preview as THREE.LineSegments).geometry.getAttribute('position').count).toBe(4)
+    const pos = (preview as THREE.LineSegments).geometry.getAttribute('position')
+    expect(pos.count).toBe(2)
+    const [, edge] = chain(40n, [7n, 8n], [0, 0, 0], TOPO1).edges
+    expect([...pos.array]).toEqual([...edge.a, ...edge.b])
   })
 
   it('applies no instance pose to a drawn ghost (plane units are WORLD)', () => {

@@ -54,6 +54,7 @@ import { DrawPlaneCueLayer, planeCueFor, type PlaneCueSpec } from './DrawPlaneCu
 import { FaceCueLayer, type FaceCueShown, type FaceCueSource } from './FaceCueLayer'
 import { mapThroughPose } from './faceCueGeometry'
 import { pipArrowKey, type DrawPlaneState, type PlanePip } from '../tools/drawPlane'
+import { isFovEntryKey, refusalFor } from '../tools/typedEntry'
 import { carriedGuides, soleGuideTarget } from '../tools/guideTarget'
 import { viewTurnEye, viewTurnRotation } from './viewTurn'
 import { PLANE_PIPS, cursorPlaneOf, pipClickAction, pipEnabledFor, pipWillReleaseFor, type PipContext } from './drawPlanePips'
@@ -122,6 +123,7 @@ import {
   scaleCameraAboutOrigin,
   scaleViewLimits,
   zoomExtentsViewLimits,
+  viewLimitsWideningRatio,
   intersectGroundPlane,
   MOUNT_LIMITS,
   HOME_EYE_OFFSET,
@@ -2779,6 +2781,10 @@ export default function Viewport({
   // (Blocker 3, the sketch-planes design §6 bullet 1).
   const drawPlaneCueLayerRef = useRef<DrawPlaneCueLayer | null>(null)
   const faceCueLayerRef = useRef<FaceCueLayer | null>(null)
+  // The held-pointer replay after a mutation (`queueMutationReplay`, filled in
+  // the setup effect). The activeContext effect calls it so a parked pointer's
+  // face cue follows an editing-context change without a mouse move.
+  const queueMutationReplayRef = useRef<(() => void) | null>(null)
   const updateFaceCueRef = useRef<((tool: Tool) => void) | null>(null)
 
   // Tool instances are created inside the effect, but we need to be able to
@@ -3168,6 +3174,8 @@ export default function Viewport({
     // the teardown flag).
     let mutationReplayQueued = false
     let mutationReplayDisposed = false
+    // One `queueAdmitVisibleModel` microtask at a time.
+    let modelAdmitQueued = false
 
     // The cursor cue for a tool's plane state (view-die design §4): only the
     // five draw tools report one (`Tool.drawPlaneState`). Called after the
@@ -4281,8 +4289,8 @@ export default function Viewport({
      * tools' auto-select. Reduces to the SAME shared resolver the Select click
      * uses (`resolveSelectableRef` via `selectionDeps`), so hover, click, and
      * drag can never diverge: a region's fill drags the region (never the solid
-     * behind it), a sketch edge drags the shape the click selects (the
-     * transform layer lifts it to its island), a solid drags its selectable
+     * behind it), a line drags that line alone (the transform layer lifts a
+     * curve run to its whole shape), a solid drags its selectable
      * ancestor, and a provenance-less/out-of-context snap resolves what is
      * actually under the ray — a far-plane-bounded, context-scoped solid.
      * Null when nothing movable is under the cursor.
@@ -5126,7 +5134,13 @@ export default function Viewport({
      * visibly lands on 120°/10.4mm rather than silently doing nothing. */
     function commitFovEntry(): void {
       if (fovEntryBuffer === null) return
-      const parsed = parseFovEntry(fovEntryBuffer)
+      const entry = fovEntryBuffer
+      const parsed = parseFovEntry(entry)
+      const refusal = parsed === null ? refusalFor(entry) : null
+      if (refusal !== null) {
+        onToastRef.current?.(refusal) // the entry stays, for Backspace to correct
+        return
+      }
       fovEntryBuffer = null
       if (parsed !== null) {
         rig.setFov(parsed.fovDeg)
@@ -5149,7 +5163,7 @@ export default function Viewport({
      * buffer opens: the FIRST digit must start the entry, not run its
      * keymap command ("5" is Rotate).
      */
-    function fovEntryCapturesKey(key: string): boolean {
+    function fovEntryCapturesKey(key: string, chord = false): boolean {
       if (activeCameraTool !== 'Zoom') return false
       // Field of View is a no-op under parallel projection (design §2) — a
       // parallel camera has no fov to set. The Zoom tool itself stays
@@ -5160,15 +5174,7 @@ export default function Viewport({
       // ignores it), surfacing later as an unexplained camera jump the next
       // time the user toggles back to perspective.
       if (rig.projection === 'parallel') return false
-      // A leading digit or '.' opens the buffer; once open, letters (deg/
-      // mm), the degree glyph, and an internal space are also accepted —
-      // mirrors SketchUp's typed-degree VCB entry, extended for
-      // camera-playtest2.md §1's "45deg or 50mm" spellings. A bare
-      // letter/space/° can never START a buffer — only digits/'.' can — and
-      // Enter/Escape/Backspace only act on an open one.
-      if (/^[0-9.]$/.test(key)) return true
-      if (fovEntryBuffer === null) return false
-      return key === 'Enter' || key === 'Escape' || key === 'Backspace' || key === ' ' || /^[a-z°]$/i.test(key)
+      return isFovEntryKey(fovEntryBuffer !== null, key, chord)
     }
 
     /**
@@ -5177,10 +5183,12 @@ export default function Viewport({
      * should treat it like a tool's own `capturesKey`/`onKey` handling —
      * `scheduleRender()` and stop further processing) — the shape a real
      * Tool would use, but Zoom has no Tool instance of its own to host it
-     * (see the module doc above).
+     * (see the module doc above). A key that belongs to a text field or a
+     * dialog is never the entry's, open or not; the entry stays as it was.
      */
     function handleFovEntryKey(ev: KeyboardEvent): boolean {
-      if (!fovEntryCapturesKey(ev.key)) return false
+      if (keyboardBelongsToFieldOrDialog(ev.target)) return false
+      if (!fovEntryCapturesKey(ev.key, ev.metaKey || ev.ctrlKey)) return false
       ev.preventDefault()
       if (ev.key === 'Enter') {
         commitFovEntry()
@@ -5576,6 +5584,7 @@ export default function Viewport({
       if (sessionStackRef.current.length > 0) {
         refreshSessionScope()
       }
+      queueAdmitVisibleModel()
       scheduleRender()
       // Re-poll the sketch hover probe against the cursor's last known
       // position right away so a stationary mouse across the mutation
@@ -6562,6 +6571,8 @@ export default function Viewport({
     }
 
     function notifyLoaded(): void {
+      // A refused field-of-view entry belongs to the outgoing document.
+      cancelFovEntry()
       // Adversarial-review finding 5: a document swap can land MID-LOUPE —
       // Shop Mode's QR receive path (`ShopApp.tsx`'s `applyOpenedBytes`,
       // which calls this) resolves on a background fetch, so a finger can
@@ -6619,6 +6630,7 @@ export default function Viewport({
       // The reset silently rewound the tool to idle — without a re-poll the
       // status bar would keep the mid-gesture hint until the next mouse move.
       reportToolHint()
+      resetViewLimits()
       handleSceneRefresh()
       sceneRenderer.refreshAllSketches()
       sceneRenderer.refreshGuides()
@@ -6798,6 +6810,82 @@ export default function Viewport({
       rebuildOriginAxes(getResolvedTheme())
     }
 
+    // ---- The view limits follow what is shown ----
+    // The limits are sized for a meter-scale model until something re-derives
+    // them. Left there, `controls.update()` pulls a farther eye in: a saved
+    // view reopens elsewhere, and an orbit about a far surface leaps toward
+    // it. So everything that poses the camera or moves its pivot admits the
+    // distance first, and every change of what is drawn admits the model.
+
+    /** Widen (never narrow) the view limits to admit an eye→target
+     * `distance` (`viewLimitsWideningRatio`). */
+    function admitViewDistance(distance: number): void {
+      syncWorldLengthViewState(viewLimitsWideningRatio(worldLimits, distance))
+    }
+
+    /** `admitViewDistance` for a pose about to be applied, which may also sit
+     * closer than the dolly floor that goes with large limits. */
+    function admitPoseDistance(distance: number): void {
+      admitViewDistance(distance)
+      if (!(distance > 0 && distance < worldLimits.minDistance)) return
+      worldLimits = { ...worldLimits, minDistance: distance }
+      controls.minDistance = distance
+    }
+
+    /** `admitPoseDistance` for a whole camera state. A parallel view also
+     * has to admit the distance a perspective camera needs to span the same
+     * height, which is where a projection toggle puts the eye. */
+    function admitCameraState(state: {
+      projection: Projection
+      fovDeg: number
+      parallelHeight?: number
+      eye: [number, number, number]
+      target: [number, number, number]
+    }): void {
+      admitPoseDistance(Math.hypot(
+        state.eye[0] - state.target[0],
+        state.eye[1] - state.target[1],
+        state.eye[2] - state.target[2],
+      ))
+      if (state.projection === 'parallel' && state.parallelHeight !== undefined) {
+        admitViewDistance(state.parallelHeight / (2 * tanHalfFovRad(state.fovDeg)))
+      }
+    }
+
+    /** Admit the visible model's framing distance. Deferred to a microtask,
+     * once however many refreshes one event made, and after whatever else
+     * that event does to the view. */
+    function queueAdmitVisibleModel(): void {
+      if (modelAdmitQueued) return
+      modelAdmitQueued = true
+      queueMicrotask(() => {
+        modelAdmitQueued = false
+        if (mutationReplayDisposed) return
+        const box = visibleModelBox()
+        if (box.isEmpty()) return
+        const distance = controls.getDistance()
+        admitViewDistance(rig.perspectiveFramingDistance(box.getBoundingSphere(new THREE.Sphere()).radius, 1.2))
+        admitPoseDistance(distance)
+      })
+    }
+
+    /** A new document starts from the mount-time limits, not the outgoing
+     * model's; the camera stays where it is until something frames it. */
+    function resetViewLimits(): void {
+      const distance = controls.getDistance()
+      syncWorldLengthViewState(MOUNT_LIMITS.far / worldLimits.far)
+      admitPoseDistance(distance)
+    }
+
+    /** World bounds of every visible object, instance and sketch. */
+    function visibleModelBox(): THREE.Box3 {
+      const box = new THREE.Box3()
+      expandByVisibleObject(box, sceneRenderer.objectsGroup)
+      expandByVisibleObject(box, sceneRenderer.instancesGroup)
+      expandByVisibleObject(box, sceneRenderer.sketchGroup)
+      return box
+    }
+
     function zoomExtents(): void {
       // An in-flight die turn would keep re-posing the camera over the framing.
       if (viewTurn !== null) cancelCameraTween()
@@ -6809,10 +6897,7 @@ export default function Viewport({
       // geometry (eye/tag hides flip wrapper-group `.visible`, which
       // Box3.expandByObject ignores) is excluded too — Zoom Extents frames
       // every VISIBLE thing (learn/viewing.md), not invisible solids.
-      const box = new THREE.Box3()
-      expandByVisibleObject(box, sceneRenderer.objectsGroup)
-      expandByVisibleObject(box, sceneRenderer.instancesGroup)
-      expandByVisibleObject(box, sceneRenderer.sketchGroup)
+      const box = visibleModelBox()
       if (box.isEmpty()) return
 
       const center = new THREE.Vector3()
@@ -6944,10 +7029,7 @@ export default function Viewport({
      * resync against, like `zoomExtents`' own early return).
      */
     function resyncViewLimitsToVisibleModel(): { box: THREE.Box3; radius: number; fitDistance: number } | null {
-      const box = new THREE.Box3()
-      expandByVisibleObject(box, sceneRenderer.objectsGroup)
-      expandByVisibleObject(box, sceneRenderer.instancesGroup)
-      expandByVisibleObject(box, sceneRenderer.sketchGroup)
+      const box = visibleModelBox()
       if (box.isEmpty()) return null
       const radius = box.getBoundingSphere(new THREE.Sphere()).radius
       const fitDistance = rig.perspectiveFramingDistance(radius, 1.2)
@@ -6985,6 +7067,9 @@ export default function Viewport({
       } else {
         center.copy(controls.target)
         distance = controls.getDistance()
+        // The resync sized the limits to the model; the kept distance may
+        // be well beyond it.
+        admitPoseDistance(distance)
       }
 
       const eye = new THREE.Vector3(spec.eye[0], spec.eye[1], spec.eye[2]).normalize()
@@ -7023,6 +7108,7 @@ export default function Viewport({
       const eye = target.clone().addScaledVector(dir, distance)
       // Resync the world-length view limits as a standard view does.
       resyncViewLimitsToVisibleModel()
+      admitPoseDistance(distance)
       const mine = { target, distance }
       viewTurn = mine
       tweenViewTurn(
@@ -7161,6 +7247,7 @@ export default function Viewport({
       // camera, permanently freezing input (OrbitControls binds to one
       // camera for its whole lifetime; a projection change can't just
       // mutate `.object`).
+      admitPoseDistance(Math.hypot(position[0] - target[0], position[1] - target[1], position[2] - target[2]))
       if (rig.projection !== 'perspective') {
         rig.toggleProjection(controls.target)
         rebindControlsForProjectionChange()
@@ -7518,6 +7605,7 @@ export default function Viewport({
       target: [number, number, number]
       up: [number, number, number]
     }): void {
+      admitCameraState(state)
       const targetVec = new THREE.Vector3(state.target[0], state.target[1], state.target[2])
       controls.target.copy(targetVec)
       if (rig.projection === 'parallel') {
@@ -7683,6 +7771,8 @@ export default function Viewport({
       // the pose it is armed against is the destination's.
       rig.setFrameAspect(state.aspectRatio ?? null)
       holdFramePose(state)
+      // Before the first step, so the way there is not clamped either.
+      admitCameraState(state)
       const eye0 = new THREE.Vector3(...start.eye)
       const eye1 = new THREE.Vector3(...state.eye)
       const tgt0 = new THREE.Vector3(...start.target)
@@ -7784,6 +7874,7 @@ export default function Viewport({
       // `HOME_EYE_OFFSET` (math.ts), the same constant used there.
       camera.position.set(...homeEye(scale))
       controls.target.set(0, 0, 0)
+      admitPoseDistance(camera.position.length())
       camera.updateProjectionMatrix()
       controls.update()
       // Keep the INACTIVE rig camera in sync too — not just whichever is
@@ -7862,6 +7953,7 @@ export default function Viewport({
       queueMutationReplay()
       // A part hidden, shown, or isolated away loses or regains its triad.
       rebuildPartAxes()
+      queueAdmitVisibleModel()
       scheduleRender()
     }
 
@@ -9009,6 +9101,7 @@ export default function Viewport({
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool names are identifiers
         () => switchToolRef.current?.('Select'),
         (text: string) => { onMeasurementRef.current?.(text) },
+        (message: string) => { onToastRef.current?.(message) },
       )
     }
 
@@ -9022,6 +9115,7 @@ export default function Viewport({
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool names are identifiers
         () => switchToolRef.current?.('Select'),
         (text: string) => { onMeasurementRef.current?.(text) },
+        (message: string) => { onToastRef.current?.(message) },
       )
     }
 
@@ -9035,6 +9129,7 @@ export default function Viewport({
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool names are identifiers
         () => switchToolRef.current?.('Select'),
         (text: string) => { onMeasurementRef.current?.(text) },
+        (message: string) => { onToastRef.current?.(message) },
       )
     }
 
@@ -9690,6 +9785,9 @@ export default function Viewport({
       )
       if (target === null) return
       controls.target.set(target[0], target[1], target[2])
+      // A surface beyond the dolly limit: widen the limit, or the next
+      // update drags the eye toward the new pivot.
+      admitViewDistance(controls.getDistance())
     }
     function onRetargetWheelCapture(ev: WheelEvent): void {
       // Shift+wheel is the fov gesture (onFovWheelCapture), not a dolly.
@@ -9771,6 +9869,8 @@ export default function Viewport({
       controls.mouseButtons.LEFT = prevLeft
       controls.target.copy(prevTarget)
       controls.enabled = prevEnabled
+      // A zoomed-out parallel frame puts the perspective eye far back.
+      if (rig.projection === 'perspective') admitViewDistance(camera.position.distanceTo(prevTarget))
       controls.update()
       attachControlsListeners(controls)
       cancelFovEntry()
@@ -10593,6 +10693,7 @@ export default function Viewport({
       renderScheduler.request()
     }
     scheduleRenderRef.current = scheduleRender
+    queueMutationReplayRef.current = queueMutationReplay
 
     // `document.visibilitychange`: hidden (backgrounded tab, minimized/
     // occluded window — WKWebView reports hidden in both cases) cancels any
@@ -13051,6 +13152,7 @@ export default function Viewport({
       drawPlaneCueLayerRef.current = null
       faceCueLayerRef.current = null
       updateFaceCueRef.current = null
+      queueMutationReplayRef.current = null
       if (customPipExpiryTimer !== null) clearTimeout(customPipExpiryTimer)
       if (apiRefRef.current !== undefined) {
         apiRefRef.current.current = null
@@ -13166,6 +13268,9 @@ export default function Viewport({
     // (Blocker 3, mirrors the tool-switch clear above).
     drawPlaneCueLayerRef.current?.clear()
     faceCueLayerRef.current?.clear()
+    // The parked pointer's cue must follow the new pick scope now, not on the
+    // next move: the same deferred, gated replay a mutation gets.
+    queueMutationReplayRef.current?.()
     scheduleRenderRef.current()
   }, [activeContext, activeLitSet])
 

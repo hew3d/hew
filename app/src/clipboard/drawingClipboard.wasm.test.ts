@@ -106,7 +106,7 @@ describe('drawing on the clipboard', () => {
 })
 
 describe('Cut deletes exactly what Copy carried', () => {
-  it('a picked edge cuts its whole shape, not just the edge', () => {
+  it('a picked edge is copied alone and cut alone', () => {
     const scene = new Scene()
     const w = scene as unknown as WasmScene
     rect(scene, ctxGround(), 1, 1, 2, 2)
@@ -115,12 +115,15 @@ describe('Cut deletes exactly what Copy carried', () => {
     const edge = pu?.units[0].edges[0]
     expect(edge).toBeDefined()
     const picked = draftRef('draft-edge', ctx, edge?.key ?? '')
-    // The copy takes the whole shape (1 shape) ...
-    expect(clipboardDrawing(w, [picked]).shapes).toBe(1)
-    // ... so the cut erases every edge of it.
+    // The copy takes that line (1 shape) ...
+    const named = clipboardDrawing(w, [picked])
+    expect(named.shapes).toBe(1)
+    expect(JSON.parse(named.json)).toEqual([{ ctx, keys: [edge?.key] }])
+    // ... so the cut erases exactly it.
     const targets = cutTargets(w, [picked])
     const { draftEdgeKeys } = draftEdgesToErase(w, targets, new Set())
-    expect([...(draftEdgeKeys.get(ctx) ?? [])].sort()).toEqual((pu?.units[0].edges ?? []).map((e) => e.key).sort())
+    expect(pu?.units[0].edges).toHaveLength(4)
+    expect([...(draftEdgeKeys.get(ctx) ?? [])]).toEqual([edge?.key])
   })
 
   it('a delete across plane contexts inside one bracket is one Undo', () => {

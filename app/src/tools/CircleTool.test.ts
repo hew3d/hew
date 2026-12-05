@@ -834,3 +834,30 @@ describe('CircleTool — X-ray: a hidden point that is no part of the face, clic
     }
   })
 })
+
+// A typed value is committed as typed or not at all: no key is dropped on the
+// way to the parser, and an entry that cannot be read says so.
+describe('CircleTool — a radius that cannot be read is refused, never rewritten', () => {
+  it.each(['48s', '2,5', '3yd'])('%s draws nothing and says why', (text) => {
+    const scene = makeWasmScene()
+    const { tool, onToast } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 1, y: 2, z: 0 }), RAY)
+    for (const ch of text) tool.onKey(makeKeyEvent(ch))
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(scene.draft_add_segment).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+  })
+})
+
+describe('CircleTool — layout keys are not captured', () => {
+  it('leaves non-Latin letters and layout symbols to the shortcuts after a commit', () => {
+    const scene = makeWasmScene()
+    const history = Object.assign(scene as unknown as Record<string, unknown>, { history_generation: vi.fn(() => 1n) })
+    const { tool } = makeTool(history as unknown as WasmScene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 0, z: 0 }), RAY)
+    expect(tool.capturesKey('5')).toBe(true)
+    tool.onKey(makeKeyEvent('5'))
+    for (const key of ['ь', 'ｍ', '&']) expect(tool.capturesKey(key)).toBe(false)
+  })
+})

@@ -38,9 +38,10 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { rayPlaneIntersect, type V3 } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
+import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
 import { displayedLength } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { makeFatSegments, disposeFatSegments, PREVIEW_LINE_STYLE } from '../viewport/fatLine'
 import { markSessionGhost } from './transformPreview'
 import { signedOffsetDistance, decodeOffsetLoops, loopToSegmentPairs } from './offsetMath'
@@ -366,22 +367,34 @@ export class OffsetTool implements Tool {
     this._commit(final)
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
       return
     }
     // Idle retype window (see `RetypeSpec`).
-    if (this.stage.kind === 'idle' && this.retype.isOpen && this.capturesKey(ev.key)) {
+    if (this.stage.kind === 'idle' && this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
       if (ev.key === 'Enter') {
-        const meters = parseLengthToMeters(this.typed)
+        const buf = this.typed
+        const meters = parseLengthToMeters(buf)
+        const refusal = meters === null ? refusalFor(buf) : null
+        if (refusal !== null) {
+          this.onToast(refusal) // the entry stays, for Backspace to correct
+          return
+        }
         this.typed = ''
         this.onMeasurementCb('')
         if (meters !== null) this._retypeDistance(meters)
         return
       }
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
-      this.onMeasurementCb(this.typed === '' ? '' : typedReadout(this.typed))
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
+      this.onMeasurementCb(this.typed === '' ? '' : typedLengthReadout(this.typed))
       return
     }
 
@@ -389,14 +402,13 @@ export class OffsetTool implements Tool {
 
     if (ev.key === 'Enter') {
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) {
-        this._commitFromTyped(meters)
-      }
+      if (meters !== null) this._commitFromTyped(meters)
+      else if (this.typed !== '') this._refuse(this.typed)
       return
     }
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
-      this.onMeasurementCb(typedReadout(this.typed))
+    if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
+      this.onMeasurementCb(typedLengthReadout(this.typed))
     }
   }
 
@@ -736,7 +748,7 @@ export class OffsetTool implements Tool {
    * otherwise the signed live distance (inward reads negative). */
   private _reportMeasurement(distance: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(typedReadout(this.typed))
+      this.onMeasurementCb(typedLengthReadout(this.typed))
       return
     }
     this.onMeasurementCb(formatLength(distance))

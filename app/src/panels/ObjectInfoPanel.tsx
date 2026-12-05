@@ -55,6 +55,7 @@ import { pathAbove } from './selectionPath'
 import {
   runsOfCurve,
   draftKindLabel,
+  singleCurveName,
   draftRef,
   keyToId,
   planeOfCtx,
@@ -316,8 +317,9 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
 
     // A drawn thing — a shape, curve, line, or region on a plane, whichever
     // store each of its edges lives in (planeUnits.ts) — has no kernel
-    // NodeId, name, tags, or solid state: one kind word ("Shape", "Curve",
-    // "Line", "Region") with a subtitle for where it is drawn ("on Box 3",
+    // NodeId, name, tags, or solid state: one word — the Outliner's "Circle",
+    // "Arc", or "Polygon" for a single drawn curve, else the kind's "Shape",
+    // "Line", or "Region" — with a subtitle for where it is drawn ("on Box 3",
     // "on the ground", "drawing"). A stale ref (erased, re-keyed by an edit)
     // shows just the kind label — the same "minimal entry" the whole-sketch
     // branch below shows for its own stale cases.
@@ -378,8 +380,12 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       if (r !== null && curveKey !== null) {
         segments = runsOfCurve(r.pu, curveKey).reduce((n, run) => n + run.edges.length, 0)
       }
-      const label = kindLabel(kind)
+      const curveWord = r !== null && (kind === 'draft-curve' || kind === 'draft-island')
+        ? singleCurveName(r.pu, r.edges)
+        : null
+      const label = curveWord ?? kindLabel(kind)
       return {
+        drawnLabel: curveWord,
         ctx: node.ctx as string | undefined,
         curveKey,
         segments,
@@ -423,6 +429,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       const idx = flat.findIndex((f) => f.sid === sketchId && f.island === islands[0])
       const sketchLabel = entityLabel('sketch', idx >= 0 ? idx : null)
       return {
+        drawnLabel: null as string | null,
         ctx: undefined as string | undefined,
         curveKey: null as string | null,
         segments: null as number | null,
@@ -529,6 +536,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
 
     return {
       // Curve-only fields: an Object/Group/Instance never has a Segments row.
+      drawnLabel: null as string | null,
       ctx: undefined as string | undefined,
       curveKey: null as string | null,
       store: null as string | null,
@@ -1353,7 +1361,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       <div>
         <div style={LABEL_STYLE}><Trans>Type</Trans></div>
         <div style={VALUE_STYLE}>
-          <span>{nodeInfo.kind === 'instance' && nodeInfo.linked ? kindLabel(nodeInfo.linkedKind ?? 'object') : kindLabel(nodeInfo.kind)}</span>
+          <span>{nodeInfo.drawnLabel ?? (nodeInfo.kind === 'instance' && nodeInfo.linked ? kindLabel(nodeInfo.linkedKind ?? 'object') : kindLabel(nodeInfo.kind))}</span>
           {nodeInfo.linkedCount > 1 && (
             <>
               {' '}

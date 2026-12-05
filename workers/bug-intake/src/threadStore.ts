@@ -533,15 +533,17 @@ export class ThreadStore {
     return { ok: true, seq, appended: true, ...this.snapshot() }
   }
 
-  /** Everything the admin detail page shows; moves `adminSeenUpTo` to the
-   *  latest seq. `null` (and no storage) when there is no thread. Not
-   *  activity (§5.5 lists messages, status changes, polls, and seen). */
-  async adminView(now: number): Promise<ThreadAdminView | null> {
+  /** Everything the admin detail page shows; with `record`, moves
+   *  `adminSeenUpTo` to the latest seq, and without it writes nothing, so a
+   *  view that does not count leaves the new messages highlighted. `null`
+   *  (and no storage) when there is no thread. Not activity (§5.5 lists
+   *  messages, status changes, polls, and seen). */
+  async adminView(now: number, record = true): Promise<ThreadAdminView | null> {
     void now
     const meta = this.readMeta()
     if (meta === null) return null
     const latest = this.latestSeq()
-    if (latest !== meta.adminSeenUpTo) {
+    if (record && latest !== meta.adminSeenUpTo) {
       this.storage.sql.exec('UPDATE meta SET adminSeenUpTo = ? WHERE id = 0', latest)
       await this.rearm()
     }

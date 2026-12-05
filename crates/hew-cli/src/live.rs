@@ -29,9 +29,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// "Compounds"): the request waits its turn first, and the app answers a
 /// timeout itself when one is due.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
-/// How long `--launch` waits for the newly spawned instance to appear and
-/// answer `hello` before giving up.
+/// How long `--launch` waits for the newly spawned instance to appear, and
+/// goes on retrying a `hello` that fails.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest a whole `--launch` takes: [`LAUNCH_TIMEOUT`] plus the 60 s
+/// the app gives its first window to take a `hello`, so one sent in time is
+/// waited for.
+const LAUNCH_LIMIT: Duration = Duration::from_secs(90);
 
 /// `--live [--launch] [--instance <pid>]`, parsed once in `main.rs` and
 /// threaded through to whichever subcommand needs it.
@@ -564,6 +568,15 @@ mod transport {
         /// for [`RawConn::take_events`]; the reply clock covers the whole
         /// wait.
         pub fn send_receive(&mut self, request: &Request) -> Result<Response, LiveError> {
+            self.send_receive_by(request, Instant::now() + REPLY_TIMEOUT)
+        }
+
+        /// [`RawConn::send_receive`] with the reply due by `deadline`.
+        pub fn send_receive_by(
+            &mut self,
+            request: &Request,
+            deadline: Instant,
+        ) -> Result<Response, LiveError> {
             let mut line = serde_json::to_string(request)
                 .map_err(|e| LiveError::Protocol(format!("encoding request: {e}")))?;
             line.push('\n');
@@ -572,7 +585,6 @@ mod transport {
                 .and_then(|()| self.stream.flush())
                 .map_err(write_error)?;
 
-            let deadline = Instant::now() + REPLY_TIMEOUT;
             loop {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
@@ -877,12 +889,20 @@ mod transport {
         /// `send_receive` exactly, including reply-id correlation and the
         /// notifications kept aside for [`RawConn::take_events`].
         pub fn send_receive(&mut self, request: &Request) -> Result<Response, LiveError> {
+            self.send_receive_by(request, Instant::now() + REPLY_TIMEOUT)
+        }
+
+        /// [`RawConn::send_receive`] with the reply due by `deadline`.
+        pub fn send_receive_by(
+            &mut self,
+            request: &Request,
+            deadline: Instant,
+        ) -> Result<Response, LiveError> {
             let mut line = serde_json::to_string(request)
                 .map_err(|e| LiveError::Protocol(format!("encoding request: {e}")))?;
             line.push('\n');
             self.write_all(line.as_bytes())?;
 
-            let deadline = Instant::now() + REPLY_TIMEOUT;
             loop {
                 let line = self.read_line(Some(deadline))?;
                 match classify_line(&line)? {
@@ -1068,6 +1088,14 @@ mod transport {
             unreachable!("RawConn::connect always errors before a RawConn exists on this platform")
         }
 
+        pub fn send_receive_by(
+            &mut self,
+            _request: &Request,
+            _deadline: Instant,
+        ) -> Result<Response, LiveError> {
+            unreachable!("RawConn::connect always errors before a RawConn exists on this platform")
+        }
+
         pub fn read_frame(&mut self, _timeout: Option<Duration>) -> Result<Value, LiveError> {
             unreachable!("RawConn::connect always errors before a RawConn exists on this platform")
         }
@@ -1118,9 +1146,18 @@ impl LiveSession {
     /// `params.token`, every other param preserved — and is sent as the
     /// very first frame on the wire. Fails typed if the remote's hello
     /// itself answers an error.
-    pub fn handshake(
+    pub fn handshake(instance: Instance, hello_request: Request) -> Result<LiveSession, LiveError> {
+        LiveSession::handshake_by(instance, hello_request, None)
+    }
+
+    /// [`LiveSession::handshake`] for a `--launch` that began `launch.0`
+    /// and may take `launch.1` in all, when `launch` is given: the reply is
+    /// waited for until then in place of the usual reply clock, and a reply
+    /// that is not in by then fails the launch.
+    fn handshake_by(
         instance: Instance,
         mut hello_request: Request,
+        launch: Option<(Instant, Duration)>,
     ) -> Result<LiveSession, LiveError> {
         if hello_request.method != "hew.meta.hello" {
             return Err(LiveError::Protocol(
@@ -1140,7 +1177,19 @@ impl LiveSession {
         }
         hello_request.params = Some(params);
 
-        let hello_response = conn.send_receive(&hello_request)?;
+        let hello_response = match launch {
+            None => conn.send_receive(&hello_request)?,
+            Some((start, limit)) => conn
+                .send_receive_by(&hello_request, start + limit)
+                .map_err(|e| match e {
+                    LiveError::Timeout(_) if start.elapsed() >= limit => {
+                        LiveError::LaunchFailed(format!(
+                            "timed out waiting for the launched instance to answer hello ({limit:?})"
+                        ))
+                    }
+                    e => e,
+                })?,
+        };
         if let Some(err) = &hello_response.error {
             return Err(LiveError::HelloRefused(format!(
                 "{} (code {})",
@@ -1587,30 +1636,43 @@ pub fn connect_live(opts: &LiveOptions, hello_request: Request) -> Result<LiveSe
     LiveSession::handshake(instance, hello_request)
 }
 
-/// `--launch`: spawns a desktop instance detached, then polls discovery
-/// until it appears and answers `hello`, up to [`LAUNCH_TIMEOUT`]. Launch
-/// command: `open -a Hew` on macOS if installed, else the executable named
-/// by `HEW_APP` (documented override — no hardcoded private paths); other
-/// platforms require `HEW_APP` today.
+/// `--launch`: spawns a desktop instance detached, then waits for it
+/// ([`await_launched`]). Launch command: `open -a Hew` on macOS if
+/// installed, else the executable named by `HEW_APP` (documented override —
+/// no hardcoded private paths); other platforms require `HEW_APP` today.
 fn launch_and_wait(opts: &LiveOptions, hello_request: Request) -> Result<LiveSession, LiveError> {
     spawn_app()?;
-    let deadline = Instant::now() + LAUNCH_TIMEOUT;
+    await_launched(opts, hello_request, discover, LAUNCH_TIMEOUT, LAUNCH_LIMIT)
+}
+
+/// Polls `discover` until an instance appears and answers `hello`. A
+/// failure is retried until `appear` has passed; no `hello` is waited for
+/// past `limit`.
+fn await_launched(
+    opts: &LiveOptions,
+    hello_request: Request,
+    mut discover: impl FnMut() -> Vec<Instance>,
+    appear: Duration,
+    limit: Duration,
+) -> Result<LiveSession, LiveError> {
+    let start = Instant::now();
+    let retry_until = start + appear;
     loop {
         let found = discover();
         if !found.is_empty() {
             let instance = select(found, opts.instance)?;
-            match LiveSession::handshake(instance, hello_request.clone()) {
+            match LiveSession::handshake_by(instance, hello_request.clone(), Some((start, limit))) {
                 Ok(session) => return Ok(session),
-                Err(_) if Instant::now() < deadline => {
+                Err(_) if Instant::now() < retry_until => {
                     // The discovery file appeared but the socket isn't
                     // accepting/answering hello yet — keep polling.
                 }
                 Err(e) => return Err(e),
             }
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= retry_until {
             return Err(LiveError::LaunchFailed(format!(
-                "timed out waiting for the launched instance to become ready ({LAUNCH_TIMEOUT:?})"
+                "timed out waiting for the launched instance to become ready ({appear:?})"
             )));
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -2761,5 +2823,160 @@ mod tests {
             grant_from_hello(Some(&json!({"profile": "plugin", "grant": {"ceiling": 3}}))),
             Grant::core()
         );
+    }
+
+    /// A fake app for [`await_launched`]: each connection reads one hello
+    /// and, `after` that long, answers it as `error` says (`None` success).
+    /// `after: None` never answers. Returns the instance and the count of
+    /// connections.
+    #[cfg(unix)]
+    fn launched_app(
+        tag: &str,
+        after: Option<Duration>,
+        error: Option<i64>,
+    ) -> (Instance, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let socket = format!("/tmp/hew-launch-{tag}-{}.sock", std::process::id());
+        let _ = std::fs::remove_file(&socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+        let count = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.expect("accept");
+                seen.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    BufReader::new(stream.try_clone().unwrap())
+                        .read_line(&mut line)
+                        .unwrap();
+                    let Some(after) = after else {
+                        std::thread::sleep(Duration::from_secs(60));
+                        return;
+                    };
+                    std::thread::sleep(after);
+                    let id = serde_json::from_str::<Value>(&line).unwrap()["id"].clone();
+                    let reply = match error {
+                        Some(code) => json!({ "jsonrpc": "2.0", "id": id,
+                            "error": { "code": code, "message": "no" } }),
+                        None => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+                    };
+                    let _ = writeln!(stream, "{reply}");
+                });
+            }
+        });
+        let instance = Instance {
+            socket: socket.clone(),
+            token: "t".to_string(),
+            pid: std::process::id(),
+            version: "0.0.0".to_string(),
+            file: PathBuf::from(socket),
+        };
+        (instance, count)
+    }
+
+    /// Runs [`await_launched`] with `appear` 300 ms and `limit` 2 s; `None`
+    /// if it is still waiting after 8 s.
+    #[cfg(unix)]
+    fn launch_against(found: Vec<Instance>) -> Option<(Result<(), String>, Duration)> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let outcome = await_launched(
+                &LiveOptions::default(),
+                build_hello_request("test"),
+                move || found.clone(),
+                Duration::from_millis(300),
+                Duration::from_secs(2),
+            );
+            let _ = tx.send((
+                outcome.map(|_| ()).map_err(|e| e.to_string()),
+                start.elapsed(),
+            ));
+        });
+        rx.recv_timeout(Duration::from_secs(8)).ok()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launch_that_never_appears_gives_up_after_the_appear_span() {
+        let (outcome, took) = launch_against(Vec::new()).expect("it gives up");
+        assert!(outcome.is_err());
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hello_sent_in_time_is_waited_for() {
+        let (instance, count) = launched_app("slow", Some(Duration::from_millis(900)), None);
+        let (outcome, _) = launch_against(vec![instance]).expect("it ends");
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hello_refused_after_the_appear_span_is_not_retried() {
+        let (instance, count) =
+            launched_app("refused", Some(Duration::from_millis(900)), Some(-32003));
+        let (outcome, _) = launch_against(vec![instance]).expect("it gives up");
+        let message = outcome.expect_err("refused");
+        assert!(message.contains("-32003"), "{message}");
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hello_never_answered_ends_at_the_limit() {
+        let (instance, _) = launched_app("silent", None, None);
+        let (outcome, took) = launch_against(vec![instance]).expect("it gives up");
+        let message = outcome.expect_err("never answered");
+        assert!(message.contains("hello"), "{message}");
+        assert!(took < Duration::from_secs(4), "{took:?}");
+    }
+
+    /// A connect that times out is reported as itself, however late: only a
+    /// wait for the hello's reply is the launch running out of time. The
+    /// listener never accepts and its backlog is full, so a connect blocks.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_late_connect_timeout_keeps_its_cause() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let socket = format!("/tmp/hew-launch-backlog-{}.sock", std::process::id());
+        let _ = std::fs::remove_file(&socket);
+        let _listener = UnixListener::bind(&socket).expect("bind");
+        let queued = std::sync::Arc::new(AtomicUsize::new(0));
+        let (count, path) = (queued.clone(), socket.clone());
+        // Ends blocked in `connect` once the backlog is full; a closed
+        // connection keeps its place in the queue.
+        std::thread::spawn(move || {
+            while UnixStream::connect(&path).is_ok() {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let mut last = usize::MAX;
+        while queued.load(Ordering::SeqCst) != last {
+            last = queued.load(Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let instance = Instance {
+            socket: socket.clone(),
+            token: "t".to_string(),
+            pid: std::process::id(),
+            version: "0.0.0".to_string(),
+            file: PathBuf::from(&socket),
+        };
+        let outcome = await_launched(
+            &LiveOptions::default(),
+            build_hello_request("test"),
+            move || vec![instance.clone()],
+            Duration::from_millis(300),
+            Duration::from_secs(30),
+        );
+        let _ = std::fs::remove_file(&socket);
+        let message = outcome.map(|_| ()).expect_err("no connection").to_string();
+        assert!(message.contains("connecting to"), "{message}");
     }
 }

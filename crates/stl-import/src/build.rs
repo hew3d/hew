@@ -721,35 +721,44 @@ fn split_into_shells(
         .collect()
 }
 
-/// Minimal union-find (path compression + union by index) over vertex
-/// indices, local to shell-splitting. Not shared with `mesh-heal`'s
-/// internal (private) union-find used by `orient_outward` — that one is
-/// scoped to face indices within a single already-connected shell, a
-/// different problem.
+/// Minimal union-find (path halving + union by size) over vertex indices,
+/// local to shell-splitting. Both walks are loops: the vertex count comes
+/// from the file, so nothing here may recurse once per vertex. Which index
+/// ends up as a set's root carries no meaning (shells are ordered by first
+/// face). Not shared with `mesh-heal`'s internal (private) union-find used
+/// by `orient_outward` — that one is scoped to face indices within a single
+/// already-connected shell, a different problem.
 struct UnionFind {
     parent: Vec<usize>,
+    size: Vec<usize>,
 }
 
 impl UnionFind {
     fn new(n: usize) -> Self {
         UnionFind {
             parent: (0..n).collect(),
+            size: vec![1; n],
         }
     }
 
-    fn find(&mut self, x: usize) -> usize {
-        if self.parent[x] != x {
-            let root = self.find(self.parent[x]);
-            self.parent[x] = root;
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
         }
-        self.parent[x]
+        x
     }
 
     fn union(&mut self, a: usize, b: usize) {
-        let (ra, rb) = (self.find(a), self.find(b));
-        if ra != rb {
-            self.parent[ra] = rb;
+        let (mut ra, mut rb) = (self.find(a), self.find(b));
+        if ra == rb {
+            return;
         }
+        if self.size[ra] > self.size[rb] {
+            std::mem::swap(&mut ra, &mut rb);
+        }
+        self.parent[ra] = rb;
+        self.size[rb] += self.size[ra];
     }
 }
 

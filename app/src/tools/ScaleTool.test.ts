@@ -1235,3 +1235,360 @@ describe('ScaleTool — a click off the grips re-targets (better than SketchUp)'
     expect(t.tool.clickAcquire()).toBeNull()
   })
 })
+
+// A comma list, one value per driven axis of the grabbed grip, in axis order
+// (red, green, blue), each read by the single-value rules: a bare number is a
+// factor of that axis, a length is that axis's target dimension.
+describe('ScaleTool — typing one value per driven axis (comma list)', () => {
+  const ID = 9n
+  // X-extent 3, Y-extent 6, Z-extent 4.
+  const MIN: [number, number, number] = [0, 0, 0]
+  const MAX: [number, number, number] = [3, 6, 4]
+  const EDGE: [number, number, number] = [3, 3, 4] // the +X/+Z edge grip
+  const FACE: [number, number, number] = [1.5, 3, 4] // the +Z face grip
+
+  function grab(at: [number, number, number]) {
+    const t = makeTool([{ kind: 'object', id: ID } as NodeRef], makeBoxObjectsGroup(ID, MIN, MAX))
+    t.tool.onPointerDown(makeSnap({ x: at[0], y: at[1], z: at[2] }), rayAt(at))
+    expect(t.tool.capturingInput()).toBe(true)
+    return t
+  }
+  const typeIn = (tool: ScaleTool, text: string) => {
+    for (const ch of text) tool.onKey({ key: ch } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+  }
+
+  it('edge grip: two lengths are the two target dimensions', () => {
+    const t = grab(EDGE)
+    typeIn(t.tool, '24cm,24cm')
+
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(0.24 / 3, 9) // X
+    expect(a[5]).toBeCloseTo(1, 9) // Y not driven
+    expect(a[10]).toBeCloseTo(0.24 / 4, 9) // Z
+  })
+
+  it('edge grip: two bare numbers are two factors', () => {
+    const t = grab(EDGE)
+    typeIn(t.tool, '2,3')
+
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(2, 9)
+    expect(a[5]).toBeCloseTo(1, 9)
+    expect(a[10]).toBeCloseTo(3, 9)
+  })
+
+  it('face grip: a two-value list does not match its one axis and commits nothing', () => {
+    const t = grab(FACE)
+    typeIn(t.tool, '2,3')
+
+    // In particular it must not be read as the factor 23.
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+  })
+
+  it('after the commit, a typed list redoes the scale on both axes', () => {
+    const t = grab(EDGE)
+    let gen = 1n
+    t.wasmScene.history_generation.mockImplementation(() => gen)
+    t.wasmScene.transform_selection.mockImplementation(() => { gen += 1n })
+    Object.assign(t.wasmScene, {
+      scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+      scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+    })
+    typeIn(t.tool, '2')
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+
+    // The comma belongs to the retype window once a value is being typed.
+    t.tool.onKey({ key: '4' } as KeyboardEvent)
+    expect(t.tool.capturesKey(',')).toBe(true)
+    typeIn(t.tool, ',5')
+
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(2)
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(4, 9)
+    expect(a[10]).toBeCloseTo(5, 9)
+  })
+
+  it('face grip: a two-value list says why it was refused', () => {
+    const t = grab(FACE)
+    typeIn(t.tool, '2,3')
+
+    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('face grip'))
+  })
+
+  // A corner is uniform only: one value, never a comma list (no three-value
+  // corner entry). Any list on the corner commits nothing and says why.
+  it('corner grip: a two-value factor list commits nothing and says why', () => {
+    const CORNER: [number, number, number] = [3, 6, 4] // the max corner
+    const t = grab(CORNER)
+    typeIn(t.tool, '2,3')
+
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('corner grip'))
+  })
+
+  it('corner grip: a two-length list commits nothing and says why', () => {
+    const CORNER: [number, number, number] = [3, 6, 4]
+    const t = grab(CORNER)
+    typeIn(t.tool, '24cm,24cm')
+
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('corner grip'))
+  })
+
+  it('corner grip: a single value still scales uniformly', () => {
+    const CORNER: [number, number, number] = [3, 6, 4]
+    const t = grab(CORNER)
+    typeIn(t.tool, '2')
+
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+    expect(t.onToast).not.toHaveBeenCalled()
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(2, 9)
+    expect(a[5]).toBeCloseTo(2, 9)
+    expect(a[10]).toBeCloseTo(2, 9)
+  })
+})
+
+// Each value of a list takes the same keystrokes a first value takes. Keys go
+// one at a time through the key handler, so the buffer rules are under test.
+describe('ScaleTool — the second value of a list types like the first', () => {
+  const ID = 9n
+  // X-extent 3, Y-extent 6, Z-extent 4.
+  const MIN: [number, number, number] = [0, 0, 0]
+  const MAX: [number, number, number] = [3, 6, 4]
+  const EDGE: [number, number, number] = [3, 3, 4] // the +X/+Z edge grip
+
+  function grab() {
+    const t = makeTool([{ kind: 'object', id: ID } as NodeRef], makeBoxObjectsGroup(ID, MIN, MAX))
+    t.tool.onPointerDown(makeSnap({ x: EDGE[0], y: EDGE[1], z: EDGE[2] }), rayAt(EDGE))
+    expect(t.tool.capturingInput()).toBe(true)
+    return t
+  }
+  /** One keystroke as the viewport routes it: only a captured key reaches the
+   *  tool (an uncaptured Space would switch to Select instead). */
+  const press = (tool: ScaleTool, key: string) => {
+    expect(tool.capturesKey(key), `captures ${JSON.stringify(key)}`).toBe(true)
+    tool.onKey({ key } as KeyboardEvent)
+  }
+  const typeIn = (tool: ScaleTool, text: string) => {
+    for (const ch of text) press(tool, ch)
+    press(tool, 'Enter')
+  }
+
+  // [typed, X factor, Z factor]
+  const CASES: [string, number, number][] = [
+    ['1.5,2.5', 1.5, 2.5],
+    ['0.5,0.5', 0.5, 0.5],
+    ['.5,.25', 0.5, 0.25],
+    ['2,-3', 2, -3],
+    ['-1.5,-.5', -1.5, -0.5],
+    ['2, 3', 2, 3],
+    ['2, -3', 2, -3],
+    ['1.5, .5', 1.5, 0.5],
+    ['24.5cm,24.5cm', 0.245 / 3, 0.245 / 4],
+    ['1.5m,-.5m', 1.5 / 3, -0.5 / 4],
+    ['1.5m, 2.5m', 1.5 / 3, 2.5 / 4],
+    ['1\' 6.5",2\' 3.5"', (18.5 * 0.0254) / 3, (27.5 * 0.0254) / 4],
+    ['1 1/2,6-1/2', 1.5 / 3, 6.5 / 4],
+  ]
+
+  it.each(CASES)('drag: %s', (text, x, z) => {
+    const t = grab()
+    typeIn(t.tool, text)
+
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(x, 9)
+    expect(a[5]).toBeCloseTo(1, 9)
+    expect(a[10]).toBeCloseTo(z, 9)
+  })
+
+  function committed() {
+    const t = grab()
+    let gen = 1n
+    t.wasmScene.history_generation.mockImplementation(() => gen)
+    t.wasmScene.transform_selection.mockImplementation(() => { gen += 1n })
+    Object.assign(t.wasmScene, {
+      scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+      scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+    })
+    typeIn(t.tool, '2')
+    expect(t.tool.capturingInput()).toBe(false)
+    return t
+  }
+
+  // An idle window takes a Space only right after the comma, so values with
+  // an inner space stay drag-only, as for a first value.
+  const RETYPE_CASES = CASES.filter(([text]) => !/[^,] /.test(text))
+
+  it.each(RETYPE_CASES)('retype: %s', (text, x, z) => {
+    const t = committed()
+    typeIn(t.tool, text)
+
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(2)
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(x, 9)
+    expect(a[5]).toBeCloseTo(1, 9)
+    expect(a[10]).toBeCloseTo(z, 9)
+  })
+
+  it('retype: Space stays the Select shortcut except right after the comma', () => {
+    const t = committed()
+    expect(t.tool.capturesKey(' ')).toBe(false)
+    press(t.tool, '2')
+    expect(t.tool.capturesKey(' ')).toBe(false)
+    press(t.tool, ',')
+    press(t.tool, ' ')
+    expect(t.tool.capturesKey(' ')).toBe(false)
+    press(t.tool, '3')
+    expect(t.tool.capturesKey(' ')).toBe(false)
+  })
+
+  it('Backspace removes the comma and the first value can be edited again', () => {
+    const t = grab()
+    for (const ch of '2,') press(t.tool, ch)
+    press(t.tool, 'Backspace')
+    typeIn(t.tool, '.5,3')
+
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(2.5, 9)
+    expect(a[10]).toBeCloseTo(3, 9)
+  })
+
+  it('a minus typed twice in the second value toggles off', () => {
+    const t = grab()
+    typeIn(t.tool, '2,--3')
+
+    expect(lastAffine(t.wasmScene)[10]).toBeCloseTo(3, 9)
+  })
+
+  it('reads out a spaced factor as a factor', () => {
+    const t = grab()
+    for (const ch of '2, 3') press(t.tool, ch)
+
+    expect(t.onMeasurement).toHaveBeenLastCalledWith('×2, ×3')
+  })
+
+  it('reads out a spaced length as a length', () => {
+    const t = grab()
+    for (const ch of '2, 24cm') press(t.tool, ch)
+
+    expect(t.onMeasurement).toHaveBeenLastCalledWith('×2, 24cm')
+  })
+})
+
+// A typed value is committed as typed or not at all: no key is dropped on the
+// way to the parser, and an entry that cannot be read says so.
+describe('ScaleTool — a factor that cannot be read is refused, never rewritten', () => {
+  function enterOnFaceGrip(text: string) {
+    const ID = 9n
+    const t = makeTool([{ kind: 'object', id: ID } as NodeRef], makeBoxObjectsGroup(ID, [0, 0, 0], [3, 6, 4]))
+    const at: [number, number, number] = [1.5, 3, 4]
+    t.tool.onPointerDown(makeSnap({ x: at[0], y: at[1], z: at[2] }), rayAt(at))
+    expect(t.tool.capturingInput()).toBe(true)
+    for (const ch of text) t.tool.onKey({ key: ch } as KeyboardEvent)
+    t.tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    return t
+  }
+
+  it.each(['1+1', '3yd'])('%s on a face grip scales nothing and says why', (text) => {
+    const t = enterOnFaceGrip(text)
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+  })
+
+  // A comma is the list separator, so the refusal speaks of the list.
+  it('2,3 on a face grip scales nothing and says why', () => {
+    const t = enterOnFaceGrip('2,3')
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+    expect(t.onToast).toHaveBeenCalledTimes(1)
+    expect(t.onToast).toHaveBeenCalledWith('A face grip scales one axis: type one value, without a comma.')
+  })
+})
+
+describe('ScaleTool — the readout of a typed times mark', () => {
+  it('2x reads ×2, not ×2x', () => {
+    const ID = 9n
+    const t = makeTool([{ kind: 'object', id: ID } as NodeRef], makeBoxObjectsGroup(ID, [0, 0, 0], [3, 6, 4]))
+    const at: [number, number, number] = [1.5, 3, 4]
+    t.tool.onPointerDown(makeSnap({ x: at[0], y: at[1], z: at[2] }), rayAt(at))
+    for (const ch of '2x') t.tool.onKey({ key: ch } as KeyboardEvent)
+    expect(t.onMeasurement.mock.calls.at(-1)?.[0]).toBe('×2')
+  })
+})
+
+// A list is one entry: no key of it is dropped, and a refused list stays in
+// the box for Backspace to correct.
+describe('ScaleTool — a list is never rewritten and a refused one can be corrected', () => {
+  const ID = 9n
+  const EDGE: [number, number, number] = [3, 3, 4] // the +X/+Z edge grip
+
+  function grab() {
+    const t = makeTool([{ kind: 'object', id: ID } as NodeRef], makeBoxObjectsGroup(ID, [0, 0, 0], [3, 6, 4]))
+    t.tool.onPointerDown(makeSnap({ x: EDGE[0], y: EDGE[1], z: EDGE[2] }), rayAt(EDGE))
+    return t
+  }
+  const type = (tool: ScaleTool, text: string) => {
+    for (const ch of text) tool.onKey({ key: ch } as KeyboardEvent)
+  }
+  const key = (tool: ScaleTool, k: string) => tool.onKey({ key: k } as KeyboardEvent)
+
+  function committed() {
+    const t = grab()
+    let gen = 1n
+    t.wasmScene.history_generation.mockImplementation(() => gen)
+    t.wasmScene.transform_selection.mockImplementation(() => { gen += 1n })
+    Object.assign(t.wasmScene, {
+      scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+      scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+    })
+    type(t.tool, '2')
+    key(t.tool, 'Enter')
+    return t
+  }
+
+  it.each(['2,3yd', '2,1+1', '2,2.5.1', '2,3;4'])('drag: %s scales nothing and says why', (text) => {
+    const t = grab()
+    type(t.tool, text)
+    key(t.tool, 'Enter')
+    expect(t.wasmScene.transform_selection).not.toHaveBeenCalled()
+    expect(t.onToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('2x,3x is two factors and reads as two factors', () => {
+    const t = grab()
+    type(t.tool, '2x,3x')
+    expect(t.onMeasurement).toHaveBeenLastCalledWith('×2, ×3')
+    key(t.tool, 'Enter')
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(2, 9)
+    expect(a[10]).toBeCloseTo(3, 9)
+  })
+
+  it('drag: a refused list stays for Backspace', () => {
+    const t = grab()
+    type(t.tool, '2,3z')
+    key(t.tool, 'Enter')
+    key(t.tool, 'Backspace')
+    key(t.tool, 'Enter')
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+    expect(lastAffine(t.wasmScene)[10]).toBeCloseTo(3, 9)
+  })
+
+  it('retype: a refused list stays for Backspace', () => {
+    const t = committed()
+    type(t.tool, '4,5,') // a letter here would be a shortcut
+    key(t.tool, 'Enter')
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+    expect(t.onToast).toHaveBeenCalledTimes(1)
+    key(t.tool, 'Backspace')
+    key(t.tool, 'Enter')
+    expect(t.wasmScene.transform_selection).toHaveBeenCalledTimes(2)
+    const a = lastAffine(t.wasmScene)
+    expect(a[0]).toBeCloseTo(4, 9)
+    expect(a[10]).toBeCloseTo(5, 9)
+  })
+})

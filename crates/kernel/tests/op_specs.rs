@@ -3902,7 +3902,8 @@ fn preserve_shields_an_imprint_that_joins_a_seam_chain() {
 /// adjacency) merge across both: the merged boundary is re-traced as an
 /// outer loop plus a hole around the face they enclosed (refused
 /// `SharedChainDisconnected` until the re-trace existed). The boolean seam
-/// cleanup still skips such a pair.
+/// cleanup merges such a pair only once no single-run pair is left, so here
+/// it never encloses the notch filler as a hole.
 #[test]
 fn merge_faces_across_two_disconnected_chains_leaves_a_hole() {
     // A flat sheet in the z=0 plane, partitioned into a U-shaped face A, the
@@ -3958,10 +3959,9 @@ fn merge_faces_across_two_disconnected_chains_leaves_a_hole() {
         "the notch filler is now a hole of the merged face"
     );
 
-    // And the automated pass skips the pair rather than corrupting: it only
-    // merges what merge_faces accepts (A–M and M–B are single chains, so
-    // those DO merge; the sheet collapses to one face without ever passing
-    // through the refused A–B pair).
+    // And the automated pass merges single runs first (A–M and M–B are
+    // single chains, so those DO merge; the sheet collapses to one face
+    // without ever merging A–B across its two runs).
     let mut swept = sheet.clone();
     swept.merge_coplanar_faces(&[]);
     swept.validate().unwrap();

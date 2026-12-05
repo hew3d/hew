@@ -105,9 +105,10 @@ import { facePlaneBasis } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { displayedLength, isFreePick, sagittaForDisplayedRadius } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { segmentLength, directionBetween, rehomePlaneNormal } from './lineInput'
 import { editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
+import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
@@ -1058,6 +1059,12 @@ export class ArcTool implements Tool {
     }
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // Esc from idle forgets the points the cursor rested on (design §3.2).
@@ -1091,15 +1098,21 @@ export class ArcTool implements Tool {
     if (!this.capturingInput()) {
       // Idle retype window (see `RetypeSpec`): the keys `capturesKey` admits
       // edit the buffer; Enter redraws the just-committed arc at that bulge.
-      if (this.retype.isOpen && this.capturesKey(ev.key)) {
+      if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
         if (ev.key === 'Enter') {
-          const meters = parseLengthToMeters(this.typed)
+          const buf = this.typed
+          const meters = parseLengthToMeters(buf)
+          const refusal = meters === null ? refusalFor(buf) : null
+          if (refusal !== null) {
+            this.onToast(refusal) // the entry stays, for Backspace to correct
+            return
+          }
           this.typed = ''
           this.onMeasurementCb('')
           if (meters !== null) this._retypeBulge(Math.abs(meters))
           return
         }
-        this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+        this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
         this.onMeasurementCb(this.typed === '' ? '' : this._typedReadout())
         return
       }
@@ -1198,18 +1211,19 @@ export class ArcTool implements Tool {
       if (this.typed === '') return
       const meters = parseLengthToMeters(this.typed)
       if (meters !== null) this._commitTyped(meters)
+      else this._refuse(this.typed)
       return
     }
 
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       this.onMeasurementCb(this._typedReadout())
     }
   }
 
   /** The typed-buffer readout, suffixed for metric formats (mirrors LineTool). */
   private _typedReadout(): string {
-    return typedReadout(this.typed)
+    return typedLengthReadout(this.typed)
   }
 
   /** Show the typed VCB buffer if one is being entered; otherwise the given

@@ -110,3 +110,26 @@ describe('LookAroundTool', () => {
     expect(headingFromForward(forward)).toBeCloseTo(Math.PI / 2, 2)
   })
 })
+
+// A typed value is committed as typed or not at all: no key is dropped on the
+// way to the parser, and an entry that cannot be read says so.
+describe('LookAroundTool — an eye height that cannot be read is refused, never rewritten', () => {
+  const press = (tool: LookAroundTool, text: string) => {
+    for (const ch of text) tool.onKey({ key: ch } as KeyboardEvent)
+    tool.onKey({ key: 'Enter' } as KeyboardEvent)
+  }
+
+  it.each(['1,7', '-1', '2.5.1'])('%s leaves the eye height alone', (text) => {
+    const { tool, setEyeHeight } = makeTool()
+    press(tool, text)
+    expect(setEyeHeight).not.toHaveBeenCalled()
+    // The entry stays, so Backspace corrects it rather than deleting.
+    expect(tool.capturesKey('Backspace')).toBe(true)
+  })
+
+  it('leaves layout symbols and other letters to the shortcuts', () => {
+    const { tool } = makeTool()
+    tool.onKey({ key: '5' } as KeyboardEvent)
+    for (const key of ['ь', 'ｍ', '&', 'q']) expect(tool.capturesKey(key)).toBe(false)
+  })
+})

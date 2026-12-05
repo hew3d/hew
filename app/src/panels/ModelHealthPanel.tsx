@@ -1078,17 +1078,6 @@ export function ModelHealthPanel({
         />
         {PANEL.showKept}
       </label>
-      {lookAlikeCount >= 2 && onLinkLookAlikes !== undefined && (
-        <div
-          data-look-alike-notice
-          style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-secondary, #ccc)' }}
-        >
-          <span>{LOOK_ALIKE.notice(lookAlikeCount)}</span>
-          <button type="button" style={ACTION_BUTTON_STYLE} title={LOOK_ALIKE.actionTitle} onClick={onLinkLookAlikes}>
-            {LOOK_ALIKE.action}
-          </button>
-        </div>
-      )}
       {objectFilter !== null && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-secondary, #ccc)' }}>
           <span>{PANEL.showingOne}</span>
@@ -1129,6 +1118,20 @@ export function ModelHealthPanel({
           })}
           {grouped.zeroArea.length > 0 &&
             groupEl('zeroArea', ZERO_AREA.group, grouped.zeroArea, false, zeroAreaActions(grouped.zeroArea))}
+        </div>
+      )}
+      {/* Below the report, so its arrival only adds height at the bottom: a
+          notice that lands above the list shifts every button under a
+          pointer that is already pressed, and the press is dropped. */}
+      {lookAlikeCount >= 2 && onLinkLookAlikes !== undefined && (
+        <div
+          data-look-alike-notice
+          style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-secondary, #ccc)' }}
+        >
+          <span>{LOOK_ALIKE.notice(lookAlikeCount)}</span>
+          <button type="button" style={ACTION_BUTTON_STYLE} title={LOOK_ALIKE.actionTitle} onClick={onLinkLookAlikes}>
+            {LOOK_ALIKE.action}
+          </button>
         </div>
       )}
       {thickenRows !== null && (

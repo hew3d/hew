@@ -899,3 +899,122 @@ proptest! {
         }
     }
 }
+
+// ------------------------------------------ detached drawing in components
+
+/// The box made a component, its first instance where the box was and a
+/// second 20 m along x. Returns the definition, both instances.
+fn box_component(doc: &mut Document, o: ObjectId) -> (kernel::ComponentId, kernel::InstanceId) {
+    let (def, inst, _) = doc
+        .make_component(&[kernel::NodeId::Object(o)])
+        .expect("the box becomes a component");
+    doc.place_instance(def, shift(20., 0.))
+        .expect("a second instance");
+    (def, inst)
+}
+
+fn detached_of(doc: &Document, def: kernel::ComponentId) -> Vec<SketchId> {
+    doc.def_member_sketches(def)
+        .unwrap()
+        .into_iter()
+        .filter(|&s| doc.sketch(s).is_some_and(Sketch::detached))
+        .collect()
+}
+
+/// A detached shape drawn through an instance (the draft context names the
+/// instance, so the plane is the definition's and the frame is the
+/// definition) is the definition's drawing: one detached sketch in the
+/// definition's frame, shown through every instance, never a world
+/// sketch; it survives save and load, and one undo removes it.
+#[test]
+fn a_detached_shape_drawn_through_an_instance_belongs_to_the_definition() {
+    let (mut doc, o) = boxdoc();
+    let (def, _) = box_component(&mut doc, o);
+    let depth0 = doc.undo_depth();
+    let (report, _) = doc
+        .draft_detached_new(top(), Some(def), "Detached", |w| {
+            rect(w, 2., 2., 4., 4., 3.)
+        })
+        .expect("a detached draft in the definition commits");
+    assert_eq!(report.sketches.len(), 1, "{report:?}");
+    let s = report.sketches[0];
+    assert!(doc.sketch(s).unwrap().detached());
+    assert_eq!(doc.sketch_owner_component(s), Some(def));
+    assert_eq!(detached_of(&doc, def), vec![s]);
+    assert!(
+        !doc.visible_sketch_ids().contains(&s),
+        "not a world sketch: it shows through the instances"
+    );
+    assert!(doc.sketch_owner_object(s).is_none(), "never object-owned");
+    assert!(
+        doc.sketch(s)
+            .unwrap()
+            .vertices()
+            .values()
+            .all(|v| (v.position.z - 3.).abs() < 1e-12 && v.position.x < 10.),
+        "in the definition's frame"
+    );
+
+    let back = Document::load(&doc.save()).expect("reopens");
+    let held: Vec<SketchId> = back
+        .component_ids()
+        .into_iter()
+        .flat_map(|c| detached_of(&back, c))
+        .collect();
+    assert_eq!(held.len(), 1, "the definition keeps its detached shape");
+
+    doc.undo().unwrap();
+    assert_eq!(doc.undo_depth(), depth0);
+    assert!(detached_of(&doc, def).is_empty(), "undo removes it");
+}
+
+/// Inside an open component: a detached shape drawn in the session (world
+/// geometry while the session lasts) folds into the definition at the
+/// close, still detached, in the definition's frame: the instance opened
+/// was the one 20 m along x, so the shape drawn at x = 22..24 lands at
+/// x = 2..4 in the definition.
+#[test]
+fn a_detached_shape_drawn_in_an_open_component_folds_in_detached() {
+    let (mut doc, o) = boxdoc();
+    let (def, _) = box_component(&mut doc, o);
+    let second = doc
+        .instance_ids()
+        .into_iter()
+        .find(|&i| {
+            doc.instance_pose(i)
+                .is_some_and(|t| (t.apply_point(p(0., 0., 0.)).x - 20.).abs() < 1e-9)
+        })
+        .expect("the second instance");
+    doc.open_explode_session(second)
+        .expect("the component opens");
+    let (report, _) = doc
+        .draft_detached_new(top(), None, "Detached", |w| rect(w, 22., 2., 24., 4., 3.))
+        .expect("a detached draft in the session commits");
+    let drawn = report.sketches[0];
+    assert!(doc.sketch(drawn).unwrap().detached());
+    doc.close_explode_session().expect("the component closes");
+
+    let held = detached_of(&doc, def);
+    assert_eq!(
+        held.len(),
+        1,
+        "the definition holds one detached shape: {held:?}"
+    );
+    let sk = doc.sketch(held[0]).unwrap();
+    assert!(
+        sk.vertices()
+            .values()
+            .all(|v| v.position.x > 1.99 && v.position.x < 4.01),
+        "in the definition's frame: {:?}",
+        sk.vertices()
+            .values()
+            .map(|v| v.position)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !doc.visible_sketch_ids()
+            .iter()
+            .any(|&s| doc.sketch(s).is_some_and(Sketch::detached)),
+        "no detached world sketch left behind"
+    );
+}

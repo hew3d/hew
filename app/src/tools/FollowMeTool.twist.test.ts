@@ -273,3 +273,15 @@ describe('FollowMeTool — twist, end scale and stations', () => {
     expect(scene.scene_undo).not.toHaveBeenCalled()
   })
 })
+
+describe('FollowMeTool — a length in the retype window', () => {
+  it.each(['2', '2m'])('%s is ignored there, not called unreadable', (text) => {
+    const { scene, tool, onToast } = setup()
+    tool.onPointerDown(null, RAY)
+    tool.onPointerDown(null, RAY)
+    typeText(tool, text)
+    tool.onKey(key('Enter'))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
+})

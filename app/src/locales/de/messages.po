@@ -123,6 +123,10 @@ msgstr "„{name}“ wurde nicht aktualisiert: Die neue Version würde sich selb
 msgid "“{name}” was not updated."
 msgstr "„{name}“ wurde nicht aktualisiert."
 
+#: src/tools/typedEntry.ts
+msgid "“{value}” needs a size greater than zero, so nothing was changed."
+msgstr "„{value}“ braucht eine Größe größer als null, daher wurde nichts geändert."
+
 #. placeholder {0}: l.changed
 #: src/library/sourceModel.ts
 msgid "{0, plural, one {# changed item} other {# changed items}}"
@@ -1367,6 +1371,10 @@ msgstr "Ein verbundenes Werkzeug hat am Ende seines Stapels einen Zeichenschritt
 msgid "A connected tool undid history in the middle of its own batch, so the whole batch was discarded and the model was left unchanged."
 msgstr "Ein verbundenes Werkzeug hat mitten in seinem eigenen Stapel Verlaufsschritte rückgängig gemacht. Daher wurde der gesamte Stapel verworfen und das Modell blieb unverändert."
 
+#: src/tools/ScaleTool.ts
+msgid "A corner grip scales all three axes by one value: type one value, without a comma."
+msgstr "Ein Eckgriff skaliert alle drei Achsen mit einem Wert: Geben Sie einen Wert ohne Komma ein."
+
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
 msgstr "Eine Hohlkehle braucht eine Außenkante."
@@ -1374,6 +1382,10 @@ msgstr "Eine Hohlkehle braucht eine Außenkante."
 #: src/kernelErrors.ts
 msgid "A dimension or label can't carry attributes. Put them on the object it measures instead."
 msgstr "Eine Abmessung oder Beschriftung kann keine Attribute tragen. Setzen Sie sie stattdessen auf das gemessene Objekt."
+
+#: src/tools/ScaleTool.ts
+msgid "A face grip scales one axis: type one value, without a comma."
+msgstr "Ein Flächengriff skaliert eine Achse: Geben Sie einen Wert ohne Komma ein."
 
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
@@ -1719,6 +1731,10 @@ msgstr "Ein Bogen bleibt auf seiner Zeichenebene. Bewegen Sie den Cursor entlang
 #: src/panels/unfinishedUploadText.ts
 msgid "An earlier upload from your network hasn’t finished. Try again in a few minutes."
 msgstr ""
+
+#: src/tools/ScaleTool.ts
+msgid "An edge grip scales two axes: type two values, separated by a comma."
+msgstr "Ein Kantengriff skaliert zwei Achsen: Geben Sie zwei Werte ein, durch ein Komma getrennt."
 
 #: src/library/sourceMessages.ts
 msgid "An item with the same file name is already in your Library."
@@ -3040,6 +3056,10 @@ msgstr "Der Meldedienst ist nicht erreichbar – prüfen Sie Ihre Internetverbin
 msgid "Could not reach the share server — check your internet connection and try again."
 msgstr "Der Freigabeserver ist nicht erreichbar – prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut."
 
+#: src/tools/ScaleTool.ts
+msgid "Could not read one of those values. Type a factor such as 2, or a length such as 24cm."
+msgstr "Einer dieser Werte konnte nicht gelesen werden. Geben Sie einen Faktor wie 2 oder eine Länge wie 24cm ein."
+
 #: src/tools/PositionTextureTool.ts
 msgid "Could not read that length"
 msgstr "Diese Länge konnte nicht gelesen werden"
@@ -3172,6 +3192,10 @@ msgstr "Drucken nicht möglich: {errorText}"
 #: src/panels/SentReportsDialog.tsx
 msgid "Couldn’t reach the report service. Check your internet connection and try again."
 msgstr "Der Meldedienst ist nicht erreichbar. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut."
+
+#: src/tools/typedEntry.ts
+msgid "Couldn’t read “{value}”, so nothing was changed."
+msgstr "„{value}“ konnte nicht gelesen werden, daher wurde nichts geändert."
 
 #: src/App.tsx
 msgid "Couldn't read library item: {reason}"
@@ -5154,6 +5178,14 @@ msgstr "Hew konnte diese Änderung nicht vornehmen, ohne das Objekt zu beschädi
 msgid "Hew couldn't open that for editing."
 msgstr "Hew konnte das nicht zum Bearbeiten öffnen."
 
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew couldn’t read all of this file, so parts of the model may be missing. If it was downloaded or copied, a fresh copy may open whole."
+msgstr "Hew konnte diese Datei nicht vollständig lesen, daher fehlen möglicherweise Teile des Modells. Wenn sie heruntergeladen oder kopiert wurde, lässt sich eine neue Kopie vielleicht vollständig öffnen."
+
+#: src/App.tsx
+msgid "Hew couldn’t save a complete recovery copy of this document. If Hew closes unexpectedly, you could lose recent changes. Save your work now. Hew will keep trying."
+msgstr "Hew konnte keine vollständige Wiederherstellungskopie dieses Dokuments speichern. Wenn Hew unerwartet beendet wird, könnten die letzten Änderungen verloren gehen. Speichern Sie Ihre Arbeit jetzt. Hew versucht es weiter."
+
 #: src/kernelErrors.ts
 msgid "Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug."
 msgstr "Hew konnte kein sauberes Ergebnis dort ermitteln, wo sich diese beiden Objekte treffen. Verschieben Sie eines leicht und versuchen Sie es erneut. Wenn es wiederholt passiert, senden Sie bitte einen Fehlerbericht über Hilfe ▸ Fehler melden."
@@ -5199,6 +5231,10 @@ msgstr "Hew ist auf dem neuesten Stand."
 #: src/panels/ReportBugDialog.tsx
 msgid "Hew keeps a private key for this report on this computer and checks for a reply when it starts. No account, no email. You can stop any time under Help ▸ Sent Reports."
 msgstr "Hew speichert für diesen Bericht einen privaten Schlüssel auf diesem Computer und prüft beim Start, ob eine Antwort vorliegt. Kein Konto, keine E-Mail. Sie können das jederzeit unter Hilfe ▸ Gesendete Berichte beenden."
+
+#: src/App.tsx
+msgid "Hew kept the autosaved copy and will offer it again the next time you open Hew."
+msgstr "Hew hat die automatisch gesicherte Kopie behalten und bietet sie beim nächsten Start von Hew wieder an."
 
 #: src/kernelErrors.ts
 msgid "Hew lost track of a plugin's work in progress. Nothing was changed; if this keeps happening, use Report Bug."
@@ -5253,6 +5289,14 @@ msgstr "Hew wird geschlossen, um die Installation abzuschließen."
 #: src/panels/MakeSolidSketches.tsx
 msgid "Hew will turn the closed shapes you selected into solids."
 msgstr "Hew macht aus den ausgewählten geschlossenen Formen Volumenkörper."
+
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew won’t save over the original file. Save will ask where to put this document."
+msgstr "Hew überschreibt die ursprüngliche Datei nicht. Beim Speichern fragt Hew, wohin dieses Dokument gespeichert werden soll."
+
+#: src/App.tsx
+msgid "hew-cli, a command-line program that comes with the Hew desktop app, isn't held to that limit and can convert this file to a .hew file to open here."
+msgstr "hew-cli, ein Befehlszeilenprogramm, das mit der Hew-Desktop-App geliefert wird, unterliegt dieser Grenze nicht und kann diese Datei in eine .hew-Datei umwandeln, die Sie hier öffnen können."
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Hew’s developer"
@@ -5501,6 +5545,14 @@ msgstr "nur Symbole"
 msgid "idle"
 msgstr "Leerlauf"
 
+#: src/App.tsx
+msgid "If hew-cli isn't there, see {guide}"
+msgstr "Falls sich hew-cli nicht dort befindet, siehe {guide}"
+
+#: src/App.tsx
+msgid "If the terminal can't find hew-cli, as with the Flatpak and AppImage versions of Hew, see {guide}"
+msgstr "Wenn das Terminal hew-cli nicht findet, wie bei den Flatpak- und AppImage-Versionen von Hew, siehe {guide}"
+
 #: src/viewport/gpuCapability.ts
 msgid "If this is a company-managed computer, ask IT to enable the EnableUnsafeSwiftShader policy for your browser. On your own computer, you can launch the browser with the --enable-unsafe-swiftshader flag."
 msgstr "Wenn es sich um einen von Ihrer Firma verwalteten Computer handelt, bitten Sie die IT, die Richtlinie EnableUnsafeSwiftShader für Ihren Browser zu aktivieren. Auf Ihrem eigenen Computer können Sie den Browser mit dem Parameter --enable-unsafe-swiftshader starten."
@@ -5579,6 +5631,14 @@ msgstr "Modell wird importiert"
 msgid "in"
 msgstr "in"
 
+#: src/App.tsx
+msgid "In a terminal, go to the folder that holds the file and run the command below."
+msgstr "Wechseln Sie in einem Terminal in den Ordner, der die Datei enthält, und führen Sie den folgenden Befehl aus."
+
+#: src/App.tsx
+msgid "In Command Prompt, go to the folder that holds the file and run the command below."
+msgstr "Wechseln Sie in der Eingabeaufforderung in den Ordner, der die Datei enthält, und führen Sie den folgenden Befehl aus."
+
 #: src/health/healthCopy.ts
 msgid "In front"
 msgstr "Davor"
@@ -5599,6 +5659,10 @@ msgstr "Im Browser kommuniziert Hew mit dem Server, von dem es geladen wurde –
 #: src/settings/AdvancedPane.tsx
 msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
 msgstr "Im Browser kommuniziert Hew mit dem Server, von dem es geladen wurde – hier gibt es nichts einzustellen. Die Desktop-App kann unter Einstellungen ▸ Erweitert auf einen selbst gehosteten Server verwiesen werden."
+
+#: src/kernelErrors.ts
+msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
+msgstr "In dieser Komponente kann Hew diese Linien noch nicht aus ihrer Ebene herausbewegen, ohne dass die Zeichnung ihre Tags verliert. Sie können weiterhin ganze Formen verschieben oder innerhalb der Ebene arbeiten."
 
 #: src/panels/library/LibraryDetailPane.tsx
 #: src/panels/LibraryDialog.tsx
@@ -10730,9 +10794,17 @@ msgstr "Text"
 msgid "texture"
 msgstr "Textur"
 
+#: src/panels/MaterialPalette.tsx
+msgid "Texture height"
+msgstr "Texturhöhe"
+
 #: src/log/reportImports.ts
 msgid "Texture image"
 msgstr "Texturbild"
+
+#: src/panels/MaterialPalette.tsx
+msgid "Texture width"
+msgstr "Texturbreite"
 
 #: src/kernelErrorCopy/shapeCommon.ts
 msgid "That amount is out of range."
@@ -11109,6 +11181,10 @@ msgstr "Die geschlossene Form ist jetzt ein Volumenkörper."
 #: src/tools/draftCommit.ts
 msgid "The closed shape joined the solid it was drawn on."
 msgstr "Die geschlossene Form wurde mit dem Volumenkörper verbunden, auf den sie gezeichnet wurde."
+
+#: src/App.tsx
+msgid "The command looks for hew-cli where Hew installs by default, for the current user only. If it isn't there, see {guide}"
+msgstr "Der Befehl sucht hew-cli dort, wo Hew standardmäßig installiert wird, und zwar nur für den aktuellen Benutzer. Falls es sich nicht dort befindet, siehe {guide}"
 
 #: src/io/docFormat.ts
 msgid "The current SketchUp file format."
@@ -11743,10 +11819,6 @@ msgstr "In dieser Datei fehlen Daten, daher kann sie nicht geöffnet werden."
 msgid "This file isn't a Hew document. Pick a .hew file saved by Hew."
 msgstr "Diese Datei ist kein Hew-Dokument. Wählen Sie eine von Hew gespeicherte .hew-Datei."
 
-#: src/panels/ImportReportDialog.tsx
-msgid "This file looks incomplete or damaged, so parts of the model may be missing. If it was downloaded or copied, a fresh copy may open whole."
-msgstr "Diese Datei scheint unvollständig oder beschädigt zu sein, daher fehlen möglicherweise Teile des Modells. Wenn sie heruntergeladen oder kopiert wurde, lässt sich eine neue Kopie vielleicht vollständig öffnen."
-
 #: src/kernelErrors.ts
 msgid "This file needs a newer version of Hew than this one. Update Hew and try again."
 msgstr "Diese Datei braucht eine neuere Hew-Version als diese. Aktualisieren Sie Hew und versuchen Sie es erneut."
@@ -11758,6 +11830,14 @@ msgstr "Diese Datei braucht Hew {needs} oder neuer. Aktualisieren Sie Hew und ve
 #: src/kernelErrors.ts
 msgid "This file's geometry data is damaged and can't be opened."
 msgstr "Die Geometriedaten dieser Datei sind beschädigt, daher kann sie nicht geöffnet werden."
+
+#: src/App.tsx
+msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in a terminal, go to the folder that holds it and run the command below."
+msgstr "Der Name dieser Datei enthält Zeichen, die sich nicht sicher in einen Befehl einsetzen lassen. Benennen Sie die Datei in model.skp um, wechseln Sie dann in einem Terminal in den Ordner, der sie enthält, und führen Sie den folgenden Befehl aus."
+
+#: src/App.tsx
+msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
+msgstr "Der Name dieser Datei enthält Zeichen, die sich nicht sicher in einen Befehl einsetzen lassen. Benennen Sie die Datei in model.skp um, wechseln Sie dann in der Eingabeaufforderung in den Ordner, der sie enthält, und führen Sie den folgenden Befehl aus."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "This fillet has been changed and can't be edited. It's ordinary geometry now."

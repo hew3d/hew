@@ -799,6 +799,52 @@ fn ungrouping_a_nested_member_group_releases_its_contents_into_the_session() {
     assert_eq!(doc.node_parent(NodeId::Object(a)), Some(outer));
 }
 
+/// **The same when the nested group holds drawing**: that ungroup is one
+/// compound step (the group's line is released with it), and the
+/// session's walk must still see the released members, or they leak to
+/// the model root at close and the session group is left empty.
+#[test]
+fn ungrouping_a_nested_member_group_with_drawing_releases_its_contents_into_the_session() {
+    let mut doc = Document::new();
+    let a = build_box(&mut doc, 0.0, 0.0, 0.0, 2.0, 2.0, 1.0);
+    let b = build_box(&mut doc, 4.0, 0.0, 0.0, 6.0, 2.0, 1.0);
+    let (inner, _) = doc
+        .group_nodes(&[NodeId::Object(a), NodeId::Object(b)])
+        .expect("inner group");
+    let line = doc.add_sketch(ground());
+    doc.sketch_mut(line)
+        .expect("sketch")
+        .add_segment(Point3::new(0.0, 4.0, 0.0), Point3::new(6.0, 4.0, 0.0))
+        .expect("line");
+    doc.set_sketch_group(line, Some(inner))
+        .expect("the line joins the inner group");
+    let (outer, _) = doc
+        .group_nodes(&[NodeId::Group(inner)])
+        .expect("outer group");
+
+    doc.open_group_session(outer).expect("open outer");
+    doc.ungroup(inner).expect("ungroup the nested member group");
+    doc.close_group_session().expect("close");
+
+    assert_eq!(
+        doc.group_members(outer).expect("outer survives"),
+        vec![NodeId::Object(a), NodeId::Object(b)],
+        "the released members fold into the session group"
+    );
+    assert_eq!(doc.node_parent(NodeId::Object(a)), Some(outer));
+    assert_eq!(
+        doc.sketch_owner_group(line),
+        Some(outer),
+        "the line folds in too"
+    );
+    let saved = doc.save();
+    let back = Document::load(&saved).expect("the saved document must reopen");
+    assert!(
+        back.save() == saved,
+        "the reopened document saves the same bytes"
+    );
+}
+
 // -------------------------------------------------------------- spec 17
 
 /// **Outside operands refuse across every structural op under a group

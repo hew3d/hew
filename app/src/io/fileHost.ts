@@ -90,9 +90,10 @@ export interface ImportReport {
   textures_missing: string[]
   /** Parser recovery notes — only the SketchUp (.skp) importer populates this today. */
   warnings: string[]
-  /** A `.skp` that looks incomplete or damaged (cut short, most often) but
-   *  of which something was read: parts of the model may be missing. Set
-   *  only by the `.skp` open and import. */
+  /** Hew did not take in the whole `.skp` file: it was read only in part
+   *  (cut short, damaged inside, records the reader skips), or on an open
+   *  the document took nothing of what its root holds. Parts of the model
+   *  may be missing. Set only by the `.skp` open and import. */
   incomplete?: boolean
 }
 

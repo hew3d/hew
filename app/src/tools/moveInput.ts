@@ -234,18 +234,36 @@ export function editPolygonBuffer(buf: string, key: string, format: LengthFormat
  * the tool's min/max side count.
  */
 export function parsePolygonSideCount(buf: string): number | null {
-  const m = /^(\d+)s$/i.exec(buf)
+  const m = /^(\d+)s$/i.exec(buf.trim())
   if (m === null) return null
   const n = parseInt(m[1], 10)
   return Number.isFinite(n) ? n : null
 }
 
+const DEGREE_MARK_RE = /\s*(?:°|deg|degs|degree|degrees)$/i
+
+/** True when `key` goes on spelling a degree mark or word after the number
+ *  in `buf`: the "e" of "45deg", but not an "e" straight after "45". */
+export function continuesDegreeMark(buf: string, key: string): boolean {
+  if (key.length !== 1) return false
+  const m = /[\d.]\s*([a-z]*)$/i.exec(buf)
+  if (m === null) return false
+  if (key === '°') return m[1] === ''
+  const word = (m[1] + key).toLowerCase()
+  return 'degrees'.startsWith(word) || word === 'degs'
+}
+
+/** `buf` trimmed, without a trailing degree mark or word. */
+export function stripDegreeMark(buf: string): string {
+  return buf.trim().replace(DEGREE_MARK_RE, '')
+}
+
 /**
- * Parse the numeric buffer to a finite number, or null if the string is
- * empty, just `-`, just `.`, or not a finite number.
+ * Parse the numeric buffer to a finite number, or null unless the WHOLE
+ * buffer is one number (`parseFloat` alone would read "2,5" as 2).
  */
 export function parseDistance(buf: string): number | null {
-  if (buf === '' || buf === '-' || buf === '.' || buf === '-.') return null
+  if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(buf)) return null
   const n = parseFloat(buf)
   if (!isFinite(n)) return null
   return n
@@ -282,14 +300,16 @@ export function parseScaleOrRotate(
   buf: string,
   defaultMode: 'rotate' | 'scale',
 ): { mode: 'rotate' | 'scale'; value: number } | null {
-  const xMatch = /^(-?(?:\d+\.?\d*|\.\d+))x$/i.exec(buf)
+  const xMatch = /^(-?(?:\d+\.?\d*|\.\d+))x$/i.exec(buf.trim())
   if (xMatch !== null) {
     const n = parseFloat(xMatch[1])
     return isFinite(n) ? { mode: 'scale', value: n } : null
   }
-  const n = parseDistance(buf)
+  const angle = stripDegreeMark(buf)
+  const n = parseDistance(angle)
   if (n === null) return null
-  return { mode: defaultMode, value: n }
+  // A degree mark says rotation whatever Tab last selected.
+  return { mode: angle !== buf.trim() ? 'rotate' : defaultMode, value: n }
 }
 
 /**

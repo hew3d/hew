@@ -15,13 +15,28 @@
  * snapshot still owned by a LIVE sibling tab, `list()` pings every tab over a
  * BroadcastChannel and excludes the slots that answer.
  *
- * Guarded throughout: if IndexedDB is unavailable (privacy mode, or any
- * environment that doesn't expose it), write/clear are no-ops and reads
- * resolve empty. This module must never throw.
+ * Failures: `write`, `writeSource` and `adopt` REJECT when nothing was
+ * stored (no IndexedDB, blocked, out of space), because a swallowed write
+ * leaves the user believing there is a recovery copy when there is none.
+ * Everything else never throws: without IndexedDB, reads resolve empty and
+ * clears are no-ops.
+ *
+ * Ownership: a page changes only the records it stored or adopted itself.
+ * Whatever else sits under its tab id (left by an earlier page of the tab, or
+ * written by a duplicate of the tab, which shares the id) is someone's
+ * unrecovered work: the page takes a new id before its first write, and its
+ * clears do nothing until then.
+ *
+ * A source stored ahead of its snapshot can be left without one (the snapshot
+ * write ran out of space, or the page died in between). Nothing can recover
+ * it, but until the page that stored it is gone its snapshot may still come.
+ * Each such source names that page's Web Lock, held for as long as the page
+ * lives, and `list()` removes the sources whose lock is free. A source with
+ * no lock name (no Web Locks, or stored by an earlier release) is left alone.
  */
 
 import { normalizeRecoveryMeta } from './recoveryStore'
-import type { RecoveryListing, RecoveryMeta, RecoverySnapshot, RecoveryStore } from './recoveryStore'
+import type { RecoveryListing, RecoveryMeta, RecoverySnapshot, RecoveryStore, RecoveryWriteOptions } from './recoveryStore'
 
 const DB_NAME = 'hew-recovery'
 const STORE_NAME = 'snapshot'
@@ -32,6 +47,11 @@ const STORE_NAME = 'snapshot'
  * reading it. (No schema bump: the database stays at version 1.) */
 const SOURCE_SUFFIX = '#src'
 const sourceKey = (slot: string): string => slot + SOURCE_SUFFIX
+/** The record naming the lock of the page that stored a slot's source, kept
+ * only until the slot has a snapshot. */
+const SOURCE_PAGE_SUFFIX = '#src-page'
+const sourcePageKey = (slot: string): string => slot + SOURCE_PAGE_SUFFIX
+const PAGE_LOCK_PREFIX = 'hew-recovery-page:'
 const TAB_ID_KEY = 'hew.recovery.tab'
 const PRESENCE_CHANNEL = 'hew-recovery-presence'
 /** How long `list()` waits for live tabs to answer a presence ping. */
@@ -62,6 +82,20 @@ function tabId(): string {
     if (fallbackTabId === null) fallbackTabId = newId()
     return fallbackTabId
   }
+}
+
+/** Give this tab a new slot id, leaving whatever is stored under the old one. */
+function renewTabId(): void {
+  const fresh = newId()
+  try {
+    sessionStorage.setItem(TAB_ID_KEY, fresh)
+  } catch {
+    fallbackTabId = fresh
+  }
+}
+
+function webLocks(): LockManager | null {
+  return typeof navigator !== 'undefined' && navigator.locks !== undefined ? navigator.locks : null
 }
 
 function newId(): string {
@@ -103,17 +137,24 @@ export class WebRecoveryStore implements RecoveryStore {
   /** Responds to other tabs' presence pings so this tab's live slot is never
    * offered to them for recovery. Null where BroadcastChannel is absent. */
   private readonly presence: BroadcastChannel | null
+  /** True while what is stored under this tab's id was put there by this page
+   * (see "Ownership" above). */
+  private owns = false
+  /** The slots the last `list()` offered: what `discardAll` removes. */
+  private offered: string[] = []
+  /** The name of the lock this page holds until it is gone, once asked for;
+   * resolves null where there is no such lock to hold. */
+  private pageLock: Promise<string | null> | null = null
 
   constructor() {
     let channel: BroadcastChannel | null = null
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         channel = new BroadcastChannel(PRESENCE_CHANNEL)
-        const myId = tabId()
         channel.addEventListener('message', (e: MessageEvent) => {
           const msg = e.data as { type?: string; nonce?: string } | null
           if (msg?.type === 'ping' && typeof msg.nonce === 'string') {
-            channel?.postMessage({ type: 'alive', tabId: myId, nonce: msg.nonce })
+            channel?.postMessage({ type: 'alive', tabId: tabId(), nonce: msg.nonce })
           }
         })
       }
@@ -123,42 +164,93 @@ export class WebRecoveryStore implements RecoveryStore {
     this.presence = channel
   }
 
-  async write(bytes: Uint8Array, meta: RecoveryMeta): Promise<void> {
-    if (!hasIndexedDB()) return
-    try {
-      const db = await openDb()
-      try {
-        const tx = db.transaction(STORE_NAME, 'readwrite')
-        const record: StoredRecord = { bytes, meta }
-        tx.objectStore(STORE_NAME).put(record, tabId())
-        await txDone(tx)
-      } finally {
-        db.close()
-      }
-    } catch {
-      // Best-effort — never throw.
-    }
+  async write(bytes: Uint8Array, meta: RecoveryMeta, options?: RecoveryWriteOptions): Promise<void> {
+    const record: StoredRecord = { bytes, meta }
+    await this.readwrite(async (store) => {
+      const own = await this.writingSlot(store)
+      store.put(record, own)
+      store.delete(sourcePageKey(own))
+      if (options?.dropSource === true) store.delete(sourceKey(own))
+    })
+    this.owns = true
   }
 
   async writeSource(source: Uint8Array | null): Promise<void> {
-    if (!hasIndexedDB()) return
-    try {
-      const db = await openDb()
-      try {
-        const tx = db.transaction(STORE_NAME, 'readwrite')
-        if (source === null) tx.objectStore(STORE_NAME).delete(sourceKey(tabId()))
-        else tx.objectStore(STORE_NAME).put(source, sourceKey(tabId()))
-        await txDone(tx)
-      } finally {
-        db.close()
+    // Nothing of this page's to remove.
+    if (source === null && !this.owns) return
+    // Held before the source is stored, so no other page can find it unowned.
+    const page = source === null ? null : await this.holdPageLock()
+    await this.readwrite(async (store) => {
+      const own = await this.writingSlot(store)
+      if (source === null) {
+        store.delete(sourceKey(own))
+        store.delete(sourcePageKey(own))
+        return
       }
-    } catch {
-      // Best-effort — never throw.
+      const snapshot = await requestToPromise<unknown>(store.get(own))
+      store.put(source, sourceKey(own))
+      if (snapshot === undefined && page !== null) store.put(page, sourcePageKey(own))
+      else store.delete(sourcePageKey(own))
+    })
+    this.owns = true
+  }
+
+  private holdPageLock(): Promise<string | null> {
+    this.pageLock ??= new Promise((resolve) => {
+      const locks = webLocks()
+      if (locks === null) {
+        resolve(null)
+        return
+      }
+      const name = PAGE_LOCK_PREFIX + newId()
+      locks
+        .request(name, () => {
+          resolve(name)
+          // Never settles: the browser releases the lock with the page.
+          return new Promise<never>(() => {})
+        })
+        .catch(() => resolve(null))
+    })
+    return this.pageLock
+  }
+
+  /** The id this page may write under, taking a new one if the current one
+   * holds records the page does not own. */
+  private async writingSlot(store: IDBObjectStore): Promise<string> {
+    if (this.owns) return tabId()
+    const own = tabId()
+    const [record, source] = await Promise.all([
+      requestToPromise<unknown>(store.get(own)),
+      requestToPromise<unknown>(store.get(sourceKey(own))),
+    ])
+    // An earlier first write of this page may have committed while this one
+    // waited its turn: what is under the id is then this page's.
+    if (this.owns) return tabId()
+    if (record !== undefined || source !== undefined) renewTabId()
+    return tabId()
+  }
+
+  /** Run `work` in one read-write transaction: all of it is stored, or the
+   * returned promise rejects and none of it is. */
+  private async readwrite(work: (store: IDBObjectStore) => void | Promise<void>): Promise<void> {
+    if (!hasIndexedDB()) throw new Error('IndexedDB is unavailable')
+    const db = await openDb()
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      const done = txDone(tx)
+      await Promise.all([done, work(tx.objectStore(STORE_NAME))])
+    } finally {
+      db.close()
     }
   }
 
   async list(): Promise<RecoveryListing[]> {
     if (!hasIndexedDB()) return []
+    try {
+      await this.removeAbandonedSources()
+    } catch {
+      // Only tidying: what stays is looked at again next time.
+    }
     let entries: { slot: string; meta: RecoveryMeta }[] = []
     try {
       const db = await openDb()
@@ -170,7 +262,7 @@ export class WebRecoveryStore implements RecoveryStore {
         entries = keys.flatMap((k, i) => {
           const key = String(k)
           const record = records[i]
-          // A source record (`<slot>#src`) is not a snapshot.
+          // Neither a source record nor the note of its page is a snapshot.
           if (key.endsWith(SOURCE_SUFFIX) || record?.meta === undefined) return []
           return [{ slot: key, meta: normalizeRecoveryMeta(record.meta) }]
         })
@@ -180,12 +272,57 @@ export class WebRecoveryStore implements RecoveryStore {
     } catch {
       return []
     }
+    // A reload keeps the tab id, so this tab can be offered the snapshot in
+    // its own slot. Move to a new id, so that slot is an orphan like any
+    // other and recovering it re-homes it.
+    if (!this.owns && entries.some((e) => e.slot === tabId())) renewTabId()
     // Exclude slots owned by a currently-live tab (its own in-progress
     // document), so only orphaned (crashed/closed) snapshots are offered.
     const live = await this.liveTabs()
-    return entries
+    const offered = entries
       .filter((e) => !live.has(e.slot))
       .sort((a, b) => b.meta.savedAt - a.meta.savedAt)
+    this.offered = offered.map((e) => e.slot)
+    return offered
+  }
+
+  /** Remove each source that has no snapshot and whose page is gone (see the
+   * top of this file). */
+  private async removeAbandonedSources(): Promise<void> {
+    const locks = webLocks()
+    if (locks === null) return
+    const named: { slot: string; page: string }[] = []
+    const db = await openDb()
+    try {
+      const store = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME)
+      // Keys first, then the values of the note records alone: snapshots and
+      // sources are never read here.
+      const keys = await requestToPromise<IDBValidKey[]>(store.getAllKeys())
+      const noteKeys = keys.filter((k) => String(k).endsWith(SOURCE_PAGE_SUFFIX))
+      const pages = await Promise.all(noteKeys.map((k) => requestToPromise<unknown>(store.get(k))))
+      noteKeys.forEach((k, i) => {
+        const page = pages[i]
+        if (typeof page !== 'string') return
+        named.push({ slot: String(k).slice(0, -SOURCE_PAGE_SUFFIX.length), page })
+      })
+    } finally {
+      db.close()
+    }
+    for (const { slot, page } of named) {
+      await locks.request(page, { ifAvailable: true }, async (lock) => {
+        if (lock === null) return
+        await this.readwrite(async (store) => {
+          // Looked at again inside the transaction that removes.
+          const [snapshot, current] = await Promise.all([
+            requestToPromise<unknown>(store.get(slot)),
+            requestToPromise<unknown>(store.get(sourcePageKey(slot))),
+          ])
+          if (snapshot !== undefined || current !== page) return
+          store.delete(sourceKey(slot))
+          store.delete(sourcePageKey(slot))
+        })
+      })
+    }
   }
 
   /** Ping every tab and collect the ids that answer within the window. */
@@ -221,17 +358,12 @@ export class WebRecoveryStore implements RecoveryStore {
     try {
       const db = await openDb()
       try {
-        const tx = db.transaction(STORE_NAME, 'readwrite')
-        const store = tx.objectStore(STORE_NAME)
-        const record = await requestToPromise<StoredRecord | undefined>(store.get(slot))
+        const store = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME)
+        const [record, source] = await Promise.all([
+          requestToPromise<StoredRecord | undefined>(store.get(slot)),
+          requestToPromise<Uint8Array | undefined>(store.get(sourceKey(slot))),
+        ])
         if (record == null) return null
-        const source = await requestToPromise<Uint8Array | undefined>(store.get(sourceKey(slot)))
-        // Re-home: delete the adopted slot so it is never re-offered — this
-        // tab's own future autosaves write under its own id (the caller
-        // re-writes the source under it too).
-        store.delete(slot)
-        store.delete(sourceKey(slot))
-        await txDone(tx)
         return { bytes: record.bytes, meta: normalizeRecoveryMeta(record.meta), source: source ?? null }
       } finally {
         db.close()
@@ -241,37 +373,58 @@ export class WebRecoveryStore implements RecoveryStore {
     }
   }
 
+  async adopt(slot: string): Promise<void> {
+    if (this.owns && slot === tabId()) return
+    let moved = false
+    // One transaction: the copy exists under the old id or the new one at
+    // every moment.
+    await this.readwrite(async (store) => {
+      const [record, source] = await Promise.all([
+        requestToPromise<StoredRecord | undefined>(store.get(slot)),
+        requestToPromise<Uint8Array | undefined>(store.get(sourceKey(slot))),
+      ])
+      if (record == null) return
+      const own = await this.writingSlot(store)
+      store.delete(slot)
+      store.delete(sourceKey(slot))
+      store.delete(sourcePageKey(slot))
+      store.delete(sourcePageKey(own))
+      store.put(record, own)
+      if (source === undefined) store.delete(sourceKey(own))
+      else store.put(source, sourceKey(own))
+      moved = true
+    })
+    if (moved) this.owns = true
+  }
+
   async clear(): Promise<void> {
-    if (!hasIndexedDB()) return
+    if (!this.owns) return
     try {
-      const db = await openDb()
-      try {
-        const tx = db.transaction(STORE_NAME, 'readwrite')
-        tx.objectStore(STORE_NAME).delete(tabId())
-        tx.objectStore(STORE_NAME).delete(sourceKey(tabId()))
-        await txDone(tx)
-      } finally {
-        db.close()
-      }
+      await this.remove([tabId()])
+      this.owns = false
     } catch {
       // Best-effort — never throw.
     }
   }
 
   async discardAll(): Promise<void> {
-    if (!hasIndexedDB()) return
     try {
-      const db = await openDb()
-      try {
-        const tx = db.transaction(STORE_NAME, 'readwrite')
-        tx.objectStore(STORE_NAME).clear()
-        await txDone(tx)
-      } finally {
-        db.close()
-      }
+      await this.remove(this.offered)
+      this.offered = []
     } catch {
       // Best-effort — never throw.
     }
+  }
+
+  /** Remove the snapshots in `slots`, with their sources. */
+  private remove(slots: string[]): Promise<void> {
+    return this.readwrite((store) => {
+      for (const slot of slots) {
+        store.delete(slot)
+        store.delete(sourceKey(slot))
+        store.delete(sourcePageKey(slot))
+      }
+    })
   }
 }
 
@@ -279,5 +432,7 @@ function txDone(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error ?? new Error('transaction failed'))
+    // Running out of space aborts the transaction without an error event.
+    tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'))
   })
 }

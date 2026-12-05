@@ -1184,6 +1184,37 @@ describe('makeLabelFor — sketches', () => {
   })
 })
 
+// A free drawing has no per-unit Outliner row, so the breadcrumb, the
+// Selection path and the hover line fall back to naming the ref itself.
+describe('makeLabelFor — a drawn curve with no listed label', () => {
+  const PLANE = '{"plane":[0,0,7,0,0,1]}'
+  const pts = Array.from({ length: 6 }, (_v, i) => [Math.cos((i * Math.PI) / 3), Math.sin((i * Math.PI) / 3), 7])
+  const edges = (circle: boolean) => pts.map((a, i) => ({
+    key: hex(100 + i), a, b: pts[(i + 1) % 6], store: { kind: 'free', sketch: 4 },
+    curve: circle ? { center: [0, 0, 7], radius: 1 } : null,
+  }))
+  const scene = (kind: 'circle' | 'polygon') => ({
+    group_name: () => undefined,
+    object_name: () => undefined,
+    instance_name: () => undefined,
+    instance_def: () => undefined,
+    component_name: () => undefined,
+    plane_units_json: () => JSON.stringify({
+      units: [{
+        key: hex(10),
+        edges: edges(kind === 'circle'),
+        curves: [{ key: hex(20), curve_key: hex(30), kind, center: [0, 0, 7], radius: 1, edges: edges(false).map((e) => e.key) }],
+      }],
+      regions: [],
+    }),
+  })
+  it.each([['circle', 'Circle'], ['polygon', 'Polygon']] as const)('names a %s as the drawing does, not "Curve"', (kind, word) => {
+    const drawing = { byObject: new Map(), free: [], outside: [], labels: new Map<string, string>() }
+    const label = makeLabelFor(scene(kind), new Map(), new Map(), () => drawing)
+    expect(label(dr('draft-curve', PLANE, 30))).toBe(word)
+  })
+})
+
 describe('placementLabel', () => {
   const scene = (opts: {
     linked: boolean

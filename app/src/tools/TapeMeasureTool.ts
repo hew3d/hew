@@ -205,8 +205,9 @@ import type { Tool, Snap, EditContext, SnapConstraint } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, arrowToAxis, axisLockColorName, axisLockColorNameCapitalized } from './moveInput'
+import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { displayedLength, isFreePick } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { planeFromSketch, axisDrawPlane, isPointOnDrawPlane, SketchPickCache, GROUND_PLANE_EPS, type DrawPlane } from './drawPlane'
 import { getDrawingAxes } from './drawingAxes'
 import type { V3 } from '../viewport/geoHelpers'
@@ -1257,6 +1258,12 @@ export class TapeMeasureTool implements Tool {
     }
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // A pending rescale confirmation: Escape is the dialog's "Cancel" —
@@ -1315,13 +1322,14 @@ export class TapeMeasureTool implements Tool {
       // doesn't own arrow keys once `typed !== ''` (only Enter/digit/unit-
       // suffix/Backspace are), so the guard below just returns.
       if (this.typed !== '') {
-        if (!this._idleCapturesKey(ev.key)) return
+        if (!this._idleCapturesKey(ev.key) && !extendsEntry(this.typed, ev.key)) return
         if (ev.key === 'Enter') {
           const meters = parseLengthToMeters(this.typed)
           if (meters !== null) this._armRescaleFromRecall(meters)
+          else this._refuse(this.typed)
           return
         }
-        this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+        this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
         if (this.typed === '') {
           // Buffer fully backspaced away — restore the frozen original reading.
           this._pushReadout(formatLength(this._recall!.dist), true)
@@ -1346,7 +1354,7 @@ export class TapeMeasureTool implements Tool {
       // untouched. `typed === ''` here (the branch above already returned
       // otherwise), so this only ever OPENS a fresh buffer with a digit/`.`.
       if (!this._idleCapturesKey(ev.key)) return
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       this._pushReadout(this._typedReadout(), false)
       return
     }
@@ -1417,14 +1425,13 @@ export class TapeMeasureTool implements Tool {
 
     if (ev.key === 'Enter') {
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) {
-        this._commitFromTyped(meters)
-      }
+      if (meters !== null) this._commitFromTyped(meters)
+      else if (this.typed !== '') this._refuse(this.typed)
       return
     }
 
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       this._pushReadout(this._typedReadout(), false)
     }
   }
@@ -1432,7 +1439,7 @@ export class TapeMeasureTool implements Tool {
   /** The typed-buffer readout, suffixed for metric formats (imperial tokens
    * like `'`/`"` are already visible in the buffer itself). */
   private _typedReadout(): string {
-    return typedReadout(this.typed)
+    return typedLengthReadout(this.typed)
   }
 
   cancel(): void {

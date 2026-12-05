@@ -91,8 +91,9 @@ import { circlePolygonGround, circlePolygonFace, facePlaneBasis } from '../viewp
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { displayedLength, isFreePick } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { editPolygonBuffer, isPolygonInputKey, parsePolygonSideCount, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
+import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import type { SketchTarget } from './sketchGesture'
@@ -976,6 +977,12 @@ export class PolygonTool implements Tool {
     }
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // Esc from idle forgets the points the cursor rested on (design §3.2).
@@ -1010,21 +1017,23 @@ export class PolygonTool implements Tool {
       // Idle retype window (see `RetypeSpec`): the keys `capturesKey` admits
       // edit the buffer; Enter redraws the just-committed polygon — `Ns`
       // with a new side count, a length with a new circumradius.
-      if (this.retype.isOpen && this.capturesKey(ev.key)) {
+      if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
         if (ev.key === 'Enter') {
           const buf = this.typed
-          this.typed = ''
-          this.onMeasurementCb('')
           const n = parsePolygonSideCount(buf)
-          if (n !== null) {
-            this._retypeSides(clampSides(n))
+          const meters = n === null ? parseLengthToMeters(buf) : null
+          const refusal = n === null && meters === null ? refusalFor(buf) : null
+          if (refusal !== null) {
+            this.onToast(refusal) // the entry stays, for Backspace to correct
             return
           }
-          const meters = parseLengthToMeters(buf)
-          if (meters !== null) this._retypeRadius(Math.abs(meters))
+          this.typed = ''
+          this.onMeasurementCb('')
+          if (n !== null) this._retypeSides(clampSides(n))
+          else if (meters !== null) this._retypeRadius(Math.abs(meters))
           return
         }
-        this.typed = editPolygonBuffer(this.typed, ev.key, getLengthUnit())
+        this.typed = typeInto(this.typed, ev.key, (b, k) => editPolygonBuffer(b, k, getLengthUnit()))
         this.onMeasurementCb(this.typed === '' ? '' : this._typedReadout())
         return
       }
@@ -1119,16 +1128,15 @@ export class PolygonTool implements Tool {
 
       // Otherwise, a length — the circumradius.
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) {
-        this._commitTyped(meters)
-      }
+      if (meters !== null) this._commitTyped(meters)
+      else this._refuse(this.typed)
       return
     }
 
     // Feed digits, dot, separators, explicit-unit tokens, `s`, Backspace
     // into the buffer.
-    if (isPolygonInputKey(ev.key)) {
-      this.typed = editPolygonBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isPolygonInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editPolygonBuffer(b, k, getLengthUnit()))
       this.onMeasurementCb(this._typedReadout())
     }
   }
@@ -1182,7 +1190,7 @@ export class PolygonTool implements Tool {
    *  a bare trailing number — it isn't one. */
   private _typedReadout(): string {
     if (parsePolygonSideCount(this.typed) !== null) return this.typed
-    return typedReadout(this.typed)
+    return typedLengthReadout(this.typed)
   }
 
   /** Report the live circumradius measurement from center to the cursor. */

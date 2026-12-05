@@ -76,8 +76,9 @@ async function buildProfileAndPath(page: Page): Promise<void> {
   await page.keyboard.type('0.6,0.6')
   await page.keyboard.press('Enter')
   await page.keyboard.press(' ')
-  await clickWorld(page, [0, 0.4, 0]) // bottom edge of the square
-  await page.waitForFunction(() => window.__hew_test!.getSelection().length === 1)
+  const bottom = await pagePoint(page, [0, 0.4, 0]) // bottom edge of the square
+  await page.mouse.click(bottom.x, bottom.y, { clickCount: 3 }) // the whole square
+  await page.waitForFunction(() => window.__hew_test!.getSelection()[0]?.kind === 'draft-island')
   await page.keyboard.press('q')
   await page.keyboard.press('ArrowRight') // lock X
   await clickWorld(page, [0, 0, 0])

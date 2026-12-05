@@ -82,6 +82,10 @@ impl Host for RehearsalHost<'_> {
         self.live.working_document_path()
     }
 
+    fn document_source_path(&self) -> Option<&str> {
+        self.live.document_source_path()
+    }
+
     fn selection(&self) -> Result<SelectionState, Refusal> {
         self.live.selection()
     }

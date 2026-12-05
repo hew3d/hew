@@ -116,6 +116,9 @@ pub(crate) enum ReplyEvent {
     Started,
     /// `hew://api-reply`: the frame's reply.
     Reply(String),
+    /// `hew://api-queued`: the window holds the frame behind a plugin
+    /// command.
+    Queued,
 }
 
 /// Reads one of the two reply-channel events (`hew://api-reply`,
@@ -135,24 +138,36 @@ pub(crate) fn route_reply_event(event: &str, payload: &str) -> Option<(u32, Repl
     }
 }
 
+/// Reads a `hew://api-queued` payload into the connection whose frame the
+/// window is holding; `None` for a payload that does not parse.
+pub(crate) fn route_queued_event(payload: &str) -> Option<(u32, ReplyEvent)> {
+    let p = serde_json::from_str::<ConnIdPayload>(payload).ok()?;
+    Some((p.conn_id, ReplyEvent::Queued))
+}
+
 /// Registers the reply channel's listeners: the webview calls back into
 /// Rust with a plain `emit` (no Tauri command), and these are the only
-/// places that ever drain `pending_replies`. A reply takes the waiting
-/// slot; a start leaves it for the reply that follows.
+/// places that ever feed a `pending_replies` slot. The waiter removes its
+/// slot when it is done with it.
 fn listen_for_replies(app: &AppHandle) {
-    for event in ["hew://api-reply", "hew://api-started"] {
+    for event in ["hew://api-reply", "hew://api-started", "hew://api-queued"] {
         let handle = app.clone();
         app.listen_any(event, move |e| {
-            let Some((conn_id, reply)) = route_reply_event(event, e.payload()) else {
+            let routed = if event == "hew://api-queued" {
+                route_queued_event(e.payload())
+            } else {
+                route_reply_event(event, e.payload())
+            };
+            let Some((conn_id, reply)) = routed else {
                 return;
             };
             let state = handle.state::<LiveApi>();
-            let mut pending = state.pending_replies.lock().expect("pending_replies mutex");
-            let tx = match reply {
-                ReplyEvent::Started => pending.get(&conn_id).cloned(),
-                ReplyEvent::Reply(_) => pending.remove(&conn_id),
-            };
-            drop(pending);
+            let tx = state
+                .pending_replies
+                .lock()
+                .expect("pending_replies mutex")
+                .get(&conn_id)
+                .cloned();
             if let Some(tx) = tx {
                 let _ = tx.send(reply);
             }
@@ -173,8 +188,8 @@ pub(crate) struct LiveApi {
     /// Absent = detached (the document's window closed, §4.2).
     pub(crate) conn_window: Mutex<HashMap<u32, String>>,
     /// One slot per frame currently awaiting its `hew://api-reply` — filled
-    /// just before emitting `hew://api-frame`, drained by the global reply
-    /// listener registered in `start`.
+    /// just before emitting `hew://api-frame`, fed by the global reply
+    /// listeners registered in `start`, removed by the waiter.
     pub(crate) pending_replies: Mutex<HashMap<u32, mpsc::Sender<ReplyEvent>>>,
     /// The document registry (ids, client labels, dirty marks).
     pub(crate) docs: Mutex<crate::live_router::DocState>,

@@ -81,7 +81,8 @@ import {
 } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { extendsEntry, refusalFor, typeInto } from './typedEntry'
+import { parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
@@ -293,6 +294,12 @@ export class SliceTool implements Tool {
     this._commitAtCursor()
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // First Esc clears a typed offset, then the plane lock (back to
@@ -344,16 +351,15 @@ export class SliceTool implements Tool {
 
     if (ev.key === 'Enter') {
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) {
-        this._commitFromTyped(meters)
-      }
+      if (meters !== null) this._commitFromTyped(meters)
+      else if (this.typed !== '') this._refuse(this.typed)
       return
     }
 
     // Only a digit, `.` or `-` opens the buffer (see `capturesKey`); a stray
     // letter or space reaching here with nothing typed is not input.
-    if (this.capturesKey(ev.key) && ev.key !== 'Enter') {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if ((this.capturesKey(ev.key) && ev.key !== 'Enter') || extendsEntry(this.typed, ev.key)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       this.onMeasurementCb(this._typedReadout())
       this._refreshPreview()
     }
@@ -362,7 +368,7 @@ export class SliceTool implements Tool {
   /** The typed-buffer readout, suffixed for metric formats (imperial tokens
    * like `'`/`"` are already visible in the buffer itself). */
   private _typedReadout(): string {
-    return typedReadout(this.typed)
+    return typedLengthReadout(this.typed)
   }
 
   cancel(): void {

@@ -162,6 +162,16 @@ export type PastePlan =
    *  when the paste must stand on its own. */
   | { kind: 'plain'; origin: string | undefined }
 
+/**
+ * The origin an independent paste passes to the kernel. No copy carries it,
+ * so nothing links; the insert still counts as a clipboard paste, which is
+ * what draws the copied drawing (an insert without an origin is a Library
+ * insert and skips it).
+ */
+export function independentPasteOrigin(nonce: string): string {
+  return `${nonce}:independent`
+}
+
 export function planPaste(
   mode: PasteMode,
   preferLinked: boolean,

@@ -48,6 +48,7 @@ import {
   commitSelectionTransform,
   copyOwnersAndDrawing,
   dropRidingDrafts,
+  transformedEdges,
   inHistoryBracket,
 } from './transformSelection'
 import { reflectionAffine, type Affine } from './transformMath'
@@ -126,7 +127,7 @@ export function flipSelectionBounds(
       // Drawn shapes report world coordinates already.
       const r = resolveDraft(wasmScene, node)
       if (r === null || r.unit === null) continue
-      for (const e of r.unit.edges) {
+      for (const e of transformedEdges(r, node)) {
         addPoint([e.a[0], e.a[1], e.a[2]])
         addPoint([e.b[0], e.b[1], e.b[2]])
       }

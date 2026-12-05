@@ -1683,3 +1683,51 @@ describe('PositionTextureTool — tilted face: pins on the tile lattice, near th
     expect(blueUv[1]).toBeCloseTo(pinUv[1] + 1, 6)
   })
 })
+
+describe('PositionTextureTool — keys that used to work still do', () => {
+  it.each(['x', ';'])('a stray %j does not open an entry: Enter closes the session', (stray) => {
+    const { tool, onToast } = makeTool(texturedFixtureScene())
+    enterIdle(tool)
+    tool.onKey(keyEvent(stray))
+    tool.onKey(keyEvent('Enter'))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(tool.capturesKey('Enter')).toBe(false)
+  })
+
+  it('45° rotates', () => {
+    const scene = texturedFixtureScene()
+    const { tool, onToast } = makeTool(scene)
+    enterIdle(tool)
+    for (const key of ['4', '5', '°', 'Enter', 'Enter']) tool.onKey(keyEvent(key))
+    expect(onToast).not.toHaveBeenCalled()
+    expect((absOf(committedFrame(scene)).angle * 180) / Math.PI).toBeCloseTo(45, 6)
+  })
+})
+
+describe('PositionTextureTool — a degree word typed mid-entry', () => {
+  /** The Viewport's routing: a key the tool does not capture belongs to the
+   *  keymap, where "e" is the Eraser. */
+  const press = (tool: PositionTextureTool, key: string) => {
+    expect(tool.capturesKey(key)).toBe(true)
+    tool.onKey(keyEvent(key))
+  }
+
+  it.each(['45deg', '45degs', '45degrees', '45DEG', '45°'])('%s is captured to the end and rotates', (text) => {
+    const scene = texturedFixtureScene()
+    const { tool, onToast } = makeTool(scene)
+    enterIdle(tool)
+    for (const key of text) press(tool, key)
+    press(tool, 'Enter')
+    press(tool, 'Enter')
+    expect(onToast).not.toHaveBeenCalled()
+    expect((absOf(committedFrame(scene)).angle * 180) / Math.PI).toBeCloseTo(45, 6)
+  })
+
+  it('leaves the same letters to the shortcuts anywhere else', () => {
+    const { tool } = makeTool(texturedFixtureScene())
+    enterIdle(tool)
+    for (const key of ['d', 'e', 'g', 'r', 's', '°']) expect(tool.capturesKey(key)).toBe(false)
+    press(tool, '4')
+    for (const key of ['e', 'g', 'r', 's', 'q']) expect(tool.capturesKey(key)).toBe(false)
+  })
+})

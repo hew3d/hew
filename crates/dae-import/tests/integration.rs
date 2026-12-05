@@ -1212,3 +1212,33 @@ fn asset_without_created_and_modified_still_imports() {
     let (report, _) = doc.ingest(scene, Vec::new()).expect("ingest");
     assert_eq!(report.objects_created, 1);
 }
+
+/// A mesh whose every face is a zero-area sliver heals to nothing. It must
+/// not vanish without a word: the import report would read only "No
+/// objects were created." with no reason.
+#[test]
+fn mesh_of_only_collinear_slivers_is_reported() {
+    let positions = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+        Point3::new(2.0, 1.0, 0.0),
+    ];
+    let faces = vec![vec![0, 1, 2], vec![3, 4, 5]];
+    let DaeScene {
+        scene,
+        textures_missing,
+        warnings,
+        ..
+    } = import(&emit_minimal_dae(&positions, &faces), &empty_images()).expect("import");
+    let mut doc = Document::new();
+    let (report, _) = doc.ingest(scene, textures_missing).expect("ingest");
+    assert_eq!(report.objects_created, 0, "nothing in this mesh can build");
+    assert_eq!(
+        warnings,
+        ["'N' was left out because none of its faces could be built"]
+    );
+    assert!(report.skipped.is_empty());
+}

@@ -68,8 +68,9 @@ import { circlePolygonGround, circlePolygonFace, facePlaneBasis } from '../viewp
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
 import { displayedLength, isFreePick } from './displayedValue'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { editLengthBuffer, isLengthInputKey, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
+import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
@@ -967,6 +968,12 @@ export class CircleTool implements Tool {
     }
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // Esc from idle forgets the points the cursor rested on (design §3.2).
@@ -1000,15 +1007,21 @@ export class CircleTool implements Tool {
     if (!this.capturingInput()) {
       // Idle retype window (see `RetypeSpec`): the keys `capturesKey` admits
       // edit the buffer; Enter resizes the just-committed circle.
-      if (this.retype.isOpen && this.capturesKey(ev.key)) {
+      if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
         if (ev.key === 'Enter') {
-          const meters = parseLengthToMeters(this.typed)
+          const buf = this.typed
+          const meters = parseLengthToMeters(buf)
+          const refusal = meters === null ? refusalFor(buf) : null
+          if (refusal !== null) {
+            this.onToast(refusal) // the entry stays, for Backspace to correct
+            return
+          }
           this.typed = ''
           this.onMeasurementCb('')
           if (meters !== null) this._retypeRadius(Math.abs(meters))
           return
         }
-        this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+        this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
         this.onMeasurementCb(this.typed === '' ? '' : this._typedReadout())
         return
       }
@@ -1086,15 +1099,14 @@ export class CircleTool implements Tool {
     if (ev.key === 'Enter') {
       if (this.typed === '') return
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) {
-        this._commitTyped(meters)
-      }
+      if (meters !== null) this._commitTyped(meters)
+      else this._refuse(this.typed)
       return
     }
 
     // Feed digits, dot, separators, Backspace into the buffer
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       this.onMeasurementCb(this._typedReadout())
     }
   }
@@ -1146,7 +1158,7 @@ export class CircleTool implements Tool {
   /** The typed-buffer readout, suffixed for metric formats (imperial tokens
    * like `'`/`"` are already visible in the buffer itself). */
   private _typedReadout(): string {
-    return typedReadout(this.typed)
+    return typedLengthReadout(this.typed)
   }
 
   /** Report the live radius measurement from center to the cursor. */

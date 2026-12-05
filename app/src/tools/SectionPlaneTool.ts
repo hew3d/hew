@@ -85,7 +85,8 @@ import { facePlaneBasis, projectRayOntoAxis, rayPlaneIntersect, type V3 } from '
 import { createSectionPlane, offsetSectionPlane, type SectionPlane } from '../viewport/sectionManager'
 import type { SectionWidgetCoverage } from '../viewport/SceneRenderer'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 
 export type OnSectionPlace = (origin: V3, normal: V3) => void
 export type OnSectionOffsetPreview = (plane: SectionPlane) => void
@@ -316,6 +317,12 @@ export class SectionPlaneTool implements Tool {
     this.onPlace(origin, normal)
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -333,17 +340,18 @@ export class SectionPlaneTool implements Tool {
     if (ev.key === 'Enter') {
       const meters = parseLengthToMeters(this.typed)
       if (meters !== null) this._commitOffsetFromTyped(meters)
+      else if (this.typed !== '') this._refuse(this.typed)
       return
     }
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       this.onMeasurementCb(this._typedReadout())
     }
   }
 
   /** The typed-buffer readout, suffixed for metric formats. */
   private _typedReadout(): string {
-    return typedReadout(this.typed)
+    return typedLengthReadout(this.typed)
   }
 
   cancel(): void {

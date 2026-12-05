@@ -85,8 +85,8 @@ export class ReportThread extends DurableObject<BugIntakeEnv> {
   }
 
   /** RPC — admin detail page. */
-  adminView(now: number): Promise<ThreadAdminView | null> {
-    return this.store_.adminView(now)
+  adminView(now: number, record?: boolean): Promise<ThreadAdminView | null> {
+    return this.store_.adminView(now, record)
   }
 
   /** RPC — every message, in `seq` order (see `ThreadStore.peek`). */

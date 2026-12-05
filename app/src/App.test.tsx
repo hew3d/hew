@@ -326,19 +326,23 @@ vi.mock('./io/savePanel', async (importOriginal) => {
 // installed once at hoist time.
 const recoveryState = vi.hoisted(() => ({
   listings: [] as { slot: string; meta: { version: 1; savedAt: number; name: string; path: string | null } }[],
-  write: vi.fn(async (_bytes: Uint8Array, _meta: unknown) => {}),
+  write: vi.fn(async (_bytes: Uint8Array, _meta: unknown, _options?: unknown) => {}),
   clear: vi.fn(async () => {}),
   writeSource: vi.fn(async (_source: Uint8Array | null) => {}),
   claim: vi.fn(async (_slot: string): Promise<unknown> => null),
+  adopt: vi.fn(async (_slot: string) => {}),
+  made: 0,
 }))
 vi.mock('./io/recoveryStore', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./io/recoveryStore')>()
   return {
     ...actual,
     makeRecoveryStore: () => ({
+      made: ++recoveryState.made,
       write: recoveryState.write,
       list: async () => recoveryState.listings,
       claim: recoveryState.claim,
+      adopt: recoveryState.adopt,
       clear: recoveryState.clear,
       discardAll: async () => {},
       writeSource: recoveryState.writeSource,
@@ -430,6 +434,7 @@ beforeEach(() => {
   recoveryState.write.mockReset().mockResolvedValue(undefined)
   recoveryState.clear.mockReset().mockResolvedValue(undefined)
   recoveryState.claim.mockReset().mockResolvedValue(null)
+  recoveryState.adopt.mockReset().mockResolvedValue(undefined)
 })
 
 /**
@@ -2247,8 +2252,49 @@ describe('App — unified Open dialog', () => {
     // The crash screen gets the explanation; the capture reads like the hook's.
     expect(getKernelStop()?.headline).toBe('This model is too large for Hew to open')
     expect(getKernelStop()?.detail).toMatch(/opening Big\.hew \(1\.0 KB\)/)
+    // The command-line route converts a .skp; a .hew has nothing to convert.
+    expect(getKernelStop()?.route).toBeUndefined()
     expect(getPanicCapture()?.message).toBe('Out of memory opening Big.hew (1.0 KB); kernel memory 4095.9 MB')
     expect(getPanicCapture()?.recording).toBeNull()
+    delete (globalThis as { __hewLastPanic?: unknown }).__hewLastPanic
+    clearKernelStop()
+  })
+
+  it('an out-of-memory open of a .skp names the hew-cli route, with a command to run', async () => {
+    clearOpenAttempt()
+    clearKernelStop()
+    delete (globalThis as { __hewLastPanic?: unknown }).__hewLastPanic
+    vi.mocked(kernelMemoryBytes).mockReturnValue(4095.9 * 1024 * 1024)
+    const scene = mockScene as unknown as Record<string, unknown>
+    scene.open_skp_begin = vi.fn(() => {
+      throw new WebAssembly.RuntimeError('unreachable')
+    })
+    vi.mocked(fakeFileHost.openAny).mockResolvedValue({
+      kind: 'skp',
+      name: 'Theater.SKP',
+      bytes: new Uint8Array(1024),
+      handle: null,
+    })
+    const panicEvent = vi.fn()
+    window.addEventListener(KERNEL_PANIC_EVENT, panicEvent)
+
+    try {
+      await renderAndLoad()
+      triggerOpen()
+      await waitFor(() => expect(panicEvent).toHaveBeenCalledTimes(1))
+    } finally {
+      window.removeEventListener(KERNEL_PANIC_EVENT, panicEvent)
+      vi.mocked(kernelMemoryBytes).mockReturnValue(null)
+      delete scene.open_skp_begin
+    }
+
+    // The web build shows this too, so the copy says where hew-cli comes from.
+    const route = getKernelStop()?.route
+    expect(route?.text).toMatch(/hew-cli, a command-line program that comes with the Hew desktop app/)
+    expect(route?.text).toContain('https://github.com/hew3d/hew/blob/main/docs/API_GUIDE.md#install-hew-cli')
+    expect(route?.command).toBe(`hew-cli dispatch hew.doc.save '{"path":"Theater.hew"}' --file 'Theater.SKP'`)
+    // The command names the file, so nothing asks the user to edit it.
+    expect(route?.text).not.toMatch(/model/)
     delete (globalThis as { __hewLastPanic?: unknown }).__hewLastPanic
     clearKernelStop()
   })
@@ -2674,6 +2720,75 @@ describe('App — unified Open dialog', () => {
         await waitFor(() => expect(api.applyCameraState).toHaveBeenCalledWith(kept))
         expect(api.zoomExtents).not.toHaveBeenCalled()
         expect(screen.queryByRole('dialog', { name: 'Open report' })).not.toBeInTheDocument()
+      })
+
+      describe('that opened only in part', () => {
+        const partial = { ...report, incomplete: true }
+        beforeEach(() => {
+          scene.open_skp_begin = vi.fn(() => ({ phase: 'done', done: 0, total: 0, report: partial }))
+          scene.open_skp_step = vi.fn(() => ({ phase: 'done', done: 0, total: 0, report: partial }))
+          scene.save_skp = vi.fn(() => ({ bytes: new Uint8Array([1]), simplified: [], writer_notes: [] }))
+          vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({
+            kind: 'skp',
+            name: 'house.skp',
+            bytes: new Uint8Array([8, 8]),
+            handle: savedHandle,
+          })
+        })
+        afterEach(() => {
+          delete scene.save_skp
+        })
+        const openAndDismiss = async () => {
+          await renderAndLoad()
+          triggerOpen()
+          const opened = await screen.findByRole('dialog', { name: 'Open report' })
+          fireEvent.click(within(opened).getByRole('button', { name: /^ok$/i }))
+          await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open report' })).not.toBeInTheDocument())
+        }
+
+        it('says Save will not write over the original file', async () => {
+          await renderAndLoad()
+          triggerOpen()
+          const opened = await screen.findByRole('dialog', { name: 'Open report' })
+          expect(opened.textContent).toMatch(/couldn’t read all of this file/)
+          expect(opened.textContent).toMatch(/won’t save over the original file/)
+        })
+
+        it('Save asks where to put the document and never writes the original', async () => {
+          await openAndDismiss()
+          fireEvent.keyDown(window, { key: 's', code: 'KeyS', ctrlKey: true })
+          expect(await screen.findByRole('dialog', { name: /^save as$/i })).toBeInTheDocument()
+          expect(fakeFileHost.save).not.toHaveBeenCalled()
+        })
+
+        it('a revert that finds the file cut short since says so and gives up the binding', async () => {
+          const whole = { phase: 'done', done: 0, total: 0, report }
+          scene.open_skp_begin = vi.fn().mockReturnValueOnce(whole).mockReturnValue({ ...whole, report: partial })
+          await openAndDismiss()
+          dirtyIt()
+          await confirmRevert()
+          const opened = await screen.findByRole('dialog', { name: 'Open report' })
+          fireEvent.click(within(opened).getByRole('button', { name: /^ok$/i }))
+          fireEvent.keyDown(window, { key: 's', code: 'KeyS', ctrlKey: true })
+          expect(await screen.findByRole('dialog', { name: /^save as$/i })).toBeInTheDocument()
+          expect(fakeFileHost.save).not.toHaveBeenCalled()
+        })
+
+        it('the recovery copy of it is not bound to the original file', async () => {
+          await openAndDismiss()
+          recoveryState.write.mockClear()
+          vi.useFakeTimers()
+          try {
+            dirtyIt()
+            await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS + 100))
+          } finally {
+            vi.useRealTimers()
+          }
+          expect(recoveryState.write).toHaveBeenCalled()
+          const meta = recoveryState.write.mock.calls.at(-1)?.[1] as { path: string | null; format: string; name: string }
+          expect(meta.path).toBeNull()
+          expect(meta.name).toBe('house')
+        })
       })
 
       it('announces the opened .skp once, with its name and path, not the blank placeholder', async () => {
@@ -4348,6 +4463,47 @@ describe('App — welcome screen', () => {
     expect(screen.queryAllByText(/can’t save over the original file/)).toHaveLength(notes)
   })
 
+  describe('a recovered snapshot is re-homed only once it has loaded', () => {
+    const meta = { version: 1 as const, savedAt: Date.now(), name: 'Crashed Doc', path: null }
+    const claimed = (byte: number) => ({ bytes: new Uint8Array([byte]), meta: { ...meta, format: 'hew' }, source: null })
+    const defaultLoad = mockScene.load
+    afterEach(() => { mockScene.load = defaultLoad })
+
+    async function recover(): Promise<void> {
+      await renderAndLoad()
+      const dialog = await screen.findByRole('dialog', { name: /recover unsaved document/i })
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: /^recover/i }))
+      })
+    }
+
+    it('adopts a snapshot that loaded', async () => {
+      recoveryState.listings = [{ slot: 'gone', meta }]
+      recoveryState.claim.mockResolvedValue(claimed(1))
+      await recover()
+      await waitFor(() => expect(recoveryState.adopt).toHaveBeenCalledWith('gone'))
+    })
+
+    it('leaves a snapshot that will not load, and says it is kept', async () => {
+      recoveryState.listings = [{ slot: 'gone', meta }]
+      recoveryState.claim.mockResolvedValue(claimed(1))
+      mockScene.load = vi.fn(() => { throw new Error('damaged') })
+      await recover()
+      expect(await screen.findByText(/Hew kept the autosaved copy/)).toBeInTheDocument()
+      expect(recoveryState.adopt).not.toHaveBeenCalled()
+      expect(recoveryState.clear).not.toHaveBeenCalled()
+    })
+
+    it('tries the next copy when the newest will not load (web)', async () => {
+      recoveryState.listings = [{ slot: 'bad', meta }, { slot: 'good', meta }]
+      recoveryState.claim.mockImplementation(async (slot: string) => claimed(slot === 'bad' ? 0 : 1))
+      mockScene.load = vi.fn((bytes: Uint8Array) => { if (bytes[0] === 0) throw new Error('damaged') })
+      await recover()
+      await waitFor(() => expect(recoveryState.adopt).toHaveBeenCalledWith('good'))
+      expect(recoveryState.adopt).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('opens after the recovery prompt is discarded (KB-39: declining is a fresh launch)', async () => {
     setShowWelcome(true)
     recoveryState.listings = [
@@ -4626,6 +4782,115 @@ describe('App — autosave arm/disarm (recovery-snapshot timer, Lane F adversari
       await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS)
     })
     expect(recoveryState.write).toHaveBeenCalledTimes(2)
+  })
+
+  it('a failed recovery write warns until a later one succeeds', async () => {
+    await renderAndLoad()
+    recoveryState.write.mockRejectedValueOnce(new Error('quota')).mockRejectedValueOnce(new Error('quota'))
+    vi.useFakeTimers()
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS) })
+    const warning = () => screen.queryAllByText(/couldn’t save a complete recovery copy/)
+
+    mutateDocument()
+    await tick()
+    expect(warning()).toHaveLength(1)
+    // Still failing: still there, and not stacked.
+    await tick()
+    expect(warning()).toHaveLength(1)
+    await tick()
+    expect(recoveryState.write).toHaveBeenCalledTimes(3)
+    expect(warning()).toHaveLength(0)
+  })
+
+  it('a dismissed warning is not repeated by the retries', async () => {
+    await renderAndLoad()
+    recoveryState.write.mockRejectedValue(new Error('quota'))
+    vi.useFakeTimers()
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS) })
+
+    mutateDocument()
+    await tick()
+    fireEvent.click(screen.getByText(/couldn’t save a complete recovery copy/))
+    expect(screen.queryByText(/couldn’t save a complete recovery copy/)).not.toBeInTheDocument()
+    await tick()
+    expect(recoveryState.write).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(/couldn’t save a complete recovery copy/)).not.toBeInTheDocument()
+  })
+
+  it('still stores an unbound snapshot when its .skp source cannot be written', async () => {
+    await renderAndLoad()
+    ;(mockScene as Record<string, unknown>).skp_source = () => new Uint8Array([9])
+    recoveryState.writeSource.mockImplementation(async (source) => { if (source !== null) throw new Error('quota') })
+    vi.useFakeTimers()
+    try {
+      mutateDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS) })
+      expect(recoveryState.write).toHaveBeenCalledTimes(1)
+      expect(recoveryState.write.mock.calls[0][2]).toEqual({ dropSource: true })
+      expect(screen.getByText(/couldn’t save a complete recovery copy/)).toBeInTheDocument()
+    } finally {
+      ;(mockScene as Record<string, unknown>).skp_source = () => undefined
+      recoveryState.writeSource.mockImplementation(async () => {})
+    }
+  })
+
+  it('keeps the .skp source it has just stored when it writes the snapshot', async () => {
+    await renderAndLoad()
+    ;(mockScene as Record<string, unknown>).skp_source = () => new Uint8Array([9])
+    recoveryState.writeSource.mockClear()
+    vi.useFakeTimers()
+    try {
+      mutateDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS) })
+      expect(recoveryState.writeSource.mock.calls).toEqual([[new Uint8Array([9])]])
+      expect(recoveryState.write).toHaveBeenCalledTimes(1)
+      expect((recoveryState.write.mock.calls[0][2] as { dropSource?: boolean } | undefined)?.dropSource).not.toBe(true)
+    } finally {
+      ;(mockScene as Record<string, unknown>).skp_source = () => undefined
+    }
+  })
+
+  it('leaves the stored .skp source alone when the snapshot will not store either', async () => {
+    await renderAndLoad()
+    ;(mockScene as Record<string, unknown>).skp_source = () => new Uint8Array([9])
+    recoveryState.writeSource.mockImplementation(async () => { throw new Error('quota') })
+    recoveryState.write.mockRejectedValue(new Error('quota'))
+    vi.useFakeTimers()
+    try {
+      mutateDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS) })
+      expect(recoveryState.writeSource).not.toHaveBeenCalledWith(null)
+    } finally {
+      ;(mockScene as Record<string, unknown>).skp_source = () => undefined
+      recoveryState.writeSource.mockImplementation(async () => {})
+    }
+  })
+
+  it('an earlier write finishing late does not withdraw the warning of a newer one', async () => {
+    await renderAndLoad()
+    let finishFirst!: () => void
+    recoveryState.write
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve }))
+      .mockRejectedValue(new Error('quota'))
+    vi.useFakeTimers()
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS) })
+
+    mutateDocument()
+    await tick()
+    mutateDocument()
+    await tick()
+    expect(screen.getByText(/couldn’t save a complete recovery copy/)).toBeInTheDocument()
+    await act(async () => { finishFirst() })
+    expect(screen.getByText(/couldn’t save a complete recovery copy/)).toBeInTheDocument()
+  })
+
+  it('makes one recovery store, not one per render', async () => {
+    recoveryState.made = 0
+    await renderAndLoad()
+    mutateDocument()
+    // A second web store would answer the first one's presence ping with
+    // this tab's own id and hide the snapshot a reload should be offered.
+    expect(recoveryState.made).toBe(1)
   })
 
   it('no autosave write ever fires on a clean, never-edited document', async () => {
@@ -6088,6 +6353,39 @@ describe('App — native Smooth check marks after a refused level', () => {
     nativeMenu.menuAction = null
     nativeMenu.invoke.mockClear()
   })
+
+  // A native menu click moves no focus in the page, so a search box that had
+  // it still has it when the action arrives.
+  it('Select None from the native menu clears the selection while the Outliner filter has focus', async () => {
+    const m = mockScene as unknown as Record<string, unknown>
+    const prior = { object_ids: m.object_ids }
+    m.object_ids = vi.fn(() => BigUint64Array.from([1n]))
+    nativeMenu.on = true
+    try {
+      await renderAndLoad()
+      await pushesLanded()
+      await waitFor(() => expect(nativeMenu.menuAction).not.toBeNull(), { timeout: 15_000 })
+      act(() => window.__hew_test!.selectObjects(['1']))
+      await waitFor(() => expect(window.__hew_test!.getSelection()).toHaveLength(1))
+      const filter = screen.getByRole('textbox', { name: 'Filter outliner' })
+      act(() => filter.focus())
+
+      // In a rename field the action still leaves the selection alone.
+      const other = document.body.appendChild(document.createElement('input'))
+      act(() => other.focus())
+      act(() => nativeMenu.menuAction!({ payload: 'edit-select-none' }))
+      expect(window.__hew_test!.getSelection()).toHaveLength(1)
+      other.remove()
+
+      act(() => filter.focus())
+      expect(filter).toHaveFocus()
+      act(() => nativeMenu.menuAction!({ payload: 'edit-select-none' }))
+      await waitFor(() => expect(window.__hew_test!.getSelection()).toHaveLength(0))
+      expect(filter).toHaveFocus()
+    } finally {
+      Object.assign(m, prior)
+    }
+  }, 60_000)
 
   it('re-pushes the menu state with the previous level checked when Smooth is refused', async (ctx) => {
     requiresPreview(ctx, 'smooth')

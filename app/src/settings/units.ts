@@ -432,6 +432,12 @@ export function getLengthUnitSuffix(format: LengthFormat = getLengthUnit()): str
   return UNIT_SUFFIX[format]
 }
 
+/** `typedReadout` for a box that takes ONE value: an entry holding a
+ *  dimensions separator will not commit there, so it gets no unit suffix. */
+export function typedLengthReadout(buf: string, format: LengthFormat = getLengthUnit()): string {
+  return /[,xX]/.test(buf) ? buf : typedReadout(buf, format)
+}
+
 /**
  * VCB display readout for a typed buffer.
  *
@@ -448,6 +454,8 @@ export function getLengthUnitSuffix(format: LengthFormat = getLengthUnit()): str
 export function typedReadout(buf: string, format: LengthFormat = getLengthUnit()): string {
   const suffix = getLengthUnitSuffix(format)
   if (suffix === '' || buf === '') return buf
+  // No box takes two separators: such an entry will not commit.
+  if (/[,xX][^,xX]*[,xX]/.test(buf)) return buf
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- dims separator characters typed by the user
   const lastSep = Math.max(buf.lastIndexOf(','), buf.lastIndexOf('x'), buf.lastIndexOf('X'))
   const component = buf.slice(lastSep + 1).trim()

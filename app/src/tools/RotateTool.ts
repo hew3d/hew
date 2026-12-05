@@ -155,8 +155,8 @@ import {
   editArrayBuffer,
   editNumericBuffer,
   parseArraySpec,
-  parseDistance,
 } from './moveInput'
+import { angleReadout, isEntryKey, isNumericInputKey, parseAngle, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
 import { buildGuidePreview, withGuidePreviews } from './guidePreview'
 import { GuideTarget, type OnGuideCommit } from './guideTarget'
@@ -857,6 +857,12 @@ export class RotateTool implements Tool {
     }
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -887,6 +893,12 @@ export class RotateTool implements Tool {
     if (this.stage.kind === 'idle' && (this.arrayHot !== null || this.retype.isOpen)) {
       if (ev.key === 'Enter') {
         const buf = this.typed
+        const isArray = this.arrayHot !== null && parseArraySpec(buf) !== null
+        const refusal = !isArray && parseAngle(buf) === null ? refusalFor(buf) : null
+        if (refusal !== null) {
+          this.onToast(refusal) // the entry stays, for Backspace to correct
+          return
+        }
         this.typed = ''
         this.onMeasurementCb('')
         if (this.arrayHot !== null && parseArraySpec(buf) !== null) {
@@ -894,7 +906,7 @@ export class RotateTool implements Tool {
           this._resolveArray() // re-arms the retype window on the array
           return
         }
-        const deg = parseDistance(buf)
+        const deg = parseAngle(buf)
         if (deg !== null && this.retype.isOpen) this._retypeAngle(deg)
         return
       }
@@ -905,15 +917,12 @@ export class RotateTool implements Tool {
       const arrayKey = this.arrayHot !== null
         ? (multiplyKey || ev.key === '/' || /[x/]/.test(this.typed))
         : (multiplyKey || /x/.test(this.typed))
-      const next = arrayKey
-        ? editArrayBuffer(this.typed, ev.key)
-        : ((ev.key >= '0' && ev.key <= '9') || ev.key === '.' || ev.key === '-' || ev.key === 'Backspace')
-          ? editNumericBuffer(this.typed, ev.key)
-          : this.typed
+      const edit = (b: string, k: string) => arrayKey ? editArrayBuffer(b, k) : editNumericBuffer(b, k)
+      const next = typeInto(this.typed, ev.key, edit)
       if (next !== this.typed) {
         this.typed = next
         this.onMeasurementCb(
-          this.typed === '' ? '' : /[x/]/.test(this.typed) ? this.typed.replace('x', '×') : `${this.typed}°`,
+          this.typed === '' ? '' : /[x/]/.test(this.typed) ? this.typed.replace('x', '×') : angleReadout(this.typed),
         )
       }
       return
@@ -947,7 +956,8 @@ export class RotateTool implements Tool {
     if (this.stage.kind !== 'ref') return
 
     if (ev.key === 'Enter') {
-      const n = parseDistance(this.typed)
+      const n = parseAngle(this.typed)
+      if (n === null && this.typed !== '') this._refuse(this.typed)
       if (n !== null) {
         // Degrees are unitless — commit directly, no metersFromUnit conversion.
         const theta = (n * Math.PI) / 180
@@ -964,13 +974,8 @@ export class RotateTool implements Tool {
       return
     }
 
-    if (
-      (ev.key >= '0' && ev.key <= '9') ||
-      ev.key === '.' ||
-      ev.key === '-' ||
-      ev.key === 'Backspace'
-    ) {
-      this.typed = editNumericBuffer(this.typed, ev.key)
+    if (isEntryKey(this.typed, ev.key, isNumericInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, editNumericBuffer)
       this._reportTyped()
     }
   }
@@ -1069,7 +1074,7 @@ export class RotateTool implements Tool {
 
   /** Report the in-progress typed-angle buffer (with axis tag). */
   private _reportTyped(): void {
-    this.onMeasurementCb(this._decorate(`${this._axisTag()}${this.typed}°`))
+    this.onMeasurementCb(this._decorate(`${this._axisTag()}${angleReadout(this.typed)}`))
   }
 
   /** Prefix a "Copy" tag onto the readout while the copy toggle is on —

@@ -3,10 +3,12 @@
  *
  * Backed by the shell's per-window snapshot store (recovery-<label>.hew +
  * recovery-<label>.json in the app config dir; the pre-multi-window
- * un-suffixed pair is exposed as the "legacy" slot). Five custom Tauri
- * commands: recovery_write (own slot), recovery_list (all slots, newest
- * first), recovery_claim (re-home a slot to this window and read it),
- * recovery_clear (own slot only), recovery_discard_all. See
+ * un-suffixed pair is exposed as the "legacy" slot). Custom Tauri
+ * commands: recovery_write (own slot), recovery_list (slots no window holds,
+ * newest first), recovery_claim (read a slot), recovery_adopt (re-home a slot
+ * to this window once it has loaded), recovery_clear (own slot only),
+ * recovery_discard_all. The shell keeps track of which slot each window
+ * wrote or adopted, and a window changes no other. See
  * shells/tauri/src-tauri/src/main.rs.
  *
  * All Tauri imports are DYNAMIC so this module is never bundled into the web
@@ -14,7 +16,7 @@
  */
 
 import { normalizeRecoveryMeta } from './recoveryStore'
-import type { RecoveryListing, RecoveryMeta, RecoverySnapshot, RecoveryStore } from './recoveryStore'
+import type { RecoveryListing, RecoveryMeta, RecoverySnapshot, RecoveryStore, RecoveryWriteOptions } from './recoveryStore'
 
 interface RecoveryEntry {
   slot: string
@@ -46,11 +48,13 @@ function parseMeta(raw: string | null, modifiedMs: number): RecoveryMeta {
 }
 
 export class TauriRecoveryStore implements RecoveryStore {
-  async write(bytes: Uint8Array, meta: RecoveryMeta): Promise<void> {
+  async write(bytes: Uint8Array, meta: RecoveryMeta, options?: RecoveryWriteOptions): Promise<void> {
     const { invoke } = await import('@tauri-apps/api/core')
     // Raw-body IPC: a JSON byte array stalls the webview for seconds on a
     // large model, and this runs after every edit.
-    await invoke('recovery_write', bytes as never, { headers: { meta: encodeURIComponent(JSON.stringify(meta)) } })
+    const headers: Record<string, string> = { meta: encodeURIComponent(JSON.stringify(meta)) }
+    if (options?.dropSource === true) headers['drop-source'] = '1'
+    await invoke('recovery_write', bytes as never, { headers })
   }
 
   async writeSource(source: Uint8Array | null): Promise<void> {
@@ -74,8 +78,6 @@ export class TauriRecoveryStore implements RecoveryStore {
 
   async claim(slot: string): Promise<RecoverySnapshot | null> {
     const { invoke } = await import('@tauri-apps/api/core')
-    // Read the source companion BEFORE claiming: claim re-homes the file
-    // pair, after which the claimed slot's companion no longer lives there.
     let source: Uint8Array | null = null
     try {
       source = new Uint8Array(await invoke<ArrayBuffer>('recovery_source_read', { slot }))
@@ -90,6 +92,11 @@ export class TauriRecoveryStore implements RecoveryStore {
       source,
       pathWithheld: result.path_withheld,
     }
+  }
+
+  async adopt(slot: string): Promise<void> {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('recovery_adopt', { slot })
   }
 
   async clear(): Promise<void> {

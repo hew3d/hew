@@ -49,6 +49,9 @@ export interface KernelStop {
   headline: string
   /** The explanation beneath it: what happened, what to do. */
   detail: string
+  /** Another way to get the work done, when there is one: what it is, and
+   *  the command that does it. */
+  route?: { text: string; command: string }
 }
 
 let stop: KernelStop | null = null

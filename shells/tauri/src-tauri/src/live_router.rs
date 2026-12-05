@@ -40,6 +40,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::live::{ConnPayload, FramePayload, LiveApi, ReplyEvent, REPLY_TIMEOUT};
+use crate::live_wait::{
+    await_reply, error_code, probe_hello, ready_timeout, Pace, SendError, NOT_READY, PROBE_ID,
+    PROBE_TIMEOUT,
+};
 
 // `crates/api/src/envelope.rs`'s `codes`, mirrored (this crate is its own
 // workspace and has no `api` dependency, only raw JSON-RPC text).
@@ -47,17 +51,6 @@ const REFUSED: i64 = -32000;
 const INVALID_PARAMS: i64 = -32602;
 const NO_DOCUMENT: i64 = -32002;
 const INTERNAL_FAULT: i64 = -32003;
-const NOT_READY: i64 = -32004;
-
-/// How long a window that has not yet finished starting its WASM kernel
-/// (a freshly created one, typically) is given before a request addressed
-/// to it is refused `window_not_ready`.
-const WINDOW_READY_TIMEOUT: Duration = Duration::from_secs(45);
-
-/// One readiness probe's patience: the window's bridge may not have
-/// registered its listener yet, in which case the emit lands nowhere and
-/// only this timeout notices.
-const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// How long `hew.doc.open` waits for a file to load and `hew.doc.close`
 /// for the window's decision (a save prompt cannot happen here — `discard`
@@ -620,6 +613,9 @@ pub(crate) struct ConnRoute {
     /// The client's sanitized `hello`, replayed into each further window
     /// this connection touches.
     hello: Option<String>,
+    /// Whether a window has answered the client's `hello`. Until then the
+    /// accept-time window may still be starting, and is probed.
+    greeted: bool,
     /// Windows holding a wasm-side session for this connection → whether
     /// that session has been attached. The accept-time window starts
     /// opened-but-unattached (the client's own `hello` already went
@@ -636,6 +632,7 @@ impl ConnRoute {
         ConnRoute {
             conn_id,
             hello: None,
+            greeted: false,
             opened: HashMap::from([(window_label.to_string(), false)]),
             probe_seq: 0,
         }
@@ -670,15 +667,30 @@ pub(crate) enum Outcome {
     Close,
 }
 
-#[derive(Debug)]
-enum SendError {
-    Timeout,
-    WindowGone,
+/// Opens connection `conn_id`'s reply slot: everything its window reports
+/// for a waiting frame arrives here until [`close_slot`].
+fn open_slot(app: &AppHandle, conn_id: u32) -> mpsc::Receiver<ReplyEvent> {
+    let (tx, rx) = mpsc::channel::<ReplyEvent>();
+    app.state::<LiveApi>()
+        .pending_replies
+        .lock()
+        .expect("pending_replies mutex")
+        .insert(conn_id, tx);
+    rx
+}
+
+fn close_slot(app: &AppHandle, conn_id: u32) {
+    app.state::<LiveApi>()
+        .pending_replies
+        .lock()
+        .expect("pending_replies mutex")
+        .remove(&conn_id);
 }
 
 /// Sends one frame to `label`'s webview for connection `conn_id` and waits
 /// for the matching `hew://api-reply`. Replies are correlated per
-/// connection (one request in flight at a time), not per request id.
+/// connection (one request in flight at a time); only a late reply to an
+/// abandoned probe is told apart by its id.
 fn send_and_await(
     app: &AppHandle,
     label: &str,
@@ -686,61 +698,15 @@ fn send_and_await(
     line: &str,
     timeout: Duration,
 ) -> Result<String, SendError> {
-    let (tx, rx) = mpsc::channel::<ReplyEvent>();
-    let state = app.state::<LiveApi>();
-    state
-        .pending_replies
-        .lock()
-        .expect("pending_replies mutex")
-        .insert(conn_id, tx);
-    if app
-        .emit_to(
-            label,
-            "hew://api-frame",
-            FramePayload {
-                conn_id,
-                frame: line,
-            },
-        )
-        .is_err()
-    {
-        state
-            .pending_replies
-            .lock()
-            .expect("pending_replies mutex")
-            .remove(&conn_id);
-        return Err(SendError::WindowGone);
-    }
-    // Wait in slices so a window destroyed mid-request is noticed within a
-    // moment rather than after the full timeout: nothing else wakes us. A
-    // frame the window queued behind a plugin command restarts the clock
-    // when it is finally dispatched (`ReplyEvent::Started`).
-    let mut deadline = Instant::now() + timeout;
-    let outcome = loop {
-        let slice = deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(250));
-        match rx.recv_timeout(slice) {
-            Ok(ReplyEvent::Started) => deadline = Instant::now() + timeout,
-            Ok(ReplyEvent::Reply(reply)) => break Ok(reply),
-            Err(mpsc::RecvTimeoutError::Disconnected) => break Err(SendError::WindowGone),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if app.get_webview_window(label).is_none() {
-                    break Err(SendError::WindowGone);
-                }
-                if Instant::now() >= deadline {
-                    break Err(SendError::Timeout);
-                }
-            }
-        }
+    let rx = open_slot(app, conn_id);
+    let outcome = if send_notification(app, label, conn_id, line) {
+        await_reply(&rx, line, timeout, || {
+            app.get_webview_window(label).is_some()
+        })
+    } else {
+        Err(SendError::WindowGone)
     };
-    if outcome.is_err() {
-        state
-            .pending_replies
-            .lock()
-            .expect("pending_replies mutex")
-            .remove(&conn_id);
-    }
+    close_slot(app, conn_id);
     outcome
 }
 
@@ -757,28 +723,46 @@ fn send_notification(app: &AppHandle, label: &str, conn_id: u32, line: &str) -> 
     .is_ok()
 }
 
-fn error_code(reply: &str) -> Option<i64> {
-    serde_json::from_str::<Value>(reply)
-        .ok()?
-        .pointer("/error/code")?
-        .as_i64()
-}
-
-fn reply_id(reply: &str) -> Option<Value> {
-    serde_json::from_str::<Value>(reply)
-        .ok()?
-        .get("id")
-        .cloned()
+/// Sends `conn`'s `hello` to window `label` as soon as the window can take
+/// it ([`probe_hello`]), within [`ready_timeout`].
+fn hello_window(
+    app: &AppHandle,
+    conn: &mut ConnRoute,
+    label: &str,
+    hello: &str,
+    first_hello: bool,
+) -> Result<String, SendError> {
+    let conn_id = conn.conn_id;
+    let rx = open_slot(app, conn_id);
+    let alive = || app.get_webview_window(label).is_some();
+    let outcome = probe_hello(
+        hello,
+        &mut conn.probe_seq,
+        Pace::within(ready_timeout(first_hello)),
+        &rx,
+        |frame| {
+            // Announced on every attempt, not once: a window still booting
+            // has no listener yet, so the first announcement can be lost
+            // (the bridge treats a repeat as a no-op).
+            let _ = app.emit_to(label, "hew://api-connection-open", ConnPayload { conn_id });
+            if alive() && send_notification(app, label, conn_id, frame) {
+                Ok(())
+            } else {
+                Err(SendError::WindowGone)
+            }
+        },
+        alive,
+    );
+    close_slot(app, conn_id);
+    outcome
 }
 
 /// Makes sure `conn` holds a ready, attached session in window `label`.
 ///
-/// A window that has not finished booting is probed until it answers: the
-/// probe is the client's own `hello` (with a private id) — success proves
-/// the webview's listener is registered AND its WASM kernel is up. An
-/// explicitly addressed window is an attached one: the session is
-/// attached before the first real frame, so a request that names its
-/// document never answers `-32002`.
+/// A window that has not finished booting is waited for
+/// ([`hello_window`]). An explicitly addressed window is an attached one:
+/// the session is attached before the first real frame, so a request that
+/// names its document never answers `-32002`.
 fn ensure_session(app: &AppHandle, conn: &mut ConnRoute, label: &str) -> Result<(), Refused> {
     let was_open = conn.opened.contains_key(label);
     let result = ensure_session_inner(app, conn, label);
@@ -809,60 +793,26 @@ fn ensure_session_inner(app: &AppHandle, conn: &mut ConnRoute, label: &str) -> R
             "hew.meta.hello has not completed on this connection yet.",
         ));
     };
-    let deadline = Instant::now() + WINDOW_READY_TIMEOUT;
-    loop {
-        // Announced on every attempt, not once: a window still booting has
-        // no listener yet, so the first announcement can be lost (the
-        // bridge treats a repeat as a no-op).
-        let _ = app.emit_to(
-            label,
-            "hew://api-connection-open",
-            ConnPayload {
-                conn_id: conn.conn_id,
-            },
-        );
-        if app.get_webview_window(label).is_none() {
+    match hello_window(app, conn, label, &hello, false) {
+        Ok(reply) if error_code(&reply).is_none() => {}
+        Ok(reply) => {
             return Err(Refused::new(
-                "unknown_document",
-                "That document's window has closed.",
-            ));
+                "window_not_ready",
+                format!("The window refused this connection's hello: {reply}"),
+            ))
         }
-        conn.probe_seq += 1;
-        let probe_id = format!("hew-probe-{}", conn.probe_seq);
-        let mut frame: Value = serde_json::from_str(&hello).unwrap_or_else(|_| json!({}));
-        frame["id"] = Value::String(probe_id.clone());
-        match send_and_await(app, label, conn.conn_id, &frame.to_string(), PROBE_TIMEOUT) {
-            Ok(reply)
-                if reply_id(&reply).and_then(|v| v.as_str().map(str::to_string))
-                    == Some(probe_id) =>
-            {
-                match error_code(&reply) {
-                    None => break,
-                    Some(NOT_READY) => {}
-                    Some(_) => {
-                        return Err(Refused::new(
-                            "window_not_ready",
-                            format!("The window refused this connection's hello: {reply}"),
-                        ))
-                    }
-                }
-            }
-            // A stale reply to an earlier probe, or none at all yet.
-            Ok(_) | Err(SendError::Timeout) => {}
-            Err(SendError::WindowGone) => {
-                return Err(Refused::new(
-                    "unknown_document",
-                    "That document's window has closed.",
-                ))
-            }
-        }
-        if Instant::now() >= deadline {
+        Err(SendError::Timeout) => {
             return Err(Refused::new(
                 "window_not_ready",
                 "The window did not finish starting within 45 seconds.",
-            ));
+            ))
         }
-        std::thread::sleep(Duration::from_millis(150));
+        Err(SendError::WindowGone) => {
+            return Err(Refused::new(
+                "unknown_document",
+                "That document's window has closed.",
+            ))
+        }
     }
     attach_session(app, conn, label)
 }
@@ -873,7 +823,7 @@ fn attach_session(app: &AppHandle, conn: &mut ConnRoute, label: &str) -> Result<
     conn.probe_seq += 1;
     let attach = json!({
         "jsonrpc": "2.0",
-        "id": format!("hew-probe-{}", conn.probe_seq),
+        "id": format!("{PROBE_ID}{}", conn.probe_seq),
         "method": "hew.doc.attach",
         "params": {}
     })
@@ -1367,6 +1317,12 @@ fn cmd_open_inner(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Resu
     // document's id before the load, whose `document_opened` names it (the
     // window's own `frontend_ready` report can land after the load).
     emit_document_id(app, &label);
+    // The title the window has before the load cannot be the loaded file's.
+    let before = crate::window_list(app)
+        .into_iter()
+        .find(|w| w.label == label)
+        .map(|w| strip_dirty_mark(&w.title))
+        .unwrap_or_default();
     if let Err(e) = run_op(app, &label, "open", json!({ "path": path })) {
         destroy_window(app, &label);
         return Err(Refused::new(
@@ -1378,7 +1334,7 @@ fn cmd_open_inner(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Resu
             format!("{path}: {}", e.message),
         ));
     }
-    wait_for_title(app, &label, path);
+    wait_for_title(app, &label, path, &before);
     set_current_window(app, conn.conn_id, &label);
     Ok(json!({ "document": entry_for_label(app, conn, &label) }))
 }
@@ -1387,22 +1343,47 @@ fn cmd_open_inner(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Resu
 /// load itself (the webview pushes it from an effect); give it a moment
 /// so the entry `hew.doc.open` answers with names the document rather than
 /// "Untitled". Best-effort: a slow push just means the stale title.
-fn wait_for_title(app: &AppHandle, label: &str, path: &str) {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default()
-        .to_string();
+fn wait_for_title(app: &AppHandle, label: &str, path: &str, before: &str) {
     let deadline = Instant::now() + Duration::from_millis(2000);
     while Instant::now() < deadline {
-        let titled = crate::window_list(app)
-            .into_iter()
-            .any(|w| w.label == label && strip_dirty_mark(&w.title).contains(&name));
+        let titled = crate::window_list(app).into_iter().any(|w| {
+            w.label == label && names_opened_file(&strip_dirty_mark(&w.title), path, before)
+        });
         if titled {
             return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Whether a window's title (dirty mark stripped) names the file at `path`.
+/// A file that opened as the document's own titles its window with its
+/// name, which counts anywhere in the title. One that opened only in part
+/// has no file of its own and titles it with its name less the extension.
+/// The shell cannot tell the two opens apart (the load's reply does not
+/// say), so the shorter name is tried for every open, but only as a whole
+/// name, not as part of a longer one, and never in a title the window had
+/// before the load (`before`) or when it is one of the words a new
+/// window's first titles are made of ("Hew", "Untitled", the preview
+/// build's "Preview"): any of those would end the wait before the loaded
+/// document's title arrives. Such a file opened in part waits out the
+/// timeout instead.
+fn names_opened_file(title: &str, path: &str, before: &str) -> bool {
+    let p = std::path::Path::new(path);
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let stem = p.file_stem().and_then(|n| n.to_str()).unwrap_or_default();
+    let apart = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && !"-_.".contains(c));
+    let placeholder = ["Hew", "Untitled", "Preview"]
+        .iter()
+        .any(|w| w.eq_ignore_ascii_case(stem));
+    title.contains(name)
+        || (!stem.is_empty()
+            && !placeholder
+            && title != before
+            && title.match_indices(stem).any(|(i, _)| {
+                apart(title[..i].chars().next_back())
+                    && apart(title[i + stem.len()..].chars().next())
+            }))
 }
 
 /// The window-lifecycle commands run one at a time across connections: the
@@ -2279,9 +2260,18 @@ pub(crate) fn handle_frame(app: &AppHandle, conn: &mut ConnRoute, line: &str) ->
                     Outcome::Close
                 };
             }
-            match send_and_await(app, &label, conn.conn_id, &line, REPLY_TIMEOUT) {
+            // The client's first frame, its hello, can arrive before the
+            // accept-time window is up (the socket is listening before any
+            // webview is): it waits for the window rather than being lost.
+            let answer = if is_hello && !conn.greeted {
+                hello_window(app, conn, &label, &line, true)
+            } else {
+                send_and_await(app, &label, conn.conn_id, &line, REPLY_TIMEOUT)
+            };
+            match answer {
                 Ok(reply) => {
                     if is_hello {
+                        conn.greeted = true;
                         let docs = documents_for(app, conn);
                         Outcome::Reply(patch_hello_documents(&reply, &docs))
                     } else {
@@ -2328,6 +2318,72 @@ mod tests {
             title: title.into(),
             path: path.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn a_title_names_the_opened_file_with_or_without_its_extension() {
+        // A file bound to its window is titled with its name; one that
+        // opened only in part (not bound) with its name less the extension.
+        assert!(names_opened_file("cut.skp — Hew", "/m/cut.skp", "Untitled"));
+        assert!(names_opened_file("cut — Hew", "/m/cut.skp", "Untitled"));
+        assert!(names_opened_file("Hew — cut", "/m/cut.skp", "Untitled"));
+        assert!(names_opened_file(
+            "my cut — Hew",
+            "/m/my cut.skp",
+            "Untitled"
+        ));
+        assert!(!names_opened_file(
+            "Untitled — Hew",
+            "/m/cut.skp",
+            "Untitled"
+        ));
+        assert!(!names_opened_file("cutter — Hew", "/m/cut.skp", "Untitled"));
+        assert!(!names_opened_file("precut — Hew", "/m/cut.skp", "Untitled"));
+        assert!(!names_opened_file(
+            "cut-old — Hew",
+            "/m/cut.skp",
+            "Untitled"
+        ));
+    }
+
+    #[test]
+    fn a_new_windows_first_title_never_names_a_file_of_that_name() {
+        // Before the load the window is titled "Hew", then "Untitled" (the
+        // " — Hew" suffix stripped), or the preview build's unstripped
+        // forms: none of them names Untitled.skp or Hew.hew yet.
+        for title in [
+            "Hew",
+            "Untitled",
+            "Untitled — Hew · Preview",
+            "Hew · Preview",
+        ] {
+            for path in [
+                "/m/Untitled.skp",
+                "/m/Untitled.hew",
+                "/m/Hew.skp",
+                "/m/Hew.hew",
+            ] {
+                assert!(
+                    !names_opened_file(title, path, ""),
+                    "{title:?} named {path}"
+                );
+            }
+        }
+        // Once loaded, the file's full name still does.
+        assert!(names_opened_file(
+            "Untitled.skp",
+            "/m/Untitled.skp",
+            "Untitled"
+        ));
+        assert!(names_opened_file("Hew.hew", "/m/Hew.hew", "Untitled"));
+        // A first title in another language is the one the window had
+        // before the load.
+        assert!(!names_opened_file(
+            "Unbenannt",
+            "/m/Unbenannt.skp",
+            "Unbenannt"
+        ));
+        assert!(names_opened_file("Unbenannt", "/m/Unbenannt.skp", "Hew"));
     }
 
     #[test]
@@ -3467,7 +3523,8 @@ mod tests {
                     Outcome::ReplyThenClose(reply) => {
                         // Synthesized from the client's line: its id.
                         assert_eq!(reply, crate::live::synthesize_timeout_reply(&line));
-                        assert_eq!(reply_id(&reply), Some(json!(41)));
+                        let reply: Value = serde_json::from_str(&reply).unwrap();
+                        assert_eq!(reply["id"], 41, "{reply}");
                     }
                     _ => panic!("{method}: a timeout closes the connection"),
                 }

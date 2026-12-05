@@ -126,10 +126,12 @@ test('Move one ground rectangle half over another: they merge into one island wi
   expect(await sketchState(page)).toEqual({ sketches: 1, islands: 2, regions: 2 })
   await shot(page, testInfo, 'before')
 
-  // Select the left rectangle (click its left edge) with the Select tool.
+  // Select the whole left rectangle (triple-click its left edge) with the
+  // Select tool.
   await page.keyboard.press(' ')
-  await clickWorld(page, ctx, 0, 0.75)
-  await page.waitForFunction(() => window.__hew_test!.getSelection().length === 1)
+  const left = px(ctx, 0, 0.75, 0)
+  await page.mouse.click(left.x, left.y, { clickCount: 3 })
+  await page.waitForFunction(() => window.__hew_test!.getSelection()[0]?.kind === 'draft-island')
 
   // Move: base on that edge, lock X, steer to +X, type 3 m. The left
   // rectangle (x 0..2) lands at x 3..5, half over the right one (x 4..6).

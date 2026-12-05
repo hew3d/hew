@@ -70,3 +70,39 @@ test('rejoin_as_one_solid_turns_a_split_board_into_one_watertight_object_in_one_
   await page.getByText(/^Redo\b/).click()
   await expect(page.locator('[data-health-row]')).toHaveCount(0)
 })
+
+// The identical-copies notice is read a moment after the document goes quiet
+// (useLookAlikeGroups), so it can land while the pointer is already down on a
+// button below it. The press must still reach that button. Timers are frozen
+// with the page clock so the notice arrives exactly between press and release.
+test('a_press_on_rejoin_as_one_solid_survives_the_identical_copies_notice_arriving', async ({ page }) => {
+  await page.clock.install()
+  await page.reload()
+  await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 15_000 })
+  await page.getByTestId('menu-bar').getByRole('button', { name: 'Object' }).click()
+  await page.getByTestId('menu-bar').getByText('Model Health…', { exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Model Health' })).toBeVisible()
+  await page.evaluate((bytes) => {
+    window.__hew_test!.importStl(bytes, 0.001)
+  }, fixture('cube_open.stl'))
+  await page.clock.runFor(1000)
+  // pauseAt refuses a time the page has already passed, and a loaded machine
+  // can take seconds between the two calls, so aim a minute ahead.
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 60_000))
+  await page.evaluate((bytes) => {
+    window.__hew_test!.importStl(bytes, 0.001)
+  }, fixture('cube_open.stl'))
+
+  const button = page.getByRole('button', { name: 'Rejoin as one solid' })
+  await expect(button).toBeVisible()
+  const notice = page.locator('[data-look-alike-notice]')
+  await expect(notice).toHaveCount(0)
+  const box = (await button.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.clock.runFor(400)
+  await expect(notice).toBeVisible()
+  await page.mouse.up()
+  await page.clock.runFor(1000)
+  await expect(page.locator('[data-health-row]')).toHaveCount(0)
+})

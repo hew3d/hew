@@ -355,6 +355,16 @@ export async function handleStart(request: Request, env: BugIntakeEnv): Promise<
 // PIECE — PUT /report/<id>/<index>
 // ---------------------------------------------------------------------------
 
+/** The one answer PIECE and COMMIT give for a missing or wrong token and
+ *  for an id with no open upload, so an id alone reveals nothing. The code
+ *  is not the `forbidden` of START and the thread routes: released desktop
+ *  apps read that one, from any step of a follow-up upload, as proof the
+ *  followed report is gone, and these requests only speak for their own
+ *  upload. */
+function uploadRefused(): Response {
+  return jsonResponse(403, { error: 'refused' })
+}
+
 /** `PUT /report/<id>/<index>` (index ≥ 1, enforced by the router before
  *  this is called). A piece over `PIECE_BYTES` is read (and thus known to
  *  be oversized) BEFORE `ReportStore.putPiece` ever gets to check the
@@ -366,11 +376,11 @@ export async function handleStart(request: Request, env: BugIntakeEnv): Promise<
  *  destroying anything: a report id is PUBLIC (a user pastes it into a
  *  GitHub issue), so it must never by itself be enough to delete someone
  *  else's report, committed or not — a tokenless or wrong-token oversized
- *  PUT leaves the target completely untouched (`403`), same as any other
+ *  PUT leaves the target completely untouched (`403 refused`), same as any other
  *  wrong-token request. Only a MATCHING token on a still-uncommitted
  *  upload actually abandons it (`400`); a matching token against a
- *  committed report, or an unknown one, answers `404`/`403` exactly like a
- *  normal-sized piece would. Missing/wrong token on a normal-sized piece —
+ *  committed report, or an unknown one, answers `403 refused` exactly like
+ *  a normal-sized piece would. Missing/wrong token on a normal-sized piece —
  *  `ReportDrop.putPiece` compares its hash in constant time — never
  *  abandons anything either, for the same reason. */
 export async function handlePutPiece(request: Request, env: BugIntakeEnv, id: string, index: number): Promise<Response> {
@@ -379,7 +389,7 @@ export async function handlePutPiece(request: Request, env: BugIntakeEnv, id: st
   const piece = await readBodyCapped(request, PIECE_BYTES)
   if (piece === TOO_LARGE) {
     if (token === '') {
-      return jsonResponse(403, { error: 'forbidden' })
+      return uploadRefused()
     }
     const tokenHash = await hashToken(token)
     let abandonResult: Awaited<ReturnType<ReturnType<typeof dropStub>['abandon']>>
@@ -389,10 +399,7 @@ export async function handlePutPiece(request: Request, env: BugIntakeEnv, id: st
       console.error(`bug-intake: abandon failed for oversized piece ${id}/${index}:`, err)
       return jsonResponse(503, { error: 'unavailable' })
     }
-    if (!abandonResult.ok) {
-      if (abandonResult.reason === 'not-found') return jsonResponse(404, { error: 'not-found' })
-      return jsonResponse(403, { error: 'forbidden' })
-    }
+    if (!abandonResult.ok) return uploadRefused()
     try {
       await indexStub(env).deleteReport(id)
     } catch (err) {
@@ -402,7 +409,7 @@ export async function handlePutPiece(request: Request, env: BugIntakeEnv, id: st
   }
 
   if (token === '') {
-    return jsonResponse(403, { error: 'forbidden' })
+    return uploadRefused()
   }
   const tokenHash = await hashToken(token)
 
@@ -417,9 +424,8 @@ export async function handlePutPiece(request: Request, env: BugIntakeEnv, id: st
   if (!result.ok) {
     switch (result.reason) {
       case 'not-found':
-        return jsonResponse(404, { error: 'not-found' })
       case 'forbidden':
-        return jsonResponse(403, { error: 'forbidden' })
+        return uploadRefused()
       case 'too-large':
         // The token was already verified by `putPiece` itself above (it
         // checks `forbidden` before `too-large`) — unconditional cleanup is
@@ -477,7 +483,7 @@ export async function handlePutPiece(request: Request, env: BugIntakeEnv, id: st
 export async function handleCommit(request: Request, env: BugIntakeEnv, id: string, mailer: RawMailSender): Promise<Response> {
   const token = request.headers.get('hew-upload-token') ?? ''
   if (token === '') {
-    return jsonResponse(403, { error: 'forbidden' })
+    return uploadRefused()
   }
   const tokenHash = await hashToken(token)
 
@@ -490,8 +496,7 @@ export async function handleCommit(request: Request, env: BugIntakeEnv, id: stri
   }
 
   if (!result.ok) {
-    if (result.reason === 'not-found') return jsonResponse(404, { error: 'not-found' })
-    if (result.reason === 'forbidden') return jsonResponse(403, { error: 'forbidden' })
+    if (result.reason === 'not-found' || result.reason === 'forbidden') return uploadRefused()
     // incomplete
     await abandonUpload(env, id)
     return jsonResponse(400, { error: 'invalid', message: 'fewer bytes arrived than declared' })
@@ -807,7 +812,18 @@ async function readHeadForDisplay(env: BugIntakeEnv, id: string): Promise<string
   return errored ? null : text
 }
 
-async function handleAdminDetail(env: BugIntakeEnv, id: string): Promise<Response> {
+/** Whether a detail GET may record the maintainer's view. Only a
+ *  same-origin navigation (the admin page's own links) or a typed URL
+ *  (`none`) may. A cross-site or same-site subresource, such as an image
+ *  an outside page embeds to point at a report, must not clear the "new"
+ *  marker, and a request with no `Sec-Fetch-Site` header records nothing.
+ *  The page still renders either way. */
+function recordsAdminView(request: Request): boolean {
+  const site = request.headers.get('sec-fetch-site')
+  return site === 'same-origin' || site === 'none'
+}
+
+async function handleAdminDetail(env: BugIntakeEnv, id: string, recordView: boolean): Promise<Response> {
   const index = indexStub(env)
   const entry = await index.getReport(id)
   // A reservation still uploading (or one abandoned and not yet pruned) is
@@ -826,8 +842,8 @@ async function handleAdminDetail(env: BugIntakeEnv, id: string): Promise<Respons
   // where the conversation is), so its page shows only the "↳ for" link.
   if (entry.parentId !== null) return adminHtml(200, renderDetail(entry, head))
   const now = Date.now()
-  const thread = await threadStub(env, id).adminView(now)
-  await index.markAdminViewed(id, now)
+  const thread = await threadStub(env, id).adminView(now, recordView)
+  if (recordView) await index.markAdminViewed(id, now)
   const children = await index.listChildren(id)
   return adminHtml(200, renderDetail(entry, head, { thread, children }))
 }
@@ -1282,7 +1298,7 @@ async function routeAdmin(
 
   if (segments.length === 1) {
     if (request.method !== 'GET') return methodNotAllowed()
-    return handleAdminDetail(env, id)
+    return handleAdminDetail(env, id, recordsAdminView(request))
   }
   if (segments.length === 2) {
     const action = segments[1]

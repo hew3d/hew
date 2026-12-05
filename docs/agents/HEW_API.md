@@ -1312,7 +1312,13 @@ Semantics notes, normative:
   leaves no undo step. A headless host keeps the opened file as the
   source of the document's next `.skp` save; opening a `.hew` or
   `hew.doc.new` drops it. A file the reader cannot decode refuses
-  `load_failed`.
+  `load_failed`. A `.skp` that Hew reads only in part (cut short,
+  damaged inside, or holding records the reader skips), or one whose
+  content the document could not take, opens as a document with no file of
+  its own, so a save with no `path` never replaces the original with less:
+  the headless host refuses it `path_required`, and a live one to the app
+  answers as for a never-saved document, handing the `.hew` bytes back and
+  writing no file (§12.2). When nothing of such a file can be read it refuses `load_failed`.
 - `hew.doc.save` and `hew.doc.export` take an optional `compat` boolean with format `"skp"`: it writes revision 17 of the 2021-and-later container (without layer folders, hatch patterns, PBR materials, environments, snaps, procedures, page extras and the coordinate system) so older SketchUp versions can open it; by default the lowest revision (17 or 18) that holds the content is written. `compat` with any other target refuses `format_mismatch`. SketchUp 2021 to 2025 are supported: revision 17 is the one to hand them.
 - `hew.doc.save` takes an optional `format`: `"hew"`, `"skp"` (the 2026
   container, what current SketchUp saves), or a stream release by its
@@ -3669,7 +3675,15 @@ window it has touched, opened on first use by replaying its own `hello`
 into that window; the `document` member is stripped before the frame
 reaches the webview. A window that has not finished starting (a freshly
 created one) is waited for, up to a bound, before the request is refused
-`window_not_ready`.
+`window_not_ready`. That includes the window a new connection is bound
+to: the socket listens before any webview does, so the client's `hello`
+is held until that window can take it, and a window that does not within
+60 seconds (longer if it reports the `hello` queued) ends the connection
+with an internal fault. A client must allow at least that long for its
+`hello` reply, and must treat an internal fault or a closed socket during
+its startup calls as a failed connection. `hew-cli --launch` allows the
+app 30 seconds to appear and retries a failed `hello` only within them;
+it gives up on the launch 90 seconds after starting it.
 
 A crashed instance leaves its discovery file behind, so discovery is
 validate-then-use: a connector confirms the pid is alive, connects, and
@@ -3838,7 +3852,7 @@ at parity or a stated, reasoned difference:
 | `hew.doc.save` | writes the file, clears unsaved, binds the document to it | the same: the app saves through its own save path (title, recents, dirty mark), for a named `path` and for a document that already has a file |
 | `hew.doc.revert` | reloads the saved file; clears history and the unsaved mark; refuses `nothing_to_revert` with no file or no changes | the same: the window re-reads its file through its own open path, keeping camera and panels |
 | `hew.doc.save {copy}` | writes a copy; the document stays unbound and dirty | the same |
-| `hew.doc.save`, no path, never saved | refuses `path_required` | hands the bytes back (the app cannot ask where) |
+| `hew.doc.save`, no path, never saved (or a `.skp` opened only in part) | refuses `path_required` | hands the bytes back (the app cannot ask where) |
 | `hew.doc.export` | writes the file | `hew-cli` writes it from the bytes the app returns |
 | `hew.doc.import` | reads the file (and a COLLADA file's textures) | the same: `hew-cli` reads them and sends `bytes_base64`/`images`; the app merges additively, one undo entry, and records it for replay |
 | `hew.component.import_definition` | decodes the bytes it is sent | the same; the definition is reused by content hash on both hosts, and the app records the whole frame for replay |

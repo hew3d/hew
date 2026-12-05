@@ -15,7 +15,13 @@
  */
 
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
-import { parseLengthToMeters, typedReadout, type LengthFormat } from '../settings/units'
+import { isSymbolEntryKey, notPositive, refusalFor, typeInto } from './typedEntry'
+import { parseLengthToMeters, type LengthFormat, typedLengthReadout } from '../settings/units'
+
+/** The keys that can open an entry. The minus is one of them so that "-1"
+ *  is refused whole rather than read as the height 1 (no shortcut is bound
+ *  to it, so it reaches the tool without being captured). */
+const OPENING_KEY_RE = /^[0-9.-]$/
 
 /** Whether `key` should be routed into the eye-height VCB buffer, given the
  * buffer's current contents `typed` (see the module doc for the
@@ -33,10 +39,11 @@ export interface EyeHeightKeyResult {
   typed: string
   /** The newly committed eye height (meters), or `null` if this keystroke
    * didn't commit one (anything but a valid `Enter`). Always `> 0` when
-   * non-null — an invalid or non-positive typed value commits nothing and
-   * simply clears the buffer, matching other VCB fields' "bad input is
-   * silently discarded" convention. */
+   * non-null — an invalid or non-positive typed value commits nothing
+   * and sets `refusal`. */
   committed: number | null
+  /** Why an `Enter` committed nothing, as toast text; otherwise `null`. */
+  refusal: string | null
   /** Status-bar measurement readout for the buffer's new contents. */
   readout: string
 }
@@ -48,11 +55,16 @@ export interface EyeHeightKeyResult {
 export function eyeHeightHandleKey(typed: string, key: string, format: LengthFormat): EyeHeightKeyResult {
   if (key === 'Enter') {
     const meters = parseLengthToMeters(typed)
-    return { typed: '', committed: meters !== null && meters > 0 ? meters : null, readout: '' }
+    if (meters !== null && meters > 0) return { typed: '', committed: meters, refusal: null, readout: '' }
+    const refusal = meters === null ? refusalFor(typed) : notPositive(typed)
+    // A refused entry stays, so that Backspace corrects it rather than
+    // falling through to Delete.
+    const kept = refusal === null ? '' : typed
+    return { typed: kept, committed: null, refusal, readout: typedLengthReadout(kept, format) }
   }
-  if (/^[0-9.]$/.test(key) || (typed !== '' && isLengthInputKey(key))) {
-    const next = editLengthBuffer(typed, key, format)
-    return { typed: next, committed: null, readout: typedReadout(next, format) }
+  if (OPENING_KEY_RE.test(key) || (typed !== '' && (isLengthInputKey(key) || isSymbolEntryKey(typed, key)))) {
+    const next = typeInto(typed, key, (b, k) => editLengthBuffer(b, k, format))
+    return { typed: next, committed: null, refusal: null, readout: typedLengthReadout(next, format) }
   }
-  return { typed, committed: null, readout: typedReadout(typed, format) }
+  return { typed, committed: null, refusal: null, readout: typedLengthReadout(typed, format) }
 }

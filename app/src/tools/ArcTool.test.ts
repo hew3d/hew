@@ -1224,3 +1224,19 @@ describe('ArcTool — see-through snapping on the frozen and hovered planes', ()
     expect(makeTool(bare).tool.snapConstraint(RAY)).toBeNull()
   })
 })
+
+// A typed value is committed as typed or not at all: no key is dropped on the
+// way to the parser, and an entry that cannot be read says so.
+describe('ArcTool — a length that cannot be read is refused, never rewritten', () => {
+  it.each(['12s', '5r'])('%s at the bulge stage draws nothing and says why', (text) => {
+    const { scene, segments } = makeWasmScene()
+    const { tool, onToast } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 0 }), RAY)
+    tool.onPointerMove(makeSnap({ x: 1, y: 0.5 }), RAY)
+    typeDigits(tool, text)
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(segments.length).toBe(0)
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+  })
+})

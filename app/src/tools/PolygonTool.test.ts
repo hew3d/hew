@@ -946,3 +946,13 @@ describe('PolygonTool — X-ray: a hidden point that is no part of the face, cli
     }
   })
 })
+
+describe('PolygonTool — a space after the side count', () => {
+  it('8s then Space still sets 8 sides', () => {
+    const { tool, onToast } = makeTool(makeWasmScene())
+    tool.onPointerDown(makeSnap({ x: 0, y: 0 }), RAY)
+    for (const ch of ['8', 's', ' ', 'Enter']) tool.onKey(makeKeyEvent(ch))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(tool.sideCount).toBe(8)
+  })
+})

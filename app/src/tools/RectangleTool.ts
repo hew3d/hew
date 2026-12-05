@@ -55,8 +55,9 @@ import type { V3 } from '../viewport/geoHelpers'
 import { rectangleCorners, faceRectangleCorners, facePlaneBasis, rectangleDimensionAxes, defaultGrowthSigns } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments } from '../viewport/fatLine'
-import { formatLength, parseDimensionsToMeters, typedReadout } from '../settings/units'
+import { formatLength, parseDimensionsToMeters, parseLengthToMeters, typedReadout } from '../settings/units'
 import { editDimsBuffer, nextIdlePlaneLock, axisLockColorName, arrowToAxis } from './moveInput'
+import { extendsEntry, isEntryKey, notPositive, refusalFor, typeDims } from './typedEntry'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
 import { runDraft, addDraftLoop, refreshAfterDraft, draftTargetFromSketchTarget, faceDrawsDetached } from './draftCommit'
@@ -979,6 +980,15 @@ export class RectangleTool implements Tool {
     }
   }
 
+  /** Say why a typed size could not be committed: unreadable, or readable
+   *  but not a size. */
+  private _refuse(entry: string): void {
+    const parts = entry.trim().split(/\s*[,xX]\s*/)
+    const readable = parts.length <= 2 && parts.every((p) => parseLengthToMeters(p) !== null)
+    const refusal = readable ? notPositive(entry) : refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       // Esc from idle forgets the points the cursor rested on (design §3.2).
@@ -1019,13 +1029,14 @@ export class RectangleTool implements Tool {
     if (!this.capturingInput()) {
       // Idle retype window (see `RetypeHot`): the keys `capturesKey` admits
       // edit the buffer; Enter resizes the just-committed rectangle.
-      if (this.retype.isOpen && this.capturesKey(ev.key)) {
+      if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.retypeTyped, ev.key))) {
         if (ev.key === 'Enter') {
           const dims = parseDimensionsToMeters(this.retypeTyped)
           if (dims !== null) this._retypeCommit(dims[0], dims[1])
+          else if (this.retypeTyped !== '') this._refuse(this.retypeTyped)
           return
         }
-        this.retypeTyped = editDimsBuffer(this.retypeTyped, ev.key)
+        this.retypeTyped = typeDims(this.retypeTyped, ev.key)
         this.onMeasurementCb(this.retypeTyped === '' ? '' : typedReadout(this.retypeTyped))
         return
       }
@@ -1108,29 +1119,15 @@ export class RectangleTool implements Tool {
       // work (and can be mixed) regardless of the display format —
       // "1cm,100mm", "5',23\"" — while bare numbers stay in display units.
       const dims = parseDimensionsToMeters(this.typed)
-      if (dims !== null) {
-        this._commitTyped(dims[0], dims[1])
-      }
+      if (dims !== null) this._commitTyped(dims[0], dims[1])
+      else if (this.typed !== '') this._refuse(this.typed)
       return
     }
 
     // Feed digits, dot, separators, explicit-unit tokens, Backspace into
     // the buffer (editDimsBuffer applies the grammar rules).
-    if (
-      (ev.key >= '0' && ev.key <= '9') ||
-      ev.key === '.' ||
-      ev.key === ',' ||
-      ev.key === 'x' ||
-      ev.key === 'X' ||
-      ev.key === ' ' ||
-      ev.key === 'Backspace' ||
-      ev.key === "'" ||
-      ev.key === '"' ||
-      ev.key === '/' ||
-      ev.key === '-' ||
-      /^[mckftinMCKFTIN]$/.test(ev.key)
-    ) {
-      this.typed = editDimsBuffer(this.typed, ev.key)
+    if (isEntryKey(this.typed, ev.key, isDimsBufferKey)) {
+      this.typed = typeDims(this.typed, ev.key)
       this.onMeasurementCb(typedReadout(this.typed))
     }
   }

@@ -96,8 +96,11 @@ function adminForm(t: TestEnv, id: string, action: string, fields: Record<string
   )
 }
 
+// The admin pages' own navigations are same-origin; the helper sends that
+// header so detail reads model the maintainer's browser. Tests that need a
+// cross-site or header-less request build their own Request.
 async function adminGet(t: TestEnv, path: string): Promise<Response> {
-  return t.handle(new Request(`${ADMIN_BASE}/report/admin/${path}`, { headers: t.adminHeaders() }))
+  return t.handle(new Request(`${ADMIN_BASE}/report/admin/${path}`, { headers: t.adminHeaders({ 'sec-fetch-site': 'same-origin' }) }))
 }
 
 function tableCount(t: TestEnv, id: string): number {
@@ -751,6 +754,46 @@ describe('admin reply and status forms', () => {
     const list2 = await (await adminGet(t, '')).text()
     assert.ok(!list2.includes('<span class="new">new</span>'))
     assert.equal((await t.thread(id).adminView(Date.now()))?.previousAdminSeenUpTo, 1)
+  })
+
+  test('detail records the maintainer view only for same-origin or no Sec-Fetch-Site (SEC-2)', async () => {
+    const cases: Array<{ header: Record<string, string>; marks: boolean; label: string }> = [
+      { header: { 'sec-fetch-site': 'same-origin' }, marks: true, label: 'same-origin' },
+      { header: { 'sec-fetch-site': 'none' }, marks: true, label: 'none (typed URL)' },
+      { header: { 'sec-fetch-site': 'same-site' }, marks: false, label: 'same-site (app.hew3d.com)' },
+      { header: { 'sec-fetch-site': 'cross-site' }, marks: false, label: 'cross-site' },
+      { header: {}, marks: false, label: 'header absent' },
+    ]
+    for (const c of cases) {
+      const t = await buildTestEnv()
+      const { id, follow } = await send(t)
+      await thread(t, id, follow!, { method: 'POST', body: { text: 'a new message' } })
+      const res = await t.handle(new Request(`${ADMIN_BASE}/report/admin/${id}`, { headers: t.adminHeaders(c.header) }))
+      assert.equal(res.status, 200, `${c.label}: the page still renders`)
+      const html = await res.text()
+      assert.ok(html.includes('a new message'), `${c.label}: the page shows the message`)
+      const row = await t.index().getReport(id)
+      if (c.marks) {
+        assert.ok(row?.adminViewedAt, `${c.label}: the view is recorded`)
+      } else {
+        assert.equal(row?.adminViewedAt ?? null, null, `${c.label}: the view is not recorded`)
+        const list = await (await adminGet(t, '')).text()
+        assert.ok(list.includes('<span class="new">new</span>'), `${c.label}: the list still shows the new marker`)
+      }
+    }
+  })
+
+  test('an unrecorded detail view leaves the new message highlighted for the next recorded one', async () => {
+    const t = await buildTestEnv()
+    const { id, follow } = await send(t)
+    await thread(t, id, follow!, { method: 'POST', body: { text: 'a new message' } })
+    const highlighted = (html: string) => html.includes('<span class="new">new</span></div><pre>a new message</pre>')
+    for (const header of [{ 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }, {}] as Array<Record<string, string>>) {
+      const res = await t.handle(new Request(`${ADMIN_BASE}/report/admin/${id}`, { headers: t.adminHeaders(header) }))
+      assert.ok(highlighted(await res.text()), 'an unrecorded view still shows the highlight')
+    }
+    assert.ok(highlighted(await (await adminGet(t, id)).text()), 'the first recorded view shows the highlight')
+    assert.ok(!highlighted(await (await adminGet(t, id)).text()), 'the recorded view consumed it')
   })
 
   test('admin delete destroys the thread too: the reporter key stops working at once', async () => {

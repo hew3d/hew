@@ -255,6 +255,8 @@ impl ConvertJob {
             hidden_lines_left: BTreeSet::new(),
             unplaceable_lines: 0,
             image_warned: BTreeSet::new(),
+            vanished_warned: BTreeSet::new(),
+            piece_vanished: false,
             defs: Vec::new(),
             warnings: Vec::new(),
             dicts,
@@ -270,6 +272,7 @@ impl ConvertJob {
             drawing_group_pids: BTreeSet::new(),
             drawing_group_aliases: BTreeMap::new(),
             provenance: Provenance::default(),
+            root_drawing_left: false,
             claims: None,
         };
 
@@ -338,7 +341,16 @@ impl ConvertJob {
             // A file Hew wrote says when its loose geometry is drawn sketches.
             if self.cv.hew.loose_sketches {
                 let planes = self.cv.sketch_planes(Owner::Model);
-                let sketches = self.cv.run_sketches(ri, &planes, None);
+                let (sketches, whole) = self.cv.run_sketches(ri, &planes, None);
+                if run.def_index.is_none() {
+                    self.cv.root_drawing_left |= !whole;
+                    let from = self.cv.sketches.len();
+                    self.cv
+                        .provenance
+                        .drawing_sketches
+                        .get_or_insert_with(Vec::new)
+                        .extend(from..from + sketches.len());
+                }
                 self.cv.sketches.extend(sketches);
                 done += 1;
                 continue;
@@ -360,6 +372,7 @@ impl ConvertJob {
             // hidden a hidden mesh (a run of one visible kind is read whole).
             match loose_pieces(&run.mesh) {
                 Some(parts) => {
+                    let before = self.roots.len();
                     for ((slot, hidden), faces) in parts {
                         let tags = slot.map(|s| self.cv.layer_tags(s)).unwrap_or_default();
                         for recipe in self.cv.mesh_recipes_of(
@@ -376,6 +389,10 @@ impl ConvertJob {
                         ) {
                             self.roots.push(ImportNode::Mesh(recipe));
                         }
+                    }
+                    if std::mem::take(&mut self.cv.piece_vanished) {
+                        let built = self.roots.len() > before;
+                        self.cv.note_vanished(ri, "Model", built);
                     }
                 }
                 None => {
@@ -707,6 +724,13 @@ impl ConvertJob {
         // A file Hew wrote holds the user's own work: nothing it builds is
         // marked imported (`ImportSceneExtra::native`).
         let native = cv.hew.written_by_hew;
+        // What the root holds that the document did not take, judged by
+        // what the reading above took of it.
+        let drawing_taken = !cv.root_drawing_left;
+        cv.provenance.root_content = crate::has_root_content(model, drawing_taken);
+        if !drawing_taken {
+            cv.provenance.drawing_sketches = None;
+        }
         let Converter {
             mats,
             defs,
@@ -826,6 +850,12 @@ struct Converter {
     unplaceable_lines: usize,
     /// Images already reported as having no picture, by placement id.
     image_warned: BTreeSet<u32>,
+    /// Geometry runs already reported as left out because the heal kept
+    /// none of their faces (a run is read once per inherited material).
+    vanished_warned: BTreeSet<usize>,
+    /// The heal kept no face of some piece of the loose run being read;
+    /// reported once the run's other pieces are read.
+    piece_vanished: bool,
     defs: Vec<DefRecipe>,
     /// User-visible conversion warnings (non-manifold splits — rule 4:
     /// decomposition happens loudly, never silently).
@@ -849,6 +879,10 @@ struct Converter {
     /// with both opens with every copy locked, which the open report says.
     copy_locks: BTreeMap<usize, [bool; 2]>,
     provenance: Provenance,
+    /// Some of the root's loose geometry, in a file whose loose geometry
+    /// is drawn sketches, is not in the sketches read from it
+    /// ([`Converter::run_sketches`]).
+    root_drawing_left: bool,
     /// The claims of the run last read, under its bake, for the pieces
     /// still to come from it (see [`RunClaims`]).
     claims: Option<RunClaims>,
@@ -1155,7 +1189,7 @@ impl Converter {
         let mut out = if planes.is_empty() {
             self.free_edge_sketches(run_idx, bake, None)
         } else {
-            let mut sketches = self.run_sketches(run_idx, &planes, None);
+            let (mut sketches, _) = self.run_sketches(run_idx, &planes, None);
             if sketches.iter_mut().all(|s| bake_sketch(s, bake)) {
                 sketches
             } else {
@@ -1501,7 +1535,7 @@ impl Converter {
                 self.provenance.defs.push((di, name, eff_slot));
             }
             if !planes.is_empty() {
-                let sketches = self.run_sketches(run_idx, &planes, Some(di));
+                let (sketches, _) = self.run_sketches(run_idx, &planes, Some(di));
                 self.sketches.extend(sketches);
             }
             for s in &mut drawing {
@@ -1674,6 +1708,15 @@ impl Converter {
             } else {
                 heal_mesh_keeping_faces(&positions, &faces, &labels, &no_uvs, &holes, bake)
             };
+        if faces.is_empty() {
+            // Some faces went in and none came out: said out loud (rule 4).
+            if part.is_some() {
+                self.piece_vanished = true;
+            } else {
+                self.note_vanished(run_idx, &name, false);
+            }
+            return Vec::new();
+        }
         let (positions, faces, healed_labels, healed_uvs, healed_holes) = self
             .settle_overlapping_holes(
                 &name,
@@ -1775,6 +1818,23 @@ impl Converter {
             tags,
             extra,
         )]
+    }
+
+    /// Report a mesh whose faces the heal pass all removed, once per
+    /// geometry run. `partly` says other pieces of the run did build.
+    fn note_vanished(&mut self, run_idx: usize, name: &str, partly: bool) {
+        if !self.vanished_warned.insert(run_idx) {
+            return;
+        }
+        let mesh = if name.is_empty() {
+            "unnamed mesh"
+        } else {
+            name
+        };
+        let part = if partly { "Part of " } else { "" };
+        self.warnings.push(format!(
+            "{part}'{mesh}' was left out because none of its faces could be built"
+        ));
     }
 
     /// Settle the healed faces whose hole loops overlap
@@ -2336,12 +2396,21 @@ impl Converter {
     /// dictionary). A sketch whose edges all share one layer takes it as
     /// its tag (the layer a save back wrote for the sketch's first tag). An
     /// edge on no recorded plane is reported and left out.
+    ///
+    /// Also says whether the sketches hold the whole run, as far as this
+    /// reading checks it: every edge on its sketch's plane, every face
+    /// with an edge in some sketch, and no face paint or texture placement
+    /// and no edge paint or softening, which a sketch cannot carry. Not
+    /// checked: whether each face closed into a region (an edge shared by
+    /// two sketches is recorded for the first only), and the layer,
+    /// hidden and shadow flags and attribute dictionaries of faces and
+    /// edges, which a save back writes afresh.
     fn run_sketches(
         &mut self,
         run_idx: usize,
         planes: &[Plane],
         def: Option<usize>,
-    ) -> Vec<ImportSketch> {
+    ) -> (Vec<ImportSketch>, bool) {
         let run = &self.model.geometry[run_idx];
         let mesh = &run.mesh;
         let at = |i: u32| {
@@ -2387,8 +2456,15 @@ impl Converter {
         // Each edge's sketch, by its ends' vertex indices (sorted).
         let mut edge_sketch: BTreeMap<(u32, u32), usize> = BTreeMap::new();
         let mut off = 0usize;
+        let mut whole = true;
+        let on = |pl: &Plane, p: Point3, q: Point3| {
+            pl.signed_distance(p).abs() <= ON && pl.signed_distance(q).abs() <= ON
+        };
         for (ei, e) in mesh.edges.iter().enumerate() {
             let (p, q) = (at(e.v0), at(e.v1));
+            if e.material.is_some_and(|m| m != 0) || e.soft || e.smooth {
+                whole = false;
+            }
             // The sketch the edge names, when the list recorded one per
             // edge (two sketches can share a plane); else the first plane
             // holding both its ends.
@@ -2396,14 +2472,15 @@ impl Converter {
                 Some(Value::Int(i)) => usize::try_from(*i).ok().filter(|&i| i < planes.len()),
                 _ => None,
             };
-            let Some(si) = named.or_else(|| {
-                planes.iter().position(|pl| {
-                    pl.signed_distance(p).abs() <= ON && pl.signed_distance(q).abs() <= ON
-                })
-            }) else {
+            let Some(si) = named.or_else(|| planes.iter().position(|pl| on(pl, p, q))) else {
                 off += 1;
                 continue;
             };
+            // An edge naming a sketch whose plane it has left (an end moved
+            // in SketchUp) cannot be drawn there.
+            if !on(&planes[si], p, q) {
+                whole = false;
+            }
             let seg = out[si].segments.len();
             out[si].segments.push([p, q]);
             edge_sketch.insert((e.v0.min(e.v1), e.v0.max(e.v1)), si);
@@ -2456,6 +2533,12 @@ impl Converter {
         // its outer ring goes to each sketch holding one of the ring's
         // edges, where the region it bounds keeps its face.
         for f in &mesh.faces {
+            if f.front_material.is_some_and(|m| m != 0)
+                || f.back_material.is_some_and(|m| m != 0)
+                || f.texture.is_some()
+            {
+                whole = false;
+            }
             let n = f.outer.len();
             let owners: BTreeSet<usize> = (0..n)
                 .filter_map(|k| {
@@ -2464,6 +2547,7 @@ impl Converter {
                 })
                 .collect();
             if owners.is_empty() {
+                whole = false;
                 continue;
             }
             let Some(ring) = f
@@ -2472,6 +2556,7 @@ impl Converter {
                 .map(|&i| mesh.vertices.get(i as usize).map(|_| at(i)))
                 .collect::<Option<Vec<Point3>>>()
             else {
+                whole = false;
                 continue;
             };
             for si in owners {
@@ -2486,7 +2571,7 @@ impl Converter {
             ));
         }
         out.retain(|s| !s.segments.is_empty());
-        out
+        (out, whole && off == 0)
     }
 
     /// Build the claims of run `run_idx` under `bake` ([`RunClaims`]),

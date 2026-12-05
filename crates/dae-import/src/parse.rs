@@ -132,8 +132,16 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
         geo: None,
     };
 
-    let mut warnings = warnings.messages;
+    let SplitWarnings {
+        messages,
+        vanished_messages,
+        ..
+    } = warnings;
+    let mut warnings = messages;
     cap_split_warnings(&mut warnings);
+    // Left-out meshes ride after the (capped) split notices, never absorbed
+    // into the non-manifold aggregate.
+    warnings.extend(vanished_messages);
     Ok(DaeScene {
         scene,
         textures_missing,
@@ -671,6 +679,34 @@ struct SplitWarnings {
     /// Geometry ids that have already produced a split warning.
     warned_geoms: HashSet<String>,
     messages: Vec<String>,
+    /// Geometry ids already reported as left out whole.
+    warned_vanished: HashSet<String>,
+    /// Reports of geometries the heal pass left nothing of.
+    vanished_messages: Vec<String>,
+}
+
+impl SplitWarnings {
+    /// Report a geometry whose faces the heal pass all removed (rule 4),
+    /// once per geometry id.
+    fn note_vanished(&mut self, geom_id: &str, node: &Node) {
+        if !self.warned_vanished.insert(geom_id.to_string()) {
+            return;
+        }
+        let name = node
+            .name
+            .as_deref()
+            .and_then(|n| decode_meta(n).name)
+            .or_else(|| node.id.clone())
+            .unwrap_or_else(|| geom_id.to_string());
+        self.vanished_messages.push(format!(
+            "'{}' was left out because none of its faces could be built",
+            if name.is_empty() {
+                "unnamed mesh"
+            } else {
+                &name
+            },
+        ));
+    }
 }
 
 fn cap_split_warnings(warnings: &mut Vec<String>) {
@@ -930,7 +966,9 @@ fn convert_node(
                         &world_bake,
                     );
 
-                if !faces.is_empty() {
+                if faces.is_empty() {
+                    warnings.note_vanished(&geom_id, node);
+                } else {
                     // Decode HEWMETA/HEWTAG payload to recover real name + tags.
                     let node_meta = node.name.as_deref().map(decode_meta);
                     let name = node_meta
@@ -1132,7 +1170,9 @@ fn collect_meshes_from_node(
                     acc,
                 );
 
-                if !faces.is_empty() {
+                if faces.is_empty() {
+                    warnings.note_vanished(&geom_id, node);
+                } else {
                     // Decode HEWMETA/HEWTAG payload to recover real name + tags.
                     let def_meta = node.name.as_deref().map(decode_meta);
                     let name = def_meta

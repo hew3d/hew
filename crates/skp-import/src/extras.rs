@@ -272,6 +272,21 @@ impl HewModel {
         !self.written_by_hew || self.fov_across
     }
 
+    /// [`HewModel::loose_sketches`] of `model`, read without gathering
+    /// the rest of its dictionaries.
+    pub(crate) fn loose_sketches_of(model: &skpwright::Model) -> bool {
+        model
+            .dictionaries
+            .iter()
+            .filter(|a| a.owner == Owner::Model)
+            .flat_map(|a| a.dictionaries.iter())
+            .find(|d| d.name == HEW)
+            .is_some_and(|d| {
+                entry(d, "version") == Some(&Value::Int(1))
+                    && entry(d, "loose") == Some(&Value::Text("sketches".into()))
+            })
+    }
+
     pub(crate) fn of(dicts: &Dicts) -> HewModel {
         let Some(d) = dicts.hew(Owner::Model) else {
             return HewModel::default();

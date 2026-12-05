@@ -44,7 +44,8 @@ import { FacePickCache, worldFacePlane, snapOnObjectBoundary } from './faceDraw'
 import { t } from '@lingui/core/macro'
 import { formatNumber } from '../i18n/format'
 import { nextIdlePlaneLock, editLengthBuffer, isLengthInputKey, axisLockColorName } from './moveInput'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { isEntryKey, refusalFor, typeInto } from './typedEntry'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
 import type { ImageFormatCode } from './imageInfo'
@@ -407,7 +408,7 @@ export class PlaceImageTool implements Tool {
     if (rect === null) this.hideGhost()
     else this.drawGhost(frame, rect.origin, rect.width, rect.height)
     // The buffer owns the readout while it holds anything.
-    if (this.typed !== '') this.onMeasurementCb(typedReadout(this.typed))
+    if (this.typed !== '') this.onMeasurementCb(typedLengthReadout(this.typed))
     else this.onMeasurementCb(rect === null ? '' : formatLength(rect.width))
   }
 
@@ -435,6 +436,12 @@ export class PlaceImageTool implements Tool {
     // A second click on the corner itself has no size: stay anchored.
     if (rect === null) return
     this.commit(frame, rect.origin, rect.width)
+  }
+
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
   }
 
   onKey(ev: KeyboardEvent): void {
@@ -465,6 +472,7 @@ export class PlaceImageTool implements Tool {
     }
     if (ev.key === 'Enter') {
       const typed = this.typedWidth()
+      if (typed === null && this.typed !== '') this._refuse(this.typed)
       if (typed === null || this.refuseBadSize(typed)) return
       const { frame, corner } = this.stage
       const rect = pictureRect(frame, corner, this.lastCursor ?? corner, this.aspect, typed)
@@ -472,8 +480,8 @@ export class PlaceImageTool implements Tool {
       this.commit(frame, rect.origin, rect.width)
       return
     }
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       const { frame, corner } = this.stage
       this.redrawAnchored(frame, corner, this.lastCursor ?? corner)
     }

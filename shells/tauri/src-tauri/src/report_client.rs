@@ -326,6 +326,22 @@ pub(crate) struct Uploaded {
     pub follow: Option<String>,
 }
 
+/// Which part of an upload failed. Only START carries the follow headers,
+/// so only its refusal says anything about a follow-up's parent report; a
+/// later request is answered for the new upload's own ID and token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UploadStage {
+    Start,
+    /// A following piece or the commit.
+    Rest,
+}
+
+#[derive(Debug)]
+pub(crate) struct UploadFailure {
+    pub stage: UploadStage,
+    pub error: ReportError,
+}
+
 /// The chunked upload shared by `report_submit` and `follow_attach`: start
 /// with the first piece (plus `start_headers`), each following piece in
 /// order, then commit. Emits `report-progress` after every piece.
@@ -333,16 +349,37 @@ pub(crate) async fn upload_pieces(
     app: &tauri::AppHandle,
     bytes: &[u8],
     start_headers: &[(&'static str, String)],
-) -> Result<Uploaded, ReportError> {
+) -> Result<Uploaded, UploadFailure> {
+    upload_to(&report_url(), bytes, start_headers, |sent, total| {
+        emit_progress(app, sent, total);
+    })
+    .await
+}
+
+/// `upload_pieces` against `base` (ending in `/`), with `progress` called
+/// with the bytes sent and the total after every piece.
+pub(crate) async fn upload_to(
+    base: &str,
+    bytes: &[u8],
+    start_headers: &[(&'static str, String)],
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Uploaded, UploadFailure> {
+    let start_failed = |error| UploadFailure {
+        stage: UploadStage::Start,
+        error,
+    };
+    let rest_failed = |error| UploadFailure {
+        stage: UploadStage::Rest,
+        error,
+    };
     if bytes.is_empty() {
-        return Err(ReportError::new(
+        return Err(start_failed(ReportError::new(
             ReportErrorKind::Invalid,
             "nothing to send",
-        ));
+        )));
     }
 
     let client = build_client();
-    let base = report_url();
     let total = bytes.len();
     let pieces = piece_ranges(total);
 
@@ -350,7 +387,7 @@ pub(crate) async fn upload_pieces(
     let (first_start, first_end) = pieces[0];
     let response = send_with_retry(|| {
         let mut request = client
-            .post(&base)
+            .post(base)
             .header(reqwest::header::CONTENT_TYPE, "application/gzip")
             .header("Hew-Upload-Length", total.to_string());
         for (name, value) in start_headers {
@@ -358,9 +395,10 @@ pub(crate) async fn upload_pieces(
         }
         request.body(bytes[first_start..first_end].to_vec())
     })
-    .await?;
+    .await
+    .map_err(start_failed)?;
     if response.status() != reqwest::StatusCode::CREATED {
-        return Err(error_from(response).await);
+        return Err(start_failed(error_from(response).await));
     }
     #[derive(serde::Deserialize)]
     struct StartBody {
@@ -372,15 +410,16 @@ pub(crate) async fn upload_pieces(
     let text = response
         .text()
         .await
-        .map_err(|e| ReportError::transport(&e))?;
-    let started: StartBody = serde_json::from_str(&text).map_err(|_| ReportError::malformed())?;
+        .map_err(|e| start_failed(ReportError::transport(&e)))?;
+    let started: StartBody =
+        serde_json::from_str(&text).map_err(|_| start_failed(ReportError::malformed()))?;
     if !is_report_id(&started.id) || !is_upload_token(&started.token) {
-        return Err(ReportError::malformed());
+        return Err(start_failed(ReportError::malformed()));
     }
     // A malformed secret is dropped rather than failing a report that is
     // otherwise going through; the caller then simply does not follow.
     let follow = started.follow.filter(|f| is_upload_token(f));
-    emit_progress(app, first_end, total);
+    progress(first_end, total);
 
     for (index, &(start, end)) in pieces.iter().enumerate().skip(1) {
         let url = format!("{base}{}/{index}", started.id);
@@ -391,18 +430,20 @@ pub(crate) async fn upload_pieces(
                 .header("Hew-Upload-Token", &started.token)
                 .body(bytes[start..end].to_vec())
         })
-        .await?;
+        .await
+        .map_err(rest_failed)?;
         if response.status() != reqwest::StatusCode::NO_CONTENT {
-            return Err(error_from(response).await);
+            return Err(rest_failed(error_from(response).await));
         }
-        emit_progress(app, end, total);
+        progress(end, total);
     }
 
     let url = format!("{base}{}/commit", started.id);
-    let response =
-        send_with_retry(|| client.post(&url).header("Hew-Upload-Token", &started.token)).await?;
+    let response = send_with_retry(|| client.post(&url).header("Hew-Upload-Token", &started.token))
+        .await
+        .map_err(rest_failed)?;
     if response.status() != reqwest::StatusCode::CREATED {
-        return Err(error_from(response).await);
+        return Err(rest_failed(error_from(response).await));
     }
     Ok(Uploaded {
         id: started.id,
@@ -435,7 +476,9 @@ pub async fn report_submit(
     let bytes = raw_body(&request)?;
     let options = crate::follow::parse_options_header(request.headers());
     let headers = crate::follow::start_headers(options.follow, None);
-    let uploaded = upload_pieces(&app, &bytes, &headers).await?;
+    let uploaded = upload_pieces(&app, &bytes, &headers)
+        .await
+        .map_err(|f| f.error)?;
     let following = options.follow
         && uploaded.follow.is_some_and(|secret| {
             crate::follow::record_submitted(&app, &uploaded.id, secret, options)

@@ -578,3 +578,49 @@ test.describe('Field of View has no standalone entry (camera-playtest2.md §2)',
     await expect(page.getByText('Field of View', { exact: true })).toHaveCount(0)
   })
 })
+
+// A focused text field owns the keyboard: the Field of View entry, open or
+// about to open, takes none of what is typed into it.
+test.describe('typed FOV entry leaves a focused text field its keys', () => {
+  async function openPalette(page: Page) {
+    const isMac = await page.evaluate(() => navigator.platform.toLowerCase().includes('mac'))
+    await page.keyboard.press(isMac ? 'Meta+/' : 'Control+k')
+    const search = page.getByRole('textbox', { name: 'Search' })
+    await expect(search).toBeFocused()
+    return search
+  }
+
+  test('an open entry takes no key typed into the command palette', async ({ page }) => {
+    await setup(page)
+    await pinCamera(page, 45)
+    await activateZoom(page)
+    await page.keyboard.type('6')
+    await expect.poll(() => fovVcbText(page)).toContain('6')
+
+    const search = await openPalette(page)
+    await page.keyboard.type('3d textx')
+    await page.keyboard.press('Backspace')
+    await expect(search).toHaveValue('3d text')
+    await page.keyboard.press('Escape')
+    await expect(search).toHaveCount(0)
+
+    // The entry is as it was left.
+    // (The trailing bar is the box's caret.)
+    expect(await fovVcbText(page)).toMatch(/^Field of View6\|?$/)
+    const camera = await page.evaluate(() => window.__hew_test!.getCamera())
+    expect(camera.fovDeg).toBeCloseTo(45, 6)
+  })
+
+  test('a digit typed into the command palette opens no entry', async ({ page }) => {
+    await setup(page)
+    await pinCamera(page, 45)
+    await activateZoom(page)
+
+    const search = await openPalette(page)
+    await page.keyboard.type('5.2')
+    await expect(search).toHaveValue('5.2')
+    await page.keyboard.press('Escape')
+    await expect(search).toHaveCount(0)
+    expect(await fovVcbText(page)).toMatch(/45\.0°/)
+  })
+})

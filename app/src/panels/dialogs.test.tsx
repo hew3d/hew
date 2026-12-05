@@ -352,13 +352,13 @@ describe('ImportReportDialog', () => {
     expect(screen.getByText(/^Opened 5 objects\./)).toBeInTheDocument()
   })
 
-  it('says out loud when the file looks incomplete or damaged, and only then', () => {
+  it('says out loud when Hew could not read the whole file, and only then', () => {
     const { unmount } = render(<ImportReportDialog report={baseReport} opened onClose={vi.fn()} />)
-    expect(screen.queryByText(/looks incomplete or damaged/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/couldn’t read all of this file/)).not.toBeInTheDocument()
     unmount()
     render(<ImportReportDialog report={{ ...baseReport, incomplete: true }} opened onClose={vi.fn()} />)
-    expect(screen.getByText(/looks incomplete or damaged/)).toHaveTextContent(
-      'This file looks incomplete or damaged, so parts of the model may be missing. If it was downloaded or copied, a fresh copy may open whole.',
+    expect(screen.getByText(/couldn’t read all of this file/)).toHaveTextContent(
+      'Hew couldn’t read all of this file, so parts of the model may be missing. If it was downloaded or copied, a fresh copy may open whole.',
     )
     expect(readableText(document.body)).not.toMatch(BANNED_RE)
   })

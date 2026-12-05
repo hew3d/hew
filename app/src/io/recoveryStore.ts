@@ -58,33 +58,48 @@ export interface RecoveryListing {
   meta: RecoveryMeta
 }
 
+export interface RecoveryWriteOptions {
+  /** Remove this window's stored source once the snapshot is stored, and
+   * only then: if the write fails, the older copy keeps its source. */
+  dropSource?: boolean
+}
+
 export interface RecoveryStore {
-  /** Persist a snapshot, overwriting any previous one from this window. */
-  write(bytes: Uint8Array, meta: RecoveryMeta): Promise<void>
+  /** Persist a snapshot, overwriting any previous one from this window and
+   * never one this window neither wrote nor adopted.
+   * Rejects when the snapshot was not stored: the caller warns and retries. */
+  write(bytes: Uint8Array, meta: RecoveryMeta, options?: RecoveryWriteOptions): Promise<void>
   /**
    * Persist (or, with null, remove) the `.skp` source of this window's
    * document beside its snapshot. Sources can be 100+ MB, so the caller
    * writes one only when it changes (after an open or a save), never on
    * every autosave tick. `clear` and `discardAll` remove it with the
-   * snapshot.
+   * snapshot. Rejects when the change was not stored.
    */
   writeSource(source: Uint8Array | null): Promise<void>
-  /** Enumerate every recoverable snapshot, newest first. */
+  /** Enumerate every recoverable snapshot, newest first. May first remove
+   * stored debris that no snapshot can come to use. */
   list(): Promise<RecoveryListing[]>
   /**
-   * Claim the snapshot in `slot` for this window and return it, or null if
-   * it vanished. On desktop this re-homes the snapshot files to the calling
-   * window's own slot so its next autosave overwrites what it adopted —
-   * never a sibling's snapshot.
+   * Read the snapshot in `slot`, or null if it vanished. Reading changes
+   * nothing: the stored copy stays where it is until `adopt`.
    */
   claim(slot: string): Promise<RecoverySnapshot | null>
   /**
-   * Discard this window's own snapshot (no-op if none exists). Called after
-   * a successful save; scoped so one window's save never destroys another
-   * window's snapshot of a different document.
+   * Re-home the snapshot in `slot` to this window's own slot, so it is not
+   * offered again and this window's next autosave overwrites what it adopted
+   * (never a sibling's snapshot). Call only once the claimed snapshot has
+   * loaded: a copy that would not load must stay stored.
+   */
+  adopt(slot: string): Promise<void>
+  /**
+   * Discard the snapshot this window wrote or adopted (no-op if none). Called
+   * after a successful save; scoped so one window's save never destroys
+   * another window's snapshot, or one still waiting to be recovered.
    */
   clear(): Promise<void>
-  /** Discard every snapshot — the startup dialog's explicit "Discard All". */
+  /** Discard every snapshot that was offered — the startup dialog's explicit
+   * "Discard All". */
   discardAll(): Promise<void>
 }
 
@@ -113,10 +128,11 @@ export function makeRecoveryStore(): RecoveryStore {
       (m) => new m.TauriRecoveryStore(),
     )
     return {
-      write: (bytes, meta) => storePromise.then((s) => s.write(bytes, meta)),
+      write: (bytes, meta, options) => storePromise.then((s) => s.write(bytes, meta, options)),
       writeSource: (source) => storePromise.then((s) => s.writeSource(source)),
       list: () => storePromise.then((s) => s.list()),
       claim: (slot) => storePromise.then((s) => s.claim(slot)),
+      adopt: (slot) => storePromise.then((s) => s.adopt(slot)),
       clear: () => storePromise.then((s) => s.clear()),
       discardAll: () => storePromise.then((s) => s.discardAll()),
     }
@@ -139,13 +155,16 @@ export { formatRelativeTime as formatRecoveryTime } from './relativeTime'
  * True when the user should be prompted to recover the listed snapshots.
  *
  * Only prompts when there IS at least one snapshot, AND nothing else was
- * loaded at startup (no currentRef, not dirty) — so a cold-start
- * file-association open, a freshly-restored document, or any other startup
- * path that already populated the session suppresses the prompt.
+ * loaded at startup (no currentRef, no imported name, not dirty) — so a
+ * cold-start file-association open, a freshly-restored document, a file
+ * that opened only in part (clean and bound to no file, but named), or any
+ * other startup path that already populated the session suppresses the
+ * prompt.
  */
 export function shouldPromptRecovery(
   session: DocSessionState,
   listings: RecoveryListing[],
 ): boolean {
-  return listings.length > 0 && session.currentRef === null && !session.dirty
+  return listings.length > 0 && session.currentRef === null
+    && session.importedName === undefined && !session.dirty
 }

@@ -33,7 +33,7 @@ import { t } from '@lingui/core/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeRef, NodeKind } from '../panels/treeModel'
 import type { V3 } from '../viewport/geoHelpers'
-import { applyAffine3x4 } from '../viewport/geoHelpers'
+import { applyAffine3x4, invertAffine3x4 } from '../viewport/geoHelpers'
 import { worldFacePlane } from './faceDraw'
 import { isRectangle } from './imprints'
 import {
@@ -115,12 +115,15 @@ export function ctxOfSketch(scene: WasmScene, sketch: bigint, instance: bigint |
   let normal: V3 = [sp[3], sp[4], sp[5]]
   if (instance !== null) {
     const pose = scene.instance_pose(instance)
-    if (pose === undefined) return null
+    const inv = pose === undefined ? null : invertAffine3x4(pose)
+    if (pose === undefined || inv === null) return null
     point = applyAffine3x4(pose, point)
+    // A normal goes through the inverse transpose: under uneven scale the
+    // pose itself would tip it off the plane.
     normal = [
-      pose[0] * sp[3] + pose[1] * sp[4] + pose[2] * sp[5],
-      pose[4] * sp[3] + pose[5] * sp[4] + pose[6] * sp[5],
-      pose[8] * sp[3] + pose[9] * sp[4] + pose[10] * sp[5],
+      inv[0] * sp[3] + inv[4] * sp[4] + inv[8] * sp[5],
+      inv[1] * sp[3] + inv[5] * sp[4] + inv[9] * sp[5],
+      inv[2] * sp[3] + inv[6] * sp[4] + inv[10] * sp[5],
     ]
   }
   return ctxOfPlane(point, normal, instance)
@@ -788,6 +791,17 @@ export function outlinerDrawing(scene: OutlinerScene, objects: readonly bigint[]
     list.forEach((u, i) => labels.set(`${u.ref.kind}:${u.ref.ctx}:${u.ref.key}`, named[i]))
   }
   return { byObject, free, outside, labels }
+}
+
+/** The Outliner's word ("Circle", "Arc", "Polygon", or "Line" for one side
+ *  of a polygon) for `edges` of `pu` when they are all pieces of ONE drawn
+ *  curve: the curve is named as `unitName` would name it standing alone, even
+ *  where it is part of a larger shape. `null` for any other selection. */
+export function singleCurveName(pu: PlaneUnits, edges: readonly PlaneEdge[]): string | null {
+  const runs = edges.map((e) => pu.runOfEdge.get(e.key))
+  const first = runs[0]
+  if (first === undefined || runs.some((r) => r?.curveKey !== first.curveKey)) return null
+  return unitName({ key: first.curveKey, edges: [...edges], curves: [{ ...first, edges: edges.map((e) => e.key) }] })
 }
 
 /** A drawing row's name: one word per ref kind. */

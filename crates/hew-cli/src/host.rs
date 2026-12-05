@@ -32,6 +32,10 @@ pub struct CliHost {
     /// SketchUp wrote it. `None` for a document that did not come from a
     /// `.skp` (a `.hew`, or a new one).
     skp_source: Option<skp_export::SkpSource>,
+    /// The `.skp` the working document was opened from when Hew could not
+    /// read it whole: the document has no path of its own (a bare save's
+    /// refusal says why) but keeps this file's name.
+    in_part_from: Option<PathBuf>,
     /// The working document came from, or was last saved as, revision 17 of
     /// the 2021-and-later container: a save with no `format` keeps to it.
     working_compat: bool,
@@ -58,6 +62,28 @@ impl CliHost {
     pub fn working_path(&self) -> Option<&Path> {
         self.working_path.as_deref()
     }
+
+    /// The working document is what Hew took in of a `.skp` it could not
+    /// read whole, so a bare save has nowhere to write.
+    pub fn opened_in_part(&self) -> bool {
+        self.in_part_from.is_some()
+    }
+
+    /// The file that names the working document: its save target, or the
+    /// file it was opened from in part.
+    fn named_by(&self) -> Option<&Path> {
+        self.working_path
+            .as_deref()
+            .or(self.in_part_from.as_deref())
+    }
+
+    /// The working document's name: its file's, less the extension.
+    fn document_name(&self) -> &str {
+        self.named_by()
+            .and_then(Path::file_stem)
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("Untitled")
+    }
 }
 
 impl Host for CliHost {
@@ -67,14 +93,17 @@ impl Host for CliHost {
         self.working_format = DocFormat::Hew;
         self.skp_source = None;
         self.working_compat = false;
+        self.in_part_from = None;
         Ok(())
     }
 
     fn open_document(&mut self, doc: &mut Document, path: &str) -> Result<(), Refusal> {
         let bytes = std::fs::read(path)
             .map_err(|e| Refusal::api("load_failed", &format!("{path}: {e}")))?;
+        let mut in_part = false;
         if has_skp_extension(Path::new(path)) {
-            let (loaded, format, source) = open_skp(&bytes, path)?;
+            let (loaded, format, source, partly) = open_skp(&bytes, path)?;
+            in_part = partly;
             *doc = loaded;
             self.working_format = format;
             self.working_compat =
@@ -92,7 +121,10 @@ impl Host for CliHost {
             self.skp_source = None;
             self.working_compat = false;
         }
-        self.working_path = Some(PathBuf::from(path));
+        // A file read only in part is not the document's own: nothing
+        // saves over it unless a save names it.
+        self.working_path = (!in_part).then(|| PathBuf::from(path));
+        self.in_part_from = in_part.then(|| PathBuf::from(path));
         Ok(())
     }
 
@@ -107,10 +139,14 @@ impl Host for CliHost {
         let target = match path {
             Some(p) => PathBuf::from(p),
             None => self.working_path.clone().ok_or_else(|| {
-                Refusal::api(
-                    "path_required",
-                    "This document has never been saved. Pass a path.",
-                )
+                let why = if self.opened_in_part() {
+                    "Hew could not read all of the SketchUp file this document was opened \
+                     from, so parts of the model may be missing, and it is not saved over. \
+                     Pass the path of another file."
+                } else {
+                    "This document has never been saved. Pass a path."
+                };
+                Refusal::api("path_required", why)
             })?,
         };
         let explicit_compat = compat;
@@ -155,6 +191,7 @@ impl Host for CliHost {
         self.working_compat = compat && format == DocFormat::Skp;
         self.working_format = format;
         self.working_path = Some(target);
+        self.in_part_from = None;
         // This host has a filesystem and used it, so there are no bytes to
         // hand back — the file IS the result.
         Ok(outcome)
@@ -295,12 +332,7 @@ impl Host for CliHost {
         doc: &Document,
         params: &PrintPdfParams,
     ) -> Result<PrintPdfResult, Refusal> {
-        let name = self
-            .working_path
-            .as_ref()
-            .and_then(|p| p.file_stem())
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Untitled".to_string());
+        let name = self.document_name().to_string();
         crate::print::print_pdf(doc, params, &name)
     }
 
@@ -363,17 +395,17 @@ impl Host for CliHost {
         self.working_path.as_deref().and_then(Path::to_str)
     }
 
+    fn document_source_path(&self) -> Option<&str> {
+        self.named_by().and_then(Path::to_str)
+    }
+
     /// A headless host has exactly its working document, always `doc_1`
     /// (docs/agents/HEW_API.md §4.2).
     fn documents(&self, doc: &Document) -> Vec<serde_json::Value> {
         let path = self.working_path.as_deref();
-        let title = path
-            .and_then(Path::file_stem)
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or("Untitled");
         vec![serde_json::json!({
             "id": "doc_1",
-            "title": title,
+            "title": self.document_name(),
             "path": path.and_then(Path::to_str),
             "dirty": !doc.at_saved_mark(),
             "document_id": doc.document_id(),
@@ -541,10 +573,14 @@ fn write_file(target: &Path, bytes: &[u8]) -> Result<(), Refusal> {
 fn open_skp(
     bytes: &[u8],
     path: &str,
-) -> Result<(Document, DocFormat, skp_export::SkpSource), Refusal> {
+) -> Result<(Document, DocFormat, skp_export::SkpSource, bool), Refusal> {
     let load_failed =
         |e: &dyn std::fmt::Display| Refusal::api("load_failed", &format!("{path}: {e}"));
     let parsed = skp_import::import(bytes).map_err(|e| load_failed(&e))?;
+    let noted = parsed
+        .warnings
+        .iter()
+        .any(|w| w == skp_import::INCOMPLETE_NOTE);
     let mut doc = Document::new();
     let (report, _change) = doc
         .ingest(parsed.scene, parsed.textures_missing)
@@ -556,7 +592,8 @@ fn open_skp(
         skp_export::Target::Skp2026 | skp_export::Target::Skp2026Compat => DocFormat::Skp,
         skp_export::Target::Stream(r) => DocFormat::SkpStream(r.number()),
     };
-    Ok((doc, format, source))
+    let in_part = noted || source.drops_file_content(&parsed.provenance);
+    Ok((doc, format, source, in_part))
 }
 
 /// The format a save writes. An explicit `format` must agree with the

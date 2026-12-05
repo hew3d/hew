@@ -22,10 +22,11 @@ import { projectRayOntoAxis, applyAffine3x4, transformNormalThroughPose } from '
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { pushPullBlendMessage } from './pushPullBlendErrors'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
+import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
 import { displayedLength } from './displayedValue'
 import { readHealthReport } from '../health/healthReport'
-import { formatLength, parseLengthToMeters, getLengthUnit, typedReadout } from '../settings/units'
+import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { buildSweptPrismPreview, clearPreview } from './transformPreview'
 import {
   readPreviewTint,
@@ -921,6 +922,12 @@ export class PushPullTool implements Tool {
     }
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -935,15 +942,21 @@ export class PushPullTool implements Tool {
     // `toggleExtrudeAsNew()`, driven by a dedicated Ctrl/Cmd listener in the
     // Viewport.
     // ── Idle retype window (see `RetypeSpec`) ──
-    if (this.stage.kind === 'idle' && this.retype.isOpen && this.capturesKey(ev.key)) {
+    if (this.stage.kind === 'idle' && this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
       if (ev.key === 'Enter') {
-        const meters = parseLengthToMeters(this.typed)
+        const buf = this.typed
+        const meters = parseLengthToMeters(buf)
+        const refusal = meters === null ? refusalFor(buf) : null
+        if (refusal !== null) {
+          this.onToast(refusal) // the entry stays, for Backspace to correct
+          return
+        }
         this.typed = ''
         this.onMeasurementCb('')
         if (meters !== null) this._retypeDistance(meters)
         return
       }
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       this.onMeasurementCb(this.typed === '' ? '' : this._typedReadout())
       return
     }
@@ -953,16 +966,15 @@ export class PushPullTool implements Tool {
     // ── Numeric VCB ──
     if (ev.key === 'Enter') {
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) {
-        this._commitFromTyped(meters)
-      }
+      if (meters !== null) this._commitFromTyped(meters)
+      else if (this.typed !== '') this._refuse(this.typed)
       return
     }
 
     // Feed length-input keys (digits, dot, minus, feet/inch/fraction marks,
     // explicit unit-suffix letters, Backspace) into the buffer.
-    if (isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       // Report the typed buffer as the measurement readout, tagged with the
       // current display unit so the user knows what they're typing in.
       this.onMeasurementCb(this._typedReadout())
@@ -972,7 +984,7 @@ export class PushPullTool implements Tool {
   /** The typed-buffer readout, suffixed for metric formats (imperial tokens
    * like `'`/`"` are already visible in the buffer itself). */
   private _typedReadout(): string {
-    return typedReadout(this.typed)
+    return typedLengthReadout(this.typed)
   }
 
   /**

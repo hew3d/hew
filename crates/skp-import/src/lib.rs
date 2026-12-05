@@ -63,6 +63,11 @@ pub enum SkpError {
     /// short (a download or copy that did not finish) is the usual cause,
     /// so the copy asks for a fresh copy rather than a re-save.
     Damaged,
+    /// The file was read in part by the byte-scan fallback and nothing came
+    /// of it: no roots, definitions, guides or sketches. Nothing says the
+    /// file is at fault (a healthy file Skpwright cannot decode reads the
+    /// same way), so the copy blames neither.
+    Unreadable,
 }
 
 impl std::fmt::Display for SkpError {
@@ -89,6 +94,13 @@ impl std::fmt::Display for SkpError {
                 f,
                 "this .skp file looks incomplete or damaged. It may not have \
                  finished downloading or copying, so get a fresh copy and open that"
+            ),
+            SkpError::Unreadable => write!(
+                f,
+                "Hew could not read the model in this .skp file. The file may be \
+                 damaged, or it may hold something Hew's reader does not decode \
+                 yet. Opening it in SketchUp (the free web app works) and saving \
+                 it again may give a file Hew can read"
             ),
         }
     }
@@ -169,6 +181,15 @@ pub struct Provenance {
     /// loose edges: a save back keeps those edges as they are while the
     /// sketches are unchanged.
     pub loose_sketches: Vec<usize>,
+    /// The file's root holds content the import did not take as Hew's
+    /// own drawing ([`has_root_content`]), whatever came of it then.
+    pub root_content: bool,
+    /// Sketch indices (into the scene's sketches) read from the root of a
+    /// file Hew wrote whose loose geometry is drawn sketches, when they
+    /// hold all of it; `None` for any other file, or when part of that
+    /// geometry is not in them. The document took the root whole only if
+    /// it built every one of these.
+    pub drawing_sketches: Option<Vec<usize>>,
 }
 
 /// The tag-path segment of each of sibling layer folders, in order: the
@@ -266,29 +287,74 @@ pub fn import_begin(bytes: &[u8]) -> Result<ImportJob, SkpError> {
     // The whole-file grammar reads every complete 2017 file it can decode
     // from header to last byte, and refuses a file cut short for running out
     // of data, often after the walk fallback has already found every shape
-    // in it. The refusal is informational to the reader, not a desync, but
-    // that one means the file is incomplete: refused outright when nothing
-    // came of it, said out loud when something did. A refusal for anything
-    // else (a structure the grammar does not decode, in a healthy file)
-    // leaves the walk's result as it was.
-    let incomplete = model.diagnostics.iter().any(|d| {
+    // in it. The refusal is informational to the reader, not a desync, and
+    // a cut can leave neither a desync nor a fallback behind it. Damage
+    // inside a file shows as one of those two instead ([`read_in_part`]).
+    // Either way the model is not the whole file: refused outright when
+    // nothing came of it, said out loud when something did.
+    let ran_out = model.diagnostics.iter().any(|d| {
         matches!(d, skpwright::Diagnostic::WholeFileRefused { detail } if ran_out_of_data(detail))
     });
+    let fallback = model.diagnostics.iter().any(is_fallback);
+    // The exporter asks only `read_in_part` before building on a file; a
+    // file that ran out of data is left unbound here all the same.
+    let in_part = ran_out || read_in_part(&model);
     Ok(ImportJob {
         job: convert::ConvertJob::begin(std::rc::Rc::new(model)),
         recovery_notes,
-        incomplete,
+        ran_out,
+        fallback,
+        in_part,
         unlisted: unlisted.then_some(version),
     })
 }
 
-/// The first of [`SkpScene::warnings`] when the file is incomplete or damaged
-/// but something of it was read: the 2017 whole-file grammar refused it for
-/// running out of data and the walk fallback served it (see [`import_begin`]). Exported so a caller
-/// can tell this note from the rest and show it on its own.
-pub const INCOMPLETE_NOTE: &str = "this .skp file looks incomplete or damaged, so parts \
+/// The first of [`SkpScene::warnings`] when Hew read only part of the file
+/// and something came of it: the reader ran out of data, or
+/// [`read_in_part`] (see [`import_begin`]). It says what Hew did, not what
+/// is wrong with the file, which may be healthy and hold records the reader
+/// skips. Exported so a caller can tell this note from the rest and show it
+/// on its own.
+pub const INCOMPLETE_NOTE: &str = "Hew could not read all of this .skp file, so parts \
      of the model may be missing. If it was downloaded or copied, a fresh copy may \
      open whole";
+
+/// True when the reader did not read the whole model: the byte-scan
+/// fallback served the file, or any record was skipped or resynced. A save
+/// back cannot build on such a file (`skp-export`), so an opener must not
+/// treat it as the document's own.
+pub fn read_in_part(model: &skpwright::Model) -> bool {
+    model
+        .diagnostics
+        .iter()
+        .any(|d| is_fallback(d) || d.is_desync())
+}
+
+fn is_fallback(d: &skpwright::Diagnostic) -> bool {
+    matches!(d, skpwright::Diagnostic::ContinuousFallback { .. })
+}
+
+/// True when the file's root holds content a save back must not write
+/// over without the document having taken it: placements, or faces. In a
+/// file Hew wrote whose loose geometry is its drawing, the loose faces and
+/// edges are the drawing, which a save back rewrites from the document's
+/// sketches: they do not count when `drawing_taken` (the document took
+/// all of them as sketches: every face and edge, with nothing on them a
+/// sketch cannot hold), and count, edges too, when not. An open knows
+/// `drawing_taken` from what it read ([`Provenance::drawing_sketches`]
+/// and the sketches the document built of them); a save back from the
+/// source it was handed.
+pub fn has_root_content(model: &skpwright::Model, drawing_taken: bool) -> bool {
+    let drawing = extras::HewModel::loose_sketches_of(model);
+    model
+        .geometry
+        .iter()
+        .filter(|r| r.def_index.is_none())
+        .any(|r| {
+            let loose = !r.mesh.faces.is_empty() || (drawing && !r.mesh.edges.is_empty());
+            !r.placed.is_empty() || (loose && !(drawing && drawing_taken))
+        })
+}
 
 /// One of [`SkpScene::warnings`] when a component had locked and unlocked
 /// copies in the file: SketchUp locks one copy at a time, Hew locks the
@@ -331,7 +397,11 @@ pub struct ImportJob {
     recovery_notes: usize,
     /// The 2017 whole-file grammar refused the file for running out of
     /// data (see [`import_begin`]).
-    incomplete: bool,
+    ran_out: bool,
+    /// The byte-scan fallback served the file.
+    fallback: bool,
+    /// Only part of the file was read: `ran_out`, or [`read_in_part`].
+    in_part: bool,
     /// The header's version when the file is a stream container of a
     /// release Skpwright does not list (read anyway, with a warning).
     unlisted: Option<String>,
@@ -368,7 +438,7 @@ impl ImportJob {
                 version: version.clone(),
             });
         }
-        if empty && self.incomplete {
+        if empty && self.ran_out {
             return Err(SkpError::Damaged);
         }
         if empty && self.recovery_notes > 0 {
@@ -376,10 +446,13 @@ impl ImportJob {
                 recovery_notes: self.recovery_notes,
             });
         }
+        if empty && self.fallback {
+            return Err(SkpError::Unreadable);
+        }
         if let Some(version) = &self.unlisted {
             out.warnings.insert(0, unlisted_note(version));
         }
-        if self.incomplete {
+        if self.in_part {
             out.warnings.insert(0, INCOMPLETE_NOTE.to_string());
         }
         Ok(SkpScene {

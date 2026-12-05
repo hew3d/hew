@@ -2243,3 +2243,51 @@ describe('MoveTool — locked items are left behind', () => {
     expect(scene.transform_selection).toHaveBeenCalledTimes(1)
   })
 })
+
+// A typed value is committed as typed or not at all: no key is dropped on the
+// way to the parser, and an entry that cannot be read says so.
+describe('MoveTool — a distance that cannot be read is refused, never rewritten', () => {
+  it.each(['2,5', '3yd', '48s'])('%s moves nothing and says why', (text) => {
+    const { tool, scene, onToast } = makeTool()
+    beginGestureLockedX(tool)
+    typeKeys(tool, text)
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(scene.transform_selection).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
+  })
+})
+
+describe('MoveTool — keys after the commit', () => {
+  const moved = () => {
+    const t = makeTool()
+    beginGestureLockedX(t.tool)
+    typeKeys(t.tool, '2')
+    t.tool.onKey(makeKeyEvent('Enter'))
+    return t
+  }
+
+  it('leaves layout symbols and non-Latin letters to the shortcuts', () => {
+    const t = moved()
+    typeKeys(t.tool, '5')
+    for (const key of ['ь', 'ｍ', '&', ',']) expect(t.tool.capturesKey(key)).toBe(false)
+  })
+
+  it('an array count with no copy to array is refused with a reason', () => {
+    const t = moved()
+    typeKeys(t.tool, '3x')
+    t.tool.onKey(makeKeyEvent('Enter'))
+    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('3x'))
+  })
+
+  it('a refused entry stays, so Backspace corrects it instead of deleting', () => {
+    const t = moved()
+    typeKeys(t.tool, '2,5')
+    t.tool.onKey(makeKeyEvent('Enter'))
+    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('2,5'))
+    expect(t.tool.capturesKey('Backspace')).toBe(true)
+    t.tool.onKey(makeKeyEvent('Backspace'))
+    t.tool.onKey(makeKeyEvent('Backspace'))
+    t.tool.onKey(makeKeyEvent('Enter'))
+    expect(t.scene.transform_selection).toHaveBeenCalledTimes(2)
+  })
+})

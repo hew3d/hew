@@ -3,7 +3,9 @@
 //! reparent, explode, place, make unique (one instance, and by occurrence
 //! path), duplicate, delete, delete definition, transform and copy
 //! definition members in place, linked copies (wrap, copy linked, delete a
-//! linked placement, unlink one) — interleaved with component and group EDITING SESSIONS
+//! linked placement, unlink one), and booleans over two nodes (the seed
+//! boxes stand apart, so a Union lands in a new group of pieces, a node the
+//! closes must fold) — interleaved with component and group EDITING SESSIONS
 //! (opened, stacked, closed innermost-first) and undo/redo, over a document
 //! of plain boxes.
 //!
@@ -224,6 +226,15 @@ enum Op {
         comp: usize,
         face: usize,
     },
+    /// `boolean_nodes` over two live nodes (`kind`: Union, Subtract,
+    /// Intersect). The seed boxes stand apart, so a Union of two of them
+    /// lands in two pieces, in a group the boolean creates; inside an open
+    /// session that group is a creation the close must fold.
+    BooleanNodes {
+        a: usize,
+        b: usize,
+        kind: u8,
+    },
     CloseSession,
     Undo,
     Redo,
@@ -382,6 +393,7 @@ fn arb_op() -> impl Strategy<Value = Op> {
         1 => sel().prop_map(|sel| Op::UnlinkPlacement { sel }),
         2 => (sel(), 0u8..3).prop_map(|(sel, key)| Op::InsertAsDefinition { sel, key }),
         2 => (sel(), sel()).prop_map(|(comp, face)| Op::UpdateFromItem { comp, face }),
+        2 => (sel(), sel(), 0u8..3).prop_map(|(a, b, kind)| Op::BooleanNodes { a, b, kind }),
         3 => Just(Op::CloseSession),
         2 => Just(Op::Undo),
         2 => Just(Op::Redo),
@@ -1023,6 +1035,21 @@ fn apply(doc: &mut Document, op: &Op) -> Result<(), String> {
         Op::OpenGroupSession { sel } => {
             if let Some(g) = pick(&groups, sel) {
                 let _ = doc.open_group_session(g);
+            }
+        }
+        Op::BooleanNodes { a, b, kind } => {
+            // Operands must be top-level, and inside a session they must
+            // be session geometry: pick from those so the op mostly runs.
+            let operands = doc
+                .session_direct_members()
+                .unwrap_or_else(|| doc.top_level_nodes());
+            if let (Some(a), Some(b)) = (pick(&operands, a), pick(&operands, b)) {
+                let op = match kind {
+                    0 => kernel::BooleanOp::Union,
+                    1 => kernel::BooleanOp::Subtract,
+                    _ => kernel::BooleanOp::Intersect,
+                };
+                let _ = doc.boolean_nodes(op, a, b);
             }
         }
         Op::DeleteSessionMembers => {
@@ -3489,6 +3516,44 @@ fn a_rectangle_from_the_joint_of_a_split_diagonal_undoes_exactly() {
     run_case(3, ops).unwrap();
 }
 
+/// A line drawn while a group is open joins that group; the group is
+/// wrapped in a component, the component opened, and the group ungrouped
+/// there. The ungroup releases the line in the same step, recorded as a
+/// compound, which the close did not read as an ungroup: the definition
+/// lost its two boxes and the saved file reopened as another document.
+/// (The deletion only steers which node the component wraps.)
+#[test]
+fn ungrouping_a_group_with_drawing_inside_a_component_keeps_its_boxes() {
+    let ops = vec![
+        Op::Group {
+            a: 1532755200583974702,
+            b: 254738634737828782,
+        },
+        Op::OpenGroupSession { sel: 0 },
+        Op::Line3D {
+            a: 82041,
+            b: 110069212956245947,
+            tilt: 0,
+            detached: false,
+        },
+        Op::DeleteMixed {
+            a: 3314492634108337175,
+            b: 0,
+            guide: 0,
+            note: 0,
+            mask: 1,
+            stale: false,
+        },
+        Op::CloseSession,
+        Op::MakeComponent {
+            sel: 4285098644335079408,
+        },
+        Op::OpenComponentSession { sel: 0 },
+        Op::Ungroup { sel: 0 },
+    ];
+    run_case(3, ops).unwrap();
+}
+
 /// Fuzz find (OW-1): a plane draft rewrote the drawing a locked group holds
 /// (the group's own lines on the plane). A frozen sketch takes no part in a
 /// plane draft: the new drawing is separate from it, as from a frozen Object.
@@ -4287,4 +4352,42 @@ fn a_deep_make_unique_releases_the_old_nested_shape() {
         ],
     )
     .unwrap();
+}
+
+/// Fuzz find (GitHub #140): a component holding a group with drawing,
+/// placed twice, opened, and the group ungrouped inside the open session.
+/// The autosave bytes must still reopen.
+#[test]
+fn ungroup_in_a_component_session_keeps_the_autosave_reopenable() {
+    let ops = vec![
+        Op::MakeComponent {
+            sel: 1716619590008235180,
+        },
+        Op::MakeUnique { sel: 0 },
+        Op::FaceBox {
+            at: 192,
+            detached: false,
+        },
+        Op::Group {
+            a: 8243404517139283885,
+            b: 1908041902205167097,
+        },
+        Op::OpenGroupSession { sel: 0 },
+        Op::Line3D {
+            a: 0,
+            b: 1,
+            tilt: 0,
+            detached: false,
+        },
+        Op::CloseSession,
+        Op::MakeComponent {
+            sel: 15930007139676316188,
+        },
+        Op::Place { comp: 0 },
+        Op::OpenComponentSession {
+            sel: 4381970357066469774,
+        },
+        Op::Ungroup { sel: 0 },
+    ];
+    run_case(3, ops).unwrap();
 }

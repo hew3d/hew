@@ -87,6 +87,12 @@ async function clickWorld(page: Page, ctx: Ctx, x: number, y: number, z: number)
   await page.mouse.up()
 }
 
+/** Triple-click: Select takes the whole connected shape. */
+async function tripleClickWorld(page: Page, ctx: Ctx, x: number, y: number, z: number): Promise<void> {
+  const p = px(ctx, x, y, z)
+  await page.mouse.click(p.x, p.y, { clickCount: 3 })
+}
+
 /** Hover with a settle pause (snap resolution), then click — for clicks
  * whose SNAPPED position matters (a Move drop point). */
 async function clickWorldSettled(
@@ -129,8 +135,8 @@ test('Follow Me: one click on one Line-tool segment sweeps THAT segment only (pr
   await page.keyboard.type('0.6,0.6')
   await page.keyboard.press('Enter')
   await page.keyboard.press(' ')
-  await clickWorld(page, ctx, 0, 0.4, 0) // bottom edge of the square
-  await page.waitForFunction(() => window.__hew_test!.getSelection().length === 1)
+  await tripleClickWorld(page, ctx, 0, 0.4, 0) // the whole square, by its bottom edge
+  await page.waitForFunction(() => window.__hew_test!.getSelection()[0]?.kind === 'draft-island')
   await page.keyboard.press('q')
   await page.keyboard.press('ArrowRight') // lock X
   await clickWorld(page, ctx, 0, 0, 0)
@@ -226,8 +232,8 @@ test('Follow Me: molding around a box top face with the placement selection stil
   await page.keyboard.type('0.2,0.2')
   await page.keyboard.press('Enter')
   await page.keyboard.press(' ')
-  await clickWorld(page, ctx, 2.5, 0.5, 0)
-  await page.waitForFunction(() => window.__hew_test!.getSelection().length === 1)
+  await tripleClickWorld(page, ctx, 2.5, 0.5, 0) // the whole square
+  await page.waitForFunction(() => window.__hew_test!.getSelection()[0]?.kind === 'draft-island')
   await page.keyboard.press('q')
   await page.keyboard.press('ArrowLeft') // lock Y
   await clickWorld(page, ctx, 2.4, 0.5, 0)
@@ -252,8 +258,8 @@ test('Follow Me: molding around a box top face with the placement selection stil
   // regression on; the snap-drag itself is verified out of band. Steps: up
   // 1 (z→1..1.2), toward the box 1.9 (x→0.5), onto the edge 0.5 (y→0..0.2).
   await page.keyboard.press(' ')
-  await clickWorld(page, ctx, 2.4, 0.6, 0) // the standing square's bottom edge
-  await page.waitForFunction(() => window.__hew_test!.getSelection().length === 1)
+  await tripleClickWorld(page, ctx, 2.4, 0.6, 0) // the whole standing square
+  await page.waitForFunction(() => window.__hew_test!.getSelection()[0]?.kind === 'draft-island')
   await page.keyboard.press('m')
   const typedMove = async (
     grab: [number, number, number],
@@ -290,7 +296,7 @@ test('Follow Me: molding around a box top face with the placement selection stil
     })
   })
 
-  // The Move left the profile's edge SELECTED — the maintainer's state.
+  // The Move left the profile SELECTED — the maintainer's state.
   // Follow Me silently adopts it as the path; before the fix, clicking the
   // top face here was a dead no-op and the profile click swept the
   // profile's own outline ([ProfileNotPerpendicular], forever).
@@ -363,13 +369,10 @@ test('Follow Me setup: a Move snap-drag lands the profile on a box top-face rim 
   })
   await page.waitForFunction(() => window.__hew_test!.getObjectCount() === 1)
 
-  // Select the profile with a real Select click on its edge, then Move.
+  // Select the whole profile with a real triple-click on its edge, then Move.
   await page.keyboard.press(' ')
-  await clickWorld(page, ctx, 2.1, 0.5, 0) // the profile's front edge
-  await page.waitForFunction(() => {
-    const sel = window.__hew_test!.getSelection()
-    return sel.length === 1 && sel[0].kind !== 'object'
-  })
+  await tripleClickWorld(page, ctx, 2.1, 0.5, 0) // the profile's front edge
+  await page.waitForFunction(() => window.__hew_test!.getSelection()[0]?.kind === 'draft-island')
   await page.keyboard.press('m')
 
   // Grab the profile's near corner — an Endpoint snap makes the base exact…

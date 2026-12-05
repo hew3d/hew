@@ -272,6 +272,17 @@ export function afterOpen(ref: FileRef | null, now: number): DocSessionState {
 }
 
 /**
+ * Return the state after opening a file Hew did not take in whole (a `.skp`
+ * read only in part). The document keeps the file's name
+ * but is not bound to it (`currentRef` null), so Save asks where to put it
+ * and never replaces the whole file with the part. Clean, unlike an import:
+ * the file is still on disk as it was, so closing loses nothing.
+ */
+export function afterPartialOpen(name: string, now: number): DocSessionState {
+  return { ...afterOpen(null, now), importedName: stripKnownExtension(name), lastSavedAt: null }
+}
+
+/**
  * Whether File ▸ Revert to Saved has something to do: the document is bound
  * to a file the host can read again (a desktop path, or a web file handle
  * from the picker; the browser's download fallback leaves no handle) and has

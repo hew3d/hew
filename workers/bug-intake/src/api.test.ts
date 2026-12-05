@@ -247,7 +247,8 @@ function setStatus(t: TestEnv, id: string, status: string, version = '') {
 }
 
 async function adminDetailPage(t: TestEnv, id: string): Promise<string> {
-  const res = await t.handle(new Request(`${ADMIN}/${id}`, { headers: t.adminHeaders() }))
+  // The admin pages' own navigation is same-origin, which is what records the view.
+  const res = await t.handle(new Request(`${ADMIN}/${id}`, { headers: t.adminHeaders({ 'sec-fetch-site': 'same-origin' }) }))
   assert.equal(res.status, 200)
   return res.text()
 }

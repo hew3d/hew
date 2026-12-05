@@ -544,9 +544,9 @@ struct CreatedClone {
     objects: Vec<ObjectId>,
     groups: Vec<GroupId>,
     instances: Vec<InstanceId>,
-    /// The owned-sketch copies made with cloned objects. They live and die
-    /// with their object, so no action records them; only a rollback of a
-    /// partial clone needs them.
+    /// The drawing copied with cloned objects and groups. It lives and
+    /// dies with its owner; the action lists it for the session reads and
+    /// closes, and a rollback of a partial clone removes it.
     sketches: Vec<SketchId>,
     /// Every cloned node as `(new, source)`, in creation order — the
     /// change set's `copied_from`.
@@ -2350,6 +2350,11 @@ enum DocAction {
         groups: Vec<GroupId>,
         /// Every instance created by the clone.
         instances: Vec<InstanceId>,
+        /// Every sketch the clone copied: a cloned Object's owned drawing
+        /// and a cloned group's held drawing. Each lives and dies with its
+        /// owner, so undo and redo ignore it; the session reads and closes
+        /// read it, as the clone's drawing has no action of its own.
+        sketches: Vec<SketchId>,
         /// Every node the clone made, as `(new, source)`. Change sets only;
         /// undo and redo ignore it.
         copied: Vec<(NodeId, NodeId)>,
@@ -2375,6 +2380,8 @@ enum DocAction {
         /// Every guide copy, in creation order. Empty for every node-only
         /// copy.
         guides: Vec<GuideId>,
+        /// Every sketch the clones copied, as in [`DocAction::Duplicated`].
+        sketches: Vec<SketchId>,
         /// Every node the clones made, as `(new, source)`. Change sets
         /// only; undo and redo ignore it.
         copied: Vec<(NodeId, NodeId)>,
@@ -3683,8 +3690,12 @@ impl DocAction {
                     (Vec::new(), Vec::new())
                 }
             }
-            DocAction::Duplicated { objects, .. } => (objects.clone(), Vec::new()),
-            DocAction::DuplicatedArray { objects, .. } => (objects.clone(), Vec::new()),
+            DocAction::Duplicated {
+                objects, sketches, ..
+            }
+            | DocAction::DuplicatedArray {
+                objects, sketches, ..
+            } => (objects.clone(), sketches.clone()),
             // A wrap creates no object; its copies are the array's.
             DocAction::LinkedCopies { array, .. } => array.created_objects_and_sketches(),
             DocAction::Exploded {
@@ -3732,7 +3743,18 @@ impl DocAction {
             }
             DocAction::CreatedObject { id, .. } => vec![NodeId::Object(*id)],
             DocAction::Boolean { result, .. } => vec![NodeId::Object(*result)],
-            DocAction::BooleanNodes { result_objects, .. } => objects_only(result_objects),
+            // A result in several pieces arrives in a group the boolean
+            // made: that group is the creation the closes must fold (its
+            // pieces belong through it), and the session scope must see it.
+            DocAction::BooleanNodes {
+                result_objects,
+                result_group,
+                ..
+            } => {
+                let mut nodes = objects_only(result_objects);
+                nodes.extend(result_group.map(NodeId::Group));
+                nodes
+            }
             DocAction::Sliced { a, b, .. } => vec![NodeId::Object(*a), NodeId::Object(*b)],
             DocAction::PushThrough { results, .. } => objects_only(results),
             DocAction::CreatedObjectFromFaces { id } => vec![NodeId::Object(*id)],
@@ -14304,6 +14326,23 @@ impl Document {
         }
     }
 
+    /// Give `to`, a new sketch made of `from`'s lines, the definition and
+    /// the group `from` belongs to. A frozen group (OW-1) takes no new
+    /// drawing, so a copy of a locked group's lines is free drawing. The
+    /// entries need no undo row: they stay with `to` while an undo hides it.
+    fn carry_sketch_owners(&mut self, from: SketchId, to: SketchId) {
+        if let Some(&def) = self.def_sketches.get(&from) {
+            self.def_sketches.insert(to, def);
+        }
+        if let Some(&g) = self.group_sketches.get(&from)
+            && self
+                .node_freeze(NodeId::Group(g), &mut FreezeMemo::new())
+                .is_none()
+        {
+            self.group_sketches.insert(to, g);
+        }
+    }
+
     /// Write only the tag list of a sketch (undo/redo replay of a tag
     /// rename or delete); an empty list drops the entry.
     fn apply_sketch_tags(&mut self, id: SketchId, tags: Vec<Vec<String>>) {
@@ -19285,9 +19324,7 @@ impl Document {
         // Nothing left can fail; commit.
         self.sketches[source].remove_edges(&scaffolding);
         let detached = self.insert_sketch_record(fresh);
-        if let Some(component) = self.sketch_owner_component(source) {
-            self.def_sketches.insert(detached, component);
-        }
+        self.carry_sketch_owners(source, detached);
         self.carry_sketch_tags(source, detached);
         let seeds = self.sketch_edges_new_since(detached, None);
         self.undo.push(DocAction::DetachedSketchIsland {
@@ -19337,10 +19374,17 @@ impl Document {
     /// redo unhides it (its contents survive hiding bit-exactly, so the
     /// returned `SketchId` stays valid across undo/redo). One call is ONE undo
     /// step regardless of island count. Returns the new sketch id and a
-    /// [`DocChange`] whose `sketches_touched` is `[copy]`.
+    /// [`DocChange`] whose `sketches_touched` starts with `copy`.
+    ///
+    /// The copy belongs where its source does, as it does for tags: to the
+    /// source's definition (`t` is then in the definition's frame) and to
+    /// the source's group. A locked group takes no new drawing (OW-1), so a
+    /// copy of its lines is in no group.
     ///
     /// # Errors
     /// - [`DocumentError::UnknownSketch`] — stale or hidden source.
+    /// - [`DocumentError::LockedNode`] — the source is the drawing of a
+    ///   locked shape, which the copy would be added to.
     /// - [`DocumentError::Sketch`] — any stale island
     ///   ([`SketchError::UnknownIsland`]), or a replay the sticky machinery
     ///   refuses (e.g. a tolerance-collapsing scale).
@@ -19358,6 +19402,10 @@ impl Document {
         if !self.sketches.contains_key(source) || self.sketch_tombstoned(&source) {
             return Err(DocumentError::UnknownSketch);
         }
+        // A copy of a definition's drawing is added to the shape (OW-1).
+        if let Some(def) = self.sketch_owner_component(source) {
+            self.refuse_def_frozen(def)?;
+        }
         let src = &self.sketches[source];
         let plane = t
             .apply_plane_keeping_side(&src.plane())
@@ -19368,6 +19416,7 @@ impl Document {
 
         // Nothing left can fail; commit. The source is not touched.
         let copy = self.insert_sketch_record(fresh);
+        self.carry_sketch_owners(source, copy);
         self.carry_sketch_tags(source, copy);
         let seeds = self.sketch_edges_new_since(copy, None);
         self.undo.push(DocAction::CopiedSketchIslands { copy });
@@ -19377,14 +19426,15 @@ impl Document {
         merge_unique(&mut sketches_touched, closed.sketches_touched());
         self.debug_validate();
 
+        let (components_touched, instances_touched) = self.def_sketch_owner_change(copy);
         Ok((
             copy,
             DocChange {
                 objects_touched: closed.objects_touched().to_vec(),
                 sketches_touched,
                 groups_touched: Vec::new(),
-                instances_touched: Vec::new(),
-                components_touched: Vec::new(),
+                instances_touched,
+                components_touched,
                 guides_touched: Vec::new(),
                 linked: Vec::new(),
             },
@@ -20656,8 +20706,10 @@ impl Document {
     /// anchor. Under a group frame the session's contents scale in place:
     /// leaf objects (nested member groups included) bake the transform,
     /// member instances compose it into their poses ("definitions stay at
-    /// their authored size, only instance poses scale"), and the sketches
-    /// and guides created since the open scale along. The world — outside
+    /// their authored size, only instance poses scale"), and the frame's
+    /// drawing ([`Document::session_frame_sketches`], less drawing whose
+    /// owner does not scale) and the guides created since the open scale
+    /// along. The world — outside
     /// geometry, pre-session sketches, the drawing axes — is untouched.
     /// Recorded as [`DocAction::Rescale`] with the anchor and no axes
     /// snapshot.
@@ -20716,23 +20768,28 @@ impl Document {
                         }
                     }
                 }
-                // Sketches drawn while the session is open resize with it;
-                // pre-existing world sketches are outside geometry. (The
-                // component arm's scope list already includes its
-                // definition-owned and mid-session sketches.)
-                let mut sketch_ids: Vec<SketchId> = Vec::new();
-                for action in &self.undo.actions[undo_len..] {
-                    for s in action.created_objects_and_sketches().1 {
-                        if !sketch_ids.contains(&s) {
-                            sketch_ids.push(s);
-                        }
+                // The frame's drawing resizes with it: the one list the
+                // close and the scoped picks read
+                // (`session_frame_sketches`) — drawing held by the group
+                // and by groups inside it, owned by its Objects, and free
+                // drawing created or released since the open. Pre-existing
+                // world drawing and definition drawing are not on it. A
+                // listed sketch whose owner does not scale here (an
+                // Object or group that left the world mid-session) stays.
+                let session_group = match self.sessions.last() {
+                    Some(SessionFrame::Group(s)) => s.group,
+                    _ => unreachable!("innermost frame is a group session"),
+                };
+                let mut sketch_ids: Vec<SketchId> = self.session_frame_sketches();
+                sketch_ids.retain(|s| {
+                    if let Some(o) = self.object_sketches.get(s) {
+                        return object_ids.contains(o);
                     }
-                }
-                for &s in &self.fresh_sketches {
-                    if !sketch_ids.contains(&s) {
-                        sketch_ids.push(s);
+                    if let Some(&g) = self.group_sketches.get(s) {
+                        return g == session_group || group_ids.contains(&g);
                     }
-                }
+                    true
+                });
                 // The scoped objects' own sketches ride with them.
                 for s in self.owned_sketches_of(&object_ids) {
                     if !sketch_ids.contains(&s) {
@@ -25352,13 +25409,18 @@ impl Document {
         let from = sess.undo_len_at_open.min(next_open);
         let (objects, _) = self.frame_content(k);
         let frame_objects: BTreeSet<ObjectId> = objects.into_iter().collect();
+        let (owners, groups) = self.component_frame_owners(k);
         let mut out: Vec<SketchId> = Vec::new();
         let mut seen: BTreeSet<SketchId> = BTreeSet::new();
+        // Drawing an outside group holds or an outside Object owns is not
+        // the frame's, whichever mid-session gesture made it (a copy or a
+        // detach of the group's lines, the ridden part of the Object's
+        // pushed face): the close leaves it with that owner.
         let mut push = |out: &mut Vec<SketchId>, s: SketchId| {
             let world = self.sketches.contains_key(s)
                 && !self.sketch_tombstoned(&s)
                 && !self.def_sketches.contains_key(&s);
-            if world && seen.insert(s) {
+            if world && !self.sketch_owned_outside(s, &owners, &groups) && seen.insert(s) {
                 out.push(s);
             }
         };
@@ -25385,6 +25447,73 @@ impl Document {
             }
         }
         out
+    }
+
+    /// Who may own drawing in the component frame at `k`: the Objects (its
+    /// members and every Object created between its open and the next
+    /// component frame's open) and the groups (the member groups its open
+    /// surfaced and every group minted in the same span). Deleted ones
+    /// stay listed: their drawing is the frame's tombstone, not outside
+    /// drawing. A surfaced Object or group a mid-session wrap re-owned is
+    /// left out, as the scope reads leave it out.
+    fn component_frame_owners(&self, k: usize) -> (BTreeSet<ObjectId>, BTreeSet<GroupId>) {
+        let SessionFrame::Component(sess) = &self.sessions[k] else {
+            return (BTreeSet::new(), BTreeSet::new());
+        };
+        let next_open = self.sessions[k + 1..]
+            .iter()
+            .find_map(|f| match f {
+                SessionFrame::Component(deeper) => Some(deeper.undo_len_at_open),
+                SessionFrame::Group(_) => None,
+            })
+            .unwrap_or(self.undo.actions.len())
+            .min(self.undo.actions.len());
+        let from = sess.undo_len_at_open.min(next_open);
+        let mut objects: BTreeSet<ObjectId> = sess
+            .members
+            .iter()
+            .copied()
+            .filter(|&o| {
+                self.objects.get(o).is_none() || !self.object_left_session(o, sess.component)
+            })
+            .collect();
+        let mut groups: BTreeSet<GroupId> = sess
+            .surfaced_groups
+            .iter()
+            .copied()
+            .filter(|&g| {
+                self.groups
+                    .get(g)
+                    .is_none_or(|r| r.owner_def.is_none_or(|d| d == sess.component))
+            })
+            .collect();
+        for action in &self.undo.actions[from..next_open] {
+            objects.extend(action.created_objects_and_sketches().0);
+            for node in action.created_nodes() {
+                if let NodeId::Group(g) = node {
+                    groups.insert(g);
+                }
+            }
+        }
+        (objects, groups)
+    }
+
+    /// Whether `s` is drawing an Object outside `objects` owns or a group
+    /// outside `groups` holds: an open frame's owner sets
+    /// ([`Document::component_frame_owners`]), so `s` is outside drawing.
+    fn sketch_owned_outside(
+        &self,
+        s: SketchId,
+        objects: &BTreeSet<ObjectId>,
+        groups: &BTreeSet<GroupId>,
+    ) -> bool {
+        self.object_sketches
+            .get(&s)
+            .is_some_and(|o| !objects.contains(o))
+            || self
+                .group_sketches
+                .get(&s)
+                .is_some_and(|g| !groups.contains(g))
     }
 
     /// The sketches a renderer draws for every placement of `def`, with
@@ -26283,6 +26412,13 @@ impl Document {
             {
                 continue;
             }
+            // And so does one held by a group that is not in the definition:
+            // an outside group's drawing, copied or detached mid-session.
+            if self.group_sketches.get(&s).is_some_and(|&g| {
+                !created_groups.contains(&g) && self.groups[g].owner_def != Some(session.component)
+            }) {
+                continue;
+            }
             self.sketches[s].apply_transform(&session.pose_inv).expect(
                 "a similarity maps a sketch plane: the session pose was validated one at open",
             );
@@ -26912,6 +27048,11 @@ impl Document {
         // definition — its content, and therefore its provenance, can only
         // arrive through that same first gesture.)
         sketches.extend(self.fresh_sketches.iter().copied());
+        // Drawing an outside group holds or an outside Object owns is not
+        // the frame's, whichever mid-session gesture made it. The close
+        // agrees.
+        let (owners, groups) = self.component_frame_owners(self.sessions.len() - 1);
+        sketches.retain(|&s| !self.sketch_owned_outside(s, &owners, &groups));
         // A member a mid-session linked copy wrapped belongs to the wrap's
         // definition now and reaches the session through the wrap's
         // placement — the closes leave it where it is
@@ -27318,6 +27459,7 @@ impl Document {
             objects: created.objects.clone(),
             groups: created.groups.clone(),
             instances: created.instances.clone(),
+            sketches: created.sketches.clone(),
             copied: created.pairs.clone(),
         });
         self.commit_new_action();
@@ -27591,6 +27733,7 @@ impl Document {
             groups: created.groups.clone(),
             instances: created.instances.clone(),
             guides: guide_ids.clone(),
+            sketches: created.sketches.clone(),
             copied: created.pairs.clone(),
         });
         self.commit_new_action();
@@ -27804,6 +27947,7 @@ impl Document {
                 objects: created.objects.clone(),
                 groups: created.groups.clone(),
                 instances: created.instances.clone(),
+                sketches: created.sketches.clone(),
                 copied: created.pairs.clone(),
             }
         } else {
@@ -27813,6 +27957,7 @@ impl Document {
                 groups: created.groups.clone(),
                 instances: created.instances.clone(),
                 guides: guide_ids.clone(),
+                sketches: created.sketches.clone(),
                 copied: created.pairs.clone(),
             }
         };
@@ -27967,7 +28112,7 @@ impl Document {
                     .push((NodeId::Object(new_id), NodeId::Object(id)));
                 self.copy_attrs(&EntityRef::Object(id), EntityRef::Object(new_id));
                 // The copies live and die with the new object (hidden with
-                // it on undo), so they need no undo record of their own.
+                // it on undo), so undo and redo need nothing for them.
                 for (s, sk) in owned {
                     let copy = self.insert_sketch_record(sk);
                     created.sketches.push(copy);
@@ -28033,7 +28178,7 @@ impl Document {
                 self.groups[new_gid].members = new_members;
                 // The group's drawing goes with it; a copy lives and dies
                 // with the new group (derived liveness, like an object's
-                // owned sketches), so it needs no undo record of its own.
+                // owned sketches), so undo and redo need nothing for it.
                 let held: Vec<(Sketch, Vec<Vec<String>>)> = self
                     .group_member_sketches(id)
                     .into_iter()
@@ -30683,12 +30828,13 @@ impl Document {
                 // Undo a copy: hide the new sketch (its contents survive
                 // hiding bit-exactly). The source was never touched.
                 self.hidden_sketches.insert(copy);
+                let (components_touched, instances_touched) = self.def_sketch_owner_change(copy);
                 DocChange {
                     objects_touched: Vec::new(),
                     sketches_touched: vec![copy],
                     groups_touched: Vec::new(),
-                    instances_touched: Vec::new(),
-                    components_touched: Vec::new(),
+                    instances_touched,
+                    components_touched,
                     guides_touched: Vec::new(),
                     linked: Vec::new(),
                 }
@@ -32690,12 +32836,13 @@ impl Document {
                 // Redo a copy: unhide the new sketch again (its contents
                 // survived hiding bit-exactly). The source stays untouched.
                 self.hidden_sketches.remove(&copy);
+                let (components_touched, instances_touched) = self.def_sketch_owner_change(copy);
                 DocChange {
                     objects_touched: Vec::new(),
                     sketches_touched: vec![copy],
                     groups_touched: Vec::new(),
-                    instances_touched: Vec::new(),
-                    components_touched: Vec::new(),
+                    instances_touched,
+                    components_touched,
                     guides_touched: Vec::new(),
                     linked: Vec::new(),
                 }

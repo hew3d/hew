@@ -968,6 +968,15 @@ pub trait Host {
         None
     }
 
+    /// The file the working document came from, for display-only
+    /// bookkeeping (`hew.library.save`'s default `source_doc`). Usually
+    /// [`working_document_path`](Self::working_document_path); a host whose
+    /// document came from a file it will not save over (a `.skp` read only
+    /// in part) still names that file here, though it has no save target.
+    fn document_source_path(&self) -> Option<&str> {
+        self.working_document_path()
+    }
+
     /// Set the live viewport's camera (`hew.view.camera`, docs/agents/HEW_API.md
     /// §7): the same camera vocabulary `hew.view.snapshot` accepts,
     /// applied to the actual on-screen viewport instead of rendered to

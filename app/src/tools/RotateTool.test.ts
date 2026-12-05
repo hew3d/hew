@@ -1970,3 +1970,16 @@ describe('RotateTool — locked items are left behind', () => {
     expect(all.tool.capturingInput()).toBe(false)
   })
 })
+
+describe('RotateTool — keys that used to commit still do', () => {
+  it.each([['x30'], ['30 ']])('%j in the reference stage rotates', (text) => {
+    const { tool, wasmScene, onToast } = makeTool()
+    tool.onPointerMove(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), rayThrough(1, 0))
+    for (const ch of text) tool.onKey(makeKeyEvent(ch))
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(wasmScene.transform_selection).toHaveBeenCalledTimes(1)
+  })
+})

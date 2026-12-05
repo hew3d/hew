@@ -130,7 +130,8 @@ import {
   type Local2,
   type UvFrameComponents,
 } from './uvFrameMath'
-import { editScaleOrRotateBuffer, editLengthBuffer, isLengthInputKey, parseScaleOrRotate } from './moveInput'
+import { continuesDegreeMark, editScaleOrRotateBuffer, editLengthBuffer, isLengthInputKey, parseScaleOrRotate } from './moveInput'
+import { angleReadout, isEntryKey, isScaleOrRotateKey, typeInto } from './typedEntry'
 import { parseLengthToMeters, getLengthUnit, formatLength, typedReadout } from '../settings/units'
 
 /** `u64::MAX` as a BigInt — the "default / unpainted" sentinel (same
@@ -426,7 +427,7 @@ export class PositionTextureTool implements Tool {
     if (s === null) return false
     if (key === 'Enter' || key === 'Tab' || key === 'Backspace') return true
     if (s.grab !== null && s.grab.kind === 'translate') return isLengthInputKey(key)
-    return /^[0-9]$/.test(key) || key === '.' || key === '-' || key === 'x' || key === 'X'
+    return /^[0-9]$/.test(key) || key === '.' || key === '-' || key === 'x' || key === 'X' || continuesDegreeMark(this.typed, key)
   }
 
   /**
@@ -544,18 +545,17 @@ export class PositionTextureTool implements Tool {
       return
     }
 
-    if (s.grab !== null && s.grab.kind === 'translate' && isLengthInputKey(ev.key)) {
-      this.typed = editLengthBuffer(this.typed, ev.key, getLengthUnit())
+    if (s.grab !== null && s.grab.kind === 'translate' && isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       this._reportTypedOrLiveTranslate(s.grab)
       return
     }
 
     if (
       (s.grab === null || s.grab.kind === 'scaleRotate' || s.grab.kind === 'shear') &&
-      ((ev.key >= '0' && ev.key <= '9') || ev.key === '.' || ev.key === '-' ||
-        ev.key === 'x' || ev.key === 'X' || ev.key === 'Backspace')
+      isEntryKey(this.typed, ev.key, isScaleOrRotateKey)
     ) {
-      this.typed = editScaleOrRotateBuffer(this.typed, ev.key)
+      this.typed = typeInto(this.typed, ev.key, editScaleOrRotateBuffer)
       this._reportTypedOrLiveAbsolute(this._typedKind())
     }
   }
@@ -1392,7 +1392,9 @@ export class PositionTextureTool implements Tool {
         this.onMeasurementCb(`×${xMatch[1]}`)
         return
       }
-      this.onMeasurementCb(this.typedMode === 'rotate' ? `${this.typed}°` : `×${this.typed}`)
+      this.onMeasurementCb(
+        this.typedMode === 'rotate' || angleReadout(this.typed) === this.typed ? angleReadout(this.typed) : `×${this.typed}`,
+      )
       return
     }
     this._reportAbsolute(kind)

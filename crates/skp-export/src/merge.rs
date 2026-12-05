@@ -255,19 +255,21 @@ pub fn save_in(
     let base = source.and_then(|s| {
         let m = Model::parse(&s.bytes).ok()?;
         // A model read only in part cannot be written back as the whole.
-        let partial = m.diagnostics.iter().any(|d| {
-            matches!(d, skpwright::Diagnostic::ContinuousFallback { .. }) || d.is_desync()
-        });
+        // An opener that finds this never binds the file. (An opener also
+        // leaves unbound a file whose reading ran out of data, which this
+        // test does not see: a save never reaches such a file unless it
+        // names it.)
+        let partial = skp_import::read_in_part(&m);
         // Without provenance nothing can be told unchanged: building on a
         // file with content of its own would keep it beside the document's
         // copy of it. (A file whose content the document could not take —
-        // loose edges only, or nothing — has none to double.)
+        // loose edges only, or nothing — has none to double, nor has a
+        // Hew file whose loose geometry is its drawing, taken whole by the
+        // document, which is rewritten.)
+        // `SkpSource::drops_file_content` mirrors `!(known || !content)`
+        // for the openers: change the two together.
         let known = !s.nodes.is_empty() || !s.defs.is_empty();
-        let content = m
-            .geometry
-            .iter()
-            .filter(|r| r.def_index.is_none())
-            .any(|r| !r.placed.is_empty() || !r.mesh.faces.is_empty());
+        let content = skp_import::has_root_content(&m, s.root_drawing);
         (!partial && (known || !content)).then_some((m, s.clone()))
     });
     let fresh = base.is_none();
@@ -373,6 +375,8 @@ pub fn save_in(
                     .collect()
             })
             .unwrap_or_default(),
+        // What this save wrote as the file's drawing is the document's.
+        root_drawing: true,
         bytes: bytes.clone(),
     };
     // What the earlier source knew and this save left as it was: a

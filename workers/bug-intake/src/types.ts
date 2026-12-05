@@ -243,7 +243,7 @@ export interface ReportThreadStub {
   postMaintainer(text: string, now: number): Promise<AppendResult>
   setStatus(status: ThreadStatus, version: string | null, note: string | null, now: number): Promise<AppendResult>
   appendAttachment(childId: string, text: string, now: number): Promise<AppendAttachmentResult>
-  adminView(now: number): Promise<ThreadAdminView | null>
+  adminView(now: number, record?: boolean): Promise<ThreadAdminView | null>
   /** Every message in `seq` order. Writes nothing; no schema means none. */
   peek(): Promise<ThreadMessage[]>
   destroy(): Promise<void>

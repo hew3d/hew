@@ -365,6 +365,7 @@ impl Document {
             groups: created.groups.clone(),
             instances: created.instances.clone(),
             guides: Vec::new(),
+            sketches: created.sketches.clone(),
             copied: created.pairs.clone(),
         });
         self.commit_new_action();

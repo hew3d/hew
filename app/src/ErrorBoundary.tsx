@@ -225,6 +225,28 @@ export class ErrorBoundary extends Component<Props, State> {
             ? stop.detail
             : t`The app stopped to avoid a blank window. Reload to recover — your most recent autosave will be offered.`}
         </p>
+        {stop?.route !== undefined && (
+          <>
+            <p style={{ color: 'var(--text-secondary, #bbb)', marginTop: 0 }}>{stop.route.text}</p>
+            {/* A shell command reads left to right in every language. */}
+            <pre
+              data-testid="kernel-stop-command"
+              dir="ltr"
+              style={{
+                whiteSpace: 'pre-wrap',
+                background: 'var(--surface-input, #111)',
+                border: '1px solid var(--border-strong, #333)',
+                borderRadius: 4,
+                padding: 12,
+                fontSize: 12,
+                marginTop: 0,
+                marginBottom: 16,
+              }}
+            >
+              {stop.route.command}
+            </pre>
+          </>
+        )}
         <button
           onClick={() => location.reload()}
           style={{

@@ -213,3 +213,32 @@ test('Shaded double-click through the box enters the in-scope plain object behin
   expect(await path.textContent()).toContain('XrayExtraBox')
   expect(await page.evaluate((id) => window.__hew_test!.getObjectBounds(id), ids.a)).toEqual([0, -1, 0, 2, 3, 2])
 })
+
+// Leaving an editing context changes what a pick reaches. With the pointer
+// parked, the face cue must follow without waiting for the next mouse move,
+// as it does when a component session closes or the render mode switches.
+test('leaving an object context with the pointer parked re-resolves the face cue there', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 15_000 })
+  const ids = await page.evaluate(
+    ({ eye }) => {
+      const h = window.__hew_test!
+      h.setGridVisible(false)
+      h.setAxesVisible(false)
+      const a = h.drawBox([0, -1, 0], [2, 3, 0], 2)
+      const b = h.drawBox([1, 0.5, 0], [3, 1.5, 0], 1)
+      h.setCamera({ position: eye, target: [1.5, 1, 1], up: [0, 0, 1], fovDeg: 50 })
+      return { a, b }
+    },
+    { eye: EYE },
+  )
+  await openComponent(page) // a double-click on B's visible part: B's object context
+  await tool(page, 'Push/Pull')
+  const owner = () => page.evaluate(() => window.__hew_test!.getFaceCue()?.owner ?? null)
+  await hover(page, B_BURIED)
+  await expect.poll(owner).toBe(ids.b)
+  await page.keyboard.press('Escape')
+  // No mouse move: back at the top level, the nearest face there is A's.
+  await expect.poll(owner).toBe(ids.a)
+})

@@ -21,7 +21,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
-use crate::report_client::{self, ReportError, ReportErrorKind, ReportSubmitResult};
+use crate::report_client::{
+    self, ReportError, ReportErrorKind, ReportSubmitResult, UploadFailure, UploadStage,
+};
 
 const STORE_FILE: &str = "followed-reports.json";
 /// Hint to the store format; bump only with a migration.
@@ -608,6 +610,14 @@ fn is_forbidden(e: &ReportError) -> bool {
     e.status == Some(403) && e.message == FORBIDDEN_MESSAGE
 }
 
+/// Whether a failed follow-up upload shows that the parent thread is gone.
+/// Only a refused START does: it is the one request carrying the parent's
+/// ID and secret. A refused piece or commit is about the attachment's own
+/// upload, which the service may have abandoned.
+fn refusal_marks_parent_gone(failure: &UploadFailure) -> bool {
+    failure.stage == UploadStage::Start && is_forbidden(&failure.error)
+}
+
 enum CheckOutcome {
     Updated(u32),
     Gone,
@@ -942,12 +952,12 @@ pub async fn follow_attach(
     let headers = start_headers(false, Some((&id, &secret)));
     let uploaded = match report_client::upload_pieces(&app, &bytes, &headers).await {
         Ok(u) => u,
-        Err(e) => {
-            if is_forbidden(&e) {
+        Err(failure) => {
+            if refusal_marks_parent_gone(&failure) {
                 mark_record_gone(&app, &id);
                 changed(&app);
             }
-            return Err(e);
+            return Err(failure.error);
         }
     };
     // Show the attachment message right away; best-effort.
@@ -1508,6 +1518,82 @@ mod tests {
             None,
             r#"{"error":"other"}"#
         )));
+    }
+
+    /// A report service on a loopback port that answers one request per
+    /// entry of `answers` (status line, body), in order.
+    fn stub_service(answers: Vec<(&'static str, String)>) -> String {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/report/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (status, body) in answers {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap();
+                    }
+                }
+                std::io::copy(&mut (&mut reader).take(length), &mut std::io::sink()).unwrap();
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        base
+    }
+
+    fn failed_follow_up(bytes: usize, answers: Vec<(&'static str, String)>) -> UploadFailure {
+        let base = stub_service(answers);
+        let headers = start_headers(false, Some(("HEW-7K3F-Q9XB", SECRET)));
+        let body = vec![0; bytes];
+        let upload = report_client::upload_to(&base, &body, &headers, |_, _| {});
+        match tauri::async_runtime::block_on(upload) {
+            Ok(_) => panic!("the upload should have been refused"),
+            Err(failure) => failure,
+        }
+    }
+
+    fn started() -> (&'static str, String) {
+        let token = "t".repeat(43);
+        (
+            "201 Created",
+            format!(r#"{{"id":"HEW-AAAA-BBBB","token":"{token}"}}"#),
+        )
+    }
+
+    fn refused() -> (&'static str, String) {
+        ("403 Forbidden", r#"{"error":"forbidden"}"#.to_owned())
+    }
+
+    #[test]
+    fn a_refused_follow_up_start_marks_the_parent_gone() {
+        let failure = failed_follow_up(10, vec![refused()]);
+        assert!(refusal_marks_parent_gone(&failure));
+    }
+
+    #[test]
+    fn a_refused_follow_up_commit_leaves_the_parent_alone() {
+        let failure = failed_follow_up(10, vec![started(), refused()]);
+        assert_eq!(failure.error.status, Some(403));
+        assert!(!refusal_marks_parent_gone(&failure));
+    }
+
+    #[test]
+    fn a_refused_follow_up_piece_leaves_the_parent_alone() {
+        let failure = failed_follow_up(2_000_000, vec![started(), refused()]);
+        assert_eq!(failure.error.status, Some(403));
+        assert!(!refusal_marks_parent_gone(&failure));
     }
 
     #[test]

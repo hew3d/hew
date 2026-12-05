@@ -53,9 +53,10 @@
  * the swept DIRECTION passes within ~2° of a world axis, the preview line is
  * colored to match (X=red/Y=green/Z=blue, via `axisColorForDirection` in
  * `./axisColors`) and the direction is snapped exactly onto that axis — both
- * for the preview AND the committed guide. This is independent of (and
- * complements) the plane coloring: the plane disk colors by its NORMAL axis,
- * the swept line colors by its OWN direction axis.
+ * for the preview AND the guide a click on that snapped sweep commits. A typed
+ * angle, and the displayed angle a free click commits, are never snapped.
+ * This is independent of (and complements) the plane coloring: the plane disk
+ * colors by its NORMAL axis, the swept line colors by its OWN direction axis.
  *
  * Explicitly OUT of scope for this slice (deferrals):
  *   - Instanced-geometry apex/hover faces: `face_normal` resolves a normal
@@ -100,7 +101,8 @@ import {
   LEGACY_REFERENCE_VIEWPORT_HEIGHT_PX,
 } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
-import { editNumericBuffer, parseDistance } from './moveInput'
+import { editNumericBuffer } from './moveInput'
+import { angleReadout, isEntryKey, isNumericInputKey, parseAngle, refusalFor, typeInto } from './typedEntry'
 import {
   projectOntoPlane,
   signedAngleAboutAxis,
@@ -392,6 +394,12 @@ export class ProtractorTool implements Tool {
     }
   }
 
+  /** Say why an entry holding a number could not be committed. */
+  private _refuse(entry: string): void {
+    const refusal = refusalFor(entry)
+    if (refusal !== null) this.onToast(refusal)
+  }
+
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       this.cancel()
@@ -432,21 +440,17 @@ export class ProtractorTool implements Tool {
     if (this.stage.kind !== 'sweeping') return
 
     if (ev.key === 'Enter') {
-      const n = parseDistance(this.typed)
+      const n = parseAngle(this.typed)
+      if (n === null && this.typed !== '') this._refuse(this.typed)
       if (n !== null) {
         this._commitFromTyped(n)
       }
       return
     }
 
-    if (
-      (ev.key >= '0' && ev.key <= '9') ||
-      ev.key === '.' ||
-      ev.key === '-' ||
-      ev.key === 'Backspace'
-    ) {
-      this.typed = editNumericBuffer(this.typed, ev.key)
-      this.onMeasurementCb(`${this.typed}°`)
+    if (isEntryKey(this.typed, ev.key, isNumericInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, editNumericBuffer)
+      this.onMeasurementCb(angleReadout(this.typed))
     }
   }
 
@@ -515,7 +519,9 @@ export class ProtractorTool implements Tool {
    * Commit an exact typed angle (Enter in the VCB): rotate the baseline
    * direction about the plane normal by the typed degrees, signed in the
    * direction of the last live swept angle (default positive/CCW if none
-   * was ever swept — i.e. the cursor never left the baseline).
+   * was ever swept — i.e. the cursor never left the baseline). The angle is
+   * taken exactly: the axis snap belongs to the sweep, never to a number
+   * ("89" is not 90).
    */
   private _commitFromTyped(typedDeg: number): void {
     if (this.stage.kind !== 'sweeping') return
@@ -534,12 +540,7 @@ export class ProtractorTool implements Tool {
     ]
     const dir = normalize(rotated) ?? baselineDir
 
-    const match = axisColorForDirection(
-      dir, AXIS_SNAP_TOL_DOT, axisColorsForTheme(getResolvedTheme()), getDrawingAxes(this.wasmScene),
-    )
-    const finalDir = match !== null ? match.snapped : dir
-
-    this._commitGuide(apex, finalDir)
+    this._commitGuide(apex, dir)
   }
 
   /**
@@ -559,7 +560,7 @@ export class ProtractorTool implements Tool {
 
   private _reportAngleOrTyped(angleRad: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(`${this.typed}°`)
+      this.onMeasurementCb(angleReadout(this.typed))
       return
     }
     const deg = (angleRad * 180) / Math.PI

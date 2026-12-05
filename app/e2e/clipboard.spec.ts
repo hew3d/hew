@@ -661,3 +661,53 @@ test('A copy taken before the document is reloaded pastes as an ordinary copy, n
   expect(await page.evaluate((i) => window.__hew_test!.getInstanceDef(i), pasted)).not.toBe(component)
   expect(await page.evaluate((c) => window.__hew_test!.definitionUsage(c), component)).toBe(1)
 })
+
+/** A ground rectangle, selected as one shape by a real click on its fill, and
+ *  copied. */
+async function copyLoneRectangle(page: Page, ctx: Ctx): Promise<void> {
+  await page.evaluate(() => window.__hew_test!.drawRectangle([0, 0, 0], [1, 1, 0]))
+  await clickWorld(page, ctx, 0.5, 0.5, 0)
+  await page.waitForFunction(() => window.__hew_test!.getSelection()[0]?.kind === 'draft-island')
+  await page.keyboard.press('ControlOrMeta+c')
+  await expect(page.getByText('Copied 1 shape', { exact: false })).toBeVisible()
+}
+
+const groundShapes = (page: Page): Promise<number> =>
+  page.evaluate(() => window.__hew_test!.getPlaneUnits(window.__hew_test!.ctxGround()).units.length)
+
+// With copies independent (the preference, or Edit ▸ Paste independent) a
+// paste must still draw the copied drawing.
+
+test('with independent copies, Paste In Place over a lone sketch says it is already here and records nothing', async ({ page }) => {
+  const ctx = await setup(page)
+  await copyLoneRectangle(page, ctx)
+  const depth = await page.evaluate(() => window.__hew_test!.getUndoDepth())
+
+  await page.keyboard.press('ControlOrMeta+Shift+v')
+  await expect(page.getByText('Already here', { exact: false })).toBeVisible()
+  expect(await page.evaluate(() => window.__hew_test!.getUndoDepth())).toBe(depth)
+  expect(await groundShapes(page)).toBe(1)
+})
+
+test('with independent copies, Paste then a click draws the copied sketch there', async ({ page }) => {
+  const ctx = await setup(page)
+  await copyLoneRectangle(page, ctx)
+
+  await page.keyboard.press('ControlOrMeta+v')
+  await expect(page.getByText('Click to place', { exact: false })).toBeVisible()
+  await clickWorld(page, ctx, 2, -2, 0)
+  await expect.poll(() => groundShapes(page)).toBe(2)
+  await expect(page.getByText('Inserted without', { exact: false })).toHaveCount(0)
+})
+
+test('with linked copies, Edit ▸ Paste independent of a lone sketch draws it', async ({ page }) => {
+  const ctx = await setup(page, true)
+  await copyLoneRectangle(page, ctx)
+
+  const menuBar = page.getByTestId('menu-bar')
+  await menuBar.getByRole('button', { name: 'Edit' }).click()
+  await menuBar.getByText('Paste independent', { exact: true }).click()
+  await expect(page.getByText('Click to place', { exact: false })).toBeVisible()
+  await clickWorld(page, ctx, 2, -2, 0)
+  await expect.poll(() => groundShapes(page)).toBe(2)
+})

@@ -41,13 +41,13 @@ first), then **COMMIT**.
 |---|---|---|---|
 | `/report/` (also `/report`) | `GET` | identity | `200 {"service":"hew-bug-intake","format":1,"maxBytes":1073741824,"pieceBytes":1900000}` |
 | `/report/` (also `/report`) | `POST` | **START** — begins an upload with its first piece | `201 {"id":"HEW-XXXX-XXXX","token":"<43-char base64url>","pieceBytes":1900000}` / `400` invalid (including a first piece that is neither the whole report nor exactly `pieceBytes`) / `411` no Content-Length / `413` too large / `429` rate limited / `507` full / `5xx` unavailable |
-| `/report/<id>/<index>` (`index` ≥ 1) | `PUT` | **PIECE** — uploads one following piece | `204` stored (or an accepted idempotent retry) / `400` invalid (piece too large, past the declared total, a non-final piece that is not exactly `pieceBytes`, or an upload older than `UPLOAD_LIFETIME_MS` — all WITH the correct upload token — **abandons the upload**) / `403` forbidden (missing/wrong token — never abandons anything, even an oversized piece) / `404` not found (unknown, committed, or already abandoned) / `409 {"error":"out-of-order","expected":<n>}` / `5xx` unavailable |
-| `/report/<id>/commit` | `POST` | **COMMIT** — finishes the upload | `201 {"id":"HEW-XXXX-XXXX"}` — idempotent for the token holder: a retry against an already-committed report answers `201` again (with no second notification email), not `404` / `400` invalid (fewer bytes arrived than declared — **abandons the upload**) / `403` forbidden / `404` not found / `5xx` unavailable |
+| `/report/<id>/<index>` (`index` ≥ 1) | `PUT` | **PIECE** — uploads one following piece | `204` stored (or an accepted idempotent retry) / `400` invalid (piece too large, past the declared total, a non-final piece that is not exactly `pieceBytes`, or an upload older than `UPLOAD_LIFETIME_MS` — all WITH the correct upload token — **abandons the upload**) / `403 {"error":"refused"}` (missing/wrong token, an unknown or committed id, or an abandoned upload — never abandons anything, even an oversized piece) / `409 {"error":"out-of-order","expected":<n>}` / `5xx` unavailable |
+| `/report/<id>/commit` | `POST` | **COMMIT** — finishes the upload | `201 {"id":"HEW-XXXX-XXXX"}` — idempotent for the token holder: a retry against an already-committed report answers `201` again (with no second notification email), not an error / `400` invalid (fewer bytes arrived than declared — **abandons the upload**) / `403 {"error":"refused"}` (missing/wrong token or an unknown id) / `5xx` unavailable |
 | `/report/admin/` | `GET` | the reports list (HTML), Access-protected, on `reports.hew3d.com` only (every `/report/admin/*` route is). `?select=all\|untriaged\|triaged\|expired\|none` re-renders it with those boxes checked; `?notice=&ok=&failed=` is the result banner a batch action redirects to (validated, never echoed raw) | |
 | `/report/admin/batch/triage` | `POST` | form `id` (repeated) and `value=1` (mark triaged) or `value=0` (mark untriaged); sets, never toggles; at most `BATCH_TRIAGE_MAX` ids; redirects to the list with a notice | `400` bad/missing id or value or over the cap (nothing changed) / `403` / `404` wrong method |
 | `/report/admin/batch/delete` | `POST` | form `id` (repeated). Without `confirm=1` it changes nothing and answers a confirm page (counts, the ids, a button carrying `confirm=1`); with it, deletes each report's thread, bundle, row and follow-up attachments and redirects with a notice. At most `BATCH_DELETE_MAX` reports and attachments together | `400` / `403` / `404` wrong method |
 | `/report/admin/batch/download` | `GET` | `?id=…&id=…`: one streamed, uncompressed `.tar` of the selected reports' stored bundles (below). At most `BATCH_DOWNLOAD_MAX` reports, `BATCH_DOWNLOAD_MAX` bundles with attachments, `BATCH_DOWNLOAD_MAX_BYTES` stored bytes | `200 application/x-tar`, no `Content-Length` / `400` / `403` |
-| `/report/admin/<id>` | `GET` | one report's detail (HTML) — reads and decompresses only piece 0's HEAD, never the whole bundle | |
+| `/report/admin/<id>` | `GET` | one report's detail (HTML) — reads and decompresses only piece 0's HEAD, never the whole bundle. Records the maintainer's view (clears the list's "new" marker and the thread's per-message highlight) only when `Sec-Fetch-Site` is `same-origin` or `none`; a `same-site`, `cross-site` or absent header renders the page and records nothing | `200` / `404` unknown, uncommitted or malformed id |
 | `/report/admin/<id>/download` | `GET` | the exact stored, still-**compressed** bundle bytes, streamed straight out of the `ReportDrop` as `<id>.json.gz`, `Content-Disposition: attachment` | |
 | `/report/admin/<id>/delete` | `POST` | deletes the report, its thread, and its follow-up attachments; redirects to the list | |
 | `/report/admin/<id>/triage` | `POST` | toggles the triaged flag; redirects to the detail page | |
@@ -93,7 +93,7 @@ keepalive — see "Abandonment"), or any piece arriving more than
 `Hew-Upload-Token` has been checked against it: report IDs are public (a
 user pastes one into a GitHub issue), so an ID alone must never be enough
 to destroy a report. A missing or wrong token on an oversized piece is a
-`403` that leaves the target completely untouched — the same as a
+`403 refused` that leaves the target completely untouched — the same as a
 missing/wrong token on a normal-sized piece — whether the target is still
 uploading or already committed; only a MATCHING token against a
 still-uncommitted upload actually abandons it. (`src/reportStore.ts`'s
@@ -105,13 +105,21 @@ any of this destroys anything.)
 notification (best-effort, never fails the commit — see "Notification
 email"), and returns `201`. It is **idempotent for the token holder**: a
 second COMMIT against an already-committed report, with the same token,
-answers `201` again with the same fields rather than `404` — a client that
+answers `201` again with the same fields rather than `403` — a client that
 lost its first `201` response (a dropped connection, a timeout) and retries
 must land on the same success, not be told the report doesn't exist. Only
 the FIRST call that actually flips the report from uncommitted to committed
 sends the notification email, so a retry never sends a second one; a wrong
 token against an already-committed report is `403`, never a free read of
 its fields.
+
+Every PIECE or COMMIT that the token does not open — missing or wrong token,
+unknown id, abandoned upload — is the same `403 {"error":"refused"}`, so an
+id alone says nothing about whether a report exists. The code differs from
+the `forbidden` of START and the thread routes on purpose: released desktop
+apps take a `403 forbidden` from any step of a follow-up upload to mean the
+followed report is gone, and PIECE and COMMIT only speak for their own
+upload.
 
 IDs are `HEW-` plus 8 Crockford base32 characters (`src/id.ts`) from
 `crypto.getRandomValues`, formatted `HEW-XXXX-XXXX` everywhere — the START
@@ -222,8 +230,9 @@ upload-activity column `lastActivity`.
 the report), and a "↳ for HEW-…" marker on follow-up rows. The detail page
 shows Following yes/no, the thread (every message escaped, the
 maintainer's own included), a reply form with two canned-reply submit
-buttons, a status form, and the report's attachments; opening it moves the
-thread's admin cursor and the row's `adminViewedAt`. A reply or status on a
+buttons, a status form, and the report's attachments; opening it from the
+admin pages or a typed URL moves the thread's admin cursor and the row's
+`adminViewedAt`. A reply or status on a
 report nobody follows creates a thread with no secret, kept for the
 maintainer only. A bundle-less row shows its metadata and thread with no
 download. Delete destroys the thread first, so the reporter's key stops
@@ -825,8 +834,8 @@ runner and native TypeScript stripping, `.node-version` pins 26.13.1);
   index — a real start → many-pieces → commit flow including a genuine
   ~90 MiB upload asserted to land as exactly one stored row per piece (no
   rechunking), an idempotent piece retry, out-of-order with the expected
-  index named, wrong/missing token as `403`, an unknown/committed/
-  abandoned upload as `404`, bytes past the declared total and a short
+  index named, wrong/missing token as `403 refused`, an unknown/committed/
+  abandoned upload as the same, bytes past the declared total and a short
   commit both `400`-ing and abandoning the upload (reservation released,
   drop deleted), the alarm's own logic (tell `ReportIndex` FIRST, then
   destroy) releasing a stale upload, the index's idle-prune backstop keying
@@ -835,7 +844,7 @@ runner and native TypeScript stripping, `.node-version` pins 26.13.1);
   RS256-signed JWT generated in-process with WebCrypto against a fake JWKS
   endpoint. Also covered: a tokenless or wrong-token oversized `PUT`
   against either a committed report or an in-flight upload leaves it
-  completely untouched (`403`/`404`, never abandoned) while a matching
+  completely untouched (`403 refused`, never abandoned) while a matching
   token still abandons it; `COMMIT`'s idempotency for the token holder (a
   second commit with the right token answers `201` again with no second
   email, a wrong token on an already-committed report is `403`, and a
@@ -997,6 +1006,10 @@ so there is no Paid-plan requirement anywhere in this checklist.
    service token, steps 9–10) and the cookie's SameSite
    attribute set to **Lax** (Strict makes the sign-in redirect loop: the
    browser withholds the cookie on the way back from the sign-in page).
+   Lax does not cover a same-site request: `app.hew3d.com` and
+   `reports.hew3d.com` share a site, so a Lax cookie still reaches an
+   `<img>` on the app's origin. The code check in `handleAdminDetail`
+   (`recordsAdminView`) is what stops that request from recording a view.
    Note its **Application Audience (AUD)
    Tag** — that's `ACCESS_AUD` from step 5. `src/adminAuth.ts` fails every
    admin request closed (`403`) independent of Access's own gate, so a

@@ -46,6 +46,29 @@ function onSegment(p: V3, [a, b]: Seg): boolean {
   return dx * dx + dy * dy + dz * dz <= EPS * EPS
 }
 
+/** True when `segments` together cover the whole line from `a` to `b`. */
+function covers(segments: readonly Seg[], a: V3, b: V3): boolean {
+  const ab: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+  const len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
+  if (len2 <= EPS * EPS) return false
+  const along = (p: V3) => ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / len2
+  const onLine = (p: V3) => {
+    const t = along(p)
+    return Math.hypot(p[0] - a[0] - t * ab[0], p[1] - a[1] - t * ab[1], p[2] - a[2] - t * ab[2]) <= EPS
+  }
+  const spans = segments
+    .filter(([p, q]) => onLine(p) && onLine(q))
+    .map(([p, q]) => [Math.min(along(p), along(q)), Math.max(along(p), along(q))])
+    .sort((x, y) => x[0] - y[0])
+  const slack = EPS / Math.sqrt(len2)
+  let reached = 0
+  for (const [from, to] of spans) {
+    if (from > reached + slack) break
+    reached = Math.max(reached, to)
+  }
+  return reached >= 1 - slack
+}
+
 /** True when `affine` (3x4 row-major) is a rotation plus translation. */
 export function isRigid(affine: ArrayLike<number>): boolean {
   const c = (i: number): V3 => [affine[i], affine[i + 4], affine[i + 8]]
@@ -61,12 +84,14 @@ export function isRigid(affine: ArrayLike<number>): boolean {
 }
 
 /** The free-anchored linear dimensions with both ends on `segments` (the
- *  drawing about to move, in its pre-move positions). Empty for a non-rigid
- *  `affine`. */
+ *  drawing about to move, in its pre-move positions), except those measuring
+ *  along a line in `staying` and along none that moves. Empty for a
+ *  non-rigid `affine`. */
 export function planDimensionCarry(
   wasmScene: WasmScene,
   segments: readonly Seg[],
   affine: ArrayLike<number>,
+  staying: readonly Seg[] = [],
 ): CarriedDimension[] {
   if (segments.length === 0 || !isRigid(affine)) return []
   const out: CarriedDimension[] = []
@@ -82,6 +107,7 @@ export function planDimensionCarry(
     const a: V3 = [pa[0], pa[1], pa[2]]
     const b: V3 = [pb[0], pb[1], pb[2]]
     if (!segments.some((s) => onSegment(a, s)) || !segments.some((s) => onSegment(b, s))) continue
+    if (covers(staying, a, b) && !covers(segments, a, b)) continue
     out.push({
       id,
       a,

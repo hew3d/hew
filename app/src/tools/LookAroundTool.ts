@@ -67,6 +67,7 @@ export class LookAroundTool implements Tool {
     private applyPose: ApplyPose,
     private onEscapeToSelect: () => void,
     private onMeasurement: OnMeasurement = () => { /* no-op */ },
+    private onToast: (message: string) => void = () => { /* no-op */ },
   ) {
     this.eye = getEye()
     const forward = getForward()
@@ -138,8 +139,9 @@ export class LookAroundTool implements Tool {
       this.onEscapeToSelect()
       return
     }
-    const { typed, committed, readout } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
+    const { typed, committed, readout, refusal } = eyeHeightHandleKey(this.typed, ev.key, getLengthUnit())
     this.typed = typed
+    if (refusal !== null) this.onToast(refusal)
     if (committed !== null) {
       this.setEyeHeight(committed)
       // Re-height IN PLACE: same x/y, new z (design §4) — the eye-height

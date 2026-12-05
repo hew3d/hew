@@ -13,7 +13,7 @@ import {
   type NodeKind,
   type NodeRef,
 } from './nodeModel'
-import { draftKindLabel, draftRef, draftRefAlive, resolveDraft, type OutlinerDrawing, type PlaneUnitsScene } from '../tools/planeUnits'
+import { draftKindLabel, draftRef, draftRefAlive, resolveDraft, singleCurveName, type OutlinerDrawing, type PlaneUnitsScene } from '../tools/planeUnits'
 
 export {
   buildTreeIndexMap,
@@ -393,6 +393,13 @@ export function makeLabelFor(
             const viaUnit = d.labels.get(nodeKey(draftRef('draft-island', node.ctx, unit.key)))
             if (viaUnit !== undefined) return viaUnit
           }
+        }
+        // Free drawing has no listed unit: a single drawn curve still names
+        // itself, as Object Info names it.
+        if (node.kind === 'draft-curve' || node.kind === 'draft-island') {
+          const r = resolveDraft(scene as unknown as PlaneUnitsScene, node)
+          const word = r === null ? null : singleCurveName(r.pu, r.edges)
+          if (word !== null) return word
         }
       }
       return draftKindLabel(node.kind)

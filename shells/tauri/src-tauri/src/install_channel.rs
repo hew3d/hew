@@ -472,23 +472,47 @@ mod tests {
     /// first bytes, then exits with `status`.
     #[cfg(target_os = "linux")]
     fn fake_pkexec(name: &str, status: i32) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let root =
             std::env::temp_dir().join(format!("hew-install-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let script = root.join("fake-pkexec");
-        std::fs::write(
+        write_executable(
             &script,
-            format!(
+            &format!(
                 "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{{ echo \"$1 $2 $3\"; stat -c %a \"$3\"; stat -c %a \"$(dirname \"$3\")\"; head -c 7 \"$3\"; }} > '{}'\nexit {status}\n",
                 root.join("record").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         wait_until_executable(&script);
         (root, script)
+    }
+
+    /// Write `text` to `path` as an executable file, from a child process.
+    /// Tests run on threads of one process and some of them spawn programs: a
+    /// child forked while this process held the file open for writing would
+    /// carry that descriptor until its own exec, and running the file in
+    /// that window fails with "Text file busy".
+    #[cfg(target_os = "linux")]
+    fn write_executable(path: &Path, text: &str) {
+        use std::io::Write;
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        assert!(
+            child.wait().unwrap().success(),
+            "writing {}",
+            path.display()
+        );
     }
 
     /// Runs the script once with `--probe` (which exits before recording

@@ -13,10 +13,12 @@
  * on a solid's face or over the void or both at once) go through the
  * drafting engine, one path for every store (unified-drafting design §8):
  *
- * - The selection is grouped by PLANE CONTEXT. A selected edge or curve
- *   moves the shape (island) it belongs to, exactly as a sketch edge always
- *   did — the connected shape is the unit.
- * - Per context, ONE draft: `draft_transform_edges` over the shape's edge
+ * - The selection is grouped by PLANE CONTEXT. A selected line (`draft-edge`)
+ *   moves ALONE, detached at its ends from the shape around it, as Delete
+ *   takes it alone; several selected lines move together and stay joined to
+ *   each other. A selected curve or region moves the shape (island) it
+ *   belongs to.
+ * - Per context, ONE draft: `draft_transform_edges` over the selected edge
  *   keys (copy mode: `draft_copy_edges`). Landings ARRANGE like a draw — a
  *   shape moved onto others splits and merges with them, half over a face
  *   and half over the void is fine.
@@ -26,9 +28,10 @@
  *   captured edges are drawn again carried through the transform (circles
  *   stay circles under a similarity). Copies draw the captured edges per rep.
  * - A transform that LEAVES the plane commits only for a shape drawn
- *   entirely over the void (every edge in a free sketch): it detaches into
- *   its own sketch exactly as it always did. A shape with any edge on a
- *   solid's face refuses `NotInPlane`: a face shape stays on its face.
+ *   entirely over the void (every selected edge in a free sketch): it
+ *   detaches into its own sketch. Lines selected out of a shape are first
+ *   cut loose from its sketch (looseLines.ts). Drawing with any selected edge
+ *   on a solid's face refuses `NotInPlane`: it stays on its face.
  * - After the commit the selection is re-resolved BY GEOMETRY (the moved
  *   edge positions in a fresh listing), so a typed retype or a second move
  *   targets the moved shape.
@@ -74,9 +77,27 @@ import {
   segmentsOf,
   storesOf,
   unitsAtSegments,
+  ctxOfSketch,
   type PlaneEdge,
+  type PlaneUnit,
+  type PlaneUnits,
+  type ResolvedDraft,
 } from './planeUnits'
-import { runDraft, noteSketchTransformReport, resetSketchTransformReports, type DraftReport } from './draftCommit'
+import {
+  instanceOfCtx,
+  islandEdges,
+  liesOn,
+  onSketchPlane,
+  retainLines,
+  sortFreeSketches,
+  apartWholeIslands,
+  definitionCircle,
+  refuseIfTagsCouldBeLost,
+  toSketchFrame,
+  type LooseSketch,
+  type Seg,
+} from './looseLines'
+import { runDraft, noteSketchTransformReport, parseDraftReport, resetSketchTransformReports, type DraftReport } from './draftCommit'
 import { applyAffine3x4, invertAffine3x4 } from '../viewport/geoHelpers'
 import { planDimensionCarry, applyDimensionCarry } from './carryDimensions'
 import { t } from '@lingui/core/macro'
@@ -128,18 +149,21 @@ export function planSketchTransforms(
 
 // ── Drawn things (draft refs) ───────────────────────────────────────────────
 
-/** The drawn shapes of one plane context a selection moves together. */
+/** The drawing of one plane context a selection moves together. */
 export interface DraftGroup {
   ctx: string
   /** The selection nodes that fed this group. */
   nodes: NodeRef[]
-  /** The shapes (islands) the group moves, by unit key. */
+  /** The shapes (islands) the group touches, by unit key. */
   unitKeys: string[]
-  /** The edges of those shapes that are transformed as drawing (those riding
-   *  with a selected owner are left to the owner's own transform). */
+  /** The selected edges that are transformed as drawing (those riding with a
+   *  selected owner are left to the owner's own transform). */
   edges: PlaneEdge[]
-  /** True when some of a shape's edges ride with a selected owner: only the
-   *  rest is drafted: erased and drawn again around the owners' move. */
+  /** The keys of the `edges` whose shape is only partly selected: lines that
+   *  move without the rest of it, and are selected as lines afterwards. */
+  loose: Set<string>
+  /** True when some of the selected edges ride with a selected owner: only
+   *  the rest is drafted: erased and drawn again around the owners' move. */
   mixed: boolean
   /** The plane of a detached shape's own (sketch-only) context, which has no
    *  plane string; null for an ordinary plane context. */
@@ -238,36 +262,57 @@ export function draftEdgesToErase(
   return { draftEdgeKeys, huskCandidates }
 }
 
-/** Group the draft refs of `selection` by plane context. Edges and curves
- *  lift to their shape; stale refs are skipped like any pruned selection.
- *  A shape part of which rides with a selected owner (a mixed shape) keeps
- *  only its non-riding edges in the group, flagged `mixed` so the commit
- *  draws it again around the owners' move (erase, move, redraw). */
+/** The edges a transform of `node` takes: a selected line alone; a curve,
+ *  region or island, the whole shape (island) it lies in. */
+export function transformedEdges(r: ResolvedDraft, node: NodeRef): PlaneEdge[] {
+  if (node.kind === 'draft-edge') return r.edges
+  return r.unit?.edges ?? []
+}
+
+/** Group the draft refs of `selection` by plane context, each edge once;
+ *  stale refs are skipped like any pruned selection. A shape only partly
+ *  selected marks its edges `loose`. Selected edges that ride with a selected
+ *  owner are left out of the group, which is then `mixed` so the commit draws
+ *  the rest again around the owners' move (erase, move, redraw). */
 export function planDraftTransforms(wasmScene: WasmScene, selection: readonly NodeRef[]): DraftGroup[] {
   const groups = new Map<string, DraftGroup>()
   const owners = ridingOwners(wasmScene, selection)
   const anyOwner = owners.objects.size > 0 || owners.instances.size > 0
+  // What is selected, riding or not: whether a shape is only partly selected
+  // does not depend on how its edges travel.
+  const chosen = new Set<string>()
+  for (const node of selection) {
+    if (!isDraftRef(node)) continue
+    const r = resolveDraft(wasmScene, node)
+    if (r === null) continue
+    for (const e of transformedEdges(r, node)) chosen.add(`${node.ctx}:${e.key}`)
+  }
   for (const node of dropRidingDrafts(wasmScene, selection)) {
     if (!isDraftRef(node)) continue
     const r = resolveDraft(wasmScene, node)
     if (r === null || r.unit === null) continue
-    const all = r.unit.edges
+    const all = transformedEdges(r, node)
     const own = anyOwner ? all.filter((e) => !edgeRides(owners, node.ctx, e)) : all
     if (own.length === 0) continue
     let g = groups.get(node.ctx)
     if (g === undefined) {
-      const own = planeOfCtx(node.ctx) === null ? planeOfCtxIn(wasmScene, node.ctx) : null
+      const sketchPlane = planeOfCtx(node.ctx) === null ? planeOfCtxIn(wasmScene, node.ctx) : null
       g = {
-        ctx: node.ctx, nodes: [], unitKeys: [], edges: [], mixed: false,
-        sketchPlane: own === null ? null : { point: own.point, normal: own.normal },
+        ctx: node.ctx, nodes: [], unitKeys: [], edges: [], loose: new Set(), mixed: false,
+        sketchPlane: sketchPlane === null ? null : { point: sketchPlane.point, normal: sketchPlane.normal },
       }
       groups.set(node.ctx, g)
     }
     g.nodes.push(node)
     if (own.length < all.length) g.mixed = true
-    if (g.unitKeys.includes(r.unit.key)) continue
-    g.unitKeys.push(r.unit.key)
-    g.edges.push(...own)
+    if (!g.unitKeys.includes(r.unit.key)) g.unitKeys.push(r.unit.key)
+    const partly = r.unit.edges.some((e) => !chosen.has(`${node.ctx}:${e.key}`))
+    const have = new Set(g.edges.map((e) => e.key))
+    for (const e of own) {
+      if (have.has(e.key)) continue
+      g.edges.push(e)
+      if (partly) g.loose.add(e.key)
+    }
   }
   return [...groups.values()]
 }
@@ -353,7 +398,7 @@ interface CapturedRun {
   edges: PlaneEdge[]
 }
 
-/** A group's non-riding edges as they stand now, ready to be drawn again at
+/** A group's selected, non-riding edges as they stand now, ready to be drawn again at
  *  a transformed position: per curve run (kind, center, radius, facets) and
  *  the plain remainder. */
 interface CapturedDrawing {
@@ -361,7 +406,7 @@ interface CapturedDrawing {
   plain: PlaneEdge[]
 }
 
-function captureDrawing(wasmScene: WasmScene, g: DraftGroup): CapturedDrawing {
+function captureDrawing(wasmScene: WasmScene, g: Pick<DraftGroup, 'ctx' | 'edges'>): CapturedDrawing {
   const mine = new Map(g.edges.map((e) => [e.key, e]))
   const inRun = new Set<string>()
   const runs: CapturedRun[] = []
@@ -471,35 +516,239 @@ function freeIslandsOf(wasmScene: WasmScene, group: DraftGroup): SketchIslandGro
   return [...bySketch].map(([sketch, set]) => ({ sketch, islands: [...set] }))
 }
 
-/** Segment pairs of the group's edges carried through `affine` — where the
- *  moved shapes will be found again. */
-function movedAnchors(group: DraftGroup, affine: Float64Array): [V3, V3][] {
-  return group.edges.map((e) => [applyAffineToPoint(affine, e.a), applyAffineToPoint(affine, e.b)] as [V3, V3])
+// ── Lines that leave their plane without their shape ────────────────────────
+
+/** The selected lines of one sketch to be cut loose from it, with what is
+ *  needed to draw them again. */
+interface LooseLift extends LooseSketch {
+  ctx: string
 }
 
-/** The island refs holding `anchors` in the listing of `ctx` (fresh). */
-function refsAtAnchors(wasmScene: WasmScene, ctx: string | null, anchors: readonly [V3, V3][]): NodeRef[] {
+/** What a group that leaves its plane lifts: whole islands, and sketches
+ *  some of whose lines go without the rest. */
+function planFreeLift(wasmScene: WasmScene, g: DraftGroup): { whole: SketchIslandGroup[]; loose: LooseLift[] } {
+  if (g.loose.size === 0) return { whole: freeIslandsOf(wasmScene, g), loose: [] }
+  const sorted = sortFreeSketches(wasmScene, g.ctx, g.edges)
+  return { whole: sorted.whole, loose: sorted.loose.map((l) => ({ ...l, ctx: g.ctx })) }
+}
+
+/** `planFreeLift` for a copy that leaves its plane. Inside a component every
+ *  line is drawn again, whole shapes too: the kernel's sketch copy lands in
+ *  the world, not in the definition. */
+function planFreeCopyLift(wasmScene: WasmScene, g: DraftGroup): { whole: SketchIslandGroup[]; loose: LooseLift[] } {
+  const instance = instanceOfCtx(g.ctx)
+  if (instance === null) return planFreeLift(wasmScene, g)
+  const bySketch = new Map<bigint, PlaneEdge[]>()
+  for (const e of g.edges) {
+    if (e.store.kind !== 'free') continue
+    const mine = bySketch.get(e.store.sketch) ?? []
+    mine.push(e)
+    bySketch.set(e.store.sketch, mine)
+  }
+  const loose = [...bySketch].map(([sketch, edges]) => ({
+    ctx: g.ctx,
+    sketch,
+    instance,
+    islands: [...wasmScene.sketch_island_ids(sketch)],
+    edges,
+  }))
+  return { whole: [], loose }
+}
+
+const IDENTITY: readonly number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+const IDENTITY_FRAME = new Float64Array(IDENTITY)
+
+/**
+ * A new sketch holding only `lift`'s selected lines, still where they are.
+ * A world sketch is copied whole islands at a time and cut down, which keeps
+ * its plane, tags, curve identity and detached nature. Inside a component
+ * the kernel's sketch copy would leave the definition, so the lines are
+ * drawn into a new sketch of the definition, which carries no tags.
+ */
+function copyLooseLines(wasmScene: WasmScene, lift: LooseLift): bigint {
+  if (lift.instance === null) {
+    const copy = copiedSketchOf(
+      parseDraftReport(
+        wasmScene.copy_sketch_islands(lift.sketch, new BigUint64Array(lift.islands), new Float64Array(IDENTITY)),
+      ),
+    )
+    const all = islandEdges(wasmScene, copy, wasmScene.sketch_island_ids(copy))
+    retainLines(wasmScene, null, copy, all, lift.edges.map((e) => [e.a, e.b] as Seg), 'on')
+    return copy
+  }
+  return drawInDefinition(wasmScene, lift, lift.instance, captureDrawing(wasmScene, { ctx: lift.ctx, edges: lift.edges }))
+}
+
+/** Take `lift`'s selected lines out of the sketch that stores them. */
+function eraseLooseLines(wasmScene: WasmScene, lift: LooseLift): void {
+  const edges = islandEdges(wasmScene, lift.sketch, lift.islands)
+  retainLines(wasmScene, lift.instance, lift.sketch, edges, lift.edges.map((e) => [e.a, e.b] as Seg), 'off')
+}
+
+/** Draw `cap` (the lines of `lift`) into a new sketch of the definition
+ *  `instance` places. (A detached shape inside a component has no plane to
+ *  leave, so never comes this way.) */
+function drawInDefinition(wasmScene: WasmScene, lift: LooseLift, instance: bigint, cap: CapturedDrawing): bigint {
+  refuseIfTagsCouldBeLost(wasmScene)
+  // Read before the new sketch exists: the circle each curve run lies on.
+  const circles = cap.runs.map((run) => definitionCircle(wasmScene, lift, [run.edges[0].a, run.edges[0].b]))
+  const ctx = ctxOfSketch(wasmScene, lift.sketch, instance)
+  const plane = ctx === null ? null : planeOfCtx(ctx)
+  if (ctx === null || plane === null) {
+    throw new Error('StaleReference: the component instance holding this shape is gone')
+  }
+  const [p, n] = [plane.point, plane.normal]
+  const sketch = wasmScene.begin_sketch_on_plane_in_instance(instance, p[0], p[1], p[2], n[0], n[1], n[2])
+  const frame = toSketchFrame(wasmScene, instance)
+  const scale = planeSimilarity(ctx, frame)
+  const local = (q: V3) => onSketchPlane(wasmScene, sketch, frame, q)
+  const add = (e: PlaneEdge) => {
+    const a = local(e.a)
+    const b = local(e.b)
+    wasmScene.sketch_add_segment(sketch, a[0], a[1], a[2], b[0], b[1], b[2]).free()
+  }
+  wasmScene.sketch_begin_gesture(sketch)
+  try {
+    for (const [i, run] of cap.runs.entries()) {
+      const circle = circles[i]
+      if (circle !== null) {
+        const c = onSketchPlane(wasmScene, sketch, IDENTITY_FRAME, circle.center)
+        wasmScene.sketch_begin_curve_with(sketch, c[0], c[1], c[2], circle.radius)
+      } else if (scale !== null && run.radius !== null) {
+        const c = local(run.center)
+        if (run.kind === 'polygon') wasmScene.sketch_begin_polygon_with(sketch, c[0], c[1], c[2], run.radius * scale)
+        else wasmScene.sketch_begin_curve_with(sketch, c[0], c[1], c[2], run.radius * scale)
+      } else {
+        wasmScene.sketch_begin_curve(sketch)
+      }
+      for (const e of run.edges) add(e)
+      wasmScene.sketch_end_curve(sketch)
+    }
+    for (const e of cap.plain) add(e)
+  } finally {
+    wasmScene.sketch_end_gesture(sketch)
+  }
+  return sketch
+}
+
+/** Carry a sketch made by `copyLooseLines` through `affine`. */
+function placeLooseLines(wasmScene: WasmScene, lift: LooseLift, sketch: bigint, affine: Float64Array): void {
+  const islands = new BigUint64Array(wasmScene.sketch_island_ids(sketch))
+  if (lift.instance === null) {
+    noteSketchTransformReport(wasmScene.transform_sketch_islands(sketch, islands, affine))
+  } else {
+    wasmScene.transform_def_selection(
+      lift.instance,
+      new BigUint64Array(0),
+      new BigUint64Array([sketch]),
+      new BigUint64Array(0),
+      new BigUint64Array(0),
+      affine,
+    )
+  }
+}
+
+/**
+ * The clipboard names a detached shape by whole islands, so lines selected
+ * out of one are named by scratch sketches holding only them. Call inside a
+ * history bracket the caller aborts once it has read them. Returns each
+ * scratch sketch with its islands.
+ */
+export function scratchSketchesOfLooseLines(wasmScene: WasmScene, g: DraftGroup): SketchIslandGroup[] {
+  return planFreeLift(wasmScene, g).loose.map((lift) => {
+    const sketch = copyLooseLines(wasmScene, lift)
+    return { sketch, islands: [...wasmScene.sketch_island_ids(sketch)] }
+  })
+}
+
+/** Move `lift`'s selected lines, alone, through `affine`: cut loose into
+ *  their own sketch first, so nothing of the shape they leave goes along or
+ *  closes against them. Returns the new sketch. */
+function moveLooseLines(wasmScene: WasmScene, lift: LooseLift, affine: Float64Array): bigint {
+  const sketch = copyLooseLines(wasmScene, lift)
+  eraseLooseLines(wasmScene, lift)
+  placeLooseLines(wasmScene, lift, sketch, affine)
+  return sketch
+}
+
+/** Copy `lift`'s selected lines, alone, through `affine`. Returns the copy's
+ *  sketch. */
+function copyLooseLinesTo(wasmScene: WasmScene, lift: LooseLift, affine: Float64Array): bigint {
+  const sketch = copyLooseLines(wasmScene, lift)
+  placeLooseLines(wasmScene, lift, sketch, affine)
+  return sketch
+}
+
+/** Segment pairs of `edges` carried through `affine` — where the moved
+ *  drawing will be found again. */
+function anchorsOf(edges: readonly PlaneEdge[], affine: Float64Array): [V3, V3][] {
+  return edges.map((e) => [applyAffineToPoint(affine, e.a), applyAffineToPoint(affine, e.b)] as [V3, V3])
+}
+
+/** The listed edges lying on one of `anchors`: the pieces of those lines,
+ *  however other drawing has cut them. */
+function piecesOn(pu: PlaneUnits, anchors: readonly Seg[]): { unit: PlaneUnit; edge: PlaneEdge }[] {
+  return pu.units.flatMap((unit) =>
+    unit.edges.filter((e) => anchors.some((line) => liesOn([e.a, e.b], line))).map((edge) => ({ unit, edge })),
+  )
+}
+
+/** The refs holding the anchors in the listing of `ctx` (fresh): the shapes
+ *  (islands) at the `whole` ones, and the line pieces on the `loose` ones. */
+function refsAtAnchors(
+  wasmScene: WasmScene,
+  ctx: string | null,
+  whole: readonly Seg[],
+  loose: readonly Seg[] = [],
+): NodeRef[] {
   if (ctx === null) return []
   const pu = readPlaneUnits(wasmScene, ctx)
   if (pu === null) return []
-  return unitsAtSegments(pu, anchors).map((u) => draftRef('draft-island', ctx, u.key))
+  return [
+    ...unitsAtSegments(pu, whole).map((u) => draftRef('draft-island', ctx, u.key)),
+    ...(loose.length === 0 ? [] : piecesOn(pu, loose).map((p) => draftRef('draft-edge', ctx, p.edge.key))),
+  ]
+}
+
+/** `refsAtAnchors` for a group carried through `affine`. */
+function movedRefs(wasmScene: WasmScene, ctx: string | null, g: DraftGroup, affine: Float64Array): NodeRef[] {
+  return refsAtAnchors(
+    wasmScene,
+    ctx,
+    anchorsOf(g.edges.filter((e) => !g.loose.has(e.key)), affine),
+    anchorsOf(g.edges.filter((e) => g.loose.has(e.key)), affine),
+  )
 }
 
 /** The refs of a pure-void shape that left its plane, found again by
  *  geometry. A plain shape is listed on its moved plane. A detached shape
  *  has no plane string: it stays the sketch it was (a whole-sketch move) or
- *  becomes a new detached sketch (a subset detached), so the moved anchors
- *  are looked for in its own context, then in every detached sketch. */
-function refsAfterLeavingPlane(wasmScene: WasmScene, g: DraftGroup, affine: Float64Array): NodeRef[] {
-  const anchors = movedAnchors(g, affine)
-  if (sketchOfCtx(g.ctx) === null) return refsAtAnchors(wasmScene, ctxThroughAffine(g.ctx, affine), anchors)
-  const own = refsAtAnchors(wasmScene, g.ctx, anchors)
-  if (own.length > 0) return own
-  for (const sketch of detachedSketchIds(wasmScene)) {
-    const refs = refsAtAnchors(wasmScene, ctxOfSketchOnly(sketch), anchors)
+ *  becomes a new detached sketch (a subset detached; `made` names those the
+ *  commit created itself), so the moved anchors are looked for in its own
+ *  context, then in every detached sketch. */
+function refsAfterLeavingPlane(
+  wasmScene: WasmScene,
+  g: DraftGroup,
+  affine: Float64Array,
+  made: readonly bigint[] = [],
+): NodeRef[] {
+  const of = sketchOfCtx(g.ctx)
+  if (of === null) return movedRefs(wasmScene, ctxThroughAffine(g.ctx, affine), g, affine)
+  const candidates = [
+    ...made.map((sketch) => ctxOfSketchOnly(sketch, of.instance)),
+    g.ctx,
+    ...[...detachedSketchIds(wasmScene)].map((sketch) => ctxOfSketchOnly(sketch)),
+  ]
+  for (const ctx of candidates) {
+    const refs = movedRefs(wasmScene, ctx, g, affine)
     if (refs.length > 0) return refs
   }
   return []
+}
+
+/** One string per ref: an island's key is also the key of one of its edges. */
+function refKey(ref: NodeRef): string {
+  return `${ref.kind}:${ref.ctx}:${ref.key}`
 }
 
 /** Replace each group's nodes in `committed` with the refs found at its
@@ -522,7 +771,7 @@ function repointGroups(
     if (placed.has(g)) continue
     placed.add(g)
     for (const ref of found.get(g) ?? []) {
-      const k = `${ref.ctx}:${ref.key}`
+      const k = refKey(ref)
       if (seen.has(k)) continue
       seen.add(k)
       out.push(ref)
@@ -636,6 +885,8 @@ function commitSelectionTransformInner(
   const redraws = new Map<DraftGroup, CapturedDrawing>()
   const detachIslands: SketchIslandGroup[] = []
   const detachPostIslands: SketchIslandGroup[] = []
+  const mainLifts: [DraftGroup, LooseLift][] = []
+  const postLifts: [DraftGroup, LooseLift][] = []
   const detaching: DraftGroup[] = []
   for (const g of groups) {
     if (inPlane(g, affineF64)) {
@@ -643,7 +894,15 @@ function commitSelectionTransformInner(
       else pureDrafts.push(g)
     } else if (g.edges.every((e) => e.store.kind === 'free')) {
       detaching.push(g)
-      ;(g.mixed ? detachPostIslands : detachIslands).push(...freeIslandsOf(wasmScene, g))
+      const lift = planFreeLift(wasmScene, g)
+      const loose = lift.loose.map((l) => {
+        if (l.instance === null) return l
+        const { whole, rest } = apartWholeIslands(wasmScene, l)
+        if (whole.length > 0) lift.whole.push({ sketch: l.sketch, islands: whole })
+        return { ...rest, ctx: l.ctx }
+      })
+      ;(g.mixed ? detachPostIslands : detachIslands).push(...lift.whole)
+      ;(g.mixed ? postLifts : mainLifts).push(...loose.map((l) => [g, l] as [DraftGroup, LooseLift]))
     } else {
       throw notInPlane()
     }
@@ -675,7 +934,17 @@ function commitSelectionTransformInner(
     activeInstance != null
       ? (ids.length > 0 || sketches.length > 0 || islands.length > 0 ? 1 : 0) + (hasPost ? 1 : 0) + (hasGuides ? 1 : 0)
       : islands.length + (kinds.length > 0 || sketches.length > 0 || hasGuides ? 1 : 0) + post.islands.length + (post.sketches.length > 0 ? 1 : 0)
-  const steps = pureDrafts.length + 2 * redraws.size + mainSteps
+  // A line cut loose takes several edits of its own. One whose sketch moves
+  // whole goes with it.
+  const lifting = (list: [DraftGroup, LooseLift][]) => list.filter(([, l]) => !sketches.includes(l.sketch))
+  const steps = pureDrafts.length + 2 * redraws.size + mainSteps + 2 * (mainLifts.length + postLifts.length)
+
+  const made = new Map<DraftGroup, bigint[]>()
+  const moveLifts = (list: [DraftGroup, LooseLift][]) => {
+    for (const [g, lift] of lifting(list)) {
+      made.set(g, [...(made.get(g) ?? []), moveLooseLines(wasmScene, lift, affineF64)])
+    }
+  }
 
   const found = new Map<DraftGroup, NodeRef[]>()
   // Shapes riding with a selected owner (dropped from the plan) move with
@@ -695,7 +964,15 @@ function commitSelectionTransformInner(
     ...[...sketches, ...post.sketches].flatMap((sk) => sketchSegments(wasmScene, sk)),
     ...[...islands, ...post.islands].flatMap((g) => islandSegments(wasmScene, g)),
   ]
-  const dimensionCarry = planDimensionCarry(wasmScene, moving, affineF64)
+  // The lines a partly moved shape leaves behind: a dimension along one of
+  // them measures drawing that stays.
+  const goes = new Set([...groups.flatMap((g) => g.edges), ...riding.flatMap((r) => resolveDraft(wasmScene, r.node)?.edges ?? [])].map((e) => e.key))
+  const staying = groups
+    .filter((g) => g.loose.size > 0)
+    .flatMap((g) => readPlaneUnits(wasmScene, g.ctx)?.units.flatMap((u) => u.edges) ?? [])
+    .filter((e) => !goes.has(e.key))
+    .map((e) => [e.a, e.b] as [V3, V3])
+  const dimensionCarry = planDimensionCarry(wasmScene, moving, affineF64, staying)
   inHistoryBracket(
     wasmScene,
     label,
@@ -713,6 +990,7 @@ function commitSelectionTransformInner(
         noteSketchTransformReport(report)
       }
       // (b) The owners (and detaching shapes) transform.
+      moveLifts(mainLifts)
       if (activeInstance != null) {
         const defMove = (objs: bigint[], sks: bigint[], isl: SketchIslandGroup[]) => {
           wasmScene.transform_def_selection(
@@ -759,6 +1037,7 @@ function commitSelectionTransformInner(
       }
       // (c) Draw the mixed shapes' captured edges where they now belong.
       for (const [g, cap] of redraws) redrawCaptured(wasmScene, g, cap, [affineF64], label)
+      moveLifts(postLifts)
       if (activeInstance != null) {
         if (hasPost) {
           wasmScene.transform_def_selection(
@@ -782,25 +1061,27 @@ function commitSelectionTransformInner(
       }
       // Re-resolve the moved shapes BY GEOMETRY in the final state.
       for (const g of [...pureDrafts, ...redraws.keys()]) {
-        found.set(g, refsAtAnchors(wasmScene, g.ctx, movedAnchors(g, affineF64)))
+        found.set(g, movedRefs(wasmScene, g.ctx, g, affineF64))
       }
       for (const g of detaching) {
-        found.set(g, refsAfterLeavingPlane(wasmScene, g, affineF64))
+        found.set(g, refsAfterLeavingPlane(wasmScene, g, affineF64, made.get(g)))
       }
       applyDimensionCarry(wasmScene, dimensionCarry, affineF64)
       for (const { node, segs } of riding) {
         if (!isDraftRef(node) || segs.length === 0) continue
         const anchors = segs.map(([a, b]) => [applyAffineToPoint(affineF64, a), applyAffineToPoint(affineF64, b)] as [V3, V3])
-        ridingFound.set(node, refsAtAnchors(wasmScene, ridingCtx(node.ctx, affineF64), anchors))
+        const loose = node.kind === 'draft-edge'
+        ridingFound.set(
+          node,
+          refsAtAnchors(wasmScene, ridingCtx(node.ctx, affineF64), loose ? [] : anchors, loose ? anchors : []),
+        )
       }
     },
     steps + (dimensionCarry.length > 0 ? 1 : 0) > 1,
   )
   repointGroups(committed, groups, found)
   if (ridingFound.size > 0) {
-    const seen = new Set(
-      committed.filter((n) => isDraftRef(n) && !ridingFound.has(n)).map((n) => `${n.ctx}:${n.key}`),
-    )
+    const seen = new Set(committed.filter((n) => isDraftRef(n) && !ridingFound.has(n)).map(refKey))
     const out: NodeRef[] = []
     for (const node of committed) {
       const refs = ridingFound.get(node)
@@ -809,7 +1090,7 @@ function commitSelectionTransformInner(
         continue
       }
       for (const ref of refs) {
-        const k = `${ref.ctx}:${ref.key}`
+        const k = refKey(ref)
         if (seen.has(k)) continue
         seen.add(k)
         out.push(ref)
@@ -921,6 +1202,8 @@ interface CopyPlan {
   mixed: Map<DraftGroup, CapturedDrawing>
   /** Free islands of shapes that leave their plane: detach-copied. */
   detachIslands: SketchIslandGroup[]
+  /** Lines that leave their plane without the rest of their shape. */
+  lifts: { g: DraftGroup; lift: LooseLift }[]
   wholeSketchSources: NodeRef[]
   /** Detached shapes (each wholly one detached sketch): copied through
    *  `copy_sketch_islands` whether or not the copy leaves the plane — a copy
@@ -933,6 +1216,7 @@ function planCopy(wasmScene: WasmScene, selection: readonly NodeRef[], affines: 
     pure: [],
     mixed: new Map(),
     detachIslands: [],
+    lifts: [],
     wholeSketchSources: selection.filter((n) => n.kind === 'sketch'),
     detached: [],
   }
@@ -943,7 +1227,9 @@ function planCopy(wasmScene: WasmScene, selection: readonly NodeRef[], affines: 
       if (g.mixed) plan.mixed.set(g, captureDrawing(wasmScene, g))
       else plan.pure.push(g)
     } else if (g.edges.every((e) => e.store.kind === 'free')) {
-      plan.detachIslands.push(...freeIslandsOf(wasmScene, g))
+      const lift = planFreeCopyLift(wasmScene, g)
+      plan.detachIslands.push(...lift.whole)
+      plan.lifts.push(...lift.loose.map((l) => ({ g, lift: l })))
     } else {
       throw notInPlane()
     }
@@ -963,7 +1249,8 @@ function detachedSketchOfGroup(g: DraftGroup): bigint | null {
 
 /** Copy a detached shape at every affine: each copy is a NEW detached sketch
  *  made by `copy_sketch_islands` (the unit keys are mapped to the sketch's
- *  island handles through `sketch_unit_keys`). */
+ *  island handles through `sketch_unit_keys`). Lines selected out of the
+ *  shape are copied alone, in plane or out. */
 function copyDetachedShapes(wasmScene: WasmScene, g: DraftGroup, affines: readonly Float64Array[]): NodeRef[] {
   const sketch = detachedSketchOfGroup(g)
   if (sketch === null) return []
@@ -972,11 +1259,14 @@ function copyDetachedShapes(wasmScene: WasmScene, g: DraftGroup, affines: readon
   if (islands.length === 0) {
     throw new Error('StaleReference: could not find the shape to copy; nothing was changed')
   }
+  const lift = g.loose.size > 0 ? planFreeLift(wasmScene, g).loose[0] : undefined
   const out: NodeRef[] = []
   for (const affine of affines) {
-    const copy = copiedSketchOf(
-      noteSketchTransformReport(wasmScene.copy_sketch_islands(sketch, new BigUint64Array(islands), affine)),
-    )
+    const copy = lift !== undefined
+      ? copyLooseLinesTo(wasmScene, lift, affine)
+      : copiedSketchOf(
+          noteSketchTransformReport(wasmScene.copy_sketch_islands(sketch, new BigUint64Array(islands), affine)),
+        )
     const ctx = ctxOfSketchOnly(copy)
     for (const u of readPlaneUnits(wasmScene, ctx)?.units ?? []) out.push(draftRef('draft-island', ctx, u.key))
   }
@@ -991,8 +1281,8 @@ function copyWholeDrawing(wasmScene: WasmScene, plan: CopyPlan, affines: readonl
   for (const g of plan.pure) {
     const seen = new Set<string>()
     const addRefs = (affine: Float64Array) => {
-      for (const ref of refsAtAnchors(wasmScene, g.ctx, movedAnchors(g, affine))) {
-        const k = `${ref.ctx}:${ref.key}`
+      for (const ref of movedRefs(wasmScene, g.ctx, g, affine)) {
+        const k = refKey(ref)
         if (seen.has(k)) continue
         seen.add(k)
         committed.push(ref)
@@ -1017,8 +1307,12 @@ function copyWholeDrawing(wasmScene: WasmScene, plan: CopyPlan, affines: readonl
     for (const affine of affines) {
       const pu = readPlaneUnits(wasmScene, g.ctx)
       if (pu === null) continue
-      const anchors = g.edges.map((e) => [e.a, e.b] as [V3, V3])
-      const keys = unitsAtSegments(pu, anchors).flatMap((u) => u.edges.map((e) => e.key))
+      const ends = (loose: boolean) =>
+        g.edges.filter((e) => g.loose.has(e.key) === loose).map((e) => [e.a, e.b] as Seg)
+      const keys = [...new Set([
+        ...unitsAtSegments(pu, ends(false)).flatMap((u) => u.edges.map((e) => e.key)),
+        ...piecesOn(pu, ends(true)).map((p) => p.edge.key),
+      ])]
       if (keys.length === 0) continue
       const { report } = runDraft(wasmScene, { kind: 'ctx', ctx: g.ctx }, t`Copy`, (d) => {
         wasmScene.draft_copy_edges(d, keysToArray(keys), affine)
@@ -1029,6 +1323,21 @@ function copyWholeDrawing(wasmScene: WasmScene, plan: CopyPlan, affines: readonl
   }
   if (plan.wholeSketchSources.length > 0 || plan.detachIslands.length > 0) {
     committed.push(...duplicateWholeSketchesByAffineArray(wasmScene, plan.wholeSketchSources, affines, plan.detachIslands))
+  }
+  const whole = new Set(plan.wholeSketchSources.map((n) => n.id))
+  // Each lift of a shape searches all of that shape's copies, so one search
+  // can find what the whole copies or another lift already named.
+  const named = new Set(committed.filter(isDraftRef).map(refKey))
+  for (const { g, lift } of plan.lifts) {
+    if (whole.has(lift.sketch)) continue // already copied with its sketch
+    for (const affine of affines) {
+      const copy = copyLooseLinesTo(wasmScene, lift, affine)
+      for (const ref of refsAfterLeavingPlane(wasmScene, g, affine, [copy])) {
+        if (isDraftRef(ref) && named.has(refKey(ref))) continue
+        if (isDraftRef(ref)) named.add(refKey(ref))
+        committed.push(ref)
+      }
+    }
   }
   return committed
 }
@@ -1041,8 +1350,8 @@ function copyMixedDrawing(wasmScene: WasmScene, plan: CopyPlan, affines: readonl
     redrawCaptured(wasmScene, g, cap, affines, t`Copy`)
     const seen = new Set<string>()
     for (const affine of affines) {
-      for (const ref of refsAtAnchors(wasmScene, g.ctx, movedAnchors(g, affine))) {
-        const k = `${ref.ctx}:${ref.key}`
+      for (const ref of movedRefs(wasmScene, g.ctx, g, affine)) {
+        const k = refKey(ref)
         if (seen.has(k)) continue
         seen.add(k)
         committed.push(ref)
@@ -1243,7 +1552,8 @@ export function duplicateSketchSelectionByAffine(
  *   non-riding edges are captured and drawn again at every rep.
  * - any rep leaves the plane: a pure-void shape (every edge free) copies
  *   onto new sketches through the kernel's detach machinery
- *   (`copy_sketch_islands`, per rep); a shape with any face edge refuses
+ *   (`copy_sketch_islands`, per rep), or inside a component is drawn into a
+ *   new sketch of the definition; a shape with any face edge refuses
  *   `NotInPlane`, before anything lands.
  *
  * Whole sketches replay as they always did (data-driven in-plane vs
@@ -1274,7 +1584,9 @@ function duplicateSketchSelectionByAffineArrayInner(
 ): NodeRef[] {
   resetSketchTransformReports()
   const plan = planCopy(wasmScene, selection, affines)
-  const sketchPart = plan.wholeSketchSources.length > 0 || plan.detachIslands.length > 0
+  const sketchPart =
+    plan.wholeSketchSources.length > 0 || plan.detachIslands.length > 0 || plan.lifts.length > 0 ||
+    plan.detached.some((g) => g.loose.size > 0)
   const steps =
     plan.pure.length + plan.mixed.size + (affines.length > 1 && plan.pure.length > 0 ? 1 : 0) +
     plan.detached.length * affines.length
@@ -1621,13 +1933,13 @@ export function buildNodePreview(
     return poseDefinitionPreview(buildSketchPreviewClone(wasmScene.sketch_lines(node.id)))
   }
   if (isDraftKind(node.kind)) {
-    // A drawn shape: the ghost is its own line work (already WORLD
-    // coordinates, instanced or not). Edges and curves preview the shape
-    // (island) they ride with, matching exactly what the commit will move.
+    // Drawing: the ghost is its own line work (already WORLD coordinates,
+    // instanced or not), exactly the edges the commit will move.
     const r = resolveDraft(wasmScene, node)
     if (r === null || r.unit === null) return null // stale — nothing to preview
-    const out = new Float32Array(r.unit.edges.length * 6)
-    r.unit.edges.forEach((e, i) => out.set([e.a[0], e.a[1], e.a[2], e.b[0], e.b[1], e.b[2]], i * 6))
+    const edges = transformedEdges(r, node)
+    const out = new Float32Array(edges.length * 6)
+    edges.forEach((e, i) => out.set([e.a[0], e.a[1], e.a[2], e.b[0], e.b[1], e.b[2]], i * 6))
     return buildSketchPreviewClone(out)
   }
   if (activeInstance != null) {

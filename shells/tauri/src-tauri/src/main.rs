@@ -47,6 +47,7 @@ mod version;
 // crates/wasm-api/src/live.rs (the webview-side dispatch half).
 mod live;
 mod live_router;
+mod live_wait;
 
 // "Open on Phone" QR handoff (docs/design/shop-mode.md §4, workers/
 // share-relay/README.md): the desktop encrypts the document and uploads it
@@ -243,29 +244,65 @@ struct ActiveWindow(Option<String>);
 /// webview claims it at mount via `take_pending_recovery`.
 struct PendingRecovery(HashMap<String, String>);
 
-/// Snapshot slots holding crash work the user has not yet decided about —
-/// seeded by `recovery_list` at startup, removed as slots are claimed or
-/// discarded. While a window's own slot is protected (the user pressed
-/// Escape on the recovery dialog: decide later), that window's autosaves
-/// divert to a `<label>-deferred` slot and its post-save clear touches only
-/// the deferred pair, so "the offer returns next launch" stays true even if
-/// the user keeps working — the undecided snapshot is never overwritten.
-struct ProtectedSlots(HashSet<String>);
+/// Which snapshot slot each window label holds: the one this run's page in
+/// that window wrote or adopted. A window changes no other slot, and a slot
+/// nobody holds is crash work the user has not decided about, whether it was
+/// declined for now (Escape on the recovery dialog), would not load, or was
+/// never offered (a launch that opened a file). So "the offer returns next
+/// launch" stays true however the user goes on working.
+#[derive(Default)]
+struct OwnedSlots(HashMap<String, String>);
 
-/// The slot a window's own snapshot writes/clears should target: its label,
-/// or the `<label>-deferred` side-slot while the label's own snapshot is
-/// still protected (see [`ProtectedSlots`]).
-fn effective_own_slot(app: &tauri::AppHandle, label: &str) -> String {
-    let protected = app
-        .state::<Mutex<ProtectedSlots>>()
-        .lock()
-        .map(|p| p.0.contains(label))
-        .unwrap_or(false);
-    if protected {
-        format!("{label}-deferred")
-    } else {
-        label.to_string()
+impl OwnedSlots {
+    fn holds(&self, slot: &str) -> bool {
+        self.0.values().any(|held| held == slot)
     }
+
+    fn held_by_another(&self, slot: &str, label: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(other, held)| other != label && held == slot)
+    }
+
+    /// Forget what `label` holds, leaving the files: its page is new, or its
+    /// window is gone.
+    fn release(&mut self, label: &str) {
+        self.0.remove(label);
+    }
+}
+
+/// The slot window `label` writes its snapshot to. The first time, that is
+/// the first of `label`, `label-deferred`, `label-deferred-2`, … which no
+/// window holds and which has no snapshot in it.
+fn writing_slot(config_dir: &Path, owned: &mut OwnedSlots, label: &str) -> String {
+    if let Some(slot) = owned.0.get(label) {
+        return slot.clone();
+    }
+    let side_slots = std::iter::once(format!("{label}-deferred"))
+        .chain((2u32..).map(|n| format!("{label}-deferred-{n}")));
+    let slot = std::iter::once(label.to_string())
+        .chain(side_slots)
+        .find(|slot| !owned.holds(slot) && !slot_paths(config_dir, slot).0.exists())
+        .expect("the side-slot names do not run out");
+    // A sidecar or source without its snapshot is debris of a torn write,
+    // and must not attach itself to this window's document.
+    remove_slot(config_dir, &slot);
+    owned.0.insert(label.to_string(), slot.clone());
+    slot
+}
+
+/// Remove the snapshot window `label` holds, if it holds one.
+fn clear_owned(config_dir: &Path, owned: &mut OwnedSlots, label: &str) {
+    if let Some(slot) = owned.0.remove(label) {
+        remove_slot(config_dir, &slot);
+    }
+}
+
+fn remove_slot(config_dir: &Path, slot: &str) {
+    let (hew, json) = slot_paths(config_dir, slot);
+    let _ = std::fs::remove_file(slot_source_path(&hew));
+    let _ = std::fs::remove_file(hew);
+    let _ = std::fs::remove_file(json);
 }
 
 /// Filesystem paths the user has approved through a real interaction — a
@@ -1919,15 +1956,15 @@ fn sync_menu_state(
 // "recovery.hew"/"recovery.json" pair is the pre-multi-window legacy name,
 // listed under the reserved slot name "legacy".
 //
-// Lifecycle: `recovery_list` enumerates every snapshot at startup (the
-// `main` window offers them all — with N crashed documents all N are
-// recoverable, one per window); `recovery_claim` re-homes a snapshot to the
-// claiming window by RENAMING its files (so it is never shadowed or
-// overwritten by the claimer's next autosave — that autosave now targets the
-// same slot); `recovery_clear` drops only the calling window's own snapshot
-// (after a successful save — one window's save must never destroy a sibling
-// window's snapshot); `recovery_discard_all` is the startup dialog's
-// explicit "Discard All".
+// Lifecycle: `recovery_list` enumerates every snapshot no window holds at
+// startup (the `main` window offers them all — with N crashed documents all N
+// are recoverable, one per window); `recovery_claim` reads one without
+// touching it; `recovery_adopt`, sent once that snapshot has loaded, gives it
+// to the claiming window, RENAMING its files to that window's slot when it is
+// free; `recovery_clear` drops only the snapshot the calling window wrote or
+// adopted (after a successful save — one window's save must never destroy a
+// sibling window's snapshot); `recovery_discard_all` is the startup dialog's
+// explicit "Discard All". [`OwnedSlots`] is what keeps a window to its own.
 // ---------------------------------------------------------------------------
 
 /// Reserved slot name for the legacy un-suffixed snapshot pair.
@@ -1939,15 +1976,20 @@ fn valid_recovery_slot(slot: &str) -> bool {
     if slot == LEGACY_SLOT {
         return true;
     }
-    let label = slot.strip_suffix("-deferred").unwrap_or(slot);
-    if label == "main" {
-        return true;
-    }
-    label.strip_prefix("main-").is_some_and(|digits| {
-        !digits.is_empty()
-            && digits.bytes().all(|c| c.is_ascii_digit())
-            && digits.parse::<u32>().is_ok_and(|n| n > 0)
-    })
+    let number = |digits: &str, least: u32| {
+        digits.bytes().all(|c| c.is_ascii_digit())
+            && digits.parse::<u32>().is_ok_and(|n| n >= least)
+    };
+    let label = match slot.split_once("-deferred") {
+        None => slot,
+        Some((label, "")) => label,
+        Some((label, rest)) if rest.strip_prefix('-').is_some_and(|n| number(n, 2)) => label,
+        Some(_) => return false,
+    };
+    label == "main"
+        || label
+            .strip_prefix("main-")
+            .is_some_and(|digits| number(digits, 1))
 }
 
 /// Keep a recovered document bound to its path only when native state already
@@ -2026,10 +2068,8 @@ fn slot_of_filename(name: &str) -> Option<String> {
 /// The numeric suffix a document-window slot name implies for the window
 /// counter: "main" → 1, "main-7" / "main-7-deferred" → 7, anything else →
 /// None. Pure (unit-tested below). Used to seed [`WindowCounter`] past every
-/// slot left by a crashed session, so a fresh window's label can never alias
-/// an unclaimed snapshot slot — `recovery_claim` renames into the caller's
-/// own slot, and an aliased label would make that rename destroy the
-/// unclaimed sibling snapshot.
+/// slot left by a crashed session, so a fresh window gets its own label's
+/// slot rather than a side-slot.
 fn main_slot_suffix(slot: &str) -> Option<u32> {
     if slot == "main" {
         return Some(1);
@@ -2116,12 +2156,50 @@ fn recovery_write(
     let Some(config_dir) = app.path().app_config_dir().ok() else {
         return Err("could not resolve app config dir".into());
     };
+    let drop_source = request.headers().contains_key("drop-source");
     std::fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
-    let slot = effective_own_slot(&app, window.label());
+    let slot = own_writing_slot(&app, &config_dir, window.label())?;
     let (hew_path, json_path) = slot_paths(&config_dir, &slot);
-    write_atomic(&json_path, meta.as_bytes()).map_err(|e| e.to_string())?;
-    write_atomic(&hew_path, contents).map_err(|e| e.to_string())?;
+    store_snapshot(
+        &hew_path,
+        &json_path,
+        meta.as_bytes(),
+        contents,
+        drop_source,
+    )
+}
+
+/// Write a snapshot and its sidecar into a slot's files, then, with
+/// `drop_source`, remove the slot's `.skp` source.
+fn store_snapshot(
+    hew_path: &Path,
+    json_path: &Path,
+    meta: &[u8],
+    contents: &[u8],
+    drop_source: bool,
+) -> Result<(), String> {
+    write_atomic(json_path, meta).map_err(|e| e.to_string())?;
+    write_atomic(hew_path, contents).map_err(|e| e.to_string())?;
+    // Only after the snapshot is in: until then the source belongs to the
+    // older one.
+    if drop_source {
+        match std::fs::remove_file(slot_source_path(hew_path)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+    }
     Ok(())
+}
+
+/// [`writing_slot`] against the app's [`OwnedSlots`].
+fn own_writing_slot(
+    app: &tauri::AppHandle,
+    config_dir: &Path,
+    label: &str,
+) -> Result<String, String> {
+    let owned = app.state::<Mutex<OwnedSlots>>();
+    let mut owned = owned.lock().map_err(|e| e.to_string())?;
+    Ok(writing_slot(config_dir, &mut owned, label))
 }
 
 /// Persist the `.skp` source of the calling window's document beside its
@@ -2143,7 +2221,7 @@ fn recovery_source_write(
         return Err("could not resolve app config dir".into());
     };
     std::fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
-    let slot = effective_own_slot(&app, window.label());
+    let slot = own_writing_slot(&app, &config_dir, window.label())?;
     let (hew_path, _) = slot_paths(&config_dir, &slot);
     write_atomic(&slot_source_path(&hew_path), bytes).map_err(|e| e.to_string())
 }
@@ -2157,15 +2235,18 @@ fn recovery_source_clear(
     let Some(config_dir) = app.path().app_config_dir().ok() else {
         return Ok(());
     };
-    let slot = effective_own_slot(&app, window.label());
-    let (hew_path, _) = slot_paths(&config_dir, &slot);
-    let _ = std::fs::remove_file(slot_source_path(&hew_path));
+    let owned = app.state::<Mutex<OwnedSlots>>();
+    let owned = owned.lock().map_err(|e| e.to_string())?;
+    if let Some(slot) = owned.0.get(window.label()) {
+        let (hew_path, _) = slot_paths(&config_dir, slot);
+        let _ = std::fs::remove_file(slot_source_path(&hew_path));
+    }
     Ok(())
 }
 
 /// Read the `.skp` source companion of `slot` as a raw response. Errors when
 /// there is none (the caller treats that as "no source"). Called before
-/// `recovery_claim`, which re-homes the slot's files.
+/// `recovery_adopt`, which re-homes the slot's files.
 #[tauri::command]
 fn recovery_source_read(
     app: tauri::AppHandle,
@@ -2185,9 +2266,9 @@ fn recovery_source_read(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Enumerate every stored recovery snapshot (all window labels + legacy),
-/// newest first. Called by the `main` window at startup to offer recovery of
-/// every crashed document, not just the newest one.
+/// Enumerate every recovery snapshot no window holds (all window labels +
+/// legacy), newest first. Called by the `main` window at startup to offer
+/// recovery of every crashed document, not just the newest one.
 #[tauri::command]
 fn recovery_list(app: tauri::AppHandle) -> Vec<RecoveryEntry> {
     let Ok(config_dir) = app.path().app_config_dir() else {
@@ -2220,40 +2301,27 @@ fn recovery_list(app: tauri::AppHandle) -> Vec<RecoveryEntry> {
         });
     }
     result.sort_by_key(|e| std::cmp::Reverse(e.modified_ms));
-    // Every listed slot is undecided until claimed or discarded — protect it
-    // from being overwritten by its own label's future autosaves (Escape on
-    // the dialog means "decide later", and the main window then starts a new
-    // document under the same label).
-    if let Ok(mut protected) = app.state::<Mutex<ProtectedSlots>>().lock() {
-        for entry in &result {
-            protected.0.insert(entry.slot.clone());
-        }
+    // An open window's own autosave is not crash work.
+    if let Ok(owned) = app.state::<Mutex<OwnedSlots>>().lock() {
+        result.retain(|e| !owned.holds(&e.slot));
     }
     result
 }
 
-/// Claim the snapshot in `slot` for the calling window: read it, then move
-/// its file pair to the caller's own slot so the claimer's next autosave
-/// overwrites what it adopted and the source ceases to exist. Reading comes
-/// FIRST — an unreadable snapshot is left exactly where it was — and the
-/// move is skipped entirely when the caller's own slot still holds someone
-/// else's undecided snapshot (it must never be clobbered; the caller's
-/// autosaves divert to the deferred side-slot in that case, so the adopted
-/// document is still protected). An original file path is retained only when
-/// native state already approves writing it (for example, a persisted recent).
-/// Other snapshots recover as unsaved documents without granting file access.
+/// Read the snapshot in `slot` for the calling window. Nothing moves and the
+/// window does not come to hold it: a snapshot the app cannot load (written
+/// by a newer build, or damaged) must still be there afterwards. See
+/// [`recovery_adopt`].
+/// An original file path is retained only when native state already approves
+/// writing it (for example, a persisted recent). Other snapshots recover as
+/// unsaved documents without granting file access.
 #[tauri::command]
-fn recovery_claim(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    slot: String,
-) -> Option<RecoveryPayload> {
+fn recovery_claim(app: tauri::AppHandle, slot: String) -> Option<RecoveryPayload> {
     if !valid_recovery_slot(&slot) {
         return None;
     }
     let config_dir = app.path().app_config_dir().ok()?;
     let (src_hew, src_json) = slot_paths(&config_dir, &slot);
-    let (dst_hew, dst_json) = slot_paths(&config_dir, window.label());
     let modified_ms = std::fs::metadata(&src_hew)
         .and_then(|m| m.modified())
         .ok()
@@ -2268,38 +2336,6 @@ fn recovery_claim(
         let approved = approved.lock().ok()?;
         claimed_recovery_meta(std::fs::read_to_string(&src_json).ok(), &approved)
     };
-    let mut own_slot_adopted = true;
-    if src_hew != dst_hew {
-        let dst_protected = app
-            .state::<Mutex<ProtectedSlots>>()
-            .lock()
-            .map(|p| p.0.contains(window.label()))
-            .unwrap_or(false);
-        if dst_protected && dst_hew.exists() {
-            // The caller's own slot holds another window's undecided
-            // snapshot. Leave both slots on disk (the adopted document is
-            // re-offered next launch if this session crashes before its
-            // first autosave) and keep the label slot protected so the
-            // caller's autosaves stay diverted to the deferred side-slot.
-            own_slot_adopted = false;
-        } else {
-            let _ = std::fs::remove_file(&dst_hew);
-            let _ = std::fs::remove_file(&dst_json);
-            let _ = std::fs::remove_file(slot_source_path(&dst_hew));
-            if std::fs::rename(&src_hew, &dst_hew).is_ok() {
-                let _ = std::fs::rename(&src_json, &dst_json);
-                let _ = std::fs::rename(slot_source_path(&src_hew), slot_source_path(&dst_hew));
-            }
-        }
-    }
-    // The claimed slot is decided; the caller's own label is releasable only
-    // if it doesn't still shelter someone else's undecided snapshot.
-    if let Ok(mut protected) = app.state::<Mutex<ProtectedSlots>>().lock() {
-        protected.0.remove(&slot);
-        if own_slot_adopted {
-            protected.0.remove(window.label());
-        }
-    }
     Some(RecoveryPayload {
         contents,
         meta,
@@ -2308,12 +2344,73 @@ fn recovery_claim(
     })
 }
 
-/// Discard the calling window's own snapshot pair, ignoring not-found
-/// errors. Called after a successful Save/Save As — scoped to the caller so
-/// saving in one window can never destroy a sibling window's autosave of a
-/// different, still-dirty document. While the caller's label slot is still
-/// protected (an undecided crash snapshot), only the deferred side-slot is
-/// cleared — a Save of the new document must not delete the old one.
+/// Re-home the snapshot in `slot` to the calling window, once the app has
+/// loaded it, so the claimer's next autosave overwrites what it adopted.
+#[tauri::command]
+fn recovery_adopt(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    slot: String,
+) -> Result<(), String> {
+    if !valid_recovery_slot(&slot) {
+        return Err(format!("recovery_adopt: invalid slot {slot:?}"));
+    }
+    let config_dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| "could not resolve app config dir".to_owned())?;
+    let owned = app.state::<Mutex<OwnedSlots>>();
+    let mut owned = owned.lock().map_err(|e| e.to_string())?;
+    adopt_slot(&config_dir, &mut owned, &slot, window.label());
+    Ok(())
+}
+
+/// Give window `label` the snapshot in `slot`: moved to the label's own slot
+/// when that is free, held where it is when the label's slot has someone
+/// else's snapshot in it. Nothing changes if the snapshot is gone or another
+/// window holds it. What the window held before is superseded and removed.
+fn adopt_slot(config_dir: &Path, owned: &mut OwnedSlots, slot: &str, label: &str) {
+    if !slot_paths(config_dir, slot).0.exists() || owned.held_by_another(slot, label) {
+        return;
+    }
+    let previous = owned.0.get(label).cloned();
+    let label_taken =
+        previous.as_deref() != Some(label) && slot_paths(config_dir, label).0.exists();
+    let moved = !owned.held_by_another(label, label)
+        && move_snapshot(config_dir, slot, label, label_taken)
+        && (slot == label || !slot_paths(config_dir, slot).0.exists());
+    let now = if moved { label } else { slot };
+    if let Some(previous) = previous.filter(|previous| previous != now) {
+        remove_slot(config_dir, &previous);
+    }
+    owned.0.insert(label.to_string(), now.to_string());
+}
+
+/// Move the snapshot files of `slot` to the slot of window `label`. The move
+/// is skipped when that slot still holds someone else's undecided snapshot
+/// (`label_taken`): it must never be clobbered. False when it was skipped
+/// for that reason.
+fn move_snapshot(config_dir: &Path, slot: &str, label: &str, label_taken: bool) -> bool {
+    let (src_hew, src_json) = slot_paths(config_dir, slot);
+    let (dst_hew, dst_json) = slot_paths(config_dir, label);
+    if src_hew == dst_hew || !src_hew.exists() {
+        return true;
+    }
+    if label_taken && dst_hew.exists() {
+        return false;
+    }
+    remove_slot(config_dir, label);
+    if std::fs::rename(&src_hew, &dst_hew).is_ok() {
+        let _ = std::fs::rename(&src_json, &dst_json);
+        let _ = std::fs::rename(slot_source_path(&src_hew), slot_source_path(&dst_hew));
+    }
+    true
+}
+
+/// Discard the snapshot the calling window holds, ignoring not-found errors.
+/// Called after a successful Save/Save As — scoped so saving in one window
+/// can never destroy a sibling window's autosave of a different, still-dirty
+/// document, or a snapshot still waiting to be recovered.
 #[tauri::command]
 fn recovery_clear(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
     clear_recovery_for_label(&app, window.label());
@@ -2326,24 +2423,29 @@ fn clear_recovery_for_label(app: &tauri::AppHandle, label: &str) {
     let Some(config_dir) = app.path().app_config_dir().ok() else {
         return;
     };
-    let slot = effective_own_slot(app, label);
-    let (hew_path, json_path) = slot_paths(&config_dir, &slot);
-    let _ = std::fs::remove_file(slot_source_path(&hew_path));
-    let _ = std::fs::remove_file(hew_path);
-    let _ = std::fs::remove_file(json_path);
+    if let Ok(mut owned) = app.state::<Mutex<OwnedSlots>>().lock() {
+        clear_owned(&config_dir, &mut owned, label);
+    }
 }
 
-/// Discard every stored recovery snapshot (all window labels + legacy),
-/// ignoring not-found errors. Only the startup recovery dialog's explicit
-/// "Discard All" calls this — the dialog listed every snapshot, so the user
-/// declined each of them by name.
+/// Discard every recovery snapshot no window holds (all window labels +
+/// legacy), ignoring not-found errors. Only the startup recovery dialog's
+/// explicit "Discard All" calls this — the dialog listed those snapshots, so
+/// the user declined each of them by name.
 #[tauri::command]
 fn recovery_discard_all(app: tauri::AppHandle) -> Result<(), String> {
     let Some(config_dir) = app.path().app_config_dir().ok() else {
         return Ok(());
     };
-    let Ok(entries) = std::fs::read_dir(&config_dir) else {
-        return Ok(());
+    let owned = app.state::<Mutex<OwnedSlots>>();
+    let owned = owned.lock().map_err(|e| e.to_string())?;
+    discard_unowned(&config_dir, &owned);
+    Ok(())
+}
+
+fn discard_unowned(config_dir: &Path, owned: &OwnedSlots) {
+    let Ok(entries) = std::fs::read_dir(config_dir) else {
+        return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -2356,21 +2458,25 @@ fn recovery_discard_all(app: tauri::AppHandle) -> Result<(), String> {
                 && (name.ends_with(".hew")
                     || name.ends_with(".json")
                     || name.ends_with(".skpsrc")));
-        if is_recovery {
+        let held = Path::new(name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| owned.holds(stem.strip_prefix("recovery-").unwrap_or(LEGACY_SLOT)));
+        if is_recovery && !held {
             let _ = std::fs::remove_file(&path);
         }
     }
-    // Everything is gone; nothing is left to protect.
-    if let Ok(mut protected) = app.state::<Mutex<ProtectedSlots>>().lock() {
-        protected.0.clear();
-    }
-    Ok(())
 }
 
 /// Take the recovery slot assigned to this window by `new_window` — returns
-/// Some once for a recovery window's mount, then None.
+/// Some once for a recovery window's mount, then None. Every document page
+/// asks this as it mounts, so it is also where a reloaded page lets go of the
+/// snapshot the page before it held: that is crash work now.
 #[tauri::command]
 fn take_pending_recovery(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Option<String> {
+    if let Ok(mut owned) = app.state::<Mutex<OwnedSlots>>().lock() {
+        owned.release(window.label());
+    }
     app.state::<Mutex<PendingRecovery>>()
         .lock()
         .ok()?
@@ -3834,6 +3940,7 @@ fn main() {
             recovery_write,
             recovery_list,
             recovery_claim,
+            recovery_adopt,
             recovery_clear,
             recovery_source_write,
             recovery_source_clear,
@@ -5667,7 +5774,7 @@ fn main() {
             app.manage(Mutex::new(PendingRecovery(HashMap::new())));
             app.manage(Mutex::new(PendingWindowOpen(HashMap::new())));
             app.manage(Mutex::new(WindowOpeners(HashMap::new())));
-            app.manage(Mutex::new(ProtectedSlots(HashSet::new())));
+            app.manage(Mutex::new(OwnedSlots::default()));
             app.manage(Mutex::new(WindowStateCache {
                 last_normal: None,
                 last_write: None,
@@ -5789,6 +5896,10 @@ fn main() {
                     preview_only::plugins::window_gone(app, window.label());
                     if let Ok(mut ready) = app.state::<Mutex<ReadyWindows>>().lock() {
                         ready.0.remove(window.label());
+                    }
+                    // Whatever snapshot it left behind is crash work now.
+                    if let Ok(mut owned) = app.state::<Mutex<OwnedSlots>>().lock() {
+                        owned.release(window.label());
                     }
                     if let Ok(mut paths) = app.state::<Mutex<DocumentPaths>>().lock() {
                         paths.0.remove(window.label());
@@ -6516,6 +6627,8 @@ mod tests {
             "main-2",
             "main-deferred",
             "main-23-deferred",
+            "main-deferred-2",
+            "main-23-deferred-11",
             LEGACY_SLOT,
         ] {
             assert!(valid_recovery_slot(slot), "{slot}");
@@ -6528,6 +6641,11 @@ mod tests {
             "main-",
             "main-0",
             "main-2-extra",
+            "main-deferred-",
+            "main-deferred-1",
+            "main-deferred-x",
+            "main-deferred-2-3",
+            "main-deferred-deferred",
             "settings",
             "main\0",
         ] {
@@ -6550,6 +6668,192 @@ mod tests {
         ] {
             assert!(!pick_needs_directory_reads(Path::new(path)), "{path}");
         }
+    }
+
+    #[test]
+    fn adopting_a_snapshot_never_clobbers_an_undecided_one() {
+        let dir = std::env::temp_dir().join(format!("hew-recovery-adopt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |slot: &str, text: &str| {
+            let (hew, json) = slot_paths(&dir, slot);
+            std::fs::write(&hew, text).unwrap();
+            std::fs::write(json, text).unwrap();
+            std::fs::write(slot_source_path(&hew), text).unwrap();
+        };
+        let read = |slot: &str| {
+            let (hew, _) = slot_paths(&dir, slot);
+            std::fs::read_to_string(hew).ok()
+        };
+
+        write("main", "mine");
+        write("main-2", "theirs");
+        assert!(!move_snapshot(&dir, "main-2", "main", true));
+        assert_eq!(read("main").as_deref(), Some("mine"));
+        assert_eq!(read("main-2").as_deref(), Some("theirs"));
+
+        assert!(move_snapshot(&dir, "main-2", "main", false));
+        assert_eq!(read("main").as_deref(), Some("theirs"));
+        assert_eq!(read("main-2"), None);
+        let (hew, json) = slot_paths(&dir, "main");
+        assert_eq!(std::fs::read_to_string(json).unwrap(), "theirs");
+        assert_eq!(
+            std::fs::read_to_string(slot_source_path(&hew)).unwrap(),
+            "theirs"
+        );
+
+        // A slot that is gone, or already the caller's own, changes nothing.
+        assert!(move_snapshot(&dir, "main-2", "main", false));
+        assert!(move_snapshot(&dir, "main", "main", true));
+        assert_eq!(read("main").as_deref(), Some("theirs"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_window_changes_only_the_snapshot_it_wrote_or_adopted() {
+        let dir = std::env::temp_dir().join(format!("hew-recovery-owned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |slot: &str, text: &str| {
+            std::fs::write(slot_paths(&dir, slot).0, text).unwrap();
+        };
+        let read = |slot: &str| std::fs::read_to_string(slot_paths(&dir, slot).0).ok();
+        write("main", "first");
+        write("main-deferred", "second");
+        let mut owned = OwnedSlots::default();
+
+        clear_owned(&dir, &mut owned, "main");
+        assert_eq!(read("main").as_deref(), Some("first"));
+        assert_eq!(read("main-deferred").as_deref(), Some("second"));
+
+        let target = writing_slot(&dir, &mut owned, "main");
+        assert!(valid_recovery_slot(&target), "{target}");
+        assert_eq!(read(&target), None, "{target} holds someone else's work");
+        write(&target, "mine");
+        assert_eq!(writing_slot(&dir, &mut owned, "main"), target);
+        clear_owned(&dir, &mut owned, "main");
+        assert_eq!(read(&target), None);
+        assert_eq!(read("main").as_deref(), Some("first"));
+        assert_eq!(read("main-deferred").as_deref(), Some("second"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A slot with snapshot, sidecar and source all holding `text`.
+    fn seed_slot(dir: &Path, slot: &str, text: &str) {
+        let (hew, json) = slot_paths(dir, slot);
+        std::fs::write(&hew, text).unwrap();
+        std::fs::write(json, text).unwrap();
+        std::fs::write(slot_source_path(&hew), text).unwrap();
+    }
+
+    fn slot_text(dir: &Path, slot: &str) -> Option<String> {
+        std::fs::read_to_string(slot_paths(dir, slot).0).ok()
+    }
+
+    #[test]
+    fn after_a_failed_recover_the_other_snapshots_are_left_alone() {
+        // Both of the main window's slots were listed, neither loaded, so
+        // nothing was adopted. The main window then draws, saves and closes.
+        let dir = library_scratch_dir("recovery-failed-recover");
+        seed_slot(&dir, "main", "first");
+        seed_slot(&dir, "main-deferred", "second");
+        let mut owned = OwnedSlots::default();
+        let own = writing_slot(&dir, &mut owned, "main");
+        assert_eq!(own, "main-deferred-2");
+        assert!(valid_recovery_slot(&own));
+        assert_eq!(
+            slot_of_filename(&format!("recovery-{own}.hew")).as_deref(),
+            Some(own.as_str())
+        );
+        seed_slot(&dir, &own, "new work");
+        clear_owned(&dir, &mut owned, "main");
+        clear_owned(&dir, &mut owned, "main");
+        assert_eq!(slot_text(&dir, "main").as_deref(), Some("first"));
+        assert_eq!(slot_text(&dir, "main-deferred").as_deref(), Some("second"));
+        assert_eq!(slot_text(&dir, &own), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn adopting_gives_the_window_the_snapshot_and_nothing_else() {
+        let dir = library_scratch_dir("recovery-adopt-owned");
+        let mut owned = OwnedSlots::default();
+
+        // The label's slot is free: the files move there.
+        seed_slot(&dir, "main-4", "theirs");
+        adopt_slot(&dir, &mut owned, "main-4", "main");
+        assert_eq!(slot_text(&dir, "main").as_deref(), Some("theirs"));
+        assert_eq!(slot_text(&dir, "main-4"), None);
+        assert_eq!(writing_slot(&dir, &mut owned, "main"), "main");
+
+        // The label's slot has an undecided snapshot: the adopted one is held
+        // where it is, and the window writes there.
+        seed_slot(&dir, "main-2", "undecided");
+        seed_slot(&dir, "main-3-deferred", "wanted");
+        adopt_slot(&dir, &mut owned, "main-3-deferred", "main-2");
+        assert_eq!(slot_text(&dir, "main-2").as_deref(), Some("undecided"));
+        assert_eq!(writing_slot(&dir, &mut owned, "main-2"), "main-3-deferred");
+
+        // A snapshot that is gone, or that another window holds, changes
+        // nothing: the window still writes beside the undecided one.
+        seed_slot(&dir, "main-7", "undecided too");
+        adopt_slot(&dir, &mut owned, "main-9", "main-7");
+        adopt_slot(&dir, &mut owned, "main", "main-7");
+        assert_eq!(writing_slot(&dir, &mut owned, "main-7"), "main-7-deferred");
+        assert_eq!(slot_text(&dir, "main-7").as_deref(), Some("undecided too"));
+        assert_eq!(slot_text(&dir, "main").as_deref(), Some("theirs"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_released_snapshot_is_left_for_recovery_and_discard_spares_held_ones() {
+        let dir = library_scratch_dir("recovery-release");
+        let mut owned = OwnedSlots::default();
+        let held = writing_slot(&dir, &mut owned, "main-2");
+        seed_slot(&dir, &held, "before the reload");
+        owned.release("main-2");
+        clear_owned(&dir, &mut owned, "main-2");
+        assert_eq!(
+            slot_text(&dir, "main-2").as_deref(),
+            Some("before the reload")
+        );
+
+        let live = writing_slot(&dir, &mut owned, "main-2");
+        assert_eq!(live, "main-2-deferred");
+        seed_slot(&dir, &live, "open now");
+        seed_slot(&dir, LEGACY_SLOT, "old");
+        discard_unowned(&dir, &owned);
+        assert_eq!(slot_text(&dir, "main-2"), None);
+        assert_eq!(slot_text(&dir, LEGACY_SLOT), None);
+        assert_eq!(slot_text(&dir, &live).as_deref(), Some("open now"));
+        assert!(slot_source_path(&slot_paths(&dir, &live).0).exists());
+        assert!(slot_paths(&dir, &live).1.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_dropped_source_goes_only_once_the_new_snapshot_is_in() {
+        let dir = library_scratch_dir("recovery-drop-source");
+        seed_slot(&dir, "main", "older");
+        let (hew, json) = slot_paths(&dir, "main");
+        let source = slot_source_path(&hew);
+
+        // A directory in the snapshot's place: the new one cannot go in.
+        std::fs::remove_file(&hew).unwrap();
+        std::fs::create_dir(&hew).unwrap();
+        assert!(store_snapshot(&hew, &json, b"meta", b"newer", true).is_err());
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), "older");
+        std::fs::remove_dir(&hew).unwrap();
+
+        store_snapshot(&hew, &json, b"meta", b"newer", false).unwrap();
+        assert!(source.exists());
+        store_snapshot(&hew, &json, b"meta", b"newest", true).unwrap();
+        assert!(!source.exists());
+        assert_eq!(slot_text(&dir, "main").as_deref(), Some("newest"));
+        assert_eq!(std::fs::read_to_string(&json).unwrap(), "meta");
+        // No source left to drop is not a failure.
+        store_snapshot(&hew, &json, b"meta", b"newest", true).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

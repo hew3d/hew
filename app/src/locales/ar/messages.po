@@ -121,6 +121,10 @@ msgstr "لم يُحدَّث “{name}”: الإصدار الجديد سيحتو
 msgid "“{name}” was not updated."
 msgstr "لم يُحدَّث “{name}”."
 
+#: src/tools/typedEntry.ts
+msgid "“{value}” needs a size greater than zero, so nothing was changed."
+msgstr "يحتاج «{value}» إلى حجم أكبر من الصفر، لذا لم يتغير شيء."
+
 #. placeholder {0}: l.changed
 #: src/library/sourceModel.ts
 msgid "{0, plural, one {# changed item} other {# changed items}}"
@@ -1361,6 +1365,10 @@ msgstr "تركت أداة متصلة خطوة رسم غير مكتملة في ن
 msgid "A connected tool undid history in the middle of its own batch, so the whole batch was discarded and the model was left unchanged."
 msgstr "نفذت أداة متصلة تراجعا في السجل وسط دفعتها، لذا ألغيت الدفعة بالكامل وبقي النموذج دون تغيير."
 
+#: src/tools/ScaleTool.ts
+msgid "A corner grip scales all three axes by one value: type one value, without a comma."
+msgstr "يحجّم مقبض الزاوية المحاور الثلاثة بقيمة واحدة: اكتب قيمة واحدة دون فاصلة (,)."
+
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
 msgstr "يحتاج التقعير (Cove) إلى حافة خارجية."
@@ -1368,6 +1376,10 @@ msgstr "يحتاج التقعير (Cove) إلى حافة خارجية."
 #: src/kernelErrors.ts
 msgid "A dimension or label can't carry attributes. Put them on the object it measures instead."
 msgstr "لا يمكن إرفاق سمات بخط أبعاد أو تسمية. أرفقها بالكائن الذي يقيسه بدلا من ذلك."
+
+#: src/tools/ScaleTool.ts
+msgid "A face grip scales one axis: type one value, without a comma."
+msgstr "يحجّم مقبض الوجه محورًا واحدًا: اكتب قيمة واحدة دون فاصلة (,)."
 
 #: src/kernelErrors.ts
 msgid "A face here would overlap another part of this object. Close all of the object's openings together, or draw faces across this one by hand."
@@ -1657,7 +1669,7 @@ msgstr "متقدم"
 
 #: src/tools/pushPullBlendErrors.ts
 msgid "After that move, the fillet here would cut into other geometry. Try a shorter distance."
-msgstr ""
+msgstr "بعد هذا التحريك، سيقطع التقويس هنا في هندسة أخرى. جرّب مسافة أقصر."
 
 #: src/viewport/InferenceTooltip.tsx
 msgid "Aligned"
@@ -1717,6 +1729,10 @@ msgstr "يبقى القوس على مستوٍ رسمه. حرّك المؤشر ع
 #: src/panels/unfinishedUploadText.ts
 msgid "An earlier upload from your network hasn’t finished. Try again in a few minutes."
 msgstr "لم يكتمل رفع سابق من شبكتك. حاول مجدداً بعد بضع دقائق."
+
+#: src/tools/ScaleTool.ts
+msgid "An edge grip scales two axes: type two values, separated by a comma."
+msgstr "يحجّم مقبض الحافة محورين: اكتب قيمتين تفصل بينهما فاصلة (,)."
 
 #: src/library/sourceMessages.ts
 msgid "An item with the same file name is already in your Library."
@@ -3045,6 +3061,10 @@ msgstr "تعذّر الوصول إلى خدمة التقارير — تحقّق 
 msgid "Could not reach the share server — check your internet connection and try again."
 msgstr "تعذّر الوصول إلى خادم المشاركة — تحقّق من اتصالك بالإنترنت وحاول مجددًا."
 
+#: src/tools/ScaleTool.ts
+msgid "Could not read one of those values. Type a factor such as 2, or a length such as 24cm."
+msgstr "تعذّرت قراءة إحدى تلك القيم. اكتب معاملاً مثل 2، أو طولاً مثل 24cm."
+
 #: src/tools/PositionTextureTool.ts
 msgid "Could not read that length"
 msgstr "تعذّرت قراءة ذلك الطول"
@@ -3177,6 +3197,10 @@ msgstr "تعذّرت الطباعة: {errorText}"
 #: src/panels/SentReportsDialog.tsx
 msgid "Couldn’t reach the report service. Check your internet connection and try again."
 msgstr "تعذّر الوصول إلى خدمة التقارير. تحقّق من اتصالك بالإنترنت وحاول مجددًا."
+
+#: src/tools/typedEntry.ts
+msgid "Couldn’t read “{value}”, so nothing was changed."
+msgstr "تعذّرت قراءة «{value}»، لذا لم يتغير شيء."
 
 #: src/App.tsx
 msgid "Couldn't read library item: {reason}"
@@ -5163,6 +5187,14 @@ msgstr "لم يتمكن Hew من إجراء هذا التغيير دون إتل�
 msgid "Hew couldn't open that for editing."
 msgstr "تعذّر على Hew فتح ذلك للتحرير."
 
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew couldn’t read all of this file, so parts of the model may be missing. If it was downloaded or copied, a fresh copy may open whole."
+msgstr "تعذّر على Hew قراءة هذا الملف كاملاً، لذا قد تكون أجزاء من النموذج مفقودة. إذا تم تنزيله أو نسخه، فقد تُفتح نسخة جديدة منه كاملةً."
+
+#: src/App.tsx
+msgid "Hew couldn’t save a complete recovery copy of this document. If Hew closes unexpectedly, you could lose recent changes. Save your work now. Hew will keep trying."
+msgstr "تعذّر على Hew حفظ نسخة استعادة كاملة لهذا المستند. إذا أُغلق Hew على نحو غير متوقع، فقد تفقد التغييرات الأخيرة. احفظ عملك الآن. سيواصل Hew المحاولة."
+
 #: src/kernelErrors.ts
 msgid "Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug."
 msgstr "تعذّر على Hew التوصل إلى نتيجة نظيفة عند التقاء هذين الكائنين. حرّك أحدهما قليلًا وحاول مرة أخرى. إذا استمر ذلك، فأرسل تقرير خطأ عبر مساعدة ▸ الإبلاغ عن خطأ."
@@ -5208,6 +5240,10 @@ msgstr "يعمل Hew بأحدث إصدار."
 #: src/panels/ReportBugDialog.tsx
 msgid "Hew keeps a private key for this report on this computer and checks for a reply when it starts. No account, no email. You can stop any time under Help ▸ Sent Reports."
 msgstr "يحتفظ Hew بمفتاح خاص لهذا التقرير على هذا الحاسوب ويتحقق من وجود رد عند بدء التشغيل. لا حساب ولا بريد إلكتروني. يمكنك الإيقاف في أي وقت من مساعدة ▸ التقارير المرسلة."
+
+#: src/App.tsx
+msgid "Hew kept the autosaved copy and will offer it again the next time you open Hew."
+msgstr "احتفظ Hew بالنسخة المحفوظة تلقائيًا وسيعرضها عليك مرة أخرى عند فتح Hew في المرة القادمة."
 
 #: src/kernelErrors.ts
 msgid "Hew lost track of a plugin's work in progress. Nothing was changed; if this keeps happening, use Report Bug."
@@ -5262,6 +5298,14 @@ msgstr "سيُغلق Hew لإنهاء التثبيت."
 #: src/panels/MakeSolidSketches.tsx
 msgid "Hew will turn the closed shapes you selected into solids."
 msgstr "سيحوّل Hew الأشكال المغلقة التي حددتها إلى مجسّمات مصمتة."
+
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew won’t save over the original file. Save will ask where to put this document."
+msgstr "لن يحفظ Hew فوق الملف الأصلي. عند الحفظ سيسألك عن مكان حفظ هذا المستند."
+
+#: src/App.tsx
+msgid "hew-cli, a command-line program that comes with the Hew desktop app, isn't held to that limit and can convert this file to a .hew file to open here."
+msgstr "أداة hew-cli، وهي برنامج سطر أوامر يأتي مع تطبيق Hew لسطح المكتب، لا يقيّدها هذا الحد، ويمكنها تحويل هذا الملف إلى ملف ‎.hew لفتحه هنا."
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Hew’s developer"
@@ -5510,6 +5554,14 @@ msgstr "الأيقونات فقط"
 msgid "idle"
 msgstr "خامل"
 
+#: src/App.tsx
+msgid "If hew-cli isn't there, see {guide}"
+msgstr "إذا لم تكن hew-cli هناك، فراجع {guide}"
+
+#: src/App.tsx
+msgid "If the terminal can't find hew-cli, as with the Flatpak and AppImage versions of Hew, see {guide}"
+msgstr "إذا تعذّر على الطرفية العثور على hew-cli، كما يحدث مع إصدارَي Flatpak وAppImage من Hew، فراجع {guide}"
+
 #: src/viewport/gpuCapability.ts
 msgid "If this is a company-managed computer, ask IT to enable the EnableUnsafeSwiftShader policy for your browser. On your own computer, you can launch the browser with the --enable-unsafe-swiftshader flag."
 msgstr "إذا كان هذا حاسوبًا تديره الشركة، فاطلب من قسم تقنية المعلومات تفعيل سياسة EnableUnsafeSwiftShader لمتصفحك. وعلى حاسوبك الشخصي، يمكنك تشغيل المتصفح بالخيار --enable-unsafe-swiftshader."
@@ -5588,6 +5640,14 @@ msgstr "جارٍ استيراد النموذج"
 msgid "in"
 msgstr "في"
 
+#: src/App.tsx
+msgid "In a terminal, go to the folder that holds the file and run the command below."
+msgstr "في الطرفية، انتقل إلى المجلد الذي يحتوي على الملف وشغّل الأمر أدناه."
+
+#: src/App.tsx
+msgid "In Command Prompt, go to the folder that holds the file and run the command below."
+msgstr "في موجه الأوامر، انتقل إلى المجلد الذي يحتوي على الملف وشغّل الأمر أدناه."
+
 #: src/health/healthCopy.ts
 msgid "In front"
 msgstr "في المقدمة"
@@ -5608,6 +5668,10 @@ msgstr "في المتصفح، يتصل Hew بالخادم الذي حُمّل م
 #: src/settings/AdvancedPane.tsx
 msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
 msgstr "في المتصفح، يتصل Hew بالخادم الذي حُمّل منه — لا يوجد شيء لإعداده هنا. يمكن توجيه تطبيق سطح المكتب إلى خادم مستضاف ذاتيًا من الإعدادات ▸ متقدم."
+
+#: src/kernelErrors.ts
+msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
+msgstr "في هذا المكوّن، لا يستطيع Hew بعد إخراج هذه الخطوط من مستواها دون أن يفقد الرسم وسومه. لا يزال بإمكانك تحريك أشكال كاملة، أو العمل ضمن المستوى."
 
 #: src/panels/library/LibraryDetailPane.tsx
 #: src/panels/LibraryDialog.tsx
@@ -8540,7 +8604,7 @@ msgstr "دفع/سحب"
 
 #: src/tools/pushPullBlendErrors.ts
 msgid "Push/Pull can't resize this fillet shape. Change it with the Fillet tool."
-msgstr ""
+msgstr "لا يستطيع دفع/سحب تغيير حجم شكل التقويس هذا. غيّره بأداة التقويس."
 
 #: src/kernelErrors.ts
 msgid "Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first."
@@ -10779,9 +10843,17 @@ msgstr "نص"
 msgid "texture"
 msgstr "خامة"
 
+#: src/panels/MaterialPalette.tsx
+msgid "Texture height"
+msgstr "ارتفاع الخامة"
+
 #: src/log/reportImports.ts
 msgid "Texture image"
 msgstr "صورة خامة"
+
+#: src/panels/MaterialPalette.tsx
+msgid "Texture width"
+msgstr "عرض الخامة"
 
 #: src/kernelErrorCopy/shapeCommon.ts
 msgid "That amount is out of range."
@@ -11159,6 +11231,10 @@ msgstr "أصبح الشكل المغلق الآن مجسّمًا مصمتًا."
 msgid "The closed shape joined the solid it was drawn on."
 msgstr "انضم الشكل المغلق إلى المجسّم المصمت الذي رُسم عليه."
 
+#: src/App.tsx
+msgid "The command looks for hew-cli where Hew installs by default, for the current user only. If it isn't there, see {guide}"
+msgstr "يبحث الأمر عن hew-cli في المكان الذي يُثبَّت فيه Hew افتراضيًا، للمستخدم الحالي فقط. إذا لم تكن الأداة هناك، فراجع {guide}"
+
 #: src/io/docFormat.ts
 msgid "The current SketchUp file format."
 msgstr "صيغة ملف SketchUp الحالية."
@@ -11197,11 +11273,11 @@ msgstr "يجب أن ينتهي اسم الملف بـ {ext}."
 
 #: src/tools/pushPullBlendErrors.ts
 msgid "The fillet here can't be rebuilt after that move."
-msgstr ""
+msgstr "لا يمكن إعادة بناء التقويس هنا بعد هذا التحريك."
 
 #: src/tools/pushPullBlendErrors.ts
 msgid "The fillet here doesn't fit after that move. Try a shorter distance."
-msgstr ""
+msgstr "لم يعد التقويس هنا ملائمًا بعد هذا التحريك. جرّب مسافة أقصر."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "The fillet would cut into other geometry."
@@ -11783,10 +11859,6 @@ msgstr "هذا الملف تنقصه بعض بياناته ولا يمكن فت�
 msgid "This file isn't a Hew document. Pick a .hew file saved by Hew."
 msgstr "هذا الملف ليس مستند Hew. اختر ملف ‎.hew محفوظ بواسطة Hew."
 
-#: src/panels/ImportReportDialog.tsx
-msgid "This file looks incomplete or damaged, so parts of the model may be missing. If it was downloaded or copied, a fresh copy may open whole."
-msgstr "يبدو هذا الملف غير مكتمل أو تالفاً، لذا قد تكون أجزاء من النموذج مفقودة. إذا تم تنزيله أو نسخه، فقد تفتح نسخة جديدة كاملة."
-
 #: src/kernelErrors.ts
 msgid "This file needs a newer version of Hew than this one. Update Hew and try again."
 msgstr "يحتاج هذا الملف إلى إصدار أحدث من Hew مقارنة بهذا الإصدار. قم بتحديث Hew وحاول مجدداً."
@@ -11798,6 +11870,14 @@ msgstr "يحتاج هذا الملف إلى Hew {needs} أو أحدث. حدّث 
 #: src/kernelErrors.ts
 msgid "This file's geometry data is damaged and can't be opened."
 msgstr "بيانات الهندسة في هذا الملف تالفة ولا يمكن فتحها."
+
+#: src/App.tsx
+msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in a terminal, go to the folder that holds it and run the command below."
+msgstr "يحتوي اسم هذا الملف على أحرف لا يمكن وضعها بأمان في أمر. أعد تسمية الملف إلى model.skp، ثم انتقل في الطرفية إلى المجلد الذي يحتوي عليه وشغّل الأمر أدناه."
+
+#: src/App.tsx
+msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
+msgstr "يحتوي اسم هذا الملف على أحرف لا يمكن وضعها بأمان في أمر. أعد تسمية الملف إلى model.skp، ثم انتقل في موجه الأوامر إلى المجلد الذي يحتوي عليه وشغّل الأمر أدناه."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "This fillet has been changed and can't be edited. It's ordinary geometry now."
