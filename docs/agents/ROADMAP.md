@@ -2162,9 +2162,10 @@ below.
 
 ## Non-goals
 
-- **Silent geometry repair.** An operation that would produce invalid
-  geometry fails with a clear error rather than being patched up invisibly.
-  Objects are never left in a broken state behind the scenes.
+- **Silent geometry repair.** Hew never changes a model behind the
+  person's back: import, open and heal report what they change. An action
+  a person directs may adapt the geometry to succeed, and shows the
+  result before it commits. Objects are never left in a broken state.
 - **Implicit merging of geometry.** Objects never weld together on their
   own; combining them (union, group, etc.) is always an explicit action.
 - **General sub-element (face/edge) topology editing.** Hew's data model

@@ -74,7 +74,7 @@ fn build_box(doc: &mut Document) -> ObjectId {
 fn session(registry: &Registry, grant: Grant) -> (Connection, Document) {
     let mut doc = Document::new();
     build_box(&mut doc);
-    let mut conn = Connection::new(grant, "preview-wall");
+    let mut conn = Connection::new(grant, "preview-wall").with_strict_refusals();
     for (method, params) in [
         ("hew.meta.hello", json!({ "protocol": 1 })),
         ("hew.doc.attach", json!({})),
@@ -849,7 +849,7 @@ fn every_preview_command_refuses_on_every_dispatch_path() {
             let r = dispatch(&mut plugin, &registry, &mut pdoc, &command, json!({}));
             assert_preview_only(&r, &feature, &path("plugin connection"));
 
-            let mut fresh = Connection::new(Grant::core(), "no-hello");
+            let mut fresh = Connection::new(Grant::core(), "no-hello").with_strict_refusals();
             let mut fdoc = Document::new();
             let r = dispatch(&mut fresh, &registry, &mut fdoc, &command, json!({}));
             assert_preview_only(&r, &feature, &path("before hello"));

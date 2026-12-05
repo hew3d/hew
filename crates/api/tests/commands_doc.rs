@@ -330,7 +330,7 @@ fn call_err(
 
 #[test]
 fn new_refuses_host_capability_missing_against_nohost() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     let data = call_err(
@@ -347,7 +347,7 @@ fn new_refuses_host_capability_missing_against_nohost() {
 
 #[test]
 fn open_refuses_host_capability_missing_against_nohost() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     let data = call_err(
@@ -363,7 +363,7 @@ fn open_refuses_host_capability_missing_against_nohost() {
 
 #[test]
 fn save_refuses_host_capability_missing_against_nohost() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc, &mut NoHost);
     let data = call_err(
@@ -379,7 +379,7 @@ fn save_refuses_host_capability_missing_against_nohost() {
 
 #[test]
 fn export_refuses_host_capability_missing_against_nohost() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc, &mut NoHost);
     let data = call_err(
@@ -395,7 +395,7 @@ fn export_refuses_host_capability_missing_against_nohost() {
 
 #[test]
 fn import_refuses_host_capability_missing_against_nohost() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc, &mut NoHost);
     let data = call_err(
@@ -415,7 +415,7 @@ fn snapshot_refuses_host_capability_missing_against_nohost() {
     // render path — docs/design/headless-snapshot.md), so a Core
     // connection reaches the host instead of being turned away at the
     // profile gate; a host with no renderer still refuses typed.
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc, &mut NoHost);
     let data = call_err(
@@ -433,7 +433,7 @@ fn snapshot_refuses_host_capability_missing_against_nohost() {
 
 #[test]
 fn new_rejects_unknown_params() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     let r = call(
@@ -449,7 +449,7 @@ fn new_rejects_unknown_params() {
 
 #[test]
 fn open_requires_a_path() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     let r = call(
@@ -465,7 +465,7 @@ fn open_requires_a_path() {
 
 #[test]
 fn export_requires_a_format() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc, &mut NoHost);
     let r = call(
@@ -481,7 +481,7 @@ fn export_requires_a_format() {
 
 #[test]
 fn import_requires_a_path() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc, &mut NoHost);
     let r = call(
@@ -499,7 +499,7 @@ fn import_requires_a_path() {
 
 #[test]
 fn new_replaces_the_document_and_returns_the_empty_result() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello(&mut conn, &mut doc, &mut host);
@@ -511,7 +511,7 @@ fn new_replaces_the_document_and_returns_the_empty_result() {
 
 #[test]
 fn open_refuses_load_failed_from_the_host_verbatim() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello(&mut conn, &mut doc, &mut host);
@@ -528,7 +528,7 @@ fn open_refuses_load_failed_from_the_host_verbatim() {
 
 #[test]
 fn save_forwards_the_path_and_returns_the_empty_result() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -557,7 +557,7 @@ fn save_forwards_each_format_to_the_host_as_the_enum() {
     // Every release has its own wire name, 3 to 8 and 2013 to 2020.
     assert_eq!(formats.len(), 16);
     for (wire, expected) in formats {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = Document::new();
         let mut host = FakeHost::default();
         hello_attach(&mut conn, &mut doc, &mut host);
@@ -593,7 +593,7 @@ fn doc_format_wire_names_are_exact() {
     assert_eq!(skp.first().map(String::as_str), Some("skp"));
     assert_eq!(skp.get(1).map(String::as_str), Some("skp2020"));
     assert_eq!(skp.last().map(String::as_str), Some("skp3"));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -610,7 +610,7 @@ fn doc_format_wire_names_are_exact() {
 
 #[test]
 fn save_without_a_format_leaves_the_choice_to_the_host() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -629,7 +629,7 @@ fn save_without_a_format_leaves_the_choice_to_the_host() {
 fn save_and_export_hand_named_units_to_the_host() {
     // A SketchUp file's display units, by hew.view.units's names; absent,
     // the host decides (None reaches it).
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -673,7 +673,7 @@ fn save_and_export_hand_named_units_to_the_host() {
 
 #[test]
 fn compat_reaches_the_host_for_the_2021_and_later_container_and_is_refused_elsewhere() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -733,7 +733,7 @@ fn compat_reaches_the_host_for_the_2021_and_later_container_and_is_refused_elsew
 
 #[test]
 fn units_outside_the_length_formats_or_off_a_skp_export_are_refused_before_the_host() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -763,7 +763,7 @@ fn units_outside_the_length_formats_or_off_a_skp_export_are_refused_before_the_h
 
 #[test]
 fn save_refuses_an_unknown_format_before_the_host_hears_of_it() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -783,7 +783,7 @@ fn save_refuses_an_unknown_format_before_the_host_hears_of_it() {
 /// `simplified` / `writer_notes`, next to the format it resolved.
 #[test]
 fn save_reports_simplified_and_writer_notes_for_a_skp() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
         save_outcome: Some(SaveOutcome {
@@ -816,7 +816,7 @@ fn save_reports_simplified_and_writer_notes_for_a_skp() {
 /// A `.hew` save reports its format but no SketchUp-only keys.
 #[test]
 fn save_of_a_hew_reports_no_skp_keys() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
         save_outcome: Some(SaveOutcome {
@@ -843,7 +843,7 @@ fn save_of_a_hew_reports_no_skp_keys() {
 /// clean right there.
 #[test]
 fn save_marks_the_document_clean_when_the_host_writes_it_itself() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     edit_the_document(&mut doc);
     assert!(!doc.at_saved_mark(), "an edit was just made");
@@ -885,7 +885,7 @@ fn save_leaves_the_document_dirty_when_the_host_only_returns_bytes() {
         }
     }
 
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     let mut doc = Document::new();
     edit_the_document(&mut doc);
     assert!(!doc.at_saved_mark(), "an edit was just made");
@@ -920,7 +920,7 @@ fn save_returns_bytes_when_the_host_has_no_filesystem() {
         }
     }
 
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = BytesOnlyHost;
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -934,7 +934,7 @@ fn save_returns_bytes_when_the_host_has_no_filesystem() {
 
 #[test]
 fn save_without_a_path_and_no_prior_save_refuses_path_required() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -944,7 +944,7 @@ fn save_without_a_path_and_no_prior_save_refuses_path_required() {
 
 #[test]
 fn export_with_no_path_returns_bytes_base64() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -967,7 +967,7 @@ fn export_with_no_path_returns_bytes_base64() {
 #[test]
 fn export_takes_the_skp_formats() {
     for format in ["skp", "skp2017", "skp2018", "skp2019", "skp2020"] {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = Document::new();
         let mut host = FakeHost::default();
         hello_attach(&mut conn, &mut doc, &mut host);
@@ -986,7 +986,7 @@ fn export_takes_the_skp_formats() {
 
 #[test]
 fn export_with_a_path_the_host_wrote_returns_no_bytes() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
         export_result: Some(Ok(None)),
@@ -1006,7 +1006,7 @@ fn export_with_a_path_the_host_wrote_returns_no_bytes() {
 
 #[test]
 fn export_surfaces_nothing_to_export_from_the_host() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
         export_result: Some(Err(Refusal::api(
@@ -1029,7 +1029,7 @@ fn export_surfaces_nothing_to_export_from_the_host() {
 
 #[test]
 fn import_wraps_the_host_report() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -1046,7 +1046,7 @@ fn import_wraps_the_host_report() {
 
 #[test]
 fn import_surfaces_units_required_from_the_host() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
         import_result: Some(Err(Refusal::api(
@@ -1069,7 +1069,7 @@ fn import_surfaces_units_required_from_the_host() {
 
 #[test]
 fn snapshot_returns_png_base64_with_default_size() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -1093,7 +1093,7 @@ fn snapshot_returns_png_base64_with_default_size() {
 
 #[test]
 fn snapshot_rejects_camera_and_view_together() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -1113,7 +1113,7 @@ fn snapshot_rejects_camera_and_view_together() {
 
 #[test]
 fn snapshot_rejects_an_unknown_view_name() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -1130,7 +1130,7 @@ fn snapshot_rejects_an_unknown_view_name() {
 
 #[test]
 fn snapshot_rejects_an_unknown_camera_projection() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -1149,7 +1149,7 @@ fn snapshot_rejects_an_unknown_camera_projection() {
 
 #[test]
 fn snapshot_clamps_width_and_height_to_the_declared_bounds() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -1170,7 +1170,7 @@ fn snapshot_clamps_width_and_height_to_the_declared_bounds() {
 
 #[test]
 fn snapshot_includes_id_buffer_and_palette_when_requested() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
         snapshot_result: Some(Ok(SnapshotResult {
@@ -1203,7 +1203,7 @@ fn snapshot_with_path_writes_the_file_and_omits_inline_bytes() {
     // inline base64 PNG can exceed an MCP client's tool-result budget at
     // any useful resolution, so a caller that only needs the file on disk
     // asks for `path` instead.
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -1233,7 +1233,7 @@ fn snapshot_with_path_writes_the_file_and_omits_inline_bytes() {
 
 #[test]
 fn snapshot_with_path_and_include_ids_writes_an_id_buffer_sidecar() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
         snapshot_result: Some(Ok(SnapshotResult {
@@ -1273,7 +1273,7 @@ fn snapshot_with_path_and_include_ids_writes_an_id_buffer_sidecar() {
 
 #[test]
 fn snapshot_write_failure_surfaces_as_the_hosts_refusal() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
         write_snapshot_result: Some(Err(Refusal::api("save_failed", "disk is full"))),
@@ -1295,7 +1295,7 @@ fn snapshot_write_failure_surfaces_as_the_hosts_refusal() {
 fn snapshot_with_path_refuses_host_capability_missing_against_nohost() {
     // NoHost's `snapshot` itself refuses before `write_snapshot` is ever
     // reached — the same refusal a bytes-only request gets.
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc, &mut NoHost);
     let data = call_err(
@@ -1314,7 +1314,7 @@ fn snapshot_with_path_refuses_host_capability_missing_when_the_host_cannot_write
     // A host that renders fine but was never given filesystem access (the
     // asymmetric case `write_snapshot`'s own refusing default exists for)
     // still refuses typed, distinctly from `snapshot`'s own refusal.
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = RendersButCannotWriteHost;
     hello_attach(&mut conn, &mut doc, &mut host);
@@ -1352,7 +1352,7 @@ impl Host for SavedFileHost {
 
 #[test]
 fn revert_without_a_saved_file_refuses_nothing_to_revert() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     edit_the_document(&mut doc);
     let mut host = SavedFileHost {
@@ -1375,7 +1375,7 @@ fn revert_without_a_saved_file_refuses_nothing_to_revert() {
 
 #[test]
 fn revert_of_an_unchanged_document_refuses_nothing_to_revert() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     edit_the_document(&mut doc);
     doc.mark_saved();
@@ -1398,7 +1398,7 @@ fn revert_of_an_unchanged_document_refuses_nothing_to_revert() {
 
 #[test]
 fn revert_of_a_changed_saved_document_reloads_it_clean_with_no_history() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     edit_the_document(&mut doc);
     assert!(doc.can_undo());
@@ -1431,7 +1431,7 @@ fn revert_refuses_load_failed_and_leaves_the_document_unchanged() {
             Err(Refusal::api("load_failed", "no such file"))
         }
     }
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     edit_the_document(&mut doc);
     let depth = doc.undo_depth();
@@ -1459,7 +1459,7 @@ fn revert_refuses_host_capability_missing_on_a_host_that_cannot_open() {
             Some("a.hew")
         }
     }
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     edit_the_document(&mut doc);
     let mut host = PathOnlyHost;
@@ -1529,7 +1529,7 @@ fn decode_base64(s: &str) -> Vec<u8> {
 
 #[test]
 fn an_stl_export_of_one_of_two_boxes_has_twelve_triangles() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let (a, _b) = two_boxes(&mut doc);
     let mut host = FakeHost::default();
@@ -1557,7 +1557,7 @@ fn an_stl_export_of_one_of_two_boxes_has_twelve_triangles() {
 
 #[test]
 fn an_export_selection_refuses_empty_unknown_and_sketchup_formats() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let (a, _) = two_boxes(&mut doc);
     let mut host = FakeHost::default();
@@ -1617,7 +1617,7 @@ impl Host for DrawingHost {
 
 #[test]
 fn a_line_drawing_selection_reaches_the_host_resolved() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let (_, b) = two_boxes(&mut doc);
     let mut host = DrawingHost::default();
@@ -1652,7 +1652,7 @@ fn a_line_drawing_selection_reaches_the_host_resolved() {
 
 #[test]
 fn a_snapshot_selection_reaches_the_host_resolved_with_the_default_background() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let (a, _) = two_boxes(&mut doc);
     let mut host = FakeHost::default();
@@ -1686,7 +1686,7 @@ fn a_snapshot_selection_reaches_the_host_resolved_with_the_default_background() 
 
 #[test]
 fn a_snapshot_selection_accepts_a_definition_id() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let obj = {
         edit_the_document(&mut doc);
@@ -1717,7 +1717,7 @@ fn a_snapshot_selection_accepts_a_definition_id() {
 
 #[test]
 fn snapshot_validation_rows_answer_invalid_params_with_their_messages() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let (a, _) = two_boxes(&mut doc);
     let mut host = FakeHost::default();
@@ -1769,7 +1769,7 @@ fn snapshot_validation_rows_answer_invalid_params_with_their_messages() {
 
 #[test]
 fn selection_rows_check_exclusivity_first_and_refuse_sketch_and_material_ids() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let (a, _) = two_boxes(&mut doc);
     let sketch = doc.add_sketch(ground());

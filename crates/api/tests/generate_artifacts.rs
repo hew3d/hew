@@ -7,9 +7,11 @@
 //!
 //! - `app/src/api/hewApi.gen.ts` — the TypeScript client SDK.
 //! - `docs/API_REFERENCE.gen.md` — the published API reference.
+//! - `app/src/api/pureReads.gen.ts`, the app's copy of the commands the
+//!   registry declares pure reads.
 //!
-//! and for `app/src/api/pureReads.gen.ts`, the app's copy of the commands
-//! the registry declares pure reads.
+//! And for `corpus/refusals/REGISTRY.gen.txt`, the registry's refusal names,
+//! which the refusal ledger's gate (`app/src/refusalLedger.test.ts`) reads.
 //!
 //! Mirrors `refusal_copy.gen.rs`'s own REGENERATE pattern
 //! (`app/src/kernelErrorsDump.test.ts`): a plain `cargo test -p api` only
@@ -24,6 +26,7 @@ use api::codegen::{
     generate_api_reference, generate_plugin_sdk_types, generate_pure_reads, generate_ts_sdk,
 };
 use api::registry::Registry;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const REGEN_COMMAND: &str =
@@ -84,6 +87,35 @@ fn api_reference_regenerates_byte_identically() {
     let registry = Registry::reference();
     let fresh = generate_api_reference(&registry);
     check_or_write(&repo_root().join("docs/API_REFERENCE.gen.md"), &fresh);
+}
+
+/// Every refusal name a command declares, one per line, sorted.
+fn refusal_names(registry: &Registry) -> String {
+    let names: BTreeSet<&str> = registry
+        .commands()
+        .filter(|c| !c.is_plugin())
+        .flat_map(|c| c.refusals.iter().map(String::as_str))
+        .collect();
+    let mut out = format!(
+        "# GENERATED from the crates/api registry — do not edit; regenerate with:\n\
+         #   {REGEN_COMMAND}\n"
+    );
+    for name in names {
+        out.push_str(name);
+        out.push('\n');
+    }
+    out
+}
+
+/// From the reference registry, never a served one: `wall_off` removes and
+/// adds names by build.
+#[test]
+fn refusal_names_regenerate_byte_identically() {
+    let fresh = refusal_names(&Registry::reference());
+    check_or_write(
+        &repo_root().join("corpus/refusals/REGISTRY.gen.txt"),
+        &fresh,
+    );
 }
 
 /// The published reference shows no raw `{since}` template for

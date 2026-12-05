@@ -450,7 +450,7 @@ proptest! {
 /// One hostile-envelope case under `grant`.
 fn hostile_envelope_case(grant: Grant, request: Request) -> Result<(), TestCaseError> {
     {
-        let mut conn = Connection::new(grant, "fuzz-dispatch");
+        let mut conn = Connection::new(grant, "fuzz-dispatch").with_strict_refusals();
         let mut doc = kernel::Document::new();
         hello_attach(&mut conn, &mut doc);
         seed_document(&mut conn, &mut doc);
@@ -910,7 +910,7 @@ proptest! {
     /// the prior depth.
     #[test]
     fn transaction_envelopes_are_atomic_under_hostile_command_sequences(steps in arb_steps()) {
-        let mut conn = Connection::new(Grant::core(), "fuzz-transact");
+        let mut conn = Connection::new(Grant::core(), "fuzz-transact").with_strict_refusals();
         let mut doc = kernel::Document::new();
         hello_attach(&mut conn, &mut doc);
         seed_document(&mut conn, &mut doc);
@@ -1103,7 +1103,7 @@ proptest! {
         };
         prop_assert_eq!(registry.commands().count(), before + registered);
 
-        let mut conn = Connection::new(Grant::core(), "fuzz-plugin");
+        let mut conn = Connection::new(Grant::core(), "fuzz-plugin").with_strict_refusals();
         let mut doc = kernel::Document::new();
         for method in ["hew.meta.hello", "hew.doc.attach"] {
             let params = if method == "hew.meta.hello" { json!({ "protocol": 1 }) } else { json!({}) };
@@ -1209,7 +1209,7 @@ fn locked_box_document() -> (
     kernel::InstanceId,
     LockIds,
 ) {
-    let mut conn = Connection::new(Grant::core(), "fuzz-lock");
+    let mut conn = Connection::new(Grant::core(), "fuzz-lock").with_strict_refusals();
     let mut doc = kernel::Document::new();
     hello_attach(&mut conn, &mut doc);
     seed_document(&mut conn, &mut doc);

@@ -11,7 +11,7 @@ static REGISTRY: std::sync::LazyLock<api::Registry> =
     std::sync::LazyLock::new(api::Registry::protocol_1);
 
 fn call(method: &str, params: serde_json::Value) -> api::Response {
-    let mut conn = Connection::new(Grant::core(), "t");
+    let mut conn = Connection::new(Grant::core(), "t").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = NoHost;
     for (id, m, p) in [

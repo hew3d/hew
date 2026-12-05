@@ -124,7 +124,7 @@ fn query_faces_reports_a_sphere_claim_with_its_kind() {
     doc.set_face_surface_for_test(obj, top, Some(sphere));
     doc.object(obj).unwrap().validate().unwrap();
 
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let object_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -180,7 +180,7 @@ fn object_of(doc: &Document, public: &str) -> ObjectId {
 #[cfg(hew_preview)]
 fn revolve_rectangle_about_a_two_point_axis_makes_a_closed_cylinder() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let region = draw_xz_profile(
         &mut conn,
@@ -215,7 +215,7 @@ fn revolve_rectangle_about_a_two_point_axis_makes_a_closed_cylinder() {
 #[cfg(hew_preview)]
 fn revolve_about_a_sketch_edge_partial_turn() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let region = draw_xz_profile(
         &mut conn,
@@ -258,7 +258,7 @@ fn revolve_about_a_sketch_edge_partial_turn() {
 #[cfg(hew_preview)]
 fn revolve_refuses_an_axis_off_the_profile_plane_and_a_crossing_axis() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let region = draw_xz_profile(
         &mut conn,
@@ -312,7 +312,7 @@ fn revolve_refuses_an_axis_off_the_profile_plane_and_a_crossing_axis() {
 fn revolve_a_box_face_about_its_edge() {
     let mut doc = Document::new();
     let _obj = build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let box_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -342,7 +342,7 @@ fn revolve_a_box_face_about_its_edge() {
 #[cfg(hew_preview)]
 fn follow_me_twist_and_end_scale() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let region = draw_xz_profile(
         &mut conn,
@@ -381,7 +381,7 @@ fn follow_me_twist_and_end_scale() {
 fn follow_me_twist_around_a_face_refuses_twist_needs_open_path() {
     let mut doc = Document::new();
     let _ = build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let box_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -409,7 +409,7 @@ fn follow_me_twist_around_a_face_refuses_twist_needs_open_path() {
 fn shell_hollows_a_box_with_its_top_open() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let object_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -457,7 +457,7 @@ fn shell_hollows_a_box_with_its_top_open() {
 fn deform_twists_a_box_about_its_bounding_box() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let object_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -485,7 +485,7 @@ fn deform_twists_a_box_about_its_bounding_box() {
 fn deform_bend_too_far_refuses_with_the_limit() {
     let mut doc = Document::new();
     let _ = build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let object_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -508,7 +508,7 @@ fn deform_bend_too_far_refuses_with_the_limit() {
 #[cfg(hew_preview)]
 fn deform_bends_a_bar_along_a_drawn_arc() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let rect = call_ok(
         &mut conn,
@@ -561,7 +561,7 @@ fn deform_bends_a_bar_along_a_drawn_arc() {
 fn project_engraves_a_square_into_a_box_top() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let object_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -682,7 +682,7 @@ fn signed_volume(doc: &Document, object: ObjectId) -> f64 {
 #[test]
 #[cfg(hew_preview)]
 fn project_follow_mode_engraves_the_wall_without_refusing() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let (object, sketch, region) = cylinder_and_front_square(&mut conn, &mut doc);
@@ -712,7 +712,7 @@ fn project_follow_mode_engraves_the_wall_without_refusing() {
 #[test]
 #[cfg(hew_preview)]
 fn project_refused_depth_leaves_no_imprint_behind() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let (object, sketch, region) = cylinder_and_front_square(&mut conn, &mut doc);
@@ -753,7 +753,7 @@ fn rect_region(conn: &mut Connection, doc: &mut Document, id: i64, z: f64, h: f6
 #[cfg(hew_preview)]
 fn loft_two_rectangles_and_an_apex() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let a = rect_region(&mut conn, &mut doc, 2, 0.0, 0.5);
     let b = rect_region(&mut conn, &mut doc, 3, 1.0, 0.3);
@@ -793,7 +793,7 @@ fn loft_two_rectangles_and_an_apex() {
 #[cfg(hew_preview)]
 fn loft_refusals() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let a = rect_region(&mut conn, &mut doc, 2, 0.0, 0.5);
     let refusal = |r: Response| -> String {
@@ -827,7 +827,7 @@ fn loft_refusals() {
 fn smooth_crease_and_bake_through_the_api() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let object_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -903,7 +903,7 @@ fn refusal_of(r: Response) -> Value {
 /// A box (1 × 1 × 0.5) in a fresh connection; returns the public object id.
 fn box_in_connection(doc: &mut Document) -> (Connection, String) {
     let _ = build_box(doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, doc);
     let scene = call_ok(&mut conn, doc, 2, "hew.query.scene", json!({}));
     let id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -1367,7 +1367,7 @@ fn resize_and_remove_a_blend_by_any_of_its_faces() {
 #[cfg(hew_preview)]
 fn fillet_rounds_a_drawn_sketch_corner() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let s = call_ok(
         &mut conn,
@@ -1532,7 +1532,7 @@ fn refusal_name(r: &Response) -> String {
 fn array_path_copies_along_a_drawn_circle_as_one_undo_step() {
     let mut doc = Document::new();
     build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
@@ -1599,7 +1599,7 @@ fn array_path_copies_along_a_drawn_circle_as_one_undo_step() {
 fn remove_degenerate_faces_refuses_a_clean_box() {
     let mut doc = Document::new();
     build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let object_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -1623,7 +1623,7 @@ fn remove_degenerate_faces_refuses_a_clean_box() {
 fn soften_counts_and_refuses_a_bad_angle() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
     let object_id = scene["tree"][0]["id"].as_str().unwrap().to_string();
@@ -1673,7 +1673,7 @@ fn on_sketch(result: &Value) -> Value {
 #[test]
 fn endpoint_near_miss_refuses_a_rounded_endpoint_and_names_the_gap() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     // An open chain A -> B -> C: its open ends are A and C.
     let first = call_ok(
@@ -1724,7 +1724,7 @@ fn endpoint_near_miss_refuses_a_rounded_endpoint_and_names_the_gap() {
 #[test]
 fn endpoint_near_miss_is_a_heuristic_with_a_floor_and_a_ceiling() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let first = call_ok(
         &mut conn,
@@ -1754,7 +1754,7 @@ fn endpoint_near_miss_is_a_heuristic_with_a_floor_and_a_ceiling() {
 
 #[test]
 fn draw_line_refuses_an_endpoint_that_misses_by_a_hair() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let first = call_ok(
@@ -1790,7 +1790,7 @@ fn draw_line_refuses_an_endpoint_that_misses_by_a_hair() {
 #[test]
 fn endpoint_near_miss_also_guards_draw_arc() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let first = call_ok(
         &mut conn,
@@ -1832,7 +1832,7 @@ fn endpoint_near_miss_also_guards_draw_arc() {
 #[cfg(hew_preview)]
 fn guide_rounded_plate_extrudes_and_fillets_its_top_rim() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let on_it = json!({ "sketch": { "$ref": "bottom#/sketch" } });
     let q = std::f64::consts::FRAC_PI_2;
@@ -1977,7 +1977,7 @@ fn a_blend_where_the_faces_meet_flush_refuses_naming_the_point() {
     // the junction passes the branch's sides, so a round or a chamfer of
     // the junction refuses `blend_faces_flush` with the point in `at`.
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let (tee, ends) = equal_radius_tee(&mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));

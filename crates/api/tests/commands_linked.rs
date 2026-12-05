@@ -63,7 +63,7 @@ impl Session {
     fn new(doc: Document) -> Session {
         let mut s = Session {
             doc,
-            conn: Connection::new(Grant::app(), "linked"),
+            conn: Connection::new(Grant::app(), "linked").with_strict_refusals(),
             next: 0,
         };
         s.raw("hew.meta.hello", json!({ "protocol": 1 }));

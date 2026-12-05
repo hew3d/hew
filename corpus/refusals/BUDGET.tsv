@@ -1,0 +1,12 @@
+# Rows per class in LEDGER.tsv; the counts must match exactly. Lower a count in
+# the change that removes a refusal from it. Raising one needs the maintainer's
+# decision.
+class	count
+unbuilt	190
+late	106
+justified	0
+prevented	0
+internal	15
+environment	36
+api-only	218
+unreviewed	0

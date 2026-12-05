@@ -16,6 +16,6 @@
     "jsx": "react-jsx"
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/requiresPreview.ts"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/requiresPreview.ts", "src/test/refusalLedger.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

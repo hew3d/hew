@@ -114,6 +114,10 @@ boolean merges away the slivers its cut leaves narrower than 0.1 µm
 operand or joins two Objects (`boolean::tidy`; see DEVELOPMENT.md rule
 4).
 
+Under the Guiding Light (DEVELOPMENT.md section 3) these refusals are
+open defects: contact closer than the making tolerance is to be
+absorbed, not refused.
+
 ### 2.4 Sticky geometry, scoped to an Object
 
 Inside a single Object, Hew reproduces SketchUp's "sticky geometry" feel:
@@ -1244,6 +1248,10 @@ push/pull) introduces are dissolved, so two joined tops read as one face —
 while coplanar edges the operands already carried (drawing on faces, not
 yet extruded) are preserved, and differing face materials are a hard stop.
 
+Under the Guiding Light (DEVELOPMENT.md section 3) these refusals are
+open defects: contact closer than the making tolerance is to be
+absorbed, not refused.
+
 **A baked transform for plain geometry; a real pose only for Component
 instances.** Move, rotate, and scale write directly into an Object's or
 Group's vertex and plane data, keeping the kernel's core representation
@@ -1329,13 +1337,18 @@ a silently corrupted document.
 
 ### 5.3 No silent geometry repair
 
-If an operation would produce invalid topology, it fails loudly with a typed
-error. The kernel never "fixes up" geometry a user's action would have
-broken. The one place repair genuinely happens is at an import boundary,
-where foreign mesh data is normalized — welded, de-duplicated, re-oriented,
-and stitched — before it is ever handed to the kernel's own construction
-path; that healing is explicitly bounded to the point where external data
-enters the system, and native kernel operations are never subject to it.
+What Hew does on its own, it does not repair silently. Reading a file,
+importing, healing on import and replaying either leave geometry as they
+found it, report every change, or fail with a typed error. At an import
+boundary foreign mesh data is normalized (welded, de-duplicated,
+re-oriented and stitched) before it reaches the kernel's own
+construction path, and the import reports what it did.
+
+An action a person directs is different. Under the Guiding Light
+(DEVELOPMENT.md section 3) the kernel adapts geometry so the action
+succeeds, shows the result in the preview, and commits only a result the
+validator accepts. Many operations still refuse where they could adapt.
+Each such refusal is an open defect in `corpus/refusals/LEDGER.tsv`.
 
 Repairing an import after it lands is a separate, explicit thing a person
 (or an API client) asks for, never something an import or a diagnosis does

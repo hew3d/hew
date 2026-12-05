@@ -25,6 +25,21 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// that stamp unambiguously.
 static NEXT_FORWARD_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Refusal names a strict connection ([`Connection::with_strict_refusals`])
+/// lets through without a declaration, because no single command owns
+/// them. Each has a row in `corpus/refusals/LEDGER.tsv`.
+const UNOWNED_REFUSALS: &[&str] = &[
+    // The preview wall answers before the registry lookup.
+    crate::preview::PREVIEW_ONLY,
+    // Attributed to the plugin command that shares a transaction, whose
+    // declarations are its manifest's (HEW_API.md §6.4).
+    "plugin_command_in_transaction",
+    // The envelope's `document` member, resolved the same way for every
+    // command before it runs.
+    "unknown_document",
+    "ambiguous_document",
+];
+
 /// What dispatch did with a frame.
 #[derive(Debug)]
 pub enum DispatchOutcome {
@@ -264,6 +279,9 @@ pub struct Connection {
     /// whose grant may be replaced while it is open
     /// ([`Connection::set_grant`]).
     plugin_connection: bool,
+    /// Panic on a refusal its command does not declare
+    /// ([`Connection::with_strict_refusals`]).
+    strict_refusals: bool,
 }
 
 /// Why [`Connection::set_grant`] refused a grant. Nothing changes on a
@@ -308,7 +326,19 @@ impl Connection {
             subscriptions: BTreeSet::new(),
             compute_gate: ComputeGate::default(),
             plugin_connection: false,
+            strict_refusals: false,
         }
+    }
+
+    /// This connection, strict about refusal declarations: when
+    /// [`Connection::dispatch`] is about to answer a refusal that neither the
+    /// failed command nor, for a transaction, `hew.doc.transact` declares in
+    /// the registry, it panics instead, except for the few names no single
+    /// command owns. Off unless asked for; it is for test suites, which use
+    /// it to hold the registry's refusal lists to what dispatch answers.
+    pub fn with_strict_refusals(mut self) -> Connection {
+        self.strict_refusals = true;
+        self
     }
 
     /// A plugin's connection: [`Connection::new`], and the one kind of
@@ -467,7 +497,14 @@ impl Connection {
         // before the rehearsal ran (`compute_busy`, a permission or
         // document check) included: none of them touched the document.
         let dry_run = is_dry_run(&request.method, request.params.as_ref());
-        match self.reply(registry, doc, host, id, request) {
+        let checked_method = self.strict_refusals.then(|| request.method.clone());
+        let replied = self.reply(registry, doc, host, id, request);
+        if let Some(method) = checked_method
+            && let Replied::Response(response) | Replied::DryRun(response) = &replied
+        {
+            assert_refusal_declared(registry, &method, response);
+        }
+        match replied {
             Replied::Response(response) if dry_run => DispatchOutcome::DryRun(response),
             Replied::Response(response) => DispatchOutcome::Reply(response),
             Replied::Forward(forward) => DispatchOutcome::Forward(forward),
@@ -1264,6 +1301,42 @@ impl Connection {
 pub const RESTRICTED_ONLY_REFUSALS: &[&str] =
     &["document_not_granted", "attr_namespace_not_granted"];
 
+/// The check of a strict connection ([`Connection::with_strict_refusals`])
+/// on the answer to a request for `method`: a refusal must be declared by
+/// the command it names as failed, or by `hew.doc.transact` when that was
+/// the request, unless it is one of [`UNOWNED_REFUSALS`].
+fn assert_refusal_declared(registry: &Registry, method: &str, response: &Response) {
+    let Some(error) = response.error.as_ref().filter(|e| e.code == codes::REFUSED) else {
+        return;
+    };
+    let field = |key: &str| {
+        error
+            .data
+            .as_ref()
+            .and_then(|d| d.get(key))
+            .and_then(serde_json::Value::as_str)
+    };
+    let (Some(refusal), Some(failed)) = (field("refusal"), field("failed_method")) else {
+        panic!(
+            "strict refusals: `{method}` was refused without a name and a failed method: {error:?}"
+        );
+    };
+    if UNOWNED_REFUSALS.contains(&refusal) {
+        return;
+    }
+    let declares = |name: &str| {
+        registry
+            .get(name)
+            .is_some_and(|c| c.refusals.iter().any(|r| r == refusal))
+    };
+    if declares(failed) || (method == "hew.doc.transact" && declares(method)) {
+        return;
+    }
+    panic!(
+        "strict refusals: `{failed}` answered the refusal `{refusal}` (request `{method}`), which it does not declare in the registry"
+    );
+}
+
 /// `-32001` `read_only_forward`: a document change asked for inside a read
 /// scope.
 fn read_only_forward(id: Option<RequestId>) -> Response {
@@ -1390,6 +1463,72 @@ fn single_solitary_method(registry: &Registry, params: &serde_json::Value) -> Op
 mod tests {
     use super::*;
 
+    /// A refused answer to `failed`, as dispatch shapes it.
+    fn refused(refusal: &str, failed: &str) -> Response {
+        Response::err_with(
+            Some(RequestId::Number(1)),
+            codes::REFUSED,
+            "refused",
+            Refusal::api(refusal, "").into_data(0, failed),
+        )
+    }
+
+    #[test]
+    fn strict_refusals_accept_declared_and_unowned_names() {
+        let registry = Registry::protocol_1();
+        let check = |method: &str, refusal: &str, failed: &str| {
+            assert_refusal_declared(&registry, method, &refused(refusal, failed));
+        };
+        check("hew.doc.attach", "unknown_document", "hew.doc.attach");
+        check("hew.query.scene", "unknown_document", "hew.query.scene");
+        // A transaction's refusal may be the inner command's or its own.
+        check(
+            "hew.doc.transact",
+            "object_not_solid",
+            "hew.solid.push_pull",
+        );
+        check(
+            "hew.doc.transact",
+            "ref_resolution_failed",
+            "hew.solid.push_pull",
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "`hew.query.scene` answered the refusal `object_not_solid` (request `hew.query.scene`)"
+    )]
+    fn strict_refusals_panic_on_an_undeclared_name() {
+        assert_refusal_declared(
+            &Registry::protocol_1(),
+            "hew.query.scene",
+            &refused("object_not_solid", "hew.query.scene"),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "answered the refusal `ref_resolution_failed`")]
+    fn strict_refusals_lend_the_transaction_names_to_transactions_only() {
+        assert_refusal_declared(
+            &Registry::protocol_1(),
+            "hew.solid.push_pull",
+            &refused("ref_resolution_failed", "hew.solid.push_pull"),
+        );
+    }
+
+    #[test]
+    fn every_unowned_refusal_has_a_ledger_row() {
+        let ledger = include_str!("../../../corpus/refusals/LEDGER.tsv");
+        for name in UNOWNED_REFUSALS {
+            assert!(
+                ledger
+                    .lines()
+                    .any(|line| line.split('\t').next() == Some(name)),
+                "{name} has no row in corpus/refusals/LEDGER.tsv"
+            );
+        }
+    }
+
     #[test]
     fn hello_names_the_stamped_version_when_there_is_one() {
         assert_eq!(
@@ -1442,7 +1581,7 @@ mod tests {
             ("label", serde_json::json!(5)),
             ("expect_generation", serde_json::json!("x")),
         ] {
-            let mut conn = Connection::new(Grant::core(), "test");
+            let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
             let mut doc = kernel::Document::new();
             hello(&mut conn, &mut doc);
             let mut params = serde_json::json!({ "commands": attach });
@@ -1475,7 +1614,7 @@ mod tests {
             );
         }
         // The well-formed envelope attaches, as before.
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = kernel::Document::new();
         hello(&mut conn, &mut doc);
         let DispatchOutcome::Reply(r) = conn.dispatch(
@@ -1495,7 +1634,7 @@ mod tests {
 
     #[test]
     fn everything_before_hello_is_not_ready() {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = kernel::Document::new();
         let DispatchOutcome::Reply(r) = conn.dispatch(
             &Registry::protocol_1(),
@@ -1510,7 +1649,7 @@ mod tests {
 
     #[test]
     fn unknown_method_is_method_not_found_even_before_hello() {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = kernel::Document::new();
         let DispatchOutcome::Reply(r) = conn.dispatch(
             &Registry::protocol_1(),
@@ -1534,7 +1673,7 @@ mod tests {
     /// (`grant.rs`'s `core_and_app_match_the_old_profile_rule`).
     #[test]
     fn core_now_reaches_the_host_for_snapshot_instead_of_not_permitted() {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = kernel::Document::new();
         hello(&mut conn, &mut doc);
         conn.dispatch(
@@ -1566,7 +1705,7 @@ mod tests {
 
     #[test]
     fn unimplemented_commands_refuse_in_the_canonical_shape() {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = kernel::Document::new();
         hello(&mut conn, &mut doc);
         conn.dispatch(
@@ -1616,7 +1755,7 @@ mod tests {
 
     #[test]
     fn notifications_are_dropped_unexecuted() {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = kernel::Document::new();
         hello(&mut conn, &mut doc);
         let out = conn.dispatch(
@@ -1636,7 +1775,7 @@ mod tests {
 
     #[test]
     fn hello_negotiates_protocol_and_capabilities_reflect_the_profile() {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = kernel::Document::new();
         // Wrong protocol refused with the versions we speak.
         let DispatchOutcome::Reply(r) = conn.dispatch(
@@ -1694,7 +1833,7 @@ mod tests {
 
     /// A hello'd, attached first-party connection.
     fn ready(registry: &Registry, doc: &mut kernel::Document) -> Connection {
-        let mut conn = Connection::new(Grant::core(), "test");
+        let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         for (i, method) in [(0, "hew.meta.hello"), (1, "hew.doc.attach")] {
             let params = if i == 0 {
                 serde_json::json!({"protocol": 1})
@@ -1731,7 +1870,7 @@ mod tests {
         let registry = plugin_registry();
         let mut doc = kernel::Document::new();
         // Unattached: -32002 before anything is forwarded.
-        let mut fresh = Connection::new(Grant::core(), "test");
+        let mut fresh = Connection::new(Grant::core(), "test").with_strict_refusals();
         fresh.dispatch(
             &registry,
             &mut doc,
@@ -1896,7 +2035,8 @@ mod tests {
             None,
             [crate::grant::Permission::ModelRead].into(),
         );
-        let mut plugin_conn = Connection::new(restricted, "plugin:com.example.caller");
+        let mut plugin_conn =
+            Connection::new(restricted, "plugin:com.example.caller").with_strict_refusals();
         plugin_conn.dispatch(
             &registry,
             &mut doc,
@@ -2316,7 +2456,7 @@ mod tests {
 
         // Unattached: generation_moved, not no_document, as for a plugin
         // command.
-        let mut fresh = Connection::new(Grant::core(), "test");
+        let mut fresh = Connection::new(Grant::core(), "test").with_strict_refusals();
         fresh.dispatch(
             &registry,
             &mut doc,
@@ -2462,7 +2602,7 @@ mod tests {
         other.insert(crate::Permission::DocumentsOther);
         let subscribed = |grant: Grant| {
             let mut doc = kernel::Document::new();
-            let mut conn = Connection::new(grant, "t");
+            let mut conn = Connection::new(grant, "t").with_strict_refusals();
             hello(&mut conn, &mut doc);
             let out = conn.dispatch(
                 &registry,
@@ -2514,7 +2654,7 @@ mod tests {
         let registry = Registry::protocol_1();
         let mut doc = kernel::Document::new();
         let read = Grant::plugin("com.example.p", Some("doc_1"), perms(&[ModelRead]));
-        let mut conn = Connection::for_plugin(read, "plugin:com.example.p");
+        let mut conn = Connection::for_plugin(read, "plugin:com.example.p").with_strict_refusals();
         hello(&mut conn, &mut doc);
         let attach = replied(conn.dispatch(
             &registry,
@@ -2566,7 +2706,7 @@ mod tests {
         use crate::Permission::{ModelRead, View};
         let mut doc = kernel::Document::new();
         let both = Grant::plugin("com.example.p", Some("doc_1"), perms(&[ModelRead, View]));
-        let mut conn = Connection::for_plugin(both, "plugin:com.example.p");
+        let mut conn = Connection::for_plugin(both, "plugin:com.example.p").with_strict_refusals();
         hello(&mut conn, &mut doc);
         let r = subscribe(
             &mut conn,
@@ -2607,14 +2747,15 @@ mod tests {
             perms(&[ModelRead, ModelWrite]),
         );
 
-        let mut first_party = Connection::new(Grant::app(), "live:1");
+        let mut first_party = Connection::new(Grant::app(), "live:1").with_strict_refusals();
         assert_eq!(
             first_party.set_grant(wider.clone()),
             Err(SetGrantError::NotAPluginConnection)
         );
         assert_eq!(first_party.grant(), &Grant::app());
         // Opened with a plugin's grant but not as a plugin connection.
-        let mut plain = Connection::new(read.clone(), "plugin:com.example.p");
+        let mut plain =
+            Connection::new(read.clone(), "plugin:com.example.p").with_strict_refusals();
         assert_eq!(
             plain.set_grant(wider.clone()),
             Err(SetGrantError::NotAPluginConnection)
@@ -2622,13 +2763,15 @@ mod tests {
         let mut app = Connection::for_plugin(
             Grant::connected_app("pair_1", perms(&[ModelRead])),
             "app:pair_1",
-        );
+        )
+        .with_strict_refusals();
         assert_eq!(
             app.set_grant(wider.clone()),
             Err(SetGrantError::NotAPluginConnection)
         );
 
-        let mut conn = Connection::for_plugin(read.clone(), "plugin:com.example.p");
+        let mut conn =
+            Connection::for_plugin(read.clone(), "plugin:com.example.p").with_strict_refusals();
         let mut all = wider.clone();
         all.permissions.insert(All);
         let mut with_app = wider.clone();
@@ -2672,7 +2815,7 @@ mod tests {
         let registry = Registry::protocol_1();
         let mut doc = kernel::Document::new();
         let grant = Grant::plugin("com.example.p", Some("doc_1"), perms(&[ModelRead]));
-        let mut conn = Connection::for_plugin(grant, "plugin:com.example.p");
+        let mut conn = Connection::for_plugin(grant, "plugin:com.example.p").with_strict_refusals();
         hello(&mut conn, &mut doc);
         conn.dispatch(
             &registry,
@@ -2737,7 +2880,8 @@ mod tests {
         };
         let mut first = ready(&registry, &mut doc);
         let plugin_grant = Grant::plugin("com.example.p", Some("doc_1"), perms(&[ModelRead]));
-        let mut plugin = Connection::for_plugin(plugin_grant, "plugin:com.example.p");
+        let mut plugin =
+            Connection::for_plugin(plugin_grant, "plugin:com.example.p").with_strict_refusals();
         hello(&mut plugin, &mut doc);
         for method in [
             "hew.plugin.activity",

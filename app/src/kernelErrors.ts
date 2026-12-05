@@ -12,8 +12,10 @@
  *    audience knows "watertight solid" (it's the product's core promise);
  *    they don't know "manifold", "coplanar", or "topology".
  *  - Second sentence: the most likely next step, phrased as an action.
- *  - Refusals are the kernel keeping its no-silent-repair promise (rule 4);
- *    the copy says what to change, never apologizes for refusing.
+ *  - Under the Guiding Light (DEVELOPMENT.md section 3) a refusal a
+ *    person can reach is an open defect, listed in
+ *    corpus/refusals/LEDGER.tsv. Until it is removed, the copy says what
+ *    to change and never apologizes for refusing.
  *
  * The table is exhaustively checked against the kernel's error inventory by
  * `kernelErrors.test.ts` — adding a kernel error variant without copy here

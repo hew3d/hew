@@ -40,7 +40,7 @@ fn hello_attach(conn: &mut Connection, doc: &mut Document) {
 }
 
 fn session() -> (Connection, Document) {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     (conn, doc)

@@ -184,7 +184,7 @@ fn call_err(
 
 #[test]
 fn documents_lists_the_hosts_open_documents_and_adds_no_undo_entry() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
@@ -200,7 +200,7 @@ fn documents_lists_the_hosts_open_documents_and_adds_no_undo_entry() {
 
 #[test]
 fn documents_rejects_unknown_params() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let r = call(
@@ -218,7 +218,7 @@ fn documents_rejects_unknown_params() {
 #[test]
 fn scene_reports_the_tree_and_the_top_level_lists() {
     let mut doc = rich_doc();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
 
@@ -350,7 +350,7 @@ fn scene_reports_usage_for_materials_and_components() {
     doc.place_instance(inner, kernel::Transform::IDENTITY)
         .expect("place a SECOND, world instance of `inner` (on top of the nested one)");
 
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
 
@@ -396,7 +396,7 @@ fn scene_reports_usage_for_materials_and_components() {
 
 #[test]
 fn scene_rejects_unknown_params() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let r = call(
@@ -414,7 +414,7 @@ fn scene_rejects_unknown_params() {
 #[test]
 fn entity_describes_every_entity_kind_and_refuses_an_unknown_id() {
     let mut doc = rich_doc();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
@@ -619,7 +619,7 @@ fn leaky_instance_doc() -> Document {
 #[test]
 fn an_instance_is_not_watertight_when_its_definitions_sole_member_is_leaky() {
     let mut doc = leaky_instance_doc();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
@@ -669,7 +669,7 @@ fn a_tombstoned_definition_member_does_not_make_the_instance_leaky() {
     doc.delete_def_member(component, member)
         .expect("tombstone the second member");
 
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
@@ -735,7 +735,7 @@ fn a_tombstoned_definition_member_does_not_make_the_instance_leaky() {
 fn faces_lists_every_face_with_plane_area_and_centroid_and_refuses_an_unknown_object() {
     let mut doc = Document::new();
     build_box(&mut doc, 0.0);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
 
@@ -789,7 +789,7 @@ fn faces_lists_every_face_with_plane_area_and_centroid_and_refuses_an_unknown_ob
 fn raycast_hits_the_nearest_face_and_refuses_a_miss() {
     let mut doc = Document::new();
     build_box(&mut doc, 0.0);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
 
@@ -821,7 +821,7 @@ fn raycast_refuses_an_exact_tie_between_two_coincident_faces() {
     let mut doc = Document::new();
     build_box(&mut doc, 0.0);
     build_box(&mut doc, 0.0); // an exact duplicate: its top face coincides with the first's
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let ambiguous = call_err(
@@ -856,7 +856,7 @@ fn raycast_prefers_a_nearer_instance_hit_over_a_farther_world_object() {
     let mut doc = Document::new();
     build_box(&mut doc, 0.0); // world box: top face at z=0.5, distance 9.5 — farther
     build_raised_instance(&mut doc); // instance: top face at z=5.5, distance 4.5 — nearer
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let scene = call_ok(&mut conn, &mut doc, 2, "hew.query.scene", json!({}));
@@ -906,7 +906,7 @@ fn raycast_on_a_mirrored_instance_reports_the_outward_normal() {
         ),
     )
     .expect("mirror the instance");
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     for (id, origin, dir) in [
@@ -943,7 +943,7 @@ fn raycast_skips_a_user_hidden_instance_and_falls_through_to_the_world_object_be
     let instance = build_raised_instance(&mut doc);
     doc.set_node_user_hidden(NodeId::Instance(instance), true);
 
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let hit = call_ok(
@@ -962,7 +962,7 @@ fn raycast_skips_a_user_hidden_instance_and_falls_through_to_the_world_object_be
 
 #[test]
 fn measure_reports_distance_and_delta_and_refuses_an_unknown_locator() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
@@ -998,7 +998,7 @@ fn measure_reports_distance_and_delta_and_refuses_an_unknown_locator() {
 fn resolve_answers_point_face_and_edge_locators_and_refuses_a_miss() {
     let mut doc = Document::new();
     build_box(&mut doc, 0.0);
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
 
@@ -1062,7 +1062,7 @@ fn context_reports_the_open_session_stack_and_direct_members() {
     let mut doc = Document::new();
     let a = build_box(&mut doc, 0.0);
     let (group, _) = doc.group_nodes(&[NodeId::Object(a)]).expect("group");
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let empty = call_ok(&mut conn, &mut doc, 2, "hew.query.context", json!({}));
@@ -1089,7 +1089,7 @@ fn context_reports_the_open_session_stack_and_direct_members() {
 
 #[test]
 fn context_rejects_unknown_params() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let r = call(
@@ -1110,7 +1110,7 @@ fn raycast_skips_a_user_hidden_world_object() {
     let obj = build_box(&mut doc, 0.0);
     doc.set_node_user_hidden(NodeId::Object(obj), true);
 
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let refusal = call_err(
@@ -1170,7 +1170,7 @@ fn an_instance_bbox_merges_its_lines_and_bounds_local_stays_the_solids() {
     let mut doc = Document::new();
     let i = component_with_a_line_beside_its_box(&mut doc);
     let def = doc.instance_def(i).unwrap();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let iid = public_of(&doc, &kernel::EntityRef::Instance(i));
     let cid = public_of(&doc, &kernel::EntityRef::Component(def));
@@ -1227,7 +1227,7 @@ fn a_lines_only_instance_has_a_bbox() {
         doc.delete_node(NodeId::Object(o)).unwrap();
     }
     doc.close_explode_session().unwrap();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let iid = public_of(&doc, &kernel::EntityRef::Instance(i));
 
@@ -1327,7 +1327,7 @@ fn a_tag_hidden_definition_sketch_leaves_the_instance_bbox() {
     let mut doc = Document::new();
     doc.ingest(scene, Vec::new()).expect("ingest");
     let i = doc.instance_ids()[0];
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let iid = public_of(&doc, &kernel::EntityRef::Instance(i));
 

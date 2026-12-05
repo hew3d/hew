@@ -32,20 +32,47 @@ export async function openApp(page: Page): Promise<void> {
   await page.waitForTimeout(100)
 }
 
+/** Frames the camera may take to settle after an open before the wait gives up. */
+const SETTLE_FRAME_LIMIT = 300
+
 /**
  * Opens a fixture through the app's Open path. Resolves true when it opened, false when the app refused
  * it (the refusal is a toast, and the previous document stays).
+ *
+ * After a successful open the app frames the camera itself: the post-open zoom extents (or the file's
+ * saved view) is applied in the first animation frame after `load` returns (App.tsx, the open paths queue
+ * it with requestAnimationFrame). A read taken before that frame still sees the spec's own view. So this
+ * waits for the pose to be unchanged over two consecutive frames, which only happens once that framing
+ * has run. It is a condition on the camera, not a timeout.
  */
 export async function openFixture(page: Page, name: FutureFixture): Promise<boolean> {
   const bytes = futureFixtureBytes(name)
-  return page.evaluate((b) => {
-    try {
-      window.__hew_test!.load(b)
+  return page.evaluate(
+    async ([b, limit]) => {
+      try {
+        window.__hew_test!.load(b)
+      } catch {
+        return false
+      }
+      const pose = (): string => JSON.stringify(window.__hew_test!.getCameraState())
+      await new Promise<void>((resolve, reject) => {
+        let last = ''
+        let unchanged = 0
+        let frames = 0
+        const tick = (): void => {
+          const now = pose()
+          unchanged = now === last ? unchanged + 1 : 0
+          last = now
+          if (unchanged >= 2) resolve()
+          else if (++frames >= limit) reject(new Error('openFixture: the camera did not settle after the open'))
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      })
       return true
-    } catch {
-      return false
-    }
-  }, bytes)
+    },
+    [bytes, SETTLE_FRAME_LIMIT] as const,
+  )
 }
 
 /** The document's window title, which carries a "• " prefix while it is unsaved. */

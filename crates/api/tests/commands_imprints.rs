@@ -214,7 +214,7 @@ fn approx_point(v: &Value, expected: [f64; 3], tol: f64) {
 
 #[test]
 fn sub_face_imprint_is_listed_moved_rotated_scaled_and_deleted() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let object_id = build_box(
@@ -354,7 +354,7 @@ fn sub_face_imprint_is_listed_moved_rotated_scaled_and_deleted() {
 /// refused as a bad parameter.
 #[test]
 fn scale_imprint_by_a_negative_factor_turns_it_about_the_anchor() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let object_id = build_box(
@@ -441,7 +441,7 @@ fn scale_imprint_by_a_negative_factor_turns_it_about_the_anchor() {
 
 #[test]
 fn chord_imprint_is_listed_moved_along_its_edge_and_deleted() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let object_id = build_box(
@@ -547,7 +547,7 @@ fn chord_imprint_is_listed_moved_along_its_edge_and_deleted() {
 
 #[test]
 fn move_imprint_off_the_faces_plane_refuses_not_in_plane() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let object_id = build_box(
@@ -593,7 +593,7 @@ fn move_imprint_off_the_faces_plane_refuses_not_in_plane() {
 
 #[test]
 fn move_imprint_on_a_plain_face_point_refuses_not_an_imprint() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     // A plain box, nothing drawn on any of its faces.
@@ -635,7 +635,7 @@ fn imprints_lists_a_circle_cut_apart_by_a_rectangle_as_one_curve_unit() {
     // A circle drawn across the rectangle's right side lands as two runs,
     // each listed as a chord; `curve_units` names them as the one circle,
     // each run with the `at` locator its chord entry carries.
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let object_id = build_box(
@@ -712,7 +712,7 @@ fn imprints_lists_a_circle_cut_apart_by_a_rectangle_as_one_curve_unit() {
 /// locator names that circle: passing it to move_imprint moves the circle.
 #[test]
 fn a_whole_circles_run_locator_moves_it() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let object_id = build_box(

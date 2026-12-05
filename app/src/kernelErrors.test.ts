@@ -29,15 +29,15 @@
  *    requirement while hiding the delegated-to enum's real codes, all green.
  *
  * A whole NEW leaf error enum (not one of the ones listed above) would still
- * need a one-line addition to `LEAF_ENUMS` below — the same "if the file
- * moves, update the const" tradeoff `nativeMenuParity.test.ts` already
- * accepts over building real cross-language codegen for a short, stable
- * list. Parsing `doc_err`'s match arms closes drift on WHICH variants
- * delegate, but not on this: a fresh `DocumentError::Foo(inner) =>
- * api_err(inner, &e)` arm is correctly recognized as delegating (so `Foo`
- * itself stops contributing a bogus code), but `Foo`'s inner enum's own
- * variants still need that one-line `LEAF_ENUMS` addition to be scraped at
- * all. A build-artifact JSON emitted by a kernel test was the other option
+ * need a one-line addition to `KERNEL_LEAF_ENUMS` (./test/sourceScan.ts) —
+ * the same "if the file moves, update the const" tradeoff
+ * `nativeMenuParity.test.ts` already accepts over building real
+ * cross-language codegen for a short, stable list. Parsing `doc_err`'s match
+ * arms closes drift on WHICH variants delegate, but not on this: a fresh
+ * `DocumentError::Foo(inner) => api_err(inner, &e)` arm is correctly
+ * recognized as delegating (so `Foo` itself stops contributing a bogus
+ * code), but `Foo`'s inner enum's own variants still need that one-line
+ * addition to be scraped at all. A build-artifact JSON emitted by a kernel test was the other option
  * considered; rejected because it couples this suite's pass/fail to
  * `cargo test` having already run and left a fresh file behind — a plain
  * `pnpm --dir app test` would either read a stale artifact or fail with a
@@ -59,78 +59,17 @@ import {
   isErrorLevelCode,
   WRAPPER_CODES,
 } from './kernelErrors'
+import {
+  APP_ERROR_CODES,
+  KERNEL_LEAF_ENUMS,
+  extractDocErrDelegators,
+  extractEnumVariants,
+} from './test/sourceScan'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 function readRust(relPath: string): string {
   return readFileSync(resolve(REPO_ROOT, relPath), 'utf8')
-}
-
-/**
- * Splits a Rust item list (an enum body, a match arm list, …) at top-level
- * commas only — commas nested inside `()`/`{}`/`[]` (a struct variant's
- * fields, a tuple variant's payload type) don't count as separators.
- */
-function splitTopLevel(body: string): string[] {
-  const chunks: string[] = []
-  let depth = 0
-  let cur = ''
-  for (const ch of body) {
-    if (ch === '(' || ch === '{' || ch === '[') depth++
-    else if (ch === ')' || ch === '}' || ch === ']') depth--
-    if (ch === ',' && depth === 0) {
-      chunks.push(cur)
-      cur = ''
-    } else {
-      cur += ch
-    }
-  }
-  if (cur.trim() !== '') chunks.push(cur)
-  return chunks
-}
-
-/**
- * Extracts every variant identifier from a `pub enum <enumName> { … }` block
- * in `source` — unit (`Ident,`), tuple (`Ident(Type),`), and struct
- * (`Ident { field: Type },`) variants alike, since only the identifier
- * BEFORE the first `,`/`(`/`{` at the enum's own top level is taken.
- */
-function extractEnumVariants(source: string, enumName: string): string[] {
-  // Strip `//`/`///`/`//!` comments FIRST, before the brace-depth walk below
-  // ever runs: walking depth over raw source would count a brace mentioned
-  // inside a doc comment (e.g. "/// unbalanced: `{`") as real enum
-  // structure, corrupting where the walk thinks the body ends — silently
-  // truncating or overrunning the variant list well below the sanity
-  // floor's guard, rather than throwing. Doing this once, up front, also
-  // means the header search itself can't accidentally match a mention of
-  // the enum name left in a preceding comment.
-  const stripped = source.replace(/\/\/.*$/gm, '')
-  const header = new RegExp(`pub enum ${enumName}\\b[^{]*\\{`)
-  const m = header.exec(stripped)
-  if (m === null) {
-    throw new Error(
-      `kernelErrors.test.ts: enum ${enumName} not found — has it been renamed or moved? Update the LEAF_ENUMS/paths below.`,
-    )
-  }
-  let i = m.index + m[0].length
-  let depth = 1
-  const start = i
-  while (depth > 0) {
-    if (stripped[i] === '{') depth++
-    else if (stripped[i] === '}') depth--
-    i++
-  }
-  const body = stripped.slice(start, i - 1)
-  return splitTopLevel(body)
-    .map((c) => c.trim())
-    .filter((c) => c.length > 0)
-    .map((c) => {
-      const vm = /^([A-Za-z][A-Za-z0-9_]*)/.exec(c)
-      if (vm === null) {
-        throw new Error(`kernelErrors.test.ts: couldn't parse a variant name from "${c}" in enum ${enumName}`)
-      }
-      return vm[1]
-    })
 }
 
 /**
@@ -150,53 +89,7 @@ function extractLiteralCodes(source: string): string[] {
   return [...codes]
 }
 
-/**
- * Parses `doc_err`'s own match arms out of crates/wasm-api/src/lib.rs to
- * derive which `DocumentError` variants delegate their CODE to an inner
- * typed error, instead of hand-copying that set as a second sync point that
- * can silently drift from the function it's describing (a new delegating
- * arm — or a removed one — forgotten here would hide the affected variant's
- * real codes without failing anything). Isolates the function body with the
- * same brace-depth walk `extractEnumVariants` uses (comments stripped
- * first, for the same reason), then matches every `DocumentError::Name(` in
- * it; `Op`'s two arms (`KernelOpError::PushPull`/`Sticky`) both surface as
- * the single outer name `Op`, deduped via the `Set`. The `_ => api_err(&e,
- * &e)` fallback arm has no `DocumentError::Name(` to match, so it never
- * contributes here — exactly the "own code" set `documentErrorCodes` below
- * needs to exclude.
- */
-function extractDocErrDelegators(source: string): string[] {
-  const stripped = source.replace(/\/\/.*$/gm, '')
-  const header = /fn doc_err\([^{]*\{/
-  const m = header.exec(stripped)
-  if (m === null) {
-    throw new Error(
-      'kernelErrors.test.ts: doc_err not found — has it been renamed or moved? Update DOCUMENT_ERROR_DELEGATORS\'s derivation below.',
-    )
-  }
-  let i = m.index + m[0].length
-  let depth = 1
-  const start = i
-  while (depth > 0) {
-    if (stripped[i] === '{') depth++
-    else if (stripped[i] === '}') depth--
-    i++
-  }
-  const body = stripped.slice(start, i - 1)
-  const delegators = new Set<string>()
-  for (const dm of body.matchAll(/DocumentError::([A-Za-z_][A-Za-z0-9_]*)\(/g)) delegators.add(dm[1])
-  return [...delegators]
-}
-
 const documentRs = readRust('crates/kernel/src/document.rs')
-const sketchRs = readRust('crates/kernel/src/sketch.rs')
-const opsRs = readRust('crates/kernel/src/ops.rs')
-const transformRs = readRust('crates/kernel/src/transform.rs')
-const mathRs = readRust('crates/kernel/src/math.rs')
-const serializeRs = readRust('crates/kernel/src/serialize.rs')
-const repairRs = readRust('crates/kernel/src/repair.rs')
-const shapeErrorRs = readRust('crates/kernel/src/shape_error.rs')
-const blendErrorRs = readRust('crates/kernel/src/blend/error.rs')
 const wasmApiRs = readRust('crates/wasm-api/src/lib.rs')
 // The Scenes boundary lives in its own module (docs/design/scenes.md §3.3)
 // and mints its own literal codes.
@@ -207,9 +100,9 @@ const wasmCurvesApiRs = readRust('crates/wasm-api/src/curves_api.rs')
 
 // `DocumentError` variants that delegate their CODE to an inner typed error
 // instead of contributing their own field name — derived structurally by
-// `extractDocErrDelegators` above, parsing `doc_err`'s own match arms in
-// crates/wasm-api/src/lib.rs, rather than hand-copied a second time (a hand
-// list here could silently go stale the same way the codes list itself
+// `extractDocErrDelegators` (./test/sourceScan.ts), parsing `doc_err`'s own
+// match arms in crates/wasm-api/src/lib.rs, rather than hand-copied a second
+// time (a hand list here could silently go stale the same way the codes list itself
 // used to: a new delegating arm added to `doc_err` without a matching
 // addition here would hide that variant's real inner codes behind an
 // orphan "own code" that's never actually emitted, with every test still
@@ -223,9 +116,7 @@ const wasmCurvesApiRs = readRust('crates/wasm-api/src/curves_api.rs')
 // `DocumentError::Foo(inner) => api_err(inner, &e)` arm is correctly
 // recognized as a delegator (so `Foo` stops contributing a bogus code of
 // its own), but `Foo`'s inner enum still needs a one-line addition to
-// LEAF_ENUMS below to actually have ITS variants scraped — the same "if the
-// file moves, update the const" tradeoff LEAF_ENUMS's own comment already
-// accepts, just not eliminable by parsing `doc_err` alone.
+// KERNEL_LEAF_ENUMS to actually have ITS variants scraped.
 const DOCUMENT_ERROR_DELEGATORS = new Set(extractDocErrDelegators(wasmApiRs))
 
 const documentErrorCodes = extractEnumVariants(documentRs, 'DocumentError').filter(
@@ -234,23 +125,8 @@ const documentErrorCodes = extractEnumVariants(documentRs, 'DocumentError').filt
 
 // The leaf error enums `DocumentError` (or a standalone wasm-api call site,
 // for `MathError`/`LoadError`) delegates its CODE to — each contributes ALL
-// of its own variants.
-const LEAF_ENUMS: ReadonlyArray<readonly [string, string]> = [
-  ['SketchError', sketchRs],
-  ['ExtrudeError', opsRs],
-  ['FollowMeError', opsRs],
-  ['PushPullError', opsRs],
-  ['StickyError', opsRs],
-  ['BooleanError', opsRs],
-  ['SliceError', opsRs],
-  ['TransformError', transformRs],
-  ['MathError', mathRs],
-  ['LoadError', serializeRs],
-  ['RepairError', repairRs],
-  ['ShapeError', shapeErrorRs],
-  ['BlendError', blendErrorRs],
-]
-const leafErrorCodes = LEAF_ENUMS.flatMap(([name, source]) => extractEnumVariants(source, name))
+// of its own variants. The list is shared with the refusal ledger.
+const leafErrorCodes = KERNEL_LEAF_ENUMS.flatMap(([name, path]) => extractEnumVariants(readRust(path), name))
 
 const literalCodes = [
   ...new Set([
@@ -344,7 +220,6 @@ describe('kernelErrorMessage — coverage', () => {
     // The app itself emits a few refusals through the same "CODE: copy"
     // toast convention without a kernel enum behind them — enumerate them
     // here so the guard still catches genuinely stale kernel copy.
-    const APP_ERROR_CODES = ['DrawingKeepsTags', 'EnterRefused', 'InvalidSelection', 'NestedComponentInContext', 'RegionNotPushable', 'RegionSliver']
     const known = new Set([...DERIVED_KERNEL_ERROR_CODES, ...APP_ERROR_CODES, ...WRAPPER_CODES])
     const orphans = describedErrorCodes().filter((c) => !known.has(c))
     expect(orphans).toEqual([])

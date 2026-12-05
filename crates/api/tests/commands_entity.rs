@@ -209,7 +209,7 @@ fn rename_renames_an_object_and_refuses_an_unknown_id() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     call_ok(
@@ -239,7 +239,7 @@ fn rename_renames_a_material_and_refuses_a_null_name() {
         kernel::Rgba8::rgb(180, 140, 90),
     ));
     let public = public_of(&doc, &kernel::EntityRef::Material(mat));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -272,7 +272,7 @@ fn rename_refuses_kinds_the_kernel_cannot_rename() {
     let mut doc = Document::new();
     let sketch = build_circle_sketch(&mut doc, 5.0, 5.0, 1.0);
     let public = public_of(&doc, &kernel::EntityRef::Sketch(sketch));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let data = call_err(
@@ -290,7 +290,7 @@ fn rename_adds_one_undo_entry_and_undoes_cleanly() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -312,7 +312,7 @@ fn delete_deletes_an_object_and_refuses_an_unknown_id() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     call_ok(
@@ -344,7 +344,7 @@ fn delete_deletes_a_material_unpainting_a_face_and_refuses_a_deleted_handle() {
     let obj = build_box(&mut doc, 0.0);
     doc.set_object_material(obj, Some(mat)).expect("base");
     let public = public_of(&doc, &kernel::EntityRef::Material(mat));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -388,7 +388,7 @@ fn delete_deletes_a_component_definition_and_its_world_instance() {
         .make_component(&[kernel::NodeId::Object(obj)])
         .expect("fold");
     let public = public_of(&doc, &kernel::EntityRef::Component(component));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -415,7 +415,7 @@ fn delete_refuses_a_definition_nested_inside_another_live_definition() {
     doc.make_component(&[kernel::NodeId::Instance(inner_inst)])
         .expect("fold outer, nesting the inner instance");
     let public = public_of(&doc, &kernel::EntityRef::Component(inner));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
 
@@ -436,7 +436,7 @@ fn delete_adds_one_undo_entry_and_undoes_cleanly() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -458,7 +458,7 @@ fn move_translates_by_a_vector_with_one_undo_entry() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -481,7 +481,7 @@ fn move_translates_by_from_to_points() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     call_ok(
@@ -504,7 +504,7 @@ fn move_with_copy_count_three_creates_an_array_in_one_undo_entry() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -555,7 +555,7 @@ fn move_refuses_a_mixed_sketch_and_node_selection() {
     let sketch = build_circle_sketch(&mut doc, 5.0, 5.0, 1.0);
     let obj_public = public_of(&doc, &kernel::EntityRef::Object(obj));
     let sketch_public = public_of(&doc, &kernel::EntityRef::Sketch(sketch));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let data = call_err(
@@ -573,7 +573,7 @@ fn move_refuses_copying_a_sketch() {
     let mut doc = Document::new();
     let sketch = build_circle_sketch(&mut doc, 5.0, 5.0, 1.0);
     let sketch_public = public_of(&doc, &kernel::EntityRef::Sketch(sketch));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let data = call_err(
@@ -617,7 +617,7 @@ fn rotate_ninety_degrees_lands_where_expected() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -654,7 +654,7 @@ fn rotate_ninety_degrees_lands_where_expected() {
 #[test]
 fn rotate_refuses_an_unknown_id() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let data = call_err(
@@ -677,7 +677,7 @@ fn rotate_with_copy_creates_a_rotated_duplicate() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let result = call_ok(
@@ -714,7 +714,7 @@ fn scale_scales_about_an_anchor_with_one_undo_entry() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -748,7 +748,7 @@ fn scale_refuses_non_positive_factors() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let r = call(
@@ -843,7 +843,7 @@ fn call_params_err(conn: &mut Connection, doc: &mut Document, method: &str, para
 #[test]
 fn move_by_path_moves_the_member_in_world_terms_under_every_placement() {
     let mut f = path_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     let (i1, i2) = (f.i1, f.i2);
     let mirrored = world_min(&f.doc, &[i2], f.a);
@@ -870,7 +870,7 @@ fn move_by_path_moves_the_member_in_world_terms_under_every_placement() {
 #[test]
 fn transform_ids_take_one_scope_per_call() {
     let mut f = path_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     let (i1, i2, j1) = (
         ins_id(&f.doc, f.i1),
@@ -945,7 +945,7 @@ fn transform_ids_take_one_scope_per_call() {
 #[test]
 fn rotate_and_scale_by_path_conjugate_through_the_placement() {
     let mut f = path_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     let path = json!({ "path": [ins_id(&f.doc, f.i2), obj_id(&f.doc, f.a)] });
     // Under the mirror, `a` spans world x ∈ [19, 20], y ∈ [0, 1]. A world
@@ -983,7 +983,7 @@ fn rotate_and_scale_by_path_conjugate_through_the_placement() {
 #[test]
 fn copy_by_path_lands_in_the_definition_and_refuses_while_it_is_open() {
     let mut f = path_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     let path = json!({ "path": [ins_id(&f.doc, f.i2), obj_id(&f.doc, f.a)] });
     let comp = f.doc.instance_def(f.i1).unwrap();
@@ -1026,7 +1026,7 @@ fn copy_by_path_lands_in_the_definition_and_refuses_while_it_is_open() {
 #[test]
 fn subtract_by_path_cuts_every_placement_and_union_with_a_world_b_refuses() {
     let mut f = path_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     // A world cutter over the mirrored image of `a` (world x ∈ [19, 20]):
     // x ∈ [19.5, 20.5].
@@ -1090,7 +1090,7 @@ fn subtract_by_path_cuts_every_placement_and_union_with_a_world_b_refuses() {
 #[test]
 fn slice_and_push_pull_by_path_edit_the_definition() {
     let mut f = path_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     let i2 = ins_id(&f.doc, f.i2);
     let a = obj_id(&f.doc, f.a);
@@ -1201,7 +1201,7 @@ fn assert_same_points(got: &[Point3], want: &[Point3], what: &str) {
 fn transforms_through_a_turned_or_nested_path_land_where_asked_in_world_terms() {
     use kernel::{Transform, Vec3};
     let mut f = turned_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     let paths: [Vec<kernel::InstanceId>; 2] = [vec![f.t1], vec![f.o1, f.t2]];
     let mut id = 10;
@@ -1288,7 +1288,7 @@ fn transforms_through_a_turned_or_nested_path_land_where_asked_in_world_terms() 
 fn subtract_through_a_nested_turned_path_cuts_where_the_cutter_sits() {
     use kernel::{NodeId, Transform, Vec3};
     let mut f = turned_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     let path = [f.o1, f.t2];
     // The path maps local (x, y) to world (43 - y, 5 + x), so `a` (local
@@ -1342,7 +1342,7 @@ fn subtract_through_a_nested_turned_path_cuts_where_the_cutter_sits() {
 #[test]
 fn a_member_boolean_by_path_refuses_while_any_session_is_open() {
     let mut f = path_fixture();
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut f.doc);
     // The second component, not the one the path reaches, is open.
     f.doc
@@ -1381,7 +1381,7 @@ fn a_member_boolean_by_path_refuses_a_grouped_operand() {
     let (_comp, inst, _) = doc
         .make_component(&[NodeId::Group(g), NodeId::Object(b)])
         .expect("component");
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let i = ins_id(&doc, inst);
     let (a_id, b_id) = (obj_id(&doc, a), obj_id(&doc, b));
@@ -1414,7 +1414,7 @@ fn a_member_boolean_by_path_refuses_a_grouped_operand() {
 #[test]
 fn a_cylinder_far_out_turns_and_scales_and_the_file_reopens() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let far = 1.0e6;
     let r = call(
@@ -1487,7 +1487,7 @@ fn lock_is_one_undo_step_and_query_entity_reports_it() {
     let mut doc = Document::new();
     let obj = build_box(&mut doc, 0.0);
     let public = public_of(&doc, &kernel::EntityRef::Object(obj));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -1530,7 +1530,7 @@ fn locking_one_copy_locks_every_copy_and_rows_report_it() {
         .iter()
         .map(|&i| public_of(&doc, &kernel::EntityRef::Instance(i)))
         .collect();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
 
     let r = call_ok(
@@ -1596,7 +1596,7 @@ fn unlock_all_unlocks_everything() {
     let (g, _) = doc.group_nodes(&[kernel::NodeId::Object(b)]).unwrap();
     doc.set_nodes_locked(&[kernel::NodeId::Object(a), kernel::NodeId::Group(g)], true)
         .unwrap();
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth_before = doc.undo_depth();
     let bytes_before = doc.save();
@@ -1637,7 +1637,7 @@ fn lock_refuses_bad_targets_and_changes_nothing() {
         kernel::Rgba8::rgb(180, 140, 90),
     ));
     let mat_public = public_of(&doc, &kernel::EntityRef::Material(mat));
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     hello_attach(&mut conn, &mut doc);
     let depth = doc.undo_depth();
 

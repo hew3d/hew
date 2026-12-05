@@ -7580,6 +7580,7 @@ impl Registry {
                 "blend_needs_solid",
                 "unsupported_vertex",
                 "blend_faces_flush",
+                "blend_degenerate",
                 "unsupported_edge",
                 "obstructed",
                 "segments_out_of_range",
@@ -9413,7 +9414,8 @@ mod tests {
             Permission::FirstParty
         );
 
-        let mut conn = crate::dispatch::Connection::new(crate::grant::Grant::core(), "t");
+        let mut conn = crate::dispatch::Connection::new(crate::grant::Grant::core(), "t")
+            .with_strict_refusals();
         let mut doc = kernel::Document::new();
         let request = |id: i64, method: &str| crate::envelope::Request {
             jsonrpc: "2.0".into(),

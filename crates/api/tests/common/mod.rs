@@ -173,7 +173,7 @@ impl Session {
     pub fn new() -> Session {
         let mut s = Session {
             doc: Document::new(),
-            conn: Connection::new(Grant::core(), "scoreboard"),
+            conn: Connection::new(Grant::core(), "scoreboard").with_strict_refusals(),
             next_id: 0,
             labels: BTreeMap::new(),
         };

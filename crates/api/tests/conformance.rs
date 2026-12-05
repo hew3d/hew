@@ -245,7 +245,7 @@ fn replay(path: &str) {
             .register_plugin(&plugin.id, &plugin.commands)
             .unwrap_or_else(|e| panic!("transcript plugin {} registers: {e}", plugin.id));
     }
-    let mut conn = Connection::new(grant, "conformance");
+    let mut conn = Connection::new(grant, "conformance").with_strict_refusals();
     let mut doc = kernel::Document::new();
     let mut host = api::NoHost;
     for (i, frame) in transcript.frames.iter().enumerate() {
@@ -593,7 +593,7 @@ fn face_attrs_transcript_matches_the_golden() {
 /// transcript can hold them; pinned here instead.
 #[test]
 fn notification_frames_are_dropped_unexecuted() {
-    let mut conn = Connection::new(Grant::core(), "conformance");
+    let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
     let mut doc = kernel::Document::new();
     let notification: Request = serde_json::from_value(serde_json::json!({
         "jsonrpc": "2.0", "method": "hew.solid.extrude", "params": {}
@@ -752,7 +752,7 @@ fn build_box(
 /// may leave any trace.
 #[test]
 fn refused_transactions_leave_the_document_byte_identical() {
-    let mut conn = Connection::new(Grant::core(), "conformance");
+    let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
     let mut doc = kernel::Document::new();
     hello_attach(&mut conn, &mut doc);
 
@@ -861,7 +861,7 @@ fn refused_transactions_leave_the_document_byte_identical() {
 /// they add ZERO undo entries, asserted here rather than assumed.
 #[test]
 fn material_and_tag_registry_writes_add_no_undo_entry() {
-    let mut conn = Connection::new(Grant::core(), "conformance");
+    let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
     let mut doc = kernel::Document::new();
     hello_attach(&mut conn, &mut doc);
     let depth = doc.undo_depth();
@@ -1018,7 +1018,7 @@ proptest! {
     /// ones, all using the §6.1 `$ref` chaining shape).
     #[test]
     fn every_mutating_envelope_is_one_undo_entry(ops in prop::collection::vec(safe_op(), 1..6)) {
-        let mut conn = Connection::new(Grant::core(), "conformance");
+        let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
         let mut doc = kernel::Document::new();
         hello_attach(&mut conn, &mut doc);
 
@@ -1180,7 +1180,7 @@ proptest! {
 /// `ambiguous_locator` rather than guessing (§5.2).
 #[test]
 fn derived_points_resolve_exactly_and_ambiguity_refuses() {
-    let mut conn = Connection::new(Grant::core(), "conformance");
+    let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
     let mut doc = kernel::Document::new();
     hello_attach(&mut conn, &mut doc);
 
@@ -1302,7 +1302,7 @@ fn derived_points_resolve_exactly_and_ambiguity_refuses() {
 #[test]
 fn envelope_scripts_replay_byte_identically() {
     fn run_script() -> Vec<u8> {
-        let mut conn = Connection::new(Grant::core(), "conformance");
+        let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
         let mut doc = kernel::Document::new();
         hello_attach(&mut conn, &mut doc);
         let result = call_ok(
@@ -1387,7 +1387,7 @@ fn every_implemented_command_has_a_handler_and_vice_versa() {
 #[test]
 fn capabilities_marks_plugin_entries_and_is_unchanged_for_first_party() {
     let capabilities = |registry: &api::Registry| -> Value {
-        let mut conn = Connection::new(Grant::core(), "conformance");
+        let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
         let mut doc = kernel::Document::new();
         for (id, method) in [(0, "hew.meta.hello"), (1, "hew.meta.capabilities")] {
             let request: Request = serde_json::from_value(json!({
@@ -1489,7 +1489,7 @@ fn structural_equality_is_bitwise_for_floats() {
 /// undo entry).
 #[test]
 fn single_solitary_transact_reaches_the_command() {
-    let mut conn = Connection::new(Grant::core(), "conformance");
+    let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
     let mut doc = kernel::Document::new();
     let mut host = api::NoHost;
     for frame in [
@@ -1535,7 +1535,7 @@ fn single_solitary_transact_reaches_the_command() {
 /// a static defect, never a silent partial substitution.
 #[test]
 fn ref_with_sibling_keys_rejects_statically() {
-    let mut conn = Connection::new(Grant::core(), "conformance");
+    let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
     let mut doc = kernel::Document::new();
     let mut host = api::NoHost;
     for frame in [
@@ -1568,7 +1568,7 @@ fn ref_with_sibling_keys_rejects_statically() {
 /// explicit one, and a huge array-copy count refuses typed.
 #[test]
 fn arc_default_facets_and_array_counts_are_capped() {
-    let mut conn = Connection::new(Grant::core(), "conformance");
+    let mut conn = Connection::new(Grant::core(), "conformance").with_strict_refusals();
     let mut doc = kernel::Document::new();
     let mut host = api::NoHost;
     for frame in [

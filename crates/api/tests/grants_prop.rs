@@ -64,7 +64,7 @@ fn send(
 }
 
 fn capabilities_after(grant: &Grant, reads: usize) -> String {
-    let mut conn = Connection::new(grant.clone(), "prop");
+    let mut conn = Connection::new(grant.clone(), "prop").with_strict_refusals();
     let mut doc = kernel::Document::new();
     let host = &mut NoHost;
     assert!(
@@ -250,7 +250,8 @@ fn plugin_conn(perms: &[Permission]) -> (Connection, kernel::Document) {
             perms.iter().cloned().collect(),
         ),
         "prop",
-    );
+    )
+    .with_strict_refusals();
     let mut doc = kernel::Document::new();
     let r = send(
         &mut conn,
@@ -413,7 +414,7 @@ fn path_parameters_are_refused_inside_transactions_too() {
     );
     assert_eq!(doc.save(), before, "nothing ran");
     // First-party connections keep their path parameters.
-    let mut first = Connection::new(Grant::app(), "t");
+    let mut first = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = kernel::Document::new();
     send(
         &mut first,
@@ -448,7 +449,7 @@ fn path_parameters_are_refused_inside_transactions_too() {
 #[test]
 fn transact_wrapped_attach_passes_the_same_gate_as_plain_attach() {
     // First party: unchanged.
-    let mut conn = Connection::new(Grant::core(), "t");
+    let mut conn = Connection::new(Grant::core(), "t").with_strict_refusals();
     let mut doc = kernel::Document::new();
     send(
         &mut conn,

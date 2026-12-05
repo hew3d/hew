@@ -441,3 +441,9 @@ pub const WELD_DEFAULT_REL: f64 = 3e-5;
 /// anything closer is already one point to the kernel. An object whose
 /// planarity tolerance is tighter (native geometry) welds at most that far.
 pub const WELD_MIN: f64 = POINT_MERGE * 10.0;
+
+/// The making tolerance (meters): 0.01 mm. A difference smaller than this
+/// does not exist as far as a person is concerned, so it is never grounds for
+/// a refusal. See the Guiding Light in DEVELOPMENT.md section 3. No operation
+/// reads it yet.
+pub const MAKING: f64 = 1e-5;

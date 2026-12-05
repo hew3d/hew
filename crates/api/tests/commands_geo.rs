@@ -39,7 +39,7 @@ fn ok(conn: &mut Connection, doc: &mut Document, method: &str, params: Value) ->
 }
 
 fn attach(doc: &mut Document) -> Connection {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     ok(&mut conn, doc, "hew.meta.hello", json!({ "protocol": 1 }));
     ok(&mut conn, doc, "hew.doc.attach", json!({}));
     conn

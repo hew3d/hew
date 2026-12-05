@@ -187,7 +187,7 @@ fn call(
 }
 
 fn connect(doc: &mut Document, host: &mut dyn Host) -> Connection {
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     for (method, params) in [
         ("hew.meta.hello", json!({ "protocol": 1 })),
         ("hew.doc.attach", json!({})),
@@ -1118,7 +1118,7 @@ fn zoom_to_pads_the_union_box() {
 fn hide_show_hidden_work_with_a_core_grant_and_no_host() {
     let mut f = fixture();
     let mut host = NoHost;
-    let mut conn = Connection::new(Grant::core(), "core");
+    let mut conn = Connection::new(Grant::core(), "core").with_strict_refusals();
     for (method, params) in [
         ("hew.meta.hello", json!({ "protocol": 1 })),
         ("hew.doc.attach", json!({})),

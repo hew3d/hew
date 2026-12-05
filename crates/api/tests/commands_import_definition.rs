@@ -89,7 +89,7 @@ fn b64(bytes: &[u8]) -> String {
 }
 
 fn connect(grant: Grant, doc: &mut Document, host: &mut dyn Host) -> Connection {
-    let mut conn = Connection::new(grant, "t");
+    let mut conn = Connection::new(grant, "t").with_strict_refusals();
     for (id, m) in [(0, "hew.meta.hello"), (1, "hew.doc.attach")] {
         let params = if id == 0 {
             json!({"protocol": 1})

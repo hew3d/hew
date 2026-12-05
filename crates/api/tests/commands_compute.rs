@@ -20,7 +20,7 @@ impl Session {
     fn new() -> Session {
         let mut s = Session {
             doc: Document::new(),
-            conn: Connection::new(Grant::core(), "compute"),
+            conn: Connection::new(Grant::core(), "compute").with_strict_refusals(),
         };
         for (m, p) in [
             ("hew.meta.hello", json!({ "protocol": 1 })),

@@ -13,6 +13,7 @@
     "src/**/*.d.ts",
     "src/test/setup.ts",
     "src/test/requiresPreview.ts",
+    "src/test/refusalLedger.ts",
     "e2e/**/*.test.ts",
     "playwright.config.ts",
     "vite.viewer.config.ts"

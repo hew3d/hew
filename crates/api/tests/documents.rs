@@ -69,7 +69,7 @@ fn hello(conn: &mut Connection, doc: &mut Document, host: &mut dyn Host) -> Resp
 
 #[test]
 fn hello_reports_the_hosts_documents() {
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = Document::new();
     let r = hello(&mut conn, &mut doc, &mut ManyDocs);
     let documents = r.result.expect("hello succeeds")["documents"].clone();
@@ -85,7 +85,7 @@ fn attach_resolves_id_path_label_and_unambiguous_title() {
         ("scratch", "doc_1"),
         ("House", "doc_3"),
     ] {
-        let mut conn = Connection::new(Grant::app(), "t");
+        let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
         let mut doc = Document::new();
         hello(&mut conn, &mut doc, &mut ManyDocs);
         let r = send(
@@ -106,7 +106,7 @@ fn attach_resolves_id_path_label_and_unambiguous_title() {
 
 #[test]
 fn attach_refuses_an_unknown_document_with_the_open_ones_as_detail() {
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut ManyDocs);
     let r = send(
@@ -146,7 +146,7 @@ fn attach_refuses_an_unknown_document_with_the_open_ones_as_detail() {
 
 #[test]
 fn an_ambiguous_title_refuses_and_names_the_candidates() {
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut ManyDocs);
     let r = send(
@@ -165,7 +165,7 @@ fn an_ambiguous_title_refuses_and_names_the_candidates() {
 
 #[test]
 fn attach_works_as_the_sole_command_of_a_transaction_too() {
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut ManyDocs);
     let ok = send(
@@ -180,7 +180,7 @@ fn attach_works_as_the_sole_command_of_a_transaction_too() {
     let result = ok.result.expect("attached");
     assert_eq!(result["results"][0]["document"]["id"], "doc_2");
 
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     hello(&mut conn, &mut doc, &mut ManyDocs);
     let bad = send(
         &mut conn,
@@ -199,7 +199,7 @@ fn attach_works_as_the_sole_command_of_a_transaction_too() {
 
 #[test]
 fn attach_with_no_document_still_binds_a_single_document_host() {
-    let mut conn = Connection::new(Grant::core(), "t");
+    let mut conn = Connection::new(Grant::core(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     let r = send(
@@ -216,7 +216,7 @@ fn attach_with_no_document_still_binds_a_single_document_host() {
 
 #[test]
 fn attach_rejects_unknown_fields_and_a_non_string_document() {
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut ManyDocs);
     for params in [json!({"bogus": 1}), json!({"document": 7})] {
@@ -235,7 +235,7 @@ fn attach_rejects_unknown_fields_and_a_non_string_document() {
 
 #[test]
 fn the_envelope_document_member_addresses_one_request_without_an_attach() {
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut ManyDocs);
     // Unattached: a bare read answers -32002 …
@@ -293,7 +293,7 @@ fn the_envelope_document_member_addresses_one_request_without_an_attach() {
 #[test]
 fn the_window_commands_are_app_only_and_refuse_where_there_is_no_window() {
     // Core never sees them.
-    let mut conn = Connection::new(Grant::core(), "t");
+    let mut conn = Connection::new(Grant::core(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     for method in ["hew.doc.close", "hew.doc.focus"] {
@@ -305,7 +305,7 @@ fn the_window_commands_are_app_only_and_refuse_where_there_is_no_window() {
         );
     }
     // App grants them; a host with no windows refuses typed.
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     hello(&mut conn, &mut doc, &mut NoHost);
     send(
         &mut conn,
@@ -325,7 +325,7 @@ fn the_window_commands_are_app_only_and_refuse_where_there_is_no_window() {
 
 #[test]
 fn close_validates_its_params() {
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     send(
@@ -351,7 +351,7 @@ fn close_validates_its_params() {
 
 #[test]
 fn new_and_open_accept_placement_params() {
-    let mut conn = Connection::new(Grant::app(), "t");
+    let mut conn = Connection::new(Grant::app(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     // NoHost refuses the effect, but the params must parse first: a typo'd
@@ -383,7 +383,7 @@ fn new_and_open_accept_placement_params() {
 
 #[test]
 fn save_copy_requires_a_path_and_is_refused_by_a_host_that_cannot() {
-    let mut conn = Connection::new(Grant::core(), "t");
+    let mut conn = Connection::new(Grant::core(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     send(
@@ -422,7 +422,7 @@ fn save_copy_requires_a_path_and_is_refused_by_a_host_that_cannot() {
 
 #[test]
 fn import_accepts_client_supplied_bytes_and_rejects_malformed_base64() {
-    let mut conn = Connection::new(Grant::core(), "t");
+    let mut conn = Connection::new(Grant::core(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     send(
@@ -462,7 +462,7 @@ fn import_accepts_client_supplied_bytes_and_rejects_malformed_base64() {
 
 #[test]
 fn save_return_bytes_serializes_without_writing_binding_or_marking_saved() {
-    let mut conn = Connection::new(Grant::core(), "t");
+    let mut conn = Connection::new(Grant::core(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut NoHost);
     send(
@@ -519,7 +519,7 @@ impl Host for FixedRandom {
 
 #[test]
 fn save_mints_the_document_id_once() {
-    let mut conn = Connection::new(Grant::core(), "t");
+    let mut conn = Connection::new(Grant::core(), "t").with_strict_refusals();
     let mut doc = Document::new();
     hello(&mut conn, &mut doc, &mut FixedRandom);
     send(

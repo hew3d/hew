@@ -41,7 +41,25 @@ Start with these documents — they are the source of truth:
 - Kernel work is spec-first: signatures + executable specs + property
   tests land with the implementation. Never weaken or delete a failing
   test to get green.
-- No silent geometry repair — invalid topology fails with a typed error.
+- **The Guiding Light** (DEVELOPMENT.md section 3, above the numbered
+  rules) outranks habit: an action a person takes in the app succeeds, by
+  adapting the geometry if needed. If no valid result exists, the app
+  shows it blocked in red before the click. A refusal after the attempt
+  is a defect. Departing from this needs proof, and the maintainer's
+  approval.
+- No silent geometry repair applies to what Hew does on its own (reading
+  a file, import, heal on import, replay). It is not a reason to refuse
+  an action a person directs.
+- Differences under 0.01 mm (`tol::MAKING`) are never a reason to refuse.
+- A new refusal needs a row in `corpus/refusals/LEDGER.tsv`, and one a
+  person can reach needs the maintainer's decision. A design's one-pager
+  lists every refusal the design adds, with its ledger class.
+- A review of a change that touches a tool or a kernel operation carries
+  one lens for new refusals, new blocked states and silent no-ops.
+- A playtest records every refusal toast it sees, with the code from the
+  log line and its ledger class. A toast for a `prevented` refusal, or a
+  completed action that silently does nothing, fails the playtest.
+- Every solid Hew creates is watertight. That never changes.
 - Ask before: adding a dependency to kernel crates, changing the file
   format, changing the public wasm-api surface, or cross-crate refactors.
 - The licensing wall is absolute: nothing derived from the SketchUp SDK

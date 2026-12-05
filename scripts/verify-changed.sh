@@ -20,7 +20,16 @@
 #                                   tests when one of them was itself edited.
 #                                   A kernel edit also checks the curves
 #                                   scoreboard, which only that build has.
-#   corpus/curves/**                the same, as a change to crates/api
+#   corpus/curves/**,               the same, as a change to crates/api
+#   corpus/refusals/**
+#   any source of a refusal name    the refusal ledger's gate, in both builds,
+#   (kernel, tessellate, wasm-api,  before everything else
+#   wasm-viewer, api, hew-cli,
+#   headless-render, mesh-export,
+#   the plugin crates, the Tauri
+#   shell, app/src,
+#   sdk/plugin/src) or
+#   corpus/refusals/**
 #   shells/tauri/**                 the gate's whole tauri lane
 #   app/**, the JS lock file, or    typecheck, lint, the unit tests related to
 #   the kernel's API surface        the changed files (all of them when the
@@ -111,6 +120,20 @@ if [ -z "$CHANGED" ]; then
   exit 0
 fi
 echo "verify-changed: $(wc -l <<<"$CHANGED" | tr -d ' ') changed file(s) against $BASE (${MERGE_BASE:0:8})"
+
+# ---------------------------------------------------------------------------
+# The refusal ledger (DEVELOPMENT.md, the Guiding Light)
+# ---------------------------------------------------------------------------
+# Its gate is a unit test that reads these sources as text, so no import leads
+# `vitest related` to it, and most of them are not app files at all. It needs
+# no kernel module and takes seconds, so it goes first. The paths are the ones
+# collectUniverse reads (app/src/test/refusalLedger.ts).
+if has '^(crates/(kernel|tessellate|wasm-api|wasm-viewer|api|hew-cli|headless-render|mesh-export|plugin-host|plugin-manifest)/src/|shells/tauri/src-tauri/src/|app/src/|sdk/plugin/src/|corpus/refusals/)'; then
+  step "vitest run src/refusalLedger.test.ts (refusal ledger gate, production)"
+  pnpm --dir app exec vitest run src/refusalLedger.test.ts
+  step "HEW_PREVIEW=1 vitest run src/refusalLedger.test.ts (refusal ledger gate, preview)"
+  HEW_PREVIEW=1 pnpm --dir app exec vitest run src/refusalLedger.test.ts
+fi
 
 # ---------------------------------------------------------------------------
 # Rust workspace

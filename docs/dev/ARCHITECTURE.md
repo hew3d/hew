@@ -40,6 +40,9 @@ modes:
 - **Combination is always explicit** (§2.3). Union, Subtract,
   Intersect, or Group — never proximity. Booleans resolve coplanar
   contact exactly and refuse pure tangency rather than guess.
+  Under the Guiding Light (DEVELOPMENT.md section 3) these refusals are
+  open defects: contact closer than the making tolerance is to be
+  absorbed, not refused.
 - **Editing context, not selection, decides where strokes go** (§2.5).
   Entering a Group or Component instance opens a kernel **session
   frame** (§2.11): the contents temporarily become ordinary top-level
@@ -86,10 +89,10 @@ hatch without paying for it now.
 
 ## Rules that shape the code
 
-- **No silent geometry repair** (§5.3). An operation that would produce
-  invalid topology fails with a typed error. The one bounded exception
-  is the import boundary, where foreign meshes are healed before the
-  kernel ever sees them.
+- **No silent geometry repair** (§5.3). Work Hew does on its own (reading
+  a file, import, heal on import, replay) never changes geometry without
+  reporting it. An action a person directs may adapt geometry to succeed,
+  under the Guiding Light in DEVELOPMENT.md section 3.
 - **Validation before commit** (§5.2). Debug builds validate topology
   after every mutation; release builds clone-mutate-validate on every
   user-reachable operation, so failure leaves the original untouched.

@@ -179,7 +179,7 @@ fn face_at(object: &str, at: [f64; 3]) -> Value {
 
 /// A fresh attached connection with a 0.2 x 0.2 x 0.2 box on the ground.
 fn setup() -> (Connection, Document, String) {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     let object_id = build_box(
@@ -1054,7 +1054,7 @@ fn queries_answer_on_a_face_with_a_touching_hole() {
 /// untouched. The disc extrudes.
 #[test]
 fn extruding_a_ground_region_with_a_touching_hole_refuses_region_touches_hole() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     hello_attach(&mut conn, &mut doc);
     call_ok(

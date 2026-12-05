@@ -37,7 +37,7 @@ fn send_on(
 }
 
 fn ready(grant: Grant, doc: &mut Document) -> Connection {
-    let mut conn = Connection::new(grant, "dry");
+    let mut conn = Connection::new(grant, "dry").with_strict_refusals();
     for (m, p) in [
         ("hew.meta.hello", json!({ "protocol": 1 })),
         ("hew.doc.attach", json!({})),
@@ -164,7 +164,7 @@ fn dry_run_refuses_plugin_command() {
     .unwrap();
     registry.register_plugin("com.example.lib", &decls).unwrap();
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "dry");
+    let mut conn = Connection::new(Grant::core(), "dry").with_strict_refusals();
     for (m, p) in [
         ("hew.meta.hello", json!({ "protocol": 1 })),
         ("hew.doc.attach", json!({})),
@@ -315,7 +315,7 @@ fn a_malformed_dry_run_is_invalid_params_for_shell_answered_commands() {
 #[test]
 fn an_unattached_rehearsal_of_a_host_command_is_no_document() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::app(), "dry");
+    let mut conn = Connection::new(Grant::app(), "dry").with_strict_refusals();
     let (r, _) = send_on(
         &REGISTRY,
         &mut conn,
@@ -565,7 +565,7 @@ fn a_dry_run_reads_the_live_host_like_the_commit_does() {
 #[test]
 fn an_unattached_dry_run_checks_the_envelope_first_like_the_commit() {
     let mut doc = Document::new();
-    let mut conn = Connection::new(Grant::core(), "dry");
+    let mut conn = Connection::new(Grant::core(), "dry").with_strict_refusals();
     let (r, _) = send_on(
         &REGISTRY,
         &mut conn,

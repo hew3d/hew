@@ -145,7 +145,7 @@ fn call(
 }
 
 fn connect(doc: &mut Document, host: &mut dyn Host) -> Connection {
-    let mut conn = Connection::new(Grant::app(), "test");
+    let mut conn = Connection::new(Grant::app(), "test").with_strict_refusals();
     for (method, params) in [
         ("hew.meta.hello", json!({ "protocol": 1 })),
         ("hew.doc.attach", json!({})),

@@ -40,7 +40,7 @@ fn public(doc: &Document, e: EntityRef) -> String {
 }
 
 fn call(doc: &mut Document, method: &str, params: Value) -> Value {
-    let mut conn = Connection::new(Grant::core(), "writes");
+    let mut conn = Connection::new(Grant::core(), "writes").with_strict_refusals();
     for (id, (m, p)) in [
         ("hew.meta.hello", json!({ "protocol": 1 })),
         ("hew.doc.attach", json!({})),

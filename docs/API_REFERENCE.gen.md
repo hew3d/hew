@@ -15555,6 +15555,7 @@ Chamfer the edges of a solid, or chamfer a 2D corner, as the Fillet tool's Chamf
 - `blend_needs_solid` — Fillet needs a solid. This object has gaps.
 - `unsupported_vertex` — Can't blend this corner. Try these edges one at a time.
 - `blend_faces_flush` — The two surfaces meet smoothly here, with no edge between them, as two pipes of the same size do. There's nothing to round, chamfer, or cove there. Make one part a little larger or smaller.
+- `blend_degenerate` — That fillet didn't produce a valid solid. The model is unchanged.
 - `unsupported_edge` — This edge can't be filleted yet.
 - `obstructed` — The fillet would cut into other geometry.
 - `segments_out_of_range` — Use between 2 and 96 segments.
@@ -16071,6 +16072,7 @@ Round, cove, bullnose or profile the edges of a solid, or round a 2D corner, as 
 - `blend_needs_solid` — Fillet needs a solid. This object has gaps.
 - `unsupported_vertex` — Can't blend this corner. Try these edges one at a time.
 - `blend_faces_flush` — The two surfaces meet smoothly here, with no edge between them, as two pipes of the same size do. There's nothing to round, chamfer, or cove there. Make one part a little larger or smaller.
+- `blend_degenerate` — That fillet didn't produce a valid solid. The model is unchanged.
 - `unsupported_edge` — This edge can't be filleted yet.
 - `obstructed` — The fillet would cut into other geometry.
 - `segments_out_of_range` — Use between 2 and 96 segments.

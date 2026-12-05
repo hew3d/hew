@@ -141,7 +141,7 @@ fn call_err(
 }
 
 fn new_app_conn() -> Connection {
-    Connection::new(Grant::app(), "test")
+    Connection::new(Grant::app(), "test").with_strict_refusals()
 }
 
 // ------------------------------------------------------------------ registry
@@ -346,7 +346,9 @@ fn camera_rejects_an_unknown_projection() {
 
 #[test]
 fn camera_surfaces_the_hosts_refusal() {
-    let mut conn = new_app_conn();
+    // Not strict: the host's refusal here is a made-up name, which no
+    // command declares.
+    let mut conn = Connection::new(Grant::app(), "test");
     let mut doc = Document::new();
     let mut host = FakeHost {
         set_camera_result: Some(Err(Refusal::api("nothing_to_view", "test refusal"))),
@@ -463,7 +465,7 @@ fn units_requires_the_format_field() {
 
 #[test]
 fn core_profile_refuses_all_three_as_not_permitted() {
-    let mut conn = Connection::new(Grant::core(), "test");
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);

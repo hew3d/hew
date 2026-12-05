@@ -68,7 +68,7 @@ impl Host for ExportHost {
 }
 
 fn call(doc: &mut Document, host: &mut dyn Host, method: &str, params: Value) -> Value {
-    let mut conn = Connection::new(Grant::core(), "parts");
+    let mut conn = Connection::new(Grant::core(), "parts").with_strict_refusals();
     for (id, (m, p)) in [
         ("hew.meta.hello", json!({ "protocol": 1 })),
         ("hew.doc.attach", json!({})),

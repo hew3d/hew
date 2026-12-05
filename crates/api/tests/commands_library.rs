@@ -97,7 +97,7 @@ fn call_err(
 }
 
 fn new_conn() -> Connection {
-    Connection::new(Grant::core(), "test")
+    Connection::new(Grant::core(), "test").with_strict_refusals()
 }
 
 fn ground_rect(corner_a: [f64; 3], corner_b: [f64; 3]) -> Value {

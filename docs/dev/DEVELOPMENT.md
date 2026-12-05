@@ -275,6 +275,111 @@ These are non-negotiable. They are cited from code comments as
 "DEVELOPMENT.md rule *N*" — the numbering is load-bearing; do not renumber
 this list.
 
+### The Guiding Light
+
+**An action a person takes in Hew succeeds.** They chose it from what
+they could see, so they expect it to work. A refusal after the attempt
+reads as a bug in Hew, and it is one: a defect in the code, the logic or
+the design. The Guiding Light governs design and implementation alike. A
+design or a change that departs from it needs proof that it cannot
+comply in that specific case. A strong reason is not enough.
+
+For every action a person can take in the app, Hew does the first of
+these that is possible:
+
+1. **Succeed as asked.**
+2. **Succeed by adapting.** The kernel may shift, merge, split or rebuild
+   geometry so that the action works. The person is directing the action,
+   so the adaptation is part of it and is not silent: the preview shows
+   the result, and the commit produces what the preview showed. Adapting
+   changes the object. It never changes what the person asked for.
+3. **Prevent it, visibly, before the attempt.** Where no valid result
+   exists, the app shows the blocked state in red while the person hovers
+   or drags, with a few words beside the cursor that say why. A blocked
+   state blocks the click: nothing commits and no toast follows. The
+   verdict comes from the kernel, never from a heuristic in the tool.
+4. **Refuse, with a justified exception.** See "Exceptions" below.
+
+**A valid result is a watertight solid.** Every solid Hew creates is
+watertight, and nothing in the Guiding Light trades that away. No path
+commits a result the validator rejects (rule 2).
+
+**The making tolerance is 0.01 mm** (`tol::MAKING`). A difference smaller
+than that does not exist as far as a person is concerned: nobody can
+measure it in wood, and precision milling holds about 0.025 mm.
+
+- An adaptation smaller than the making tolerance needs no display.
+- A gap, sliver, overlap or misalignment smaller than the making
+  tolerance is never grounds for a refusal or a blocked state. The kernel
+  absorbs it.
+- An adaptation larger than the making tolerance appears in the preview,
+  in the command's result and in the log.
+- Repeated actions must not add up small adaptations into a change a
+  person could measure.
+
+The kernel still computes more finely than the making tolerance. The
+making tolerance limits what may be refused. It does not limit how
+precisely geometry is compared.
+
+**A blocked state that hides a limit is still a defect.** "No valid
+result exists" means none exists even after adapting. "Hew cannot build
+it yet" is a limit. A limit may be shown as blocked until it is fixed,
+and it stays an open defect in the ledger.
+
+**Scope.** The Guiding Light covers people using the app: pointer,
+keyboard, menus and typed values.
+
+- A menu item that cannot work is disabled and says why.
+- A typed value that cannot work turns red before Enter.
+- A click that silently does nothing is a refusal.
+- API, CLI and plugin callers receive typed refusals as before. The app
+  reads its verdicts from them.
+- A failure whose cause is outside the model and the action (a damaged
+  file, a full disk, the network) is reported in plain words. It is not
+  a refusal under this rule.
+- A dialog that offers the person a way forward is not a refusal.
+
+**Exceptions.** There are two, and only two.
+
+- *A slow verdict.* A tool starts asking the kernel when the person
+  begins to hover or drag. If the verdict has not returned at the moment
+  of the click, the click commits. If the kernel then refuses, the app
+  shows the place in the viewport and the cause. A tool that did not ask
+  cannot claim this exception.
+- *A justified refusal.* Any other refusal a person can reach needs
+  proof: a saved case that reproduces it, the adaptation that was tried
+  and where it fails, a measured reason prevention cannot work, and the
+  maintainer's written approval. None exists yet.
+
+**The refusal ledger.** `corpus/refusals/LEDGER.tsv` lists every refusal
+name with its class, and `corpus/refusals/BUDGET.tsv` holds the number of
+refusals in each class. `scripts/verify.sh` fails when a refusal has no
+row and when a count differs from its budget.
+
+- Refusals that existed when this rule was adopted are grandfathered:
+  they keep working, and each is listed as an open defect until it is
+  fixed.
+- Fixing a refusal lowers an open count, and the budget is lowered in
+  the same change.
+- Every other change to the budget is the maintainer's decision. That
+  includes a new refusal a person can reach, and moving a refusal into a
+  class that is not open.
+
+| class | meaning | open defect |
+|---|---|---|
+| `unreviewed` | Not yet classified | yes |
+| `unbuilt` | A valid result exists, or would if the object adapted, and Hew does not build it yet. Showing it as blocked does not change the class | yes |
+| `late` | No valid result exists even after adapting, and the person learns after the attempt, or not at all | yes |
+| `justified` | Approved by the maintainer with proof | yes |
+| `prevented` | No valid result exists even after adapting, and every surface blocks it from a kernel verdict before the click, or disables the control and says why | no |
+| `internal` | Signals a kernel bug. Reaching one is a bug to fix | no |
+| `environment` | The cause is outside the model and the action | no |
+| `api-only` | No person using the app can reach it | no |
+
+The ledger's `unbuilt` is not the curves scoreboard's `limit`. The
+scoreboard grades whether a refusal's message names its cause. The
+ledger grades whether the refusal should exist.
+
 1. **Kernel purity.** `crates/kernel`, `crates/inference`, and
    `crates/tessellate` never depend on UI, rendering, filesystem, or network
    crates. The WASM boundary lives only in `crates/wasm-api` and
@@ -289,19 +394,23 @@ this list.
    extruding a closed profile is watertight; push/pull followed by its
    inverse restores the prior topology; splitting a face and re-merging it
    is the identity operation.
-4. **No silent geometry repair.** If an operation would produce invalid
-   topology, it fails loudly with a typed error. The kernel never welds,
-   drops, nudges, or reorders geometry to force an operation to succeed.
-   There is one exception, and it is bounded and reported: where a
-   boolean's own cut leaves a piece narrower than `tol::FEATURE_MIN`
-   (0.1 µm), the boolean merges that piece into its neighbors. It moves no
-   point farther than `tol::TIDY_REACH` (0.2 µm), moves only points within
-   that reach of such a piece, and returns what it merged, and where, in
-   its result and in the log. A tidied result must pass every check an
-   untidied one does; one that cannot is discarded, and the boolean
-   answers as it would have without the tidy. Geometry the cut does not
-   touch is never changed, and no other operation may merge geometry this
-   way without a change to this rule.
+4. **No silent geometry repair.** What Hew does on its own, it does not
+   repair silently. Reading a file, importing, healing on import,
+   replaying history, updating from the Library and migrating either
+   leave geometry as they found it, report every change they made, or
+   fail with a typed error. That holds even when a person started the
+   work, as with Open and Import, because Hew decides its details. This
+   rule does not limit a directed action: one where a person chooses a
+   specific change to specific geometry and sees the result before or as
+   it commits. There the Guiding Light applies, and the kernel adapts
+   geometry so the action succeeds. A code comment that cites this rule
+   as the reason a directed action refuses predates this wording and
+   carries no authority. The boolean tidy is an adaptation of this kind:
+   it merges pieces of a boolean's own cut narrower than
+   `tol::FEATURE_MIN` (0.1 µm), moves no point farther than
+   `tol::TIDY_REACH` (0.2 µm), and returns what it merged in its result
+   and in the log. Those bounds are what the code does today. They are
+   not limits set by this rule.
 5. **Tests pass before merge.** No change lands with a failing test or a
    Clippy warning. A failing test is never weakened or deleted to make it
    pass without an explicit, reviewed decision to do so.
@@ -403,9 +512,10 @@ existing, already-reviewed contract true — not designing one on the fly.
   Never compare floats with `==` for geometric meaning, and never call
   `.normalized().unwrap()` on a vector that might be degenerate — treat
   that case as a typed error.
-- **No silent repair** (rule 4). If input, or an intermediate state inside
-  an operation, is invalid, return the typed error rather than adjust the
-  geometry to compensate.
+- **No silent repair** (rule 4) applies to automatic work: reading a
+  file, import, heal on import, replay. Inside an operation a person
+  directed, adapt the geometry as the Guiding Light describes, and return
+  the typed error only when no valid result exists.
 - **Handles are generational.** Deleting and re-creating an element changes
   its id; a stale handle simply fails to look anything up rather than
   aliasing something else. Reports can return now-dead handles in their
@@ -535,6 +645,9 @@ whatever tool is active.
   prefix. Because mutations carry the kernel's strong exception guarantee
   (), handling an error is just clearing the tool's preview state — there
   is never partial state to unwind.
+  A toast for a refusal is the fallback. Under the Guiding Light each one
+  is an open defect listed in `corpus/refusals/LEDGER.tsv`. A new tool
+  shows the blocked state before the click.
 
 **UI text is localized.** Every string a person reads goes through a
 Lingui macro (`t`, `<Trans>`, `msg`) and into the gettext catalogs under
