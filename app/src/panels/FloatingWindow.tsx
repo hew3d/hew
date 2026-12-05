@@ -13,6 +13,11 @@
  * Opening (and `focusNonce`) focuses the window itself, not a control in it:
  * a focused select or search box would swallow the tool shortcut typed next.
  *
+ * Everything past the required props is optional: an icon and a subtitle in
+ * the title strip, an accent border, its own sizes, one-shot move and resize
+ * requests, an edge-to-edge body, a notice laid over the body, and stacking
+ * for a caller that draws several windows.
+ *
  * There is no Escape-to-close: Escape already cancels the active tool or ends
  * isolation in the viewport. The window closes with its ✕ or from the menu.
  */
@@ -35,6 +40,19 @@ export interface ContainerSize {
 export interface CoveredSides {
   left: number
   right: number
+}
+
+export interface Size {
+  width: number
+  height: number
+}
+
+/** A one-shot request to move or resize. It is applied once for each new
+ *  `nonce`, kept inside the container and remembered. */
+export interface PlaceRequest {
+  nonce: number
+  size?: Size
+  position?: { x: number; y: number } | 'center'
 }
 
 export const MIN_WIDTH = 280
@@ -86,6 +104,37 @@ export function defaultRect(container: ContainerSize): Rect {
   return { x: container.width - DEFAULT_EDGE_GAP - width, y: DEFAULT_TOP, width, height }
 }
 
+/** `rect` after `request`: the size first, so that centering and the edges
+ *  are worked out from the size the window will really have. */
+export function placeRect(
+  rect: Rect,
+  request: PlaceRequest,
+  container: ContainerSize,
+  reservedRight = 0,
+  min?: Size,
+): Rect {
+  const sized = clampRect({ ...rect, ...request.size }, container, reservedRight, min)
+  const { position } = request
+  if (position === undefined) return sized
+  const at =
+    position === 'center'
+      ? {
+          x: (container.width - Math.max(0, reservedRight) - sized.width) / 2,
+          y: (container.height - sized.height) / 2,
+        }
+      : position
+  return clampRect({ ...sized, x: at.x, y: at.y }, container, reservedRight, min)
+}
+
+/** The first-open place for a window that asks for its own size. */
+function sizedDefaultRect(container: ContainerSize, wanted: Size | undefined): Rect {
+  const base = defaultRect(container)
+  if (wanted === undefined) return base
+  const width = Math.min(wanted.width, Math.max(0, container.width - SIDE_MARGIN))
+  const height = Math.min(wanted.height, Math.max(0, container.height - SIDE_MARGIN))
+  return { x: container.width - DEFAULT_EDGE_GAP - width, y: base.y, width, height }
+}
+
 /** A stored rect, or null for anything that is not four finite numbers. */
 export function parseStoredRect(raw: string | null): Rect | null {
   if (raw === null) return null
@@ -132,8 +181,43 @@ export interface FloatingWindowProps {
   onCoverChange?: (cover: CoveredSides) => void
   /** Changing this brings the window forward: the window takes focus. */
   focusNonce?: number
+  /** False: the window leaves the focus where it is when it opens, and
+   *  takes it only on a later change of `focusNonce`. */
+  focusOnOpen?: boolean
+  /** Drawn before the title. */
+  titleIcon?: ReactNode
+  /** Drawn after the title, and part of the window's accessible name. */
+  subtitle?: string
+  /** Draws the border in the accent color. */
+  accent?: boolean
+  /** Narrower than this, the title strip is compact: no subtitle. The window
+   *  then carries `data-compact`. */
+  compactBelow?: number
+  /** The smallest the window gets (the container permitting). */
+  minSize?: Size
+  /** The size of a first opening; a remembered rect wins. */
+  defaultSize?: Size
+  placeRequest?: PlaceRequest | null
+  /** Requests made before `placeRequest` that may not have been applied,
+   *  oldest first, with lower nonces: those not yet applied are applied in
+   *  turn before it. */
+  earlierPlaces?: readonly PlaceRequest[]
+  /** Called once `placeRequest` (and what was before it) is applied. */
+  onPlaced?: (nonce: number) => void
+  /** Called with the rect after each move, resize or applied request. */
+  onRectSettled?: (rect: Rect) => void
+  /** No padding around the body, and no scrolling of it. */
+  bodyFlush?: boolean
+  /** Laid over the body, which is inert (and stays mounted) meanwhile. The
+   *  title strip keeps working. */
+  overlay?: ReactNode
+  zIndex?: number
+  /** A pointer was pressed somewhere in the window. */
+  onRaise?: () => void
   [dataAttr: `data-${string}`]: string | boolean | undefined
 }
+
+const ellipsis = { minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } as const
 
 type Gesture = { kind: 'move' | 'resize'; pointerId: number; startX: number; startY: number; from: Rect }
 
@@ -145,11 +229,33 @@ export function FloatingWindow({
   reservedRight = 0,
   onCoverChange,
   focusNonce = 0,
+  focusOnOpen = true,
+  titleIcon,
+  subtitle,
+  accent = false,
+  compactBelow,
+  minSize,
+  defaultSize,
+  placeRequest,
+  earlierPlaces,
+  onPlaced,
+  onRectSettled,
+  bodyFlush = false,
+  overlay,
+  // Above the wizard (40) and the viewport overlays; below toasts (100),
+  // menus and modal dialogs (the Thicken dialog is fixed at 2000).
+  zIndex = 60,
+  onRaise,
   ...rest
 }: FloatingWindowProps): React.ReactElement {
   const rootRef = useRef<HTMLDivElement>(null)
   const { t } = useLingui()
   const titleId = useId()
+  const subtitleId = useId()
+  const minRef = useRef(minSize)
+  minRef.current = minSize
+  const minWidth = minSize?.width
+  const minHeight = minSize?.height
   const [size, setSize] = useState<ContainerSize>({ width: 0, height: 0 })
   const [rect, setRect] = useState<Rect | null>(null)
   const rectRef = useRef<Rect | null>(null)
@@ -186,12 +292,43 @@ export function FloatingWindow({
     const prev = rectRef.current
     // A first placement made before the container was measured is redone once
     // it is (an unmeasured container can't place anything sensibly).
-    const base = prev === null || (measured && placedUnmeasured.current) ? readStoredRect(storageKey) ?? defaultRect(size) : prev
+    const base =
+      prev === null || (measured && placedUnmeasured.current)
+        ? readStoredRect(storageKey) ?? sizedDefaultRect(size, defaultSize)
+        : prev
     placedUnmeasured.current = !measured
-    setRect(clampRect(base, size, reservedRight))
-    // storageKey is fixed for a window's life.
+    setRect(clampRect(base, size, reservedRight, minRef.current))
+    // storageKey is fixed for a window's life, and defaultSize counts only
+    // for the first placement.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [size, reservedRight])
+  }, [size, reservedRight, minWidth, minHeight])
+
+  const settledRef = useRef(onRectSettled)
+  settledRef.current = onRectSettled
+
+  // A move or resize request waits for a placement in a measured container.
+  const appliedNonce = useRef<number | null>(null)
+  const requestNonce = placeRequest?.nonce ?? null
+  const hasRect = rect !== null
+  useLayoutEffect(() => {
+    const from = rectRef.current
+    if (placeRequest == null || placeRequest.nonce === appliedNonce.current) return
+    if (from === null || placedUnmeasured.current) return
+    const applied = appliedNonce.current
+    const unapplied = (earlierPlaces ?? []).filter((r) => applied === null || r.nonce > applied)
+    appliedNonce.current = placeRequest.nonce
+    const next = [...unapplied, placeRequest].reduce(
+      (at, request) => placeRect(at, request, sizeRef.current, reservedRef.current, minRef.current),
+      from,
+    )
+    rectRef.current = next
+    setRect(next)
+    writeStoredRect(storageKey, next)
+    settledRef.current?.(next)
+    onPlaced?.(placeRequest.nonce)
+    // Applied once per nonce: the request object may be new on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestNonce, hasRect, size])
 
   const coverRef = useRef(onCoverChange)
   coverRef.current = onCoverChange
@@ -204,8 +341,12 @@ export function FloatingWindow({
   // Bring forward: the window takes focus. It waits for the first placement,
   // since the window is hidden (and so can't take focus) until then.
   const placed = rect !== null
+  // The nonce a window that opens without the focus was born with.
+  const quietNonce = useRef(focusOnOpen ? null : focusNonce)
   useEffect(() => {
-    if (placed) rootRef.current?.focus()
+    if (!placed || quietNonce.current === focusNonce) return
+    quietNonce.current = null
+    rootRef.current?.focus()
   }, [focusNonce, placed])
 
   // One gesture at a time, by the primary button, followed only for the
@@ -234,22 +375,34 @@ export function FloatingWindow({
             width: Math.min(g.from.width + dx, room.width > 0 ? room.width - reservedRef.current - g.from.x : Infinity),
             height: Math.min(g.from.height + dy, room.height > 0 ? room.height - g.from.y : Infinity),
           }
-    setRect(clampRect(next, sizeRef.current, reservedRef.current))
+    setRect(clampRect(next, sizeRef.current, reservedRef.current, minRef.current))
   }
   const onGestureEnd = (e: React.PointerEvent): void => {
-    if (gesture.current === null || e.pointerId !== gesture.current.pointerId) return
+    const g = gesture.current
+    if (g === null || e.pointerId !== g.pointerId) return
     gesture.current = null
-    if (rectRef.current !== null) writeStoredRect(storageKey, rectRef.current)
+    const end = rectRef.current
+    if (end === null) return
+    writeStoredRect(storageKey, end)
+    const { from } = g
+    if (end.x !== from.x || end.y !== from.y || end.width !== from.width || end.height !== from.height) {
+      settledRef.current?.(end)
+    }
   }
 
   const shown = rect ?? { x: 0, y: 0, width: DEFAULT_WIDTH, height: MIN_HEIGHT }
+  const compact = compactBelow !== undefined && rect !== null && rect.width < compactBelow
+  const shownSubtitle = compact || subtitle === undefined || subtitle === '' ? null : subtitle
+  const covered = overlay !== undefined && overlay !== null && overlay !== false
   return (
     <div
       ref={rootRef}
       role="dialog"
       aria-modal="false"
-      aria-labelledby={titleId}
+      aria-labelledby={shownSubtitle === null ? titleId : `${titleId} ${subtitleId}`}
       tabIndex={-1}
+      data-compact={compact ? '' : undefined}
+      onPointerDownCapture={onRaise}
       {...rest}
       style={{
         position: 'absolute',
@@ -257,14 +410,12 @@ export function FloatingWindow({
         top: shown.y,
         width: shown.width,
         height: shown.height,
-        // Above the wizard (40) and the viewport overlays; below toasts (100),
-        // menus and modal dialogs (the Thicken dialog is fixed at 2000).
-        zIndex: 60,
+        zIndex,
         visibility: rect === null ? 'hidden' : 'visible',
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--surface-window)',
-        border: '1px solid var(--border-strong)',
+        border: accent ? '1px solid var(--accent-base)' : '1px solid var(--border-strong)',
         borderRadius: '8px',
         boxShadow: 'var(--shadow-window)',
         fontFamily: 'var(--font-family-ui)',
@@ -283,23 +434,41 @@ export function FloatingWindow({
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: '8px',
-          paddingBlock: '8px',
-          paddingInlineStart: '14px',
-          paddingInlineEnd: '10px',
+          gap: compact ? '2px' : '8px',
+          paddingBlock: compact ? '4px' : '8px',
+          paddingInlineStart: compact ? '4px' : '14px',
+          paddingInlineEnd: compact ? '2px' : '10px',
           borderBottom: '1px solid var(--border-hairline)',
           cursor: 'move',
           userSelect: 'none',
           touchAction: 'none',
           flex: '0 0 auto',
+          minWidth: 0,
+          overflow: 'hidden',
         }}
       >
+        {titleIcon}
         <h2
           id={titleId}
-          style={{ margin: 0, flex: '1 1 auto', fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}
+          title={compact ? title : undefined}
+          style={{
+            ...ellipsis,
+            margin: 0,
+            // With a subtitle after it, the title takes its own width and
+            // the subtitle the rest.
+            flex: shownSubtitle === null ? '1 1 auto' : '0 1 auto',
+            fontSize: '14px',
+            fontWeight: 600,
+            color: 'var(--text-primary)',
+          }}
         >
           {title}
         </h2>
+        {shownSubtitle !== null && (
+          <span id={subtitleId} style={{ ...ellipsis, flex: '1 1 0', fontSize: '12px' }}>
+            {shownSubtitle}
+          </span>
+        )}
         <button
           type="button"
           aria-label={t`Close`}
@@ -313,13 +482,27 @@ export function FloatingWindow({
             lineHeight: 1,
             cursor: 'pointer',
             color: 'var(--text-secondary)',
+            flexShrink: 0,
           }}
         >
           ✕
         </button>
       </div>
-      <div style={{ flex: '1 1 0', minHeight: 0, overflow: 'auto', padding: '10px 13px 13px' }}>
-        {children}
+      {/* The same elements with and without an overlay, so the body is never
+          remounted under one. */}
+      <div style={{ flex: '1 1 0', minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+        <div
+          inert={covered}
+          style={{
+            flex: '1 1 0',
+            minHeight: 0,
+            overflow: bodyFlush ? 'hidden' : 'auto',
+            padding: bodyFlush ? 0 : '10px 13px 13px',
+          }}
+        >
+          {children}
+        </div>
+        {covered && <div style={{ position: 'absolute', inset: 0, overflow: 'auto' }}>{overlay}</div>}
       </div>
       <div
         role="separator"

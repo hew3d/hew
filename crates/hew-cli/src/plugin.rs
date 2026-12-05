@@ -14,6 +14,7 @@
 //! and says so.
 
 use crate::live::{self, LiveError, LiveOptions, LiveSession};
+use crate::stdout::{print_failure_to, print_to, stream_to};
 use api::{DispatchOutcome, Request, RequestId, Response};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -231,23 +232,19 @@ fn report(out: &mut impl Write, what: &str, failure: Failure, answered: bool) ->
             name,
             explanation,
         } => {
-            let _ = writeln!(
-                out,
-                "{}",
-                refusal_words(code, name.as_deref(), &explanation)
-            );
+            print_failure_to(out, refusal_words(code, name.as_deref(), &explanation));
             REFUSED
         }
         Failure::Closed if answered => {
-            let _ = writeln!(out, "Hew closed the connection.");
+            print_to(out, format_args!("Hew closed the connection.\n"));
             OK
         }
         Failure::Closed => {
-            let _ = writeln!(out, "Hew closed the connection before answering.");
+            print_failure_to(out, "Hew closed the connection before answering.");
             REFUSED
         }
         Failure::Transport(why) => {
-            let _ = writeln!(out, "hew-cli plugin {what}: {}", clean(&why));
+            print_failure_to(out, format_args!("hew-cli plugin {what}: {}", clean(&why)));
             REFUSED
         }
     }
@@ -397,11 +394,13 @@ pub fn dev_session(
         Ok(_) => {}
         Err(failure) => return report(out, "dev", failure, false),
     }
-    let _ = writeln!(out, "Asked Hew to open this folder:");
-    let _ = writeln!(out, "  {}", clean(path));
-    let _ = writeln!(
+    stream_to(out, format_args!("Asked Hew to open this folder:\n"));
+    stream_to(out, format_args!("  {}\n", clean(path)));
+    stream_to(
         out,
-        "Waiting for you in Hew: choose the folder and read what the plugin asks for."
+        format_args!(
+            "Waiting for you in Hew: choose the folder and read what the plugin asks for.\n"
+        ),
     );
     let _ = out.flush();
     if options.once {
@@ -424,16 +423,16 @@ pub fn dev_session(
                 let lines = changes(&known, &now, &mut noted);
                 seen |= !lines.is_empty();
                 for line in lines {
-                    let _ = writeln!(out, "{line}");
+                    stream_to(out, format_args!("{line}\n"));
                 }
                 let _ = out.flush();
                 known = now.iter().map(|(id, p)| (id.clone(), look(p))).collect();
                 // The request ended with nothing to show for it: dismissed,
                 // expired, or used up by a folder that did not install.
                 if request_waiting(&result) == Some(false) && !seen {
-                    let _ = writeln!(
+                    print_failure_to(
                         out,
-                        "The request is no longer waiting in Hew: it was dismissed or declined, or it ran out of time."
+                        "The request is no longer waiting in Hew: it was dismissed or declined, or it ran out of time.",
                     );
                     let _ = out.flush();
                     return REFUSED;
@@ -516,7 +515,7 @@ pub fn list_session(session: &mut LiveSession, out: &mut impl Write) -> i32 {
     match call(session, "plugin-list", "hew.plugin.list", json!({})) {
         Ok(result) => {
             for line in list_lines(&result) {
-                let _ = writeln!(out, "{line}");
+                print_to(out, format_args!("{line}\n"));
             }
             OK
         }

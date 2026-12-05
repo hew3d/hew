@@ -68,6 +68,8 @@ describe('the SDK runtime', () => {
     expect(rt.hew.plugin).toMatchObject({ id: 'com.example.hello', document: 'doc_1', grant: { plugin: 'com.example.hello' } })
     expect(rt.hew.supports('background.worker')).toBe(true)
     expect(rt.hew.supports('surface.webgl')).toBe(false)
+    rt.receive({ t: 'units', format: 'm', precision: 3, locale: 'en' })
+    rt.receive({ t: 'theme', theme: 'dark', tokens: {} })
     await rt.hew.ready
   })
 
@@ -509,5 +511,169 @@ describe('the SDK runtime', () => {
       await expect(rt.hew.transact([{ method: 'hew.tag.create', params: { path: 'x'.repeat(1_000_001) } }])).rejects.toThrow(RangeError)
       expect(sent.length).toBe(before)
     })
+  })
+})
+
+// ----------------------------------------------------- files and clipboard
+
+/** The hand-written wrappers (CB-SURFACE-CONTRACT.md 8.3). */
+interface Wrappers {
+  files: {
+    saveTarget(opts: { suggested_name: string; formats: string[] }): Promise<unknown>
+    write(token: string, data: unknown): Promise<unknown>
+    open(opts: { formats: string[]; multiple?: boolean }): Promise<unknown>
+  }
+  clipboard: { readText(): Promise<unknown>; writeText(text: unknown): Promise<unknown> }
+}
+
+interface Sent {
+  t: string
+  forward?: number
+  frame: string
+  bytes?: ArrayBuffer
+}
+
+describe('the SDK runtime, files and the clipboard', () => {
+  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+
+  /** A runtime whose port moves what it is told to transfer, as a real one. */
+  function start() {
+    const posted: { message: Sent; transfer: Transferable[] }[] = []
+    const rt = createRuntime({
+      post: (message: unknown, transfer: Transferable[] = []) => {
+        const copy = structuredClone(message, { transfer }) as Sent
+        const checked = checkRealmMessage(copy)
+        if (!checked.ok) throw new Error(`the runtime sent something the host refuses: ${checked.reason}`)
+        posted.push({ message: copy, transfer })
+      },
+      console: { log: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+      now: () => 0,
+    })
+    rt.receive(HELLO)
+    const hew = rt.hew as unknown as Wrappers
+    const last = (): { message: Sent; transfer: Transferable[] } => posted[posted.length - 1]
+    const request = () => JSON.parse(last().message.frame) as { id: unknown; method: string; params: unknown }
+    const reply = (body: object, id: unknown = request().id): void => rt.receive({ t: 'bus', frame: JSON.stringify({ jsonrpc: '2.0', id, ...body }) })
+    const refuse = (name: string): void => reply({ error: { code: -32000, message: 'refused', data: { refusal: name, explanation: 'No.' } } })
+    const sentText = (): string => new TextDecoder().decode(last().message.bytes)
+    return { rt, hew, posted, last, request, reply, refuse, sentText }
+  }
+
+  it('asks for a target with the names the plugin gave, as an ordinary request', async () => {
+    const t = start()
+    const done = t.hew.files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] })
+    expect(t.last().message.t).toBe('bus')
+    expect(t.request()).toMatchObject({ method: 'hew.files.save_target', params: { suggested_name: 'a.csv', formats: ['csv'] } })
+    t.reply({ result: { cancelled: false, token: 'tok', format_id: 'csv' } })
+    expect(await done).toEqual({ cancelled: false, token: 'tok', format_id: 'csv' })
+  })
+
+  it('writes an ArrayBuffer by transferring it, with only the token in the frame', async () => {
+    const t = start()
+    const data = new TextEncoder().encode('a,b').buffer as ArrayBuffer
+    const done = t.hew.files.write('tok', data)
+    expect(data.byteLength, 'the buffer is gone from the plugin').toBe(0)
+    expect(t.last().message.t).toBe('bus_bytes')
+    expect(t.last().transfer).toEqual([data])
+    expect(t.request()).toMatchObject({ method: 'hew.files.write', params: { token: 'tok' } })
+    expect(Object.keys(t.request().params as object)).toEqual(['token'])
+    expect(t.sentText()).toBe('a,b')
+    t.reply({ result: { saved: true } })
+    expect(await done).toEqual({ saved: true })
+  })
+
+  it("copies a view's own range, leaving the plugin's buffer whole", async () => {
+    const t = start()
+    const whole = new TextEncoder().encode('0123456789')
+    void t.hew.files.write('tok', whole.subarray(2, 6))
+    expect(t.sentText()).toBe('2345')
+    expect(whole.byteLength).toBe(10)
+    void t.hew.files.write('tok', new DataView(whole.buffer, 7, 3))
+    expect(t.sentText()).toBe('789')
+    expect(whole.byteLength).toBe(10)
+  })
+
+  it('encodes text as UTF-8, for a file and for the clipboard', async () => {
+    const t = start()
+    void t.hew.files.write('tok', 'h\u00e9 \u20ac')
+    expect(t.sentText()).toBe('h\u00e9 \u20ac')
+    const done = t.hew.clipboard.writeText('a\tb \u{1F600}')
+    expect(t.last().message.t).toBe('bus_bytes')
+    expect(t.request()).toMatchObject({ method: 'hew.clipboard.write_text', params: {} })
+    expect(t.sentText()).toBe('a\tb \u{1F600}')
+    t.reply({ result: {} })
+    expect(await done).toBeUndefined()
+  })
+
+  it('rejects data it cannot send, without sending', async () => {
+    const t = start()
+    const before = t.posted.length
+    for (const data of [null, 7, {}, [1, 2], undefined]) await expect(t.hew.files.write('tok', data), String(data)).rejects.toThrow(TypeError)
+    await expect(t.hew.clipboard.writeText(7)).rejects.toThrow(TypeError)
+    expect(t.posted).toHaveLength(before)
+  })
+
+  it('names the forward a handler writes in', async () => {
+    const t = start()
+    t.rt.hew.commands.handle('save', async () => {
+      await t.hew.files.write('tok', 'a')
+      return null
+    })
+    t.rt.receive({ t: 'forward', id: 9, local: 'save', params: '{}', caller: '{}', timeout_ms: 1_000 })
+    await vi.waitFor(() => expect(t.posted.some((p) => p.message.t === 'bus_bytes')).toBe(true))
+    expect(t.posted.find((p) => p.message.t === 'bus_bytes')!.message.forward).toBe(9)
+  })
+
+  it('reads the clipboard as a string', async () => {
+    const t = start()
+    const done = t.hew.clipboard.readText()
+    expect(t.request()).toMatchObject({ method: 'hew.clipboard.read_text', params: {} })
+    t.reply({ result: { text: 'held' } })
+    expect(await done).toBe('held')
+  })
+
+  it("answers open with each file's bytes in place of its buffer index", async () => {
+    const t = start()
+    const done = t.hew.files.open({ formats: ['csv'], multiple: true })
+    expect(t.request()).toMatchObject({ method: 'hew.files.open', params: { formats: ['csv'], multiple: true } })
+    const a = new TextEncoder().encode('one').buffer
+    const b = new TextEncoder().encode('two').buffer
+    const files = [
+      { name: 'b.csv', format_id: 'csv', buffer: 1 },
+      { name: 'a.csv', format_id: 'csv', buffer: 0 },
+    ]
+    t.rt.receive({ t: 'bus_bytes', frame: JSON.stringify({ jsonrpc: '2.0', id: t.request().id, result: { cancelled: false, files } }), buffers: [a, b] })
+    expect(await done).toEqual({
+      cancelled: false,
+      files: [
+        { name: 'b.csv', format_id: 'csv', bytes: b },
+        { name: 'a.csv', format_id: 'csv', bytes: a },
+      ],
+    })
+  })
+
+  it('answers a cancelled open as it came', async () => {
+    const t = start()
+    const done = t.hew.files.open({ formats: ['csv'] })
+    t.reply({ result: { cancelled: true } })
+    expect(await done).toEqual({ cancelled: true })
+  })
+
+  it('rejects every wrapper with a HewRefusal of the refusal Hew answered', async () => {
+    const t = start()
+    for (const run of [
+      () => t.hew.files.saveTarget({ suggested_name: 'a', formats: ['csv'] }),
+      () => t.hew.files.write('tok', 'a'),
+      () => t.hew.files.open({ formats: ['csv'] }),
+      () => t.hew.clipboard.readText(),
+      () => t.hew.clipboard.writeText('a'),
+    ]) {
+      const done = run()
+      t.refuse('files_token_invalid')
+      const failed = (await done.catch((e: unknown) => e)) as HewRefusal
+      expect(failed).toBeInstanceOf(HewRefusal)
+      expect(failed.name).toBe('files_token_invalid')
+      expect(failed.explanation).toBe('No.')
+    }
   })
 })

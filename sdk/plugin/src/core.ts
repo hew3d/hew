@@ -21,28 +21,21 @@ import {
   type StorageScope,
   type UnloadReason,
 } from './protocol'
+import { HewRefusal } from './refusal'
+import { createRealmState } from './realmState'
+import { createUnits, type HewUnits } from './units'
+import { createSurfaceHub, type Surfaces } from './surfaces'
 
-/** A refusal a command handler answers with: `throw new HewRefusal(name,
- *  explanation, detail)`. `name` is snake_case and is what the caller
- *  branches on. */
-export class HewRefusal extends Error {
-  readonly explanation: string
-  readonly detail: unknown
-  constructor(name: string, explanation: string, detail?: unknown) {
-    super(explanation)
-    if (!/^[a-z][a-z0-9_]{0,63}$/.test(name)) {
-      throw new TypeError(`HewRefusal: "${String(name).slice(0, 80)}" is not a snake_case refusal name`)
-    }
-    this.name = name
-    this.explanation = String(explanation)
-    this.detail = detail === undefined ? null : detail
-  }
-}
+export { HewRefusal }
 
 /** What a command handler is given beside its params. */
 export interface HandlerContext {
   /** Who called the command (`identity`, `plugin`, `app`). */
   caller: unknown
+  /** `user` when the person's click on one of the plugin's actions (a menu
+   *  item, a toolbar button, a palette entry) started this command; null
+   *  otherwise. Hew says so, not the caller. */
+  origin: 'user' | null
   /** Aborts when the caller cancels, the call times out, or the plugin stops. */
   signal: AbortSignal
   /** Reports how far along the command is (0 to 1, or null when unknown). */
@@ -73,14 +66,35 @@ export interface StorageArea {
   onChange(fn: (keys: string[]) => void): () => void
 }
 
+export type SaveTargetResult = { cancelled: true } | { cancelled: false; token: string; format_id: string }
+export type OpenFilesResult = { cancelled: true } | { cancelled: false; files: { name: string; format_id: string; bytes: ArrayBuffer }[] }
+
+export interface Files {
+  saveTarget(opts: { suggested_name: string; formats: string[] }): Promise<SaveTargetResult>
+  /** An `ArrayBuffer` is moved to Hew (it is empty after the call); a
+   *  view's bytes are copied; text is written as UTF-8. */
+  write(token: string, data: ArrayBuffer | ArrayBufferView | string): Promise<{ saved: true }>
+  open(opts: { formats: string[]; multiple?: boolean }): Promise<OpenFilesResult>
+}
+
+export interface Clipboard {
+  readText(): Promise<string>
+  writeText(text: string): Promise<void>
+}
+
 /** The `hew` global a plugin sees. */
 export interface Hew {
-  /** Resolves once the host has introduced itself; `plugin`, `locale` and
-   *  `theme` are null before. */
+  /** Resolves once the host has introduced itself and told the units and
+   *  theme; `plugin`, `locale` and `theme` are null before it says hello. */
   readonly ready: Promise<void>
   readonly plugin: PluginInfo | null
   readonly locale: string | null
   readonly theme: 'light' | 'dark' | null
+  onThemeChange(fn: (theme: 'light' | 'dark') => void): () => void
+  /** The person's length format, precision and locale. */
+  readonly units: HewUnits
+  /** The plugin's open windows. */
+  readonly surfaces: Surfaces
   readonly api: HewApiClient
   transact(commands: unknown[], opts?: { label?: string; expect?: number; coalesce?: string }): Promise<unknown>
   commit(fn: (doc: unknown) => unknown[] | Promise<unknown[]>, opts?: { label?: string }): Promise<unknown>
@@ -93,6 +107,11 @@ export interface Hew {
    *  `document_changed`, with nothing read or written. */
   readonly storage: StorageArea & { readonly document: StorageArea }
   readonly assets: { bytes(path: string): Promise<ArrayBuffer>; url(path: string): Promise<string> }
+  /** Files the person chooses (`files` permission). The plugin never sees
+   *  a path. A refusal rejects with a `HewRefusal`. */
+  readonly files: Files
+  /** The clipboard's text (`clipboard` permission). */
+  readonly clipboard: Clipboard
   readonly lifecycle: {
     /** `unload`: the realm is stopping, with the reason (`disable`,
      *  `reload`, `window_closed`, `idle`). A handler may return a promise;
@@ -110,8 +129,8 @@ export interface Hew {
 }
 
 export interface RuntimeEnv {
-  /** Sends one message to the host. */
-  post(message: RealmToHost): void
+  /** Sends one message to the host, moving what `transfer` lists. */
+  post(message: RealmToHost, transfer?: Transferable[]): void
   /** The console the plugin's own calls go to before they are mirrored. */
   console: Pick<Console, ConsoleLevel>
   now(): number
@@ -119,7 +138,8 @@ export interface RuntimeEnv {
 
 export interface Runtime {
   hew: Hew
-  receive(message: unknown): void
+  /** `ports` is the message's transfer list. */
+  receive(message: unknown, ports?: readonly MessagePort[]): void
   /** Reports an error nothing caught (the Worker's `error` event). */
   reportError(message: string, stack?: string): void
 }
@@ -215,10 +235,14 @@ export function createRuntime(env: RuntimeEnv): Runtime {
   })
 
   // Until the host has said hello, everything waits here, in order.
-  let outbox: RealmToHost[] | null = []
-  const send = (message: RealmToHost): void => {
-    if (outbox !== null) outbox.push(message)
-    else env.post(message)
+  let outbox: { message: RealmToHost; transfer?: Transferable[] }[] | null = []
+  const post = (message: RealmToHost, transfer?: Transferable[]): void => {
+    if (transfer === undefined) env.post(message)
+    else env.post(message, transfer)
+  }
+  const send = (message: RealmToHost, transfer?: Transferable[]): void => {
+    if (outbox !== null) outbox.push({ message, transfer })
+    else post(message, transfer)
   }
 
   // ------------------------------------------------------------ console
@@ -252,6 +276,13 @@ export function createRuntime(env: RuntimeEnv): Runtime {
     send(out)
   }
 
+  // ----------------------------------------------------- units and theme
+  const realmState = createRealmState((what, e) => mirror('error', [`${what} threw`, e]))
+  const surfaces = createSurfaceHub()
+  const markReadyWhenComplete = (): void => {
+    if (info !== null && realmState.complete()) markReady()
+  }
+
   // ---------------------------------------------------------------- bus
   const pendingBus = new Map<string | number, { resolve(r: JsonRpcResponse): void; reject(e: unknown): void }>()
   let lastGeneration: number | undefined
@@ -273,7 +304,8 @@ export function createRuntime(env: RuntimeEnv): Runtime {
     return lastEntered !== undefined && openForwards.has(lastEntered) ? lastEntered : undefined
   }
 
-  const dispatch = (request: JsonRpcRequest): Promise<JsonRpcResponse> => {
+  /** Sends one request; with `bytes`, as `bus_bytes`, which moves them. */
+  const dispatch = (request: JsonRpcRequest, bytes?: ArrayBuffer): Promise<JsonRpcResponse> => {
     const frame = JSON.stringify(request)
     if (frame.length > RUNTIME_LIMITS.frameChars) {
       return Promise.reject(new RangeError(`the request to ${request.method} is too large to send`))
@@ -281,16 +313,69 @@ export function createRuntime(env: RuntimeEnv): Runtime {
     return new Promise((resolve, reject) => {
       pendingBus.set(request.id, { resolve, reject })
       const forward = activeForward()
-      send(forward === undefined ? { t: 'bus', frame } : { t: 'bus', forward, frame })
+      const named = forward === undefined ? {} : { forward }
+      if (bytes === undefined) send({ t: 'bus', ...named, frame })
+      else send({ t: 'bus_bytes', ...named, frame, bytes }, [bytes])
     })
   }
-  const api = new HewApiClient({ dispatch })
+  const api = new HewApiClient({ dispatch: (request) => dispatch(request) })
 
   let directId = 0
   const call = async (method: string, params: unknown): Promise<unknown> => {
     const response = await dispatch({ jsonrpc: '2.0', id: `h${++directId}`, method, params })
     if (response.error) throw new HewApiError(response.error)
     return response.result
+  }
+
+  // -------------------------------------------- hew.files, hew.clipboard
+  /** `call` for the hand-written wrappers: a refusal rejects as a
+   *  `HewRefusal`; any other failure as the client's `HewApiError`. */
+  const wrapped = async (method: string, params: unknown, bytes?: ArrayBuffer): Promise<unknown> => {
+    const response = await dispatch({ jsonrpc: '2.0', id: `h${++directId}`, method, params }, bytes)
+    if (response.error === undefined) return response.result
+    const data = response.error.data as { refusal?: unknown; explanation?: unknown; detail?: unknown } | undefined
+    if (typeof data?.refusal !== 'string') throw new HewApiError(response.error)
+    throw new HewRefusal(data.refusal, typeof data.explanation === 'string' ? data.explanation : response.error.message, data.detail)
+  }
+  const encode = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer
+  /** What `hew.files.write` sends: the plugin's own buffer, a copy of a
+   *  view's range, or text as UTF-8. */
+  const fileData = (data: unknown): ArrayBuffer => {
+    if (typeof data === 'string') return encode(data)
+    if (Object.prototype.toString.call(data) === '[object ArrayBuffer]') return data as ArrayBuffer
+    if (ArrayBuffer.isView(data)) return new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)).buffer
+    throw new TypeError('file data is an ArrayBuffer, a view of one, or text')
+  }
+  const files: Files = {
+    saveTarget: async (opts) => (await wrapped('hew.files.save_target', opts)) as SaveTargetResult,
+    write: async (token, data) => (await wrapped('hew.files.write', { token }, fileData(data))) as { saved: true },
+    open: async (opts) => (await wrapped('hew.files.open', opts)) as OpenFilesResult,
+  }
+  const clipboard: Clipboard = {
+    readText: async () => ((await wrapped('hew.clipboard.read_text', {})) as { text: string }).text,
+    writeText: async (text) => {
+      if (typeof text !== 'string') throw new TypeError('clipboard text is a string')
+      await wrapped('hew.clipboard.write_text', {}, encode(text))
+    },
+  }
+  /** The reply to `hew.files.open`, whose files name their bytes by index
+   *  into `buffers`. */
+  const onBusBytesReply = (frame: string, buffers: ArrayBuffer[]): void => {
+    let parsed: { id?: unknown; result?: { files?: { name: string; format_id: string; buffer: number }[] } }
+    try {
+      parsed = JSON.parse(frame) as typeof parsed
+    } catch {
+      return
+    }
+    if (typeof parsed.id !== 'string' && typeof parsed.id !== 'number') return
+    const waiter = pendingBus.get(parsed.id)
+    if (waiter === undefined) return
+    pendingBus.delete(parsed.id)
+    const result = {
+      ...parsed.result,
+      files: (parsed.result?.files ?? []).map(({ name, format_id, buffer }) => ({ name, format_id, bytes: buffers[buffer] })),
+    }
+    waiter.resolve({ ...parsed, result } as unknown as JsonRpcResponse)
   }
 
   const eventListeners = new Map<string, Set<(params: unknown) => void>>()
@@ -484,6 +569,7 @@ export function createRuntime(env: RuntimeEnv): Runtime {
     }
     const ctx: HandlerContext = {
       caller,
+      origin: m.origin === 'user' ? 'user' : null,
       signal: controller.signal,
       progress(fraction, label) {
         if (!openForwards.has(m.id)) return
@@ -527,7 +613,7 @@ export function createRuntime(env: RuntimeEnv): Runtime {
 
   // ------------------------------------------------------------ receive
   let unloading = false
-  const receive = (message: unknown): void => {
+  const receive = (message: unknown, ports?: readonly MessagePort[]): void => {
     if (typeof message !== 'object' || message === null) return
     const m = message as HostToRealm
     switch (m.t) {
@@ -558,15 +644,32 @@ export function createRuntime(env: RuntimeEnv): Runtime {
         env.post({ t: 'hello_ack' })
         const queued = outbox ?? []
         outbox = null
-        for (const q of queued) {
+        for (const { message: q, transfer } of queued) {
           if (q.t === 'storage' && q.scope === 'document' && q.epoch === undefined) q.epoch = documentEpoch
-          env.post(q)
+          post(q, transfer)
         }
-        markReady()
+        markReadyWhenComplete()
         return
       }
+      case 'units':
+        realmState.receiveUnits(m)
+        markReadyWhenComplete()
+        return
+      case 'theme':
+        realmState.receiveTheme(m)
+        markReadyWhenComplete()
+        return
+      case 'surface_open':
+        if (!unloading && ports?.length === 1) surfaces.open(m.window, m.surface, ports[0])
+        return
+      case 'surface_gone':
+        surfaces.gone(m.surface)
+        return
       case 'bus':
         onBusFrame(m.frame)
+        return
+      case 'bus_bytes':
+        onBusBytesReply(m.frame, m.buffers)
         return
       case 'forward':
         onForward(m)
@@ -608,6 +711,7 @@ export function createRuntime(env: RuntimeEnv): Runtime {
         if (unloading) return
         unloading = true
         for (const [, entry] of openForwards) entry.controller.abort()
+        surfaces.closeAll()
         const waits: Promise<unknown>[] = []
         for (const fn of unloadListeners) {
           try {
@@ -693,8 +797,11 @@ export function createRuntime(env: RuntimeEnv): Runtime {
       return info?.locale ?? null
     },
     get theme() {
-      return info?.theme ?? null
+      return realmState.theme() ?? info?.theme ?? null
     },
+    onThemeChange: (fn) => realmState.onThemeChange(fn),
+    units: createUnits(realmState),
+    surfaces: surfaces.api,
     api,
     transact(commands, opts = {}) {
       const params: Record<string, unknown> = { commands }
@@ -765,6 +872,8 @@ export function createRuntime(env: RuntimeEnv): Runtime {
         return URL.createObjectURL(new Blob([bytes]))
       },
     },
+    files,
+    clipboard,
     lifecycle: {
       on(event: 'unload' | 'grant' | 'document', fn: (arg: never) => unknown) {
         if (typeof fn !== 'function') return

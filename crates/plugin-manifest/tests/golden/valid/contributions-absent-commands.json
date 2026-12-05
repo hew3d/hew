@@ -1,0 +1,9 @@
+{
+  "manifest": 1, "id": "com.example.shapes", "name": "Shapes", "version": "1.0.0", "api": 1, "main": "main.js",
+  "contributes": {
+    "actions": [{"id": "open", "label": "Open", "command": "ui.open:w"}],
+    "toolbars": [{"id": "t", "label": "T", "items": []}],
+    "menus": {"plugin": [{"submenu": "Empty", "items": []}, "open"]},
+    "windows": [{"id": "w", "title": "W", "html": "w.html"}]
+  }
+}

@@ -43,7 +43,7 @@ import { shortcutLabel } from '../keymap/keymap'
  * module registers for that group; the per-item `insert-library:<file>`
  * entries live entirely in App.tsx, the same way `jump-node:`/`jump-tag:`
  * do for 'Model'. */
-export type PaletteGroup = 'Tools' | 'Actions' | 'Model' | 'Library'
+export type PaletteGroup = 'Tools' | 'Actions' | 'Model' | 'Library' | 'Extra'
 
 /** The selection-gated enablement flags App.tsx computes (`menuGates` — the
  * same flags that grey out the Edit menu items and drive the native menu's
@@ -105,6 +105,11 @@ export interface PaletteEntry {
   /** Set on Tools entries: the tool's ID (its `ToolName`), so callers can
    * pick the icon without matching on the translated `label`. */
   toolName?: ToolName
+  /** A `data:` URL drawn as the row's icon, only ever as an `<img>`. An
+   *  `Extra` entry without one gets a generic icon. */
+  icon?: string
+  /** A short name tag drawn on the row. */
+  chip?: string
 }
 
 const TOOL_ACTION_ID = Object.fromEntries(TOOL_REGISTRY.map((t) => [t.name, t.actionId])) as Record<ToolName, string>

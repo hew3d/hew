@@ -7,6 +7,13 @@
  *
  * What it does, and nothing more:
  *
+ *  0. Makes the desktop shell's bridge inert in the frame and poisons
+ *     WebRTC there (`frameLock.ts`), and in a window's frame `Worker` and
+ *     `SharedWorker` too, and gates its page's focus calls (`focusGate.ts`),
+ *     before any plugin code runs; where a bridge is
+ *     present and a lock did not take, or a WebRTC or Worker lock did not
+ *     take anywhere, it answers the boot or the window's start with that
+ *     failure.
  *  1. Posts `{ hew: 'ready', nonce }` to the parent page.
  *  2. Takes the control port from the parent's `{ hew: 'port', nonce }`
  *     message (only from `window.parent`, only with the right nonce).
@@ -16,19 +23,50 @@
  *     `{ t: 'booted' }`.
  *  4. Reports the Worker's uncaught errors on the control port.
  *
- * The runtime and `main` are one blob because the realm Worker inherits the
- * page's policy, whose `script-src` has no `blob:`: a Worker cannot
- * `importScripts` or `import()` a second blob, only be constructed from one
- * (`worker-src blob:`). Nothing here evaluates code in the frame itself.
+ * The runtime and `main` are one blob, so the Worker needs nothing but its
+ * own construction (`worker-src blob:`). Nothing here evaluates code in the
+ * frame itself.
+ *
+ * A frame whose `hew-realm` is `surface` is a plugin window's: the boot
+ * script's surface mode (`surface.ts`) runs its page in the frame.
  */
+
+import { gateFocus, type FocusGate } from './focusGate'
+import { lockFrame, lockWorkers, RTC } from './frameLock'
+import { bootSurface } from './surface'
 
 declare const __HEW_RUNTIME__: string
 
 ;(() => {
   'use strict'
+  // Step 0, before anything else and whatever the frame turns out to be:
+  // the shell's bridge is made inert and WebRTC poisoned (frameLock.ts).
+  const lock = lockFrame(window)
   const meta = (name: string): string => document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? ''
+  const kind = meta('hew-realm')
+  // A window's frame poisons the Worker constructors too, still before any
+  // plugin code runs.
+  const workers = kind === 'surface' ? lockWorkers(window) : []
+  // And holds the page's own focus, select and dialog calls while the
+  // person is not using the window (R50).
+  const focus: FocusGate | null = kind === 'surface' ? gateFocus(window) : null
+  // Where a lock that matters here did not take, the frame answers its
+  // start with that failure and runs no plugin code: the bridge's where
+  // there is a bridge, WebRTC's and the Workers' everywhere.
+  const gated = focus?.failed ?? []
+  const failed = [...lock.failed, ...workers, ...gated]
+  const refused =
+    (lock.bridge && failed.length > 0) || lock.failed.some((name) => RTC.includes(name)) || workers.length > 0 || gated.length > 0
+      ? `the plugin frame could not be locked (${failed.join(', ')}), so the plugin did not start`
+      : null
+
   const nonce = meta('hew-nonce')
-  if (!/^[0-9a-f]{32}$/.test(nonce) || meta('hew-realm') !== 'background') return
+  if (!/^[0-9a-f]{32}$/.test(nonce)) return
+  if (kind === 'surface') {
+    bootSurface(nonce, refused, focus)
+    return
+  }
+  if (kind !== 'background') return
 
   let control: MessagePort | null = null
   const fail = (message: unknown): void => {
@@ -41,6 +79,10 @@ declare const __HEW_RUNTIME__: string
     if (!(m.code instanceof ArrayBuffer) || ev.ports.length !== 1) return
     // Once: a second boot message is ignored.
     control.onmessage = null
+    if (refused !== null) {
+      fail(refused)
+      return
+    }
     let main: string
     try {
       main = new TextDecoder('utf-8', { fatal: true }).decode(m.code)

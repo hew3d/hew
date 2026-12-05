@@ -502,6 +502,70 @@ describe('one question per change', () => {
     expect(inst.setEnabled).not.toHaveBeenCalled()
   })
 
+  /** The web confirms name the plugin by its id too, in small type: the
+   *  name is the plugin's own choice. */
+  const expectId = (confirm: HTMLElement, id: string): void => {
+    const lines = confirm.querySelectorAll<HTMLElement>('[data-consent="id"]')
+    expect(lines).toHaveLength(1)
+    expect(lines[0].textContent).toContain(id)
+    expect(parseFloat(lines[0].style.fontSize)).toBeLessThan(13)
+  }
+
+  it('on the web, the turn-on question shows the plugin id', async () => {
+    const { inst } = off('web')
+    render(<PluginsPane installer={inst} />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
+    expectId(await screen.findByRole('dialog'), 'com.example.one')
+  })
+
+  it('on the web, the uninstall question shows the plugin id', async () => {
+    const { inst } = fake([row('com.example.one', 'One')])
+    render(<PluginsPane installer={inst} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Uninstall' }))
+    expectId(screen.getByRole('group', { name: 'Uninstall One?' }), 'com.example.one')
+  })
+
+  it('on the web, the rollback question shows the plugin id', async () => {
+    const { inst } = fake([row('com.example.one', 'One', { version: '2.0.0' }, { previous_version: '1.0.0' })])
+    Object.assign(inst, {
+      previous: vi.fn(async () => ({
+        installed: installed('com.example.one', { version: '1.0.0' }),
+        manifest: { id: 'com.example.one', name: 'One', version: '1.0.0', permissions: [] },
+      })),
+    })
+    render(<PluginsPane installer={inst} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
+    expectId(await screen.findByRole('group', { name: 'Go back to 1.0.0?' }), 'com.example.one')
+    expect(inst.rollback).not.toHaveBeenCalled()
+  })
+
+  it('on the web, the turn-on and rollback questions say when a plugin shows its own windows', async () => {
+    const windows = { contributes: { windows: [{ id: 'main', title: 'Main', html: 'ui.html' }] } }
+    const shows = row('com.example.one', 'One', { enabled: false, version: '2.0.0' }, { previous_version: '1.0.0' }) as Extract<Listed, { kind: 'installed' }>
+    const { inst } = fake([{ ...shows, manifest: { ...shows.manifest, permissions: [], ...windows } }])
+    Object.assign(inst, {
+      previous: vi.fn(async () => ({
+        installed: installed('com.example.one', { version: '1.0.0' }),
+        manifest: { id: 'com.example.one', name: 'One', version: '1.0.0', permissions: [], ...windows },
+      })),
+    })
+    render(<PluginsPane installer={inst} />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Shows its own windows and panels')).toHaveAttribute('data-consent', 'windows')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Roll back to 1.0.0' }))
+    const ask = await screen.findByRole('group', { name: 'Go back to 1.0.0?' })
+    expect(within(ask).getByText('Shows its own windows and panels')).toHaveAttribute('data-consent', 'windows')
+  })
+
+  it('on the web, a plugin with no window is asked about with no windows line', async () => {
+    const { inst } = off('web')
+    render(<PluginsPane installer={inst} />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
+    expect((await screen.findByRole('dialog')).querySelector('[data-consent="windows"]')).toBeNull()
+  })
+
   it('on the web, Turn On turns the plugin on; turning off asks nothing', async () => {
     const { inst, set } = off('web')
     render(<PluginsPane installer={inst} />)
@@ -1312,9 +1376,9 @@ describe('PluginsPane: the detail page', () => {
       await waitFor(() => expect(screen.getByText('Nothing printed yet.')).toBeInTheDocument())
       // Only the view: the data was not touched and a later line shows.
       expect(fd.data.console).toHaveBeenCalled()
-      fd.setLines([{ at: 4000, level: 'log', text: 'later' }, { at: 3000, level: 'error', text: 'old' }])
+      fd.setLines([{ at: 4000, level: 'log', text: 'later' }, { at: 3000, level: 'error', text: '<img src=x onerror=alert(1)> boom' }])
       expect(await screen.findByText('later')).toBeInTheDocument()
-      expect(screen.queryByText('old')).toBeNull()
+      expect(screen.queryByText('<img src=x onerror=alert(1)> boom')).toBeNull()
     })
 
     it('keeps Clear view across a tab switch and hides only what was showing, even a line with the same time', async () => {
@@ -1342,6 +1406,70 @@ describe('PluginsPane: the detail page', () => {
       expect(await screen.findByText('same ms')).toBeInTheDocument()
       expect(screen.queryByText('b')).toBeNull()
       expect(screen.queryByText('a')).toBeNull()
+    })
+
+    const openConsole = async (fd: ReturnType<typeof fakeData>): Promise<void> => {
+      render(<PluginsPane installer={fake([row('com.example.one', 'One')]).inst} data={fd.data} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Details of One' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Console' }))
+      await screen.findByLabelText('Console lines, newest first')
+    }
+    const shownText = (): string[] =>
+      Array.from(document.querySelectorAll('[data-plugin-console] li code'), (c) => c.textContent ?? '')
+
+    it('Clear view never hides a newer line that shares the cleared time after an older one has left the list', async () => {
+      const fd = fakeData('web')
+      fd.setLines([
+        { at: 3000, level: 'log', text: 'b' },
+        { at: 3000, level: 'log', text: 'a' },
+      ])
+      await openConsole(fd)
+      fireEvent.click(screen.getByRole('button', { name: 'Clear view' }))
+      await waitFor(() => expect(screen.getByText('Nothing printed yet.')).toBeInTheDocument())
+      // The list is bounded: 'a' drops off as 'c' arrives, in the same
+      // millisecond, so as many lines have that time as before.
+      fd.setLines([
+        { at: 3000, level: 'log', text: 'c' },
+        { at: 3000, level: 'log', text: 'b' },
+      ])
+      await waitFor(() => expect(shownText()).toEqual(['c']))
+      // And when every cleared line has dropped off.
+      fd.setLines([
+        { at: 3000, level: 'log', text: 'e' },
+        { at: 3000, level: 'log', text: 'd' },
+      ])
+      await waitFor(() => expect(shownText()).toEqual(['e', 'd']))
+    })
+
+    it('Clear view hides only the lines it cleared: one printed afterwards shows even if its clock reads earlier', async () => {
+      const fd = fakeData('web')
+      fd.setLines([
+        { at: 3000, level: 'log', text: 'newest' },
+        { at: 1000, level: 'log', text: 'oldest' },
+      ])
+      await openConsole(fd)
+      fireEvent.click(screen.getByRole('button', { name: 'Clear view' }))
+      await waitFor(() => expect(screen.getByText('Nothing printed yet.')).toBeInTheDocument())
+      // Printed after the clear, after the computer's clock was set back.
+      fd.setLines([
+        { at: 2000, level: 'log', text: 'after the clock moved' },
+        { at: 3000, level: 'log', text: 'newest' },
+        { at: 1000, level: 'log', text: 'oldest' },
+      ])
+      await waitFor(() => expect(shownText()).toEqual(['after the clock moved']))
+    })
+
+    it('Clear view tells two identical lines apart by how many it cleared, and can be used again', async () => {
+      const fd = fakeData('web')
+      const tick = { at: 3000, level: 'log' as const, text: 'tick' }
+      fd.setLines([{ ...tick }])
+      await openConsole(fd)
+      fireEvent.click(screen.getByRole('button', { name: 'Clear view' }))
+      await waitFor(() => expect(screen.getByText('Nothing printed yet.')).toBeInTheDocument())
+      fd.setLines([{ ...tick }, { ...tick }])
+      await waitFor(() => expect(shownText()).toEqual(['tick']))
+      fireEvent.click(screen.getByRole('button', { name: 'Clear view' }))
+      await waitFor(() => expect(screen.getByText('Nothing printed yet.')).toBeInTheDocument())
     })
 
     it('says when nothing was printed, and when the console could not be read', async () => {

@@ -8,6 +8,9 @@
 //! - `app/src/api/hewApi.gen.ts` — the TypeScript client SDK.
 //! - `docs/API_REFERENCE.gen.md` — the published API reference.
 //!
+//! and for `app/src/api/pureReads.gen.ts`, the app's copy of the commands
+//! the registry declares pure reads.
+//!
 //! Mirrors `refusal_copy.gen.rs`'s own REGENERATE pattern
 //! (`app/src/kernelErrorsDump.test.ts`): a plain `cargo test -p api` only
 //! ASSERTS the committed files match a fresh generation; setting
@@ -17,7 +20,9 @@
 //!
 //!   REGENERATE_API_ARTIFACTS=1 cargo test -p api --test generate_artifacts
 
-use api::codegen::{generate_api_reference, generate_plugin_sdk_types, generate_ts_sdk};
+use api::codegen::{
+    generate_api_reference, generate_plugin_sdk_types, generate_pure_reads, generate_ts_sdk,
+};
 use api::registry::Registry;
 use std::path::{Path, PathBuf};
 
@@ -66,6 +71,12 @@ fn ts_sdk_regenerates_byte_identically() {
     let registry = Registry::reference();
     let fresh = generate_ts_sdk(&registry);
     check_or_write(&repo_root().join("app/src/api/hewApi.gen.ts"), &fresh);
+}
+
+#[test]
+fn pure_read_list_regenerates_byte_identically() {
+    let fresh = generate_pure_reads(&Registry::reference());
+    check_or_write(&repo_root().join("app/src/api/pureReads.gen.ts"), &fresh);
 }
 
 #[test]
@@ -149,6 +160,10 @@ fn committed_artifacts_ignore_plugin_commands() {
         .expect("fixture registers");
     let bare = Registry::reference();
     assert_eq!(generate_ts_sdk(&with_plugin), generate_ts_sdk(&bare));
+    assert_eq!(
+        generate_pure_reads(&with_plugin),
+        generate_pure_reads(&bare)
+    );
     assert_eq!(
         generate_api_reference(&with_plugin),
         generate_api_reference(&bare)

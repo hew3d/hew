@@ -81,8 +81,9 @@ JSON, UTF-8, no comments. Every host reads it through the same function,
 `plugin_manifest::parse`, in `crates/plugin-manifest` (pure: `serde` and
 `semver`, no I/O). Unknown keys are refused anywhere in the typed parts
 of the manifest, so a typo cannot silently drop a field; the
-`contributes` members other than `commands`, `presave` and `events` are
-read as opaque JSON until the parts that use them land.
+`contributes` members `tools`, `hud`, `panels`, `viewportSurfaces`,
+`sheets`, `dialogSlots`, `settings` and `printPages` are read as opaque
+JSON until the parts that use them land.
 
 ```json
 {
@@ -131,7 +132,7 @@ read as opaque JSON until the parts that use them land.
 | `data` | optional `{ version, migrate? }`: `version` (default 1) stamps the documents the plugin writes into; `migrate` names the command that upgrades older data |
 | `locales` | optional `{ default, catalogs }`; `catalogs` is a package path to a directory (it may end in `/`) |
 | `agent` | optional `{ notes }`: a package path to a markdown file of at most 4 KiB, shown to agents as untrusted plugin text |
-| `contributes` | optional; `commands`, `presave` and `events` are validated now, every other member is opaque for now |
+| `contributes` | optional; `commands`, `presave`, `events`, `actions`, `toolbars`, `menus`, `windows`, `exportFormats` and `importFormats` are validated now, every other member is opaque for now |
 | `contributes.events` | optional; 1 to 32 distinct event names from the table in "Events" (`document_changed`, `selection_changed`, ...): the events that start the plugin when `activation` includes `on_event` (see "How a plugin runs"). An unknown, repeated or surplus name makes the file `manifest_malformed`, as an unknown activation value does |
 
 **The `hew` range and preview builds.** The range is checked against the
@@ -167,6 +168,43 @@ object); `permission` is one of `model.read`, `model.write`,
 permission a caller needs. A plugin command cannot demand a documents or
 network permission of its callers.
 
+### Actions, toolbars, menus, windows and formats
+
+`menus` is an object; the other five are lists of objects. An absent key
+is empty, `null` is refused, and so is any key not listed here (a `?`
+marks an optional one). An id is `[a-z0-9][a-z0-9-]{0,63}` and is unique
+within its own list. A text is a string or a per-locale object, never a
+`{ "$t": key }` (nor is a command's `label`). A label or title is 1 to 64
+characters, a description 1 to 200, in every language. The text shown is
+the one under the host's exact locale tag, else under `en`, else under the
+first key in code-point order. A local command id is the `id` of an entry
+in `contributes.commands`.
+
+| Point | Shape |
+|---|---|
+| `actions` (at most 128) | `{ id, label, description?, icon?, command, args?, when? }`. `icon` is a package path ending in `.svg`, or `{ light, dark }` of two. `command` is a local command id, `ui.open:<window id>` for a declared window, or `tool.activate:<tool id>` or `tool.toggle:<tool id>` (the tool id is checked for form only). `args` is an object, default `{}`: the command's params, or the window's. `when` is a clause of at most 512 bytes; the cases it follows are `crates/plugin-manifest/tests/golden/when-cases.json`. The parser refuses a clause that breaks the grammar or compares unlike types, and never evaluates one; the app does. There is no `shortcut` |
+| `toolbars` (at most 16) | `{ id, label, items }`: 0 to 32 items, each a declared action id or `tool:<tool id>`. No separators |
+| `menus` | root name to a list of at most 64 entries. The roots are `file`, `edit`, `object`, `view`, `draw`, `tools`, `camera`, `window`, `help`, `plugin`, `context`, `dock`, `shop.document` and `shop.settings`. An entry is a declared action id, `tool:<tool id>`, `"-"` for a separator, or `{ submenu, items }`, one level deep, with at most 64 items. No list starts or ends with a separator or holds two in a row |
+| `windows` (at most 16) | `{ id, title, html, min?, default? }`: `html` is a package path; `min` and `default` are `[width, height]`, each side 48 to 4096, and `default` is at least `min` on each side. A window opens at `default`, or at 480 by 360 raised to `min` |
+| `exportFormats` (at most 32) | `{ id, label, extension, command? }`: `extension` is `[a-z0-9]{1,8}`; `command` is a local command id |
+| `importFormats` (at most 32) | `{ id, label, extensions, command? }`: 1 to 8 extensions, none repeated, each as above |
+
+No format may name the extension of a program: `exe bat cmd com scr msi
+msp ps1 psm1 sh bash zsh app command jar vbs vbe js jse wsf wsh hta pif cpl
+msc reg scf url lnk dll dylib so terminal tool pkg desktop`.
+
+Three things a manifest written from an older description gets wrong. A
+window has no `popout`, `multi` or `webgl` key; each is refused as an
+unknown key. A text is never `{ "$t": key }`. And the two id forms differ:
+an action, toolbar, window or format id may hold hyphens and no dots
+(`open-cutlist`), while a command id is dotted parts of lowercase letters,
+digits and underscores with no hyphens (`parts.export_csv`).
+
+A manifest that fails any of these checks is not loaded. Settings ▸ Plugins
+lists the plugin as one Hew cannot read, with the reason, and
+`hew.plugin.list` reports the state `unreadable`. Installing a corrected
+package over it works and keeps the plugin's saved data.
+
 ### Validation order
 
 `parse` checks in this order and reports the first failure, so a file
@@ -200,6 +238,34 @@ with several defects always reports the same one:
     Windows device name as the first label); then a repeated id is
     `duplicate_requirement`; then the plugin's own id is
     `self_requirement`.
+11. Every command's `label`: `localization_key_unsupported` for a `$t`
+    key.
+
+In the lists of steps 12, 13 and 15 to 17, every id is checked first
+(`invalid_contribution_id`), then repeats (`duplicate_contribution`),
+then the count (`too_many_contributions`), then each entry in turn. A
+text is checked for `$t` (`localization_key_unsupported`), then for its
+length (`text_too_long`). A `tool:` item is checked for the form of its
+tool id (`invalid_contribution_id`); any other item must be a declared
+action (`unknown_item`).
+
+12. `actions`: `label`, `description`, `icon` (`manifest_invalid_path`,
+    then `icon_not_svg`; `light` before `dark`), `command`
+    (`unknown_target`, or `invalid_contribution_id` for a tool id),
+    `when` (`when_invalid`).
+13. `toolbars`: `label`, the item count (`too_many_contributions`), each
+    item.
+14. `menus`: every root name in key order (`unknown_menu_root`); then,
+    root by root, the entry count, each entry (for a submenu its label,
+    item count, items, then separators), then the root list's separators
+    (`menu_separator_misplaced`).
+15. `windows`: `title`, `html` (`manifest_invalid_path`), `min`,
+    `default`, then `default` against `min` (`window_size_invalid`).
+16. `exportFormats`: `label`, `extension` (`invalid_extension`, then
+    `executable_extension`), `command` (`unknown_target`).
+17. `importFormats`: as step 16, with the number of extensions and then
+    repeats (`invalid_extension`) checked before the extensions, each in
+    turn.
 
 Every error name above comes with a one-sentence explanation a person
 can act on (`ManifestError::explanation`).
@@ -273,6 +339,18 @@ being one of its declared refusals; the caller sees `-32000` with the
 refusal named `<plugin-id>.<name>` and the plugin's own explanation, so
 a plugin's refusal can never pass for one of Hew's.
 
+**A read-only command cannot change the model.** While a plugin has a
+`read_only` command running and no `mutating` command running, every call
+it makes that would change the document is refused `-32001` with
+`{refusal: "read_only_forward"}`. That holds for the command's own handler
+and for anything else the plugin does meanwhile: a timer, an event
+listener, a window handler. Catch the refusal and try again once the
+command has ended, or make the change inside a `mutating` command; a
+handler that lets the refusal escape stops the plugin. While one of the
+plugin's `mutating` commands runs, writes are allowed and join that
+command's undo entry. Saving, exporting and changing the selection or the
+view are not model changes and are not refused.
+
 **MCP.** `hew-cli mcp`'s `hew_query` tool admits every command that does
 not change the document: the commands whose class is `read_only` (a
 plugin's `read_only` commands included), plus `hew.view.snapshot`,
@@ -296,7 +374,9 @@ the plugin answers (HEW_API.md §6.1). What a handler can rely on:
 - **One undo entry.** Every envelope the plugin sends while serving the
   command commits as part of the compound; when the handler returns, all
   of it is one entry in the user's history, labeled with the command's
-  `label` (or its name) and attributed to the plugin (`plugin:<id>`). A
+  `label` (else the `label` of the handler's first transaction that has
+  one, as `hew.commit(fn, { label })` gives, else the command's name) and
+  attributed to the plugin (`plugin:<id>`). A
   handler that commits nothing adds no entry.
 - **Nobody else writes meanwhile.** While the compound is open the user's
   edits are refused, and every other client's frames (socket clients,
@@ -305,7 +385,9 @@ the plugin answers (HEW_API.md §6.1). What a handler can rely on:
   forward they serve; one stamped for any other forward waits, or is
   refused `-32000` `document_busy` if it reaches the dispatcher. Opening,
   creating, reverting, or closing a document is refused `document_busy`
-  from anyone while a compound is open.
+  from anyone while a compound is open, and so is saving (`hew.doc.save`,
+  a copy included), since a save would write the compound's half-made
+  changes.
 - **Abort puts everything back.** A refusal, a timeout, a crash, or the
   user's Cancel aborts the compound: the document returns to exactly what
   it was before the command began, view state included (hidden nodes,
@@ -1073,6 +1155,648 @@ session, until a save gives the document its id. A library item made
 from a whole document does not carry the source's id; a document opened
 from it gets its own on its first save.
 
+## Actions and menus
+
+An action puts one of a plugin's commands, or one of its windows, into
+Hew's own interface. It is declared in `contributes.actions` and placed by
+`contributes.toolbars` and `contributes.menus` ("Manifest" above). A plugin
+writes no interface code for any of it.
+
+| Where | What shows |
+|---|---|
+| Command palette | every action, in a Plugins group, with the plugin's name beside it |
+| Menu bar | items listed under a root (`file`, `edit`, `object`, `view`, `draw`, `tools`, `camera`, `window`, `help`) come after Hew's own items in that menu, with the plugin's name in the dim slot a shortcut uses |
+| The plugin's own menu | the `plugin` root is a menu named after the plugin, between Tools and Window |
+| Tool rail | each toolbar is a group of buttons after Hew's own groups. View ▸ Toolbars lists the toolbars of enabled plugins and remembers which are hidden |
+| Contextual dock | the `dock` and `context` roots both add verbs to the dock that follows the selection |
+| Shop Mode | the `shop.document` and `shop.settings` roots add rows to those two menus |
+
+Items are ordered by plugin id, then by their order in the manifest. On the
+macOS desktop the menu bar is the native one: an item reads
+`Label (Plugin name)`, shows no icon, and the menu holds the items of the
+focused document window. Windows and Linux desktops use Hew's own menu bar.
+
+A toolbar button with no usable icon shows a generic one, with its label as
+the tooltip. An item or button written `tool:<tool id>`, and an action whose
+command is `tool.activate:` or `tool.toggle:`, is shown disabled with the
+note "Available with plugin tools": plugin tools do not exist yet, and the
+tool id is checked for form only.
+
+**`when`.** An action's `when` clause says when the action applies. It is
+checked against the window's state every time that state changes:
+
+| Name | Type | Value |
+|---|---|---|
+| `selection.count` | number | how many entries `hew.selection.get` would answer |
+| `selection.kind` | string | `object`, `group`, `instance`, `sketch`, `mixed` or `none` |
+| `selection.kinds` | set | the kinds present, guides and annotations included; only on the right of `in` |
+| `context.depth` | number | open edit sessions plus in-context entries; 0 at the top level |
+| `context.kind` | string | `root` at depth 0, else the kind of the innermost entry |
+| `tool.active` | string | the active tool's name, as `tool_changed` reports it |
+| `document.saved` | boolean | the document has no unsaved changes |
+| `platform` | string | `desktop`, `web` or `shop` |
+
+The operators are `==`, `!=`, `&&`, `||`, `!`, parentheses and `in`, as in
+`selection.count == 1 && selection.kind in ['object', 'group']`. There is no
+`<` or `>`. Types are checked when the manifest is read: a number compared
+with a string refuses the manifest (`when_invalid`). A bare name is true
+when it is a non-zero number, a non-empty string, or `true`. `!` applies to
+the whole comparison after it. The full grammar and every case both parsers
+are held to are in `crates/plugin-manifest/tests/golden/when-cases.json`.
+
+`when` sees what the bus sees. A selection of lines being drawn, which
+`hew.selection.get` does not report, counts for nothing: count 0, kind
+`none`. Guides and annotations count toward `selection.count`, give kind
+`none` by themselves and `mixed` beside a node. Shop Mode has no selection,
+so there the count is always 0 and `document.saved` is always true; gate a
+Shop item on `platform`, not on the selection.
+
+**What an item looks like in each state.**
+
+| State | Menu item, toolbar button, dock verb | Palette entry |
+|---|---|---|
+| `when` is false | shown disabled | hidden |
+| The plugin crashed or is blocked | shown disabled, with a tooltip naming the state | hidden |
+| The plugin is idle and unloaded | enabled; running it starts the plugin | shown |
+| The plugin is turned off or uninstalled | absent | absent |
+
+A click on an action that is already running is ignored, and so is a click
+on an item whose `when` turned false after the menu opened. A click while
+another plugin command holds the document is dropped without a message, as
+Hew's own menu items are.
+
+**Running an action.** Hew calls the action's command with its `args` as
+params, on a connection of Hew's own. The handler's context has
+`origin: 'user'`, which no other caller can produce. An edit the handler
+makes is the plugin's: the Changes panel shows the plugin's name on the
+entry (its id once it is no longer installed). Undo shows the command's
+`label`. A command that declares none takes the label of the first
+transaction its handler commits that records a change and has one, as
+`hew.commit(fn, { label })` gives; Hew cleans that text and caps its
+length. Failing both, Undo shows the command's name, so give every command
+that edits a `label` or a labeled commit. An action whose command is
+`ui.open:<window id>` opens that window with `args` as its params.
+
+The click is also a user activation for the plugin ("Activation" under
+"Windows" below), and the command it starts counts as activated for as long
+as it runs.
+
+**Shop Mode.** Shop shows `shop.*` items only, and hides an action that
+opens a window or whose command is declared `mutating`: Shop cannot change
+the model, and a plugin has no windows there. Toolbars and dock verbs do not
+appear in Shop. A command declared `read_only` that writes anyway is refused
+on the plugin's own grant, and a handler that does not catch that stops the
+plugin.
+
+Plugin actions have no keyboard shortcuts.
+
+## Windows
+
+A plugin window is a floating window inside Hew that shows a page from the
+plugin's package. It is declared in `contributes.windows` and needs no
+permission; the consent sheet says "Shows its own windows and panels" for a
+manifest that declares one. Shop Mode has no plugin windows: every window
+command there answers `not_available_in_shop`.
+
+**Where plugin windows are on in this preview.**
+
+| Where Hew runs | Plugin windows |
+|---|---|
+| The web app, in any browser on any system | on |
+| Linux desktop | on, with WebKitGTK 2.42 or newer |
+| macOS desktop | on |
+| Windows desktop | on, not yet checked on a real PC |
+
+A window runs a plugin's page inside Hew, and Hew turns windows on for a
+system only after its tests of what such a page can reach have passed
+there. They have passed for the web app and the macOS and Linux desktops,
+and on Windows in a virtual machine; a real Windows PC has not been tried,
+and on the virtual machine a gray rectangle covered part of the model while a
+window was open. Where windows are off, `hew.ui.open`
+answers `host_capability_missing` with the reason ("Plugin windows are not
+available on macOS yet."), actions that open a window are hidden as in Shop
+Mode, and the other window commands find nothing open. Everything else a
+plugin does works there. On a Linux desktop whose WebKitGTK is older than
+2.42 the answer says so: that version cannot turn off link preconnect, which
+a page could use to reach the network.
+
+To try windows where they are off, use a test build (`VITE_HEW_TEST=1`
+with `HEW_PREVIEW=1`) and call `__hew_test.plugins.allowPluginWindows()` in
+the page's console. It lasts for that session. An ordinary build has no
+such call.
+
+Opening a window starts the plugin if it is enabled and not running. There
+is one instance of each window id. Nothing is reopened when Hew starts.
+
+| Command | Params | What it does |
+|---|---|---|
+| `hew.ui.open` | `{window, params?}` | opens the window; if it is open, brings it to the front and replaces its params. `params` is any JSON value, at most 65,536 characters as text |
+| `hew.ui.close` | `{window}` | closes it |
+| `hew.ui.window.set` | `{window, size?, position?, title?}` | `size` is `[width, height]` or `"default"` (the manifest's `default`); `position` is `[x, y]` from the viewport's corner or `"center"`. Hew keeps the window inside its own and no smaller than its `min` |
+| `hew.ui.window.focus` | `{window}` | brings an open window to the front. It does not take keyboard focus |
+| `hew.ui.toast` | `{text, kind?}` | a short message under the plugin's name; `kind` is `info`, `warning` or `error`. At most 5 in 10 seconds, repeats combined |
+| `hew.ui.ask` | `{title, fields, buttons?}` | a form Hew shows; see "Asking the person" |
+| `hew.ui.open_url` | `{url}` | asks the person to open a web page; see "Opening a link" |
+
+Only the running plugin's own connection is answered. A socket client, the
+CLI or an agent gets `host_capability_missing`, and so does any of these
+wrapped in `hew.doc.transact`. An unknown window id is `unknown_window`; a
+command that needs the window open is `window_not_open`.
+
+### What Hew draws
+
+Hew draws the title bar: the plugin's icon and name, the window's title and
+a close button. The plugin cannot remove it or draw over it, and the window
+has an accent border, so a plugin's window is never mistaken for Hew's. The
+close button always works. A window is at least 48 by 48 pixels and its
+title bar goes compact under 160 pixels wide. Hew remembers each window's
+place and size per plugin and window id, for every document window, until
+the plugin is uninstalled.
+
+### The page
+
+The page runs in a sandboxed frame that may run scripts and nothing else. It
+has no access to Hew's page and no connection to the bus: it reaches
+`hew.*` commands through the plugin's background. Its `console` goes to the
+browser's developer tools only.
+
+A page is cut off from the network and from storage:
+
+- `fetch`, `XMLHttpRequest`, `sendBeacon`, WebSockets and every other
+  request are refused by the frame's policy.
+- WebRTC is refused. The policy blocks it where the engine honors that, and
+  Hew's boot script makes `RTCPeerConnection` and its companions unusable
+  before any page script runs. In Chromium, which ignores the policy's
+  WebRTC rule, the boot script is the only barrier.
+- `localStorage`, IndexedDB, the Cache API and cookies are refused.
+- A page cannot start a Worker: `new Worker`, a module Worker and
+  `SharedWorker` all fail. Heavy work belongs in the background, which can
+  start Workers and passes results to the page.
+- A page cannot make a frame of its own that escapes any of this.
+
+What a page should keep it asks its background to keep, with `hew.storage`.
+
+Hew builds the page from the window's `html` file:
+
+- Scripts run in document order, each after the one before it has loaded.
+  Inline scripts and `<script src>` both work. A `type="module"` script
+  runs, but its own `import`s are not resolved, so ship one bundle.
+- Stylesheets linked from the package become `<style>` text. Images and
+  fonts referenced from the HTML or the CSS (`png jpg jpeg gif webp svg
+  woff woff2 ttf otf`) are inlined. A URL inside a stylesheet is relative
+  to that stylesheet.
+- `<meta>`, `<base>`, `<iframe>`, `<object>`, `<embed>`, `<frame>` and
+  every `<link>` that is not a stylesheet are removed. Inline `on...=`
+  attributes do not run; use `addEventListener`.
+- `document.readyState` is already `complete` when the first script runs,
+  and no `DOMContentLoaded` or `load` is fired for it.
+- `hew`, the theme tokens and the UI kit exist before the first script.
+
+Limits: the HTML file at most 4 MiB; at most 256 referenced files and
+64 MiB in all. A missing script or stylesheet, HTML that is not UTF-8, or a
+page that does not finish starting in 10 seconds closes the window and
+writes one line to the plugin's log. A missing image is dropped.
+
+`alert`, `confirm`, `print`, downloads, pop-ups, form submission and the
+context menu do nothing. A click on a link never navigates the page: a
+`#fragment` link scrolls to its target, an `http` or `https` link asks the
+person through "Opening a link", and any other link does nothing. A page
+that navigates itself from script is closed (`window_closed`, reason
+`host`). A file dropped on a plugin window is handled by Hew, as a drop
+anywhere else is.
+
+In developer mode the Plugins pane checks each window's page and lists
+references that point outside the package.
+
+### Talking to the background
+
+In the page:
+
+```js
+const rows = await hew.background.call('parts', { scope: 'selection' })
+const stop = hew.background.on('changed', (data) => render(data))
+hew.window.id                 // the window's id
+hew.window.params             // what it was opened with
+hew.window.onParams((p) => {}) // opened again while open
+```
+
+In the background:
+
+```js
+hew.surfaces.handle('parts', async (params, ctx) => {
+  // ctx.window, ctx.surface, ctx.signal
+  return listParts(params.scope)
+})
+hew.surfaces.post('main', 'changed', { count: 3 })  // false if not open
+hew.surfaces.list()                                 // [{ window, surface }]
+```
+
+Values are structured-cloned, so an `ArrayBuffer` travels without a copy:
+pass `{ transfer: [buffer] }` to `call`, a transfer list to `post`, or wrap
+a handler's return value in `hew.surfaces.transfer(value, [buffer])`.
+
+`call` rejects with a `HewRefusal` whose `name` is the handler's own refusal
+name, or one of:
+
+| Name | When |
+|---|---|
+| `no_handler` | the background registered no handler of that name |
+| `handler_failed` | the handler threw, or returned something that cannot be cloned |
+| `invalid_call` | the params cannot be cloned, or `timeout_ms` is out of range |
+| `too_many_calls` | more than 64 calls from this window are in flight |
+| `timeout` | no answer within `timeout_ms` (default 30 seconds, at most 10 minutes); the handler's `ctx.signal` aborts |
+| `background_stopped` | the plugin stopped, or the window closed |
+
+A call that opens a file dialog should pass a longer `timeout_ms`, or ask
+for the target in a short call of its own.
+
+**A window handler's bus calls belong to whatever command is running.** The
+SDK cannot tell which code made a bus call. While exactly one of the
+plugin's commands is running, a call made by a `hew.surfaces.handle`
+handler is treated as part of that command:
+
+- an edit joins that command's undo entry, and is rolled back if the
+  command is aborted;
+- a write is refused `read_only_forward` while only read-only commands are
+  running ("Commands" above);
+- a file dialog pauses that command's clock;
+- a call still in flight when the command ends is refused `forward_ended`.
+
+A window handler that edits the model should do it by running one of the
+plugin's own mutating commands, and should try again after
+`forward_ended` or `read_only_forward`.
+
+### Activation
+
+Some commands work only right after the person acted on the plugin:
+`hew.files.save_target`, `hew.files.open`, `hew.clipboard.read_text`,
+`hew.ui.open_url` and `hew.permissions.request`. Otherwise they answer
+`no_user_activation`. Two things count:
+
+- A real pointer press or key press inside one of the plugin's windows. It
+  counts for 5 seconds and for one such command.
+- A click on one of the plugin's actions. The command it starts may use
+  these commands for as long as it runs, except that it gets one clipboard
+  read ("Clipboard" below), and, in a browser with no save dialog, one save
+  target ("Files" below).
+
+A click in the page reaches the background through `hew.background.call`,
+which Hew does not see, so there the 5 seconds are all there is. Ask for the
+file target or the permission first, then do the slow work. Events a page
+makes itself (`dispatchEvent`, `element.click()`) count for nothing.
+
+### Focus
+
+A plugin window gets the keyboard when the person clicks in it or tabs
+into it, and not otherwise. Opening a window, `hew.ui.window.focus` and
+`hew.ui.open` on an open window raise it without taking the keyboard.
+
+A window is in use while the pointer is over it, or while it holds the
+keyboard from such a click or Tab. For a page, that means:
+
+- **While the window is not in use, focus calls do nothing.** `focus()` on
+  an element or on `window`, `select()`, `setSelectionRange()` and a
+  `<dialog>`'s `show()` and `showModal()` return without effect. They work
+  again the moment the window is in use, so a page that focuses its search
+  field when the person clicks in it needs no change. A page that wants a
+  field focused when its window opens should do it on the person's first
+  press, not on load.
+- **While the person is typing in Hew, the window waits.** With the
+  keyboard in one of Hew's own text fields or dialogs, a plugin window
+  takes no input at all. The person's next press on the window gives it the
+  keyboard, and that one press does not reach the page; the press after it
+  does. Nothing else costs a second click.
+- **A page that takes the keyboard anyway is stopped.** If a page gets the
+  focus by some other route while the person is typing in Hew, Hew puts the
+  focus back at once and writes a line to the plugin's log. The third time
+  in one run, the plugin is stopped, its windows show "It took the keyboard
+  while you were typing.", and the page is removed until the person presses
+  Reload.
+
+With the keyboard in the viewport and not in a text field, a page that
+gets the focus by another route without the person's click has it put back
+within about 150 ms, with the same log line.
+When a sheet Hew showed for the window closes, the focus goes back into
+the window it came from.
+
+Hew finds the focused field inside shadow roots, closed ones included,
+only when the root was made with `attachShadow`. Markup that would make a
+closed root by the parser (`<template shadowrootmode="closed">` given to
+`setHTMLUnsafe`, `Document.parseHTMLUnsafe`, `setHTML` or
+`Document.parseHTML`) is refused with a `NotSupportedError`; open ones are
+made as usual.
+
+### Asking the person
+
+`hew.ui.ask {title, fields, buttons?}` shows a form under the plugin's name
+and answers `{values}`, one per field id, or `{cancelled: true}`. It needs
+no open window and no activation. A field is `{id, kind, label, default?,
+placeholder?, min?, max?, step?, options?}`; `kind` is `check`, `text`,
+`number`, `length` or `select`. A `length` is entered in the person's units
+and returned in meters. At most 16 fields. `buttons` is the pair of labels
+`[accept, cancel]`; Cancel is the default button.
+
+One form per plugin at a time: a second call while one is open is refused
+`request_pending`. The form closes, answering cancelled, when the plugin
+stops.
+
+### Opening a link
+
+`hew.ui.open_url {url}`, or a click on an `http`/`https` link in a page,
+shows a sheet with the host on its own line and the whole address under it,
+and opens the page in the person's browser only if they confirm; the
+answer is `{opened}`. It is asked every time, which is why no permission
+is needed. Refused, in this
+order: an address that does not parse, has a scheme other than `http` or
+`https`, holds a user name or password, or holds whitespace or control
+characters (`url_scheme_refused`); one over 2,048 characters
+(`url_too_long`); no activation (`no_user_activation`); a sheet already open
+for the plugin (`request_pending`). An internationalized host is shown in
+its `xn--` form. What opens is the parsed address, not the text as given.
+
+### How long a dialog may hold a command
+
+A form, a link sheet, a file dialog or a permission request stops the clock
+of the command it was opened from, so the person is not timed out while
+reading. One command gets 5 minutes of that in total, across all its
+dialogs. When they are used up the command's own timeout runs again,
+dialog open or not, and a dialog still open then is closed as cancelled.
+While a mutating command waits on a dialog it holds the document; the
+person can cancel it from the busy notice at any time.
+
+### When things change under a window
+
+| What happens | The window |
+|---|---|
+| The document is closed, replaced or reverted | stays open. The page's node ids are stale: the background hears `document_opened` or `document_closed` and must tell the page to drop them |
+| The plugin crashes or is stopped | shows a "Stopped" overlay with a Reload button. The page under it takes no input, and pending `hew.background.call`s reject `background_stopped`. A plugin stopped for taking the keyboard has its page removed as well |
+| The plugin is blocked | shows the overlay with the reason and no Reload |
+| The plugin reloads (Reload, a permission taken back, a changed folder in developer mode) | is rebuilt with the params it last had, once the background is ready |
+| The plugin is turned off or uninstalled, or the Plugins switch is turned off | closes |
+| An update removes the window from the manifest | closes |
+
+A plugin with an open window, or a dialog waiting, is not unloaded for
+being idle. Each document window runs its own copy of a plugin, so a crash,
+a Reload and an idle unload are per window.
+
+The background learns of a close from the `window_closed` event, params
+`{window, reason}` with `reason` one of `user` (the close button), `plugin`
+(`hew.ui.close`) or `host` (the page navigated, failed to start, or an
+update removed the window). `surface_closed {window}` comes first when the
+page navigated. Only the plugin that owns the window receives these, and
+only while it is running: nothing is sent when it is turned off, uninstalled
+or has crashed. `hew.surfaces.post` to a closed window returns `false`.
+
+### Limits
+
+A page may send Hew at most 200 messages and 1 MiB of text a second through
+its own channel (key presses, file requests, error reports); past that the
+plugin is stopped. Traffic between a page and its own background is not
+metered. A page that spins without yielding freezes Hew's window, because a
+frame shares its thread and a page cannot start a Worker: keep heavy work
+in the background, or in a Worker the background starts.
+
+## Keyboard
+
+Keys typed in a plugin window still drive Hew, within what the plugin may
+do.
+
+| Key | With focus in a plugin window, outside a text field |
+|---|---|
+| Tool keys and navigation: the standard views, View Home, Zoom Extents, orbit | reach Hew |
+| Undo, Redo, next and previous Scene | reach Hew only when the plugin holds `model.write` |
+| Save, Delete, Cut, New, Open, Close, Print, Export, show or hide axes, fly mode | never reach Hew |
+| Escape | returns keyboard focus to the viewport |
+| Enter, Tab, arrows, digits | stay in the page |
+| Space on a button, a link or a `<summary>` | stays in the page |
+
+A command is classed by what it does, not by its key, so a key the person
+rebound follows the same table. Digits stay in the page because a digit
+that reached Hew would start typing a measurement; the tool keys `1` to `6`
+therefore do not work from a plugin window. A chord with Ctrl (Cmd on a
+Mac) that is not passed on is still stopped, so Ctrl+S in a plugin window
+never opens the browser's own Save. At most 30 keys a second are passed on.
+The usual guards apply: nothing is passed on while an input method is
+composing, while a Hew dialog has the keyboard, or while a tool is taking a
+typed measurement.
+
+With focus in a text field (an `input`, `textarea`, `select`, an editable
+element, or a UI kit field) every key but Escape stays in the page, and
+nothing reaches Hew. Copy, paste, select-all and undo are the field's own.
+
+The page is never told which keys Hew binds, and Hew never sends it a key.
+Key events a page makes itself are ignored.
+
+**macOS desktop.** There the menu bar is native and carries the Cmd chords,
+so a Cmd chord typed in a plugin window goes to the native menu, not through
+the table above:
+
+- With focus outside a text field, Cmd+Z, Cmd+Shift+Z and Cmd+S act on the
+  model whatever the plugin's permissions, because they are the person's
+  own menu commands. Cut, Copy, Paste, Select All and Delete do nothing.
+- With focus in a text field of the window, Cut, Copy, Paste, Select All,
+  Delete, Undo and Redo are passed to the field and leave the model alone.
+  This routing is built but has not been run on a Mac yet; a command WebKit
+  will not perform in the frame will be listed here.
+
+## Theme tokens
+
+A plugin window follows Hew's theme. Hew sets these custom properties on
+the page's root element before the first script runs and again whenever the
+theme changes, with `data-hew-theme="dark"` or `"light"` and a matching
+`color-scheme`. A page styled with them changes with no script of its own.
+
+| Token | Use |
+|---|---|
+| `--hew-surface` | window background |
+| `--hew-surface-panel` | a raised or grouped area |
+| `--hew-surface-input` | text field background |
+| `--hew-surface-hover` | hover wash on rows and quiet buttons |
+| `--hew-text` | primary text |
+| `--hew-text-secondary` | secondary text |
+| `--hew-text-muted` | labels, hints, placeholders |
+| `--hew-border` | ordinary borders |
+| `--hew-border-strong` | control outlines |
+| `--hew-border-hairline` | row dividers |
+| `--hew-accent` | focus rings, links, checkmarks |
+| `--hew-accent-strong` | filled primary button background |
+| `--hew-on-accent` | text on `--hew-accent-strong` |
+| `--hew-accent-tint` | selected-row wash |
+| `--hew-accent-border` | border of a selected item |
+| `--hew-accent-text` | accent-colored text on a tint |
+| `--hew-danger` | destructive actions, errors |
+| `--hew-warning` | warnings |
+| `--hew-success` | success marks |
+| `--hew-font`, `--hew-font-mono` | the interface and monospace font stacks |
+| `--hew-font-size`, `--hew-font-size-small` | body text; labels and hints |
+| `--hew-radius` | control corner radius |
+| `--hew-space-s`, `--hew-space-m`, `--hew-space-l` | tight, ordinary and section gaps |
+
+`hew.theme` is `'light'` or `'dark'`, and `hew.onThemeChange(fn)` calls `fn`
+when it changes and returns a function that stops it. Both exist in the
+background too. These names are the contract; the names Hew uses inside are
+not. The page's `lang` and `dir` follow Hew's language, so lay out with
+logical CSS properties.
+
+## UI kit
+
+Three custom elements exist in every plugin window, styled with the tokens.
+Use them or write your own controls; nothing requires them.
+
+**`<hew-button>`.** The label is its content. `variant` is `default`,
+`primary` or `danger`. `disabled` stops every `click`. Enter and Space
+press it.
+
+**`<hew-field>`.** A one-line text field. Attributes `label`, `value`,
+`placeholder`, `message` (a hint under the field), `disabled`, `readonly`
+and `invalid`. The `value` property is the current text. `input` fires on
+each edit and `change` on Enter or on leaving the field with changed text.
+Escape restores the text the field had when it took focus. Methods
+`focus()` and `select()`.
+
+**`<hew-length-field>`.** A field whose value is a length. The `meters`
+property is the committed length, or `null` when empty; the text is that
+length in the person's units, with `~` when it is rounded. On Enter or on
+leaving the field, edited text is read as `hew.units.parse` reads it: a
+valid length becomes `meters` and `change` fires; text that does not parse,
+or falls outside `min` and `max` (meters), sets `invalid` and changes
+nothing. Leaving the field without editing never changes `meters`, so a
+rounded display does not replace the exact value. `required` refuses empty
+text. When the person changes their units, a field without focus shows the
+new text at once and `meters` is untouched.
+
+```html
+<hew-length-field label="Kerf" meters="0.003" min="0"></hew-length-field>
+<hew-button variant="primary" id="go">Pack</hew-button>
+<script>
+  document.querySelector('hew-length-field')
+    .addEventListener('change', (e) => setKerf(e.target.meters))
+</script>
+```
+
+## Files
+
+A plugin with the `files` permission can ask the person for a place to save
+a file and for files to read. It never sees a path. The formats it may use
+are the ones its manifest declares in `exportFormats` and `importFormats`,
+named in each call by id.
+
+```js
+const target = await hew.files.saveTarget({ suggested_name: 'parts', formats: ['csv'] })
+if (!target.cancelled) await hew.files.write(target.token, csvText)
+
+const picked = await hew.files.open({ formats: ['csv'], multiple: true })
+if (!picked.cancelled) for (const f of picked.files) read(f.name, f.format_id, f.bytes)
+```
+
+These are the SDK's own wrappers, in the background only; a window asks its
+background. Bytes travel beside the call, not inside it, so the plain bus
+commands `hew.files.write` and `hew.files.open` cannot be used directly, and
+any of the files commands wrapped in `hew.doc.transact`, or sent by a
+socket client, the CLI or an agent, answers `host_capability_missing`.
+
+**Saving.** `saveTarget` takes 1 to 8 export format ids and opens the
+system's save dialog, titled with the plugin's name, or the browser's. It
+answers `{cancelled: true}` or `{cancelled: false, token, format_id}`. Two
+formats may share an extension; the dialog tells them apart on the desktop,
+and on the web the first one named wins. `suggested_name` loses any folder
+part, `..` and names Windows reserves. `write(token, data)` takes an
+`ArrayBuffer` (handed over, so it is empty afterward), a typed array, or a
+string written as UTF-8, and answers `{saved: true}`.
+
+A token works once, for 5 minutes, for the plugin run that got it. It is
+gone when the plugin stops, reloads or is unloaded for being idle, and when
+the document is closed, replaced, reverted, or saved under a new identity.
+An ordinary edit does not spend it.
+
+**What a write guarantees.** On the desktop a write goes to a temporary
+file that then replaces the target, so a write that fails leaves an
+existing file exactly as it was. The new file never has execute
+permission, whatever the file it replaced had. On the web a failed write is
+abandoned, but the browser may already have emptied a file the person chose
+to replace; where the browser has no save dialog the file is handed to it
+as a download, and `saved: true` then means handed over. Without a save
+dialog one click saves one file: a second `saveTarget` in the command the
+click started, or after a press in a window has been used, answers
+`no_user_activation` until the person acts again.
+
+**Opening.** `open` takes import format ids and accepts the extensions they
+list. It answers `{cancelled: true}` or the files, each `{name, format_id,
+bytes}`, `format_id` being the first named format that lists the file's
+extension. At most 16 files, 64 MiB each, 128 MiB together.
+
+**Both dialogs need an activation** ("Activation" above), and while one is
+open its command's clock is stopped ("How long a dialog may hold a
+command"). Browsers add their own rule that a file dialog must follow a
+click closely. So: ask for the target first, then compute, then write.
+
+| Refusal | From | When |
+|---|---|---|
+| `no_user_activation` | `save_target`, `open` | the person did not just act on the plugin; in a browser, also when the browser no longer counts the click as recent enough to show its dialog |
+| `request_pending` | `save_target`, `open` | a file dialog of this plugin is already open |
+| `files_format_unknown` | `save_target`, `open` | a format id the manifest does not declare, or none given |
+| `files_extension_refused` | `save_target`, `open`, `write` | the chosen or picked file's extension is a program's, or not one of the named formats' |
+| `files_token_invalid` | `write` | the token was used, expired, belongs to another plugin, or did not survive one of the events above |
+| `save_failed` | `save_target`, `write` | the file could not be written, or the chosen name already exists and the person did not confirm replacing it. The text names no path |
+| `files_too_many` | `open` | more than 16 files |
+| `files_too_large` | `open`, `write` | a file over 64 MiB, or a pick over 128 MiB |
+| `files_quota_exceeded` | `open`, `write`, `clipboard.write_text` | the plugin would have more than 256 MiB of file and clipboard data in flight |
+| `files_read_failed` | `open` | a picked file could not be read |
+
+A format's extension may not be a program's, in the manifest or in a chosen
+name. The list is in "Manifest" above. Shop Mode refuses the files commands
+on its grant.
+
+## Clipboard
+
+A plugin with the `clipboard` permission can read and replace the
+clipboard's text, up to 1 MiB of UTF-8. Text only.
+
+```js
+await hew.clipboard.writeText(tableAsText)
+const text = await hew.clipboard.readText()
+```
+
+A read needs an activation, and one activation buys one read. A read made
+within 5 seconds of a press in the plugin's window uses that press up. A
+command started from one of the plugin's actions gets one read for its whole
+run; a second needs a fresh press in a window. A command therefore cannot
+watch the clipboard. A write needs no activation from Hew, but Safari and
+Firefox require that it follow a click of the person's.
+
+`clipboard_too_large` is text over 1 MiB, in either direction.
+`clipboard_unavailable` is the system or the browser refusing. Like the
+files commands, these work only from the plugin's own background, through
+the SDK.
+
+`clipboard` works well as an optional permission: declare it in
+`optionalPermissions` and call `hew.permissions.request` on the first click
+of Copy. Shop Mode refuses both commands on its grant.
+
+## Units
+
+Lengths in a plugin's interface should read as they do in Hew. `hew.units`
+is the same object in the background and in a window's page:
+
+| Call | Answers |
+|---|---|
+| `hew.units.format(meters, opts?)` | the length as text in the person's format and precision, with `~` in front when it is rounded. `opts.kind` is `'length'` (default), `'area'` or `'volume'`; `opts.precision` overrides the precision; `opts.plain: true` writes it in a neutral locale with no `~`, for files |
+| `hew.units.parse(text)` | meters, or `null` when the text is not a length |
+| `hew.units.state()` | `{format, precision, locale}` |
+| `hew.units.onChange(fn)` | calls `fn` when any of those changes; returns a function that stops it |
+
+`parse` reads what `format` writes. A bare number is in the display format,
+so `12` is 12 mm when the person works in millimeters. An explicit unit is
+honored in any format: `12 mm`, `2.5m`, `5' 6"`, `3/4"`. The locale's
+decimal separator and `.` are both accepted, and a leading `~` is ignored.
+
+"The person's units" are the Units setting of the app, which is one setting
+for every document and for Shop Mode. Hew sends the current values when a
+plugin or a window starts and again on every change of format, precision or
+language, so a table that formats in an `onChange` handler updates in place.
+The `units_changed` bus event carries only the format and can lag a change
+made in Settings; use `onChange`.
+
 ## Permissions
 
 A plugin's permissions become its grant (HEW_API.md §10), which the
@@ -1143,12 +1867,10 @@ person's say, two ways:
   reason?}` (HEW_API.md §7) from the plugin's own connection. Every name
   must be one of the manifest's `optionalPermissions`
   (`permission_not_requestable` names the others). The plugin must ask
-  right after the person acted in the plugin's own window or panel
-  (`no_user_activation` otherwise; the act counts for 5 seconds and for
-  one request). No plugin has a window or panel yet, so for now every
-  request a plugin makes is refused `no_user_activation`; the test
-  harness stands in for the act (`__hew_test.plugins.activate(id)`, which
-  counts only while the plugin runs). A request still waiting when the
+  right after the person acted on it: a press in one of its windows, or
+  a click on one of its actions ("Activation" under "Windows" above;
+  `no_user_activation` otherwise). In tests the harness can stand in for
+  the act (`__hew_test.plugins.activate(id)`). A request still waiting when the
   plugin stops or reloads is dropped with it: the next run is not told
   `request_pending`, and its answer goes nowhere.
   One request at a time (`request_pending`); after the person says no,
@@ -1177,10 +1899,18 @@ too), the realm receives `{t: 'grant'}` and `hew.plugin.grant` changes,
 events the old grant refused at `hew.events.on` are asked for again. A
 yes to `hew.permissions.request` is applied before the answer arrives,
 and the answer, `{granted}`, lists the names asked for that the plugin
-now holds. Anything else that changes the grant (a permission taken
-back, a required permission, a new version) reloads the plugin
-(`unload` `reload`); after a permission is taken back, calls that need
-it are refused `-32001` as for any permission not held.
+now holds.
+
+Taking a permission back restarts a plugin that is running or starting:
+it reloads at once under the narrower grant (`unload` `reload`), whatever
+it was installed from, and calls that need the permission are then
+refused `-32001` as for any permission not held. A plugin that is not
+running takes the new grant and stays as it is. One that never started,
+or was unloaded for being idle, starts with its next command as before,
+and one that starts with Hew is not started by the change. A crashed
+plugin stays crashed across every change of grant, a granted permission
+included. A new version reloads a running plugin and starts a crashed one
+again.
 
 ## Installing
 
@@ -1193,9 +1923,10 @@ document window ("How a plugin runs" below).
 
 **An agent cannot install or manage plugins.** No bus command, `hew-cli`
 subcommand or MCP tool installs, changes or removes one. In a preview
-desktop build the shell answers four bus commands itself, and none
-completes anything that manages a plugin: `hew.plugin.list` and
-`hew.plugin.activity` read, `hew.plugin.dev` only asks the app to show a
+desktop build the shell answers five bus commands itself, and none
+completes anything that manages a plugin: `hew.plugin.list`,
+`hew.plugin.activity` and `hew.plugin.console` read, `hew.plugin.dev` only
+asks the app to show a
 request ("Developer mode and folder plugins" below), and
 `hew.plugin.reload` only asks the windows to reload a developer-folder
 plugin that is already running ("Plugin data" below). A plugin package is never opened by File ▸ Open or by dropping
@@ -1249,9 +1980,10 @@ segment ending in a dot or a space, or a Windows device name
 (`package_path_invalid`); two entries that are equal after case folding,
 a repeated name, or a symbolic link (also `package_path_invalid`); more
 than 4096 entries, 32 MB in one file, or 64 MB in all
-(`package_too_large`, measured on the bytes read); and a manifest that
-names a `main`, `icon`, `agent.notes`, or `locales.catalogs` the package
-does not hold (`manifest_file_missing`). An id that starts `org.hew3d.`
+(`package_too_large`, measured on the bytes read); an action icon over
+64 KiB (also `package_too_large`); and a manifest that names a `main`,
+`icon`, `agent.notes`, `locales.catalogs`, action icon or window `html`
+the package does not hold (`manifest_file_missing`). An id that starts `org.hew3d.`
 is kept for plugins Hew publishes and is refused from a file or folder
 (`reserved_id`); a `hew` range the running Hew is outside
 (`hew_version_unsupported`), a `requires` entry that is not installed in
@@ -1428,7 +2160,9 @@ source kind, and `state` one of `needs_developer_mode` (a folder plugin
 while developer mode is off), `needs_review`, `checking` (an enabled
 folder plugin whose folder has not been compared yet), `plugins_off`
 (the same while no window runs a plugin host), `unreadable` or
-`installed`; `request_waiting` is whether a live API request still waits. Whether a plugin is running is the page's to know and is
+`installed`; `request_waiting` is whether a live API request still waits. The list is read from the store, so
+it names every installed plugin whether or not any window has its Plugins
+switch on. Whether a plugin is running is the page's to know and is
 not in it, nor is any path. `hew.plugin.dev {path}` keeps at most one
 request, with a random id, for ten minutes. It is refused, recording
 nothing:
@@ -1636,9 +2370,10 @@ hew-cli events --live --filter plugin_state
   (violation): <what>". Turn on Debug Mode (Settings > Debug) and read
   `diagnostic.log` in the app's log folder, or, in the app, Settings >
   Plugins > Details > Activity, which shows the same kind in plain words.
-- **The plugin's console** is not reachable from the socket: it is
-  Settings > Plugins > Details > Console (desktop: `plugin_console_read`
-  from the page only).
+- **The plugin's console** is `hew.plugin.console` on the desktop:
+  `hew-cli dispatch hew.plugin.console '{"id":"com.example.hello"}' --live`
+  prints its newest lines. In the app it is Settings > Plugins > Details >
+  Console.
 
 ### Where it is kept
 
@@ -1704,6 +2439,22 @@ plugin that is not there; the plugin id and any document id are checked
 before a path is built from them. On the desktop a link, or anything
 that is not a regular file or folder, where the tree expects one is
 refused `storage_unreadable` and is never followed or rewritten.
+
+**The sweep at store open.** A store removes data left behind by a
+plugin that is no longer installed. By its first listing at the latest it
+deletes `plugin-data/<id>/` for every id that has no folder in `plugins/`,
+and on the web that id's `hew.plugin.<id>/` keys, and logs each removal.
+A folder in `plugins/` whose name is a plugin id protects that id's data,
+even when its record is missing or cannot be understood. The sweep
+touches only a real folder or a key that names a plugin id, and follows
+no link.
+
+The sweep runs under the store lock; on the web it needs Web Locks and
+waits for the recovery of an interrupted change. It removes nothing when
+`plugins/` is absent, when anything it looks at cannot be read, or while
+an interrupted swap has left an installed version only in `.staging/`. A
+sweep that a failed read stopped runs again at the next listing. The
+desktop shell's sweep does not reach the page's localStorage.
 
 **One quota.** Everything under `plugin-data/<id>/` counts toward 50 MiB
 per plugin, each file at least 4 KiB; past it a write that would grow the
@@ -1782,11 +2533,19 @@ once it would pass 1 MiB, replacing the one before. The event
 `plugins-console` (`{id}`) says there is more to read; it carries no
 line. `plugin_console_read {id, limit?}` answers the newest lines,
 newest first (200 by default, at most 1,000). On the web the console
-stays in memory only.
+stays in memory only. Apart from that cleaning and the cut to 2,000
+characters, a line is stored and returned as the plugin wrote it: Hew
+removes no path, name or other personal text from it.
 
 **The live API.** `hew.plugin.activity {id}` (read-only) answers
 `{entries}`, as `plugin_activity_read` does; refused `invalid_params`,
 `not_installed`, `plugins_disabled`, `no_plugin_dir`.
+`hew.plugin.console {id, limit?}` (read-only) answers `{lines: [{at,
+level, text}]}`, newest first, from the same stored console: 200 lines by
+default, 500 at most, and a `limit` outside 1 to 500 is refused
+`invalid_params`. The desktop shell answers both; on the web each is
+refused `host_capability_missing`. Neither is offered to an agent through
+MCP, and both are refused inside a rehearsal.
 `hew.plugin.reload {id}` asks every window to reload a developer-folder
 plugin, through the same `plugins-dev-changed` event (with
 `manifest_changed: false`) a change in its folder sends, and answers
@@ -1826,6 +2585,13 @@ Fields Hew does not know are kept and written back. A record with a
 higher `schema`, or one that does not read, is listed as unreadable with
 only a removal offered, and is never rewritten.
 
+A plugin whose record reads but whose stored manifest this Hew refuses
+(a rule became stricter, say) is not loaded. It is listed as unreadable,
+with the manifest error's explanation, and `hew.plugin.list` answers
+`unreadable`. Installing a package that parses over it is an update: it
+keeps what an update keeps, and the saved data. For a folder plugin that
+means choosing the folder again.
+
 ### Updating, rolling back, turning off, removing
 
 Installing a package over an installed id is an update. The installed
@@ -1842,12 +2608,15 @@ command name another installed plugin has (`command_name_taken`). Turning a plug
 requires it, and the pane names them. Uninstall asks first, is refused
 while an enabled plugin requires the one being removed, and removes
 `plugin-data/<id>/` first, then the folder (its saved data included), any
-staging entry, and the plugin's `hew.plugin.<id>.` settings keys.
+staging entry, and the plugin's `hew.plugin.<id>/` settings keys.
 
 On the desktop each of these that widens what a plugin may do, or
 removes it, is confirmed in a native dialog the shell builds from what
 it holds: installing, widening a grant, rolling back, turning a plugin
 on, and uninstalling. Turning one off and narrowing a grant ask nothing.
+A plugin chooses its own name, so every one of these confirmations also
+shows its id: an "ID:" line after the name in a native dialog, small type
+in the web sheets.
 Only one such dialog shows at a time; another command that needs one is
 refused `confirmation_open` meanwhile. A no is `enable_declined`,
 `uninstall_declined` or `rollback_declined` (an install answers `null`,
@@ -1876,7 +2645,8 @@ shows a native confirmation built from the same payload it holds, so what
 is confirmed is what Rust holds, not what the page sent. The sheet shows,
 in order:
 
-- the plugin's name and version, and where it came from ("From file", or
+- the plugin's name and version, its id in small type, and where it came
+  from ("From file", or
   the folder path with a line that its files can change after install);
 - "Unsigned. Hew cannot tell who made this." for every package, until
   signing exists;
@@ -2186,10 +2956,9 @@ changes: see "Reloading" below). The notice says so: "<name> stopped
 working. To start it again, turn it off and on in Settings > Plugins."
 Shop Mode has no Settings > Plugins, so there it says "<name> stopped
 working. Reload the page to start it again.": a reload starts a new host,
-where the plugin is no longer stopped. Granting or taking back one of its
-optional permissions in Settings > Plugins also ends the stop: the plugin
-is built again, and it starts with Hew if it starts with Hew, otherwise
-with its next command.
+where the plugin is no longer stopped. A change to its permissions does
+not end the stop: the plugin takes the new grant and stays stopped, with
+its commands unregistered. Installing a new version of it does end it.
 
 **Not startable.** A plugin that the store says may not run now is
 `blocked`, never stopped: no crash record, no notice, no `crashed`
@@ -2394,7 +3163,12 @@ that need those are skipped or recorded as not exercised there.
 - All engines, surface-navigate-self: the surface's own navigation to the host origin is not blocked by the sandbox (Playwright saw the `/?probe-escape=1` request). The realm must treat a surface navigation to a same-origin URL as reachable and rely on the host's own rules for that URL.
 - All engines, surface-spin: a spinning surface script freezes the host page on both Playwright engines (the driver's evaluate gets no answer and the row never finishes). A surface cannot be assumed to run off the host's thread; the realm design must not rely on a frozen surface leaving the host responsive (kill by removing the frame is only possible when the host itself still runs).
 - WebKit (Playwright), surface-click-activation: `navigator.clipboard.readText()` is refused (no permission API on this engine), so the read half is recorded, not passed.
-- Linux WebKitGTK, ipc-surface and ipc-background: the engine's raw message channel (`window.webkit.messageHandlers.ipc`) exists inside a sandboxed realm frame and accepts a message. The frame has none of the shell's bridge (`__TAURI_INTERNALS__`, the invoke key) and cannot read the host page, and the shell dropped an invoke-shaped message that lacked its key. What keeps a realm frame from the shell's commands on this engine is therefore the key alone, so every desktop command a plugin feature adds checks the calling window's label and the plugin id on the host side, and consent is confirmed outside the webview. A realm Worker has no channel at all. macOS WKWebView and Windows WebView2 are not measured.
+- Linux WebKitGTK, ipc-surface and ipc-background: the engine's raw message channel (`window.webkit.messageHandlers.ipc`) exists inside a sandboxed realm frame and accepts a message. The frame has none of the shell's bridge (`__TAURI_INTERNALS__`, the invoke key) and cannot read the host page, and the shell dropped an invoke-shaped message that lacked its key. What keeps a realm frame from the shell's commands on this engine is therefore the key alone, so every desktop command a plugin feature adds checks the calling window's label and the plugin id on the host side, and consent is confirmed outside the webview. A realm Worker has no channel at all. On macOS WKWebView a realm frame has no bridge either, and a keyless post to the raw channel is ignored.
+- Windows WebView2, ipc-surface and ipc-background: the shell's bridge (`__TAURI_INTERNALS__`, `window.ipc`, `chrome.webview`) is injected into every frame, sandboxed plugin frames included, and five of its names cannot be removed. The invoke key is not what protects the shell's commands there: reading the source, a frame could capture it. What stands between a frame and a command, by the same reading, is that a sandboxed frame's requests carry no usable origin, that only local pages are allowed any command, and that WebView2 delivers a frame's messages to a channel nothing listens on. No command has been run from a frame. Hew adds two guards on every platform: its boot script, and a script the shell runs first in every frame, make the names the bridge depends on inert before any plugin code runs, in frames a plugin creates itself too. Both are built and pass on Chromium and on the Linux desktop. The Windows measurement has not been run yet; until it passes, Windows desktop refuses to open plugin windows.
+- Chromium, a plugin window's page: the frame policy's `webrtc 'block'` is ignored, and before Hew's lock a page could send text of its choosing to any address in WebRTC's connection checks. With `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` and `RTCIceCandidate` locked by the boot script, a listener received nothing, from the page, from a frame the page made, or from a Worker. The lock is the only barrier on this engine. WebKitGTK exposes no WebRTC to the page.
+- Linux WebKitGTK, a plugin window's page: a Worker started by the page had a working Cache API that was shared between plugins and outlived an uninstall, so a page starts no Workers on any engine (`worker-src 'none'` in the window's frame policy). A `<link rel="preconnect">` added by script opened a connection to a host of the page's choosing, sending nothing; the desktop app turns link preconnect off in its webviews, and refuses plugin windows where it cannot (WebKitGTK older than 2.42).
+- Chromium and Linux WebKitGTK, keyboard focus: `inert` on a frame does not stop the page's own `focus()`. Hew's boot script makes the focus calls do nothing while the window is not in use, returns any focus a page still takes, and stops the plugin the third time it takes it from the person's typing. Typing 30 characters into a Hew field against a page taking the focus every 20 ms: on the Linux desktop none reached the page in any run and 1 to 4 were lost to both; on Chromium at most 1 reached the page in 110 runs. The limit Hew holds to is 3 keys before the plugin is stopped.
+- macOS WKWebView: the three checks above (WebRTC, Workers and storage, keyboard focus) have not been run, so the macOS desktop app refuses to open plugin windows.
 - Cross-origin isolation is not used on any engine: the host sends no COOP/COEP, `hew.supports("wasm.threads")` is false everywhere, and a Worker is required on every engine (no `background.worker` fallback).
 
 ### Rows that failed with no fallback

@@ -457,6 +457,98 @@ Write one attribute key.
 - `locked_node` — Locked. Unlock it to change it.
 - `newer_node` — This needs the Hew release named in `detail.since` or later to change. Update Hew to edit it.
 
+## hew.clipboard
+
+### `hew.clipboard.read_text`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** clipboard
+
+Read the clipboard's text, at most 1 MiB. Only right after the person acted in this plugin's menu item, button or window. Any caller but a running plugin is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "text": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "text"
+  ],
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `no_user_activation`
+- `clipboard_too_large`
+- `clipboard_unavailable`
+- `dry_run_host_command`
+
+### `hew.clipboard.write_text`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** clipboard
+
+Replace the clipboard's text, at most 1 MiB. The text travels beside the call, never in its params, so use the SDK's hew.clipboard.writeText(text). Any caller but a running plugin is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `clipboard_too_large`
+- `clipboard_unavailable`
+- `files_quota_exceeded`
+- `dry_run_host_command`
+
 ## hew.component
 
 ### `hew.component.create`
@@ -5288,6 +5380,7 @@ Save the attached document (Save / Save As) as .hew or SketchUp .skp: the file i
 - `path_required`
 - `save_failed`
 - `dry_run_host_command`
+- `document_busy` — A plugin is still working on this model. Wait for it to finish, or cancel it from the notice at the top of the window.
 
 ### `hew.doc.transact`
 
@@ -6449,6 +6542,289 @@ Stop receiving the named events on this connection.
 ```
 
 **Refusals:** none.
+
+## hew.files
+
+### `hew.files.open`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** files
+
+Ask the person to choose files for this plugin to read, in the named formats from its manifest. At most 16 files, 64 MiB each and 128 MiB together, within the 256 MiB of file and clipboard data one plugin may have in flight. The plugin never sees a path: each file comes back as its name, the first named format that lists its extension, and its bytes. The bytes travel beside the reply, so use the SDK's hew.files.open, which gives each file its bytes. Only right after the person acted in this plugin's menu item, button or window; one save or open dialog at a time per plugin. Any caller but a running plugin is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "formats": {
+      "description": "at least one format id from the manifest's contributes.importFormats",
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 32,
+      "type": "array"
+    },
+    "multiple": {
+      "default": false,
+      "description": "whether the person may choose more than one file",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "formats"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "enum": [
+            false
+          ],
+          "type": "boolean"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "buffer": {
+                "description": "the index of this file's bytes among the buffers that travel beside the reply; the SDK puts bytes in its place",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "format_id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "format_id",
+              "buffer"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "type": "array"
+        }
+      },
+      "required": [
+        "cancelled",
+        "files"
+      ],
+      "type": "object"
+    }
+  ]
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `no_user_activation`
+- `request_pending`
+- `files_format_unknown`
+- `files_extension_refused`
+- `files_too_many`
+- `files_too_large`
+- `files_quota_exceeded`
+- `files_read_failed`
+- `dry_run_host_command`
+
+### `hew.files.save_target`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** files
+
+Ask the person where to save a file this plugin makes, in one of the named formats from its manifest. The plugin never sees a path: the answer is a token for hew.files.write and the chosen format, or cancelled. A token works once, expires after 5 minutes, and does not survive the plugin stopping or the document being replaced or saved under a new identity. Only right after the person acted in this plugin's menu item, button or window; one save or open dialog at a time per plugin. Executable file names are refused. Any caller but a running plugin is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "formats": {
+      "description": "at least one format id from the manifest's contributes.exportFormats",
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 8,
+      "type": "array"
+    },
+    "suggested_name": {
+      "description": "the file name the dialog starts with; Hew removes anything that is not a plain file name",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "suggested_name",
+    "formats"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "enum": [
+            false
+          ],
+          "type": "boolean"
+        },
+        "format_id": {
+          "description": "which of the named formats the person chose",
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cancelled",
+        "token",
+        "format_id"
+      ],
+      "type": "object"
+    }
+  ]
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `no_user_activation`
+- `request_pending`
+- `files_format_unknown`
+- `files_extension_refused`
+- `save_failed`
+- `dry_run_host_command`
+
+### `hew.files.write`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** files
+
+Write a file where the person chose with hew.files.save_target. The bytes travel beside the call, never in its params, so use the SDK's hew.files.write(token, data). At most 64 MiB a file, and at most 256 MiB of one plugin's file and clipboard data in flight. On the desktop a failed write leaves an existing file as it was. Any caller but a running plugin is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "token": {
+      "description": "from hew.files.save_target",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "token"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "saved": {
+      "enum": [
+        true
+      ],
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "saved"
+  ],
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `files_token_invalid`
+- `files_extension_refused`
+- `files_too_large`
+- `files_quota_exceeded`
+- `save_failed`
+- `dry_run_host_command`
 
 ## hew.geo
 
@@ -9005,7 +9381,7 @@ Set an object's Smooth level (0 = Off, 1–3): its faces become the cage of a su
 - **Served:** host
 - **Permission:** always
 
-Ask the person using Hew to grant this plugin some of the optional permissions its manifest declares (optionalPermissions). Only a plugin can ask, from its own connection, and only right after the person acted in that plugin's own window or panel; Hew shows what the plugin would be able to do and the person decides. Names the plugin already holds are granted without asking. The grant applies at once to the running plugin, which receives a grant message and keeps running. After a no, the same plugin is refused for a minute. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+Ask the person using Hew to grant this plugin some of the optional permissions its manifest declares (optionalPermissions). Only a plugin can ask, from its own connection, and only right after the person used one of that plugin's actions or acted in one of its windows; Hew shows what the plugin would be able to do and the person decides. Names the plugin already holds are granted without asking. The grant applies at once to the running plugin, which receives a grant message and keeps running. After a no, the same plugin is refused for a minute. Not available in Shop Mode. Any other caller is refused host_capability_missing.
 
 > **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
 
@@ -9151,6 +9527,100 @@ What a plugin did in the app, newest first, at most 500 entries: each state a wi
   },
   "required": [
     "entries"
+  ],
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `plugins_disabled`
+- `no_plugin_dir`
+- `invalid_params`
+- `not_installed`
+- `installed_unreadable`
+- `storage_unreadable`
+- `dry_run_host_command`
+- `io`
+
+### `hew.plugin.console`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** first_party
+
+What a plugin logged to the app's console, newest first: each line's time, level (log, info, warn, error) and text, at most `limit` lines (default 200, at most 500). Reads only; the lines are kept by the app and go with the plugin when it is uninstalled.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "description": "an installed plugin's id",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "limit": {
+      "default": 200,
+      "description": "how many lines to read, newest first",
+      "maximum": 500,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "properties": {
+    "lines": {
+      "items": {
+        "properties": {
+          "at": {
+            "description": "milliseconds since the Unix epoch",
+            "type": "integer"
+          },
+          "level": {
+            "enum": [
+              "log",
+              "info",
+              "warn",
+              "error"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "description": "cleaned, at most 2000 characters",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "level",
+          "text"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "lines"
   ],
   "type": "object"
 }
@@ -16712,7 +17182,7 @@ Drape a sketch's shape onto an object's faces, then engrave or emboss it.
 - **Served:** kernel
 - **Permission:** model.write
 
-Push/pull a face of a solid with the tool's full semantics.
+Push/pull a face of a solid with the tool's full semantics; a face of a fillet or chamfer resizes or removes that blend, and a face next to one carries the blend along.
 
 **Params schema:**
 
@@ -16720,6 +17190,7 @@ Push/pull a face of a solid with the tool's full semantics.
 {
   "properties": {
     "distance": {
+      "description": "meters in the object's own units (the definition's for a member reached through a path, with no instance scale applied); positive moves the face outward. On a face of a fillet or chamfer along an outside edge, outward shrinks the blend and inward grows it; along an inside corner it is the other way round",
       "type": "number"
     },
     "face": {
@@ -18559,6 +19030,536 @@ Toggle a tag's visibility. Registry-state: records no undo entry (§6.4).
 ```
 
 **Refusals:** none.
+
+## hew.ui
+
+### `hew.ui.ask`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Ask the person to fill in a short form, shown by Hew under the plugin's name. The answer is the values by field id, or cancelled. Needs no permission and no open window. One form at a time per plugin. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "buttons": {
+      "description": "[accept, cancel] labels",
+      "items": {
+        "maxLength": 32,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "fields": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "description": "true or false for check; text for text; a number for number and length (length in meters); one of the options for select",
+            "type": [
+              "boolean",
+              "string",
+              "number"
+            ]
+          },
+          "id": {
+            "description": "lowercase letters, digits and hyphens; names the value in the result",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "check",
+              "text",
+              "number",
+              "length",
+              "select"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "max": {
+            "description": "number and length only",
+            "type": "number"
+          },
+          "min": {
+            "description": "number and length only",
+            "type": "number"
+          },
+          "options": {
+            "description": "select only, and required there",
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "placeholder": {
+            "description": "text, number and length only",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "step": {
+            "description": "number and length only; above zero",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label"
+        ],
+        "type": "object"
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "title": {
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "title",
+    "fields"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "values": {
+          "description": "one value per field, by id; a length is in meters",
+          "type": "object"
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "type": "object"
+    }
+  ]
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `request_pending`
+- `dry_run_host_command`
+
+### `hew.ui.close`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Close one of this plugin's windows. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "window": {
+      "description": "a window id from the manifest's contributes.windows",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "window"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "closed": {
+      "description": "false when the window was not open",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "closed"
+  ],
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `not_available_in_shop`
+- `unknown_window`
+- `dry_run_host_command`
+
+### `hew.ui.open`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Open one of this plugin's windows. A window that is already open is brought to the front and given the new params. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "params": {
+      "description": "any JSON value, given to the window's page; at most 65536 characters as JSON text"
+    },
+    "window": {
+      "description": "a window id from the manifest's contributes.windows",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "window"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `not_available_in_shop`
+- `unknown_window`
+- `dry_run_host_command`
+
+### `hew.ui.open_url`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Ask the person to open a web page in their browser. Hew shows the whole address and the person confirms each time, so no permission is needed. Only right after the person used one of this plugin's actions or acted in one of its windows, only http and https addresses, at most 2048 characters. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "url": {
+      "description": "an http or https address of at most 2048 characters",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "url"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "opened": {
+      "description": "false when the person canceled",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "opened"
+  ],
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `not_available_in_shop`
+- `url_scheme_refused`
+- `url_too_long`
+- `no_user_activation`
+- `request_pending`
+- `dry_run_host_command`
+
+### `hew.ui.toast`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Show a short message from this plugin, under the plugin's name. Needs no permission. A plugin may show at most 5 in 10 seconds; repeats are combined. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "description": "info when left out",
+      "enum": [
+        "info",
+        "warning",
+        "error"
+      ],
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "text"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `dry_run_host_command`
+
+### `hew.ui.window.focus`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Bring one of this plugin's open windows to the front. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "window": {
+      "description": "a window id from the manifest's contributes.windows",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "window"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `not_available_in_shop`
+- `unknown_window`
+- `window_not_open`
+- `dry_run_host_command`
+
+### `hew.ui.window.set`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Resize, move or retitle one of this plugin's open windows. Hew keeps the window inside its own window and no smaller than its minimum, and the title bar always shows the plugin's name. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "position": {
+      "description": "[x, y] in CSS pixels from the viewport's corner, or \"center\"",
+      "oneOf": [
+        {
+          "enum": [
+            "center"
+          ],
+          "type": "string"
+        },
+        {
+          "items": {
+            "maximum": 100000,
+            "minimum": -100000,
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      ]
+    },
+    "size": {
+      "description": "[width, height] in CSS pixels, or \"default\" for the manifest's default size",
+      "oneOf": [
+        {
+          "enum": [
+            "default"
+          ],
+          "type": "string"
+        },
+        {
+          "items": {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      ]
+    },
+    "title": {
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "window": {
+      "description": "a window id from the manifest's contributes.windows",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "window"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `not_available_in_shop`
+- `unknown_window`
+- `window_not_open`
+- `dry_run_host_command`
 
 ## hew.view
 

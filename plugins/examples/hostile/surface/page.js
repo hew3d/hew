@@ -1,0 +1,1 @@
+window.report = { loaded: true }

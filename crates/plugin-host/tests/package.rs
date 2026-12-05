@@ -366,6 +366,53 @@ fn agent_notes_over_their_cap_are_refused() {
     assert_eq!(refusal(&bytes), "package_too_large");
 }
 
+/// A manifest whose one action has a themed icon and which has one window.
+fn contributing_files(dark: Vec<u8>) -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        (
+            "hew-plugin.json",
+            manifest_naming(serde_json::json!({ "contributes": {
+                "actions": [{
+                    "id": "open", "label": "Open", "command": "ui.open:main",
+                    "icon": { "light": "icons/open.svg", "dark": "icons/open-dark.svg" }
+                }],
+                "windows": [{ "id": "main", "title": "Main", "html": "ui/index.html" }]
+            } }))
+            .into_bytes(),
+        ),
+        ("dist/background.js", b"x".to_vec()),
+        ("icons/open.svg", b"<svg/>".to_vec()),
+        ("icons/open-dark.svg", dark),
+        ("ui/index.html", b"<p></p>".to_vec()),
+    ]
+}
+
+#[test]
+fn contributed_icons_and_window_pages_must_be_in_the_package() {
+    let files = contributing_files(b"<svg/>".to_vec());
+    read_package_zip(&stored_zip(&files)).expect("every named file is there");
+    for missing in ["icons/open.svg", "icons/open-dark.svg", "ui/index.html"] {
+        let mut files = files.clone();
+        files.retain(|(name, _)| *name != missing);
+        assert_eq!(
+            refusal(&stored_zip(&files)),
+            "manifest_file_missing",
+            "{missing}"
+        );
+    }
+}
+
+#[test]
+fn an_action_icon_over_its_cap_is_refused() {
+    let at_cap = vec![b' '; plugin_manifest::MAX_ICON_BYTES];
+    read_package_zip(&stored_zip(&contributing_files(at_cap))).expect("at the cap is fine");
+    let over = vec![b' '; plugin_manifest::MAX_ICON_BYTES + 1];
+    assert_eq!(
+        refusal(&stored_zip(&contributing_files(over))),
+        "package_too_large"
+    );
+}
+
 #[test]
 fn an_entry_over_the_entry_cap_is_refused() {
     let big = vec![0u8; MAX_ENTRY_BYTES + 1];

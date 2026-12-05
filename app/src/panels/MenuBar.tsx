@@ -34,6 +34,7 @@ import type { StandardView } from '../viewport/Viewport'
 import { MENU } from '../health/healthCopy'
 import { isComposingKey } from '../input/keyboard'
 import { appVersionString, isBetaBuild } from '../buildInfo'
+import type { ExtraMenuNode } from './extraItems'
 
 export interface MenuBarProps {
   /** Bare document name (no dirty mark, no " — Hew" suffix — `documentSession.ts`'s
@@ -357,9 +358,24 @@ export interface MenuBarProps {
    *  searchable index of every command). The native macOS Help menu gets the
    *  system search field instead (set_as_help_menu_for_nsapp, main.rs). */
   onHelpSearch?: (query: string) => void
+  /** Extra items by menu, drawn after that menu's last item and a separator.
+   *  The Window menu also appears for these alone. */
+  extraItems?: Partial<Record<MenuName, ExtraMenuNode[]>>
+  /** Extra top-level menus, drawn between Tools and Window in this order.
+   *  `key` tells them apart; two may share a label. */
+  extraMenus?: { key: string; label: string; items: ExtraMenuNode[] }[]
+  /** A View submenu of check items under the given heading; absent while it
+   *  has no items. */
+  viewToolbars?: { label: string; items: { key: string; label: string; checked: boolean }[] }
+  /** Runs an extra item the person chose, by its id. */
+  onRunExtra?: (id: string) => void
+  /** Toggles an item of `viewToolbars`, by its key. */
+  onToggleViewToolbar?: (key: string) => void
 }
 
-type MenuId = 'file' | 'edit' | 'object' | 'view' | 'draw' | 'tools' | 'camera' | 'window' | 'help' | null
+type MenuName = 'file' | 'edit' | 'object' | 'view' | 'draw' | 'tools' | 'camera' | 'window' | 'help'
+
+type MenuId = MenuName | `extra:${string}` | null
 
 /* oxlint-disable lingui/no-unlocalized-strings -- tool IDs, never displayed: labels resolve through toolLabel() */
 const T = {
@@ -607,13 +623,16 @@ interface MenuItemProps {
   disabled?: boolean
   /** A Preview feature's item: carries the "Preview" tag (preview builds only). */
   preview?: boolean
+  /** The row's tooltip. */
+  title?: string
   onClick: () => void
 }
 
-function MenuItem({ label, shortcut, disabled = false, preview = false, onClick }: MenuItemProps) {
+function MenuItem({ label, shortcut, disabled = false, preview = false, title, onClick }: MenuItemProps) {
   const [hovered, setHovered] = useState(false)
   return (
     <div
+      title={title}
       style={{
         ...MENU_ITEM_STYLE(disabled),
         background: hovered && !disabled ? 'var(--accent-tint-15, #3a5e9e)' : 'transparent',
@@ -864,6 +883,11 @@ export function MenuBar({
   onHelpSearch,
   windowList,
   onFocusWindow,
+  extraItems,
+  extraMenus,
+  viewToolbars,
+  onRunExtra,
+  onToggleViewToolbar,
 }: MenuBarProps) {
   const { t } = useLingui()
   const betaVersion = appVersionString()
@@ -956,6 +980,49 @@ export function MenuBar({
       }
     })
 
+  /** Extra menu nodes: items run by id, with their note in the shortcut's
+   *  slot; submenus and separators as given. */
+  const renderExtraNodes = (nodes: readonly ExtraMenuNode[]): React.ReactNode =>
+    nodes.map((node, i) => {
+      switch (node.kind) {
+        case 'separator':
+          return <div key={i} style={SEPARATOR_STYLE} />
+        case 'submenu':
+          return (
+            <SubMenu key={i} label={node.label}>
+              {renderExtraNodes(node.items)}
+            </SubMenu>
+          )
+        case 'item':
+          return (
+            <MenuItem
+              key={`${i}:${node.id}`}
+              label={node.label}
+              shortcut={node.note === '' ? undefined : node.note}
+              disabled={!node.enabled}
+              title={node.title ?? undefined}
+              onClick={withClose(() => onRunExtra?.(node.id))}
+            />
+          )
+      }
+    })
+
+  /** A menu's extra items, set off by a separator when the menu has items of
+   *  its own before them. */
+  const renderExtraTail = (menu: MenuName, separated = true): React.ReactNode => {
+    const nodes = extraItems?.[menu]
+    if (nodes === undefined || nodes.length === 0) return null
+    return (
+      <>
+        {separated && <div style={SEPARATOR_STYLE} />}
+        {renderExtraNodes(nodes)}
+      </>
+    )
+  }
+
+  const hasWindowList = windowList !== undefined && windowList.length > 0
+  const hasOwnWindowItems = onToggleLibrary !== undefined || hasWindowList
+
   // Under Tauri the OS owns the menus AND the title bar shows the document
   // title (App.tsx calls the Tauri window setTitle) — so there is nothing
   // left for the in-app bar to render.
@@ -1003,8 +1070,8 @@ export function MenuBar({
             <div style={SEPARATOR_STYLE} />
             {/* HIG File order (mirrors the native macOS menu): Close + the
                 save block, then interchange (Import/Export), then sharing,
-                then Print… — with Exit still the absolute last item on
-                Windows/Linux. */}
+                then Print… and any extra items — with Exit still the
+                absolute last item on Windows/Linux. */}
             {onClose !== undefined && (
               <MenuItem label={t`Close`} shortcut={sc('close')} onClick={withClose(onClose)} />
             )}
@@ -1061,6 +1128,7 @@ export function MenuBar({
             )}
             <div style={SEPARATOR_STYLE} />
             <MenuItem label={t`Print…`} shortcut={sc('print')} onClick={withClose(onPrint)} />
+            {renderExtraTail('file')}
             {onExit !== undefined && (
               <>
                 <div style={SEPARATOR_STYLE} />
@@ -1170,6 +1238,7 @@ export function MenuBar({
               shortcut={sc('edit-delete-guides')}
               onClick={withClose(() => onDeleteGuides?.())}
             />
+            {renderExtraTail('edit')}
           </div>
         )}
       </div>
@@ -1328,6 +1397,7 @@ export function MenuBar({
               shortcut={sc('model-health')}
               onClick={withClose(() => onEditAction?.('model-health'))}
             />
+            {renderExtraTail('object')}
           </div>
         )}
       </div>
@@ -1420,6 +1490,18 @@ export function MenuBar({
               checked={showDock}
               onClick={withClose(() => onToggleDock?.())}
             />
+            {viewToolbars !== undefined && viewToolbars.items.length > 0 && (
+              <SubMenu label={viewToolbars.label}>
+                {viewToolbars.items.map((item) => (
+                  <CheckMenuItem
+                    key={item.key}
+                    label={item.label}
+                    checked={item.checked}
+                    onClick={withClose(() => onToggleViewToolbar?.(item.key))}
+                  />
+                ))}
+              </SubMenu>
+            )}
             <div style={SEPARATOR_STYLE} />
             <CheckMenuItem
               label={t`Model Info`}
@@ -1507,6 +1589,7 @@ export function MenuBar({
             {onEnterShopMode !== undefined && (
               <MenuItem label={t`Shop Mode`} onClick={withClose(() => onEnterShopMode())} />
             )}
+            {renderExtraTail('view')}
           </div>
         )}
       </div>
@@ -1601,6 +1684,7 @@ export function MenuBar({
               <MenuItem label={t`Iso`} shortcut={sc('view-iso')} onClick={withClose(() => onStandardView?.('iso'))} />
               <MenuItem label={t`Home`} shortcut={sc('view-home')} onClick={withClose(() => onHomeView?.())} />
             </SubMenu>
+            {renderExtraTail('camera')}
           </div>
         )}
       </div>
@@ -1620,6 +1704,7 @@ export function MenuBar({
               disabled={editGates?.canDrawText === false}
               onClick={withClose(() => onDrawText?.())}
             />
+            {renderExtraTail('draw')}
           </div>
         )}
       </div>
@@ -1633,16 +1718,28 @@ export function MenuBar({
                 eraser, transform, the everyday shaping tools, the Shape and
                 Deform submenus, then measure & annotate and utilities. */}
             {renderMenuEntries(TOOLS_MENU)}
+            {renderExtraTail('tools')}
           </div>
         )}
       </div>
+
+      {extraMenus?.map((menu) => {
+        const id: MenuId = `extra:${menu.key}`
+        return (
+          <div key={menu.key} style={{ position: 'relative', height: '100%' }}>
+            <MenuTrigger id={id} label={menu.label} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
+            {openMenu === id && <div style={DROPDOWN_STYLE}>{renderExtraNodes(menu.items)}</div>}
+          </div>
+        )
+      })}
 
       {/* Window menu — actual windows (HIG): the Library (visually and
           behaviorally a window, not a tray pane — a real second window on
           desktop) and the open-windows list pushed by the desktop shell.
           The pane toggles that used to live here are in View now; with
-          neither a Library nor a windowList the menu vanishes entirely. */}
-      {(onToggleLibrary !== undefined || (windowList !== undefined && windowList.length > 0)) && (
+          neither a Library, a windowList nor extra items the menu vanishes
+          entirely. */}
+      {(hasOwnWindowItems || (extraItems?.window?.length ?? 0) > 0) && (
         <div style={{ position: 'relative', height: '100%' }}>
           <MenuTrigger id="window" label={t`Window`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
           {openMenu === 'window' && (
@@ -1668,6 +1765,7 @@ export function MenuBar({
                   ))}
                 </>
               )}
+              {renderExtraTail('window', hasOwnWindowItems)}
             </div>
           )}
         </div>
@@ -1720,6 +1818,7 @@ export function MenuBar({
                 />
               </>
             )}
+            {renderExtraTail('help')}
           </div>
         )}
       </div>

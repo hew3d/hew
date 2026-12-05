@@ -1,0 +1,334 @@
+{
+  "activation": [
+    "on_command",
+    "on_tool",
+    "on_surface_open",
+    "on_event",
+    "on_document_has_namespace"
+  ],
+  "activationReason": null,
+  "agent": null,
+  "api": 1,
+  "author": null,
+  "contributes": {
+    "actions": [
+      {
+        "args": {},
+        "command": "run",
+        "description": null,
+        "icon": null,
+        "id": "run",
+        "label": "Run",
+        "when": null
+      },
+      {
+        "args": {
+          "size": 2,
+          "tags": [
+            "a"
+          ]
+        },
+        "command": "marker.add",
+        "description": "Adds a labeled marker at the selection.",
+        "icon": "icons/marker.svg",
+        "id": "add-marker",
+        "label": {
+          "de": "Markierung hinzufügen",
+          "en": "Add marker"
+        },
+        "when": "selection.count == 1 && selection.kind in ['object', 'group']"
+      },
+      {
+        "args": {
+          "tab": "parts"
+        },
+        "command": "ui.open:main",
+        "description": null,
+        "icon": {
+          "dark": "icons/parts-dark.svg",
+          "light": "icons/parts.svg"
+        },
+        "id": "open-main",
+        "label": "Parts",
+        "when": null
+      },
+      {
+        "args": {},
+        "command": "ui.open:options",
+        "description": null,
+        "icon": null,
+        "id": "open-options",
+        "label": "Options",
+        "when": "platform != 'shop'"
+      },
+      {
+        "args": {},
+        "command": "tool.activate:pick",
+        "description": null,
+        "icon": null,
+        "id": "pick",
+        "label": "Pick tool",
+        "when": null
+      },
+      {
+        "args": {},
+        "command": "tool.toggle:pick",
+        "description": null,
+        "icon": null,
+        "id": "pick-toggle",
+        "label": "Pick tool on or off",
+        "when": null
+      }
+    ],
+    "commands": [
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "run",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Runs.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "mutating",
+        "concurrency": "parallel",
+        "id": "marker.add",
+        "label": {
+          "de": "Markierung hinzufügen",
+          "en": "Add marker"
+        },
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Adds a marker.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "export.csv",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Builds the CSV.",
+        "timeout_ms": 50000
+      }
+    ],
+    "dialogSlots": null,
+    "events": null,
+    "exportFormats": [
+      {
+        "command": "export.csv",
+        "extension": "csv",
+        "id": "parts-csv",
+        "label": "Parts list (CSV)"
+      },
+      {
+        "command": null,
+        "extension": "csv",
+        "id": "summary-csv",
+        "label": {
+          "en": "Summary (CSV)"
+        }
+      },
+      {
+        "command": null,
+        "extension": "pdf",
+        "id": "labels",
+        "label": "Labels (PDF)"
+      }
+    ],
+    "hud": null,
+    "importFormats": [
+      {
+        "command": null,
+        "extensions": [
+          "csv",
+          "tsv",
+          "txt"
+        ],
+        "id": "parts",
+        "label": "Parts list"
+      },
+      {
+        "command": "run",
+        "extensions": [
+          "ocl"
+        ],
+        "id": "parts-csv",
+        "label": "Legacy parts"
+      }
+    ],
+    "menus": {
+      "camera": [
+        "run"
+      ],
+      "context": [
+        "add-marker"
+      ],
+      "dock": [
+        "add-marker",
+        "run"
+      ],
+      "draw": [
+        "pick"
+      ],
+      "edit": [
+        "add-marker"
+      ],
+      "file": [
+        "run"
+      ],
+      "help": [
+        "run"
+      ],
+      "object": [
+        "add-marker"
+      ],
+      "plugin": [
+        "open-main",
+        "-",
+        "add-marker",
+        {
+          "items": [
+            "run",
+            "-",
+            "tool:pick",
+            "open-options"
+          ],
+          "submenu": "More"
+        },
+        "-",
+        "pick-toggle"
+      ],
+      "shop.document": [
+        "run",
+        "open-main"
+      ],
+      "shop.settings": [
+        {
+          "items": [
+            "run"
+          ],
+          "submenu": {
+            "en": "Shapes"
+          }
+        }
+      ],
+      "tools": [
+        "tool:pick"
+      ],
+      "view": [
+        "open-main"
+      ],
+      "window": [
+        "open-main",
+        "open-options"
+      ]
+    },
+    "panels": null,
+    "presave": false,
+    "printPages": null,
+    "settings": null,
+    "sheets": null,
+    "toolbars": [
+      {
+        "id": "main",
+        "items": [
+          "open-main",
+          "add-marker",
+          "tool:pick"
+        ],
+        "label": "Shapes"
+      },
+      {
+        "id": "extras",
+        "items": [
+          "run",
+          "run"
+        ],
+        "label": {
+          "en": "Shapes extras",
+          "ja": "シェイプ"
+        }
+      }
+    ],
+    "tools": null,
+    "viewportSurfaces": null,
+    "windows": [
+      {
+        "default": [
+          900,
+          600
+        ],
+        "html": "ui/index.html",
+        "id": "main",
+        "min": [
+          320,
+          200
+        ],
+        "title": "Shapes"
+      },
+      {
+        "default": null,
+        "html": "options.html",
+        "id": "options",
+        "min": null,
+        "title": {
+          "de": "Optionen",
+          "en": "Options"
+        }
+      }
+    ]
+  },
+  "data": {
+    "migrate": null,
+    "version": 1
+  },
+  "description": null,
+  "hew": null,
+  "homepage": null,
+  "icon": null,
+  "id": "com.example.shapes",
+  "license": null,
+  "locales": null,
+  "main": "main.js",
+  "manifest": 1,
+  "name": "Shapes",
+  "optionalPermissions": [],
+  "permissions": [],
+  "requires": [],
+  "source": null,
+  "version": "1.0.0"
+}

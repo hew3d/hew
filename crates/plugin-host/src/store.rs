@@ -37,7 +37,9 @@
 //! to the version that takes its place, and uninstalling removes it with
 //! the rest of the folder. Everything else a plugin keeps lives in the
 //! sibling `plugin-data/<id>/` ([`crate::data`]), which no version swap
-//! looks at and uninstalling removes first.
+//! looks at and uninstalling removes first. Data left there for an id with
+//! no folder in the store is removed when a host opens the store
+//! ([`sweep_stranded`]).
 
 use crate::installed::{INSTALLED_SCHEMA, InstallSource, Installed};
 use crate::package::{MANIFEST_FILE, MAX_ENTRY_BYTES, Package};
@@ -413,6 +415,11 @@ pub fn jailed_file_exists(recorded: &Path, rel: &str) -> bool {
 /// is refused rather than followed. Read to at most [`MAX_ENTRY_BYTES`]
 /// (`package_too_large`). Anything else is `package_path_invalid`.
 pub fn read_jailed(root: &Path, rel: &str) -> Result<Vec<u8>, InstallError> {
+    read_jailed_capped(root, rel, MAX_ENTRY_BYTES)
+}
+
+/// [`read_jailed`] to at most `cap` bytes (`package_too_large`).
+fn read_jailed_capped(root: &Path, rel: &str, cap: usize) -> Result<Vec<u8>, InstallError> {
     let rel = crate::normalize_path(rel)?;
     let invalid = || InstallError::PackagePathInvalid(rel.clone());
     let segments: Vec<&str> = rel.split('/').collect();
@@ -453,10 +460,10 @@ pub fn read_jailed(root: &Path, rel: &str) -> Result<Vec<u8>, InstallError> {
     #[cfg(not(unix))]
     let _ = checked;
     let mut data = Vec::new();
-    file.take(MAX_ENTRY_BYTES as u64 + 1)
+    file.take(cap as u64 + 1)
         .read_to_end(&mut data)
         .map_err(|_| invalid())?;
-    if data.len() > MAX_ENTRY_BYTES {
+    if data.len() > cap {
         return Err(InstallError::PackageTooLarge);
     }
     Ok(data)
@@ -645,13 +652,41 @@ fn readable(dir: &PluginDir) -> Vec<(Installed, Manifest)> {
         .collect()
 }
 
+/// What an install over `id` would replace: the installed record, with its
+/// stored manifest; `None` when nothing is installed. The manifest is
+/// `None` when the record reads but this Hew refuses the stored manifest
+/// ([`plugin_manifest::parse`]), as after a rule became stricter: such a
+/// plugin is listed unreadable, and installing over it keeps its record's
+/// settings and its saved data. Anything else unreadable (a record a newer
+/// Hew wrote, say) is `installed_unreadable`, and is never replaced.
+fn replaceable(
+    dir: &PluginDir,
+    id: &str,
+) -> Result<Option<(Installed, Option<Manifest>)>, InstallError> {
+    match installed(dir, id) {
+        Ok((record, manifest)) => Ok(Some((record, Some(manifest)))),
+        Err(InstallError::NotInstalled(_)) => Ok(None),
+        Err(e @ InstallError::InstalledUnreadable { .. }) => {
+            let folder = dir.plugin(id)?;
+            match (read_record(&folder, id), read_manifest_text(&folder, id)) {
+                (Ok(record), Ok(text)) if plugin_manifest::parse(&text).is_err() => {
+                    Ok(Some((record, None)))
+                }
+                _ => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Checks `package` for installing from `source` and holds it for the
 /// user's answer: a file or folder install may not claim a reserved id;
 /// `manifest.hew` must admit `running`; `requires` must be installed and
 /// acyclic; no command may have another installed plugin's command name
 /// (`command_name_taken`, the rule a folder's refresh follows too); an
-/// installed plugin of the same id must be readable (a record
-/// a newer Hew wrote is never replaced). Clears any staging entry an
+/// installed plugin of the same id must have a readable record (one a
+/// newer Hew wrote is never replaced), though its stored manifest may be
+/// one this Hew refuses. Clears any staging entry an
 /// interrupted install of the same id left. The consent payload compares
 /// against the installed version, if any.
 pub fn stage(
@@ -675,17 +710,13 @@ pub fn stage(
     }
     crate::check_requires(manifest, &readable(dir))?;
     check_command_names(dir, manifest)?;
-    let previous = match installed(dir, &manifest.id) {
-        Ok(found) => Some(found),
-        Err(InstallError::NotInstalled(_)) => None,
-        Err(e) => return Err(e),
-    };
+    let previous = replaceable(dir, &manifest.id)?;
     clear_staging(dir, &manifest.id, true)?;
     let consent = crate::consent(
         manifest,
         &source,
         previous.as_ref().map(|(i, _)| i),
-        previous.as_ref().map(|(_, m)| m),
+        previous.as_ref().and_then(|(_, m)| m.as_ref()),
         None,
     );
     Ok(Pending {
@@ -794,11 +825,7 @@ fn commit_with(
     // The consent compared against what was installed at `stage`; if that
     // changed (installed, removed, updated, rewritten), what the user
     // agreed to is no longer what this would do.
-    let now_installed = match installed(dir, &id) {
-        Ok((record, _)) => Some(record),
-        Err(InstallError::NotInstalled(_)) => None,
-        Err(e) => return Err(e),
-    };
+    let now_installed = replaceable(dir, &id)?.map(|(record, _)| record);
     if now_installed != pending.previous {
         return Err(InstallError::PendingStale);
     }
@@ -897,8 +924,8 @@ fn commit_moves(
     Ok(moved_previous)
 }
 
-/// Reads one installed plugin's record and manifest from `folder`.
-fn read_installed(folder: &Path, id: &str) -> Result<(Installed, Manifest), InstallError> {
+/// Reads the record of the installed plugin in `folder`.
+fn read_record(folder: &Path, id: &str) -> Result<Installed, InstallError> {
     let record = match read_capped(&folder.join(INSTALLED_FILE), MAX_ENTRY_BYTES) {
         Ok(bytes) => bytes,
         Err(InstallError::Io(_)) if std::fs::symlink_metadata(folder).is_err() => {
@@ -911,15 +938,28 @@ fn read_installed(folder: &Path, id: &str) -> Result<(Installed, Manifest), Inst
             });
         }
     };
-    let installed = Installed::from_json(id, &record)?;
+    Installed::from_json(id, &record)
+}
+
+/// Reads the stored manifest's text from `folder`.
+fn read_manifest_text(folder: &Path, id: &str) -> Result<String, InstallError> {
     let unreadable = |reason: String| InstallError::InstalledUnreadable {
         id: id.to_string(),
         reason,
     };
     let text = read_capped(&folder.join(MANIFEST_FILE), MAX_ENTRY_BYTES)
         .map_err(|e| unreadable(e.explanation()))?;
-    let text =
-        String::from_utf8(text).map_err(|_| unreadable("the manifest is not text".into()))?;
+    String::from_utf8(text).map_err(|_| unreadable("the manifest is not text".into()))
+}
+
+/// Reads one installed plugin's record and manifest from `folder`.
+fn read_installed(folder: &Path, id: &str) -> Result<(Installed, Manifest), InstallError> {
+    let installed = read_record(folder, id)?;
+    let unreadable = |reason: String| InstallError::InstalledUnreadable {
+        id: id.to_string(),
+        reason,
+    };
+    let text = read_manifest_text(folder, id)?;
     let manifest = plugin_manifest::parse(&text).map_err(|e| unreadable(e.explanation()))?;
     if manifest.id != id {
         return Err(unreadable(format!(
@@ -1018,6 +1058,12 @@ impl FileSource {
     /// linked folder (a moved data folder), so it is canonicalized, and only
     /// `files/` itself may not be a link.
     pub fn read(&self, rel: &str) -> Result<Vec<u8>, InstallError> {
+        self.read_capped(rel, MAX_ENTRY_BYTES)
+    }
+
+    /// [`FileSource::read`] to at most `cap` bytes, itself at most
+    /// [`MAX_ENTRY_BYTES`]; a larger file is `package_too_large`.
+    pub fn read_capped(&self, rel: &str, cap: usize) -> Result<Vec<u8>, InstallError> {
         let root = if self.folder {
             checked_root(&self.root)?
         } else {
@@ -1028,7 +1074,7 @@ impl FileSource {
             }
             std::fs::canonicalize(&self.root).map_err(|_| invalid())?
         };
-        read_jailed(&root, rel)
+        read_jailed_capped(&root, rel, cap.min(MAX_ENTRY_BYTES))
     }
 }
 
@@ -1571,6 +1617,162 @@ pub fn uninstall(dir: &PluginDir, id: &str) -> Result<(), InstallError> {
         return Err(InstallError::DependencyMissing(dependents));
     }
     purge(dir, id)
+}
+
+/// Removes the `plugin-data/<id>/` of every id with no folder in the store:
+/// what a plugin that is not installed left behind. A host runs it when it
+/// opens the store, holding its store lock. Answers the ids removed, sorted,
+/// and gives `log` one line for each.
+///
+/// Nothing is removed unless everything was read first: the store's own
+/// folder (one that is not there is not an empty store, so it removes
+/// nothing), every plugin folder in it down to its record, `.staging/` and
+/// `plugin-data/`. A read that fails is the error answered. Nothing is
+/// removed either while a swap cut short has left an installed version only
+/// in `.staging/` ([`swap_unfinished`]).
+///
+/// Any entry of the store named like a plugin keeps that id's data, whatever
+/// is in it: a record this build cannot understand, or none at all. In
+/// `plugin-data/` only a real folder named by a plugin id is removed; a
+/// link or a file is left, and no link is followed. A folder that cannot be
+/// removed does not stop the others; the first such error is answered.
+pub fn sweep_stranded(
+    dir: &PluginDir,
+    log: &mut dyn FnMut(&str),
+) -> Result<Vec<String>, InstallError> {
+    let Some(entries) = entries_of(dir.root())? else {
+        return Ok(Vec::new());
+    };
+    let mut installed = std::collections::BTreeSet::new();
+    for entry in entries {
+        let Ok(id) = entry.file_name().into_string() else {
+            continue;
+        };
+        if checked_id(&id).is_err() {
+            continue;
+        }
+        if entry.file_type().map_err(io)?.is_dir() {
+            read_for_sweep(&entry.path().join(INSTALLED_FILE))?;
+        }
+        installed.insert(id);
+    }
+    if swap_unfinished(dir)? {
+        return Ok(Vec::new());
+    }
+    let Some(data) = dir.data_root() else {
+        return Ok(Vec::new());
+    };
+    // `plugin-data` itself has to be a real folder: through a link, what is
+    // under it is someone else's.
+    if !metadata_of(&data)?.is_some_and(|m| m.is_dir()) {
+        return Ok(Vec::new());
+    }
+    let mut stranded = Vec::new();
+    for entry in entries_of(&data)?.unwrap_or_default() {
+        let Ok(id) = entry.file_name().into_string() else {
+            continue;
+        };
+        if checked_id(&id).is_ok()
+            && !installed.contains(&id)
+            && entry.file_type().map_err(io)?.is_dir()
+        {
+            stranded.push(id);
+        }
+    }
+    stranded.sort();
+    let mut removed = Vec::new();
+    let mut failed = None;
+    for id in stranded {
+        // Looked at again, in case another process installed it since the
+        // listing.
+        let outcome = match metadata_of(&dir.root().join(&id)) {
+            Ok(None) => std::fs::remove_dir_all(data.join(&id)).map_err(io),
+            Ok(Some(_)) => continue,
+            Err(e) => Err(e),
+        };
+        match outcome {
+            Ok(()) => {
+                log(&format!(
+                    "removed the saved data of \"{id}\", which is not installed"
+                ));
+                removed.push(id);
+            }
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+        }
+    }
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(removed),
+    }
+}
+
+/// Whether an entry of `.staging/` holds an installed version, or part of
+/// one, while its `plugins/<id>/` is missing: an update or a rollback cut
+/// short between its moves. Such an entry holds a `previous/`, or is a
+/// `.old` entry with anything in it. An install that was written and never
+/// moved anything is neither.
+fn swap_unfinished(dir: &PluginDir) -> Result<bool, InstallError> {
+    let staging = dir.staging();
+    for entry in entries_of(&staging)?.unwrap_or_default() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some((id, _)) = name.rsplit_once('-') else {
+            continue;
+        };
+        if checked_id(id).is_err() || !staging_of(&name, id) {
+            continue;
+        }
+        if !entry.file_type().map_err(io)?.is_dir() || metadata_of(&dir.root().join(id))?.is_some()
+        {
+            continue;
+        }
+        let inside = entries_of(&entry.path())?.unwrap_or_default();
+        if inside.iter().any(|e| e.file_name() == PREVIOUS)
+            || (name.ends_with(".old") && !inside.is_empty())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Every entry of the folder at `path`, or `None` when nothing is there. An
+/// entry that cannot be read fails the whole listing.
+fn entries_of(path: &Path) -> Result<Option<Vec<std::fs::DirEntry>>, InstallError> {
+    match std::fs::read_dir(path) {
+        Ok(listing) => listing.collect::<Result<_, _>>().map(Some).map_err(io),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(e)),
+    }
+}
+
+/// What is at `path`, looked at without following a link; `None` when
+/// nothing is there.
+fn metadata_of(path: &Path) -> Result<Option<std::fs::Metadata>, InstallError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => Ok(Some(m)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(e)),
+    }
+}
+
+/// Reads the start of a record only to learn whether it can be read: one
+/// that cannot is a store the sweep does not trust. What it says does not
+/// matter, and neither does there being none, or a link in its place.
+fn read_for_sweep(record: &Path) -> Result<(), InstallError> {
+    if !metadata_of(record)?.is_some_and(|m| m.is_file()) {
+        return Ok(());
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(record)
+        .map_err(io)?
+        .take(MAX_ENTRY_BYTES as u64)
+        .read_to_end(&mut data)
+        .map_err(io)?;
+    Ok(())
 }
 
 /// Whether the version in `previous/` may come back, by the rules an

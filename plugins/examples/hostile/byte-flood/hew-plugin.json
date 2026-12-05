@@ -1,0 +1,27 @@
+{
+  "manifest": 1,
+  "id": "com.example.hostile-byte-flood",
+  "name": "Byte Flood",
+  "version": "0.1.0",
+  "description": "A test fixture that sends many large byte messages, to see that Hew meters them.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read", "clipboard"],
+  "activation": ["on_command"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "flood",
+        "class": "read_only",
+        "summary": "Writes many large texts to the clipboard, all at once unless asked otherwise.",
+        "timeout_ms": 120000,
+        "params": {
+          "type": "object",
+          "properties": { "count": { "type": "integer", "minimum": 1, "maximum": 100000 }, "bytes": { "type": "integer", "minimum": 1, "maximum": 1048576 }, "one_at_a_time": { "type": "boolean" } },
+          "additionalProperties": false
+        },
+        "result": { "type": "object", "properties": { "sent": {}, "refused": {}, "first_refusal": {}, "wallMs": {} }, "additionalProperties": false }
+      }
+    ]
+  }
+}

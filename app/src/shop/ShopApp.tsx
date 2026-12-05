@@ -28,7 +28,7 @@
  * inert, and why.
  */
 import { buildFrameThumbnail } from '../viewport/frameThumbnail'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { msg } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { Trans, useLingui } from '@lingui/react/macro'
@@ -73,6 +73,11 @@ import { seedLocaleLengthUnit } from './localeUnits'
 import { isBetaBuild } from '../buildInfo'
 import { buildPartsSheetSections, totalPartCount } from './partsSheetModel'
 import { DocumentMenu } from './DocumentMenu'
+import { behaviorEnabled } from '../preview'
+import type { PluginToastLook, PluginUi, WhenAppState } from '../preview/loaderRoots'
+import { ACTION_TOAST_MS } from '../toastActions'
+import { extraMenuFrom, flattenExtra } from '../panels/extraItems'
+import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from '../settings/theme'
 import { SettingsMenu } from './SettingsMenu'
 import { UnitPicker } from './UnitPicker'
 import { ScanSheet } from './ScanSheet'
@@ -261,6 +266,21 @@ const RECENT_THUMB_QUALITY = 0.72
  */
 function buildRecentThumbnail(frame: { width: number; height: number; pixels: Uint8Array }): string | null {
   return buildFrameThumbnail(frame, RECENT_THUMB_SIZE_PX, RECENT_THUMB_SIZE_PX, RECENT_THUMB_QUALITY)
+}
+
+/** The window state a plugin's `when` is read from in Shop Mode: Shop's
+ *  tool and the entries it is inside (what it passes `set_ui_context`). It
+ *  has no selection mirror and no sessions, and saves nothing. */
+function shopPluginApp(activeTool: ShopToolName, activeContext: readonly NodeRef[]): WhenAppState {
+  return {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- platform id
+    platform: 'shop',
+    selectionMirror: '[]',
+    sessionStack: [],
+    inContext: activeContext.map((n) => ({ kind: n.kind, id: n.id.toString() })),
+    activeTool,
+    documentSaved: true,
+  }
 }
 
 export function ShopApp() {
@@ -653,16 +673,16 @@ export function ShopApp() {
   // drives the exit animation — a React unmount can't itself be animated,
   // so the message stays mounted (opacity animating to 0 via the
   // `-out` class) for the 160ms fade before the timer clears it for real.
-  const [toast, setToast] = useState<{ message: string; leaving: boolean } | null>(null)
+  const [toast, setToast] = useState<{ message: string; leaving: boolean; look?: PluginToastLook } | null>(null)
   const toastTimersRef = useRef<{ hide: ReturnType<typeof setTimeout> | null; remove: ReturnType<typeof setTimeout> | null }>({ hide: null, remove: null })
-  const showToast = useCallback((message: string) => {
+  const showToast = useCallback((message: string, look?: PluginToastLook) => {
     if (toastTimersRef.current.hide !== null) clearTimeout(toastTimersRef.current.hide)
     if (toastTimersRef.current.remove !== null) clearTimeout(toastTimersRef.current.remove)
-    setToast({ message, leaving: false })
+    setToast({ message, leaving: false, look })
     toastTimersRef.current.hide = setTimeout(() => {
       setToast((cur) => (cur === null ? null : { ...cur, leaving: true }))
       toastTimersRef.current.remove = setTimeout(() => setToast(null), 160)
-    }, 4000)
+    }, look?.actions !== undefined ? ACTION_TOAST_MS : 4000)
   }, [])
 
   // Two independent top-strip menus (maintainer-approved "Idea 2" split of
@@ -1268,15 +1288,40 @@ export function ShopApp() {
   // it from `applyOpenedBytes` through `pluginHost.noteOpened`.
   const docNameRef = useRef<string | null>(null)
   docNameRef.current = docName
+  // The host's way to plugin menus (null while none runs or none is given),
+  // and a revision bumped on each change to what it would draw.
+  const [pluginUi, setPluginUi] = useState<PluginUi | null>(null)
+  const [, setPluginUiRevision] = useState(0)
+  useEffect(() => pluginUi?.subscribe(() => setPluginUiRevision((r) => r + 1)), [pluginUi])
   const pluginHost = useShopPluginHost({
     scene,
     bridge: pluginBridge,
     toast: showToast,
     title: () => docNameRef.current ?? '',
     harness: () => (window as unknown as { __hew_shop_test?: Record<string, unknown> }).__hew_shop_test ?? null,
+    // Shop takes the contributions only while the behavior is on; asked here,
+    // when the window starts, not once at import.
+    onPluginUi: behaviorEnabled('plugin-contributions') ? setPluginUi : undefined,
   })
   const pluginHostRef = useRef(pluginHost)
   pluginHostRef.current = pluginHost
+  // What plugins add to Shop's document and settings menus, drawn from the
+  // window's state Shop has (`shopPluginApp`).
+  const resolvedTheme = useSyncExternalStore(subscribeResolvedTheme, getResolvedTheme)
+  const shopPluginExtras = (root: 'shop.document' | 'shop.settings') => {
+    if (pluginUi === null) return []
+    const app = shopPluginApp(activeTool, activeContext)
+    return flattenExtra(extraMenuFrom(pluginUi.view({ app, locale: i18n.locale, theme: resolvedTheme }).roots[root]))
+  }
+  const runShopPluginItem = useCallback(
+    (id: string) => {
+      setDocumentMenuOpen(false)
+      setSettingsMenuOpen(false)
+      if (pluginUi === null) return
+      void pluginUi.run(id, shopPluginApp(activeTool, activeContext))
+    },
+    [pluginUi, activeTool, activeContext],
+  )
 
   // Open a `.skp` read-only: load the blank document, `open_skp` into it,
   // then hand the standard post-open steps the document's own `.hew`
@@ -2341,6 +2386,8 @@ export function ShopApp() {
           showViewInAr={hasDocument && isArQuickLookCandidate()}
           arBusy={arBusy}
           onViewInAr={viewInArFromDocumentMenu}
+          extraRows={shopPluginExtras('shop.document')}
+          onRunExtra={runShopPluginItem}
         />
 
         {/* Print… (docs/design/design-spec/printing SPEC.md §4): the phone
@@ -2367,6 +2414,8 @@ export function ShopApp() {
           orientation={orientation}
           onClose={() => setSettingsMenuOpen(false)}
           onOpenUnitPicker={openUnitPicker}
+          extraRows={shopPluginExtras('shop.settings')}
+          onRunExtra={runShopPluginItem}
         />
 
         {/* Unit picker (design §7) — the same shared modal the Parts
@@ -2635,8 +2684,9 @@ export function ShopApp() {
                 zIndex: 45, display: 'flex', justifyContent: 'center', pointerEvents: 'none',
               }}
             >
-              <div className={toast.leaving ? 'shop-toast-out' : 'shop-toast-in'} style={toastContentStyle}>
+              <div className={toast.leaving ? 'shop-toast-out' : 'shop-toast-in'} style={{ ...toastContentStyle, ...toastLookStyle(toast.look) }}>
                 {toast.message}
+                <ToastButtons look={toast.look} onDone={() => setToast(null)} />
               </div>
             </div>
           ) : (
@@ -2644,12 +2694,14 @@ export function ShopApp() {
               className={toast.leaving ? 'shop-toast-out' : 'shop-toast-in'}
               style={{
                 ...toastContentStyle,
+                ...toastLookStyle(toast.look),
                 position: 'absolute', left: '50%', transform: 'translate(-50%, 0)',
                 bottom: hasDocument ? `${sheetHeightPx + DOCK_ROW_HEIGHT_PX}px` : 'max(24px, calc(env(safe-area-inset-bottom) + 16px))',
                 zIndex: 45,
               }}
             >
               {toast.message}
+              <ToastButtons look={toast.look} onDone={() => setToast(null)} />
             </div>
           )
         )}
@@ -2752,6 +2804,42 @@ const isolateShowAllStyle: React.CSSProperties = {
   // which needs the darker, ≥4.5:1 terracotta.
   background: 'var(--shop-accent-fill)', color: 'var(--shop-on-accent)', border: 'none',
   borderRadius: '11px', padding: '9px 14px', cursor: 'pointer',
+}
+
+/** A toast that brings its own look may be long, so it wraps; one with
+ *  buttons takes taps. */
+function toastLookStyle(look: PluginToastLook | undefined): React.CSSProperties {
+  if (look === undefined) return {}
+  return {
+    whiteSpace: 'normal', overflowWrap: 'anywhere', width: 'max-content',
+    ...(look.actions === undefined ? {} : { pointerEvents: 'auto' }),
+  }
+}
+
+/** The buttons a toast carries; pressing one closes it. */
+function ToastButtons({ look, onDone }: { look: PluginToastLook | undefined; onDone: () => void }) {
+  return (
+    <>
+      {look?.actions?.map((action) => (
+        <button
+          key={action.label}
+          type="button"
+          data-toast-action
+          onClick={() => {
+            action.run()
+            onDone()
+          }}
+          style={{
+            marginInlineStart: '12px', minHeight: '36px', padding: '0 12px', cursor: 'pointer',
+            background: 'transparent', border: '1px solid currentColor', borderRadius: '9px',
+            color: 'inherit', fontFamily: 'inherit', fontSize: '13px', fontWeight: 600,
+          }}
+        >
+          {action.label}
+        </button>
+      ))}
+    </>
+  )
 }
 
 /** Toast bubble chrome, orientation-independent (design §9) — the caller

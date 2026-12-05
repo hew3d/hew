@@ -55,10 +55,13 @@ fn gated_actions() -> &'static BTreeSet<String> {
     })
 }
 
-/// Whether the native item `id` belongs to a Preview feature: the action
-/// it dispatches (or the id itself, for an item that dispatches none) is
-/// in the registry.
+/// Whether the native item `id` belongs to a Preview feature: a plugin's
+/// item ([`is_plugin_menu_id`]), or an item whose action (or the id itself,
+/// for an item that dispatches none) is in the registry.
 pub fn native_id_gated(id: &str) -> bool {
+    if is_plugin_menu_id(id) {
+        return true;
+    }
     let action = crate::menu_action_for(id).unwrap_or(id);
     gated_actions().contains(action)
 }
@@ -68,6 +71,40 @@ pub fn native_id_gated(id: &str) -> bool {
 pub fn blocks_event(id: &str) -> bool {
     WALL_ON && native_id_gated(id)
 }
+
+/// Whether `id` is a native item a plugin contributed (`plugin:`) or a
+/// plugin toolbar's check item (`plugin-toolbar:`). Such items are made at
+/// run time and are in no static chain, so they are gated by prefix.
+pub fn is_plugin_menu_id(id: &str) -> bool {
+    id.starts_with("plugin:") || id.starts_with("plugin-toolbar:")
+}
+
+/// What `on_menu_event` does with an id, as far as plugins are concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginEvent {
+    /// Not a plugin's: the handler carries on.
+    NotPlugin,
+    /// A plugin's, in a build with the wall: dropped.
+    Dropped,
+    /// A plugin's: its id goes unchanged to the last-focused document
+    /// window as `menu-action`.
+    Forward,
+}
+
+/// Routes a menu event; `wall_on` is [`WALL_ON`] outside tests.
+pub fn plugin_event(id: &str, wall_on: bool) -> PluginEvent {
+    if !is_plugin_menu_id(id) {
+        PluginEvent::NotPlugin
+    } else if wall_on {
+        PluginEvent::Dropped
+    } else {
+        PluginEvent::Forward
+    }
+}
+
+#[cfg(test)]
+#[path = "preview_menu_plugin_tests.rs"]
+mod plugin_tests;
 
 /// One menu entry, as the planner sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]

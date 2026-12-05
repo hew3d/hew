@@ -742,7 +742,15 @@ below.
   than the records, falls back to deriving the sharp geometry and verifying
   it, else it refuses), Alt switches Round and Chamfer, Push/Pull on a
   fillet's face resizes it, and Push/Pull of the face beside a fillet
-  moves the face and re-applies the blend. A resize gives what deleting
+  moves the face and re-applies the blend, inside a component as outside
+  one. A pull that would leave a fillet smaller than 1 µm removes it,
+  at any model scale. A push that puts a step in a filleted rim (one
+  side of a many-sided prism) rebuilds the fillet along the stepped
+  rim when it fits. When the blend cannot follow, the
+  ordinary Push/Pull runs and the fillet becomes ordinary geometry;
+  when that refuses too, the message gives the fillet's reason in
+  Push/Pull words. `corpus/curves/PUSHPULL.tsv` records the outcome of
+  every sampled push (`scripts/pushpull-table.sh`). A resize gives what deleting
   the fillet and filleting its edges again at the new size gives: a
   corner with another fillet is solved again (at the same size the two
   become one fillet), and it clamps the same way. A fillet is painted and

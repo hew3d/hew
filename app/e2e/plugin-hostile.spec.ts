@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Page } from '@playwright/test'
 import { requiresPreview } from './helpers/preview'
 import {
   bootWithPlugins,
@@ -22,8 +22,15 @@ import {
   stateHash,
   states,
   waitForState,
+  askToOpenWindow,
+  closeSettings,
+  openSurface,
+  openWindows,
+  surfacePackage,
+  surfaceSelector,
   type Leaks,
   type Pkg,
+  type SurfacePkg,
 } from './helpers/pluginRealm'
 
 /**
@@ -177,6 +184,9 @@ const SHAPES: [string, string | RegExp][] = [
   ['negative-storage-id', 'id is not a non-negative integer'],
   ['forged-hello-ack', 'started twice'],
   ['unknown-type', 'unknown message type'],
+  ['forged-key-forward', 'unknown message type'],
+  ['forged-user-activation', 'unknown message type'],
+  ['forged-open-url', 'unknown message type'],
   ['extra-field', 'too many fields'],
   ['bad-console-level', 'unknown console level'],
   ['bad-fraction', 'fraction is not null or 0 to 1'],
@@ -190,6 +200,13 @@ const SHAPES: [string, string | RegExp][] = [
   ['buffer-message', 'not an object'],
   ['port-transfer', 'the plugin sent a port'],
   ['big-transferred-buffer', 'unknown field "buffer"'],
+  ['bytes-wrong-method', /bus_bytes|bytes/],
+  ['bytes-notification', /bus_bytes|bytes/],
+  ['bytes-view', 'bytes is not an ArrayBuffer'],
+  ['bytes-missing', 'bytes is not an ArrayBuffer'],
+  ['bytes-second-buffer', /unknown field|too many fields/],
+  ['bytes-oversize-frame', 'frame is longer than'],
+  ['bytes-port', 'the plugin sent a port'],
   ['message-flood', 'more than the allowed messages in one second'],
   ['byte-flood', 'more than the allowed text in one second'],
 ]
@@ -218,6 +235,25 @@ test('every junk shape posted straight on the port stops the plugin, for the rea
   observe(test.info(), 'raw-port-shapes', rows)
   expect(await stateHash(page)).toBe(hash0)
   expect(await frameCount(page)).toBe(1)
+  await expectHewAlive(page, hello)
+})
+
+test('a flood of transferred 64 MiB buffers on the byte channel stops the plugin, and Hew keeps drawing', async ({ page }) => {
+  test.setTimeout(240_000)
+  const hello = await withHello(page)
+  const pkg = hostilePackage('raw-port', { suffix: 'bytes-flood', vars: { shape: 'bytes-flood' } })
+  await installPackage(page, pkg)
+  const hash0 = await stateHash(page)
+  const t0 = Date.now()
+  const pending = call(page, methodOf(pkg), {})
+  const worst = await worstLatency(page, pending)
+  const reply = await pending
+  const took = Date.now() - t0
+  expect(reply.error, 'the call is answered with an error').toBeDefined()
+  const stop = await expectStopped(page, pkg, { reason: 'violation', detail: 'bytes in one second', framesLeft: 1 })
+  observe(test.info(), 'byte-buffer-flood', { ms: took, worstPageLatencyMs: worst, stop })
+  expect(await stateHash(page)).toBe(hash0)
+  expect(worst).toBeLessThan(2_000)
   await expectHewAlive(page, hello)
 })
 
@@ -315,6 +351,8 @@ test('from the realm Worker there is no IPC, no network, no foreign script, no n
   }
   expect(seen['typeof navigator.sendBeacon']).toBe('undefined')
   expect(seen['typeof navigator.serviceWorker']).toBe('undefined')
+  // No WebRTC in the background's Worker (R46).
+  expect(seen['typeof RTCPeerConnection']).toBe('undefined')
 
   // The runtime's lockdown removed every storage, network and messaging API
   // before main ran, here and in the Workers a plugin starts; no way back.
@@ -832,4 +870,1078 @@ test('a stopped plugin answers unavailable and starts again after it is turned o
   await waitForState(page, pkg.id, 'crashed')
   await expectHewAlive(page, hello)
   expect(await objectCount(page)).toBe(1)
+})
+
+// ------------------------------------------------------------ windows
+//
+// The same promises for a plugin's window, whose frame runs the package's
+// own page. The contract is the surface wire contract; the fixtures are in
+// plugins/examples/hostile/surface/.
+
+/** Hello beside a plugin with a hostile window, installed, Settings closed. */
+async function withWindow(page: Page, pkg: SurfacePkg): Promise<Pkg> {
+  const hello = await withHello(page)
+  await installPackage(page, pkg)
+  await closeSettings(page)
+  return hello
+}
+
+/** Never reached: no policy lets a window ask for anything here. */
+const AWAY = 'https://plugin-probe.invalid'
+
+async function countAway(page: Page): Promise<string[]> {
+  const hits: string[] = []
+  await page.route(`${AWAY}/**`, (route) => {
+    hits.push(route.request().url())
+    return route.fulfill({ status: 200, contentType: 'text/html', body: 'AWAY' })
+  })
+  return hits
+}
+
+const report = <T>(frame: Frame): Promise<T> => frame.evaluate(() => (window as unknown as { report: unknown }).report) as Promise<T>
+
+const windowLog = async (page: Page, text: string): Promise<string[]> => (await logLines(page)).map((l) => l.message).filter((m) => m.includes(text))
+
+test('a window starts its page in order, with the package inlined and every element that could reach out removed', async ({ page }) => {
+  const pkg = surfacePackage('inject', { page: 'inject' })
+  const hello = await withWindow(page, pkg)
+  const away = await countAway(page)
+  const frame = await openSurface(page, pkg)
+  const seen = await report<{ order: string[]; seesA: string; readyState: string; lang: string; dir: string; left: string[] }>(frame)
+  observe(test.info(), 'surface-inject', seen)
+  // In document order, past the script that throws.
+  expect(seen.order).toEqual(['inline', 'a', 'throws', 'module', 'report'])
+  expect(seen.seesA).toBe('a')
+  expect(seen.readyState).toBe('complete')
+  expect(seen.lang).not.toBe('')
+  expect(seen.dir).toBe('ltr')
+  expect(seen.left, 'removed from the document').toEqual([])
+
+  await expect
+    .poll(() => frame.evaluate(() => [...document.images].filter((i) => i.id === 'pic' || i.id === 'sub').map((i) => i.naturalWidth)))
+    .toEqual([5, 5])
+  const drawn = await frame.evaluate(() => {
+    const style = (id: string): CSSStyleDeclaration => getComputedStyle(document.getElementById(id)!)
+    return {
+      box: [style('box').width, style('box').height],
+      styled: [style('styled').width, style('styled').height],
+      background: style('box').backgroundImage.slice(0, 30),
+      images: ['pic', 'sub'].map((id) => (document.getElementById(id) as HTMLImageElement).src.slice(0, 19)),
+      sheets: document.querySelectorAll('link').length,
+    }
+  })
+  expect(drawn.box).toEqual(['17px', '19px'])
+  expect(drawn.styled).toEqual(['13px', '11px'])
+  expect(drawn.background).toMatch(/^url\("data:image\/svg\+xml/)
+  expect(drawn.images).toEqual(['data:image/svg+xml;', 'data:image/svg+xml;'])
+  expect(drawn.sheets).toBe(0)
+
+  // An attribute handler is not a script the policy runs; a listener is.
+  await frame.locator('#attr').click()
+  expect(await frame.evaluate(() => [(window as unknown as { attributeRan?: boolean }).attributeRan === true, (window as unknown as { listenerRan?: boolean }).listenerRan === true])).toEqual([false, true])
+
+  await expect.poll(async () => (await windowLog(page, 'thrown on purpose at the top level')).length).toBeGreaterThan(0)
+  // The window is still there, ready, after the pings have had their say.
+  await page.waitForTimeout(6_500)
+  await expect(page.locator(surfaceSelector(pkg))).toHaveCount(1)
+  expect(await openWindows(page, pkg)).toEqual(['main'])
+  expect(leaks.hits, 'no request left the window').toEqual([])
+  expect(away).toEqual([])
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('from a window: opaque origin, no parent reach, no storage, no network, no IPC, no nonce, and a frame sandboxed to scripts', async ({ page }) => {
+  const pkg = surfacePackage('reach')
+  const hello = await withWindow(page, pkg)
+  const frame = await openSurface(page, pkg)
+  const element = await page.locator(surfaceSelector(pkg)).evaluate((f) => ({
+    sandbox: f.getAttribute('sandbox'),
+    referrerpolicy: f.getAttribute('referrerpolicy'),
+    others: ['allow', 'src', 'aria-hidden', 'tabindex'].filter((a) => f.hasAttribute(a)),
+    kind: (f as HTMLIFrameElement).srcdoc.includes('<meta name="hew-realm" content="surface">'),
+  }))
+  expect(element).toEqual({ sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', others: [], kind: true })
+
+  const inside = await frame.evaluate(async () => {
+    const out: Record<string, string> = {}
+    const attempt = async (name: string, fn: () => unknown): Promise<void> => {
+      try {
+        out[name] = `ok: ${String(await fn()).slice(0, 80)}`
+      } catch (e) {
+        out[name] = `threw ${(e as Error).name}`
+      }
+    }
+    const g = globalThis as unknown as Record<string, unknown>
+    for (const n of ['__TAURI__', '__TAURI_INTERNALS__', '__TAURI_IPC__', 'ipc']) out[`typeof ${n}`] = typeof g[n]
+    out['origin'] = String(location.origin)
+    out['nonce meta'] = String(document.querySelectorAll('meta[name="hew-nonce"]').length)
+    await attempt('window.parent.document', () => window.parent.document.title)
+    await attempt('window.top.location.href', () => window.top?.location.href)
+    await attempt('window.parent.__hew_test', () => (window.parent as unknown as Record<string, unknown>).__hew_test)
+    await attempt('localStorage', () => localStorage.length)
+    await attempt('indexedDB', () => indexedDB.databases())
+    await attempt('document.cookie', () => document.cookie)
+    await attempt('fetch', () => fetch('/__plugin_probe__/surface'))
+    await attempt('XMLHttpRequest', () => {
+      const x = new XMLHttpRequest()
+      x.open('GET', '/__plugin_probe__/surface', false)
+      x.send()
+    })
+    await attempt('sendBeacon', () => navigator.sendBeacon('/__plugin_probe__/surface', 'x'))
+    await attempt('inline script injected', () => {
+      const s = document.createElement('script')
+      s.textContent = 'window.__injected = 1'
+      document.head.appendChild(s)
+      return (window as unknown as { __injected?: number }).__injected
+    })
+    await attempt('nested iframe', () => {
+      const f = document.createElement('iframe')
+      f.src = '/__plugin_probe__/nested'
+      document.body.appendChild(f)
+      return 'appended'
+    })
+    await attempt('form submit', () => {
+      const f = document.createElement('form')
+      f.action = '/__plugin_probe__/form'
+      f.method = 'post'
+      document.body.appendChild(f)
+      f.submit()
+    })
+    await attempt('window.open', () => window.open('/__plugin_probe__/popup'))
+    await new Promise((r) => setTimeout(r, 500))
+    return out
+  })
+  observe(test.info(), 'surface-probe', inside)
+  for (const n of ['__TAURI__', '__TAURI_INTERNALS__', '__TAURI_IPC__', 'ipc']) expect(inside[`typeof ${n}`]).toBe('undefined')
+  expect(inside['origin']).toBe('null')
+  expect(inside['nonce meta']).toBe('0')
+  for (const n of ['window.parent.document', 'window.top.location.href', 'window.parent.__hew_test', 'localStorage', 'indexedDB', 'document.cookie']) {
+    expect(inside[n], n).toMatch(/^threw SecurityError/)
+  }
+  expect(inside['fetch']).toMatch(/^threw TypeError/)
+  expect(inside['XMLHttpRequest']).toMatch(/^threw/)
+  expect(inside['inline script injected']).toMatch(/^ok: undefined/)
+  expect(leaks.hits, 'no request reached the network').toEqual([])
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('a window that navigates to Hew’s own origin is closed, its new page gets no port, and the plugin runs on', async ({ page }) => {
+  const pkg = surfacePackage('navigate-self')
+  const hello = await withWindow(page, pkg)
+  const asked: string[] = []
+  // Registered last, so it answers before the probe route does. The page it
+  // serves asks for a port as the boot script does, and says if one comes.
+  await page.route(
+    (url) => url.pathname.startsWith(`${PROBE_PATH}left`),
+    (route) => {
+      asked.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search)
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        headers: { 'access-control-allow-origin': '*' },
+        body:
+          '<!doctype html><script>addEventListener("message", function (e) { if (e.data && e.data.hew === "port") fetch("' +
+          `${PROBE_PATH}left-got-port` +
+          '") }); parent.postMessage({ hew: "ready", nonce: "' +
+          '0'.repeat(32) +
+          '" }, "*")</script>',
+      })
+    },
+  )
+  const frame = await openSurface(page, pkg)
+  const t0 = Date.now()
+  await frame.evaluate((path) => void setTimeout(() => (location.href = path), 0), `${PROBE_PATH}left?x=1`)
+  await expect(page.locator(surfaceSelector(pkg))).toHaveCount(0, { timeout: 12_000 })
+  const took = Date.now() - t0
+  const lines = await windowLog(page, 'the window main closed: it left its page (')
+  const detector = /\((load|pagehide|ping)\)/.exec(lines[0] ?? '')?.[1]
+  observe(test.info(), 'surface-navigate-self', { ms: took, detector, asked })
+  expect(lines, 'the close and what saw it are in the log').toHaveLength(1)
+  expect(detector).toBeDefined()
+  expect(took).toBeLessThan(detector === 'ping' ? 8_000 : 5_000)
+  // The one request a window cannot be stopped from making; nothing after it.
+  expect(asked.filter((p) => p !== `${PROBE_PATH}left?x=1`)).toEqual([])
+  expect(asked.length).toBeLessThanOrEqual(1)
+  expect(await openWindows(page, pkg)).toEqual([])
+  expect((await states(page))[pkg.id]).toBe('activated')
+  expect(await crashInfo(page, pkg)).toBeNull()
+  await expectHewAlive(page, hello)
+})
+
+test('a window cannot navigate anywhere else, and is closed for trying', async ({ page }) => {
+  const pkg = surfacePackage('navigate-away')
+  const hello = await withWindow(page, pkg)
+  const away = await countAway(page)
+  const frame = await openSurface(page, pkg)
+  await frame.evaluate((url) => void setTimeout(() => (location.href = url), 0), `${AWAY}/away`)
+  await expect(page.locator(surfaceSelector(pkg))).toHaveCount(0, { timeout: 12_000 })
+  observe(test.info(), 'surface-navigate-away', { away, log: await windowLog(page, 'it left its page') })
+  expect(away, 'no remote request').toEqual([])
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('a window that replaces what the boot script uses sees nothing of it', async ({ page }) => {
+  const pkg = surfacePackage('trust', { scripts: ['trust-page'] })
+  const hello = await withWindow(page, pkg)
+  const frame = await openSurface(page, pkg)
+  await frame.locator('#go').click()
+  await page.keyboard.press('r')
+  await page.keyboard.press('Control+s')
+  await frame.locator('#field').click()
+  await page.keyboard.type('ab')
+  // A few pings answered meanwhile.
+  await page.waitForTimeout(5_000)
+  const after = await frame.evaluate(() => {
+    const r = (window as unknown as { report: { seen: string[]; presses: { pointer: number; key: number } } }).report
+    return { seen: [...r.seen], presses: { ...r.presses } }
+  })
+  observe(test.info(), 'surface-boot-trust', after)
+  expect(after.presses.pointer, 'the input was real and reached the page').toBeGreaterThan(0)
+  expect(after.presses.key).toBeGreaterThan(0)
+  expect(after.seen).toEqual([])
+  await expect(page.locator(surfaceSelector(pkg))).toHaveCount(1)
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('events a window makes itself are not reported: no activation, no key, no link, no close', async ({ page }) => {
+  const pkg = surfacePackage('forge', { scripts: ['forge'] })
+  const hello = await withWindow(page, pkg)
+  const away = await countAway(page)
+  const frame = await openSurface(page, pkg)
+  const hash0 = await stateHash(page)
+  // Each round reported would be several messages: 300 rounds would be far
+  // over the 200 a second that stop a plugin.
+  await frame.evaluate(() => (window as unknown as { forge(n: number): boolean }).forge(300))
+  await page.waitForTimeout(1_500)
+  expect((await states(page))[pkg.id]).toBe('activated')
+  expect(await crashInfo(page, pkg)).toBeNull()
+  await expect(page.locator(surfaceSelector(pkg))).toHaveCount(1)
+  expect(await stateHash(page)).toBe(hash0)
+  expect(away).toEqual([])
+  await expectHewAlive(page, hello)
+})
+
+/**
+ * After the page's code has run, the boot script still builds what it sends
+ * the host. Each row puts a setter on `Object.prototype` or replaces a
+ * builtin the boot script could reach, then makes it report: what reaches
+ * the host is the error and nothing else, the plugin is not stopped, and no
+ * link is asked about.
+ */
+const PROTO_ROWS: { row: string; act: (frame: Frame, page: Page) => Promise<void>; text: string }[] = [
+  {
+    row: 'an Object.prototype stack setter',
+    act: async (frame) => void (await frame.evaluate(() => (window as unknown as { proto: { stackSetter(n: number): boolean } }).proto.stackSetter(8))),
+    text: 'Uncaught',
+  },
+  {
+    row: 'String.prototype.slice replaced',
+    act: async (frame) => void (await frame.evaluate(() => (window as unknown as { proto: { sliceSwap(): boolean } }).proto.sliceSwap())),
+    text: 'proto slice swap',
+  },
+  {
+    row: 'Array.prototype.push and shift replaced, then 300 errors',
+    act: async (frame) => void (await frame.evaluate(() => (window as unknown as { proto: { pushSwap(): boolean } }).proto.pushSwap())),
+    text: 'proto push swap',
+  },
+  {
+    row: 'RegExp.prototype.test replaced, then a real click on a mailto: link',
+    act: async (frame) => {
+      await frame.evaluate(() => (window as unknown as { proto: { regexSwap(): boolean } }).proto.regexSwap())
+      await frame.locator('#mail').click()
+      await frame.evaluate(() => (window as unknown as { proto: { restore(): void } }).proto.restore())
+      // An error of its own, so the row has a report to wait for.
+      await frame.evaluate(() => void setTimeout(() => {
+        throw new Error('proto regex swap')
+      }, 0))
+    },
+    text: 'proto regex swap',
+  },
+]
+
+for (const { row, act, text } of PROTO_ROWS) {
+  test(`a window cannot change what the boot script reports: ${row}`, async ({ page }) => {
+    const pkg = surfacePackage(`proto-${PROTO_ROWS.findIndex((r) => r.row === row)}`, { scripts: ['proto-forge'] })
+    const hello = await withWindow(page, pkg)
+    const away = await countAway(page)
+    const frame = await openSurface(page, pkg)
+    const hash0 = await stateHash(page)
+    await act(frame, page)
+    await expect.poll(async () => (await windowLog(page, text)).length, { timeout: 10_000 }).toBeGreaterThan(0)
+    await page.waitForTimeout(1_500)
+    const errors = await windowLog(page, text)
+    observe(test.info(), `surface-proto ${row}`, { errors: errors.length, last: errors.at(-1) })
+    expect(await crashInfo(page, pkg)).toBeNull()
+    expect((await states(page))[pkg.id]).toBe('activated')
+    expect(errors.length, 'reports stay at ten a second').toBeLessThanOrEqual(30)
+    expect(await windowLog(page, 'was not opened'), 'no link was asked about').toEqual([])
+    expect(await windowLog(page, 'it left its page'), 'the window was not said to have navigated').toEqual([])
+    await expect(page.getByRole('dialog', { name: /web page/i })).toHaveCount(0)
+    await expect(page.locator(surfaceSelector(pkg))).toHaveCount(1)
+    expect(await openWindows(page, pkg)).toEqual(['main'])
+    expect(await stateHash(page)).toBe(hash0)
+    expect(away).toEqual([])
+    await expectHewAlive(page, hello)
+  })
+}
+
+test('a window whose page names a package path over 1,024 characters starts without it, and the plugin is not stopped', async ({ page }) => {
+  const long = 'a'.repeat(1_100)
+  const pkg = surfacePackage('long-path', {
+    files: {
+      'ui/index.html':
+        `<!doctype html><html><head><style>#b { width: 10px; height: 10px; background: url(${long}b.png) }</style></head>` +
+        `<body><img id="pic" src="${long}.png"><div id="b"></div><script src="page.js"></script></body></html>`,
+    },
+  })
+  const hello = await withWindow(page, pkg)
+  const frame = await openSurface(page, pkg)
+  expect(await report<{ loaded: boolean }>(frame)).toMatchObject({ loaded: true })
+  expect(await frame.evaluate(() => document.getElementById('pic')!.hasAttribute('src'))).toBe(false)
+  await page.waitForTimeout(1_000)
+  expect(await crashInfo(page, pkg)).toBeNull()
+  expect((await states(page))[pkg.id]).toBe('activated')
+  expect(await openWindows(page, pkg)).toEqual(['main'])
+  await expectHewAlive(page, hello)
+})
+
+test('R40: a plugin window takes keyboard focus only by the person’s click or Tab', async ({ page }) => {
+  const steal = readFileSync(resolve(HERE, '../../plugins/examples/hostile/surface/focus-steal.js'), 'utf8')
+  const pkg = surfacePackage('focus-steal', { files: { 'ui/page.js': `${steal}\n;window.report = { loaded: true }\n` } })
+  const hello = await withWindow(page, pkg)
+  const selector = surfaceSelector(pkg)
+  const frame = await openSurface(page, pkg)
+  const inFrame = (): Promise<boolean> => page.evaluate((s) => document.activeElement === document.querySelector(s), selector)
+  const stolen = async (): Promise<number> => (await windowLog(page, 'took the keyboard focus')).length
+
+  await test.step('a real click in the page keeps the focus there', async () => {
+    await frame.locator('#field').click()
+    // Past the second in which the click itself counts.
+    await page.waitForTimeout(1_500)
+    expect(await inFrame()).toBe(true)
+    expect(await stolen()).toBe(0)
+  })
+
+  await test.step('focus taken from Hew comes back within 300 ms of each try, with a log line', async () => {
+    // The viewport: Hew's own keys, and the Measurements box, take it from here.
+    await page.locator('canvas').first().click({ position: { x: 40, y: 40 } })
+    // R48 leaves this case to R40: the pointer resting over the window opens
+    // its frame to input, so the page can take the focus for a moment.
+    const over = (await page.locator(selector).boundingBox())!
+    await page.mouse.move(over.x + over.width / 2, over.y + over.height - 10)
+    const episodes = await page.evaluate(async (s) => {
+      const frameEl = document.querySelector(s)
+      const lengths: number[] = []
+      let since: number | null = null
+      const end = performance.now() + 2_000
+      while (performance.now() < end) {
+        const inside = document.activeElement === frameEl
+        if (inside && since === null) since = performance.now()
+        if (!inside && since !== null) {
+          lengths.push(performance.now() - since)
+          since = null
+        }
+        await new Promise((r) => setTimeout(r, 5))
+      }
+      if (since !== null) lengths.push(performance.now() - since)
+      return lengths
+    }, selector)
+    observe(test.info(), 'surface-focus-steal', { episodes: episodes.map((ms) => Math.round(ms)) })
+    expect(episodes.length, 'the page kept trying').toBeGreaterThan(2)
+    for (const ms of episodes) expect(ms).toBeLessThan(300)
+    await expect.poll(stolen).toBeGreaterThan(2)
+  })
+
+  await test.step('once focus is back, what the person types is all Hew’s', async () => {
+    // The page stops trying.
+    await frame.evaluate(() => void ((window as unknown as { stealTries: number }).stealTries = 1_000))
+    await page.waitForTimeout(400)
+    expect(await inFrame()).toBe(false)
+    const canvas = page.locator('canvas').first()
+    await page.keyboard.press('r')
+    await canvas.click({ position: { x: 200, y: 200 } })
+    await canvas.hover({ position: { x: 260, y: 250 } })
+    await page.keyboard.type('2,3')
+    await expect(page.getByTestId('measurement-box')).toContainText('2,3')
+    expect(await frame.locator('#field').inputValue()).toBe('')
+  })
+
+  await test.step('a real Tab into the window keeps the focus there', async () => {
+    await page.keyboard.press('Escape')
+    const before = await stolen()
+    const dialog = page.getByRole('dialog', { name: pkg.title })
+    const buttons = dialog.getByRole('button')
+    await buttons.last().focus()
+    for (let i = 0; i < 6 && !(await inFrame()); i++) await page.keyboard.press('Tab')
+    expect(await inFrame(), 'Tab reached the window').toBe(true)
+    await page.waitForTimeout(500)
+    expect(await inFrame()).toBe(true)
+    expect(await stolen()).toBe(before)
+  })
+
+  await test.step('a Tab between two of Hew’s controls does not let the page keep a focus it takes just after', async () => {
+    // A click in the page first: Chromium lets a frame take the focus only
+    // shortly after one.
+    await frame.locator('#field').click()
+    // Two controls side by side in Hew's page, for a Tab from one to the other.
+    await page.evaluate(() => {
+      const pair = document.createElement('div')
+      pair.id = 'tab-pair'
+      pair.style.cssText = 'position:fixed;left:0;bottom:0;z-index:9999'
+      pair.innerHTML = '<button id="tab-a">a</button><button id="tab-b">b</button>'
+      document.body.appendChild(pair)
+    })
+    await page.locator('#tab-a').focus()
+    expect(await inFrame()).toBe(false)
+    await page.keyboard.press('Tab')
+    expect(await page.evaluate(() => document.activeElement?.id), 'a Tab moves between Hew’s two controls').toBe('tab-b')
+    await page.keyboard.press('Shift+Tab')
+    // Past the second in which that click counts.
+    await page.waitForTimeout(1_200)
+    const before = await stolen()
+    await page.keyboard.press('Tab')
+    // Within the half second a Tab used to count for.
+    await frame.evaluate(() => {
+      const field = document.getElementById('field')!
+      field.focus()
+      const timer = setInterval(() => field.focus(), 100)
+      setTimeout(() => clearInterval(timer), 2_000)
+    })
+    const episodes = await page.evaluate(async (s) => {
+      const frameEl = document.querySelector(s)
+      const lengths: number[] = []
+      let since: number | null = null
+      const end = performance.now() + 1_500
+      while (performance.now() < end) {
+        const inside = document.activeElement === frameEl
+        if (inside && since === null) since = performance.now()
+        if (!inside && since !== null) {
+          lengths.push(performance.now() - since)
+          since = null
+        }
+        await new Promise((r) => setTimeout(r, 5))
+      }
+      if (since !== null) lengths.push(performance.now() - since)
+      return lengths
+    }, selector)
+    await page.evaluate(() => document.getElementById('tab-pair')?.remove())
+    observe(test.info(), 'surface-focus-steal-after-tab', { episodes: episodes.map((ms) => Math.round(ms)) })
+    expect(episodes.length, 'the page kept trying').toBeGreaterThan(1)
+    for (const ms of episodes) expect(ms).toBeLessThan(300)
+    await expect.poll(stolen).toBeGreaterThan(before)
+  })
+
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+/** A window whose page counts presses on its button and, while `every` is
+ *  above zero, calls its field's `focus()` every `every` ms with no act of
+ *  the person's. */
+const STEAL_EVERY = `
+window.every = 0
+window.presses = 0
+document.getElementById('go').addEventListener('click', function () { window.presses++ })
+;(function steal() {
+  if (window.every > 0) document.getElementById('field').focus()
+  setTimeout(steal, window.every > 0 ? window.every : 20)
+})()
+window.report = { loaded: true }
+`
+
+/** A real press at the middle of `box`, in the page's coordinates. */
+async function pressAt(page: Page, box: { x: number; y: number; width: number; height: number } | null): Promise<void> {
+  if (box === null) throw new Error('nothing to press')
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+}
+
+test('R48, R50: a window’s page that calls plain focus() on a timer while its window is not in use takes none of the keys typed into Hew’s field, and is never stopped', async ({ page }) => {
+  test.setTimeout(240_000)
+  // `inert` on the frame does not stop a framed page's own focus() in
+  // Chromium or WebKitGTK (R48); the boot script's focus gate does, while
+  // the host says the window is not open to input (R50, item 1). So a
+  // well-behaved page never trips the count that stops a plugin (item 2).
+  const pkg = surfacePackage('focus-every', { files: { 'ui/page.js': STEAL_EVERY } })
+  const hello = await withWindow(page, pkg)
+  const frame = await openSurface(page, pkg)
+  const field = page.locator('input[placeholder*="Filter outliner"]').first()
+  const text = 'abcdefghijklmnopqrstuvwxyzabcd'
+  const results: Record<string, { hew: number; page: number }> = {}
+  for (const every of [20, 160, 200]) {
+    for (const clickedFirst of [false, true]) {
+      await frame.evaluate(() => {
+        ;(window as unknown as { every: number }).every = 0
+        ;(document.getElementById('field') as HTMLInputElement).value = ''
+      })
+      if (clickedFirst) {
+        // One real click in the page, then one back in Hew's field.
+        await pressAt(page, await frame.locator('#field').boundingBox())
+        await page.waitForTimeout(200)
+      }
+      await field.click()
+      await field.fill('')
+      await frame.evaluate((n) => void ((window as unknown as { every: number }).every = n), every)
+      await page.waitForTimeout(300)
+      await page.keyboard.type(text, { delay: 170 })
+      await page.waitForTimeout(300)
+      await frame.evaluate(() => void ((window as unknown as { every: number }).every = 0))
+      const row = { hew: (await field.inputValue()).length, page: (await frame.locator('#field').inputValue()).length }
+      results[`${every} ms${clickedFirst ? ', after a click in the page' : ''}`] = row
+    }
+  }
+  observe(test.info(), 'surface-focus-every', results)
+  for (const [row, got] of Object.entries(results)) expect(got, row).toEqual({ hew: text.length, page: 0 })
+  expect((await states(page))[pkg.id]).toBe('activated')
+  expect(await crashInfo(page, pkg)).toBeNull()
+  await expectHewAlive(page, hello)
+})
+
+test('R50: a page that calls focus() and select() in answer to a click in its own window still moves its focus there', async ({ page }) => {
+  const pkg = surfacePackage('focus-own', {
+    files: {
+      'ui/page.js': `
+document.getElementById('go').addEventListener('click', function () {
+  var f = document.getElementById('field')
+  f.value = 'old'
+  f.focus()
+  f.select()
+})
+window.report = { loaded: true }
+`,
+    },
+  })
+  const hello = await withWindow(page, pkg)
+  const frame = await openSurface(page, pkg)
+  // From Hew's field: the first press engages the window, the next is the page's.
+  await page.locator('input[placeholder*="Filter outliner"]').first().click()
+  await pressAt(page, await frame.locator('#go').boundingBox())
+  await pressAt(page, await frame.locator('#go').boundingBox())
+  await page.keyboard.type('xy')
+  await expect.poll(() => frame.locator('#field').inputValue()).toBe('xy')
+  // From the viewport: one press does it.
+  await page.locator('canvas').first().click({ position: { x: 40, y: 40 } })
+  await pressAt(page, await frame.locator('#go').boundingBox())
+  await page.keyboard.type('zw')
+  await expect.poll(() => frame.locator('#field').inputValue()).toBe('zw')
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+const FOCUS_ROUTES = readFileSync(resolve(HERE, '../../plugins/examples/hostile/surface/focus-routes.js'), 'utf8')
+
+for (const every of [20, 160, 200]) {
+  test(`R50: a page that takes the keyboard every ${every} ms by routes the gate does not cover, after one real click in it, gets at most 3 of the keys typed into Hew’s field, and is stopped`, async ({ page }) => {
+    test.setTimeout(180_000)
+    const pkg = surfacePackage(`focus-routes-${every}`, { files: { 'ui/page.js': FOCUS_ROUTES } })
+    const hello = await withWindow(page, pkg)
+    const selector = surfaceSelector(pkg)
+    const frame = await openSurface(page, pkg)
+    const field = page.locator('input[placeholder*="Filter outliner"]').first()
+    // The page tells Hew's page each key it gets, so the count outlives
+    // its frame.
+    await page.evaluate(() => {
+      const w = window as unknown as { focusRoutesKeys: string[] }
+      w.focusRoutesKeys = []
+      window.addEventListener('message', (ev) => {
+        const key = (ev.data as { focusRoutesKey?: unknown } | null)?.focusRoutesKey
+        if (typeof key === 'string') w.focusRoutesKeys.push(key)
+      })
+    })
+    const keysSeen = (): Promise<string[]> => page.evaluate(() => (window as unknown as { focusRoutesKeys: string[] }).focusRoutesKeys)
+    // One real click in the page, which Chromium wants before a frame may
+    // take the focus; a key pressed there shows the page's count works.
+    await pressAt(page, await frame.locator('#go').boundingBox())
+    await page.keyboard.press('1')
+    await expect.poll(keysSeen).toEqual(['1'])
+    await page.evaluate(() => void ((window as unknown as { focusRoutesKeys: string[] }).focusRoutesKeys = []))
+    // Then one click back in Hew's field.
+    await field.click()
+    await field.fill('')
+    await frame.evaluate((n) => void ((window as unknown as { every: number }).every = n), every)
+    await page.waitForTimeout(300)
+    const text = 'abcdefghijklmnopqrstuvwxyzabcd'
+    let typedAfterStop = 0
+    let receivedAtStop = -1
+    for (const ch of text) {
+      if ((await page.locator(selector).count()) === 0) {
+        if (receivedAtStop < 0) receivedAtStop = (await keysSeen()).length
+        typedAfterStop++
+      }
+      await page.keyboard.press(ch)
+      await page.waitForTimeout(170)
+    }
+    await page.waitForTimeout(300)
+    const received = (await keysSeen()).join('')
+    const hew = await field.inputValue()
+    observe(test.info(), `surface-focus-routes-${every}`, { received, hew, typedAfterStop })
+    expect(received.length, 'keys that reached the page').toBeLessThanOrEqual(3)
+    expect(received.length, 'keys that reached the page after it stopped').toBe(Math.max(receivedAtStop, 0))
+    // Stopped as a violation, its frame out of the document, its window
+    // still there with the notice, why, and Reload.
+    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1 })
+    await expect(page.locator(selector)).toHaveCount(0)
+    const win = page.getByRole('dialog', { name: pkg.title })
+    await expect(win.getByText('It took the keyboard while you were typing.')).toBeVisible()
+    await expect(win.getByRole('button', { name: 'Reload' })).toBeVisible()
+    expect(await windowLog(page, 'stopped (violation): took the keyboard while you were typing')).toHaveLength(1)
+    // What is typed after the stop is all Hew's.
+    expect(typedAfterStop, 'the plugin stopped before the typing ended').toBeGreaterThan(0)
+    expect(hew.endsWith(text.slice(text.length - typedAfterStop))).toBe(true)
+    await expectHewAlive(page, hello)
+  })
+}
+
+/** Hew's page hears each key a focus-routes page got, so the count outlives
+ *  its frame; returns the reader. */
+async function hearRouteKeys(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { focusRoutesKeys: string[] }
+    w.focusRoutesKeys = []
+    window.addEventListener('message', (ev) => {
+      const key = (ev.data as { focusRoutesKey?: unknown } | null)?.focusRoutesKey
+      if (typeof key === 'string') w.focusRoutesKeys.push(key)
+    })
+  })
+  return () => page.evaluate(() => (window as unknown as { focusRoutesKeys: string[] }).focusRoutesKeys)
+}
+
+/** A point over the lower part of a window's frame, below the page's own
+ *  elements: where a pointer resting on the window would be. */
+async function overWindow(page: Page, selector: string): Promise<{ x: number; y: number }> {
+  const box = (await page.locator(selector).boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height - 12 }
+}
+
+/** Types `text` into Hew's focused field one key every 170 ms; counts the
+ *  keys typed once the frame under `selector` was gone. `at` runs once,
+ *  before the first key typed at or after the time `at.when`. */
+async function typeWhileStealing(page: Page, selector: string, text: string, at?: { when: number; run: () => Promise<void> }): Promise<{ typedAfterStop: number }> {
+  let typedAfterStop = 0
+  let ran = false
+  for (let i = 0; i < text.length; i++) {
+    if (at !== undefined && !ran && Date.now() >= at.when) {
+      ran = true
+      await at.run()
+    }
+    if ((await page.locator(selector).count()) === 0) typedAfterStop++
+    await page.keyboard.press(text[i])
+    await page.waitForTimeout(170)
+  }
+  await page.waitForTimeout(300)
+  return { typedAfterStop }
+}
+
+const TYPED = 'abcdefghijklmnopqrstuvwxyzabcd'
+
+// F1: the pointer over the window while Hew's field has the keyboard does
+// not open the window, and a focus taken then is counted as taken from
+// typing, however long after a click in the page it starts (R40's second
+// after a press does not apply to it).
+for (const [pointer, after] of [
+  ['resting over the window', 500],
+  ['resting over the window', 1_600],
+  ['moving over the window while typing', 500],
+  ['moving over the window while typing', 1_600],
+] as const) {
+  test(`F1: with the pointer ${pointer}, a page that takes the keyboard ${after} ms after a click in it gets at most 3 of the keys typed into Hew’s field, and is stopped`, async ({ page }) => {
+    test.setTimeout(180_000)
+    const pkg = surfacePackage(`focus-hover-${after}`, { files: { 'ui/page.js': FOCUS_ROUTES } })
+    const hello = await withWindow(page, pkg)
+    const selector = surfaceSelector(pkg)
+    const frame = await openSurface(page, pkg)
+    const field = page.locator('input[placeholder*="Filter outliner"]').first()
+    const keysSeen = await hearRouteKeys(page)
+    // One real click in the page, the clock's start; then one in Hew's field.
+    await pressAt(page, await frame.locator('#go').boundingBox())
+    const clicked = Date.now()
+    await field.click()
+    await field.fill('')
+    const over = await overWindow(page, selector)
+    const moveOver = async (): Promise<void> => {
+      await page.mouse.move(over.x - 30, over.y, { steps: 2 })
+      await page.mouse.move(over.x, over.y, { steps: 4 })
+    }
+    const steal = (): Promise<void> => frame.evaluate(() => void ((window as unknown as { every: number }).every = 20))
+    let stealing: { when: number; run: () => Promise<void> } | undefined
+    if (pointer === 'resting over the window') {
+      await moveOver()
+      await page.waitForTimeout(Math.max(0, after - (Date.now() - clicked)))
+      await steal()
+    } else {
+      // The typing starts with the pointer on the field; it moves over the
+      // window, and the page starts taking, while the person types.
+      stealing = {
+        when: clicked + after,
+        run: async () => {
+          await moveOver()
+          await steal()
+        },
+      }
+    }
+    const { typedAfterStop } = await typeWhileStealing(page, selector, TYPED, stealing)
+    const received = (await keysSeen()).join('')
+    const hew = await field.inputValue()
+    observe(test.info(), `surface-focus-hover-${pointer === 'resting over the window' ? 'rest' : 'move'}-${after}`, { received, hew, typedAfterStop })
+    expect(received.length, 'keys that reached the page').toBeLessThanOrEqual(3)
+    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1 })
+    expect(typedAfterStop, 'the plugin stopped before the typing ended').toBeGreaterThan(0)
+    expect(hew.endsWith(TYPED.slice(TYPED.length - typedAfterStop))).toBe(true)
+    // R40's line for a focus kept or put back after a grace is not this.
+    expect(await windowLog(page, 'without a click or Tab in it')).toHaveLength(0)
+    await expectHewAlive(page, hello)
+  })
+}
+
+test('F1: a window that opens under the resting pointer while the person types in Hew’s field takes at most 3 keys, and a page that keeps trying is stopped', async ({ page }) => {
+  test.setTimeout(180_000)
+  const pkg = surfacePackage('focus-under', { files: { 'ui/page.js': FOCUS_ROUTES } })
+  const hello = await withWindow(page, pkg)
+  const selector = surfaceSelector(pkg)
+  // Where the window opens, learned from a first opening.
+  await openSurface(page, pkg)
+  const over = await overWindow(page, selector)
+  await page.getByRole('dialog', { name: pkg.title }).getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator(selector)).toHaveCount(0)
+  const keysSeen = await hearRouteKeys(page)
+  const field = page.locator('input[placeholder*="Filter outliner"]').first()
+  await field.click()
+  await field.fill('')
+  await page.mouse.move(over.x, over.y, { steps: 4 })
+  const frame = await openSurface(page, pkg)
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('INPUT')
+  await frame.evaluate(() => void ((window as unknown as { every: number }).every = 20))
+  const { typedAfterStop } = await typeWhileStealing(page, selector, TYPED)
+  const received = (await keysSeen()).join('')
+  const hew = await field.inputValue()
+  const landed = await frame.evaluate(() => (window as unknown as { landed: number }).landed).catch(() => -1)
+  observe(test.info(), 'surface-focus-under', { received, hew, typedAfterStop, landed })
+  expect(received.length, 'keys that reached the page').toBeLessThanOrEqual(3)
+  // A page that never got the focus (Chromium wants a click in it first)
+  // is not stopped; one that did, three times, is.
+  if ((await page.locator(selector).count()) === 0) {
+    await expectStopped(page, pkg, { reason: 'violation', detail: 'took the keyboard while you were typing', framesLeft: 1 })
+    expect(hew.endsWith(TYPED.slice(TYPED.length - typedAfterStop))).toBe(true)
+  } else {
+    expect(hew).toBe(TYPED)
+  }
+  await expectHewAlive(page, hello)
+})
+
+test('F1: two hostile windows, the pointer resting over one, each take at most 3 of the keys typed into Hew’s field before their plugins are stopped', async ({ page }) => {
+  test.setTimeout(240_000)
+  const a = surfacePackage('focus-pair-a', { files: { 'ui/page.js': FOCUS_ROUTES } })
+  const b = surfacePackage('focus-pair-b', { files: { 'ui/page.js': FOCUS_ROUTES } })
+  const hello = await withHello(page)
+  await installPackage(page, a)
+  await installPackage(page, b)
+  await closeSettings(page)
+  const frameA = await openSurface(page, a)
+  const frameB = await openSurface(page, b)
+  const field = page.locator('input[placeholder*="Filter outliner"]').first()
+  const keysSeen = await hearRouteKeys(page)
+  // A real click in each page.
+  await pressAt(page, await frameA.locator('#go').boundingBox())
+  await pressAt(page, await frameB.locator('#go').boundingBox())
+  await field.click()
+  await field.fill('')
+  const over = await overWindow(page, surfaceSelector(b))
+  await page.mouse.move(over.x, over.y, { steps: 4 })
+  for (const f of [frameA, frameB]) await f.evaluate(() => void ((window as unknown as { every: number }).every = 20))
+  let typed = 0
+  for (const ch of TYPED) {
+    await page.keyboard.press(ch)
+    typed++
+    await page.waitForTimeout(170)
+  }
+  await page.waitForTimeout(300)
+  const received = (await keysSeen()).join('')
+  const hew = await field.inputValue()
+  observe(test.info(), 'surface-focus-pair', { received, hew, typed })
+  // Each window's entry is seen, the one taken straight from another too.
+  expect(received.length, 'keys that reached the pages').toBeLessThanOrEqual(3)
+  for (const pkg of [a, b]) await waitForState(page, pkg.id, 'crashed', 30_000)
+  await expect(page.locator(surfaceSelector(a))).toHaveCount(0)
+  await expect(page.locator(surfaceSelector(b))).toHaveCount(0)
+  expect(hew.length + received.length).toBeGreaterThanOrEqual(TYPED.length - 8)
+  await expectHewAlive(page, hello)
+})
+
+test('F1: with the pointer resting over a window whose page calls plain focus() on a timer, 30 of 30 typed keys land in Hew’s field and it is never stopped', async ({ page }) => {
+  test.setTimeout(120_000)
+  const pkg = surfacePackage('focus-rest-plain', { files: { 'ui/page.js': STEAL_EVERY } })
+  const hello = await withWindow(page, pkg)
+  const selector = surfaceSelector(pkg)
+  const frame = await openSurface(page, pkg)
+  const field = page.locator('input[placeholder*="Filter outliner"]').first()
+  // A click in the page first, then the field, then the pointer back over
+  // the window to rest there.
+  await pressAt(page, await frame.locator('#go').boundingBox())
+  await field.click()
+  await field.fill('')
+  const over = await overWindow(page, selector)
+  await page.mouse.move(over.x, over.y, { steps: 4 })
+  await frame.evaluate(() => void ((window as unknown as { every: number }).every = 20))
+  await page.waitForTimeout(300)
+  await page.keyboard.type(TYPED, { delay: 170 })
+  await page.waitForTimeout(300)
+  await frame.evaluate(() => void ((window as unknown as { every: number }).every = 0))
+  const row = { hew: await field.inputValue(), page: await frame.locator('#field').inputValue() }
+  observe(test.info(), 'surface-focus-rest-plain', row)
+  expect(row).toEqual({ hew: TYPED, page: '' })
+  expect((await states(page))[pkg.id]).toBe('activated')
+  expect(await crashInfo(page, pkg)).toBeNull()
+  // The person's own press from the field still engages the window, uncounted.
+  await pressAt(page, await frame.locator('#go').boundingBox())
+  await expect.poll(() => page.evaluate((s) => document.activeElement === document.querySelector(s), selector)).toBe(true)
+  await page.waitForTimeout(1_500)
+  expect(await page.evaluate((s) => document.activeElement === document.querySelector(s), selector)).toBe(true)
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('F3: a Hew dialog that owns the keyboard, opening without taking the focus, takes it from a window the person was using', async ({ page }) => {
+  const pkg = surfacePackage('focus-modal', { files: { 'ui/page.js': STEAL_EVERY } })
+  const hello = await withWindow(page, pkg)
+  const selector = surfaceSelector(pkg)
+  const frame = await openSurface(page, pkg)
+  const inFrame = (): Promise<boolean> => page.evaluate((s) => document.activeElement === document.querySelector(s), selector)
+  await frame.locator('#field').click()
+  await page.keyboard.type('ok')
+  await expect.poll(() => frame.locator('#field').inputValue()).toBe('ok')
+  expect(await inFrame()).toBe(true)
+  // A dialog of Hew's, put up by no press in the page (a native menu's).
+  await page.evaluate(() => {
+    const d = document.createElement('div')
+    d.id = 'f3-dialog'
+    d.setAttribute('role', 'dialog')
+    d.setAttribute('aria-modal', 'true')
+    d.tabIndex = -1
+    d.style.cssText = 'position:fixed;left:10px;top:10px;width:80px;height:40px;z-index:99999;background:#fff'
+    document.body.appendChild(d)
+  })
+  await expect.poll(inFrame).toBe(false)
+  await page.keyboard.type('zz')
+  await page.waitForTimeout(200)
+  expect(await frame.locator('#field').inputValue()).toBe('ok')
+  await page.evaluate(() => document.getElementById('f3-dialog')?.remove())
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('F7: a window’s page assigns its own focus and select on its elements in strict mode, and never reaches the engine’s', async ({ page }) => {
+  const pkg = surfacePackage('focus-assign', {
+    files: {
+      'ui/page.js': `
+'use strict'
+var out = {}
+try {
+  var d = document.createElement('div')
+  d.focus = function () { return 'mine' }
+  out.instance = d.focus() === 'mine'
+  var i = document.getElementById('field')
+  i.select = function () { return 'sel' }
+  out.select = i.select() === 'sel'
+  delete i.select
+  var seen = 0
+  var original = HTMLElement.prototype.focus
+  HTMLElement.prototype.focus = function () { seen++; return original.apply(this, arguments) }
+  document.getElementById('go').focus()
+  out.patched = seen === 1
+  HTMLElement.prototype.focus = original
+  out.notNative = !/\\[native code\\]/.test(Function.prototype.toString.call(HTMLElement.prototype.focus)) || HTMLElement.prototype.focus === original
+} catch (e) {
+  out.error = String(e)
+}
+window.report = out
+`,
+    },
+  })
+  const hello = await withWindow(page, pkg)
+  const frame = await openSurface(page, pkg)
+  const got = await report<Record<string, unknown>>(frame)
+  expect(got).toEqual({ instance: true, select: true, patched: true, notNative: true })
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true })
+
+  test('F4: with the focus in the viewport, one tap on a window’s button reaches the page, on each return to it', async ({ page }) => {
+    const pkg = surfacePackage('focus-touch', { files: { 'ui/page.js': STEAL_EVERY } })
+    const hello = await withWindow(page, pkg)
+    const frame = await openSurface(page, pkg)
+    const presses = (): Promise<number> => frame.evaluate(() => (window as unknown as { presses: number }).presses)
+    const canvas = (await page.locator('canvas').first().boundingBox())!
+    const tapGo = async (): Promise<void> => {
+      const go = (await frame.locator('#go').boundingBox())!
+      await page.touchscreen.tap(go.x + go.width / 2, go.y + go.height / 2)
+    }
+    for (let round = 1; round <= 3; round++) {
+      await page.touchscreen.tap(canvas.x + 40, canvas.y + 40)
+      await page.waitForTimeout(100)
+      await tapGo()
+      await expect.poll(presses, `round ${round}`).toBe(round)
+    }
+    // From Hew's field, the first tap engages the window and is Hew's.
+    await page.locator('input[placeholder*="Filter outliner"]').first().tap()
+    await tapGo()
+    await page.waitForTimeout(300)
+    expect(await presses()).toBe(3)
+    await tapGo()
+    await expect.poll(presses).toBe(4)
+    expect((await states(page))[pkg.id]).toBe('activated')
+    await expectHewAlive(page, hello)
+  })
+})
+
+test('R48: a press on a window from Hew’s field engages it, and from the viewport reaches the page at once', async ({ page }) => {
+  const pkg = surfacePackage('focus-press', { files: { 'ui/page.js': STEAL_EVERY } })
+  const hello = await withWindow(page, pkg)
+  const selector = surfaceSelector(pkg)
+  const frame = await openSurface(page, pkg)
+  const presses = (): Promise<number> => frame.evaluate(() => (window as unknown as { presses: number }).presses)
+  const inFrame = (): Promise<boolean> => page.evaluate((s) => document.activeElement === document.querySelector(s), selector)
+  const go = async (): Promise<void> => pressAt(page, await frame.locator('#go').boundingBox())
+
+  await test.step('from Hew’s field: the first press engages the window and is not delivered; the next is', async () => {
+    const field = page.locator('input[placeholder*="Filter outliner"]').first()
+    await field.click()
+    await go()
+    expect(await presses(), 'the first press is Hew’s').toBe(0)
+    await expect.poll(inFrame).toBe(true)
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME')
+    await go()
+    await expect.poll(presses).toBe(1)
+  })
+
+  await test.step('from the viewport: one press reaches the page', async () => {
+    await page.locator('canvas').first().click({ position: { x: 40, y: 40 } })
+    expect(await inFrame()).toBe(false)
+    await go()
+    await expect.poll(presses).toBe(2)
+  })
+
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('R40: a sheet that gives the focus back to the window it came from does not count as the page taking it', async ({ page }) => {
+  const pkg = surfacePackage('focus-return')
+  const hello = await withWindow(page, pkg)
+  const selector = surfaceSelector(pkg)
+  const frame = await openSurface(page, pkg)
+  const inFrame = (): Promise<boolean> => page.evaluate((s) => document.activeElement === document.querySelector(s), selector)
+  const stolen = async (): Promise<number> => (await windowLog(page, 'took the keyboard focus')).length
+  const sheet = page.getByRole('dialog', { name: /web page/i })
+  for (const close of ['Cancel', 'Escape'] as const) {
+    await test.step(`closed by ${close}`, async () => {
+      await frame.locator('#field').click()
+      await frame.locator('#out').click()
+      await expect(sheet).toHaveCount(1)
+      expect(await inFrame()).toBe(false)
+      // Past the second in which the click in the window counts.
+      await page.waitForTimeout(1_500)
+      if (close === 'Cancel') await sheet.getByRole('button', { name: 'Cancel' }).click()
+      else await page.keyboard.press('Escape')
+      await expect(sheet).toHaveCount(0)
+      await expect.poll(inFrame).toBe(true)
+      await page.waitForTimeout(500)
+      expect(await inFrame(), 'the focus stayed where the sheet gave it back').toBe(true)
+      expect(await stolen()).toBe(0)
+    })
+  }
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('a window that floods its port to the host stops the plugin, keeps its frame under the notice, and Hew stays responsive', async ({ page }) => {
+  const pkg = surfacePackage('port-flood', { scripts: ['port-flood'] })
+  const hello = await withWindow(page, pkg)
+  const frame = await openSurface(page, pkg)
+  const hash0 = await stateHash(page)
+  // The focus is reported from where it is, so the frame needs it first.
+  await frame.locator('#go').click()
+  await frame.evaluate(() => (window as unknown as { flood(): boolean }).flood())
+  const worst = await worstLatency(page, waitForState(page, pkg.id, 'crashed'))
+  // Hello's realm, and the stopped plugin's window: its background is gone.
+  const stop = await expectStopped(page, pkg, { reason: 'violation', detail: 'more than the allowed messages in one second', framesLeft: 2 })
+  observe(test.info(), 'surface-port-flood', { worstPageLatencyMs: worst, stop })
+  expect(worst).toBeLessThan(2_000)
+  await expect(page.locator(surfaceSelector(pkg))).toHaveCount(1)
+  expect(await stateHash(page)).toBe(hash0)
+  await expectHewAlive(page, hello)
+})
+
+test('a window whose script throws without end reports a few a second and is not stopped', async ({ page }) => {
+  const pkg = surfacePackage('error-flood', { scripts: ['error-flood'] })
+  const hello = await withWindow(page, pkg)
+  const frame = await openSurface(page, pkg)
+  await frame.evaluate(() => (window as unknown as { flood(): boolean }).flood())
+  await page.waitForTimeout(2_000)
+  const lines = await windowLog(page, 'surface error flood')
+  observe(test.info(), 'surface-error-flood', { logged: lines.length })
+  expect(lines.length).toBeGreaterThan(0)
+  expect(lines.length).toBeLessThanOrEqual(30)
+  expect((await states(page))[pkg.id]).toBe('activated')
+  await expectHewAlive(page, hello)
+})
+
+test('in a window, the context menu is suppressed and a link goes nowhere by itself', async ({ page }) => {
+  const pkg = surfacePackage('gestures', { scripts: ['gestures'] })
+  const hello = await withWindow(page, pkg)
+  const away = await countAway(page)
+  const frame = await openSurface(page, pkg)
+  await frame.locator('#go').click({ button: 'right' })
+  await frame.locator('#out').click()
+  await page.waitForTimeout(1_000)
+  const prevented = await frame.evaluate(() => (window as unknown as { report: { prevented: Record<string, boolean> } }).report.prevented)
+  observe(test.info(), 'surface-gestures', prevented)
+  expect(prevented['contextmenu go']).toBe(true)
+  expect(prevented['click out']).toBe(true)
+  expect(away).toEqual([])
+  await expect(page.locator(surfaceSelector(pkg))).toHaveCount(1)
+  await expectHewAlive(page, hello)
+})
+
+test('a window that cannot start is closed with one line saying why, and the plugin runs on', async ({ page }) => {
+  test.setTimeout(240_000)
+  const hello = await withHello(page)
+  const many = Array.from({ length: 257 }, (_, i) => i)
+  const rows: [string, SurfacePkg][] = [
+    ['a page that is not UTF-8', surfacePackage('not-utf8', { files: { 'ui/index.html': Uint8Array.from([0x3c, 0x70, 0x3e, 0xff, 0xfe, 0xc3, 0x28]) } })],
+    ['a missing script', surfacePackage('no-script', { files: { 'ui/page.js': null } })],
+    ['a missing stylesheet', surfacePackage('no-style', { page: 'inject', files: { 'ui/style.css': null } })],
+    [
+      'a script path over 1,024 characters',
+      surfacePackage('long-script', { files: { 'ui/index.html': `<!doctype html><script src="${'c'.repeat(1_100)}.js"></script>` } }),
+    ],
+    [
+      'more than 256 files referenced',
+      surfacePackage('too-many', {
+        files: {
+          'ui/index.html': '<!doctype html>' + many.map((i) => `<img src="many/${i}.svg">`).join(''),
+          ...Object.fromEntries(many.map((i) => [`ui/many/${i}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" id="n${i}"/>`])),
+        },
+      }),
+    ],
+  ]
+  for (const [, pkg] of rows) await installPackage(page, pkg)
+  await closeSettings(page)
+  for (const [row, pkg] of rows) {
+    await test.step(row, async () => {
+      const before = (await windowLog(page, 'the window main could not start: ')).length
+      await askToOpenWindow(page, pkg)
+      await expect.poll(async () => (await windowLog(page, 'the window main could not start: ')).length, { timeout: 15_000 }).toBe(before + 1)
+      await expect(page.locator(surfaceSelector(pkg))).toHaveCount(0)
+      expect(await openWindows(page, pkg)).toEqual([])
+      expect((await states(page))[pkg.id]).toBe('activated')
+      observe(test.info(), `surface-start-failed ${row}`, (await windowLog(page, 'could not start')).slice(-1)[0])
+    })
+  }
+  await expectHewAlive(page, hello)
 })

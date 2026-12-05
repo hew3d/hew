@@ -1,0 +1,83 @@
+{
+  "activation": [
+    "on_command",
+    "on_tool",
+    "on_surface_open",
+    "on_event",
+    "on_document_has_namespace"
+  ],
+  "activationReason": null,
+  "agent": null,
+  "api": 1,
+  "author": null,
+  "contributes": {
+    "actions": [
+      {
+        "args": {},
+        "command": "ui.open:w",
+        "description": null,
+        "icon": null,
+        "id": "open",
+        "label": "Open",
+        "when": null
+      }
+    ],
+    "commands": [],
+    "dialogSlots": null,
+    "events": null,
+    "exportFormats": [],
+    "hud": null,
+    "importFormats": [],
+    "menus": {
+      "plugin": [
+        {
+          "items": [],
+          "submenu": "Empty"
+        },
+        "open"
+      ]
+    },
+    "panels": null,
+    "presave": false,
+    "printPages": null,
+    "settings": null,
+    "sheets": null,
+    "toolbars": [
+      {
+        "id": "t",
+        "items": [],
+        "label": "T"
+      }
+    ],
+    "tools": null,
+    "viewportSurfaces": null,
+    "windows": [
+      {
+        "default": null,
+        "html": "w.html",
+        "id": "w",
+        "min": null,
+        "title": "W"
+      }
+    ]
+  },
+  "data": {
+    "migrate": null,
+    "version": 1
+  },
+  "description": null,
+  "hew": null,
+  "homepage": null,
+  "icon": null,
+  "id": "com.example.shapes",
+  "license": null,
+  "locales": null,
+  "main": "main.js",
+  "manifest": 1,
+  "name": "Shapes",
+  "optionalPermissions": [],
+  "permissions": [],
+  "requires": [],
+  "source": null,
+  "version": "1.0.0"
+}

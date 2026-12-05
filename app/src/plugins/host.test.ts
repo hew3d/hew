@@ -6,6 +6,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requiresPreview } from '../test/requiresPreview'
+import type { ActionOutcome, ContributionsView, PluginUi } from '../preview/pluginUiTypes'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import { PluginError } from './pluginError'
 
@@ -51,6 +52,57 @@ describe('startPluginHost', () => {
     } finally {
       stop()
     }
+  })
+})
+
+describe('startPluginHost and the menus', () => {
+  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+
+  const bridge: LiveBridgeDeps = { getScene: () => null, getViewportApi: () => null, reconcile: vi.fn() }
+
+  it('hands the window its plugin UI when it starts, and takes it back when it stops', () => {
+    const handed: unknown[] = []
+    const stop = startPluginHost({ bridge, toast: () => {}, harness: null, onPluginUi: (ui) => handed.push(ui) })
+    try {
+      expect(handed).toHaveLength(1)
+      const ui = handed[0] as Record<string, unknown>
+      for (const method of ['subscribe', 'revision', 'view', 'run', 'setToolbarShown', 'originBadge']) {
+        expect(typeof ui[method], method).toBe('function')
+      }
+    } finally {
+      stop()
+    }
+    expect(handed).toHaveLength(2)
+    expect(handed[1]).toBeNull()
+  })
+})
+
+describe('startPluginHost test hooks for the menus', () => {
+  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+
+  const bridge: LiveBridgeDeps = { getScene: () => null, getViewportApi: () => null, reconcile: vi.fn() }
+  type Hooks = {
+    contributions(): ContributionsView | null
+    runItem(id: string): Promise<ActionOutcome>
+  }
+
+  it('reads back the view the window last asked its UI for, and runs nothing before there is one', async () => {
+    const harness: Record<string, unknown> = {}
+    let ui: PluginUi | null = null
+    const stop = startPluginHost({ bridge, toast: () => {}, harness, onPluginUi: (next) => void (ui = next) })
+    try {
+      const hooks = harness.plugins as Hooks
+      expect(hooks.contributions()).toBeNull()
+      await expect(hooks.runItem('plugin:com.example.none:x')).resolves.toBe('disabled')
+      const app = { platform: 'web' as const, selectionMirror: '[]', sessionStack: [], inContext: [], activeTool: 'Select', documentSaved: true }
+      const drawn = ui!.view({ app, locale: 'en', theme: 'light' })
+      expect(hooks.contributions()).toEqual(drawn)
+      await expect(hooks.runItem('not an item')).resolves.toBe('disabled')
+      await expect(hooks.runItem('plugin:com.example.none:x')).resolves.toBe('disabled')
+    } finally {
+      stop()
+    }
+    expect(harness.plugins).toBeUndefined()
   })
 })
 

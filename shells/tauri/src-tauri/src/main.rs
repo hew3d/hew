@@ -545,8 +545,9 @@ struct WindowInfo {
 /// note in `main()`), but only actually rebuilt into a visible native menu
 /// on macOS; Windows/Linux read the same list from the `window-list`
 /// broadcast instead.
-// The fields' only reader, `rebuild_window_menu_tail`, is compiled on
-// macOS alone, so everywhere else they are (intentionally) never read.
+// The fields' readers, `rebuild_window_menu_tail` and (preview builds) the
+// plugin items placed ahead of the tail, act on macOS alone; in a
+// production build elsewhere the fields are (intentionally) never read.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct WindowMenuState {
     submenu: tauri::menu::Submenu<tauri::Wry>,
@@ -589,6 +590,12 @@ enum WriteKind {
     /// gets, and an existing one is still saved when its directory refuses
     /// a temp file.
     Document,
+    /// A file a plugin writes where the user picked: atomic or nothing, it
+    /// is never written in place. It always gets the permissions a new
+    /// file gets, never those of a file it replaces, so writing over an
+    /// executable leaves a file that is not.
+    #[cfg(hew_preview)]
+    Export,
 }
 
 /// Write the app's own state beside the destination, then replace it in one
@@ -642,6 +649,10 @@ fn write_atomic_with(
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    #[cfg(hew_preview)]
+    let fresh_mode = kind == WriteKind::Export;
+    #[cfg(not(hew_preview))]
+    let fresh_mode = false;
     let permissions = match std::fs::metadata(path) {
         Ok(meta) => {
             if !meta.is_file() {
@@ -695,7 +706,7 @@ fn write_atomic_with(
             // mode is applied once the bytes are in. A new document asks
             // for the ordinary 0666 and lets the OS apply the umask, which
             // cannot be read without racing the process's other threads.
-            let new_document = kind == WriteKind::Document && permissions.is_none();
+            let new_document = kind != WriteKind::Private && (permissions.is_none() || fresh_mode);
             options.mode(if new_document { 0o666 } else { 0o600 });
         }
         let mut file = match open_temp(&options, &temp) {
@@ -724,7 +735,7 @@ fn write_atomic_with(
         };
         let write_result = (|| {
             writer.take().expect("writer called once")(&mut file)?;
-            if let Some(permissions) = permissions {
+            if let Some(permissions) = permissions.filter(|_| !fresh_mode) {
                 file.set_permissions(permissions)?;
             }
             file.sync_all()
@@ -1801,6 +1812,44 @@ fn set_menu_locale(app: tauri::AppHandle, locale: String) -> Result<(), String> 
     Ok(())
 }
 
+/// Whether a menu push from the window `caller` may repaint the one menu
+/// bar every window shares: the focused window's may; with no document
+/// window focused, so may the one menu events would go to (the
+/// last-focused; any, before the first focus event).
+fn menu_push_accepted(
+    caller: &str,
+    caller_focused: bool,
+    any_document_focused: bool,
+    last_focused: Option<&str>,
+) -> bool {
+    caller_focused || (!any_document_focused && last_focused.is_none_or(|last| last == caller))
+}
+
+/// What [`menu_push_accepted`] decides from, for a push from `window`:
+/// whether it has focus, whether any document window does, and the
+/// last-focused document window.
+fn menu_push_facts(
+    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+) -> (bool, bool, Option<String>) {
+    let focused = window.is_focused().unwrap_or(false);
+    let any_document_focused = app
+        .webview_windows()
+        .into_values()
+        .any(|w| is_document_window_label(w.label()) && w.is_focused().unwrap_or(false));
+    let last_focused = app
+        .state::<Mutex<ActiveWindow>>()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0
+        .clone();
+    (focused, any_document_focused, last_focused)
+}
+
+#[cfg(test)]
+#[path = "menu_push_tests.rs"]
+mod menu_push_tests;
+
 /// Reflect webview state into the native menu bar: `checked` drives check
 /// marks (active tool radio group, Axes/Guides, open panes); `enabled` gates
 /// selection-dependent items (Group, Explode, …). Unknown ids are ignored so
@@ -1824,27 +1873,19 @@ fn sync_menu_state(
     // above) since `MenuItem::set_text` isn't offered on a `CheckMenuItem`.
     text: HashMap<String, String>,
 ) -> Result<(), String> {
-    if !window.is_focused().unwrap_or(false) {
-        let any_doc_focused = app
-            .webview_windows()
-            .into_values()
-            .any(|w| is_document_window_label(w.label()) && w.is_focused().unwrap_or(false));
-        // With no document window focused, accept only the window menu
-        // events would be routed to (the last-focused one) — otherwise any
-        // background window's async state change repaints the shared menu
-        // for a window that won't receive the resulting actions. Before any
-        // focus event has landed (startup), every push is welcome.
-        let is_menu_target = app
-            .state::<Mutex<ActiveWindow>>()
-            .lock()
-            .map(|a| match a.0.as_deref() {
-                Some(label) => label == window.label(),
-                None => true,
-            })
-            .unwrap_or(false);
-        if any_doc_focused || !is_menu_target {
-            return Ok(());
-        }
+    // With no document window focused, accept only the window menu events
+    // would be routed to (the last-focused one) — otherwise any background
+    // window's async state change repaints the shared menu for a window
+    // that won't receive the resulting actions. Before any focus event has
+    // landed (startup), every push is welcome.
+    let (focused, any_document_focused, last_focused) = menu_push_facts(&app, &window);
+    if !menu_push_accepted(
+        window.label(),
+        focused,
+        any_document_focused,
+        last_focused.as_deref(),
+    ) {
+        return Ok(());
     }
     let state = app.state::<Mutex<MenuHandles>>();
     let guard = state.lock().map_err(|e| e.to_string())?;
@@ -3698,6 +3739,16 @@ fn main() {
     #[cfg(hew_updater)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
+    // The all-frames guard (preview_only/frame_guard.rs): the shell's bridge
+    // made inert in every plugin frame, frames a plugin makes included. Left
+    // out only by the B2 probe build (build.rs, HEW_PROBE_NO_FRAME_GUARD).
+    #[cfg(all(hew_preview, not(hew_no_frame_guard)))]
+    let builder = builder.plugin(preview_only::frame_guard::init());
+    #[cfg(all(hew_preview, hew_no_frame_guard))]
+    eprintln!(
+        "hew: this is the bridge test's B2 probe build: the all-frames guard is left out (HEW_PROBE_NO_FRAME_GUARD=1)"
+    );
+
     // Register custom file-I/O commands.
     builder
         .invoke_handler(tauri::generate_handler![
@@ -3830,6 +3881,8 @@ fn main() {
             #[cfg(hew_preview)]
             preview_only::plugins::plugin_set_grant,
             #[cfg(hew_preview)]
+            preview_only::plugins::plugin_cancel_confirm,
+            #[cfg(hew_preview)]
             preview_only::plugins::plugin_uninstall,
             #[cfg(hew_preview)]
             preview_only::plugins::plugin_rollback,
@@ -3856,6 +3909,8 @@ fn main() {
             #[cfg(hew_preview)]
             preview_only::plugins::plugin_host_present,
             #[cfg(hew_preview)]
+            preview_only::frame_guard::plugin_link_preconnect_off,
+            #[cfg(hew_preview)]
             preview_only::plugin_data::plugin_doc_storage_get,
             #[cfg(hew_preview)]
             preview_only::plugin_data::plugin_doc_storage_set,
@@ -3871,6 +3926,18 @@ fn main() {
             preview_only::plugin_data::plugin_console_append,
             #[cfg(hew_preview)]
             preview_only::plugin_data::plugin_console_read,
+            #[cfg(hew_preview)]
+            preview_only::plugin_menus::plugin_set_menus,
+            #[cfg(hew_preview)]
+            preview_only::plugin_files::plugin_pick_save,
+            #[cfg(hew_preview)]
+            preview_only::plugin_files::plugin_write_picked,
+            #[cfg(hew_preview)]
+            preview_only::plugin_files::plugin_pick_open,
+            #[cfg(hew_preview)]
+            preview_only::plugin_files::plugin_clipboard_read,
+            #[cfg(hew_preview)]
+            preview_only::plugin_files::plugin_clipboard_write,
         ])
         // Build and attach the native menu bar; wire menu-item clicks to
         // `menu-action` events emitted to the webview.
@@ -5522,6 +5589,9 @@ fn main() {
             // fonts.rs's top-of-file doc comment for the token registry's
             // security role.
             app.manage(fonts::SystemFontState::default());
+            // The paths picked for plugins to write (preview builds only).
+            #[cfg(hew_preview)]
+            app.manage(Mutex::new(preview_only::plugin_files::SavePicks::default()));
             // The plugin install commands' picks, waiting installs and store
             // folder (preview builds only, like the commands themselves).
             #[cfg(hew_preview)]
@@ -5536,6 +5606,11 @@ fn main() {
                     .as_deref(),
                 env!("HEW_PLUGIN_BOOT_HASH"),
                 handle.path().app_config_dir().ok().as_deref(),
+            ));
+            // Each window's plugin items for the native menu bar.
+            #[cfg(hew_preview)]
+            app.manage(Mutex::new(
+                preview_only::plugin_menus::PluginMenus::default(),
             ));
             // The developer-folder watcher, once the state is there.
             #[cfg(hew_preview)]
@@ -5686,6 +5761,9 @@ fn main() {
                     if let Ok(mut active) = app.state::<Mutex<ActiveWindow>>().lock() {
                         active.0 = Some(window.label().to_string());
                     }
+                    // The shared menu bar shows this window's plugin items.
+                    #[cfg(hew_preview)]
+                    preview_only::plugin_menus::window_focused(app, window.label());
                     refresh_window_list(app);
                 }
                 // A flight's hidden, frozen cursor must not outlive the
@@ -5720,6 +5798,10 @@ fn main() {
                             active.0 = None;
                         }
                     }
+                    // Its plugin items leave the menu bar; with no document
+                    // window left, every plugin item does.
+                    #[cfg(hew_preview)]
+                    preview_only::plugin_menus::window_gone(app, window.label());
                     // The Library window may be holding the destroyed
                     // document's placements — ask the surviving active
                     // window to re-push (the gate in
@@ -5804,6 +5886,18 @@ fn main() {
             if let Some(action) = id.strip_prefix("libmenu:") {
                 let _ = app.emit_to("library", "library-menu", action);
                 return;
+            }
+            // A plugin's item (preview builds add them at run time) goes,
+            // id unchanged, to the last-focused document window whatever
+            // has focus; the app checks it against that window's plugins.
+            // A production build has none, and drops one that arrives.
+            match preview_menu::plugin_event(id, preview_menu::WALL_ON) {
+                preview_menu::PluginEvent::NotPlugin => {}
+                preview_menu::PluginEvent::Dropped => return,
+                preview_menu::PluginEvent::Forward => {
+                    emit_to_active(app, "menu-action", id);
+                    return;
+                }
             }
             // macOS's menu bar is APP-wide: its accelerators fire whichever
             // window is key. With an AUXILIARY window focused (Library,

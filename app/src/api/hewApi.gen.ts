@@ -156,6 +156,28 @@ export interface AttrSetParams {
 export interface AttrSetResult {}
 
 /**
+ * `hew.clipboard.read_text` (v1) — Read the clipboard's text, at most 1 MiB. Only right after the person acted in this plugin's menu item, button or window. Any caller but a running plugin is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, no_user_activation, clipboard_too_large, clipboard_unavailable, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface ClipboardReadTextParams {}
+
+export interface ClipboardReadTextResult {
+  text: string
+}
+
+/**
+ * `hew.clipboard.write_text` (v1) — Replace the clipboard's text, at most 1 MiB. The text travels beside the call, never in its params, so use the SDK's hew.clipboard.writeText(text). Any caller but a running plugin is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, clipboard_too_large, clipboard_unavailable, files_quota_exceeded, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface ClipboardWriteTextParams {}
+
+export interface ClipboardWriteTextResult {}
+
+/**
  * `hew.component.create` (v1) — Fold a selection into a definition plus one instance.
  * Tier: Standard · Class: model-mutating · Served: kernel
  * Refusals: unknown_entity, empty_component, duplicate_member, nested_component_unsupported, unknown_object, unknown_group, unknown_instance, locked_node, newer_node
@@ -663,7 +685,7 @@ export interface DocRevertResult {}
 /**
  * `hew.doc.save` (v1) — Save the attached document (Save / Save As) as .hew or SketchUp .skp: the file is written, the unsaved mark cleared, and the document bound to it. `copy` writes a copy without any of that. With no `path` it re-saves in place; a document with no file yet, in a host that cannot ask where, hands the bytes back instead.
  * Tier: Required · Class: solitary · Served: host
- * Refusals: file_open_elsewhere, format_mismatch, host_capability_missing, path_required, save_failed, dry_run_host_command
+ * Refusals: file_open_elsewhere, format_mismatch, host_capability_missing, path_required, save_failed, dry_run_host_command, document_busy
  */
 export interface DocSaveParams {
   /** For the 2021-and-later container ("skp") only: write its revision 17, which every SketchUp since 2021 opens, leaving out what only newer versions hold (layer folders, hatch patterns, PBR materials, environments, snaps, procedures, page extras, CRS), each kind itemised in `writer_notes`. Absent or false: the lowest revision that holds the content. A save back over a revision-17 file keeps revision 17 either way. Refused for any other format. */
@@ -896,6 +918,51 @@ export interface EventUnsubscribeParams {
 export interface EventUnsubscribeResult {
   denied: string[]
   subscribed: string[]
+}
+
+/**
+ * `hew.files.open` (v1) — Ask the person to choose files for this plugin to read, in the named formats from its manifest. At most 16 files, 64 MiB each and 128 MiB together, within the 256 MiB of file and clipboard data one plugin may have in flight. The plugin never sees a path: each file comes back as its name, the first named format that lists its extension, and its bytes. The bytes travel beside the reply, so use the SDK's hew.files.open, which gives each file its bytes. Only right after the person acted in this plugin's menu item, button or window; one save or open dialog at a time per plugin. Any caller but a running plugin is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, no_user_activation, request_pending, files_format_unknown, files_extension_refused, files_too_many, files_too_large, files_quota_exceeded, files_read_failed, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface FilesOpenParams {
+  /** at least one format id from the manifest's contributes.importFormats */
+  formats: string[]
+  /** whether the person may choose more than one file */
+  multiple?: boolean
+}
+
+export type FilesOpenResult = { cancelled: true } | { cancelled: false; files: { buffer: number; format_id: string; name: string }[] }
+
+/**
+ * `hew.files.save_target` (v1) — Ask the person where to save a file this plugin makes, in one of the named formats from its manifest. The plugin never sees a path: the answer is a token for hew.files.write and the chosen format, or cancelled. A token works once, expires after 5 minutes, and does not survive the plugin stopping or the document being replaced or saved under a new identity. Only right after the person acted in this plugin's menu item, button or window; one save or open dialog at a time per plugin. Executable file names are refused. Any caller but a running plugin is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, no_user_activation, request_pending, files_format_unknown, files_extension_refused, save_failed, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface FilesSaveTargetParams {
+  /** at least one format id from the manifest's contributes.exportFormats */
+  formats: string[]
+  /** the file name the dialog starts with; Hew removes anything that is not a plain file name */
+  suggested_name: string
+}
+
+export type FilesSaveTargetResult = { cancelled: true } | { cancelled: false; format_id: string; token: string }
+
+/**
+ * `hew.files.write` (v1) — Write a file where the person chose with hew.files.save_target. The bytes travel beside the call, never in its params, so use the SDK's hew.files.write(token, data). At most 64 MiB a file, and at most 256 MiB of one plugin's file and clipboard data in flight. On the desktop a failed write leaves an existing file as it was. Any caller but a running plugin is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, files_token_invalid, files_extension_refused, files_too_large, files_quota_exceeded, save_failed, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface FilesWriteParams {
+  /** from hew.files.save_target */
+  token: string
+}
+
+export interface FilesWriteResult {
+  saved: true
 }
 
 /**
@@ -1422,7 +1489,7 @@ export interface ObjectSmoothParams {
 export type ObjectSmoothResult = UnspecifiedShape
 
 /**
- * `hew.permissions.request` (v1) — Ask the person using Hew to grant this plugin some of the optional permissions its manifest declares (optionalPermissions). Only a plugin can ask, from its own connection, and only right after the person acted in that plugin's own window or panel; Hew shows what the plugin would be able to do and the person decides. Names the plugin already holds are granted without asking. The grant applies at once to the running plugin, which receives a grant message and keeps running. After a no, the same plugin is refused for a minute. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+ * `hew.permissions.request` (v1) — Ask the person using Hew to grant this plugin some of the optional permissions its manifest declares (optionalPermissions). Only a plugin can ask, from its own connection, and only right after the person used one of that plugin's actions or acted in one of its windows; Hew shows what the plugin would be able to do and the person decides. Names the plugin already holds are granted without asking. The grant applies at once to the running plugin, which receives a grant message and keeps running. After a no, the same plugin is refused for a minute. Not available in Shop Mode. Any other caller is refused host_capability_missing.
  * Tier: Standard · Class: solitary · Served: host
  * Refusals: host_capability_missing, permission_not_requestable, no_user_activation, request_pending, request_declined, not_available_in_shop
  * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
@@ -1452,6 +1519,23 @@ export interface PluginActivityParams {
 
 export interface PluginActivityResult {
   entries: ({ at: number; reason: string | null; state: "enabled" | "activating" | "activated" | "crashed" | "blocked" | "idle" | "unloaded"; window: string })[]
+}
+
+/**
+ * `hew.plugin.console` (v1) — What a plugin logged to the app's console, newest first: each line's time, level (log, info, warn, error) and text, at most `limit` lines (default 200, at most 500). Reads only; the lines are kept by the app and go with the plugin when it is uninstalled.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, plugins_disabled, no_plugin_dir, invalid_params, not_installed, installed_unreadable, storage_unreadable, dry_run_host_command, io
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface PluginConsoleParams {
+  /** an installed plugin's id */
+  id: string
+  /** how many lines to read, newest first */
+  limit?: number
+}
+
+export interface PluginConsoleResult {
+  lines: ({ at: number; level: "log" | "info" | "warn" | "error"; text: string })[]
 }
 
 /**
@@ -2635,11 +2719,12 @@ export interface SolidProjectResult {
 }
 
 /**
- * `hew.solid.push_pull` (v1) — Push/pull a face of a solid with the tool's full semantics.
+ * `hew.solid.push_pull` (v1) — Push/pull a face of a solid with the tool's full semantics; a face of a fillet or chamfer resizes or removes that blend, and a face next to one carries the blend along.
  * Tier: Required · Class: model-mutating · Served: kernel
  * Refusals: object_not_solid, distance_too_small, would_vanish, non_manifold_result, not_a_sub_face, radius_vanishes, wall_neighbor_non_planar, blend_modified, dependent_blend, radius_too_large, profile_too_wide, unsupported_edge, unsupported_vertex, blend_faces_flush, obstructed, blend_degenerate, unknown_face, unknown_object, unknown_component, grouped_operand, unknown_entity, locator_missed, ambiguous_locator, face_token_unknown, face_token_stale, unknown_occurrence, explode_session_scope, not_an_object, locked_node, newer_node
  */
 export interface SolidPushPullParams {
+  /** meters in the object's own units (the definition's for a member reached through a path, with no instance scale applied); positive moves the face outward. On a face of a fillet or chamfer along an outside edge, outward shrinks the blend and inward grows it; along an inside corner it is the other way round */
   distance: number
   /** HEW_API.md §5.2 face locator: {object | path, at} | {object | path, ray} | {"$face":"label#key"}; path (or object as {path: [...]}) is an occurrence path [instance, …, object] that reaches a definition member through a placement, every placement following (at and ray stay in the leaf's frame, the definition's coordinates, not world coordinates) */
   face: UnspecifiedShape
@@ -2973,6 +3058,113 @@ export interface TagSetVisibleParams {
 export interface TagSetVisibleResult {}
 
 /**
+ * `hew.ui.ask` (v1) — Ask the person to fill in a short form, shown by Hew under the plugin's name. The answer is the values by field id, or cancelled. Needs no permission and no open window. One form at a time per plugin. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, request_pending, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface UiAskParams {
+  /** [accept, cancel] labels */
+  buttons?: [string, string]
+  fields: ({ default?: boolean | string | number; id: string; kind: "check" | "text" | "number" | "length" | "select"; label: string; max?: number; min?: number; options?: string[]; placeholder?: string; step?: number })[]
+  title: string
+}
+
+export type UiAskResult = { values: UnspecifiedShape } | { cancelled: true }
+
+/**
+ * `hew.ui.close` (v1) — Close one of this plugin's windows. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, not_available_in_shop, unknown_window, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface UiCloseParams {
+  /** a window id from the manifest's contributes.windows */
+  window: string
+}
+
+export interface UiCloseResult {
+  /** false when the window was not open */
+  closed: boolean
+}
+
+/**
+ * `hew.ui.open` (v1) — Open one of this plugin's windows. A window that is already open is brought to the front and given the new params. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, not_available_in_shop, unknown_window, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface UiOpenParams {
+  /** any JSON value, given to the window's page; at most 65536 characters as JSON text */
+  params?: UnspecifiedShape
+  /** a window id from the manifest's contributes.windows */
+  window: string
+}
+
+export interface UiOpenResult {}
+
+/**
+ * `hew.ui.open_url` (v1) — Ask the person to open a web page in their browser. Hew shows the whole address and the person confirms each time, so no permission is needed. Only right after the person used one of this plugin's actions or acted in one of its windows, only http and https addresses, at most 2048 characters. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, not_available_in_shop, url_scheme_refused, url_too_long, no_user_activation, request_pending, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface UiOpenUrlParams {
+  /** an http or https address of at most 2048 characters */
+  url: string
+}
+
+export interface UiOpenUrlResult {
+  /** false when the person canceled */
+  opened: boolean
+}
+
+/**
+ * `hew.ui.toast` (v1) — Show a short message from this plugin, under the plugin's name. Needs no permission. A plugin may show at most 5 in 10 seconds; repeats are combined. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface UiToastParams {
+  /** info when left out */
+  kind?: "info" | "warning" | "error"
+  text: string
+}
+
+export interface UiToastResult {}
+
+/**
+ * `hew.ui.window.focus` (v1) — Bring one of this plugin's open windows to the front. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, not_available_in_shop, unknown_window, window_not_open, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface UiWindowFocusParams {
+  /** a window id from the manifest's contributes.windows */
+  window: string
+}
+
+export interface UiWindowFocusResult {}
+
+/**
+ * `hew.ui.window.set` (v1) — Resize, move or retitle one of this plugin's open windows. Hew keeps the window inside its own window and no smaller than its minimum, and the title bar always shows the plugin's name. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, not_available_in_shop, unknown_window, window_not_open, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface UiWindowSetParams {
+  /** [x, y] in CSS pixels from the viewport's corner, or "center" */
+  position?: "center" | [number, number]
+  /** [width, height] in CSS pixels, or "default" for the manifest's default size */
+  size?: "default" | [number, number]
+  title?: string
+  /** a window id from the manifest's contributes.windows */
+  window: string
+}
+
+export interface UiWindowSetResult {}
+
+/**
  * `hew.view.camera` (v1) — Set the live desktop viewport's camera. A host effect on the view, not a document edit (mutates_document = false: never recorded, never resyncs the document). Headless clients pass a camera per hew.view.snapshot call instead.
  * Tier: Standard · Class: solitary · Served: host
  * Refusals: host_capability_missing
@@ -3278,6 +3470,11 @@ export class HewApiClient {
     set: (params: AttrSetParams): Promise<AttrSetResult> => this.mutate('hew.attr.set', params),
   }
 
+  readonly clipboard = {
+    readText: (params: ClipboardReadTextParams): Promise<ClipboardReadTextResult> => this.call('hew.clipboard.read_text', params),
+    writeText: (params: ClipboardWriteTextParams): Promise<ClipboardWriteTextResult> => this.call('hew.clipboard.write_text', params),
+  }
+
   readonly component = {
     create: (params: ComponentCreateParams): Promise<ComponentCreateResult> => this.mutate('hew.component.create', params),
     explode: (params: ComponentExplodeParams): Promise<ComponentExplodeResult> => this.mutate('hew.component.explode', params),
@@ -3335,6 +3532,12 @@ export class HewApiClient {
   readonly event = {
     subscribe: (params: EventSubscribeParams): Promise<EventSubscribeResult> => this.call('hew.event.subscribe', params),
     unsubscribe: (params: EventUnsubscribeParams): Promise<EventUnsubscribeResult> => this.call('hew.event.unsubscribe', params),
+  }
+
+  readonly files = {
+    open: (params: FilesOpenParams): Promise<FilesOpenResult> => this.call('hew.files.open', params),
+    saveTarget: (params: FilesSaveTargetParams): Promise<FilesSaveTargetResult> => this.call('hew.files.save_target', params),
+    write: (params: FilesWriteParams): Promise<FilesWriteResult> => this.call('hew.files.write', params),
   }
 
   readonly geo = {
@@ -3399,6 +3602,7 @@ export class HewApiClient {
 
   readonly plugin = {
     activity: (params: PluginActivityParams): Promise<PluginActivityResult> => this.call('hew.plugin.activity', params),
+    console: (params: PluginConsoleParams): Promise<PluginConsoleResult> => this.call('hew.plugin.console', params),
     dev: (params: PluginDevParams): Promise<PluginDevResult> => this.call('hew.plugin.dev', params),
     list: (params: PluginListParams): Promise<PluginListResult> => this.call('hew.plugin.list', params),
     reload: (params: PluginReloadParams): Promise<PluginReloadResult> => this.call('hew.plugin.reload', params),
@@ -3496,6 +3700,18 @@ export class HewApiClient {
     delete: (params: TagDeleteParams): Promise<TagDeleteResult> => this.mutate('hew.tag.delete', params),
     rename: (params: TagRenameParams): Promise<TagRenameResult> => this.mutate('hew.tag.rename', params),
     setVisible: (params: TagSetVisibleParams): Promise<TagSetVisibleResult> => this.mutate('hew.tag.set_visible', params),
+  }
+
+  readonly ui = {
+    ask: (params: UiAskParams): Promise<UiAskResult> => this.call('hew.ui.ask', params),
+    close: (params: UiCloseParams): Promise<UiCloseResult> => this.call('hew.ui.close', params),
+    open: (params: UiOpenParams): Promise<UiOpenResult> => this.call('hew.ui.open', params),
+    openUrl: (params: UiOpenUrlParams): Promise<UiOpenUrlResult> => this.call('hew.ui.open_url', params),
+    toast: (params: UiToastParams): Promise<UiToastResult> => this.call('hew.ui.toast', params),
+    window: {
+      focus: (params: UiWindowFocusParams): Promise<UiWindowFocusResult> => this.call('hew.ui.window.focus', params),
+      set: (params: UiWindowSetParams): Promise<UiWindowSetResult> => this.call('hew.ui.window.set', params),
+    },
   }
 
   readonly view = {

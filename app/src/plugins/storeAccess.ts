@@ -14,8 +14,9 @@ import type { DevChange, DevRequest, Installed, Listed } from './types'
 
 export interface PluginStoreAccess {
   list(): Promise<Listed[]>
-  /** One packaged file, by its path inside the package. */
-  readFile(id: string, rel: string): Promise<ArrayBuffer>
+  /** One packaged file, by its path inside the package. With `maxBytes`, a
+   *  larger one is refused `package_too_large` and is not read whole. */
+  readFile(id: string, rel: string, maxBytes?: number): Promise<ArrayBuffer>
   /** Calls `fn` when the store changed, here or in another window. */
   onChanged(fn: () => void): () => void
   /** Calls `fn` with a plugin's changed storage keys, from any window:
@@ -35,8 +36,14 @@ export interface PluginStoreAccess {
    * the page shows); taking something away asks nothing. Resolves with the
    * record as stored afterwards, which is unchanged when the person said
    * no. Refusals are `PluginError`s. Absent where nobody can be asked.
+   * `requestToken` (desktop) names the question so `cancelConfirm` can
+   * withdraw it; a question asked without one cannot be withdrawn.
    */
-  setGrant?(id: string, grant: string[], optional: string[]): Promise<Installed>
+  setGrant?(id: string, grant: string[], optional: string[], requestToken?: string): Promise<Installed>
+  /** Withdraws the question `setGrant` asked under `requestToken`: the
+   *  shell closes its dialog where it can, and a yes given to it later
+   *  changes nothing. Absent where questions carry no token. */
+  cancelConfirm?(requestToken: string): Promise<void>
 }
 
 /** Asks the person whether a running plugin may have more
@@ -44,23 +51,51 @@ export interface PluginStoreAccess {
 export interface GrantDecider {
   /** Whether the person granted plugin `id` the optional permissions
    *  `add` (none of which it holds). Rejects when nobody could be asked
-   *  (another question is open, the record changed meanwhile). */
-  decide(id: string, add: string[]): Promise<'granted' | 'declined'>
+   *  (another question is open, the record changed meanwhile). Once
+   *  `signal` aborts, the question leaves the screen where it can, nothing
+   *  is granted, and the answer is `declined` (or a rejection). */
+  decide(id: string, add: string[], signal?: AbortSignal): Promise<'granted' | 'declined'>
+}
+
+/** A fresh request token: 32 lowercase hex digits. */
+function requestToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 /** The decider over a store that can set a grant: the stored record's
  *  optional grant widened by what is asked for, put to the person through
  *  `setGrant`; granted when the record that comes back holds all of it.
- *  Undefined for a store that cannot set one. */
+ *  With a signal, the question carries a fresh token, and an abort while
+ *  it is open names that token once to `cancelConfirm`. A cancelled
+ *  question is never granted. Undefined for a store that cannot set one. */
 export function storeGrantDecider(store: PluginStoreAccess): GrantDecider | undefined {
   const setGrant = store.setGrant
   if (setGrant === undefined) return undefined
   return {
-    async decide(id, add) {
+    async decide(id, add, signal) {
+      // A function, so each check reads the signal anew.
+      const cancelled = (): boolean => signal?.aborted === true
+      if (cancelled()) return 'declined'
       const row = (await store.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
       if (row === undefined || row.kind !== 'installed') throw new PluginError('not_installed', 'The plugin is not installed.')
+      if (cancelled()) return 'declined'
       const optional = [...new Set([...row.installed.optional_granted, ...add])]
-      const after = await setGrant.call(store, id, [...row.installed.grant], optional)
+      const token = signal === undefined ? undefined : requestToken()
+      const cancel = (): void => {
+        if (token === undefined || store.cancelConfirm === undefined) return
+        store.cancelConfirm(token).catch(() => {
+          /* the shell refused or is gone: its late answer is ignored here */
+        })
+      }
+      signal?.addEventListener('abort', cancel, { once: true })
+      let after: Installed
+      try {
+        after = await setGrant.call(store, id, [...row.installed.grant], optional, token)
+      } finally {
+        signal?.removeEventListener('abort', cancel)
+      }
+      if (cancelled()) return 'declined'
       return add.every((n) => after.optional_granted.includes(n)) ? 'granted' : 'declined'
     },
   }
@@ -145,7 +180,7 @@ function listenShell(event: string, fn: (payload: unknown) => void): () => void 
 export function desktopStoreAccess(invoke: Invoke = invokeShell): PluginStoreAccess {
   return {
     list: () => invoke<Listed[]>('plugin_list'),
-    readFile: (id, rel) => invoke<ArrayBuffer>('plugin_read_file', { id, rel }),
+    readFile: (id, rel, maxBytes) => invoke<ArrayBuffer>('plugin_read_file', maxBytes === undefined ? { id, rel } : { id, rel, maxBytes }),
     onChanged: (fn) => listenShell('plugins-changed', () => fn()),
     onStorageChanged: (fn) =>
       listenShell('plugins-storage-changed', (payload) => {
@@ -153,7 +188,9 @@ export function desktopStoreAccess(invoke: Invoke = invokeShell): PluginStoreAcc
         if (notice !== null) fn(notice.id, notice.keys, notice.scope, notice.documentId)
       }),
     devMode: async () => (await invoke<unknown>('plugin_dev_mode')) === true,
-    setGrant: (id, grant, optional) => invoke<Installed>('plugin_set_grant', { id, grant, optional }),
+    setGrant: (id, grant, optional, requestToken) =>
+      invoke<Installed>('plugin_set_grant', requestToken === undefined ? { id, grant, optional } : { id, grant, optional, requestToken }),
+    cancelConfirm: (requestToken) => invoke<void>('plugin_cancel_confirm', { requestToken }),
     onDevChanged: (fn) =>
       listenShell('plugins-dev-changed', (payload) => {
         const change = devChangeNotice(payload)
@@ -168,8 +205,8 @@ export function webStoreAccess(): PluginStoreAccess {
   )
   return {
     list: async () => (await store).list(),
-    async readFile(id, rel) {
-      const bytes = await (await store).readFile(id, rel)
+    async readFile(id, rel, maxBytes) {
+      const bytes = await (await store).readFile(id, rel, maxBytes)
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
     },
     onChanged(fn) {

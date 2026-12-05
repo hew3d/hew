@@ -14,6 +14,7 @@
 
 import { isTauri } from '../io/fileHost'
 import { toPluginError } from './pluginError'
+import { removePluginUiState } from './pluginUiState'
 import { devChangeNotice, devRequestNotice } from './storeAccess'
 import type { DevChange, DevRequest, Installed, Listed, PendingView, PermissionLine, PluginInstaller } from './types'
 import { makeWebPluginStore, type WebPluginDeps } from './webPluginStore'
@@ -91,7 +92,10 @@ export function makeDesktopInstaller(deps: DesktopDeps = {}): PluginInstaller & 
     stageFile: () => Promise.reject(new Error('On the desktop, packages are chosen with the file picker.')),
     commit: (token, accept) => call<Installed | null>('plugin_commit', { token, accept }),
     setEnabled: (id, enabled) => call<string[]>('plugin_set_enabled', { id, enabled }),
-    uninstall: (id) => call<void>('plugin_uninstall', { id }),
+    async uninstall(id) {
+      await call<void>('plugin_uninstall', { id })
+      removePluginUiState(id)
+    },
     rollback: (id) => call<Installed>('plugin_rollback', { id }),
     setGrant: (id, grant, optional) => call<Installed>('plugin_set_grant', { id, grant, optional }),
     devMode: async () => (await call<unknown>('plugin_dev_mode')) === true,
@@ -108,6 +112,7 @@ export function makeDesktopInstaller(deps: DesktopDeps = {}): PluginInstaller & 
           if (request !== null) fn(request)
         }
       }),
+    readFile: (id, rel) => call<ArrayBuffer>('plugin_read_file', { id, rel }),
     async iconUrl(id, rel) {
       try {
         const buf = await invoke<ArrayBuffer>('plugin_read_file', { id, rel })
@@ -156,11 +161,16 @@ export function makeWebInstaller(deps: WebPluginDeps): PluginInstaller & GrantCa
       : {}),
     commit: (token, accept) => store.commit(token, accept),
     setEnabled: (id, enabled, shown) => store.setEnabled(id, enabled, shown),
-    uninstall: (id) => store.uninstall(id),
+    async uninstall(id) {
+      await store.uninstall(id)
+      removePluginUiState(id)
+    },
     rollback: (id, shown) => store.rollback(id, shown),
     previous: (id) => store.previous(id),
     setGrant: (id, grant, optional) => store.setGrant(id, grant, optional),
     grantLines: (id, grant, optional) => store.grantLines(id, grant, optional),
+    // A copy, so the answer is this file's bytes and nothing else's.
+    readFile: async (id, rel) => new Uint8Array(await store.readFile(id, rel)).buffer,
     async iconUrl(id, rel) {
       try {
         return iconBlobUrl(rel, await store.readFile(id, rel))

@@ -36,7 +36,8 @@ const REGEN_COMMAND: &str =
 /// first-party registry name is `hew.<namespace>.<command>` (enforced by
 /// `registry::tests::every_declaration_is_complete`), and plugin commands
 /// never reach the committed generators, so this never sees a name with a
-/// different shape.
+/// different shape. A command one level deeper (`hew.ui.window.set`) comes
+/// back with its dot: `("ui", "window.set")`.
 fn split_command(name: &str) -> (&str, &str) {
     let mut parts = name.splitn(3, '.');
     parts.next(); // "hew"
@@ -59,7 +60,7 @@ fn camel_case(snake: &str) -> String {
 /// `("sketch", "draw_rect")` → `"SketchDrawRect"` — the shared stem for a
 /// command's `Params`/`Result` type names.
 fn type_stem(ns: &str, cmd: &str) -> String {
-    format!("{}{}", pascal_case(ns), pascal_case(cmd))
+    format!("{}{}", pascal_case(ns), pascal_case(&cmd.replace('.', "_")))
 }
 
 // -------------------------------------------------- JSON Schema → TS
@@ -320,6 +321,29 @@ pub fn generate_plugin_sdk_types(
     out
 }
 
+// ------------------------------------------------------- pure reads
+
+/// Generates `app/src/api/pureReads.gen.ts`: the names of the commands the
+/// registry declares pure reads ([`CommandDecl::pure_read`]), in name
+/// order, for the app to decide from before it has an answer to decide
+/// from. The names are the file's only `'hew.` strings.
+pub fn generate_pure_reads(registry: &Registry) -> String {
+    let mut out = String::new();
+    out.push_str("// GENERATED from crates/api registry — do not edit; regenerate with:\n");
+    out.push_str(&format!("//   {REGEN_COMMAND}\n"));
+    out.push('\n');
+    out.push_str(&doc_comment(&[
+        "The commands the registry declares pure reads: running one has no document,",
+        "selection, view, library, grant or connection effect (docs/agents/HEW_API.md §6).",
+    ]));
+    out.push_str("export const PURE_READ_METHODS: ReadonlySet<string> = new Set([\n");
+    for command in registry.commands().filter(|c| c.pure_read) {
+        out.push_str(&format!("  '{}',\n", command.name));
+    }
+    out.push_str("])\n");
+    out
+}
+
 // ------------------------------------------------------- TS SDK
 
 /// Generates `app/src/api/hewApi.gen.ts` — a typed client over a
@@ -533,10 +557,27 @@ pub fn generate_ts_sdk(registry: &Registry) -> String {
 
     for (ns, cmds) in &namespaces {
         out.push_str(&format!("  readonly {ns} = {{\n"));
+        // The nested object a deeper command's method sits in
+        // (`ui.window.set`); registry order keeps its commands together.
+        let mut group: Option<&str> = None;
         for cmd in cmds {
             let (ns, name) = split_command(&cmd.name);
             let stem = type_stem(ns, name);
-            let method = camel_case(name);
+            let (inner, leaf) = match name.split_once('.') {
+                Some((inner, leaf)) => (Some(inner), leaf),
+                None => (None, name),
+            };
+            if inner != group {
+                if group.is_some() {
+                    out.push_str("    },\n");
+                }
+                if let Some(inner) = inner {
+                    out.push_str(&format!("    {}: {{\n", camel_case(inner)));
+                }
+                group = inner;
+            }
+            let indent = if group.is_some() { "      " } else { "    " };
+            let method = camel_case(leaf);
             // hew.doc.transact IS the transaction: its declared result is
             // the envelope itself, so it must not be unwrapped.
             let via = match cmd.class {
@@ -544,9 +585,12 @@ pub fn generate_ts_sdk(registry: &Registry) -> String {
                 _ => "call",
             };
             out.push_str(&format!(
-                "    {method}: (params: {stem}Params): Promise<{stem}Result> => this.{via}('{}', params),\n",
+                "{indent}{method}: (params: {stem}Params): Promise<{stem}Result> => this.{via}('{}', params),\n",
                 cmd.name
             ));
+        }
+        if group.is_some() {
+            out.push_str("    },\n");
         }
         out.push_str("  }\n\n");
     }
@@ -680,6 +724,8 @@ mod tests {
             ("sketch", "draw_rect")
         );
         assert_eq!(split_command("hew.meta.hello"), ("meta", "hello"));
+        assert_eq!(split_command("hew.ui.window.set"), ("ui", "window.set"));
+        assert_eq!(type_stem("ui", "window.set"), "UiWindowSet");
     }
 
     #[test]

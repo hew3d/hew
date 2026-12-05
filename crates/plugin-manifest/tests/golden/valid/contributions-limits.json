@@ -1,0 +1,20 @@
+{
+  "manifest": 1, "id": "com.example.shapes", "name": "Shapes", "version": "1.0.0", "api": 1, "main": "main.js",
+  "contributes": {
+    "commands": [{"id": "run", "class": "read_only", "summary": "Runs."}],
+    "actions": [
+      {"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL", "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "command": "run", "when": "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' == 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'  "},
+      {"id": "0", "label": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé", "command": "run"}
+    ],
+    "toolbars": [{"id": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt", "label": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT", "items": ["0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"]}],
+    "menus": {"dock": [{"submenu": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", "items": ["0"]}]},
+    "windows": [
+      {"id": "small", "title": "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "html": "w.html", "min": [48, 48], "default": [48, 48]},
+      {"id": "large", "title": "W", "html": "w.html", "min": [4096, 4096], "default": [4096, 4096]},
+      {"id": "min-only", "title": "W", "html": "w.html", "min": [2000, 48]},
+      {"id": "default-only", "title": "W", "html": "w.html", "default": [48, 4096]}
+    ],
+    "exportFormats": [{"id": "x", "label": "X", "extension": "a2345678"}],
+    "importFormats": [{"id": "x", "label": "X", "extensions": ["a", "b", "c", "d", "e", "f", "g", "h"]}]
+  }
+}

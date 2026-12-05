@@ -38,6 +38,9 @@ export interface ChangesPanelProps {
    *  documentSession.ts) — rendered below the timeline, same wording as
    *  the unsaved-changes dialog. */
   reasons: ReadonlySet<string>
+  /** The badge of an entry made through a connection, given the connection's
+   *  id: what it answers replaces the "API" badge; null keeps it. */
+  originBadge?: (connection: string) => { text: string; title: string } | null
 }
 
 /** Most rows the timeline renders before folding the oldest into a
@@ -81,11 +84,16 @@ function SavedMarker() {
   )
 }
 
-function OriginBadge({ connection }: { connection: string }) {
+function OriginBadge({ connection, badge }: { connection: string; badge: { text: string; title: string } | null }) {
   const { t } = useLingui()
+  if (badge !== null) return <BadgeChip text={badge.text} title={badge.title} />
+  return <BadgeChip text={t`API`} title={t`API connection: ${connection}`} />
+}
+
+function BadgeChip({ text, title }: { text: string; title: string }) {
   return (
     <span
-      title={t`API connection: ${connection}`}
+      title={title}
       style={{
         flexShrink: 0,
         fontSize: '9px',
@@ -97,13 +105,14 @@ function OriginBadge({ connection }: { connection: string }) {
         letterSpacing: '0.02em',
       }}
     >
-      <Trans>API</Trans>
+      {text}
     </span>
   )
 }
 
-function EntryRow({ entry, dimmed }: { entry: HistoryEntry; dimmed: boolean }) {
+function EntryRow({ entry, dimmed, originBadge }: { entry: HistoryEntry; dimmed: boolean; originBadge?: ChangesPanelProps['originBadge'] }) {
   const connection = originConnection(entry.origin)
+  const badge = connection !== null && originBadge !== undefined ? originBadge(connection) : null
   return (
     <div style={{ ...ROW_STYLE, color: dimmed ? 'var(--text-tertiary)' : 'var(--text-primary)' }}>
       <span
@@ -121,12 +130,12 @@ function EntryRow({ entry, dimmed }: { entry: HistoryEntry; dimmed: boolean }) {
       >
         {historyLabel(entry.kind, entry.label)}
       </span>
-      {connection !== null && <OriginBadge connection={connection} />}
+      {connection !== null && <OriginBadge connection={connection} badge={badge} />}
     </div>
   )
 }
 
-export function ChangesPanel({ scene, docRev: _docRev, reasons }: ChangesPanelProps) {
+export function ChangesPanel({ scene, docRev: _docRev, reasons, originBadge }: ChangesPanelProps) {
   // Content entries only (bookkeeping — group/component edit-session
   // open/close markers — filtered out): they never dirty the document, so
   // they're not "changes" this panel should list (changesModel.ts's
@@ -174,7 +183,7 @@ export function ChangesPanel({ scene, docRev: _docRev, reasons }: ChangesPanelPr
           {visible.map((entry, i) => (
             <div key={dropped + i}>
               {savedAtVisible !== null && i === savedAtVisible && <SavedMarker />}
-              <EntryRow entry={entry} dimmed={dropped + i >= entries.undo.length} />
+              <EntryRow entry={entry} dimmed={dropped + i >= entries.undo.length} originBadge={originBadge} />
             </div>
           ))}
           {savedAtVisible !== null && savedAtVisible === visible.length && <SavedMarker />}

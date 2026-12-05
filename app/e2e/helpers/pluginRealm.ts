@@ -10,7 +10,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { expect, type Page } from '@playwright/test'
+import { expect, type Frame, type Page } from '@playwright/test'
 import { isProductionShape } from './preview'
 import { storedZipOf as storedZip } from '../../src/plugins/storedZip'
 
@@ -23,6 +23,8 @@ export type RealmState = 'enabled' | 'activating' | 'activated' | 'crashed'
 interface PluginHooks {
   call(frame: string): Promise<string>
   states(): Record<string, RealmState>
+  openWindow(id: string, window: string, params?: unknown): Promise<void>
+  openWindows(id: string): string[]
 }
 type Harness = { plugins?: PluginHooks }
 
@@ -110,6 +112,101 @@ export function hostilePackage(row: string, spec: HostileSpec = {}): Pkg {
   return { buffer, id, name }
 }
 
+// ------------------------------------------------------------- windows
+
+export const SURFACE_DIR = join(HOSTILE_DIR, 'surface')
+
+export interface SurfaceSpec {
+  /** `surface/<page>.html`, served as the window's `ui/index.html`. */
+  page?: 'page' | 'inject'
+  /** `surface/<name>.js` files, joined in order into `ui/page.js`. */
+  scripts?: string[]
+  /** Files of the package added or replaced, by package path; null takes
+   *  one out. */
+  files?: Record<string, Uint8Array | string | null>
+  /** The manifest's required permissions; `model.read` alone unless said. */
+  permissions?: string[]
+}
+
+export interface SurfacePkg extends Pkg {
+  /** The window's title, which is also its frame's `title`. */
+  title: string
+}
+
+/**
+ * A plugin with one window, `main`, whose page is a hostile fixture. Every
+ * file in `surface/` is in the package under `ui/`. Its background does
+ * nothing.
+ */
+export function surfacePackage(row: string, spec: SurfaceSpec = {}): SurfacePkg {
+  const id = `com.example.hostile-surface-${row}`
+  const name = `${pretty(row)} Surface`
+  const title = `${name} window`
+  const manifest = {
+    manifest: 1,
+    id,
+    name,
+    version: '0.1.0',
+    description: 'A test fixture whose window misbehaves on purpose.',
+    api: 1,
+    main: 'dist/background.js',
+    permissions: spec.permissions ?? ['model.read'],
+    activation: ['on_command'],
+    contributes: { windows: [{ id: 'main', title, html: 'ui/index.html' }] },
+  }
+  const entries: Record<string, Uint8Array> = {}
+  const put = (path: string, content: Uint8Array | string): void => {
+    entries[path] = typeof content === 'string' ? Buffer.from(content, 'utf8') : content
+  }
+  for (const file of filesUnder(SURFACE_DIR)) put(`ui/${relative(SURFACE_DIR, file).split('\\').join('/')}`, readFileSync(file))
+  put('ui/index.html', readFileSync(join(SURFACE_DIR, `${spec.page ?? 'page'}.html`)))
+  if (spec.scripts !== undefined) put('ui/page.js', spec.scripts.map((n) => readFileSync(join(SURFACE_DIR, `${n}.js`), 'utf8')).join('\n;\n'))
+  put('hew-plugin.json', JSON.stringify(manifest))
+  put('dist/background.js', '// A plugin with a window and nothing else.\n')
+  for (const [path, content] of Object.entries(spec.files ?? {})) {
+    if (content === null) delete entries[path]
+    else put(path, content)
+  }
+  return { buffer: Buffer.from(storedZip(entries)), id, name, title }
+}
+
+/** Closes Settings, so the window it covers takes real input. */
+export async function closeSettings(page: Page): Promise<void> {
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+}
+
+export const surfaceSelector = (pkg: SurfacePkg): string => `iframe[sandbox][title="${pkg.title}"]`
+
+/** Asks the host to open the plugin's window, as `hew.ui.open` does. */
+export async function askToOpenWindow(page: Page, pkg: Pkg, window = 'main'): Promise<void> {
+  await page.evaluate(
+    ([id, w]) => {
+      void (globalThis as unknown as { __hew_test: Harness }).__hew_test.plugins!.openWindow(id, w).catch(() => {})
+    },
+    [pkg.id, window] as const,
+  )
+}
+
+export async function openWindows(page: Page, pkg: Pkg): Promise<string[]> {
+  return page.evaluate((id) => (window as unknown as { __hew_test: Harness }).__hew_test.plugins!.openWindows(id), pkg.id)
+}
+
+/** Opens the window and resolves with its frame once the page set `report`
+ *  (which its last script does). */
+export async function openSurface(page: Page, pkg: SurfacePkg): Promise<Frame> {
+  await askToOpenWindow(page, pkg)
+  const element = page.locator(surfaceSelector(pkg))
+  await expect(element).toHaveCount(1, { timeout: 15_000 })
+  const frame = await (await element.elementHandle())!.contentFrame()
+  expect(frame, 'the surface frame').not.toBeNull()
+  await expect
+    .poll(() => frame!.evaluate(() => (window as unknown as { report?: unknown }).report !== undefined).catch(() => false), { timeout: 15_000 })
+    .toBe(true)
+  return frame!
+}
+
 /** The method name a plugin's command is called by. */
 export const methodOf = (pkg: Pkg, command = 'run'): string => `${pkg.id}.${command}`
 
@@ -118,6 +215,25 @@ export const methodOf = (pkg: Pkg, command = 'run'): string => `${pkg.id}.${comm
 export const switchOn = async (page: Page): Promise<void> => {
   await page.addInitScript(() => {
     localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
+  })
+  await allowPluginWindows(page)
+}
+
+/**
+ * Plugin windows are gated per tier (CB-RULINGS R45, R50, `windowsGate.ts`);
+ * these specs test them through the test-hook build's call that turns every
+ * tier's refusal off for the session, made as soon as the plugin host exists
+ * and before any plugin can ask for a window, so they hold whichever way the
+ * web tier's constant is committed.
+ */
+export const allowPluginWindows = async (page: Page): Promise<void> => {
+  await page.addInitScript(() => {
+    const timer = setInterval(() => {
+      const hooks = (window as unknown as { __hew_test?: { plugins?: { allowPluginWindows?: () => void } } }).__hew_test?.plugins
+      if (hooks?.allowPluginWindows === undefined) return
+      hooks.allowPluginWindows()
+      clearInterval(timer)
+    }, 5)
   })
 }
 

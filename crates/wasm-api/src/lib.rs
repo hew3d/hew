@@ -331,6 +331,27 @@ fn parse_affine(affine: &[f64]) -> Result<[f64; 12], ApiError> {
         .map_err(|_| ApiError("BadAffine: transform must be 12 floats (row-major 3x4)".to_string()))
 }
 
+/// The refusal a Push/Pull returns when the blend-aware push fell back
+/// (`cause`) and the plain route then refused too (`plain`): the plain
+/// refusal, unless the kernel's one rule
+/// ([`DocumentError::replaces_plain_push_refusal`]) says the cause names
+/// what stood in the way.
+fn after_blend_fallback(plain: DocumentError, cause: Option<DocumentError>) -> DocumentError {
+    match cause {
+        Some(c) if c.replaces_plain_push_refusal() => c,
+        _ => plain,
+    }
+}
+
+/// [`after_blend_fallback`] for a refusal already turned into an
+/// [`ApiError`] (the plain world push reports through `apply_op`).
+fn blend_cause_over(plain: ApiError, cause: Option<DocumentError>) -> ApiError {
+    match cause {
+        Some(c) if c.replaces_plain_push_refusal() => doc_err(c),
+        _ => plain,
+    }
+}
+
 fn doc_err(e: DocumentError) -> ApiError {
     match &e {
         DocumentError::Sketch(inner) => api_err(inner, &e),
@@ -452,6 +473,28 @@ struct PendingForward {
     label: Option<String>,
 }
 
+/// The longest label a plugin handler's own transaction gives the compound
+/// it runs in, in characters, as a plugin's name is held to
+/// ([`plugin_manifest::MAX_NAME_LEN`]).
+#[cfg(hew_preview)]
+const MAX_HANDLER_LABEL_CHARS: usize = plugin_manifest::MAX_NAME_LEN;
+
+/// A plugin handler's transact label as it may name the compound's undo
+/// entry: cleaned as the plugin's other display text is
+/// (`plugin_host::clean_text`, which drops control and bidirectional
+/// characters and caps the length), and none when that leaves nothing. A
+/// build without plugins has no handler to take one from.
+#[cfg(hew_preview)]
+fn handler_label(raw: &str) -> Option<String> {
+    let label = plugin_host::clean_text(raw, MAX_HANDLER_LABEL_CHARS);
+    (!label.is_empty()).then_some(label)
+}
+
+#[cfg(not(hew_preview))]
+fn handler_label(_raw: &str) -> Option<String> {
+    None
+}
+
 /// A compound the host opened around a mutating forward
 /// ([`Scene::compound_begin`]), innermost last on [`Scene::open_compounds`].
 struct HostCompound {
@@ -461,7 +504,13 @@ struct HostCompound {
     forward_token: u64,
     /// The provider plugin's id.
     plugin: String,
+    /// The entry's label: the command's declared undo label; else the
+    /// label of the first `hew.doc.transact` its handler committed with
+    /// one that recorded an entry (cleaned, never blank: `handler_label`);
+    /// else the command's name.
     label: String,
+    /// Whether `label` is final: declared, or taken from the handler.
+    label_settled: bool,
     /// The provider's grant, as recorded with the compound: its own
     /// connection's when one is open at begin, else the grant of the first
     /// connection that dispatched inside the compound.
@@ -519,10 +568,20 @@ pub const BUSY_EXEMPT: &[&str] = &[
     // (a preview build's method, `plugins_api.rs`; named here in every
     // build because the guard test reads the sources, not the build);
     "note_plugin_state",
+    // a plugin window's event, queued the same way: a window can close
+    // while a plugin command holds the document (a preview build's
+    // method, `plugins_api.rs`);
+    "note_ui_event",
     // a running plugin's connection takes a wider grant while its command
     // holds the document (the connection only, never the document; also a
     // preview build's method in `plugins_api.rs`);
     "api_connection_set_grant",
+    // the read scope a plugin host holds on a plugin's connection around a
+    // read-only command, opened and closed while a mutating command of the
+    // same plugin holds the document (the connection only; a preview
+    // build's methods in `plugins_api.rs`);
+    "api_connection_begin_read_scope",
+    "api_connection_end_read_scope",
     // Scene caches only, no document mutator:
     // the inference scope of the instance being edited;
     "set_active_inference_instance",
@@ -3178,6 +3237,12 @@ pub struct Scene {
     /// Events the host reported since the last drain (document lifecycle,
     /// tool changes): `(event name, params)`.
     pending_host_events: Vec<(String, serde_json::Value)>,
+    /// Events about one plugin's own windows, queued since the last drain
+    /// ([`Scene::note_ui_event`]): `(owning plugin's id, event name,
+    /// params)`. Unlike the host events above, another plugin never hears
+    /// one.
+    #[cfg(hew_preview)]
+    pending_ui_events: Vec<(String, &'static str, serde_json::Value)>,
     /// How many times [`Scene::load`] has replaced the document — the
     /// scene-side half of the clipboard origin ([`Scene::clipboard_origin`]).
     /// The kernel's stable ids are per-document counters, so an origin that
@@ -3588,6 +3653,8 @@ impl Scene {
             drained_active_scene: None,
             last_units: None,
             pending_host_events: Vec::new(),
+            #[cfg(hew_preview)]
+            pending_ui_events: Vec::new(),
             doc_epoch: 0,
         }
     }
@@ -3768,7 +3835,9 @@ impl Scene {
     /// Opens a compound around the mutating forward `forward_token` issued
     /// on `conn_id` (docs/agents/PLUGINS.md "Compounds"): everything that
     /// lands until [`Scene::compound_end`] is one undo entry, labeled with
-    /// the command's declared label (or its name) and attributed to the
+    /// the command's declared label (else the label of the first
+    /// `hew.doc.transact` its handler commits with one, else the command's
+    /// name) and attributed to the
     /// provider plugin (`plugin:<id>`). Starts holding back the recording
     /// until the compound ends. Returns the kernel's token.
     ///
@@ -3785,6 +3854,7 @@ impl Scene {
             ));
         }
         let plugin = pending.plugin.clone();
+        let label_settled = pending.label.is_some();
         let label = pending
             .label
             .clone()
@@ -3808,6 +3878,7 @@ impl Scene {
             forward_token,
             plugin,
             label,
+            label_settled,
             grant,
             selection_at_begin: self.ui_selection.clone(),
             isolation_at_begin: self.ui_isolation.clone(),
@@ -4046,6 +4117,25 @@ impl Scene {
         // to hand anything more back than the JSON-RPC response it
         // already returns.
         let method = request.method.clone();
+        // The label a handler gives its own transaction, which names the
+        // compound it runs in when the command declares none: cleaned as
+        // the plugin's other display text is, and nothing when that leaves
+        // it empty.
+        let own_label = match scope {
+            DispatchScope::InForward(token) if method == "hew.doc.transact" => request
+                .params
+                .as_ref()
+                .and_then(|p| p.get("label"))
+                .and_then(serde_json::Value::as_str)
+                .and_then(handler_label)
+                .map(|l| (token, l)),
+            _ => None,
+        };
+        // Whether the dispatch recorded a change: only a transact that did
+        // names the compound (not a read-only one, nor one that changed
+        // nothing). The generation moves on a coalesced commit that
+        // extends an earlier entry too, which the depth would not show.
+        let history_before = self.doc.history_generation();
         // The registry's own answer, not a guess derived from the
         // command class: class governs transaction eligibility, and
         // hew.history.undo/redo are solitary for that reason while
@@ -4146,6 +4236,20 @@ impl Scene {
                     .filter(|o| !before.contains(o))
                     .collect();
             }
+        }
+        if resp.error.is_none()
+            && self.doc.history_generation() != history_before
+            && let Some((token, label)) = own_label
+            && let Some(top) = self.open_compounds.last_mut()
+            && top.forward_token == token
+            && !top.label_settled
+            && self
+                .doc
+                .set_compound_label(top.kernel_token, label.clone())
+                .is_ok()
+        {
+            top.label = label;
+            top.label_settled = true;
         }
         if resp.error.is_none() {
             #[cfg(test)]
@@ -4399,6 +4503,9 @@ impl Scene {
             self.last_drained_selection = self.ui_selection.clone();
         }
 
+        #[cfg(hew_preview)]
+        let ui_events = std::mem::take(&mut self.pending_ui_events);
+
         let mut ids: Vec<u32> = self.api_connections.keys().copied().collect();
         ids.sort_unstable();
         let mut out = Vec::new();
@@ -4413,7 +4520,8 @@ impl Scene {
             let paths = !grant.is_restricted()
                 || grant.holds(&api::Permission::All)
                 || grant.holds(&api::Permission::DocumentsSave);
-            let frames: Vec<String> = events
+            #[cfg_attr(not(hew_preview), allow(unused_mut))]
+            let mut frames: Vec<String> = events
                 .iter()
                 .filter(|(name, _)| conn.wants_for(name, &doc_id))
                 .map(|(name, params)| {
@@ -4427,6 +4535,20 @@ impl Scene {
                     api::events::notification(name, params)
                 })
                 .collect();
+            // A plugin window's events: to the plugin that owns the window
+            // and to first-party connections, never to another plugin or a
+            // connected app.
+            #[cfg(hew_preview)]
+            frames.extend(
+                ui_events
+                    .iter()
+                    .filter(|(owner, name, _)| {
+                        conn.wants_for(name, &doc_id)
+                            && (!grant.is_restricted()
+                                || grant.plugin.as_deref() == Some(owner.as_str()))
+                    })
+                    .map(|(_, name, params)| api::events::notification(name, params.clone())),
+            );
             if !frames.is_empty() {
                 out.push(serde_json::json!({ "conn": id, "frames": frames }));
             }
@@ -9578,6 +9700,34 @@ impl Scene {
             .map_err(doc_err)?;
         let oid = object_id(object);
         let face_id = FaceId::from(KeyData::from_ffi(face));
+        // The blend routing runs first, as on a world object; a fallback
+        // continues through the steps below.
+        let fallback = match self
+            .doc
+            .push_pull_near_blend(
+                kernel::PushSite::Definition { component },
+                oid,
+                face_id,
+                local_distance,
+            )
+            .map_err(doc_err)?
+        {
+            kernel::BlendPush::Edited(change) | kernel::BlendPush::Carried(change) => {
+                self.reconcile(&change);
+                recording::record(recording::RecordedCall::PushPullInComponent {
+                    instance,
+                    object,
+                    face,
+                    distance,
+                });
+                return Ok(PushPullJs {
+                    inner: None,
+                    through: Vec::new(),
+                });
+            }
+            kernel::BlendPush::NoBlend => None,
+            kernel::BlendPush::Fallback(cause) => Some(cause),
+        };
         if self
             .doc
             .object(oid)
@@ -9586,7 +9736,7 @@ impl Scene {
             let (results, change) = self
                 .doc
                 .push_pull_through_in_component(component, oid, face_id, local_distance)
-                .map_err(doc_err)?;
+                .map_err(|e| doc_err(after_blend_fallback(e, fallback)))?;
             self.reconcile(&change);
             recording::record(recording::RecordedCall::PushPullInComponent {
                 instance,
@@ -9614,7 +9764,10 @@ impl Scene {
                 distance: local_distance,
             }
         };
-        let (report, change) = self.doc.apply_def_op(component, oid, op).map_err(doc_err)?;
+        let (report, change) = self
+            .doc
+            .apply_def_op(component, oid, op)
+            .map_err(|e| doc_err(after_blend_fallback(e, fallback)))?;
         self.reconcile(&change);
         match report {
             KernelOpReport::PushPull(inner) | KernelOpReport::ExtrudeSubFace(inner) => {
@@ -10357,21 +10510,15 @@ impl Scene {
         let oid = object_id(object);
 
         // A blend face resizes its blend; a face beside blends moves with
-        // them re-applied, falling back to the ordinary Push/Pull when they
-        // cannot be (WP08 §5). Replay routes the same way.
-        if let Some(obj) = self.doc.object(oid) {
-            let change = if obj.blend_of_face(face_id).is_some() {
-                Some(
-                    self.doc
-                        .push_pull_blend(oid, face_id, distance)
-                        .map_err(doc_err)?,
-                )
-            } else if obj.face_borders_blend(face_id) {
-                self.doc.push_pull_with_blends(oid, face_id, distance).ok()
-            } else {
-                None
-            };
-            if let Some(change) = change {
+        // them re-applied. When they cannot be, the ordinary Push/Pull
+        // below runs, and a refusal there names the blend's cause when it
+        // is the more useful one. Replay routes the same way.
+        let fallback = match self
+            .doc
+            .push_pull_near_blend(kernel::PushSite::World, oid, face_id, distance)
+            .map_err(doc_err)?
+        {
+            kernel::BlendPush::Edited(change) | kernel::BlendPush::Carried(change) => {
                 self.reconcile(&change);
                 recording::record(recording::RecordedCall::PushPull {
                     object,
@@ -10383,7 +10530,9 @@ impl Scene {
                     through: Vec::new(),
                 });
             }
-        }
+            kernel::BlendPush::NoBlend => None,
+            kernel::BlendPush::Fallback(cause) => Some(cause),
+        };
 
         // Through detection: an inward push past the opposite wall becomes
         // a subtract, an outward pull past a co-facing wall a union — not a
@@ -10396,7 +10545,7 @@ impl Scene {
             let (results, change) = self
                 .doc
                 .push_pull_through(oid, face_id, distance)
-                .map_err(doc_err)?;
+                .map_err(|e| doc_err(after_blend_fallback(e, fallback)))?;
             self.reconcile(&change);
             recording::record(recording::RecordedCall::PushPull {
                 object,
@@ -10424,7 +10573,10 @@ impl Scene {
                 distance,
             }
         };
-        match self.apply_op(object, op)? {
+        let report = self
+            .apply_op(object, op)
+            .map_err(|plain| blend_cause_over(plain, fallback))?;
+        match report {
             KernelOpReport::PushPull(inner) | KernelOpReport::ExtrudeSubFace(inner) => {
                 recording::record(recording::RecordedCall::PushPull {
                     object,
@@ -16643,6 +16795,55 @@ mod newer_tests;
 
 #[cfg(test)]
 mod tests {
+    /// The refusal a Push/Pull returns after a blend fallback: the blend's
+    /// cause only when it names the obstacle.
+    #[test]
+    fn blend_causes_over_a_plain_push_refusal() {
+        let plain = || {
+            DocumentError::Op(kernel::KernelOpError::PushPull(
+                kernel::PushPullError::DistanceTooSmall,
+            ))
+        };
+        let named = DocumentError::Blend(kernel::BlendError::UnsupportedVertex {
+            at: kernel::Point3::new(0.0, 0.0, 0.0),
+        });
+        let plain_text = doc_err(plain()).to_string();
+        let blend_text = doc_err(named).to_string();
+        assert_ne!(plain_text, blend_text);
+        let ignored = [
+            None,
+            Some(plain()),
+            Some(DocumentError::Blend(kernel::BlendError::BlendModified)),
+            Some(DocumentError::Blend(kernel::BlendError::UnknownBlend)),
+            // Its words speak of resizing a blend facet, never this move.
+            Some(DocumentError::Blend(kernel::BlendError::UnsupportedEdge)),
+            Some(DocumentError::Sketch(
+                kernel::SketchError::DegenerateSegment,
+            )),
+        ];
+        for cause in ignored {
+            assert_eq!(
+                doc_err(after_blend_fallback(plain(), cause)).to_string(),
+                plain_text,
+                "{cause:?}"
+            );
+            assert_eq!(
+                blend_cause_over(doc_err(plain()), cause).to_string(),
+                plain_text,
+                "{cause:?}"
+            );
+        }
+        let cause = Some(named);
+        assert_eq!(
+            doc_err(after_blend_fallback(plain(), cause)).to_string(),
+            blend_text
+        );
+        assert_eq!(
+            blend_cause_over(doc_err(plain()), cause).to_string(),
+            blend_text
+        );
+    }
+
     /// Loading a document must re-register its SKETCHES with inference —
     /// segments, vertices, and curve rims alike. This was silently missing
     /// (objects, instances, and guides were registered; sketches were not),
@@ -26480,6 +26681,657 @@ mod tests {
         );
     }
 
+    // ---------------------------------------------------------------
+    // Push/Pull on a round and beside one, on world objects and inside
+    // components. Lengths of a part are in its own units; a placement's
+    // scale maps a world drag to them. A convex round on a right-angle
+    // edge shrinks when its facet is pulled outward (positive distance
+    // moves the facet along its outward normal) and grows when pushed
+    // inward (negative).
+    // ---------------------------------------------------------------
+
+    /// How far a facet of a right-angle round moves per unit of radius.
+    fn round_gap() -> f64 {
+        1.0 / kernel::trig::sin(std::f64::consts::FRAC_PI_4) - 1.0
+    }
+
+    /// The edge of `object` between `a` and `b`, as a handle.
+    fn round_edge(scene: &Scene, object: u64, a: kernel::Point3, b: kernel::Point3) -> u64 {
+        let obj = scene.doc.object(object_id(object)).unwrap();
+        obj.edges()
+            .keys()
+            .find(|&e| {
+                let (p, q) = obj.edge_endpoints(e).unwrap();
+                (p.approx_eq(a, 1e-9) && q.approx_eq(b, 1e-9))
+                    || (p.approx_eq(b, 1e-9) && q.approx_eq(a, 1e-9))
+            })
+            .map(|e| e.data().as_ffi())
+            .expect("the edge exists")
+    }
+
+    /// The spec of a round of `radius` on the cube's top-front edge.
+    fn top_front_round(scene: &Scene, object: u64, radius: f64) -> String {
+        top_front_round_at(scene, object, 0.0, radius)
+    }
+
+    /// [`top_front_round`] for a cube whose left side is at `x`.
+    fn top_front_round_at(scene: &Scene, object: u64, x: f64, radius: f64) -> String {
+        let e = round_edge(
+            scene,
+            object,
+            kernel::Point3::new(x, 0.0, 1.0),
+            kernel::Point3::new(x + 1.0, 0.0, 1.0),
+        );
+        format!(
+            r#"{{"edges":["{e}"],"profile":{{"kind":"round","radius":{radius},"segments":6}}}}"#
+        )
+    }
+
+    /// A unit cube in the world with a round of 0.1 on its top-front edge.
+    fn rounded_world_cube() -> (Scene, u64) {
+        let mut scene = Scene::new();
+        let o = add_rounded_world_cube(&mut scene, 0.0);
+        (scene, o)
+    }
+
+    /// Another such cube, its left side at `x`.
+    fn add_rounded_world_cube(scene: &mut Scene, x: f64) -> u64 {
+        let (s, r) = ground_unit_square_at(scene, x, 0.0);
+        let o = scene.extrude_region(s, r, 1.0).unwrap();
+        let spec = top_front_round_at(scene, o, x, 0.1);
+        scene.blend_edges(o, &spec).unwrap();
+        assert_size(the_blend(scene, o), 0.1);
+        o
+    }
+
+    /// A component whose one member is the rounded unit cube, placed once
+    /// at `pose` (`None`: where `make_component` leaves it, unscaled).
+    /// Returns the scene, the placement and the member.
+    fn rounded_part(pose: Option<kernel::Transform>) -> (Scene, u64, u64) {
+        let mut scene = Scene::new();
+        let (s, r) = ground_unit_square(&mut scene);
+        let o = scene.extrude_region(s, r, 1.0).unwrap();
+        let mut inst = scene.make_component(&[0], &[o]).unwrap();
+        let comp = scene.instance_def(inst).unwrap();
+        let member = scene.component_member_objects(comp)[0];
+        let spec = top_front_round(&scene, member, 0.1);
+        scene.blend_edges_in_component(inst, member, &spec).unwrap();
+        assert_size(the_blend(&scene, member), 0.1);
+        if let Some(pose) = pose {
+            scene.delete_node(2, inst).unwrap();
+            inst = scene.place_instance(comp, &pose.to_affine()).unwrap();
+        }
+        (scene, inst, member)
+    }
+
+    /// The size and intactness of the one blend on `object`, or `None`
+    /// when it has none.
+    fn the_blend(scene: &Scene, object: u64) -> Option<(f64, bool)> {
+        let feats = scene.doc.blend_features(object_id(object)).unwrap();
+        assert!(feats.len() <= 1, "more than one blend: {feats:?}");
+        feats
+            .first()
+            .map(|f| (f.size.unwrap_or(f64::NAN), f.intact))
+    }
+
+    /// A face of the blend: the middle one of its strip.
+    fn round_facet(scene: &Scene, object: u64) -> u64 {
+        let obj = scene.doc.object(object_id(object)).unwrap();
+        let strip: Vec<_> = obj
+            .faces()
+            .iter()
+            .filter(|(_, f)| f.blend.is_some())
+            .map(|(id, _)| id)
+            .collect();
+        assert!(!strip.is_empty(), "the object has no blend face");
+        strip[strip.len() / 2].data().as_ffi()
+    }
+
+    /// Highest z and lowest y of `object`'s vertices.
+    fn z_top_and_y_front(scene: &Scene, object: u64) -> (f64, f64) {
+        let obj = scene.doc.object(object_id(object)).unwrap();
+        let top = obj
+            .vertices()
+            .values()
+            .map(|v| v.position.z)
+            .fold(f64::MIN, f64::max);
+        let front = obj
+            .vertices()
+            .values()
+            .map(|v| v.position.y)
+            .fold(f64::MAX, f64::min);
+        (top, front)
+    }
+
+    /// The height of the largest-area face that faces up.
+    fn top_face_z(scene: &Scene, object: u64) -> f64 {
+        let obj = scene.doc.object(object_id(object)).unwrap();
+        let area = |lp| -> f64 {
+            let pts: Vec<kernel::Point3> = obj.loop_positions(lp).collect();
+            let twice: f64 = (0..pts.len())
+                .map(|i| {
+                    let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+                    p.x * q.y - q.x * p.y
+                })
+                .sum();
+            twice.abs() / 2.0
+        };
+        let top = obj
+            .faces()
+            .values()
+            .filter(|f| f.plane.normal().z > 0.999)
+            .max_by(|a, b| area(a.outer_loop).total_cmp(&area(b.outer_loop)))
+            .expect("an upward face");
+        obj.loop_positions(top.outer_loop).next().unwrap().z
+    }
+
+    fn pose_scaled(x: f64, y: f64, z: f64) -> kernel::Transform {
+        kernel::Transform::scale(kernel::Vec3::new(x, y, z)).then(&kernel::Transform::translation(
+            kernel::Vec3::new(5.0, 2.0, 0.0),
+        ))
+    }
+
+    /// The boundary code of an error: its leading identifier.
+    fn code_of(e: &str) -> &str {
+        e.split(':').next().unwrap_or(e)
+    }
+
+    /// `push_pull_in_component`, reduced to what these specs read: the
+    /// error text on a refusal.
+    fn pp_in(
+        scene: &mut Scene,
+        inst: u64,
+        member: u64,
+        face: u64,
+        distance: f64,
+    ) -> Result<(), String> {
+        match scene.push_pull_in_component(inst, member, face, distance) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.0),
+        }
+    }
+
+    /// `push_pull`, reduced the same way.
+    fn pp_world(scene: &mut Scene, object: u64, face: u64, distance: f64) -> Result<(), String> {
+        match scene.push_pull(object, face, distance) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.0),
+        }
+    }
+
+    fn assert_size(got: Option<(f64, bool)>, want: f64) {
+        let (size, intact) = got.expect("the blend is still there");
+        assert!(intact, "the blend reads not intact");
+        assert!(
+            (size - want).abs() <= 0.05 * want,
+            "blend size {size}, wanted about {want}"
+        );
+    }
+
+    /// Facet pull inside a component. `to_local` is the placement's factor
+    /// from world lengths to the part's: a world drag of `local / to_local`
+    /// is `local` in the part's units.
+    fn component_facet_resizes(pose: Option<kernel::Transform>, to_local: f64) {
+        let (mut scene, inst, member) = rounded_part(pose);
+        let facet = round_facet(&scene, member);
+        let before = scene.state_hash();
+        let local = 0.05 * round_gap();
+        pp_in(&mut scene, inst, member, facet, local / to_local).expect("the pull is accepted");
+        assert_size(the_blend(&scene, member), 0.05);
+        scene.scene_undo().unwrap();
+        assert_eq!(scene.state_hash(), before, "one undo takes it back");
+        assert_size(the_blend(&scene, member), 0.1);
+    }
+
+    /// A pull past the round's depth removes it: the cube as it was.
+    fn component_facet_removes(pose: Option<kernel::Transform>, to_local: f64) {
+        let (mut scene, inst, member) = rounded_part(pose);
+        let facet = round_facet(&scene, member);
+        let local = 0.15 * round_gap();
+        pp_in(&mut scene, inst, member, facet, local / to_local).expect("the pull is accepted");
+        assert!(the_blend(&scene, member).is_none(), "the round is gone");
+        let obj = scene.doc.object(object_id(member)).unwrap();
+        assert_eq!(obj.faces().len(), 6, "the plain cube is back");
+        assert!(obj.faces().values().all(|f| f.blend.is_none()));
+        let (top, front) = z_top_and_y_front(&scene, member);
+        assert!((top - 1.0).abs() < 1e-9 && front.abs() < 1e-9);
+    }
+
+    /// Neighbor push inside a component: the round rides the move.
+    fn component_neighbor_carries(pose: Option<kernel::Transform>, to_local: f64) {
+        for (normal, want_top, want_front) in [
+            (kernel::Vec3::new(0.0, 0.0, 1.0), 1.2, 0.0),
+            (kernel::Vec3::new(0.0, -1.0, 0.0), 1.0, -0.2),
+        ] {
+            let (mut scene, inst, member) = rounded_part(pose);
+            let face = wasm_face_matching(&scene, member, normal);
+            let before = scene.state_hash();
+            pp_in(&mut scene, inst, member, face, 0.2 / to_local).expect("the push is accepted");
+            assert_size(the_blend(&scene, member), 0.1);
+            let (top, front) = z_top_and_y_front(&scene, member);
+            assert!(
+                (top - want_top).abs() < 1e-9 && (front - want_front).abs() < 1e-9,
+                "moved to z={top}, y={front} for {normal:?}"
+            );
+            scene
+                .doc
+                .object(object_id(member))
+                .unwrap()
+                .validate()
+                .unwrap();
+            scene.scene_undo().unwrap();
+            assert_eq!(scene.state_hash(), before, "one undo takes it back");
+        }
+    }
+
+    /// A facet pull on a round that sits in an opened component takes the
+    /// blend-aware route as it does on a world object: a shorter pull
+    /// resizes the round.
+    #[test]
+    fn push_pull_in_component_resizes_a_round_from_its_facet() {
+        component_facet_resizes(None, 1.0);
+    }
+
+    /// A pull past the depth removes the round and restores the solid.
+    #[test]
+    fn push_pull_in_component_removes_a_round_pulled_past_its_depth() {
+        component_facet_removes(None, 1.0);
+    }
+
+    /// The same through a placement the part was moved and turned by: the
+    /// face is picked through the top-level instance.
+    #[test]
+    fn push_pull_in_component_resizes_a_round_through_a_moved_instance() {
+        component_facet_resizes(
+            Some(
+                kernel::Transform::rotation(kernel::Vec3::new(0.0, 0.0, 1.0), 0.7)
+                    .unwrap()
+                    .then(&kernel::Transform::translation(kernel::Vec3::new(
+                        5.0, 2.0, 0.0,
+                    ))),
+            ),
+            1.0,
+        );
+    }
+
+    #[test]
+    fn push_pull_in_component_removes_a_round_through_a_moved_instance() {
+        component_facet_removes(
+            Some(
+                kernel::Transform::rotation(kernel::Vec3::new(0.0, 0.0, 1.0), 0.7)
+                    .unwrap()
+                    .then(&kernel::Transform::translation(kernel::Vec3::new(
+                        5.0, 2.0, 0.0,
+                    ))),
+            ),
+            1.0,
+        );
+    }
+
+    /// A face beside the round carries it inside a component, and one undo
+    /// takes the whole move back.
+    #[test]
+    fn push_pull_in_component_carries_a_round_with_its_neighbor_face() {
+        component_neighbor_carries(None, 1.0);
+    }
+
+    #[test]
+    fn push_pull_in_component_carries_a_round_through_a_moved_instance() {
+        let pose = kernel::Transform::rotation(kernel::Vec3::new(0.0, 0.0, 1.0), 0.7)
+            .unwrap()
+            .then(&kernel::Transform::translation(kernel::Vec3::new(
+                5.0, 2.0, 0.0,
+            )));
+        component_neighbor_carries(Some(pose), 1.0);
+    }
+
+    /// A placement at half size: the world drag maps to twice the length
+    /// in the part's units, and the round grows or shrinks by that.
+    #[test]
+    fn push_pull_in_component_maps_a_world_distance_to_the_round_on_a_half_scale_instance() {
+        component_facet_resizes(Some(pose_scaled(0.5, 0.5, 0.5)), 2.0);
+        component_facet_removes(Some(pose_scaled(0.5, 0.5, 0.5)), 2.0);
+        component_neighbor_carries(Some(pose_scaled(0.5, 0.5, 0.5)), 2.0);
+    }
+
+    /// A mirrored placement gives what the unmirrored one gives.
+    #[test]
+    fn push_pull_in_component_treats_a_mirrored_half_scale_instance_like_an_unmirrored_one() {
+        component_facet_resizes(Some(pose_scaled(-0.5, 0.5, 0.5)), 2.0);
+        component_facet_removes(Some(pose_scaled(-0.5, 0.5, 0.5)), 2.0);
+        component_neighbor_carries(Some(pose_scaled(-0.5, 0.5, 0.5)), 2.0);
+        component_facet_resizes(Some(pose_scaled(0.5, 0.5, -0.5)), 2.0);
+    }
+
+    /// The scaled and the mirrored placement leave the same part.
+    #[test]
+    fn a_mirrored_placement_leaves_the_same_round_as_an_unmirrored_one() {
+        let mut sizes = Vec::new();
+        for pose in [pose_scaled(0.5, 0.5, 0.5), pose_scaled(-0.5, 0.5, 0.5)] {
+            let (mut scene, inst, member) = rounded_part(Some(pose));
+            let facet = round_facet(&scene, member);
+            pp_in(&mut scene, inst, member, facet, 0.025 * round_gap()).unwrap();
+            sizes.push(the_blend(&scene, member).expect("still a round").0);
+        }
+        assert!(
+            (sizes[0] - sizes[1]).abs() < 1e-9,
+            "unmirrored {} vs mirrored {}",
+            sizes[0],
+            sizes[1]
+        );
+        assert!((sizes[0] - 0.05).abs() < 0.0025, "got {}", sizes[0]);
+    }
+
+    /// A placement scaled unevenly still refuses before any blend routing,
+    /// on a facet and on a neighbor face, and nothing changes.
+    #[test]
+    fn push_pull_in_component_refuses_a_non_uniform_instance_before_the_blend_routing() {
+        for (what, normal) in [
+            ("facet", None),
+            ("neighbor", Some(kernel::Vec3::new(0.0, 0.0, 1.0))),
+        ] {
+            let (mut scene, inst, member) = rounded_part(Some(pose_scaled(2.0, 1.0, 1.0)));
+            let face = match normal {
+                None => round_facet(&scene, member),
+                Some(n) => wasm_face_matching(&scene, member, n),
+            };
+            let before = scene.state_hash();
+            let err = pp_in(&mut scene, inst, member, face, 0.05).unwrap_err();
+            assert_eq!(code_of(&err), "AmbiguousInstanceScale", "{what}: {err}");
+            assert_eq!(scene.state_hash(), before, "{what}: nothing changed");
+        }
+    }
+
+    /// The same pulls on a world object are the control the component
+    /// specs above are measured against.
+    #[test]
+    fn push_pull_on_a_world_round_resizes_removes_and_carries() {
+        let (mut scene, o) = rounded_world_cube();
+        let facet = round_facet(&scene, o);
+        pp_world(&mut scene, o, facet, 0.05 * round_gap()).unwrap();
+        assert_size(the_blend(&scene, o), 0.05);
+
+        let (mut scene, o) = rounded_world_cube();
+        let facet = round_facet(&scene, o);
+        pp_world(&mut scene, o, facet, 0.15 * round_gap()).unwrap();
+        assert!(the_blend(&scene, o).is_none());
+        assert_eq!(scene.doc.object(object_id(o)).unwrap().faces().len(), 6);
+
+        for (normal, want_top, want_front) in [
+            (kernel::Vec3::new(0.0, 0.0, 1.0), 1.2, 0.0),
+            (kernel::Vec3::new(0.0, -1.0, 0.0), 1.0, -0.2),
+        ] {
+            let (mut scene, o) = rounded_world_cube();
+            let face = wasm_face_matching(&scene, o, normal);
+            pp_world(&mut scene, o, face, 0.2).unwrap();
+            assert_size(the_blend(&scene, o), 0.1);
+            let (top, front) = z_top_and_y_front(&scene, o);
+            assert!((top - want_top).abs() < 1e-9 && (front - want_front).abs() < 1e-9);
+        }
+    }
+
+    /// The Decision 2 table at the through-cut exit.
+    ///
+    /// Row 1 (the inner plain push failed): the plain refusal.
+    /// Row 2 (the round was already ordinary geometry, so the blend path
+    /// falls back with `BlendModified`): the plain refusal too, never "the
+    /// fillet has been changed". Row 3 (any other blend cause, which then
+    /// names the cause) has no known fixture: the plain push is so
+    /// forgiving that no solid tried reaches it. It is left to the
+    /// outcome table of the corpus sweep and is NOT covered here.
+    #[test]
+    fn a_neighbor_push_refused_at_the_through_cut_returns_the_plain_refusal() {
+        // World object.
+        let (mut scene, o) = rounded_world_cube();
+        let side = wasm_face_matching(&scene, o, kernel::Vec3::new(1.0, 0.0, 0.0));
+        let before = scene.state_hash();
+        // The blend-aware push itself falls back first, with the inner
+        // push's own cause, and changes nothing; only then is the plain
+        // refusal returned.
+        let fallback = scene
+            .doc
+            .clone()
+            .push_pull_near_blend(
+                kernel::PushSite::World,
+                object_id(o),
+                kernel::FaceId::from(KeyData::from_ffi(side)),
+                -2.0,
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                fallback,
+                kernel::BlendPush::Fallback(kernel::DocumentError::Op(
+                    kernel::KernelOpError::PushPull(_)
+                ))
+            ),
+            "expected a push-refusal fallback, got {fallback:?}"
+        );
+        let err = pp_world(&mut scene, o, side, -2.0).unwrap_err();
+        assert_eq!(code_of(&err), "WouldVanish", "{err}");
+        assert_eq!(scene.state_hash(), before, "nothing changed");
+        // The same part inside a component.
+        let (mut scene, inst, member) = rounded_part(None);
+        let side = wasm_face_matching(&scene, member, kernel::Vec3::new(1.0, 0.0, 0.0));
+        let before = scene.state_hash();
+        let err = pp_in(&mut scene, inst, member, side, -2.0).unwrap_err();
+        assert_eq!(code_of(&err), "WouldVanish", "{err}");
+        assert_eq!(scene.state_hash(), before, "nothing changed");
+    }
+
+    /// Row 2: a round the plain push already broke cannot be restored, so
+    /// the blend path falls back with `BlendModified`; the refusal that
+    /// follows is the plain one.
+    #[test]
+    fn a_push_refused_beside_an_already_broken_round_returns_the_plain_refusal_not_blend_modified()
+    {
+        let one_side = |scene: &Scene, o: u64| {
+            let obj = scene.doc.object(object_id(o)).unwrap();
+            let n = obj
+                .faces()
+                .values()
+                .filter(|f| f.plane.normal().x > 0.999)
+                .count();
+            assert_eq!(n, 1, "the x=1 side is still one face");
+            let side = wasm_face_matching(scene, o, kernel::Vec3::new(1.0, 0.0, 0.0));
+            assert!(
+                obj.face_borders_blend(kernel::FaceId::from(KeyData::from_ffi(side))),
+                "the side face still borders the (broken) round"
+            );
+            side
+        };
+        // World object.
+        let (mut scene, o) = rounded_world_cube();
+        let top = wasm_face_matching(&scene, o, kernel::Vec3::new(0.0, 0.0, 1.0));
+        pp_world(&mut scene, o, top, -0.95).expect("the plain push works");
+        assert!(!the_blend(&scene, o).is_some_and(|(_, intact)| intact));
+        let side = one_side(&scene, o);
+        let before = scene.state_hash();
+        let err = pp_world(&mut scene, o, side, -2.0).unwrap_err();
+        assert_eq!(code_of(&err), "WouldVanish", "{err}");
+        assert_eq!(scene.state_hash(), before, "nothing changed");
+        // Inside a component.
+        let (mut scene, inst, member) = rounded_part(None);
+        let top = wasm_face_matching(&scene, member, kernel::Vec3::new(0.0, 0.0, 1.0));
+        pp_in(&mut scene, inst, member, top, -0.95).expect("the plain push works");
+        assert!(!the_blend(&scene, member).is_some_and(|(_, intact)| intact));
+        let side = one_side(&scene, member);
+        let before = scene.state_hash();
+        let err = pp_in(&mut scene, inst, member, side, -2.0).unwrap_err();
+        assert_eq!(code_of(&err), "WouldVanish", "{err}");
+        assert_eq!(scene.state_hash(), before, "nothing changed");
+    }
+
+    /// A blend facet has no fallback: when its edit fails, the blend
+    /// cause is the refusal and nothing changes. A pull that would grow
+    /// the radius far past what fits names `RadiusTooLarge`.
+    #[test]
+    fn a_facet_pull_that_cannot_fit_refuses_with_the_blend_cause_and_changes_nothing() {
+        let (mut scene, o) = rounded_world_cube();
+        let facet = round_facet(&scene, o);
+        let before = scene.state_hash();
+        let err = pp_world(&mut scene, o, facet, -1.0).unwrap_err();
+        assert_eq!(code_of(&err), "RadiusTooLarge", "{err}");
+        assert_eq!(scene.state_hash(), before, "nothing changed");
+
+        let (mut scene, inst, member) = rounded_part(None);
+        let facet = round_facet(&scene, member);
+        let before = scene.state_hash();
+        let err = pp_in(&mut scene, inst, member, facet, -1.0).unwrap_err();
+        assert_eq!(code_of(&err), "RadiusTooLarge", "{err}");
+        assert_eq!(scene.state_hash(), before, "nothing changed");
+    }
+
+    /// A facet of a round the plain push already broke is refused with
+    /// `BlendModified`, not pushed as a sloped face.
+    #[test]
+    fn a_facet_pull_on_an_already_broken_round_refuses_blend_modified() {
+        let (mut scene, o) = rounded_world_cube();
+        let top = wasm_face_matching(&scene, o, kernel::Vec3::new(0.0, 0.0, 1.0));
+        pp_world(&mut scene, o, top, -0.95).expect("the plain push works");
+        let facet = round_facet(&scene, o);
+        let before = scene.state_hash();
+        let err = pp_world(&mut scene, o, facet, 0.01).unwrap_err();
+        assert_eq!(code_of(&err), "BlendModified", "{err}");
+        assert_eq!(scene.state_hash(), before, "nothing changed");
+    }
+
+    /// A neighbor push whose round cannot follow but whose plain push
+    /// works is accepted without an error: the round becomes ordinary
+    /// geometry.
+    #[test]
+    fn a_neighbor_push_the_round_cannot_follow_is_accepted_as_a_plain_push() {
+        // World object: the top pushed to leave 0.05, thinner than the round.
+        let (mut scene, o) = rounded_world_cube();
+        let top = wasm_face_matching(&scene, o, kernel::Vec3::new(0.0, 0.0, 1.0));
+        pp_world(&mut scene, o, top, -0.95).expect("the plain push works");
+        assert!(!the_blend(&scene, o).is_some_and(|(_, intact)| intact));
+        assert!(top_face_z(&scene, o) < 0.1, "the top moved down");
+        scene.doc.object(object_id(o)).unwrap().validate().unwrap();
+        // The same inside a component.
+        let (mut scene, inst, member) = rounded_part(None);
+        let top = wasm_face_matching(&scene, member, kernel::Vec3::new(0.0, 0.0, 1.0));
+        pp_in(&mut scene, inst, member, top, -0.95).expect("the plain push works");
+        assert!(!the_blend(&scene, member).is_some_and(|(_, intact)| intact));
+        assert!(top_face_z(&scene, member) < 0.1, "the top moved down");
+        scene
+            .doc
+            .object(object_id(member))
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+
+    /// A locked placement refuses a facet pull and a neighbor push with
+    /// the same refusal, and nothing changes.
+    #[test]
+    fn push_pull_in_component_on_a_locked_rounded_part_refuses_locked() {
+        for facet in [true, false] {
+            let (mut scene, inst, member) = rounded_part(None);
+            let face = if facet {
+                round_facet(&scene, member)
+            } else {
+                wasm_face_matching(&scene, member, kernel::Vec3::new(0.0, 0.0, 1.0))
+            };
+            scene.set_nodes_locked(&[2], &[inst], true).unwrap();
+            let before = scene.state_hash();
+            let err = pp_in(&mut scene, inst, member, face, 0.02).unwrap_err();
+            assert!(
+                code_of(&err).starts_with("LockedNode"),
+                "facet={facet}: {err}"
+            );
+            assert_eq!(scene.state_hash(), before, "facet={facet}: nothing changed");
+        }
+    }
+
+    /// A world object that is locked refuses both the same way.
+    #[test]
+    fn push_pull_on_a_locked_rounded_world_object_refuses_locked() {
+        for facet in [true, false] {
+            let (mut scene, o) = rounded_world_cube();
+            let face = if facet {
+                round_facet(&scene, o)
+            } else {
+                wasm_face_matching(&scene, o, kernel::Vec3::new(0.0, 0.0, 1.0))
+            };
+            scene.set_nodes_locked(&[0], &[o], true).unwrap();
+            let before = scene.state_hash();
+            let err = pp_world(&mut scene, o, face, 0.02).unwrap_err();
+            assert!(
+                code_of(&err).starts_with("LockedNode"),
+                "facet={facet}: {err}"
+            );
+            assert_eq!(scene.state_hash(), before, "facet={facet}: nothing changed");
+        }
+    }
+
+    /// While a part is open in an explode session, a call that names its
+    /// definition through another placement is refused as the plain push
+    /// refuses it, on a facet and on a neighbor face.
+    #[test]
+    fn push_pull_in_component_on_a_part_on_loan_to_an_explode_session_refuses() {
+        for facet in [true, false] {
+            let (mut scene, inst, member) = rounded_part(None);
+            let comp = scene.instance_def(inst).unwrap();
+            let copy = scene
+                .place_instance(
+                    comp,
+                    &kernel::Transform::translation(kernel::Vec3::new(4.0, 0.0, 0.0)).to_affine(),
+                )
+                .unwrap();
+            let face = if facet {
+                round_facet(&scene, member)
+            } else {
+                wasm_face_matching(&scene, member, kernel::Vec3::new(0.0, 0.0, 1.0))
+            };
+            scene.open_explode_session(inst).unwrap();
+            let before = scene.state_hash();
+            let err = pp_in(&mut scene, copy, member, face, 0.02).unwrap_err();
+            assert_eq!(code_of(&err), "ExplodeSessionOpen", "facet={facet}: {err}");
+            assert_eq!(scene.state_hash(), before, "facet={facet}: nothing changed");
+        }
+    }
+
+    /// A member of an open explode session is a world object: the round
+    /// resizes and removes as on any world object.
+    #[test]
+    fn push_pull_on_a_rounded_member_of_an_open_explode_session_takes_the_world_path() {
+        let (mut scene, inst, member) = rounded_part(None);
+        scene.open_explode_session(inst).unwrap();
+        let facet = round_facet(&scene, member);
+        pp_world(&mut scene, member, facet, 0.05 * round_gap()).expect("the pull is accepted");
+        assert_size(the_blend(&scene, member), 0.05);
+    }
+
+    /// In a group session, a round outside the open group is out of scope:
+    /// a pull on its facet and a push beside it both refuse
+    /// `ExplodeSessionScope` and nothing changes. A round inside the group
+    /// still resizes.
+    #[test]
+    fn push_pull_beside_a_round_outside_the_open_group_session_refuses_the_scope() {
+        for facet in [true, false] {
+            let mut scene = Scene::new();
+            let inside = add_rounded_world_cube(&mut scene, 0.0);
+            let outside = add_rounded_world_cube(&mut scene, 4.0);
+            let g = scene.group_nodes(&[0], &[inside]).unwrap();
+            scene.open_group_session(g).unwrap();
+            let face = if facet {
+                round_facet(&scene, outside)
+            } else {
+                wasm_face_matching(&scene, outside, kernel::Vec3::new(0.0, 0.0, 1.0))
+            };
+            let before = scene.state_hash();
+            let err = pp_world(&mut scene, outside, face, 0.02)
+                .expect_err(&format!("facet={facet}: the push is out of scope"));
+            assert_eq!(code_of(&err), "ExplodeSessionScope", "facet={facet}: {err}");
+            assert_eq!(scene.state_hash(), before, "facet={facet}: nothing changed");
+            // Inside the open group it works as on any world object.
+            let facet_in = round_facet(&scene, inside);
+            pp_world(&mut scene, inside, facet_in, 0.05 * round_gap()).unwrap();
+            assert_size(the_blend(&scene, inside), 0.05);
+        }
+    }
+
     /// `pick_sketch_region` walks only `Document::sketch_ids()` — a
     /// definition-owned sketch's region is invisible to it no matter how
     /// squarely the ray lands, exactly like `sketch_edge_endpoints` refusing
@@ -28187,7 +29039,8 @@ mod tests {
             .register_plugin_commands(
                 "com.example.parts",
                 r#"[{"id":"cut","class":"mutating","summary":"Cuts.","label":"Cut list","permission":"model.write"},
-                    {"id":"inner","class":"mutating","summary":"Inner.","label":"Inner","permission":"model.write"}]"#,
+                    {"id":"inner","class":"mutating","summary":"Inner.","label":"Inner","permission":"model.write"},
+                    {"id":"bare","class":"mutating","summary":"No label.","permission":"model.write"}]"#,
             )
             .unwrap();
         let caller = scene.api_connection_open();
@@ -28294,6 +29147,170 @@ mod tests {
                 .unwrap_err()
                 .0
                 .starts_with("FORWARD:")
+        );
+    }
+
+    /// A transact frame of one rectangle at `x`, labeled `label` when given.
+    fn labeled_transact(id: u32, x: f64, label: Option<&str>) -> String {
+        let rect: serde_json::Value = serde_json::from_str(&rect_frame(id, x)).unwrap();
+        let mut params = serde_json::json!({ "commands": [{ "method": rect["method"], "params": rect["params"] }] });
+        if let Some(l) = label {
+            params["label"] = serde_json::json!(l);
+        }
+        serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "hew.doc.transact", "params": params }).to_string()
+    }
+
+    /// Runs plugin command `method` as a compound whose handler sends
+    /// `frames`, and returns the label of the one entry it left.
+    fn compound_label(method: &str, frames: &[String]) -> String {
+        let (mut scene, caller, provider) = compound_scene();
+        let forward = issue_forward(&mut scene, caller, method, None);
+        let kt = scene.compound_begin(caller, forward).unwrap();
+        for frame in frames {
+            let reply = tagged_reply(scene.api_dispatch_in_forward(provider, forward, frame));
+            assert!(reply.get("error").is_none(), "{reply}");
+        }
+        scene.compound_end(kt).unwrap();
+        scene.doc.peek_undo_meta().unwrap().label.clone()
+    }
+
+    #[cfg(hew_preview)]
+    #[test]
+    fn compound_without_a_declared_label_takes_its_handlers_first_transact_label() {
+        // The handler's own label, the first one given.
+        assert_eq!(
+            compound_label(
+                "com.example.parts.bare",
+                &[
+                    labeled_transact(20, 0.0, None),
+                    labeled_transact(21, 3.0, Some("Add marker")),
+                    labeled_transact(22, 6.0, Some("Second")),
+                ],
+            ),
+            "Add marker"
+        );
+        // None given: the command's name.
+        assert_eq!(
+            compound_label(
+                "com.example.parts.bare",
+                &[labeled_transact(23, 0.0, None), rect_frame(24, 3.0)]
+            ),
+            "com.example.parts.bare"
+        );
+        // A declared label wins over the handler's.
+        assert_eq!(
+            compound_label(
+                "com.example.parts.cut",
+                &[labeled_transact(25, 0.0, Some("Mine"))]
+            ),
+            "Cut list"
+        );
+    }
+
+    /// A transact frame of read-only commands, labeled `label`.
+    #[cfg(hew_preview)]
+    fn query_transact(id: u32, label: &str) -> String {
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "hew.doc.transact",
+            "params": { "label": label, "commands": [{ "method": "hew.query.scene", "params": {} }] }
+        })
+        .to_string()
+    }
+
+    /// F8: only a transact that recorded an undo entry names the compound;
+    /// a read-only one before it does not.
+    #[cfg(hew_preview)]
+    #[test]
+    fn compound_label_comes_only_from_a_transact_that_recorded_an_entry() {
+        assert_eq!(
+            compound_label(
+                "com.example.parts.bare",
+                &[
+                    query_transact(30, "Measure parts"),
+                    labeled_transact(31, 0.0, Some("Add shelf")),
+                ],
+            ),
+            "Add shelf"
+        );
+        assert_eq!(
+            compound_label(
+                "com.example.parts.bare",
+                &[query_transact(32, "Check"), rect_frame(33, 0.0)],
+            ),
+            "com.example.parts.bare"
+        );
+    }
+
+    /// A labeled transact whose commit coalesces into an earlier
+    /// same-key one still names the compound.
+    #[cfg(hew_preview)]
+    #[test]
+    fn compound_label_survives_a_coalesced_transact() {
+        let keyed = |frame: String| -> String {
+            let mut v: serde_json::Value = serde_json::from_str(&frame).unwrap();
+            v["params"]["coalesce"] = serde_json::json!("nudge");
+            v.to_string()
+        };
+        assert_eq!(
+            compound_label(
+                "com.example.parts.bare",
+                &[
+                    keyed(labeled_transact(40, 0.0, None)),
+                    keyed(labeled_transact(41, 3.0, Some("Nudge part"))),
+                ],
+            ),
+            "Nudge part"
+        );
+    }
+
+    /// F9, F10: an empty or blank label names nothing, and a label is
+    /// cleaned and capped as the plugin's other display text is.
+    #[cfg(hew_preview)]
+    #[test]
+    fn compound_label_from_a_handler_is_cleaned_and_a_blank_one_ignored() {
+        assert_eq!(
+            compound_label(
+                "com.example.parts.bare",
+                &[
+                    labeled_transact(40, 0.0, Some("")),
+                    labeled_transact(41, 3.0, Some("   \t ")),
+                    labeled_transact(42, 6.0, Some("Later")),
+                ],
+            ),
+            "Later"
+        );
+        let raw = format!("\u{202e}evil\n{}", "x".repeat(1_000_000));
+        let label = compound_label(
+            "com.example.parts.bare",
+            &[labeled_transact(43, 0.0, Some(&raw))],
+        );
+        assert_eq!(
+            label,
+            plugin_host::clean_text(&raw, MAX_HANDLER_LABEL_CHARS)
+        );
+        assert!(label.starts_with("evil x"), "{label:?}");
+        assert_eq!(label.chars().count(), MAX_HANDLER_LABEL_CHARS);
+        assert!(!label.chars().any(|c| c.is_control() || c == '\u{202e}'));
+    }
+
+    /// A build without plugins takes no label from a handler: a compound
+    /// keeps its declared label or its command's name.
+    #[cfg(not(hew_preview))]
+    #[test]
+    fn compound_label_in_a_build_without_plugins_is_the_declared_one_or_the_name() {
+        assert_eq!(
+            compound_label(
+                "com.example.parts.bare",
+                &[labeled_transact(20, 0.0, Some("Add marker"))],
+            ),
+            "com.example.parts.bare"
+        );
+        assert_eq!(
+            compound_label(
+                "com.example.parts.cut",
+                &[labeled_transact(25, 0.0, Some("Mine"))]
+            ),
+            "Cut list"
         );
     }
 

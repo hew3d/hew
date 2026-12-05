@@ -45,8 +45,8 @@ mod occurrences;
 pub use cells::{CellDecline, CellDeclineReason, CellOutcome, CellScope, CellSeed, OpenEdges};
 pub use clipboard::{DrawingInsert, DrawnInsert, DrawnSource};
 pub use curves::{
-    BlendPreview, LoftSource, MAX_ARRAY_COUNT, PathArraySpec, ReshapeReport, ReshapeSpec,
-    RevolveProfile, RevolveSpec,
+    BlendPreview, BlendPush, LoftSource, MAX_ARRAY_COUNT, PathArraySpec, PushSite, ReshapeReport,
+    ReshapeSpec, RevolveProfile, RevolveSpec,
 };
 pub use draft::{
     ClosingEdge, DraftCurveRun, DraftEdge, DraftRegion, DraftRegionWhy, DraftReport, DraftStore,
@@ -29762,6 +29762,27 @@ impl Document {
         self.commit_new_action();
         self.debug_validate();
         Ok(self.compound_outcome(true))
+    }
+
+    /// Replaces the label the innermost open compound's entry will carry
+    /// (its origin and coalesce key stay): a plugin command with no
+    /// declared undo label takes the one its handler gave its own work.
+    ///
+    /// # Errors
+    /// [`DocumentError::CompoundTokenMismatch`] — `token` is not the
+    /// innermost open compound; nothing changes.
+    pub fn set_compound_label(
+        &mut self,
+        token: CompoundToken,
+        label: String,
+    ) -> Result<(), DocumentError> {
+        match self.compounds.last_mut() {
+            Some(open) if open.token == token => {
+                open.meta.label = label;
+                Ok(())
+            }
+            _ => Err(DocumentError::CompoundTokenMismatch),
+        }
     }
 
     /// Aborts the innermost compound: the whole snapshot taken at its begin

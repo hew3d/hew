@@ -1,5 +1,5 @@
 import { noteDroppedFor } from './library/openPathInLibrary'
-import { Fragment, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react'
+import { Fragment, Suspense, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react'
 import { useSelectionViews } from './useSelectionViews'
 import { useClearSelectionOnDrawTool } from './useClearSelectionOnDrawTool'
 import { i18n } from '@lingui/core'
@@ -99,6 +99,7 @@ import {
 } from './api/liveBridge'
 import { uiContextJson, uiIsolationJson, uiSelectionJson } from './api/viewMirror'
 import { pumpEvents } from './api/eventPump'
+import { createSelectionWriter } from './selectionWriter'
 import { install as installConsoleCapture, restore as restoreConsoleCapture } from './log/consoleCapture'
 import { MATERIAL_SENTINEL } from './tools/PaintTool'
 import { EDIT_CONTEXT_HINT_CODE } from './tools/faceDraw'
@@ -259,7 +260,9 @@ import { UpdateReadyBar } from './updater/UpdateReadyBar'
 import { getFollowHost, totalUnread } from './io/followHost'
 import { startWebLaunchCheck } from './io/webFollowHost'
 import { actionAllowed, behaviorEnabled, loaderEnabled, previewBuild } from './preview'
-import { loadPluginHost } from './preview/loaderRoots'
+import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState } from './preview/loaderRoots'
+import { extraItemFrom, extraMenuFrom } from './panels/extraItems'
+import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from './settings/theme'
 import { PREVIEW_TAG } from './preview/copy'
 import { TOOLS, isToolAction, toolLabel, usableTool, type ToolName } from './tools/toolRegistry'
 
@@ -294,6 +297,13 @@ const TRAY_COLLAPSED_KEY = 'hew.trayCollapsed'
 const DOCK_HIDDEN_KEY = 'hew.dockHidden'
 const clampTrayWidth = (w: number): number =>
   Math.min(TRAY_WIDTH_MAX, Math.max(TRAY_WIDTH_MIN, Math.round(w)))
+/** The system clipboard's text (desktop shell), for a native Paste that a
+ *  plugin window's text field takes. */
+const readClipboardText = (): Promise<string | null> =>
+  import('@tauri-apps/plugin-clipboard-manager').then(({ readText }) => readText())
+/** `useSyncExternalStore`'s two halves while no plugin host runs. */
+const subscribeToNothing = (): (() => void) => () => {}
+const noPluginWindows = (): null => null
 /** Blur the focused element when it sits inside `el`, reporting whether it
  *  did. Called before a tray section or the whole tray unmounts from a menu
  *  item or shortcut: the tray's name and dimension fields commit on blur, and
@@ -776,7 +786,7 @@ export default function App() {
   /** The selection: one ordered list in pick order (index 0 = primary)
    * mixing nodes, construction guides and annotations in any count
    * (`SelItem`). Everything else reads the per-kind views below. */
-  const [selection, setSelection] = useState<SelItem[]>([])
+  const [selection, setSelectionState] = useState<SelItem[]>([])
   const {
     /** Selected nodes, in pick order. */
     nodes: selectedIds,
@@ -790,9 +800,16 @@ export default function App() {
    * its own Object Info panel and its own single-entity commands. */
   const loneGuide = selection.length === 1 && selection[0].kind === 'guide' ? selection[0].id : null
   const loneAnnotation = selection.length === 1 && selection[0].kind === 'annotation' ? selection[0].id : null
-  // The whole selection, readable inside stable callbacks.
+  // Stable ref to the Scene for undo/redo button state queries
+  const sceneRef = useRef<Scene | null>(null)
+  // The whole selection, always current: `selection` above is the render
+  // copy. Every change goes through `setSelection`, which keeps this and the
+  // Scene's mirror (`Scene.set_ui_selection`) in step in the same
+  // synchronous call (selectionWriter.ts).
   const selectionRef = useRef(selection)
-  selectionRef.current = selection
+  const [setSelection] = useState(() =>
+    createSelectionWriter({ ref: selectionRef, scene: () => sceneRef.current, setState: setSelectionState }),
+  )
   // Live mirrors for the test harness (read at call time).
   const selectedGuidesLive = useRef<bigint[]>([])
   selectedGuidesLive.current = selectedGuides
@@ -1234,8 +1251,6 @@ export default function App() {
   /** Imperative handle into the viewport (e.g. running a boolean). */
   const viewportApi = useRef<ViewportApi | null>(null)
 
-  // Stable ref to the Scene for undo/redo button state queries
-  const sceneRef = useRef<Scene | null>(null)
   /** The in-context entries, always current: `activeContext` above is the
    *  render copy. Every change goes through `setActiveContext`, which keeps
    *  this and the Scene's mirror (`Scene.set_ui_context`) in step in the
@@ -1276,6 +1291,11 @@ export default function App() {
    * else may replace the document until it lands. A ref, so the check is
    * synchronous. */
   const skpOpenStepsRef = useRef(false)
+  // Every write path checks skpOpenStepsRef: saveToRef, saveAsDocument (before
+  // its dialog and again after it answers), the live `save` op, the autosave
+  // tick, and, for a save frame the Scene would serve itself (the socket's or
+  // a plugin's), `LiveBridgeDeps.isOpeningDocument`. A half-built document is
+  // never written.
   // The one-time `.skp` loss notice has been shown for the current document
   // (reset on every document load — Open / New — never on save).
   const skpNoticeShownRef = useRef(false)
@@ -1577,6 +1597,12 @@ export default function App() {
     // A plugin command holds the document: snapshot it once the command
     // has ended (or been cancelled), not halfway through.
     if (scene.busy()) {
+      scheduleAutosaveTick()
+      return
+    }
+    // A `.skp` open is building the document between paints: the same hold,
+    // and the same wait for its end.
+    if (skpOpenStepsRef.current) {
       scheduleAutosaveTick()
       return
     }
@@ -2662,6 +2688,7 @@ export default function App() {
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- live-API refusal text, English (developer surface)
         : Promise.resolve({ ok: false, refusal: 'window_not_ready', message: 'the window is still starting' }),
     getScene: () => sceneRef.current,
+    isOpeningDocument: () => skpOpenStepsRef.current,
     getViewportApi: () => viewportApi.current,
     reconcile: () => reconcileRef.current(),
     // A live `hew.scenes.apply` drives the SAME activation path the Scenes
@@ -2752,9 +2779,33 @@ export default function App() {
     return installLiveBridge(deps)
   }, [])
 
+  // The host's way to plugin menus and toolbars: null while none runs, or
+  // while it is not given (the `plugin-contributions` behavior is off).
+  const [pluginUi, setPluginUi] = useState<PluginUi | null>(null)
+  const [pluginUiRevision, setPluginUiRevision] = useState(0)
+  const stopPluginUiRef = useRef<(() => void) | null>(null)
+  // Subscribed as it is handed over, not in a later effect, so that no
+  // change is missed between the two.
+  const takePluginUi = useCallback((ui: PluginUi | null) => {
+    stopPluginUiRef.current?.()
+    stopPluginUiRef.current = ui?.subscribe(() => setPluginUiRevision(ui.revision())) ?? null
+    setPluginUi(ui)
+    setPluginUiRevision(ui?.revision() ?? 0)
+  }, [])
+
+  // The plugin windows the running host asks this window to draw.
+  const [pluginWindows, setPluginWindows] = useState<PluginWindows | null>(null)
+  const pluginWindowProps = useSyncExternalStore(
+    pluginWindows?.subscribe ?? subscribeToNothing,
+    pluginWindows?.snapshot ?? noPluginWindows,
+  )
+
   // The plugin host of this window (a Preview feature): only while the
   // Plugins switch is on, and only once the document's Scene exists. A
   // production build has no host to load (`loadPluginHost` is null).
+  // `surfaceEditRef` holds what a native Edit menu command asks the running
+  // host first; null while none runs.
+  const surfaceEditRef = useRef<SurfaceEdit | null>(null)
   useEffect(() => {
     const deps = liveBridgeDepsRef.current
     if (state?.scene === undefined || deps === null || loadPluginHost === null || !loaderEnabled('plugins')) return
@@ -2762,7 +2813,15 @@ export default function App() {
     let cancelled = false
     loadPluginHost()
       .then((start) => {
-        if (!cancelled) stop = start({ bridge: deps, toast: (message) => handleToastRef.current(message) })
+        if (cancelled) return
+        stop = start({
+          bridge: deps,
+          toast: (message, look) => handleToastRef.current(message, undefined, { plugin: look ?? { isError: false } }),
+          onPluginWindows: setPluginWindows,
+          onSurfaceEdit: (edit) => { surfaceEditRef.current = edit },
+          // Asked here, when the host starts, not once at import.
+          onPluginUi: behaviorEnabled('plugin-contributions') ? takePluginUi : undefined,
+        })
       })
       .catch((err: unknown) => LogStore.log.error('plugins', `The plugin host did not start: ${String(err)}`))
     return () => {
@@ -2772,15 +2831,15 @@ export default function App() {
   }, [state?.scene])
 
   // The bus reads the selection and the active tool from the Scene
-  // (docs/agents/HEW_API.md §7, "Selection and view state"): mirror both
-  // whenever they change, and pump, so `selection_changed` and
-  // `tool_changed` reach subscribers.
+  // (docs/agents/HEW_API.md §7, "Selection and view state"). `setSelection`
+  // already mirrors every selection change; this seeds a replaced Scene.
   useEffect(() => {
     const scene = state?.scene
     if (scene === undefined) return
-    scene.set_ui_selection(uiSelectionJson(selection))
+    // From the ref, as for the in-context entries below.
+    scene.set_ui_selection(uiSelectionJson(selectionRef.current))
     pumpEvents(scene)
-  }, [state?.scene, selection])
+  }, [state?.scene])
   // The in-context entries: `setActiveContext` already mirrors every change
   // into the Scene; this re-seeds a replaced Scene and pumps, so
   // `context_changed` reaches subscribers when the user's own clicks (not a
@@ -2793,6 +2852,8 @@ export default function App() {
     scene.set_ui_context(uiContextJson(activeContextRef.current))
     pumpEvents(scene)
   }, [state?.scene, activeContext])
+  // The active tool, mirrored whenever it changes, with a pump so
+  // `tool_changed` reaches subscribers.
   useEffect(() => {
     const scene = state?.scene
     if (scene === undefined) return
@@ -2800,15 +2861,18 @@ export default function App() {
     pumpEvents(scene)
   }, [state?.scene, activeTool])
 
-  const handleToast = useCallback((message: string, code?: string, opts?: { persistent?: boolean }) => {
+  const handleToast = useCallback((message: string, code?: string, opts?: { persistent?: boolean; plugin?: PluginToastLook }) => {
     // Severity lives beside the copy table in kernelErrors.ts (one source; a
     // new code gets its level where it gets its message).
-    const isError = code !== undefined && isErrorLevelCode(code)
+    // A plugin's toast brings its own look; its words are the plugin's, so
+    // nothing is read from them.
+    const plugin = opts?.plugin
+    const isError = plugin !== undefined ? plugin.isError : code !== undefined && isErrorLevelCode(code)
     const level = isError ? 'error' : 'warn'
     const logMessage = code !== undefined ? `[${code}] ${message}` : message
-    LogStore.log[level]('tool', logMessage)
+    LogStore.log[level](plugin !== undefined ? 'plugins' : 'tool', logMessage)
 
-    if (isPanicError(message)) {
+    if (plugin === undefined && isPanicError(message)) {
       setKernelPanicked(true)
     }
 
@@ -2818,7 +2882,8 @@ export default function App() {
     // selection is the operands, so Model Health lists them.
     const modelHealth = toastActionFor(code, (view) => openModelHealthRef.current(view))
     // A locked hint (or the kernel's own locked refusal) offers the way out.
-    const actions = modelHealth !== undefined ? [modelHealth] : lockToastActionsRef.current(code)
+    const actions =
+      plugin !== undefined ? plugin.actions : modelHealth !== undefined ? [modelHealth] : lockToastActionsRef.current(code)
     const persistent = opts?.persistent === true
     // Never two lock toasts: a new one replaces the old. Nor two identical
     // ordinary toasts (the same words and code) stacked from a repeated action.
@@ -4532,6 +4597,8 @@ export default function App() {
    * units and a new file takes the app's. */
   const saveToRef = useCallback(
     async (ref: FileRef | null, units?: string, compatArg?: boolean): Promise<boolean> => {
+      // A `.skp` open is still building the document: nothing is written.
+      if (skpOpenStepsRef.current) return false
       const scene = sceneRef.current
       if (scene === null) return false
       if (ref === null) return saveAsDocumentRef.current()
@@ -4724,6 +4791,7 @@ export default function App() {
   }, [])
 
   const saveAsDocument = useCallback(async (): Promise<boolean> => {
+    if (skpOpenStepsRef.current) return false
     const scene = sceneRef.current
     if (scene === null) return false
     // The format comes from the platform's save panel on the desktop (its
@@ -4750,6 +4818,9 @@ export default function App() {
       format = chosen.format
       compat = takesCompat(chosen.format) && chosen.compat
     }
+    // The dialog may have been open when an open started: it does not write
+    // a half-built document, however it was answered.
+    if (skpOpenStepsRef.current) return false
     pushCameraStateToScene(scene)
     const identityAtSave = documentIdentityRef.current
     scene.ensure_document_id()
@@ -5946,9 +6017,113 @@ export default function App() {
     })
   }, [libraryIndex, libraryPlacements, t])
 
+  /** The window state a contributed item's `when` is read from. */
+  const pluginAppState = (): WhenAppState => ({
+    platform: isTauri ? 'desktop' : 'web',
+    selectionMirror: uiSelectionJson(selection),
+    sessionStack: sessionStack.map((f) => ({ kind: f.node.kind, id: f.node.id.toString() })),
+    inContext: activeContext.map((n) => ({ kind: n.kind, id: n.id.toString() })),
+    activeTool,
+    documentSaved: !docSession.dirty,
+  })
+  const resolvedTheme = useSyncExternalStore(subscribeResolvedTheme, getResolvedTheme)
+  const pluginView = useMemo(
+    () => pluginUi?.view({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme }) ?? null,
+    // The state `pluginAppState` reads is listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pluginUi, pluginUiRevision, selection, sessionStack, activeContext, activeTool, docSession.dirty, activeI18n.locale, resolvedTheme],
+  )
+  /** What the view adds to the menu bar, rail and dock; nothing without one. */
+  const pluginProps = useMemo(() => {
+    if (pluginView === null) return null
+    const { roots } = pluginView
+    return {
+      menuItems: {
+        file: extraMenuFrom(roots.file),
+        edit: extraMenuFrom(roots.edit),
+        object: extraMenuFrom(roots.object),
+        view: extraMenuFrom(roots.view),
+        draw: extraMenuFrom(roots.draw),
+        tools: extraMenuFrom(roots.tools),
+        camera: extraMenuFrom(roots.camera),
+        window: extraMenuFrom(roots.window),
+        help: extraMenuFrom(roots.help),
+      },
+      menus: pluginView.pluginMenus.map((m) => ({ key: m.plugin, label: m.name, items: extraMenuFrom(m.items) })),
+      viewToolbars: {
+        label: pluginView.words.toolbars,
+        items: pluginView.toolbars.map((b) => ({ key: b.key, label: b.label, checked: b.shown })),
+      },
+      railGroups: pluginView.toolbars
+        .filter((b) => b.shown)
+        .map((b) => ({ key: b.key, label: b.label, items: b.items.map(extraItemFrom) })),
+      dockVerbs: pluginView.dockVerbs.map(extraItemFrom),
+    }
+  }, [pluginView])
+  const togglePluginToolbar = (key: string) => {
+    const toolbar = pluginView?.toolbars.find((b) => b.key === key)
+    if (toolbar !== undefined) pluginUi?.setToolbarShown(key, !toolbar.shown)
+  }
+
+  // macOS desktop: what the plugins contribute also goes to the native menu
+  // bar. The push reads the window state through a ref, as it is when it
+  // sends; it pushes by itself when the contributions change and on focus.
+  const nativeMenuInputRef = useRef(() => ({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme }))
+  nativeMenuInputRef.current = () => ({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme })
+  const nativeMenuPushRef = useRef<{ refresh(): void } | null>(null)
+  /** Called when this window gains focus, by the native menu's own focus
+   *  subscription below. */
+  const menuFocusListenersRef = useRef(new Set<() => void>())
+  useEffect(() => {
+    if (!isTauri || !isMac || pluginUi === null || loadNativeMenuPush === null) return
+    let stop: (() => void) | null = null
+    let cancelled = false
+    loadNativeMenuPush()
+      .then((start) => {
+        if (cancelled) return
+        const push = start({
+          platform: { isTauri, isMac },
+          ui: pluginUi,
+          input: () => nativeMenuInputRef.current(),
+          onFocus: (fn) => {
+            menuFocusListenersRef.current.add(fn)
+            return () => {
+              menuFocusListenersRef.current.delete(fn)
+            }
+          },
+          invoke: (command, args) => loadMenuBridge().then(({ invoke }) => invoke(command, args)),
+        })
+        nativeMenuPushRef.current = push
+        stop = () => push.stop()
+      })
+      .catch((err: unknown) => LogStore.log.error('plugins', `The native menu push did not start: ${String(err)}`))
+    return () => {
+      cancelled = true
+      nativeMenuPushRef.current = null
+      stop?.()
+    }
+  }, [pluginUi])
+  // The state `when` reads changed; the list is `pluginView`'s own.
+  useEffect(() => {
+    nativeMenuPushRef.current?.refresh()
+  }, [selection, sessionStack, activeContext, activeTool, docSession.dirty, activeI18n.locale, resolvedTheme])
+
   const paletteExtraEntries = useMemo(
-    () => [...paletteModelEntries, ...paletteLibraryEntries],
-    [paletteModelEntries, paletteLibraryEntries],
+    () => [
+      ...paletteModelEntries,
+      ...paletteLibraryEntries,
+      ...(pluginView?.palette ?? []).map((item): PaletteEntry => ({
+        id: item.id,
+        label: item.label,
+        description: item.description,
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- palette group ID
+        group: 'Extra',
+        icon: item.icon ?? undefined,
+        chip: item.pluginName,
+        synonyms: [item.pluginName],
+      })),
+    ],
+    [paletteModelEntries, paletteLibraryEntries, pluginView],
   )
 
   /** The display name a freshly-opened SaveToLibraryPopover should pre-fill
@@ -6983,11 +7158,31 @@ export default function App() {
   /* oxlint-disable lingui/no-unlocalized-strings -- live-API refusal messages are a developer surface, English */
   useEffect(() => {
     liveOpRef.current = async (op, args): Promise<LiveOpOutcome> => {
+      // The client's `expect_generation`, checked by the shell before it
+      // asked: an edit may have landed since, so compare again before
+      // anything else for the operations that write, replace or close the
+      // document, and refuse as the dispatcher does.
+      const expected = args.expect_generation
+      if ((op === 'save' || op === 'revert' || op === 'close') && typeof expected === 'number' && Number.isInteger(expected)) {
+        const actual = sceneRef.current?.history_generation()
+        if (actual !== undefined && BigInt(expected) !== actual) {
+          return {
+            ok: false,
+            refusal: 'generation_moved',
+            message: 'The document changed since this envelope was computed. Read it again and resend.',
+            detail: { expected, actual: Number(actual) },
+          }
+        }
+      }
       // A plugin command holds the document: saving would write it half
       // done, and open, revert, and close would replace it under the
       // command (docs/agents/PLUGINS.md "Compounds").
       if ((op === 'save' || op === 'open' || op === 'revert' || op === 'close') && sceneRef.current?.busy()) {
         return { ok: false, refusal: 'document_busy', message: 'a plugin command is running on this document' }
+      }
+      // A `.skp` open is still building the document: a save waits for it.
+      if (op === 'save' && skpOpenStepsRef.current) {
+        return { ok: false, refusal: 'document_busy', message: 'a .skp file is still opening' }
       }
       if (op === 'save') {
         // `hew.doc.save`: a named path saves (and rebinds) there; none
@@ -7464,6 +7659,16 @@ export default function App() {
     // dropped here, wherever it came from (the native menu, a keymap chord,
     // the palette, the dock, a saved binding).
     if (!actionAllowed(payload)) return
+    // A plugin toolbar's check item in the native menu
+    // (`plugin-toolbar:<plugin id>:<toolbar id>`). It shows or hides a
+    // toolbar and leaves the document alone, so a running command does not
+    // hold it, as with the web menu bar's own entry. (Dropping it would also
+    // leave the check mark the native menu has already flipped.)
+    if (payload.startsWith('plugin-toolbar:')) {
+      const [, plugin, toolbar] = payload.split(':')
+      togglePluginToolbar(`${plugin}/${toolbar}`)
+      return
+    }
     // A plugin command holds the document (docs/agents/PLUGINS.md
     // "Compounds"): only window focus, settings, updates, and help run.
     // The palette's actions come through here too.
@@ -7476,6 +7681,12 @@ export default function App() {
         payload.startsWith('help-')
       )
     ) {
+      return
+    }
+    // A plugin's item (menu bar, rail, dock, palette, native menu): the
+    // host runs it with the window's state as it is now.
+    if (payload.startsWith('plugin:')) {
+      void pluginUi?.run(payload, pluginAppState())
       return
     }
     // Palette "jump" entries (dynamic Model group) carry their target in the
@@ -7903,6 +8114,10 @@ export default function App() {
     // in the window it was routed to).
     import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) => {
       return getCurrentWebviewWindow().listen<string>('menu-action', (event) => {
+        // A native Edit command while a plugin window has the focus is that
+        // window's (its text field's, or dropped), not the model's. Asked
+        // here only: a key or a click in Hew's own UI never reaches it.
+        if (surfaceEditRef.current?.(event.payload, readClipboardText) === true) return
         menuActionRef.current(event.payload)
       })
     }).then((fn) => { if (cancelled) fn(); else unlisten = fn }).catch(() => { /* ignore if not in Tauri */ })
@@ -8478,7 +8693,9 @@ export default function App() {
     let cancelled = false
     import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
       getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-        if (focused) setMenuFocusTick((t) => t + 1)
+        if (!focused) return
+        setMenuFocusTick((t) => t + 1)
+        for (const fn of menuFocusListenersRef.current) fn()
       }),
     ).then((fn) => { if (cancelled) fn(); else unlisten = fn }).catch(() => { /* ignore */ })
     return () => { cancelled = true; unlisten?.() }
@@ -9471,6 +9688,11 @@ export default function App() {
           centered title is shown by TitleBar on Linux/Windows so it is
           hidden here in that case. */}
       <MenuBar
+        extraItems={pluginProps?.menuItems}
+        extraMenus={pluginProps?.menus}
+        viewToolbars={pluginProps?.viewToolbars}
+        onRunExtra={(id) => menuActionRef.current(id)}
+        onToggleViewToolbar={togglePluginToolbar}
         name={shownDocumentName}
         saveState={saveStateLabel(docSession, nowTick)}
         nativeMenuBar={isTauri && isMac}
@@ -9736,6 +9958,8 @@ export default function App() {
           libraryOpen={showLibrary}
           narrow={railNarrow}
           onToggleNarrow={toggleRailNarrow}
+          extraGroups={pluginProps?.railGroups}
+          onRunExtra={(id) => menuActionRef.current(id)}
         />
         <div
           style={{ flex: 1, minWidth: 0, position: 'relative' }}
@@ -9937,6 +10161,16 @@ export default function App() {
             </FloatingWindow>
           )}
 
+          {/* Plugins' own windows (a Preview feature). Directly in this
+              positioned box, which each one measures and stays inside, and
+              through the loader's lazy entry, so a production build holds
+              none of it. */}
+          {PluginWindowLayer !== null && pluginWindowProps !== null && pluginWindowProps.windows.length > 0 && (
+            <Suspense fallback={null}>
+              <PluginWindowLayer {...pluginWindowProps} />
+            </Suspense>
+          )}
+
           {/* View-only isolation (Model Health): what is shown, and the way back. */}
           {isolatedCount !== null && (
             <IsolationBar
@@ -10022,6 +10256,7 @@ export default function App() {
               hoveringSketchRegion={hoveringSketchRegion}
               gates={{ canGroup: canGroupNow, canMakeComponent: canMakeComp || (menuGates?.canPromote ?? false), canBoolean, canSaveToLibrary: libraryStore().available(), canUnlink: menuGates?.canUnlink ?? false, canUnlinkAll: menuGates?.canUnlinkAll ?? false, linkedKind: menuGates?.linkedKind ?? null, presentedKind: menuGates?.presentedKind ?? null, canLock: menuGates?.canLock ?? false, canUnlock: menuGates?.canUnlock ?? false }}
               onRun={(id) => menuActionRef.current(id)}
+              extraVerbs={pluginProps?.dockVerbs}
             />
           </div>
           )}
@@ -10366,7 +10601,12 @@ export default function App() {
             <ScenesPanel scenes={scenes} rename={scenesRename} />
           </TraySection>
           <TraySection title={trayTitle.changes} collapsed={!showChanges} onToggle={() => setShowChanges((v) => !v)}>
-            <ChangesPanel scene={state.scene} docRev={docRev} reasons={docSession.nonUndoableReasons} />
+            <ChangesPanel
+              scene={state.scene}
+              docRev={docRev}
+              reasons={docSession.nonUndoableReasons}
+              originBadge={pluginUi === null ? undefined : (connection) => pluginUi.originBadge(connection, activeI18n.locale)}
+            />
           </TraySection>
         </div>
         </>)}
@@ -10987,6 +11227,7 @@ export default function App() {
         onClose={() => setPaletteOpen(false)}
         onRun={(id) => menuActionRef.current(id)}
         extraEntries={paletteExtraEntries}
+        extraGroupTitle={pluginView?.words.paletteGroup}
         gates={{
           selection: selection.length > 0,
           canGroup: menuGates?.canGroup ?? false,

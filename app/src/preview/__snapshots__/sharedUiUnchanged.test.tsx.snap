@@ -1,0 +1,1578 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`with no contributed props > the Changes list 1`] = `
+"<div style="display: flex; flex-direction: column;">
+<div style="display: flex; flex-direction: column;">
+<div>
+<div style="display: flex; align-items: center; gap: 6px; padding: 3px 0px; font-size: 12px; line-height: 1.3; color: var(--text-primary);">
+<span style="flex: 1 1 auto; min-width: 0px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none;">Mine</span>
+</div>
+</div>
+<div>
+<div style="display: flex; align-items: center; gap: 6px; margin: 2px 0px; font-size: 10px; color: var(--text-tertiary);">
+<span style="flex: 1 1 auto; height: 1px; background: var(--border-hairline);">
+</span>
+<span>Saved</span>
+<span style="flex: 1 1 auto; height: 1px; background: var(--border-hairline);">
+</span>
+</div>
+<div style="display: flex; align-items: center; gap: 6px; padding: 3px 0px; font-size: 12px; line-height: 1.3; color: var(--text-primary);">
+<span style="flex: 1 1 auto; min-width: 0px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none;">Theirs</span>
+<span title="API connection: live:3" style="flex-shrink: 0; font-size: 9px; font-family: var(--font-family-mono); padding: 1px 4px; border-radius: 3px; background: var(--badge-bg, rgba(127,127,127,0.18)); color: var(--text-tertiary); letter-spacing: 0.02em;">API</span>
+</div>
+</div>
+</div>
+<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-hairline); font-size: 11px; color: var(--text-tertiary);">1 change since last save.</div>
+</div>"
+`;
+
+exports[`with no contributed props > the Shop document menu (landscape) 1`] = `
+"<div data-testid="shop-document-scrim" aria-hidden="true" style="position: absolute; inset: 0px; background: rgba(27, 26, 23, 0.22); z-index: 50;">
+</div>
+<div data-testid="shop-document-panel" style="position: absolute; top: max(12px, calc(env(safe-area-inset-top) + 8px)); left: calc(env(safe-area-inset-left, 0px) + 16px); width: 288px; background: var(--surface-card); border-radius: var(--radius-hud); box-shadow: rgba(27, 26, 23, 0.5) 0px 18px 48px -14px; border: 1px solid var(--shop-hairline-2); z-index: 51; overflow: hidden auto; max-height: 316px;">
+<div style="display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--shop-hairline-2);">
+<svg width="16" height="16" aria-hidden="true" viewBox="-50 -50 100 100" fill="none" stroke="var(--shop-accent)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+</svg>
+<span style="font-family: var(--font-family-ui); font-size: 15px; font-weight: 700; color: var(--shop-text); overflow-wrap: break-word; word-break: break-word;">A.hew</span>
+</div>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+</svg>
+</span>Open…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+</svg>
+</span>Open from desktop…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+</svg>
+</span>Recent models…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+</svg>
+</span>Save a copy (.hew)</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+</svg>
+</span>Print…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+</svg>
+</span>View in AR…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border: medium; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+</svg>
+</span>Use full editor</button>
+</div>"
+`;
+
+exports[`with no contributed props > the Shop document menu (portrait) 1`] = `
+"<div data-testid="shop-document-scrim" aria-hidden="true" style="position: absolute; inset: 0px; background: rgba(27, 26, 23, 0.22); z-index: 50;">
+</div>
+<div data-testid="shop-document-panel" style="position: absolute; top: max(12px, calc(env(safe-area-inset-top) + 8px)); left: 12px; width: 288px; background: var(--surface-card); border-radius: var(--radius-hud); box-shadow: rgba(27, 26, 23, 0.5) 0px 18px 48px -14px; border: 1px solid var(--shop-hairline-2); z-index: 51; overflow: hidden;">
+<div style="display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--shop-hairline-2);">
+<svg width="16" height="16" aria-hidden="true" viewBox="-50 -50 100 100" fill="none" stroke="var(--shop-accent)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+</svg>
+<span style="font-family: var(--font-family-ui); font-size: 15px; font-weight: 700; color: var(--shop-text); overflow-wrap: break-word; word-break: break-word;">A.hew</span>
+</div>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+</svg>
+</span>Open…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+</svg>
+</span>Open from desktop…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+</svg>
+</span>Recent models…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+</svg>
+</span>Save a copy (.hew)</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+</svg>
+</span>Print…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border-top: medium; border-right: medium; border-bottom: 1px solid var(--shop-hairline-2); border-left: medium; border-image: none; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+</svg>
+</span>View in AR…</button>
+<button type="button" style="display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0px 16px; background: none; border: medium; font-family: var(--font-family-ui); font-size: 15px; font-weight: 500; color: var(--shop-text); cursor: pointer; text-align: left;">
+<span aria-hidden="true" style="color: var(--shop-text-muted); display: flex; flex-shrink: 0;">
+<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+</svg>
+</span>Use full editor</button>
+</div>"
+`;
+
+exports[`with no contributed props > the Shop settings menu (landscape) 1`] = `
+"<div data-testid="shop-settings-scrim" aria-hidden="true" style="position: absolute; inset: 0px; background: rgba(27, 26, 23, 0.22); z-index: 50;">
+</div>
+<div data-testid="shop-settings-panel" style="position: absolute; top: max(12px, calc(env(safe-area-inset-top) + 8px)); right: calc(env(safe-area-inset-right, 0px) + 16px); width: 288px; background: var(--surface-card); border-radius: var(--radius-hud); box-shadow: rgba(27, 26, 23, 0.5) 0px 18px 48px -14px; border: 1px solid var(--shop-hairline-2); z-index: 51; overflow: hidden auto; max-height: 316px;">
+<div style="padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; background: var(--shop-eyebg);">
+<span style="font-family: var(--font-family-ui); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--shop-text-faint);">SETTINGS</span>
+<button type="button" aria-label="Units" style="display: flex; align-items: center; justify-content: space-between; height: 40px; width: 100%; background: none; border: medium; cursor: pointer; padding: 0px;">
+<span style="font-family: var(--font-family-ui); font-size: 14px; font-weight: 500; color: var(--shop-text);">Units</span>
+<span style="display: flex; align-items: center; gap: 6px; font-family: var(--font-family-mono); font-size: 13px; font-weight: 600; color: var(--shop-accent-text);">Meters<svg width="13" height="13" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+</svg>
+</span>
+</button>
+<div style="display: flex; align-items: center; justify-content: space-between; height: 40px;">
+<span style="font-family: var(--font-family-ui); font-size: 14px; font-weight: 500; color: var(--shop-text);">Theme</span>
+<div style="display: flex; gap: 2px; background: var(--shop-eyebg); border-radius: 9px; padding: 3px;">
+<button type="button" aria-pressed="true" style="font-family: var(--font-family-ui); font-size: 12px; font-weight: 600; color: var(--shop-on-accent); background: var(--shop-accent-fill); border: medium; border-radius: 7px; padding: 7px 11px; cursor: pointer;">System</button>
+<button type="button" aria-pressed="false" style="font-family: var(--font-family-ui); font-size: 12px; font-weight: 500; color: var(--shop-text-muted); background: none; border: medium; border-radius: 7px; padding: 7px 11px; cursor: pointer;">Light</button>
+<button type="button" aria-pressed="false" style="font-family: var(--font-family-ui); font-size: 12px; font-weight: 500; color: var(--shop-text-muted); background: none; border: medium; border-radius: 7px; padding: 7px 11px; cursor: pointer;">Dark</button>
+</div>
+</div>
+</div>
+<div style="padding: 10px 16px 12px; border-top: 1px solid var(--shop-hairline-2);">
+<span style="font-family: var(--font-family-ui); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--shop-text-faint);">GESTURES</span>
+<div style="font-family: var(--font-family-ui); font-size: 12px; line-height: 1.7; color: var(--shop-text-muted); margin-top: 4px;">Tap a part — its size · Double-tap — zoom · Hold — isolate<br>One finger orbits · Two fingers pan · Pinch zooms</div>
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the Shop settings menu (portrait) 1`] = `
+"<div data-testid="shop-settings-scrim" aria-hidden="true" style="position: absolute; inset: 0px; background: rgba(27, 26, 23, 0.22); z-index: 50;">
+</div>
+<div data-testid="shop-settings-panel" style="position: absolute; top: max(12px, calc(env(safe-area-inset-top) + 8px)); right: 12px; width: 288px; background: var(--surface-card); border-radius: var(--radius-hud); box-shadow: rgba(27, 26, 23, 0.5) 0px 18px 48px -14px; border: 1px solid var(--shop-hairline-2); z-index: 51; overflow: hidden;">
+<div style="padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; background: var(--shop-eyebg);">
+<span style="font-family: var(--font-family-ui); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--shop-text-faint);">SETTINGS</span>
+<button type="button" aria-label="Units" style="display: flex; align-items: center; justify-content: space-between; height: 40px; width: 100%; background: none; border: medium; cursor: pointer; padding: 0px;">
+<span style="font-family: var(--font-family-ui); font-size: 14px; font-weight: 500; color: var(--shop-text);">Units</span>
+<span style="display: flex; align-items: center; gap: 6px; font-family: var(--font-family-mono); font-size: 13px; font-weight: 600; color: var(--shop-accent-text);">Meters<svg width="13" height="13" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+</svg>
+</span>
+</button>
+<div style="display: flex; align-items: center; justify-content: space-between; height: 40px;">
+<span style="font-family: var(--font-family-ui); font-size: 14px; font-weight: 500; color: var(--shop-text);">Theme</span>
+<div style="display: flex; gap: 2px; background: var(--shop-eyebg); border-radius: 9px; padding: 3px;">
+<button type="button" aria-pressed="true" style="font-family: var(--font-family-ui); font-size: 12px; font-weight: 600; color: var(--shop-on-accent); background: var(--shop-accent-fill); border: medium; border-radius: 7px; padding: 7px 11px; cursor: pointer;">System</button>
+<button type="button" aria-pressed="false" style="font-family: var(--font-family-ui); font-size: 12px; font-weight: 500; color: var(--shop-text-muted); background: none; border: medium; border-radius: 7px; padding: 7px 11px; cursor: pointer;">Light</button>
+<button type="button" aria-pressed="false" style="font-family: var(--font-family-ui); font-size: 12px; font-weight: 500; color: var(--shop-text-muted); background: none; border: medium; border-radius: 7px; padding: 7px 11px; cursor: pointer;">Dark</button>
+</div>
+</div>
+</div>
+<div style="padding: 10px 16px 12px; border-top: 1px solid var(--shop-hairline-2);">
+<span style="font-family: var(--font-family-ui); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--shop-text-faint);">GESTURES</span>
+<div style="font-family: var(--font-family-ui); font-size: 12px; line-height: 1.7; color: var(--shop-text-muted); margin-top: 4px;">Tap a part — its size · Double-tap — zoom · Hold — isolate<br>One finger orbits · Two fingers pan · Pinch zooms</div>
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the command palette 1`] = `
+"<div style="position: fixed; inset: 0px; background: var(--backdrop-dim); backdrop-filter: blur(8px); z-index: 500; display: flex; justify-content: center; padding-top: 70px;">
+<div role="dialog" aria-modal="true" aria-label="Command palette" style="width: 550px; max-height: 70vh; display: flex; flex-direction: column; background: var(--surface-window); border: 1px solid var(--border-strong); border-radius: var(--radius-palette); box-shadow: var(--shadow-palette); overflow: hidden;">
+<div style="display: flex; align-items: center; gap: var(--space-4); padding: var(--space-6); border-bottom: 1px solid var(--border-hairline);">
+<span aria-hidden="true" style="color: var(--text-faint); font-size: 15px;">⌕</span>
+<input placeholder="Search tools, actions, help…" aria-label="Search" style="flex: 1 1 0%; border: medium; outline: medium; background: none; font-family: var(--font-family-ui); font-size: 16px; color: var(--text-primary); caret-color: var(--accent-base);" value="zzqx">
+<span style="font-size: var(--font-size-body); color: var(--text-faint); white-space: nowrap;">esc to close</span>
+</div>
+<div style="overflow-y: auto; padding: var(--space-3) 0;">
+<div>
+<div style="font-family: var(--font-family-mono); font-size: var(--font-size-section-header); font-weight: 600; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-section); padding: 8px var(--space-6) 4px;">Model</div>
+<div role="option" aria-selected="true" style="display: flex; align-items: center; gap: var(--space-4); padding: 7px var(--space-6); cursor: pointer; opacity: 1; background: var(--accent-tint-18);">
+<span aria-hidden="true" style="width: 17px; height: 17px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="17" height="17" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<div style="flex: 1 1 0%; min-width: 0px;">
+<div style="font-size: var(--font-size-palette-title); font-weight: 600; color: var(--accent-text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Zzqx</div>
+<div style="font-size: var(--font-size-palette-desc); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">one</div>
+</div>
+</div>
+</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 8px var(--space-6); border-top: 1px solid var(--border-hairline); font-size: var(--font-size-body); color: var(--text-faint);">
+<span>↑ ↓ navigate · ↵ run · esc close</span>
+</div>
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the contextual dock with a hovered region 1`] = `
+"<div class="hew-dock" data-testid="contextual-dock" data-dock-context="sketch" style="opacity: 1; position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch; gap: 3px; padding: 8px 10px; background: var(--surface-overlay); border: 1px solid var(--border-strong); border-radius: var(--radius-dock, 15px); box-shadow: var(--shadow-dock); backdrop-filter: blur(12px);">
+<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding-block: 0px; padding-inline: var(--space-3, 8px) var(--space-5, 11px); border-inline-end: 1px solid var(--border-hairline); margin-inline-end: 3px;">
+<span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 2px; background: var(--axis-blue);">
+</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-dock-chip, 9.5px); font-weight: 600; color: var(--text-section); white-space: nowrap;">SKETCH</span>
+</div>
+<button type="button" data-dock-verb="tool-pushpull" aria-pressed="false" aria-disabled="false" title="Push/Pull" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Push/Pull</span>
+</button>
+<button type="button" data-dock-verb="tool-follow-me" aria-pressed="false" aria-disabled="true" disabled="" title="Follow Me" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 0.4; pointer-events: none; cursor: default; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Follow Me</span>
+</button>
+<button type="button" data-dock-verb="tool-move" aria-pressed="false" aria-disabled="true" disabled="" title="Move" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 0.4; pointer-events: none; cursor: default; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Move</span>
+</button>
+<button type="button" data-dock-verb="tool-rotate" aria-pressed="false" aria-disabled="true" disabled="" title="Rotate" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 0.4; pointer-events: none; cursor: default; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Rotate</span>
+</button>
+<button type="button" data-dock-verb="edit-delete" aria-pressed="false" aria-disabled="true" disabled="" title="Erase" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 0.4; pointer-events: none; cursor: default; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Erase</span>
+</button>
+</div>"
+`;
+
+exports[`with no contributed props > the contextual dock with an object 1`] = `
+"<div class="hew-dock" data-testid="contextual-dock" data-dock-context="object" style="opacity: 1; position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch; gap: 3px; padding: 8px 10px; background: var(--surface-overlay); border: 1px solid var(--border-strong); border-radius: var(--radius-dock, 15px); box-shadow: var(--shadow-dock); backdrop-filter: blur(12px);">
+<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding-block: 0px; padding-inline: var(--space-3, 8px) var(--space-5, 11px); border-inline-end: 1px solid var(--border-hairline); margin-inline-end: 3px;">
+<span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 2px; background: var(--axis-blue);">
+</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-dock-chip, 9.5px); font-weight: 600; color: var(--text-section); white-space: nowrap;">OBJECT</span>
+</div>
+<button type="button" data-dock-verb="tool-pushpull" aria-pressed="false" aria-disabled="false" title="Push/Pull" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Push/Pull</span>
+</button>
+<button type="button" data-dock-verb="tool-move" aria-pressed="false" aria-disabled="false" title="Move" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Move</span>
+</button>
+<button type="button" data-dock-verb="tool-paint" aria-pressed="false" aria-disabled="false" title="Paint" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Paint</span>
+</button>
+<button type="button" data-dock-verb="edit-make-component" aria-pressed="false" aria-disabled="false" title="Make Component" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Make Component</span>
+</button>
+<button type="button" data-dock-verb="save-to-library" aria-pressed="false" aria-disabled="false" title="Save to Library" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Save to Library</span>
+</button>
+<button type="button" data-dock-verb="edit-delete" aria-pressed="false" aria-disabled="false" title="Erase" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Erase</span>
+</button>
+</div>"
+`;
+
+exports[`with no contributed props > the contextual dock with nothing selected 1`] = `
+"<div class="hew-dock" data-testid="contextual-dock" data-dock-context="empty" style="opacity: 1; position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch; gap: 3px; padding: 8px 10px; background: var(--surface-overlay); border: 1px solid var(--border-strong); border-radius: var(--radius-dock, 15px); box-shadow: var(--shadow-dock); backdrop-filter: blur(12px);">
+<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding-block: 0px; padding-inline: var(--space-3, 8px) var(--space-5, 11px); border-inline-end: 1px solid var(--border-hairline); margin-inline-end: 3px;">
+<span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 2px; background: var(--text-section);">
+</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-dock-chip, 9.5px); font-weight: 600; color: var(--text-section); white-space: nowrap;">DRAW</span>
+</div>
+<button type="button" data-dock-verb="tool-rectangle" aria-pressed="false" aria-disabled="false" title="Rectangle" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Rectangle</span>
+</button>
+<button type="button" data-dock-verb="tool-line" aria-pressed="false" aria-disabled="false" title="Line" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Line</span>
+</button>
+<button type="button" data-dock-verb="tool-circle" aria-pressed="false" aria-disabled="false" title="Circle" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Circle</span>
+</button>
+<button type="button" data-dock-verb="tool-arc" aria-pressed="false" aria-disabled="false" title="Arc" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">Arc</span>
+</button>
+<button type="button" data-dock-verb="draw-3d-text" aria-pressed="false" aria-disabled="false" title="3D Text…" style="display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px var(--space-6, 13px); min-width: 60px; border: 1px solid transparent; border-radius: var(--radius-panel-item, 11px); background: none; color: var(--text-secondary); opacity: 1; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="width: 21px; height: 21px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="21" height="21" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="font-size: var(--font-size-dock-label, 11px); font-weight: 400; white-space: nowrap;">3D Text…</span>
+</button>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with Camera open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Orbit</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">O</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Pan</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">H</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Zoom</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Z</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Position Camera</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Walk</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Look Around</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Fly</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Zoom Window</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Zoom Extents</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Parallel Projection</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="position: relative;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Standard Views</span>
+<span class="hew-flip-icon" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">▸</span>
+</div>
+</div>
+</div>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with Draw open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Line</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">L</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Arc</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">A</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Rectangle</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">R</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Circle</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">C</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Polygon</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>3D Text…</span>
+</div>
+</div>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with Edit open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Undo</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Z</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Redo</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+Z</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Cut</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+X</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Copy</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+C</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Paste</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+V</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Paste In Place</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+V</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Paste independent</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Delete</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Del</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Select All</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+A</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Select None</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+A</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Invert Selection</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Lock</span>
+</div>
+<div style="position: relative;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Unlock</span>
+<span class="hew-flip-icon" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">▸</span>
+</div>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Delete Guide Lines</span>
+</div>
+</div>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with File open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>New</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+N</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Open…</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+O</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Save</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+S</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Save As…</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+S</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Import…</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Export…</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Print…</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+P</span>
+</div>
+</div>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with Help open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Report Bug…</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Sent Reports…</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Debug Log</span>
+</div>
+</div>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with Object open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Group</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+G</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Ungroup</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+G</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Make Component</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Make Unique</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Unlink</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Unlink all</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Link identical copies</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Select all copies</span>
+</div>
+<div style="position: relative;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Flip Along</span>
+<span class="hew-flip-icon" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">▸</span>
+</div>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Place Copy</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Explode</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Save Selection to Library…</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Union</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Subtract</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Intersect</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Make Solid…</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Model Health…</span>
+</div>
+</div>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with Tools open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Select</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Spc</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Eraser</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">E</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Paint</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">B</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Position Texture</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Move</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">M</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Rotate</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Q</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Scale</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">S</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Flip</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Push/Pull</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">P</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Follow Me</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Offset</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">F</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Slice</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Edit Vertex</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Tape Measure</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">T</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Protractor</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Dimension</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Text</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Drawing Axes</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Section Plane</span>
+</div>
+</div>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with View open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">✓</span>Axes</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Part Axes</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Reset Drawing Axes</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">✓</span>Grid</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">✓</span>Guides</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Tangent Edges</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-faint, #666); cursor: default; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Section Cut</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>X-ray</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Wireframe</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Compact Tool Rail</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">✓</span>Tray</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">✓</span>Contextual Dock</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">✓</span>Model Info</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+I</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Object Info</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+O</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">✓</span>Materials</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+C</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Components</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+M</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Tags</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+T</span>
+</div>
+<div style="height: 1px; background: var(--border-hairline, #444); margin: 4px 0px;">
+</div>
+<div style="position: relative;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px;" aria-hidden="true">
+</span>Scenes</span>
+<span class="hew-flip-icon" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">▸</span>
+</div>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Changes</span>
+</div>
+</div>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the menu bar with a Window menu open 1`] = `
+"<div style="display: flex; align-items: center; height: 33px; background: var(--surface-bar, #1e1e1e); border-bottom: 1px solid var(--border-hairline, #3a3a3a); flex-shrink: 0; user-select: none; gap: 0px; position: relative;" data-testid="menu-bar">
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">File</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Edit</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Object</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">View</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Camera</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Draw</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Tools</button>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--accent-text-on-tint, #fff); background: var(--accent-tint-15, #3a5e9e); cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Window</button>
+<div style="position: absolute; top: 100%; inset-inline-start: 0px; min-width: 180px; background: var(--surface-overlay, #2a2a2a); backdrop-filter: blur(12px); border: 1px solid var(--border-strong, #4a4a4a); border-radius: 0 0 var(--radius-control, 4px) var(--radius-control, 4px); box-shadow: var(--shadow-dock, 0 4px 12px rgba(0,0,0,0.5)); z-index: 1000; padding-top: 4px; padding-bottom: 4px;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 5px 16px; font-size: var(--font-size-menu-item, 13px); color: var(--text-secondary, #ddd); cursor: pointer; font-family: var(--font-family-ui); gap: 32px; white-space: nowrap; background: none;">
+<span style="display: flex; align-items: center; gap: 6px;">
+<span style="width: 12px; font-size: 10px; color: var(--accent-base, #7aaaee);">
+</span>Library</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 11px); color: var(--text-faint, #888); white-space: nowrap; direction: ltr; unicode-bidi: isolate;">Ctrl+Shift+L</span>
+</div>
+</div>
+</div>
+<div style="position: relative; height: 100%;">
+<button style="padding: 0px 12px; height: 100%; display: flex; align-items: center; font-size: var(--font-size-menu-item, 13px); color: var(--text-tertiary, #ccc); background: none; cursor: pointer; border: medium; font-family: var(--font-family-ui); white-space: nowrap; border-radius: var(--radius-control, 0);">Help</button>
+</div>
+<div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: var(--space-2, 6px); font-family: var(--font-family-ui); pointer-events: none; white-space: nowrap; overflow: hidden; max-width: 50%;">
+<span style="font-size: var(--font-size-titlebar-filename, 13px); font-weight: 600; color: var(--text-primary, #eee); overflow: hidden; text-overflow: ellipsis;">Untitled</span>
+</div>
+<div style="flex: 1 1 0%;">
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the tool rail (narrow=false) 1`] = `
+"<div role="complementary" aria-label="Tool rail" style="width: 172px; flex-shrink: 0; background: var(--surface-panel); border-inline-end: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 3px; padding: var(--space-5) var(--space-4); overflow-y: auto;">
+<button type="button" aria-label="Compact tool rail" aria-expanded="true" title="Compact tool rail" style="align-self: flex-end; display: flex; padding: 2px; border-radius: var(--radius-control); border: medium; cursor: pointer; color: var(--text-faint); background: none; margin-bottom: var(--space-3, 8px);">
+<span aria-hidden="true" style="width: 18px; height: 18px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="18" height="18" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button aria-label="Search tools, actions, help" style="display: flex; align-items: center; gap: var(--space-3, 8px); width: 100%; margin: 0 0 var(--space-3, 8px); padding: 6px var(--space-4, 9px); background: var(--surface-input, #14161a); border: 1px solid var(--border-hairline, #3a3a3a); border-radius: 9px; cursor: pointer; font-family: var(--font-family-ui);">
+<span aria-hidden="true" style="color: var(--text-faint, #888); font-size: 13px;">⌕</span>
+<span style="flex: 1 1 0%; text-align: start; font-size: 12.5px; color: var(--text-faint, #888); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Search…</span>
+<span style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd, 10px); font-weight: 600; color: var(--kbd-text, #9aa3b0); background: var(--kbd-bg, rgba(255,255,255,0.07)); border: 1px solid var(--kbd-border, rgba(255,255,255,0.08)); border-radius: var(--radius-kbd, 4px); padding: 1.5px 5px; flex-shrink: 0;">Ctrl K</span>
+</button>
+<div role="radiogroup" aria-label="Tools" style="display: flex; flex-direction: column; gap: 3px;">
+<div>
+<div style="font-family: var(--font-family-mono); font-size: var(--font-size-section-header); font-weight: 600; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-section); padding: 12px var(--space-4) 6px;">Draw</div>
+<button type="button" role="radio" aria-checked="true" aria-label="Select" title="Select (Spc)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 600; color: var(--accent-text-on-tint); background: var(--accent-tint-15); box-shadow: inset 2px 0 0 var(--accent-base);">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Select</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-active-text); background: var(--kbd-active-bg); border: 1px solid transparent;">Spc</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Line" title="Line (L)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Line</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">L</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Rectangle" title="Rectangle (R)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Rectangle</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">R</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Circle" title="Circle (C)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Circle</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">C</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Polygon" title="Polygon" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Polygon</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Arc" title="Arc (A)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Arc</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">A</span>
+</button>
+</div>
+<div>
+<div style="font-family: var(--font-family-mono); font-size: var(--font-size-section-header); font-weight: 600; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-section); padding: 12px var(--space-4) 6px;">Modify</div>
+<button type="button" role="radio" aria-checked="false" aria-label="Push/Pull" title="Push/Pull (P)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Push/Pull</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">P</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Follow Me" title="Follow Me" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Follow Me</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Offset" title="Offset (F)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Offset</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">F</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Move" title="Move (M)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Move</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">M</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Rotate" title="Rotate (Q)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Rotate</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">Q</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Scale" title="Scale (S)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Scale</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">S</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Flip" title="Flip" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Flip</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Eraser" title="Eraser (E)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Eraser</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">E</span>
+</button>
+</div>
+<div>
+<div style="font-family: var(--font-family-mono); font-size: var(--font-size-section-header); font-weight: 600; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-section); padding: 12px var(--space-4) 6px;">Inspect</div>
+<button type="button" role="radio" aria-checked="false" aria-label="Tape Measure" title="Tape Measure (T)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Tape Measure</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">T</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Dimension" title="Dimension" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Dimension</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Paint" title="Paint (B)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Paint</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">B</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Section Plane" title="Section Plane" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Section Plane</span>
+</button>
+</div>
+</div>
+<div>
+<div style="font-family: var(--font-family-mono); font-size: var(--font-size-section-header); font-weight: 600; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-section); padding: 12px var(--space-4) 6px;">Library</div>
+<button type="button" aria-pressed="false" aria-label="Library" title="Library (Shift+L)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+<span style="flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Library</span>
+<span class="hew-ltr" style="font-family: var(--font-family-mono); font-size: var(--font-size-kbd); font-weight: 600; line-height: 1; padding: 1.5px 5px; border-radius: var(--radius-kbd); white-space: nowrap; color: var(--kbd-text); background: var(--kbd-bg); border: 1px solid var(--kbd-border);">Shift+L</span>
+</button>
+</div>
+</div>"
+`;
+
+exports[`with no contributed props > the tool rail (narrow=true) 1`] = `
+"<div role="complementary" aria-label="Tool rail" style="width: 34px; flex-shrink: 0; background: var(--surface-panel); border-inline-end: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 3px; padding: var(--space-5) var(--space-4); overflow-y: auto;">
+<button type="button" aria-label="Expand tool rail" aria-expanded="false" title="Expand tool rail" style="align-self: center; display: flex; padding: 2px; border-radius: var(--radius-control); border: medium; cursor: pointer; color: var(--text-faint); background: none; margin-bottom: var(--space-3, 8px);">
+<span aria-hidden="true" style="width: 18px; height: 18px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="18" height="18" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" aria-label="Search tools, actions, help" title="Search tools, actions, help (Ctrl K)" style="display: flex; align-items: center; padding: 5px calc(var(--space-4) - 1px); margin: 0 0 var(--space-3, 8px); width: 100%; border-radius: var(--radius-control); border: 1px solid var(--border-hairline); cursor: pointer; color: var(--text-faint); background: var(--surface-input);">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<div role="radiogroup" aria-label="Tools" style="display: flex; flex-direction: column; gap: 3px;">
+<div>
+<div aria-hidden="true" data-rail-divider="Draw" style="border-top: 1px solid var(--border-hairline); margin: 8px var(--space-4);">
+</div>
+<button type="button" role="radio" aria-checked="true" aria-label="Select" title="Select (Spc)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 600; color: var(--accent-text-on-tint); background: var(--accent-tint-15); box-shadow: inset 2px 0 0 var(--accent-base);">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Line" title="Line (L)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Rectangle" title="Rectangle (R)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Circle" title="Circle (C)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Polygon" title="Polygon" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Arc" title="Arc (A)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+</div>
+<div>
+<div aria-hidden="true" data-rail-divider="Modify" style="border-top: 1px solid var(--border-hairline); margin: 8px var(--space-4);">
+</div>
+<button type="button" role="radio" aria-checked="false" aria-label="Push/Pull" title="Push/Pull (P)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Follow Me" title="Follow Me" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Offset" title="Offset (F)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Move" title="Move (M)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Rotate" title="Rotate (Q)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Scale" title="Scale (S)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Flip" title="Flip" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Eraser" title="Eraser (E)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+</div>
+<div>
+<div aria-hidden="true" data-rail-divider="Inspect" style="border-top: 1px solid var(--border-hairline); margin: 8px var(--space-4);">
+</div>
+<button type="button" role="radio" aria-checked="false" aria-label="Tape Measure" title="Tape Measure (T)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Dimension" title="Dimension" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Paint" title="Paint (B)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Section Plane" title="Section Plane" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+</div>
+</div>
+<div>
+<div aria-hidden="true" data-rail-divider="Library" style="border-top: 1px solid var(--border-hairline); margin: 8px var(--space-4);">
+</div>
+<button type="button" aria-pressed="false" aria-label="Library" title="Library (Shift+L)" style="display: flex; align-items: center; gap: var(--space-4); padding: 6px var(--space-4); border-radius: var(--radius-control); border: medium; width: 100%; text-align: start; cursor: pointer; font-family: var(--font-family-ui); font-size: var(--font-size-tool-row); font-weight: 400; color: var(--text-secondary); background: none; box-shadow: none;">
+<span aria-hidden="true" style="width: 16px; height: 16px; display: block; overflow: hidden; flex-shrink: 0;">
+<svg fill="currentColor" width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+</svg>
+</span>
+</button>
+</div>
+</div>"
+`;

@@ -8,7 +8,8 @@ import { BOOT_HASH_LITERAL, BOOT_PROBE_SOURCE } from './bootProbe'
 export const REALM_CSP =
   `default-src 'none'; script-src blob: 'sha256-${BOOT_HASH_LITERAL}' 'wasm-unsafe-eval'; ` +
   `worker-src blob:; style-src blob: 'unsafe-inline'; img-src blob: data:; font-src blob: data:; ` +
-  `media-src blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`
+  `media-src blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; ` +
+  `webrtc 'block'`
 
 export type RealmMode = 'background' | 'surface'
 

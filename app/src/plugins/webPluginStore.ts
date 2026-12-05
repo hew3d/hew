@@ -50,6 +50,12 @@
  * Every change runs under the Web Lock `hew-plugins`, so two tabs cannot
  * interleave; with no Web Locks a change is refused.
  *
+ * A store's first `list()` also sweeps: `plugin-data/<id>/` and the
+ * `hew.plugin.<id>/` keys of every id with no folder in `plugins/` are
+ * removed and logged (`sweep`). It runs only under the lock, after a
+ * recovery that finished, and removes nothing unless everything it looks at
+ * could be read and no swap is left unfinished.
+ *
  * Dependencies are injected so the tests run on an in-memory file system.
  */
 
@@ -94,6 +100,9 @@ export interface WebPluginDeps {
   hewVersion?: () => string
   /** The lock manager (production: `navigator.locks`); null for none. */
   locks?: LockProvider | null
+  /** Where the store says what it removed on its own (production: the
+   *  console). */
+  log?: (message: string) => void
 }
 
 /** The part of `navigator.locks` the store uses. */
@@ -148,8 +157,9 @@ export interface WebPluginStore {
    *  add, in the kernel's own words (`plugin_grant_lines`): nothing for a
    *  change that only takes away. */
   grantLines(id: string, grant: string[], optional: string[]): Promise<{ added: PermissionLine[]; warnings: string[] }>
-  /** One package file by served path. */
-  readFile(id: string, rel: string): Promise<Uint8Array>
+  /** One package file by served path. With `maxBytes`, a larger one is
+   *  refused `package_too_large` by its size, without being read. */
+  readFile(id: string, rel: string, maxBytes?: number): Promise<Uint8Array>
   onChanged(fn: () => void): () => void
   /** The same four calls the module exports, on this store's file system,
    *  channel and lock. */
@@ -276,6 +286,10 @@ class Unreadable extends Error {
   constructor(
     message: string,
     readonly incomplete = false,
+    /** Set when the record reads and only the stored manifest is refused,
+     *  as after a rule became stricter: such a plugin may be installed over,
+     *  keeping this record's settings and the saved data. */
+    readonly replaceable: Installed | null = null,
   ) {
     super(message)
   }
@@ -370,6 +384,56 @@ async function hasRecord(dir: FileSystemDirectoryHandle): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** The folder `name` in `parent`, or null when there is none. Unlike
+ *  `subdir`, any other failure throws. */
+async function dirIfPresent(parent: FileSystemDirectoryHandle, name: string): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    return await parent.getDirectoryHandle(name)
+  } catch (e) {
+    if (isNotFound(e)) return null
+    throw e
+  }
+}
+
+async function entriesOf(dir: FileSystemDirectoryHandle): Promise<[string, FileSystemHandle][]> {
+  const out: [string, FileSystemHandle][] = []
+  for await (const entry of dir.entries()) out.push(entry as [string, FileSystemHandle])
+  return out
+}
+
+/** Whether a record's bytes parse as a JSON object. */
+function isRecordObject(bytes: Uint8Array | null): boolean {
+  if (bytes === null) return false
+  try {
+    const value: unknown = JSON.parse(decoder.decode(bytes))
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a swap is unfinished: an entry of `.staging/` holds the swap's
+ * intent marker, a `previous/`, or is a `.old` copy with anything in it,
+ * while its plugin folder is missing or has no record. Every read throws on
+ * failure.
+ */
+async function swapUnfinished(plugins: FileSystemDirectoryHandle): Promise<boolean> {
+  const staging = await dirIfPresent(plugins, STAGING)
+  if (staging === null) return false
+  for (const [name, handle] of await entriesOf(staging)) {
+    const id = /^(.+)-[0-9a-f]{32}(\..*)?$/.exec(name)?.[1]
+    if (handle.kind !== 'directory' || id === undefined || !validPluginId(id)) continue
+    const entry = await dirIfPresent(staging, name)
+    if (entry === null) continue
+    const inside = (await entriesOf(entry)).map(([n]) => n)
+    if (!inside.includes(SWAP_INTENT) && !inside.includes(PREVIOUS) && !(name.endsWith('.old') && inside.length > 0)) continue
+    const home = await dirIfPresent(plugins, id)
+    if (home === null || !isRecordObject(await readOptional(home, INSTALLED_FILE))) return true
+  }
+  return false
 }
 
 /** A file's bytes, or null when there is none. */
@@ -699,6 +763,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
     deps.token ??
     (() => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''))
   const hewVersion = deps.hewVersion ?? appVersionString
+  const log = deps.log ?? ((message: string) => console.info(message))
   const listeners = new Set<() => void>()
   const pendings = new Map<string, Pending>()
 
@@ -726,7 +791,9 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
   // One change at a time, across tabs: every step below reads what an
   // earlier one wrote. Reads without Web Locks still queue within this tab.
   let tail: Promise<unknown> = Promise.resolve()
-  function run<T>(mutating: boolean, fn: () => Promise<T>): Promise<T> {
+  // `recovered` is whether the recovery before `fn` finished under the lock;
+  // false without Web Locks, where none runs.
+  function run<T>(mutating: boolean, fn: (recovered: boolean) => Promise<T>): Promise<T> {
     const locks = locksOf()
     let out: Promise<T>
     if (locks === null) {
@@ -738,20 +805,18 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
           ),
         )
       }
-      out = tail.then(fn, fn)
+      const unlocked = (): Promise<T> => fn(false)
+      out = tail.then(unlocked, unlocked)
       tail = out.catch(() => undefined)
     } else {
-      out = locks.request(LOCK_NAME, async () => {
-        await recover()
-        return fn()
-      })
+      out = locks.request(LOCK_NAME, async () => fn(await recover()))
     }
     return out.catch((e) => {
       throw toPluginError(e)
     })
   }
   const serial = <T>(fn: () => Promise<T>): Promise<T> => run(true, fn)
-  const reading = <T>(fn: () => Promise<T>): Promise<T> => run(false, fn)
+  const reading = <T>(fn: (recovered: boolean) => Promise<T>): Promise<T> => run(false, fn)
 
   const pluginsDir = async (create: boolean): Promise<FileSystemDirectoryHandle | null> =>
     subdir(await opfsRoot(), PLUGINS_DIR, create)
@@ -760,12 +825,13 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
    *  whose `.old` copy holds a complete one, and the swap's intent marker,
    *  gets that copy back. Best effort; a folder with no record and no such
    *  copy is left as it is, and no copy is removed but the one restored from
-   *  (and, then, the id's other leftovers). */
-  async function recover(): Promise<void> {
+   *  (and, then, the id's other leftovers). False when a step failed; a true
+   *  answer does not say that every folder could be restored. */
+  async function recover(): Promise<boolean> {
     try {
       const plugins = await pluginsDir(false)
       const staging = plugins === null ? null : await subdir(plugins, STAGING, false)
-      if (plugins === null || staging === null) return
+      if (plugins === null || staging === null) return true
       const olds = new Map<string, string[]>()
       for await (const [name, handle] of staging.entries()) {
         const m = /^(.+)-[0-9a-f]{32}\.old$/.exec(name)
@@ -783,8 +849,10 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
           break
         }
       }
+      return true
     } catch {
       /* a failed recovery changes nothing; the next locked call tries again */
+      return false
     }
   }
 
@@ -821,7 +889,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
     try {
       manifest = JSON.parse((await deps.wasm()).plugin_manifest_parse(text)) as PluginManifest
     } catch (e) {
-      throw new Unreadable(toPluginError(e).message)
+      throw new Unreadable(toPluginError(e).message, false, installed)
     }
     if (manifest.id !== id) throw new Unreadable(`its manifest names "${manifest.id}"`)
     return { installed, manifest }
@@ -837,10 +905,13 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
 
   /** Ids whose folder holds no record at all. */
   const incomplete = new Set<string>()
+  /** The records of ids whose stored manifest alone is refused. */
+  const refusedManifest = new Map<string, Installed>()
 
   async function listNow(): Promise<Listed[]> {
     const plugins = await pluginsDir(false)
     incomplete.clear()
+    refusedManifest.clear()
     if (plugins === null) return []
     const out: Listed[] = []
     for (const id of await ids(plugins)) {
@@ -861,6 +932,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       } catch (e) {
         if (!(e instanceof Unreadable)) throw e
         if (e.incomplete) incomplete.add(id)
+        if (e.replaceable !== null) refusedManifest.set(id, e.replaceable)
         out.push({ kind: 'unreadable', id, reason: e.message })
       }
     }
@@ -928,7 +1000,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       await clearStaging(plugins, id, true)
     }
     if (storage !== null) {
-      const prefix = `${KEY_PREFIX}${id}.`
+      const prefix = `${KEY_PREFIX}${id}/`
       const keys: string[] = []
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i)
@@ -936,6 +1008,73 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       }
       for (const k of keys) storage.removeItem(k)
     }
+  }
+
+  /** Set once a sweep has finished. */
+  let swept = false
+
+  /**
+   * Removes what ids with no folder in `plugins/` left behind: their
+   * `plugin-data/<id>/` and their `hew.plugin.<id>/` keys, one log line for
+   * each id. Called only under the lock, after a recovery that finished.
+   *
+   * Everything is read before anything is removed, and a read that fails, a
+   * `plugins/` that is not there (which is not an empty store) or an
+   * unfinished swap removes nothing; the next `list()` tries again. Any
+   * entry of `plugins/` named like a plugin keeps that id's data, whether
+   * its record can be understood or is missing. It never throws.
+   */
+  async function sweep(): Promise<void> {
+    if (swept) return
+    const data = new Set<string>()
+    const keys = new Map<string, string[]>()
+    let dataRoot: FileSystemDirectoryHandle | null
+    try {
+      const root = await opfsRoot()
+      const plugins = await dirIfPresent(root, PLUGINS_DIR)
+      if (plugins === null) return
+      const present = new Set<string>()
+      for (const [name, handle] of await entriesOf(plugins)) {
+        if (!validPluginId(name)) continue
+        present.add(name)
+        if (handle.kind !== 'directory') continue
+        // The record is read only to learn that it can be.
+        const folder = await dirIfPresent(plugins, name)
+        if (folder !== null) await readOptional(folder, INSTALLED_FILE)
+      }
+      if (await swapUnfinished(plugins)) return
+      dataRoot = await dirIfPresent(root, DATA_DIR)
+      if (dataRoot !== null) {
+        for (const [name, handle] of await entriesOf(dataRoot)) {
+          if (handle.kind === 'directory' && validPluginId(name) && !present.has(name)) data.add(name)
+        }
+      }
+      if (storage !== null) {
+        for (let i = 0; i < storage.length; i++) {
+          const key = storage.key(i)
+          if (key === null || !key.startsWith(KEY_PREFIX)) continue
+          const slash = key.indexOf('/', KEY_PREFIX.length)
+          if (slash < 0) continue
+          const id = key.slice(KEY_PREFIX.length, slash)
+          if (validPluginId(id) && !present.has(id)) keys.set(id, [...(keys.get(id) ?? []), key])
+        }
+      }
+    } catch {
+      log('Leftover plugin data was left in place: the plugin store could not be read.')
+      return
+    }
+    let finished = true
+    for (const id of [...new Set([...data, ...keys.keys()])].sort()) {
+      try {
+        if (dataRoot !== null && data.has(id)) await removeIn(dataRoot, id)
+        for (const key of keys.get(id) ?? []) storage?.removeItem(key)
+        log(`Removed the saved data of "${id}", which is not installed.`)
+      } catch {
+        finished = false
+        log(`Hew could not clear everything "${id}" left behind; it will try again.`)
+      }
+    }
+    swept = finished
   }
 
   function recordFor(p: Pending, at: number): Installed {
@@ -1014,16 +1153,20 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
     checkCommandNames(manifest, rows)
     const existing = all.find((l) => (l.kind === 'installed' ? l.installed.id : l.id) === id)
     // A record from a newer Hew is refused; a folder with no record at
-    // all is an install that never finished, and is replaced.
-    if (existing?.kind === 'unreadable' && !incomplete.has(id)) throw unreadableError(id, existing.reason)
-    const previous = existing?.kind === 'installed' ? existing : null
+    // all is an install that never finished, and is replaced; a readable
+    // record beside a manifest Hew refuses is updated over.
+    if (existing?.kind === 'unreadable' && !incomplete.has(id) && !refusedManifest.has(id)) {
+      throw unreadableError(id, existing.reason)
+    }
+    const previous = existing?.kind === 'installed' ? existing.installed : (refusedManifest.get(id) ?? null)
+    const previousManifest = existing?.kind === 'installed' ? existing.manifest : null
 
     const consent = JSON.parse(
       wasm.plugin_consent(
         manifestJson,
         sourceJson,
-        previous === null ? undefined : JSON.stringify(previous.installed),
-        previous === null ? undefined : JSON.stringify(previous.manifest),
+        previous === null ? undefined : JSON.stringify(previous),
+        previousManifest === null ? undefined : JSON.stringify(previousManifest),
         undefined,
       ),
     ) as ConsentPayload
@@ -1042,15 +1185,20 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       source,
       consent,
       manifest,
-      previous: previous === null ? null : previous.installed,
-      previousJson: previous === null ? null : JSON.stringify(previous.installed),
+      previous,
+      previousJson: previous === null ? null : JSON.stringify(previous),
       createdAt: now(),
     })
     return { token, consent }
   }
 
   return {
-    list: () => reading(listNow),
+    list: () =>
+      reading(async (recovered) => {
+        const rows = await listNow()
+        if (recovered) await sweep()
+        return rows
+      }),
 
     stageFile: (file) =>
       serial(async () => {
@@ -1089,8 +1237,11 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         wasm.plugin_install_check(JSON.stringify(p.manifest), JSON.stringify(p.source), hewVersion(), JSON.stringify(rows))
         checkCommandNames(p.manifest, rows)
         const nowRow = all.find((l) => (l.kind === 'installed' ? l.installed.id : l.id) === p.id)
-        if (nowRow?.kind === 'unreadable' && !incomplete.has(p.id)) throw unreadableError(p.id, nowRow.reason)
-        const nowJson = nowRow?.kind === 'installed' ? JSON.stringify(nowRow.installed) : null
+        if (nowRow?.kind === 'unreadable' && !incomplete.has(p.id) && !refusedManifest.has(p.id)) {
+          throw unreadableError(p.id, nowRow.reason)
+        }
+        const nowRecord = nowRow?.kind === 'installed' ? nowRow.installed : refusedManifest.get(p.id)
+        const nowJson = nowRecord === undefined ? null : JSON.stringify(nowRecord)
         if (nowJson !== p.previousJson) {
           throw new PluginError('pending_stale', 'This plugin changed while the install was waiting. Start the install again.')
         }
@@ -1292,7 +1443,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         return { added: lines, warnings }
       }),
 
-    readFile: (id, rel) =>
+    readFile: (id, rel, maxBytes) =>
       reading(async () => {
         const segments = checkedRel(rel)
         await installedNow(id)
@@ -1303,11 +1454,15 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
           if (next === null) throw new PluginError('package_path_invalid', `The package holds "${rel}", which is not a file name Hew accepts.`)
           at = next
         }
+        const name = segments[segments.length - 1]
+        let size = 0
         try {
-          return await readFileIn(at, segments[segments.length - 1])
+          if (maxBytes !== undefined) size = (await (await at.getFileHandle(name)).getFile()).size
+          if (maxBytes === undefined || size <= maxBytes) return await readFileIn(at, name)
         } catch {
           throw new PluginError('package_path_invalid', `The package holds "${rel}", which is not a file name Hew accepts.`)
         }
+        throw new PluginError('package_too_large', `"${rel}" is larger than ${maxBytes} bytes.`)
       }),
 
     storage: storageApi,
@@ -1621,6 +1776,14 @@ function makeStorage(ctx: StorageCtx): WebPluginStorage {
 }
 
 let defaultStore: WebPluginStore | null = null
+
+/** The localStorage key of one of a plugin's small settings, `rest`:
+ *  `hew.plugin.<id>/<encoded rest>`. An id holds no `/`, so the id and the
+ *  encoded rest cannot alias another plugin's keys, and purge removes every
+ *  key under `hew.plugin.<id>/`. */
+export function pluginKey(id: string, rest: string): string {
+  return `${KEY_PREFIX}${id}/${encodeURIComponent(rest)}`
+}
 
 /** The store the module-level storage calls use: this tab's file system,
  *  the `hew-plugins` channel and `navigator.locks`. */

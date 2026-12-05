@@ -2028,3 +2028,48 @@ describe('PushPullTool — a locked thing refuses with the Unlock toast', () => 
     expect(onToast).not.toHaveBeenCalled()
   })
 })
+
+describe('PushPullTool — a fillet that cannot follow a push/pull move', () => {
+  it('a blend refusal on commit toasts the Push/Pull wording, not the Fillet tool wording', () => {
+    const scene = makeWasmScene({ facePick: makeFacePick(3n, 4n) })
+    ;(scene.push_pull as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      throw new Error('RadiusTooLarge: the fillet does not fit')
+    })
+    const { tool, onToast, onCommit } = makeTool(scene)
+
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 2, kind: 'endpoint' }), RAY)
+
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(onToast).toHaveBeenCalledWith(
+      "The fillet here doesn't fit after that move. Try a shorter distance.",
+      'RadiusTooLarge',
+    )
+  })
+
+  it('an unlisted blend code on commit gets the rebuild sentence', () => {
+    const scene = makeWasmScene({ facePick: makeFacePick(3n, 4n) })
+    ;(scene.push_pull as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      throw new Error('BlendDegenerate: no valid solid')
+    })
+    const { tool, onToast } = makeTool(scene)
+
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 2, kind: 'endpoint' }), RAY)
+
+    expect(onToast).toHaveBeenCalledWith("The fillet here can't be rebuilt after that move.", 'BlendDegenerate')
+  })
+
+  it('a blend code that keeps its kernel copy still shows that copy', () => {
+    const scene = makeWasmScene({ facePick: makeFacePick(3n, 4n) })
+    ;(scene.push_pull as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      throw new Error('DependentBlend: a fillet runs into this one')
+    })
+    const { tool, onToast } = makeTool(scene)
+
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 2, kind: 'endpoint' }), RAY)
+
+    expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/Change or remove that fillet first/), 'DependentBlend')
+  })
+})

@@ -354,25 +354,28 @@ const levelStyle = (level: ConsoleLine['level']): CSSProperties => ({
   minWidth: '3.5em',
 })
 
-/** Where "Clear view" cut the console: the newest line then showing, and how
- *  many lines had that same time (a line that arrives in the same
- *  millisecond is told apart by count, not by time). */
+/** What "Clear view" cut: the lines showing when it was pressed. The list
+ *  is bounded and a line's clock can move back, so neither the newest time
+ *  nor a count of lines at that time says which lines are old; the lines
+ *  themselves do. Two identical lines at one time are counted, one per
+ *  line cleared. */
 interface ClearedView {
-  at: number
-  ties: number
+  lines: ConsoleLine[]
 }
 
-/** The lines (newest first) that arrived after `cleared`. */
+const lineKey = (l: ConsoleLine): string => JSON.stringify([l.at, l.level, l.text])
+
+/** The lines (newest first) that were not cleared: a line that matches a
+ *  cleared one is hidden once per cleared line, and everything else shows. */
 function afterCleared(list: ConsoleLine[], cleared: ClearedView | null): ConsoleLine[] {
   if (cleared === null) return list
-  const sameTime = list.filter((l) => l.at === cleared.at).length
-  let newAtThatTime = Math.max(0, sameTime - cleared.ties)
+  const left = new Map<string, number>()
+  for (const l of cleared.lines) left.set(lineKey(l), (left.get(lineKey(l)) ?? 0) + 1)
   return list.filter((l) => {
-    if (l.at > cleared.at) return true
-    if (l.at === cleared.at && newAtThatTime > 0) {
-      newAtThatTime--
-      return true
-    }
+    const key = lineKey(l)
+    const n = left.get(key) ?? 0
+    if (n === 0) return true
+    left.set(key, n - 1)
     return false
   })
 }
@@ -386,8 +389,7 @@ function ConsoleTab({ id, data, cleared, setCleared }: { id: string; data: PaneD
   const clear = (): void => {
     const all = list ?? []
     if (all.length === 0) return
-    const at = Math.max(...all.map((l) => l.at))
-    setCleared({ at, ties: all.filter((l) => l.at === at).length })
+    setCleared({ lines: all })
   }
   return (
     <div>

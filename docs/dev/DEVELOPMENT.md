@@ -825,6 +825,17 @@ browser under the `web.probe` policy; `pnpm --dir shells/tauri
 e2e:build:probe` then `e2e:probe` runs them in the desktop webview under
 `desktop.probe`.
 
+**The plugin frame guard.** A preview desktop build registers a Hew-owned
+Tauri plugin (`shells/tauri/src-tauri/src/preview_only/frame_guard.rs`)
+whose init script makes the shell's bridge inert in every frame that is
+not a top document; the realm boot script does the same first in the
+frames Hew makes. Both come from `sdk/plugin/src/frameLock.ts`, and
+`pnpm --dir sdk/plugin build` writes the shell's copy. The bridge test
+(`plugins/examples/hostile/surface-bridge/README.md`) needs one build
+without it: `pnpm --dir shells/tauri e2e:build:probe-unguarded` sets
+`HEW_PROBE_NO_FRAME_GUARD=1`, which `build.rs` accepts only in a debug,
+test-mode preview build.
+
 **Running both builds.** `scripts/verify.sh` and `scripts/verify-full.sh`
 run both on their own; nothing in them skips the production half (the
 browser smoke set narrows which specs run, never which builds). By hand:
@@ -987,6 +998,71 @@ what it is. `box.json` is the one to copy.
 Never shape a row to get a better class. A refusal or a wrong result on a
 real model is what the table is for. Run `scripts/scoreboard.sh`, read the
 comparison, and commit the row and the table together.
+
+### The Push/Pull outcome table
+
+The outcome table says what Push/Pull does on a round or chamfer and on
+the faces beside one, on the scoreboard's models.
+
+```sh
+scripts/pushpull-table.sh
+```
+
+rebuilds every model under `corpus/curves/`, rounds and then chamfers each
+case's edges at 1 mm and 5 mm, and pushes a fixed sample of blend faces
+and of faces beside a blend at several distances, once on a world object
+and once with the model inside a component. It rewrites
+`corpus/curves/PUSHPULL.tsv` and prints what changed since the last run,
+rows that got worse first. `scripts/pushpull-table.sh --check` runs the
+same pushes and fails if the table would change, without writing it. It
+is a Preview build, like the scoreboard, and shares its target directory.
+
+Each row gets one outcome:
+
+| Outcome | Meaning |
+|---|---|
+| `edited` | A blend face was pushed and its blend has the size the push asks for |
+| `removed` | A blend face was pushed and its blend is gone |
+| `carried` | A face beside a blend was pushed and every blend came through at its size |
+| `fallback:<cause>` | The blend could not follow for `<cause>`, and the ordinary push then succeeded |
+| `refused:<code>` | The push was refused and nothing changed |
+| `carried:bystander_lost` | The push carried its blend, but another blend on the object is no longer as it was |
+| `diverged:face_not_moved` | The push reported success, the pushed face is not where the push should have put it, and a plain push of the sharp object builds |
+| `diverged:<other>` | The kernel's routing and the API disagree about the push |
+| `edited:wrong_size` | A blend face was pushed and its blend has some other size |
+| `edited:own_not_found` | A blend face was pushed, the blend count is unchanged, and its blend cannot be found |
+| `changed:others` | A blend face was pushed and another blend changed |
+| `broken` | The harness could not make the call |
+| `skipped` | The row could not be run (no readable size, no locator for the face) |
+| `panic` | The engine panicked |
+
+A row is worse when it moves from `edited`, `removed` or `carried` to
+anything else.
+
+The detail column adds what explains a row:
+
+- `own_size=` is the pushed blend's size after the push.
+- `fits_to_exceeded=` (`yes`, `no`, `no?`, `unknown`) says, for a blend
+  face refused as too large, whether the size asked for is past what the
+  case says fits.
+- `sharp=` is the same push on the object with every blend taken off:
+  `ok`, or `refused:<error>` when the pull is longer than the part allows.
+- `fresh=` is a new blend of the same edges at the same size on that
+  pushed sharp object: `builds`, `named_limit:<limit>`, `obstructed`,
+  `generic:<refusal>` or `n/a:<why>`. A named limit means the refusal is
+  the geometry's; a generic one is the blend engine's to fix.
+- `through_cut=yes` marks a success that came from the through-cut,
+  because a plain push of the sharp object refuses.
+
+The header of `crates/api/tests/pushpull_table.rs` defines the distances
+and the sample.
+
+The script sets `UPDATE_PUSHPULL` for the test: `1` rewrites the table,
+`0` checks it. To time or debug one model, run the test directly with
+`PUSHPULL_ONLY=<model>` and `PUSHPULL_SCRATCH=1`; a filtered run never
+touches the table, and the test refuses `PUSHPULL_ONLY` without
+`PUSHPULL_SCRATCH` so a check cannot pass on one model. `PUSHPULL_TRACE=1`
+prints progress.
 
 ### The determinism golden
 

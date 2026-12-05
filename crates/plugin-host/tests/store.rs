@@ -315,6 +315,12 @@ fn read_file_is_jailed() {
         store::read_file(&dir, ID, "icon.svg", DevMode::Off).unwrap(),
         b"<svg/>"
     );
+    let source = store::file_source(&dir, ID, DevMode::Off).unwrap();
+    assert_eq!(source.read_capped("icon.svg", 6).unwrap(), b"<svg/>");
+    assert!(matches!(
+        source.read_capped("icon.svg", 5),
+        Err(InstallError::PackageTooLarge)
+    ));
     for bad in [
         "../x",
         "files/../installed.json",
@@ -515,6 +521,103 @@ fn unknown_fields_survive_a_rewrite_and_a_newer_record_is_never_rewritten() {
     );
     assert_eq!(std::fs::read(&path).unwrap(), newer, "never rewritten");
     store::uninstall(&dir, ID).expect("it can still be removed");
+}
+
+/// A stored manifest an earlier Hew accepted and this one refuses: its
+/// actions were read as opaque JSON, so they may hold anything.
+fn refuse_stored_manifest(dir: &PluginDir) {
+    let path = dir.root().join(ID).join("hew-plugin.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["contributes"] = json!({ "actions": [{ "id": "open", "shortcut": "Ctrl+R" }] });
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+#[test]
+fn installing_over_a_refused_stored_manifest_keeps_the_record_and_the_data() {
+    const DOC: &str = "3f2c9107-5ed4-40a8-806b-1ec297405d83";
+    for folder in [false, true] {
+        let scratch = Scratch::new("refused-manifest");
+        let dir = scratch.store();
+        let source = if folder {
+            InstallSource::Dir {
+                path: scratch.0.join("source").display().to_string(),
+            }
+        } else {
+            file_source()
+        };
+        let optional = json!({ "optionalPermissions": ["view"] });
+        let pending = store::stage(
+            &dir,
+            package(ID, "1.0.0", optional.clone(), &[]),
+            source.clone(),
+            &running(),
+            1_000,
+        )
+        .unwrap();
+        store::commit(&dir, pending, true, 2_000).unwrap();
+        let grant = |name: &str| plugin_manifest::PermissionName::parse(name).unwrap();
+        store::set_grant(&dir, ID, vec![grant("model.read")], vec![grant("view")]).unwrap();
+        store::set_enabled(&dir, ID, false).unwrap();
+        store::storage_set(&dir, ID, "kept", "yes").unwrap();
+        plugin_host::data::doc_storage_set(&dir, ID, DOC, "doc-key", "also").unwrap();
+
+        refuse_stored_manifest(&dir);
+        let reason = match &store::list(&dir)[0] {
+            Listed::Unreadable { id, reason } if id == ID => reason.clone(),
+            other => panic!("not unreadable: {other:?}"),
+        };
+        assert!(reason.contains("shortcut"), "{reason}");
+
+        let pending = store::stage(
+            &dir,
+            package(ID, "1.0.1", optional.clone(), &[]),
+            source.clone(),
+            &running(),
+            3_000,
+        )
+        .expect("a fixed package stages over it");
+        assert_eq!(
+            pending.consent.update.as_ref().unwrap().from_version,
+            "1.0.0"
+        );
+        let record = store::commit(&dir, pending, true, 4_000)
+            .expect("and installs")
+            .unwrap();
+        assert_eq!(record.version.to_string(), "1.0.1");
+        assert!(!record.enabled, "it stays off");
+        assert_eq!(record.optional_granted, [grant("view")]);
+        assert!(matches!(&store::list(&dir)[0], Listed::Installed { .. }));
+        assert_eq!(
+            store::storage_get(&dir, ID, "kept").unwrap().as_deref(),
+            Some("yes")
+        );
+        assert_eq!(
+            plugin_host::data::doc_storage_get(&dir, ID, DOC, "doc-key")
+                .unwrap()
+                .as_deref(),
+            Some("also")
+        );
+    }
+}
+
+#[test]
+fn a_newer_record_beside_a_refused_manifest_is_still_never_replaced() {
+    let scratch = Scratch::new("newer-and-refused");
+    let dir = scratch.store();
+    install(&dir, package(ID, "1.0.0", json!({}), &[]));
+    refuse_stored_manifest(&dir);
+    let path = dir.root().join(ID).join("installed.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["schema"] = json!(2);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let staged = store::stage(
+        &dir,
+        package(ID, "2.0.0", json!({}), &[]),
+        file_source(),
+        &running(),
+        0,
+    );
+    assert_eq!(staged.unwrap_err().name(), "installed_unreadable");
 }
 
 #[test]

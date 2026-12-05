@@ -1,0 +1,51 @@
+{
+  "manifest": 1, "id": "com.example.shapes", "name": "Shapes", "version": "1.0.0", "api": 1, "main": "main.js",
+  "contributes": {
+    "commands": [
+      {"id": "run", "class": "read_only", "summary": "Runs."},
+      {"id": "marker.add", "class": "mutating", "summary": "Adds a marker.", "label": {"en": "Add marker", "de": "Markierung hinzufügen"}},
+      {"id": "export.csv", "class": "read_only", "summary": "Builds the CSV."}
+    ],
+    "actions": [
+      {"id": "run", "label": "Run", "command": "run"},
+      {"id": "add-marker", "label": {"en": "Add marker", "de": "Markierung hinzufügen"}, "description": "Adds a labeled marker at the selection.", "icon": "icons/marker.svg", "command": "marker.add", "args": {"size": 2, "tags": ["a"]}, "when": "selection.count == 1 && selection.kind in ['object', 'group']"},
+      {"id": "open-main", "label": "Parts", "icon": {"light": "icons/parts.svg", "dark": "icons/parts-dark.svg"}, "command": "ui.open:main", "args": {"tab": "parts"}},
+      {"id": "open-options", "label": "Options", "command": "ui.open:options", "when": "platform != 'shop'"},
+      {"id": "pick", "label": "Pick tool", "command": "tool.activate:pick"},
+      {"id": "pick-toggle", "label": "Pick tool on or off", "command": "tool.toggle:pick"}
+    ],
+    "toolbars": [
+      {"id": "main", "label": "Shapes", "items": ["open-main", "add-marker", "tool:pick"]},
+      {"id": "extras", "label": {"en": "Shapes extras", "ja": "シェイプ"}, "items": ["run", "run"]}
+    ],
+    "menus": {
+      "plugin": ["open-main", "-", "add-marker", {"submenu": "More", "items": ["run", "-", "tool:pick", "open-options"]}, "-", "pick-toggle"],
+      "tools": ["tool:pick"],
+      "file": ["run"],
+      "edit": ["add-marker"],
+      "object": ["add-marker"],
+      "view": ["open-main"],
+      "draw": ["pick"],
+      "camera": ["run"],
+      "window": ["open-main", "open-options"],
+      "help": ["run"],
+      "context": ["add-marker"],
+      "dock": ["add-marker", "run"],
+      "shop.document": ["run", "open-main"],
+      "shop.settings": [{"submenu": {"en": "Shapes"}, "items": ["run"]}]
+    },
+    "windows": [
+      {"id": "main", "title": "Shapes", "html": "ui/index.html", "min": [320, 200], "default": [900, 600]},
+      {"id": "options", "title": {"en": "Options", "de": "Optionen"}, "html": "options.html"}
+    ],
+    "exportFormats": [
+      {"id": "parts-csv", "label": "Parts list (CSV)", "extension": "csv", "command": "export.csv"},
+      {"id": "summary-csv", "label": {"en": "Summary (CSV)"}, "extension": "csv"},
+      {"id": "labels", "label": "Labels (PDF)", "extension": "pdf"}
+    ],
+    "importFormats": [
+      {"id": "parts", "label": "Parts list", "extensions": ["csv", "tsv", "txt"]},
+      {"id": "parts-csv", "label": "Legacy parts", "extensions": ["ocl"], "command": "run"}
+    ]
+  }
+}

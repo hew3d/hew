@@ -35,9 +35,30 @@
  * manifest lists events (`contributes.events`, with `on_event`) is started
  * by the first of them: while it does not run, the host keeps a listener
  * connection for it, subscribed to those events. A grant that only adds
- * optional permissions is applied to a running realm in place; any other
- * change of grant reloads it. A plugin asks for an optional permission
- * with `hew.permissions.request`, which this host answers.
+ * optional permissions is applied to a running realm in place. Any other
+ * change of grant stops it, and when a permission was taken back it starts
+ * again at once under the new grant, whatever it was installed from. A
+ * change of grant never starts a plugin that has crashed or is not running;
+ * a crashed one stays crashed until it is turned off and on, updated or
+ * reloaded (a folder plugin: until its folder is saved). A restart opens
+ * the plugin's windows again; a plugin the change leaves stopped keeps its
+ * windows under Hew's notice. A plugin asks for an optional permission with
+ * `hew.permissions.request`, which this host answers.
+ *
+ * A person's click on a plugin's menu item, toolbar button or palette entry
+ * comes in through `runAction`, which calls the action's command on one
+ * connection of the host's own. A forward from that connection is marked
+ * for the realm (`origin: 'user'`) and counts as the person acting in the
+ * plugin for as long as it is open. What a window draws of the plugins is
+ * published to the contributions store.
+ *
+ * `hew.ui.*` (toasts, a plugin's windows, the form and web page sheets),
+ * `hew.files.*` and `hew.clipboard.*` are this host's to perform for a
+ * realm's own calls: each goes to the kernel first, on the realm's
+ * connection, and only a `host_capability_missing` answer, which says the
+ * params hold and the kernel cannot do it, is replaced by the effect
+ * (`uiEffect`, `ioEffect`, `bytesEffect`). A file the person picks is known
+ * to the plugin only by a token the realm's own table holds.
  */
 
 import type { ForwardRequestJson } from '../api/dispatchResult'
@@ -63,19 +84,39 @@ import {
   beforeDispatch,
   enterRefusedReply,
   frameMethod,
+  openingSaveReply,
   refreshesAfter,
   refusedFrame,
   completeForwardWith,
   type LiveBridgeDeps,
 } from '../api/liveBridge'
 import type { Scene } from '../wasm/loader'
-import type { ActivationReason, HostToRealm, RealmToHost, UnloadReason } from '../../../sdk/plugin/src/protocol'
+import type {
+  ActivationReason,
+  HostToRealm,
+  HostToSurface,
+  RealmToHost,
+  SurfaceCloseReason,
+  SurfaceToHost,
+  ThemeMessage,
+  UnitsMessage,
+  UnloadReason,
+} from '../../../sdk/plugin/src/protocol'
+import type { ActionOutcome, PluginToastOptions } from '../preview/pluginUiTypes'
+import type { ContributionStore } from './contributionStore'
+import { formatForName, isExecutableName, sanitizeSuggestedName } from './fileRules'
+import { MAX_OPEN_FILE_BYTES, MAX_OPEN_FILES, MAX_OPEN_PICK_BYTES, type OpenFilesAnswer, type PluginClipboard, type PluginFiles, type SaveTargetAnswer } from './fileTypes'
+import { findAction, hiddenInShop, iconDataUrl, isToolCommand, isWindowCommand, localText, MAX_ICON_BYTES, pluginName, whenHolds } from './contributionView'
 import { toPluginError } from './pluginError'
 import { cleanText, compareCodePoints, displayName } from './pluginText'
-import { checkBootMessage, checkRealmMessage, LIMITS, RateMeter, wellFormed } from './realm/validate'
+import { checkBootMessage, checkRealmMessage, checkSurfaceMessage, LIMITS, RateMeter, SURFACE_LIMITS, wellFormed } from './realm/validate'
 import type { PluginStorageBackend } from './storageBackend'
 import type { GrantDecider, PluginStoreAccess } from './storeAccess'
-import { needsConsent, type Installed, type Listed, type PluginManifest } from './types'
+import { needsConsent, type Installed, type Listed, type LocalizableString, type PluginManifest, type WindowContribution } from './types'
+import type { WhenContext } from './when'
+import type { ForwardedKey } from '../keymap/forwarded'
+
+export type { ActionOutcome }
 
 /** Where a plugin stands in this window. */
 export type RealmState = 'enabled' | 'activating' | 'activated' | 'crashed' | 'blocked'
@@ -171,6 +212,76 @@ export interface RealmChannel {
 
 export type { GrantDecider } from './storeAccess'
 
+/** A plugin window's frame after its handshake: the host's end of the
+ *  frame's one port (to its boot script), and the way to remove it. */
+export interface SurfaceChannel {
+  port: PortLike
+  /** Whether the frame is the page's focused element now (false once it
+   *  is removed). */
+  focused(): boolean
+  /** Takes the focus from the frame and gives it back to the page. */
+  blur(): void
+  /** Removes the frame. Safe to call twice. With `refocus` (R50: the
+   *  plugin was stopped for taking the keyboard from the person's typing),
+   *  a frame with the focus gives it back to what had it before. */
+  remove(refocus?: boolean): void
+  /** Calls `fn` each time the keyboard focus enters the frame from Hew's
+   *  page, with what the page saw move it (R40, `FocusEntry`). Not called
+   *  while the focus stays in the frame. */
+  onFocusEnter?(fn: (why: FocusEntry) => void): void
+  /** Puts the keyboard focus back on what had it before it entered the
+   *  frame, or on Hew's page when that is gone (R40). */
+  restoreFocus?(): void
+}
+
+/**
+ * R40: what Hew's page saw move the keyboard focus into a plugin window.
+ * The whole list of reasons a window may keep a focus that came in is:
+ *
+ *  - `'tab'`: the person's own Tab or Shift+Tab in Hew's page, whose move
+ *    went into the frame (not a Tab that moved between Hew's controls, or
+ *    one Hew prevented);
+ *  - `'host'`: Hew's own code moved it there, in answer to the person (a
+ *    sheet closing gives the focus back to the window it was in);
+ *  - a pointer press in that window, which the boot script reports up to
+ *    `FOCUS_POINTER_MS` before or within `FOCUS_GRACE_MS` after (the host
+ *    judges this one: an entry the page saw no reason for is `'page'`);
+ *  - the focus was already in that frame, so there is no entry at all.
+ *
+ * Every other entry is the page's own doing and is undone. `'inert'` is
+ * one the frame has undone already: the focus came into it while it was
+ * inert (R48), which no act of the person's can do. `'typing'` is such an
+ * entry made while a Hew text field or dialog had the keyboard (R50): the
+ * host counts those, and the `FOCUS_THEFTS_TO_STOP`th in one run stops the
+ * plugin.
+ */
+export type FocusEntry = 'tab' | 'host' | 'page' | 'inert' | 'typing'
+
+/** R50: a window's focus entries past the input gate, while a Hew text field
+ *  or dialog held the keyboard, that stop its plugin, counted in one run. */
+export const FOCUS_THEFTS_TO_STOP = 3
+
+/** Why such a plugin stopped, in its log and on its windows' notice. */
+export const FOCUS_THEFT_REASON = 'took the keyboard while you were typing'
+
+/** What a plugin window's frame is made for: whose, which window, and its
+ *  title (the manifest's, cleaned), which names the frame. */
+export interface SurfaceInfo {
+  plugin: string
+  window: string
+  title: string
+}
+
+/** Who closed a plugin window: the person (its close button), the plugin
+ *  (`hew.ui.close`), or Hew. */
+export type WindowCloseReason = SurfaceCloseReason
+
+/** A plugin window's page, at most (UTF-8 bytes). */
+export const MAX_WINDOW_HTML = 4 << 20
+
+/** A plugin window's params, at most, as JSON text. */
+export const MAX_WINDOW_PARAMS = 65_536
+
 /** A state the host reports for a plugin: its `RealmState`, or `idle`
  *  (an idle unload) and `unloaded` (any other stop that leaves it on). */
 export type ReportedState = RealmState | 'idle' | 'unloaded'
@@ -189,6 +300,86 @@ export const CONSOLE_LINES_PER_CALL = 64
 /** The most a plugin keeps in its storage for an unsaved document, held by
  *  the host until the first save: the same 5 MiB as a saved document's. */
 export const SESSION_STORAGE_BYTES = 5 << 20
+
+/** What comes beside a toast's text. */
+export type ToastOptions = PluginToastOptions
+
+/** One field of a form (`hew.ui.ask`): the kernel checked it, and its
+ *  label and placeholder are cleaned. */
+export interface AskField {
+  id: string
+  kind: 'check' | 'text' | 'number' | 'length' | 'select'
+  label: string
+  default?: unknown
+  options?: string[]
+  min?: number
+  max?: number
+  step?: number
+  placeholder?: string
+}
+
+/** A form for the person, shown under the plugin's name. */
+export interface AskRequest {
+  plugin: string
+  pluginName: string
+  title: string
+  fields: AskField[]
+  /** `[accept, cancel]`, or null for Hew's own. */
+  buttons: [string, string] | null
+}
+
+export type AskAnswer = { values: Record<string, unknown> } | { cancelled: true }
+
+/** A web page a plugin asks to have opened: `url` is the whole, normalized
+ *  address, both the one to show and the one to open. */
+export interface OpenUrlRequest {
+  plugin: string
+  pluginName: string
+  url: string
+}
+
+/** Hew's two sheets for plugins. An aborted signal closes the sheet; what
+ *  it answers afterwards is ignored. Cancel is each sheet's default. */
+export interface PluginSheets {
+  ask(request: AskRequest, signal: AbortSignal): Promise<AskAnswer>
+  /** Resolves true when the person chose to open the page: the sheet itself
+   *  opened it, inside that click. */
+  openUrl(request: OpenUrlRequest, signal: AbortSignal): Promise<boolean>
+}
+
+/** One open plugin window as the window layer draws it. `starting`: no page
+ *  yet; `stopped`: the plugin (or this frame) stopped, with Reload;
+ *  `blocked`: the plugin may not run now, with why. */
+export interface PluginWindowRow {
+  plugin: string
+  window: string
+  pluginName: string
+  title: string
+  state: 'starting' | 'running' | 'stopped' | 'blocked'
+  blocked: BlockReason | null
+  /** Why a stopped window's plugin stopped, where its notice says so
+   *  (R50); absent otherwise. */
+  notice?: string
+}
+
+/** What `hew.ui.window.set` asks of a window. `size` and `position` are as
+ *  the plugin sent them; the title is cleaned. */
+export interface WindowChange {
+  size?: 'default' | [number, number]
+  position?: 'center' | [number, number]
+  title?: string
+}
+
+/** What draws the plugins' windows around their frames. */
+export interface PluginWindowLayer {
+  /** Every open window of every plugin, in the order they opened, after
+   *  each change. A window is listed before its frame is asked for. */
+  show(windows: PluginWindowRow[]): void
+  /** Brings an open window forward. */
+  focus(plugin: string, window: string): void
+  /** Resizes, moves or retitles an open window. */
+  set(plugin: string, window: string, change: WindowChange): void
+}
 
 /** Where the host runs: a desktop document window, a web one, or Shop Mode
  *  (a viewer: every grant is cut to reading the model and the view, by the
@@ -213,7 +404,45 @@ export interface HostEnv {
   /** Creates a realm frame and starts its Worker on `main`. Rejects when
    *  the frame never answers. */
   openRealm(main: ArrayBuffer, onNavigate: () => void): Promise<RealmChannel>
-  toast(message: string): void
+  /** Creates a plugin window's frame, shown where the person can use it,
+   *  and completes its handshake. `onLoadAgain` is called if the frame
+   *  loads a second document. Rejects when the frame never answers.
+   *  Absent where plugin windows cannot be shown: every window then fails
+   *  to start. */
+  openSurface?(info: SurfaceInfo, onLoadAgain: () => void): Promise<SurfaceChannel>
+  /** The length format, precision and `Intl` locale a plugin window is
+   *  told; metres and the locale when absent. */
+  units?(): Omit<UnitsMessage, 't'>
+  /** The public theme tokens (`--hew-*`) with their values now. */
+  themeTokens?(): Record<string, string>
+  /** The page runs on a Mac (`surfaceKeyPlatform`); not when absent. */
+  isMac?: boolean
+  /** Hands a key pressed in a plugin window that has the focus to the
+   *  keymap (`dispatchForwardedKey`), with whether Undo, Redo and the
+   *  Scene writes may run: the plugin's grant holds `model.write`, read at
+   *  this key. Absent where there is no keymap: such keys are dropped. */
+  forwardKey?(key: ForwardedKey, options: { allowHistory: boolean }): void
+  toast(message: string, options?: ToastOptions): void
+  /** The form and web page sheets. Absent where there are none: `hew.ui.ask`
+   *  and `hew.ui.open_url` then keep the kernel's refusal. */
+  sheets?: PluginSheets
+  windowLayer?: PluginWindowLayer
+  /** The tier's gate (CB-RULINGS R43, R45): whether plugin windows may
+   *  open here now (`windowsGate.ts`), and the words a plugin is told when
+   *  they may not. While they may not, `hew.ui.open` is refused
+   *  `host_capability_missing` and `ui.open:` actions are hidden, as in
+   *  Shop Mode. Absent, windows are never refused for the tier. */
+  windowGate?: { pluginWindows(): boolean; refusal: string }
+  /** The file panels, reads and writes behind `hew.files.*`. Absent where
+   *  there are none: the calls then keep the kernel's refusal. */
+  files?: PluginFiles
+  /** The clipboard behind `hew.clipboard.*`; absent, the same. */
+  clipboard?: PluginClipboard
+  /** Calls `listener` each time what `units` answers may have changed (the
+   *  Units setting, the language); returns the way to stop. */
+  onUnitsChange?(listener: () => void): () => void
+  /** The same for `theme` and `themeTokens`. */
+  onThemeChange?(listener: () => void): () => void
   log(level: 'info' | 'warn' | 'error', message: string): void
   /** A plugin's state changed in this window (`enabled`, `activating`,
    *  `activated`, `crashed`, `blocked`, `idle`, `unloaded`), with why.
@@ -228,7 +457,181 @@ export interface HostEnv {
   console?(id: string, lines: ConsoleLine[]): void
   locale(): string
   theme(): 'light' | 'dark'
+  /** Where the host publishes what a window draws of the plugins: on each
+   *  sync, state change and icon read, and empty when it is disposed. */
+  contributions?: ContributionStore
+  /** Drops what Hew keeps about the UI of plugins that are not in
+   *  `present`: every id of a listing that was read, disabled and
+   *  unreadable ones included. */
+  sweepUiState?(present: ReadonlySet<string>): void
 }
+
+/** What a plugin window is told of the keys of the platform it runs on
+ *  (R12): whether command chords go through a native menu, which only the
+ *  macOS desktop editor has, and which modifier is the command key. */
+export function surfaceKeyPlatform(platform: HostPlatform, isMac: boolean): { native_menu_chords: boolean; command_key: 'meta' | 'ctrl' } {
+  return { native_menu_chords: isMac && platform === 'desktop', command_key: isMac ? 'meta' : 'ctrl' }
+}
+
+/** Keys a plugin's windows may hand to the keymap in any rolling second,
+ *  all its windows together; the rest are dropped. */
+export const FORWARDED_KEYS_PER_SECOND = 30
+
+/** R40: a window keeps the keyboard focus it was given by the person's
+ *  pointer press in it, reported up to this long before the focus came in
+ *  or within the grace period after; otherwise (and without a Tab in Hew's
+ *  page) the focus goes back once the grace period is over. */
+export const FOCUS_POINTER_MS = 1_000
+export const FOCUS_GRACE_MS = 150
+
+/** Toasts a plugin may show in any `TOAST_WINDOW_MS`; a text it already
+ *  had shown in that time is not shown again. */
+export const TOASTS_PER_WINDOW = 5
+export const TOAST_WINDOW_MS = 10_000
+
+/** The longest address `hew.ui.open_url` takes, in characters. */
+export const MAX_URL_CHARS = 2_048
+
+/** The caps of the kernel's `hew.ui.*` texts, which cleaning keeps. */
+const MAX_TOAST_CHARS = 200
+const MAX_LABEL_CHARS = 64
+const MAX_BUTTON_CHARS = 32
+const MAX_WINDOW_TITLE_CHARS = 128
+
+/** The calls this host performs for a realm. */
+const UI_METHODS: ReadonlySet<string> = new Set([
+  'hew.ui.toast',
+  'hew.ui.open',
+  'hew.ui.close',
+  'hew.ui.window.set',
+  'hew.ui.window.focus',
+  'hew.ui.ask',
+  'hew.ui.open_url',
+])
+
+const UI_NOT_IN_SHOP: Readonly<Record<string, string>> = {
+  'hew.ui.open': 'Plugin windows cannot open in Shop Mode.',
+  'hew.ui.close': 'Shop Mode has no plugin windows.',
+  'hew.ui.window.set': 'Shop Mode has no plugin windows.',
+  'hew.ui.window.focus': 'Shop Mode has no plugin windows.',
+  'hew.ui.open_url': 'Plugins cannot open web pages in Shop Mode.',
+}
+
+/** A reply frame's id when the kernel refused it for want of a host, else
+ *  null. */
+function wantsHost(reply: string): { id: unknown } | null {
+  try {
+    const parsed = JSON.parse(reply) as { id?: unknown; error?: { data?: { refusal?: unknown } } }
+    return parsed.error?.data?.refusal === 'host_capability_missing' ? { id: parsed.id } : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether `text` is at most `max` characters, counted as the kernel counts
+ *  them: code points, not UTF-16 units. */
+function withinChars(text: string, max: number): boolean {
+  if (text.length <= max) return true
+  if (text.length > 2 * max) return false
+  let count = 0
+  for (const _ of text) count++
+  return count <= max
+}
+
+/** Any control character or whitespace: the URL parser would drop or
+ *  encode it, so the text the plugin gave is not the address opened. */
+const URL_HIDDEN = /[\p{Cc}\s]/u
+
+/**
+ * The address to open, as the URL parser writes it, or why it is refused
+ * (CB-RULINGS R39). In order: text that does not parse, holds a control
+ * character or whitespace, or names a scheme other than http and https;
+ * then a user name or password, which can make an address read as another
+ * host's (`https://www.paypal.com@evil.example/`), all refused as a bad
+ * scheme; then the length. Loopback and private hosts are taken.
+ */
+function webAddress(text: string): { url: string } | { refusal: 'url_scheme_refused' | 'url_too_long' } {
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return { refusal: 'url_scheme_refused' }
+  }
+  if (URL_HIDDEN.test(text) || (url.protocol !== 'http:' && url.protocol !== 'https:')) return { refusal: 'url_scheme_refused' }
+  if (url.username !== '' || url.password !== '') return { refusal: 'url_scheme_refused' }
+  if (text.length > MAX_URL_CHARS || url.href.length > MAX_URL_CHARS) return { refusal: 'url_too_long' }
+  return { url: url.href }
+}
+
+const URL_REFUSALS = {
+  url_scheme_refused: 'Only http and https addresses with no user name, password, spaces or control characters can be opened.',
+  url_too_long: `The address is longer than ${MAX_URL_CHARS} characters.`,
+} as const
+
+/** The calls of `hew.files.*` and `hew.clipboard.*` that arrive as plain
+ *  bus frames. The other two carry bytes (`BYTES_COMMANDS`). */
+const IO_METHODS: ReadonlySet<string> = new Set(['hew.files.save_target', 'hew.files.open', 'hew.clipboard.read_text'])
+
+/** How long a save token is good for. */
+export const SAVE_TOKEN_MS = 5 * 60_000
+
+/** The longest format label a panel is given. */
+const MAX_FORMAT_LABEL_CHARS = 64
+
+const IO_REFUSALS: Readonly<Record<string, string>> = {
+  files_format_unknown: "Name formats that the plugin's manifest declares for this.",
+  files_extension_refused: 'That kind of file is not one of the named formats, or is one the system may run.',
+  files_too_many: `A plugin may open at most ${MAX_OPEN_FILES} files at once.`,
+  files_too_large: 'A plugin may open files of at most 64 MiB each and 128 MiB together.',
+  files_quota_exceeded: 'The plugin has too much data waiting to be handled. Try again when its earlier calls are done.',
+  files_read_failed: 'A picked file could not be read.',
+  files_token_invalid: 'This save token is unknown, used or too old. Ask where to save again.',
+  save_failed: 'The file could not be saved.',
+  request_pending: 'This plugin already has a file dialog open.',
+  clipboard_too_large: 'The clipboard text is over 1 MiB.',
+  clipboard_unavailable: 'The clipboard could not be used.',
+}
+
+/** A save token's random part. */
+function newToken(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** The last part of a path, whatever the separator. */
+const baseName = (path: string): string => path.split(/[/\\]/).pop() ?? ''
+
+const NO_ACTIVATION_FILES = 'A plugin can open a file dialog only right after you act in it, for example by choosing one of its menu items.'
+const NO_ACTIVATION_BROWSER = 'The browser shows a file dialog only right after a click, and that click was too long ago. Ask again after the person acts in the plugin.'
+const NO_ACTIVATION_CLIPBOARD = 'A plugin can read the clipboard only right after you act in it, for example by choosing one of its menu items.'
+
+const NO_ACTIVATION_URL = 'A plugin can open a web page only right after you act in it, for example by choosing one of its menu items.'
+
+/** Clipboard text a native Paste hands a plugin window's text field, at
+ *  most (UTF-8 bytes); longer text hands over nothing. */
+export const MAX_EDIT_PASTE_BYTES = 1 << 20
+
+/** The native Edit menu commands a focused plugin window's text field
+ *  takes (R11), by command id, with what its boot script is told. */
+const SURFACE_EDITS: ReadonlyMap<string, 'cut' | 'copy' | 'paste' | 'select_all' | 'delete' | 'undo' | 'redo'> = new Map([
+  ['edit-cut', 'cut'],
+  ['edit-copy', 'copy'],
+  ['edit-paste', 'paste'],
+  ['edit-paste-in-place', 'paste'],
+  ['edit-select-all', 'select_all'],
+  ['edit-delete', 'delete'],
+  ['undo', 'undo'],
+  ['redo', 'redo'],
+] as const)
+
+/** Select None, a pinned native accelerator (⇧⌘A, `keymap/nativeMenu.ts`)
+ *  with nothing to do in a text field: dropped while a plugin window has
+ *  the focus, field or not, as Select All is. */
+const SURFACE_SELECT_NONE = 'edit-select-none'
+
+/** Native Edit commands with no text-field analog that Hew's own text
+ *  fields drop (`App.tsx`): dropped while a plugin window's text field has
+ *  the focus. They carry whatever chord the person gives them. */
+const SURFACE_FIELD_DROPS: ReadonlySet<string> = new Set(['edit-invert-selection', 'edit-paste-independent', 'edit-paste-linked'])
 
 /** Timings, shortened by tests. */
 export interface HostTimings {
@@ -254,8 +657,9 @@ export interface HostTimings {
   activationMs: number
   /** How long a plugin is refused `request_declined` after a no. */
   declineMs: number
-  /** The longest a permission request waits for the person; the forward
-   *  it was made in has its clock stopped meanwhile. */
+  /** The longest a permission request, a sheet or a file panel waits for
+   *  the person. Also all the time one forward's clock may stand stopped
+   *  for such waits, added together. */
   decisionMs: number
   /** The least time between two starts of one plugin by an event, and the
    *  most it grows to after starts that failed (it doubles each time). */
@@ -309,13 +713,47 @@ const ENDED_MAX = 4_096
 /** Package bytes one file request may carry, and one realm may have read
  *  for it in any rolling second. A package entry is at most 32 MiB, so one
  *  request always fits the largest file. Requests are served one at a time
- *  per realm, so the page never holds more than one request's bytes for a
- *  realm, plus the file being read. */
+ *  per realm, its windows' requests in the same line and counted in the
+ *  same second, so the page never holds more than one request's bytes for
+ *  a plugin, plus the file being read. */
 export const FILES_BYTES_PER_REQUEST = 64 << 20
 export const FILES_BYTES_PER_SECOND = 128 << 20
 
+/** How long a reply that says the plugin crashed waits before it is told,
+ *  for the host to stop the plugin and say so itself. */
+const CRASH_REPORT_MS = 250
+
 /** The refusal a bus call gets when the forward it names has ended. */
 export const FORWARD_ENDED = 'forward_ended'
+
+/** The commands a realm sends with bytes beside them (`bus_bytes`), and
+ *  the most each may carry: a write's content, clipboard text as UTF-8. */
+export const BYTES_COMMANDS: Readonly<Record<string, { maxBytes: number; refusal: string; explanation: string }>> = {
+  'hew.files.write': { maxBytes: 64 << 20, refusal: 'files_too_large', explanation: 'A plugin may write at most 64 MiB to a file at once.' },
+  'hew.clipboard.write_text': { maxBytes: 1 << 20, refusal: 'clipboard_too_large', explanation: 'A plugin may put at most 1 MiB of text on the clipboard.' },
+}
+
+/** The bytes a plugin's realm may have in calls not yet answered. */
+export const OUTSTANDING_BYTES = 256 << 20
+
+/** What is wrong with the frame of a `bus_bytes` message, for the log, or
+ *  null when it is a request (with an id) for one of `BYTES_COMMANDS`.
+ *  Parses the frame, which the validator holds to 64 KiB. */
+export function bytesFrameFault(frame: string): string | null {
+  let request: unknown
+  try {
+    request = JSON.parse(frame)
+  } catch {
+    return 'a byte frame that is not JSON'
+  }
+  if (typeof request !== 'object' || request === null || Array.isArray(request)) return 'a byte frame that is not a request'
+  const { id, method } = request as { id?: unknown; method?: unknown }
+  if (typeof method !== 'string' || !Object.prototype.hasOwnProperty.call(BYTES_COMMANDS, method)) {
+    return `bytes for ${typeof method === 'string' ? method.slice(0, 64) : 'no method'}, which takes none`
+  }
+  if (typeof id !== 'string' && typeof id !== 'number') return 'bytes with a notification, which has no answer'
+  return null
+}
 
 /** The preview kernel's `Scene.note_plugin_state` (`kernelExports` in
  *  preview-features.json): absent from a production kernel's `Scene`, so
@@ -323,6 +761,14 @@ export const FORWARD_ENDED = 'forward_ended'
 interface PluginStateScene {
   note_plugin_state?: (id: string, state: string, detail?: string) => void
   api_connection_set_grant?: (conn: number, grant: string) => void
+  api_connection_begin_read_scope?: (conn: number) => void
+  api_connection_end_read_scope?: (conn: number) => void
+}
+
+/** The preview kernel's `Scene.note_ui_event`: a plugin window's event,
+ *  for that plugin alone. */
+interface UiEventScene {
+  note_ui_event?: (plugin: string, event: string, window: string, reason?: string) => void
 }
 
 /** Reports a plugin's state to the kernel (`plugin_state` events); a kernel
@@ -338,6 +784,16 @@ function setConnectionGrant(scene: Scene, conn: number, grant: string): void {
   const set = (scene as unknown as PluginStateScene).api_connection_set_grant
   if (typeof set !== 'function') throw new Error('this kernel cannot change a grant in place')
   set.call(scene, conn, grant)
+}
+
+/** The preview kernel's `Scene.api_connection_begin_read_scope` or
+ *  `api_connection_end_read_scope`: opens or closes a read scope on a
+ *  plugin connection. Throws when the kernel has none. */
+function setReadScope(scene: Scene, conn: number, open: boolean): void {
+  const s = scene as unknown as PluginStateScene
+  const method = open ? s.api_connection_begin_read_scope : s.api_connection_end_read_scope
+  if (typeof method !== 'function') throw new Error('this kernel has no read scope')
+  method.call(scene, conn)
 }
 
 /** A start that could not go on for a reason that is not the plugin's: it
@@ -442,11 +898,27 @@ export function forwardEndedReply(frame: string): string | undefined {
 interface OpenForward {
   fwd: ForwardRequestJson
   settle(reply: ForwardReplyJson): void
-  /** Stops and restarts the forward's clock (while the person decides on
-   *  a permission it asked for). Nested pauses count. */
+  /** Stops and restarts the forward's clock while the person is asked
+   *  something. Nested pauses count, and all of a forward's pauses draw on
+   *  one budget of `decisionMs`: once it is spent the clock runs, whatever
+   *  is still on the screen. */
   pause(): void
   resume(): void
+  /** What to close when the host gives the forward up (cancelled, or out
+   *  of time): the questions asked in it. */
+  givingUp: Set<() => void>
+  /** A person's click started it (`runAction`): the plugin counts as acted
+   *  in while it is open. */
+  activated: boolean
+  /** What its activation was already used for, of what it allows once
+   *  (`takeActivationOnce`). */
+  spent: Set<OncePerAct>
 }
+
+/** What one act of the person allows once, not for as long as the command
+ *  it started runs: a clipboard read (CB-RULINGS R42), and a save target
+ *  where no dialog is shown (R44). */
+type OncePerAct = 'clipboard' | 'download'
 
 interface LiveRealm {
   channel: RealmChannel
@@ -465,10 +937,24 @@ interface LiveRealm {
   /** Permission requests waiting for the person. */
   requests: number
   meter: RateMeter
+  /** The buffers it sent (`bus_bytes`), over any rolling second. */
+  bytesMeter: RateMeter
+  /** The bytes of its `bus_bytes` calls not yet answered, at most
+   *  `OUTSTANDING_BYTES`. A new realm starts with none. */
+  outstanding: number
+  /** The save tokens given to this realm and not yet used, by token. They
+   *  go with the realm. */
+  saveTokens: Map<string, SaveToken>
   /** The realm acknowledged hello. */
   ready: boolean
   nextForward: number
   forwards: Map<number, OpenForward>
+  /** Open forwards by class, and whether the read scope is held on
+   *  `conn`: held while a read-only forward is open and no mutating one
+   *  is (`syncReadScope`). */
+  openReadOnly: number
+  openMutating: number
+  scopeHeld: boolean
   /** Forwards that ended, with when and how, oldest first, bounded by
    *  `ENDED_MS` and `ENDED_MAX`. */
   ended: Map<number, { at: number; answered: boolean }>
@@ -482,7 +968,7 @@ interface LiveRealm {
    *  `drain` in slices. */
   inbox: RealmToHost[]
   inboxHead: number
-  /** Bus calls in the inbox. */
+  /** Bus calls in the inbox (`bus` and `bus_bytes`). */
   queuedBus: number
   draining: boolean
   /** Bus calls dispatched and not yet answered (waiting for the document
@@ -501,6 +987,74 @@ interface LiveRealm {
   /** Set while starting: called on hello_ack, and when the realm goes. */
   onReady?: () => void
   onGone?: () => void
+}
+
+/** Where a save token writes. `epoch` is the count of document changes
+ *  when it was asked for: a token does not outlive the document. */
+interface SaveToken {
+  target: unknown
+  epoch: number
+  expires: number
+}
+
+/** The line file requests wait in, and what was read for them: a realm's,
+ *  which its windows share. */
+interface FileServing {
+  /** Requests are served one at a time, in order. */
+  files: Promise<void>
+  /** Package bytes read for file requests, with when, oldest first. */
+  fileReads: { at: number; bytes: number }[]
+}
+
+/** A plugin window's started frame. */
+interface LiveSurface {
+  /** Its file requests open, by its own ids; they are served in its
+   *  realm's line (`FileServing`). */
+  fileIds: Set<number>
+  /** The host's number for it, never reused. */
+  number: number
+  channel: SurfaceChannel
+  /** The realm and teardown count it was started under. */
+  realm: LiveRealm
+  gen: number
+  meter: RateMeter
+  /** It said `ready`, or `start_failed`. */
+  ready: boolean
+  failed: boolean
+  /** Removed (closed), or left under the notice of a plugin that stopped. */
+  closed: boolean
+  stopped: boolean
+  /** Its last report of focus. */
+  editable: boolean
+  /** When its last pointer press was reported (R40). */
+  lastPointer: number
+  /** The check of a focus that came in with no reason yet (R40). */
+  focusCheck: ReturnType<typeof setTimeout> | null
+  /** When the last R48 line about this window was written: a page that
+   *  keeps trying gets one a second. */
+  inertWarnedAt: number
+  pingN: number
+  unanswered: number
+  timers: ReturnType<typeof setTimeout>[]
+}
+
+/** One of a plugin's open windows (one per window id). It outlives the
+ *  plugin's realm: a reload gives it a new frame with the params it kept. */
+interface OpenWindow {
+  id: string
+  /** JSON text. */
+  params: string
+  surface: LiveSurface | null
+  /** Set while a frame is being started for it; a start whose token is no
+   *  longer here has been overtaken (the window closed, or the frame was
+   *  replaced) and stops. */
+  starting: object | null
+  /** It has no frame and none is coming: its plugin stopped. */
+  halted: boolean
+  /** The title the plugin set (cleaned), or null for the manifest's. */
+  title: string | null
+  /** Its place among all open windows, in the order they opened. */
+  order: number
 }
 
 interface Tracked {
@@ -538,8 +1092,15 @@ interface Tracked {
   listener: Listener | null
   /** Set while a listener is being opened (before `listener` is, while the
    *  desktop document has no id yet): one opening at a time. Cleared, which
-   *  stops that opening, by `closeListener` and so by every teardown. */
+   *  stops that opening, by `closeListener` and so by every teardown but
+   *  the end of an idle unload, which keeps it. */
   listenerOpening: object | null
+  /** The connection of a realm unloaded for idleness, kept open (and so
+   *  subscribed) after the realm went because nothing had taken its events
+   *  over yet: the listener was still opening (the document was held). It
+   *  closes in the step the listener subscribes, or a new realm's
+   *  connection does, or at any other teardown. */
+  bridge: number | null
   /** Starts by an event: when the next may come, and how far apart. */
   eventStarts: { nextAt: number; gapMs: number; timer: ReturnType<typeof setTimeout> | null }
   /** Storage writes not yet handed to the store, by scope, document id
@@ -565,6 +1126,10 @@ interface Tracked {
    *  called when its realm goes, so the next realm is not refused
    *  `request_pending` for a question nobody can answer it. */
   closeRequest?: () => void
+  /** Its actions' icons read so far, as `data:` URLs by package path. */
+  icons: ReadonlyMap<string, string>
+  /** Which read of the icons is the newest: an older one stops. */
+  iconRead: number
   /** Console lines not yet handed on, and the timer that hands them on. */
   consoleOut: ConsoleLine[]
   consoleTimer: ReturnType<typeof setTimeout> | null
@@ -624,9 +1189,47 @@ export interface PluginHost extends ForwardRouter {
   /** The person just acted in plugin `id`'s own UI: for `activationMs`
    *  the plugin may ask for an optional permission, once. */
   noteUserActivation(id: string): void
+  /** The person asked to Reload plugin `id`, which stopped: it is started
+   *  again as turning it off and on would, and its open windows get new
+   *  frames with the params they had. Does nothing for a plugin that is
+   *  blocked, unknown or not stopped, and while a Reload of it is under
+   *  way. */
+  restartPlugin(id: string): Promise<void>
+  /** The person clicked action `action` of plugin `plugin`, seen with
+   *  `when`. Runs it unless it may not run now, and says how a failure
+   *  went in a toast. Never rejects. */
+  runAction(plugin: string, action: string, when: WhenContext): Promise<ActionOutcome>
   /** The plugins a listener connection listens for (open and
    *  subscribed), sorted. */
   listening(): string[]
+  /**
+   * Opens plugin `id`'s window `window` (one its manifest declares) with
+   * `params` (JSON-able, at most `MAX_WINDOW_PARAMS` characters as JSON),
+   * starting the plugin for it when it is not running. A window already
+   * open keeps its frame and is given the new params. Rejects, opening
+   * nothing, for an unknown plugin or window, bad params, a stopped
+   * plugin, or Shop Mode. Resolves once the window's page has been sent to
+   * its frame, or the window has failed to start (which is logged and
+   * closes it). The one way a window opens: `hew.ui.open`, a `ui.open:`
+   * action and a reopen all come here.
+   */
+  openWindow(id: string, window: string, params?: unknown): Promise<void>
+  /** Closes plugin `id`'s window `window`, if it is open: its background
+   *  hears `surface_gone` first, then the frame goes. */
+  closeWindow(id: string, window: string, reason: WindowCloseReason): void
+  /** The ids of plugin `id`'s open windows, in the order they opened. */
+  openWindows(id: string): string[]
+  /**
+   * A native Edit menu command `command` arrived (R11): whether a plugin
+   * window that has the focus took it, in which case it must not run on
+   * the model. With the focus in the window's text field, Cut, Copy,
+   * Paste, Paste in Place, Select All, Delete, Undo and Redo go to the
+   * field (a paste reads the clipboard with `readClipboard` first); with
+   * it elsewhere in the window, all but Undo and Redo are dropped. Every
+   * other command, and any command while no window has the focus, is not
+   * taken.
+   */
+  surfaceEdit(command: string, readClipboard: () => Promise<string | null>): boolean
   dispose(): void
 }
 
@@ -653,6 +1256,12 @@ export function onlyAddsOptional(prev: Installed, next: Installed): boolean {
   const before = new Set(prev.optional_granted)
   const after = new Set(next.optional_granted)
   return [...before].every((n) => after.has(n)) && [...after].some((n) => !before.has(n))
+}
+
+/** Whether a permission `prev` granted is no longer granted by `next`. */
+function takesBack(prev: Installed, next: Installed): boolean {
+  const after = new Set([...next.grant, ...next.optional_granted])
+  return [...prev.grant, ...prev.optional_granted].some((n) => !after.has(n))
 }
 
 /** The events a plugin's manifest asks to be started by: its
@@ -690,12 +1299,17 @@ export function createPluginHost(
 ): PluginHost {
   const timings: HostTimings = { ...DEFAULT_TIMINGS, ...timingsGiven }
   const viewer = env.platform === 'shop'
+  /** Plugin windows cannot open on this tier now (R43, R45). */
+  const windowsRefused = (): boolean => env.windowGate !== undefined && !env.windowGate.pluginWindows()
+  const windowsRefusal = (): string => env.windowGate?.refusal ?? ''
   const plugins = new Map<string, Tracked>()
   const byConn = new Map<number, Tracked>()
   /** A starting plugin's connection, before its realm exists. */
   const starting = new Map<number, Tracked>()
   /** Listener connections, by connection. */
   const byListener = new Map<number, Tracked>()
+  /** Bridge connections (`Tracked.bridge`), by connection. */
+  const byBridge = new Map<number, Tracked>()
   /** When the person last acted in each plugin's own UI. */
   const activations = new Map<string, number>()
   /** Plugins with a permission request waiting for the person, and until
@@ -703,6 +1317,26 @@ export function createPluginHost(
    *  not reset them. */
   const requestOpen = new Set<string>()
   const declinedUntil = new Map<string, number>()
+  /** Each plugin's open windows, by window id, in the order they opened.
+   *  Per id, so a reload keeps them. */
+  const windows = new Map<string, Map<string, OpenWindow>>()
+  /** When each plugin's windows last handed keys on, within the last
+   *  second, oldest first. */
+  const keyTimes = new Map<string, number[]>()
+  /** The last surface number given out. */
+  let surfaceCount = 0
+  /** The last window's place given out. */
+  let windowCount = 0
+  /** Each plugin's toasts shown within `TOAST_WINDOW_MS`, oldest first.
+   *  Per id, so a reload does not start the count again. */
+  const toastsShown = new Map<string, { at: number; text: string }[]>()
+  /** The sheets open now, by `<plugin id> <kind>`: one of each per plugin.
+   *  Aborting one closes it. */
+  const openSheets = new Map<string, () => void>()
+  /** Plugins with a file panel up, until the panel itself answers. */
+  const openPanels = new Set<string>()
+  /** Stops waiting for a plugin's panel. */
+  const panelWaits = new Map<string, () => void>()
   let disposed = false
 
   const log = (level: 'info' | 'warn' | 'error', message: string): void => {
@@ -759,9 +1393,14 @@ export function createPluginHost(
     if (listening !== undefined) return guardedHost(() => onListenerFrame(listening, conn, frame))
     const opening = starting.get(conn)
     if (opening !== undefined) return hold(opening, frame)
+    const bridged = byBridge.get(conn)
+    if (bridged !== undefined) return guardedHost(() => onHandoverFrame(bridged, frame))
     const p = byConn.get(conn)
     const realm = p?.realm
     if (p === undefined || realm === null || realm === undefined || realm.conn !== conn) return
+    // A realm told to unload is sent no event: what it would have been sent
+    // is kept for the next start, until the listener takes over.
+    if (realm.unloading !== null) return guardedHost(() => onHandoverFrame(p, frame))
     if (realm.ready) post(p, { t: 'bus', frame })
     else hold(p, frame)
   })
@@ -834,10 +1473,62 @@ export function createPluginHost(
     }
     if (typeof sent === 'object' && sent !== null && typeof (sent as { then?: unknown }).then === 'function') (sent as Promise<unknown>).then(undefined, refused)
   }
-  /** Moves `p` to `state`, reporting the change. */
+  /** Moves `p` to `state`, reporting and publishing the change. */
   const setState = (p: Tracked, state: RealmState, reason: string | null = null): void => {
     p.state = state
     report(p, state, reason)
+    publish()
+  }
+
+  // ------------------------------------------------------- contributions
+  /** The name of every installed plugin in the last listing read. */
+  let installedNames: ReadonlyMap<string, LocalizableString> = new Map()
+
+  const publish = (): void => {
+    if (disposed) return
+    showWindows()
+    guardedHost(() =>
+      env.contributions?.publish({
+        plugins: [...plugins.values()].map(({ id, manifest, state, blocked, icons }) => ({ id, manifest, state, blocked, icons })),
+        names: installedNames,
+      }),
+    )
+  }
+
+  /** Reads the icons `p`'s actions name, publishing each as it arrives.
+   *  One that cannot be read, or is too large, is left out. Reads only
+   *  package files, and no more of one than an icon may be: nothing
+   *  starts, and nothing waits for it. With `again` (the manifest changed)
+   *  every file is read anew, each old image standing until its new one is
+   *  read, and icons no longer named are dropped. */
+  async function readIcons(p: Tracked, again = false): Promise<void> {
+    if (env.contributions === undefined) return
+    const read = ++p.iconRead
+    const stale = (): boolean => disposed || plugins.get(p.id) !== p || p.iconRead !== read
+    const paths = new Set<string>()
+    for (const action of p.manifest.contributes?.actions ?? []) {
+      const icon = action.icon
+      if (typeof icon === 'string') paths.add(icon)
+      else if (icon !== undefined && icon !== null) paths.add(icon.light).add(icon.dark)
+    }
+    if (again) p.icons = new Map([...p.icons].filter(([path]) => paths.has(path)))
+    for (const path of paths) {
+      if (stale()) return
+      if ((!again && p.icons.has(path)) || packagePath(path) === null) continue
+      let url: string | null
+      try {
+        url = iconDataUrl(await env.store.readFile(p.id, path, MAX_ICON_BYTES))
+      } catch {
+        url = null
+      }
+      if (stale()) return
+      if (url === null && !p.icons.has(path)) continue
+      const icons = new Map(p.icons)
+      if (url === null) icons.delete(path)
+      else icons.set(path, url)
+      p.icons = icons
+      publish()
+    }
   }
 
   /** Hands `p`'s console lines on, at most `CONSOLE_LINES_PER_CALL` a call. */
@@ -901,13 +1592,15 @@ export function createPluginHost(
     // a refused one must leave the document byte-identical.
     const realmOf = byConn.get(conn)
     const mayPushCamera = realmOf === undefined || [...realmOf.installed.grant, ...realmOf.installed.optional_granted].includes('documents.save')
+    const opening = openingSaveReply(env.bridge, frame)
+    if (opening !== null) return opening.reply === undefined ? { kind: 'none' } : { kind: 'reply', frame: opening.reply }
     const method = frameMethod(frame)
     beforeDispatch(env.bridge, scene, method, mayPushCamera)
     const noteUnrecorded = watchUnrecordedWrites(scene, frame)
     const raw = stamp === undefined ? scene.api_dispatch(conn, frame) : scene.api_dispatch_in_forward(conn, BigInt(stamp), frame)
     const result = parseDispatch(raw)
     if (result.kind === 'reply') {
-      const mutatedNow = (): boolean => result.dryRun !== true && refreshesAfter(scene, method, result.frame)
+      const mutatedNow = (): boolean => result.dryRun !== true && refreshesAfter(scene, method, frame, result.frame)
       const declined =
         isEnterFrame(frame) && replySucceeded(result.frame)
           ? afterEnterDispatch(env.bridge, scene, result.frame, mutatedNow)
@@ -993,6 +1686,9 @@ export function createPluginHost(
     if (p === undefined || p.state === 'crashed' || disposed || storeBlocked(p)) return Promise.resolve({ failed: 'unavailable' })
     if (signal.aborted) return Promise.resolve({ failed: 'cancelled' })
     const timeoutMs = forwardTimeoutMs(fwd.timeout_ms)
+    // Only while the action connection belongs to the window's scene: a new
+    // scene counts its connections from the start again.
+    const activated = actionConnection !== null && actionConnection.scene === env.scene() && fwd.caller.identity === actionIdentity
     // The realm's generation, taken again once the start is done: a start
     // may wait for an idle unload to end first.
     let gen = p.gen
@@ -1005,10 +1701,25 @@ export function createPluginHost(
       let left = timeoutMs
       let since = 0
       let pauses = 0
+      /** What is left of the time the clock may stand stopped, and, while
+       *  it does, since when and the timer that ends it. */
+      let budget = timings.decisionMs
+      let stopped: { since: number; spent: ReturnType<typeof setTimeout> } | null = null
+      const givingUp = new Set<() => void>()
+      /** The realm this forward is counted on, from when it was handed
+       *  to it until it settles. */
+      let counted: LiveRealm | null = null
       const settle = (reply: ForwardReplyJson): void => {
         if (settled) return
         settled = true
         if (timer !== null) clearTimeout(timer)
+        if (stopped !== null) clearTimeout(stopped.spent)
+        if (counted !== null) {
+          if (fwd.mutating) counted.openMutating--
+          else counted.openReadOnly--
+          syncReadScope(p, counted)
+          counted = null
+        }
         signal.removeEventListener('abort', onAbort)
         resolve(reply)
       }
@@ -1018,6 +1729,7 @@ export function createPluginHost(
         realm.forwards.delete(realmId)
         noteEnded(realm, realmId, false)
         post(p, { t: 'forward_cancel', id: realmId })
+        for (const close of [...givingUp]) guardedHost(close)
       }
       const onAbort = (): void => {
         giveUp()
@@ -1044,17 +1756,35 @@ export function createPluginHost(
           realm.forwards.set(realmId, {
             fwd,
             settle,
+            activated,
+            spent: new Set(),
+            givingUp,
             pause() {
-              if (pauses++ > 0 || settled || timer === null) return
+              if (pauses++ > 0 || settled || timer === null || budget <= 0) return
               clearTimeout(timer)
               timer = null
               left = Math.max(0, left - (Date.now() - since))
+              stopped = {
+                since: Date.now(),
+                spent: setTimeout(() => {
+                  stopped = null
+                  budget = 0
+                  run()
+                }, budget),
+              }
             },
             resume() {
-              if (pauses === 0 || --pauses > 0 || settled) return
+              if (pauses === 0 || --pauses > 0 || settled || stopped === null) return
+              clearTimeout(stopped.spent)
+              budget = Math.max(0, budget - (Date.now() - stopped.since))
+              stopped = null
               run()
             },
           })
+          counted = realm
+          if (fwd.mutating) realm.openMutating++
+          else realm.openReadOnly++
+          syncReadScope(p, realm)
           // The clock runs from here: starting the realm has limits of its
           // own, and a plugin that is only slow to start is not stopped.
           run()
@@ -1065,11 +1795,35 @@ export function createPluginHost(
             params: JSON.stringify(fwd.params ?? {}),
             caller: JSON.stringify(fwd.caller),
             timeout_ms: timeoutMs,
+            ...(activated ? { origin: 'user' as const } : {}),
           })
         },
         () => settle({ failed: 'crashed' }),
       )
     })
+  }
+
+  /** Holds the read scope on a realm's connection exactly while a
+   *  read-only forward is open on it and no mutating one is: a command
+   *  declared read-only cannot change the document model, and while a
+   *  mutating command of the same plugin runs its compound takes every
+   *  write into one undo entry, so the scope is lifted. A realm that has
+   *  gone took its connection, and the scope with it. */
+  function syncReadScope(p: Tracked, realm: LiveRealm): void {
+    const want = realm.openReadOnly > 0 && realm.openMutating === 0
+    if (want === realm.scopeHeld) return
+    if (p.realm !== realm) {
+      realm.scopeHeld = false
+      return
+    }
+    const scene = env.scene()
+    if (scene === null) return
+    try {
+      setReadScope(scene, realm.conn, want)
+      realm.scopeHeld = want
+    } catch (e) {
+      log('error', `Scene read scope refused on a plugin's connection: ${String(e)}`)
+    }
   }
 
   /** The forward a call made while serving `fwd` must name to run inside
@@ -1122,8 +1876,8 @@ export function createPluginHost(
     if (p.activation !== null) return p.activation
     // A plugin blocked by its last start (its folder or code could not be
     // read) tries again: the folder may be back.
-    setState(p, 'activating')
     p.blocked = null
+    setState(p, 'activating')
     const gen = p.gen
     const started = start(p, gen, reason).catch((e: unknown) => {
       if (e instanceof Blocked) {
@@ -1290,10 +2044,13 @@ export function createPluginHost(
       // waiting has not listed the newly allowed ones yet (names its grant
       // refuses come back denied, nothing done). A listener still opening
       // finds itself replaced and stops; the realm is subscribed either way.
+      // The connection an idle-unloaded realm left subscribed (`bridge`)
+      // is handed over the same way.
       const listener = p.listener
-      if (listener !== null || p.listenerOpening !== null) {
+      if (listener !== null || p.listenerOpening !== null || p.bridge !== null) {
         await startCall(p, gen, scene, conn, deadline, 'host-events', 'hew.event.subscribe', { events: startingEvents(p.manifest) }, () => {
           if (p.listener === listener) closeListener(p, true)
+          closeBridge(p)
         })
       }
     } catch (e) {
@@ -1329,9 +2086,15 @@ export function createPluginHost(
       unloading: null,
       requests: 0,
       meter: new RateMeter(() => sched.now()),
+      bytesMeter: new RateMeter(() => sched.now(), Infinity, LIMITS.bytesPerSecond, 'bytes'),
+      outstanding: 0,
+      saveTokens: new Map(),
       ready: false,
       nextForward: 0,
       forwards: new Map(),
+      openReadOnly: 0,
+      openMutating: 0,
+      scopeHeld: false,
       ended: new Map(),
       storageIds: new Set(),
       fileIds: new Set(),
@@ -1414,6 +2177,10 @@ export function createPluginHost(
         activation: reason,
         features: [],
       })
+      // In the same step, so nothing the realm is sent comes between: its
+      // `hew.ready` waits for both.
+      post(p, unitsMessage())
+      post(p, themeMessage())
     })
   }
 
@@ -1460,9 +2227,20 @@ export function createPluginHost(
     if (ev.ports.length > 0) return violation(p, gen, 'the plugin sent a port')
     const checked = checkRealmMessage(ev.data)
     if (!checked.ok) return violation(p, gen, `the plugin sent ${checked.reason}`)
+    const m: RealmToHost = checked.msg
+    if (m.t === 'bus_bytes') {
+      // An idle unload's last moments take no calls: dropped, and counted
+      // for nothing.
+      if (realm.unloading !== null) return
+      const fault = bytesFrameFault(m.frame)
+      if (fault !== null) return violation(p, gen, `the plugin sent ${fault} (bus_bytes)`)
+    }
     const over = realm.meter.add(checked.size)
     if (over !== null) return violation(p, gen, `the plugin sent ${over}`)
-    const m: RealmToHost = checked.msg
+    if (m.t === 'bus_bytes') {
+      const overBytes = realm.bytesMeter.add(m.bytes.byteLength)
+      if (overBytes !== null) return violation(p, gen, `the plugin sent ${overBytes}`)
+    }
     if (m.t === 'pong') {
       if (m.n === realm.pingN) realm.unanswered = 0
       return
@@ -1486,7 +2264,7 @@ export function createPluginHost(
       return
     }
     if (m.t === 'error') return crash(p, gen, 'error', m.message)
-    if (m.t === 'bus') {
+    if (m.t === 'bus' || m.t === 'bus_bytes') {
       if (realm.queuedBus + realm.waiting >= MAX_PENDING_BUS) return violation(p, gen, 'the plugin queued too many calls')
       realm.queuedBus++
     }
@@ -1504,7 +2282,7 @@ export function createPluginHost(
     while (realm.inboxHead < realm.inbox.length) {
       const m = realm.inbox[realm.inboxHead]
       realm.inboxHead++
-      if (m.t === 'bus') realm.queuedBus--
+      if (m.t === 'bus' || m.t === 'bus_bytes') realm.queuedBus--
       handle(p, gen, realm, m)
       if (p.gen !== gen) return
       if (sched.now() - start >= timings.sliceMs) break
@@ -1529,6 +2307,8 @@ export function createPluginHost(
         return violation(p, gen, 'the plugin started twice')
       case 'bus':
         return onBus(p, gen, realm, m.frame, m.forward)
+      case 'bus_bytes':
+        return onBusBytes(p, gen, realm, m)
       case 'forward_reply': {
         const open = realm.forwards.get(m.id)
         if (open === undefined) {
@@ -1598,36 +2378,575 @@ export function createPluginHost(
     }
   }
 
-  function onBus(p: Tracked, gen: number, realm: LiveRealm, frame: string, forward: number | undefined): void {
-    let stamp: number | undefined
-    let openForward: OpenForward | undefined
-    if (forward !== undefined) {
-      const open = realm.forwards.get(forward)
-      if (open === undefined) {
-        if (!issued(realm, forward)) return violation(p, gen, 'the plugin named a forward it was not given')
-        // The forward was answered, cancelled, or ended under a nested
-        // command: the call is refused, never run as a write of its own.
-        const reply = forwardEndedReply(frame)
-        if (reply !== undefined) post(p, { t: 'bus', frame: reply })
-        return
+  /**
+   * The forward a bus call names, for the call to run in: none when it
+   * names none. Null when the call is done with: it named a forward the
+   * realm was never given (the plugin is stopped), or one that has ended
+   * (answered `forward_ended`).
+   */
+  function namedForward(p: Tracked, gen: number, realm: LiveRealm, frame: string, forward: number | undefined): { stamp?: number; open?: OpenForward } | null {
+    if (forward === undefined) return {}
+    const open = realm.forwards.get(forward)
+    if (open === undefined) {
+      if (!issued(realm, forward)) {
+        violation(p, gen, 'the plugin named a forward it was not given')
+        return null
       }
-      openForward = open
-      stamp = stampFor(open.fwd)
+      // The forward was answered, cancelled, or ended under a nested
+      // command: the call is refused, never run as a write of its own.
+      const reply = forwardEndedReply(frame)
+      if (reply !== undefined) post(p, { t: 'bus', frame: reply })
+      return null
     }
+    return { stamp: stampFor(open.fwd), open }
+  }
+
+  function onBus(p: Tracked, gen: number, realm: LiveRealm, frame: string, forward: number | undefined): void {
+    const named = namedForward(p, gen, realm, frame, forward)
+    if (named === null) return
+    const { stamp, open: openForward } = named
     // A plugin's own request for permissions is this host's to answer; it
     // never reaches the kernel, and touches no document.
     if (frameMethod(frame) === PERMISSION_REQUEST) return permissionRequest(p, gen, realm, frame, openForward)
+    const method = frameMethod(frame)
     realm.waiting++
     dispatch(realm.conn, frame, stamp).then(
       (reply) => {
         realm.waiting--
-        if (p.gen === gen && reply !== undefined) post(p, { t: 'bus', frame: reply })
+        if (p.gen !== gen || reply === undefined) return
+        const performs = method !== undefined && (UI_METHODS.has(method) || IO_METHODS.has(method))
+        const refused = performs && p.realm === realm ? wantsHost(reply) : null
+        if (refused === null) return post(p, { t: 'bus', frame: reply })
+        const call: HostCall = { method: method as string, frame, kernelReply: reply, id: refused.id, forward: openForward }
+        guarded(p, gen, () => (IO_METHODS.has(call.method) ? ioEffect(p, gen, realm, call) : uiEffect(p, gen, realm, call)))
       },
       (e: unknown) => {
         realm.waiting--
         log('error', `a call from ${p.id} failed in the host: ${String(e)}`)
       },
     )
+  }
+
+  // ------------------------------------------------------------ hew.ui.*
+  /** Whether `p` may do something only the person's act allows: while a
+   *  command their click started is open on `realm`, or right after an act
+   *  of theirs. Passing spends the stamp either way. */
+  function takeActivation(p: Tracked, realm: LiveRealm): boolean {
+    const clicked = [...realm.forwards.values()].some((f) => f.activated)
+    const actedAt = activations.get(p.id)
+    activations.delete(p.id)
+    return clicked || (actedAt !== undefined && sched.now() - actedAt <= timings.activationMs)
+  }
+
+  /** `takeActivation` for what one act allows once (R42, R44). An open
+   *  command a click started passes once for `what`: the one the call was
+   *  made in, else any; after that only a fresh act passes. The stamp is
+   *  spent either way. */
+  function takeActivationOnce(p: Tracked, realm: LiveRealm, forward: OpenForward | undefined, what: OncePerAct): boolean {
+    const actedAt = activations.get(p.id)
+    activations.delete(p.id)
+    const clicked = forward?.activated === true ? [forward] : [...realm.forwards.values()].filter((f) => f.activated)
+    const unspent = clicked.find((f) => !f.spent.has(what))
+    if (unspent !== undefined) {
+      unspent.spent.add(what)
+      return true
+    }
+    return actedAt !== undefined && sched.now() - actedAt <= timings.activationMs
+  }
+
+  const shownName = (p: Tracked): string => pluginName(p.id, p.manifest.name, env.locale())
+
+  /** Shows `text` for plugin `p` unless it showed it already, or showed
+   *  `TOASTS_PER_WINDOW` toasts, in the last `TOAST_WINDOW_MS`. */
+  function limitedToast(p: Tracked, text: string, options?: ToastOptions): void {
+    const now = sched.now()
+    const shown = (toastsShown.get(p.id) ?? []).filter((t) => now - t.at < TOAST_WINDOW_MS)
+    toastsShown.set(p.id, shown)
+    if (shown.length >= TOASTS_PER_WINDOW || shown.some((t) => t.text === text)) return
+    shown.push({ at: now, text })
+    guardedHost(() => env.toast(text, options))
+  }
+
+  /**
+   * Shows one of Hew's sheets for `p`, the only one of its `kind` until it
+   * closes. While it is open the realm is not unloaded for idleness and the
+   * clock of the forward it was asked in is stopped. It closes when the
+   * person answers, when the realm goes, and after `decisionMs`. `done` is
+   * called once with the answer, or `fallback` when there is none; it is
+   * the caller's to check that the realm is still there.
+   */
+  function showSheet<A>(
+    p: Tracked,
+    realm: LiveRealm,
+    kind: 'ask' | 'url',
+    forward: OpenForward | undefined,
+    show: (signal: AbortSignal) => Promise<A>,
+    fallback: A,
+    done: (answer: A) => void,
+  ): void {
+    const key = `${p.id} ${kind}`
+    const abort = new AbortController()
+    let open = true
+    const close = (answer: A, withdraw: boolean): void => {
+      if (!open) return
+      open = false
+      clearTimeout(limit)
+      openSheets.delete(key)
+      forward?.givingUp.delete(abandon)
+      if (withdraw) abort.abort()
+      realm.requests--
+      forward?.resume()
+      done(answer)
+    }
+    const abandon = (): void => close(fallback, true)
+    openSheets.set(key, abandon)
+    forward?.givingUp.add(abandon)
+    realm.requests++
+    forward?.pause()
+    const limit = setTimeout(() => guardedHost(() => close(fallback, true)), timings.decisionMs)
+    let shown: Promise<A>
+    try {
+      shown = show(abort.signal)
+    } catch (e) {
+      shown = Promise.reject(e)
+    }
+    shown.then(
+      (answer) => guardedHost(() => close(answer, false)),
+      (e: unknown) =>
+        guardedHost(() => {
+          if (open) log('warn', `Plugin ${p.id}: a sheet could not be shown: ${String(e)}`)
+          close(fallback, false)
+        }),
+    )
+  }
+
+  /** Closes plugin `id`'s sheets and stops waiting for its file panel: its
+   *  realm is going. */
+  function closeSheets(id: string): void {
+    for (const kind of ['ask', 'url']) openSheets.get(`${id} ${kind}`)?.()
+    panelWaits.get(id)?.()
+  }
+
+  /** One `hew.ui.*`, `hew.files.*` or `hew.clipboard.*` call of a realm
+   *  that the kernel passed to its host. */
+  interface HostCall {
+    method: string
+    frame: string
+    /** The kernel's `host_capability_missing` reply, which stands where this
+     *  window cannot perform the call. */
+    kernelReply: string
+    id: unknown
+    forward: OpenForward | undefined
+  }
+
+  /** The ways to answer a call the host performs. Nothing is sent once the
+   *  realm that made it has gone. */
+  function answers(p: Tracked, gen: number, realm: LiveRealm, call: { method: string; frame: string; id: unknown }) {
+    const live = (): boolean => p.gen === gen && p.realm === realm
+    const send = (frame: string): void => {
+      if (live()) post(p, { t: 'bus', frame })
+    }
+    return {
+      live,
+      send,
+      ok: (result: unknown): void => send(JSON.stringify({ jsonrpc: '2.0', id: call.id, result })),
+      refuse(name: string, explanation: string = IO_REFUSALS[name]): void {
+        const reply = refusedFrame(call.frame, call.method, name, explanation, {})
+        if (reply !== undefined) send(reply)
+      },
+    }
+  }
+
+  /** Performs a `hew.ui.*` call and answers it. The kernel has checked its
+   *  params; what only the host knows is checked here. */
+  function uiEffect(p: Tracked, gen: number, realm: LiveRealm, call: HostCall): void {
+    const { method } = call
+    const { send, ok, refuse } = answers(p, gen, realm, call)
+    const invalid = (message: string): void => send(JSON.stringify({ jsonrpc: '2.0', id: call.id, error: { code: -32602, message } }))
+    const notInShop = UI_NOT_IN_SHOP[method]
+    if (viewer && notInShop !== undefined) {
+      if (method === 'hew.ui.open') limitedToast(p, `${shownName(p)} cannot open a window in Shop Mode.`)
+      return refuse('not_available_in_shop', notInShop)
+    }
+    if ((method === 'hew.ui.ask' || method === 'hew.ui.open_url') && env.sheets === undefined) return send(call.kernelReply)
+    const sheets = env.sheets as PluginSheets
+    // `close`, `window.set` and `window.focus` then find nothing open.
+    if (method === 'hew.ui.open' && windowsRefused()) return refuse('host_capability_missing', windowsRefusal())
+    const params = ((JSON.parse(call.frame) as { params?: unknown }).params ?? {}) as Record<string, unknown>
+
+    switch (method) {
+      case 'hew.ui.toast': {
+        const text = cleanText(String(params.text), MAX_TOAST_CHARS)
+        const kind = (params.kind ?? 'info') as ToastOptions['kind']
+        if (text !== '') limitedToast(p, text, { from: shownName(p), kind })
+        return ok({})
+      }
+      case 'hew.ui.ask': {
+        if (openSheets.has(`${p.id} ask`)) return refuse('request_pending', 'This plugin already has a form open.')
+        const request: AskRequest = {
+          plugin: p.id,
+          pluginName: shownName(p),
+          title: cleanText(String(params.title), MAX_LABEL_CHARS),
+          fields: (params.fields as AskField[]).map((field) => ({
+            ...field,
+            label: cleanText(field.label, MAX_LABEL_CHARS) || field.id,
+            ...(typeof field.placeholder === 'string' ? { placeholder: cleanText(field.placeholder, MAX_LABEL_CHARS) } : {}),
+          })),
+          buttons: askButtons(params.buttons),
+        }
+        return showSheet<AskAnswer>(p, realm, 'ask', call.forward, (signal) => sheets.ask(request, signal), { cancelled: true }, (answer) =>
+          ok('values' in answer ? { values: answer.values } : { cancelled: true }),
+        )
+      }
+      case 'hew.ui.open_url': {
+        const address = webAddress(String(params.url))
+        if ('refusal' in address) return refuse(address.refusal, URL_REFUSALS[address.refusal])
+        // Before the activation, which a call that cannot be shown keeps.
+        if (openSheets.has(`${p.id} url`)) return refuse('request_pending', 'This plugin is already asking to open a web page.')
+        if (!takeActivation(p, realm)) return refuse('no_user_activation', NO_ACTIVATION_URL)
+        return showUrlSheet(p, realm, sheets, address.url, call.forward, (opened) => ok({ opened }))
+      }
+    }
+
+    const window = String(params.window)
+    if (declaredWindow(p.manifest, window) === null) return refuse('unknown_window', "The plugin's manifest declares no such window.")
+    const entry = windows.get(p.id)?.get(window)
+    if (method === 'hew.ui.open') {
+      const text = windowParams(params.params)
+      if (text === null) return invalid(`\`params\` must be at most ${MAX_WINDOW_PARAMS} characters of JSON`)
+      void openEntry(p, window, text)
+      return ok({})
+    }
+    if (method === 'hew.ui.close') {
+      closeWindow(p.id, window, 'plugin')
+      return ok({ closed: entry !== undefined })
+    }
+    if (entry === undefined) return refuse('window_not_open', 'The window is not open.')
+    if (method === 'hew.ui.window.focus') {
+      focusWindow(p.id, window)
+      return ok({})
+    }
+    const change: WindowChange = {}
+    if (params.size !== undefined) change.size = params.size as WindowChange['size']
+    if (params.position !== undefined) change.position = params.position as WindowChange['position']
+    if (typeof params.title === 'string') {
+      const title = cleanText(params.title, MAX_LABEL_CHARS)
+      if (title !== '') entry.title = change.title = title
+    }
+    showWindows()
+    guardedHost(() => env.windowLayer?.set(p.id, window, change))
+    ok({})
+  }
+
+  /** A form's `[accept, cancel]`, cleaned; null for Hew's own, which also
+   *  stands for a pair with a label that cleans away. */
+  function askButtons(given: unknown): [string, string] | null {
+    if (!Array.isArray(given)) return null
+    const [accept, cancel] = given.map((b) => cleanText(String(b), MAX_BUTTON_CHARS))
+    return accept && cancel ? [accept, cancel] : null
+  }
+
+  function showUrlSheet(
+    p: Tracked,
+    realm: LiveRealm,
+    sheets: PluginSheets,
+    url: string,
+    forward: OpenForward | undefined,
+    done: (opened: boolean) => void,
+  ): void {
+    const request: OpenUrlRequest = { plugin: p.id, pluginName: shownName(p), url }
+    showSheet<boolean>(p, realm, 'url', forward, (signal) => sheets.openUrl(request, signal), false, (opened) => done(opened === true))
+  }
+
+  /** A link followed in a window: `hew.ui.open_url`'s checks and sheet. The
+   *  page hears nothing back; a refusal is one line in the plugin's log. */
+  function surfaceLink(p: Tracked, entry: OpenWindow, s: LiveSurface, text: string): void {
+    const refused = (why: string): void => log('warn', `Plugin ${p.id} ${p.version}: a link in its window ${entry.id} was not opened: ${why}`)
+    const sheets = env.sheets
+    if (sheets === undefined) return refused('Hew cannot open web pages here.')
+    const address = webAddress(text)
+    if ('refusal' in address) return refused(URL_REFUSALS[address.refusal])
+    if (openSheets.has(`${p.id} url`)) return refused('Hew is already asking about a web page for this plugin.')
+    if (!takeActivation(p, s.realm)) return refused(NO_ACTIVATION_URL)
+    showUrlSheet(p, s.realm, sheets, address.url, undefined, () => {})
+  }
+
+  /**
+   * A request with bytes beside it (CB-SURFACE-CONTRACT.md 8.2): the
+   * forward it names, the most its command may carry, then the bytes the
+   * realm has outstanding. The frame then goes to the kernel as a bus
+   * frame would, and the kernel's answer goes back. Its bytes count as
+   * outstanding until that answer is posted; a realm that goes takes its
+   * count with it.
+   */
+  function onBusBytes(p: Tracked, gen: number, realm: LiveRealm, m: Extract<RealmToHost, { t: 'bus_bytes' }>): void {
+    const named = namedForward(p, gen, realm, m.frame, m.forward)
+    if (named === null) return
+    // Checked on arrival: one of `BYTES_COMMANDS`, with an id.
+    const method = frameMethod(m.frame) as string
+    const command = BYTES_COMMANDS[method]
+    const length = m.bytes.byteLength
+    const refuse = (name: string, explanation: string, detail: Record<string, unknown>): void => {
+      const reply = refusedFrame(m.frame, method, name, explanation, detail)
+      if (reply !== undefined) post(p, { t: 'bus', frame: reply })
+    }
+    if (length > command.maxBytes) return refuse(command.refusal, command.explanation, { limit_bytes: command.maxBytes })
+    if (realm.outstanding + length > OUTSTANDING_BYTES) {
+      return refuse('files_quota_exceeded', 'The plugin has too much data waiting to be handled. Try again when its earlier calls are done.', {
+        limit_bytes: OUTSTANDING_BYTES,
+      })
+    }
+    realm.outstanding += length
+    realm.waiting++
+    const done = (): void => {
+      realm.waiting--
+      realm.outstanding -= length
+    }
+    dispatch(realm.conn, m.frame, named.stamp).then(
+      (reply) => {
+        const performs = method === 'hew.files.write' ? env.files !== undefined : env.clipboard !== undefined
+        const wanted = performs && reply !== undefined && p.gen === gen && p.realm === realm ? wantsHost(reply) : null
+        if (wanted === null) {
+          done()
+          if (p.gen === gen && reply !== undefined) post(p, { t: 'bus', frame: reply })
+          return
+        }
+        // The bytes stay outstanding until the effect's answer is posted.
+        void bytesEffect(p, gen, realm, { method, frame: m.frame, id: wanted.id }, m.bytes).then(done, (e: unknown) => {
+          done()
+          log('error', `a call from ${p.id} failed in the host: ${String(e)}`)
+        })
+      },
+      (e: unknown) => {
+        done()
+        log('error', `a call from ${p.id} failed in the host: ${String(e)}`)
+      },
+    )
+  }
+
+  // ------------------------------------------- hew.files and hew.clipboard
+  /** The manifest's formats named by `ids`, in the order named, with their
+   *  labels as shown; or why they cannot be offered. */
+  function namedFormats(
+    p: Tracked,
+    kind: 'exportFormats' | 'importFormats',
+    ids: unknown,
+  ): { id: string; label: string; extensions: string[] }[] | 'files_format_unknown' | 'files_extension_refused' {
+    if (!Array.isArray(ids) || ids.length === 0) return 'files_format_unknown'
+    const declared: { id: string; label: LocalizableString; extension?: string; extensions?: string[] }[] = p.manifest.contributes?.[kind] ?? []
+    const out: { id: string; label: string; extensions: string[] }[] = []
+    for (const id of ids) {
+      const format = declared.find((f) => f.id === id)
+      if (format === undefined) return 'files_format_unknown'
+      const extensions = kind === 'exportFormats' ? [format.extension ?? ''] : (format.extensions ?? [])
+      // The manifest parser refuses these too.
+      if (extensions.some((e) => isExecutableName(`x.${e}`))) return 'files_extension_refused'
+      out.push({ id: format.id, label: cleanText(localText(format.label, env.locale()), MAX_FORMAT_LABEL_CHARS) || format.id, extensions })
+    }
+    return out
+  }
+
+  /** What became of a file panel: its answer, its failure, or nothing
+   *  because the host stopped waiting. */
+  type PanelOutcome<A> = { answer: A } | { error: unknown } | { gaveUp: true }
+
+  /**
+   * Shows a file panel for `p`, the only one of the plugin's until the
+   * panel itself answers (a native panel cannot always be taken down). The
+   * realm is not unloaded for idleness while the host waits, and the clock
+   * of the forward it was asked in is stopped. The host stops waiting when
+   * the realm goes, when the forward is given up, and after `decisionMs`;
+   * `done` is called once.
+   */
+  function showPanel<A>(p: Tracked, realm: LiveRealm, forward: OpenForward | undefined, show: (signal: AbortSignal) => Promise<A>, done: (outcome: PanelOutcome<A>) => void): void {
+    const abort = new AbortController()
+    let waiting = true
+    const close = (outcome: PanelOutcome<A>): void => {
+      if (!waiting) return
+      waiting = false
+      clearTimeout(limit)
+      panelWaits.delete(p.id)
+      forward?.givingUp.delete(abandon)
+      realm.requests--
+      forward?.resume()
+      done(outcome)
+    }
+    const abandon = (): void => {
+      abort.abort()
+      close({ gaveUp: true })
+    }
+    openPanels.add(p.id)
+    panelWaits.set(p.id, abandon)
+    forward?.givingUp.add(abandon)
+    realm.requests++
+    forward?.pause()
+    const limit = setTimeout(() => guardedHost(abandon), timings.decisionMs)
+    let shown: Promise<A>
+    try {
+      shown = show(abort.signal)
+    } catch (e) {
+      shown = Promise.reject(e)
+    }
+    shown.then(
+      (answer) => {
+        openPanels.delete(p.id)
+        guardedHost(() => close({ answer }))
+      },
+      (error: unknown) => {
+        openPanels.delete(p.id)
+        guardedHost(() => {
+          if (waiting) log('warn', `Plugin ${p.id}: a file dialog failed: ${String(error)}`)
+          close({ error })
+        })
+      },
+    )
+  }
+
+  /** `hew.files.save_target`, `hew.files.open` and
+   *  `hew.clipboard.read_text`. Everything that refuses without showing
+   *  anything comes before the activation, which such a call keeps. */
+  function ioEffect(p: Tracked, gen: number, realm: LiveRealm, call: HostCall): void {
+    const { method } = call
+    const reply = answers(p, gen, realm, call)
+    const params = ((JSON.parse(call.frame) as { params?: unknown }).params ?? {}) as Record<string, unknown>
+
+    if (method === 'hew.clipboard.read_text') {
+      const clipboard = env.clipboard
+      if (clipboard === undefined) return reply.send(call.kernelReply)
+      if (!takeActivationOnce(p, realm, call.forward, 'clipboard')) return reply.refuse('no_user_activation', NO_ACTIVATION_CLIPBOARD)
+      realm.requests++
+      void (async () => clipboard.readText(p.id))().then(
+        (text) => {
+          realm.requests--
+          // The length first: no encoding of text far over the limit.
+          const limit = BYTES_COMMANDS['hew.clipboard.write_text'].maxBytes
+          if (text.length > limit || utf8Length(text) > limit) return reply.refuse('clipboard_too_large')
+          reply.ok({ text })
+        },
+        () => {
+          realm.requests--
+          reply.refuse('clipboard_unavailable')
+        },
+      )
+      return
+    }
+
+    const files = env.files
+    if (files === undefined) return reply.send(call.kernelReply)
+    const saving = method === 'hew.files.save_target'
+    const formats = namedFormats(p, saving ? 'exportFormats' : 'importFormats', params.formats)
+    if (typeof formats === 'string') return reply.refuse(formats)
+    if (openPanels.has(p.id)) return reply.refuse('request_pending')
+    // With no dialog to stand in front of the person, one act saves one
+    // file (R44).
+    const download = saving && files.savesWithoutDialog?.() === true
+    const acted = download ? takeActivationOnce(p, realm, call.forward, 'download') : takeActivation(p, realm)
+    if (!acted) return reply.refuse('no_user_activation', NO_ACTIVATION_FILES)
+
+    if (saving) {
+      const epoch = documentEpoch
+      const request = {
+        plugin: p.id,
+        title: `${shownName(p)}: save a file`,
+        suggestedName: sanitizeSuggestedName(String(params.suggested_name)),
+        formats: formats.map((f) => ({ id: f.id, label: f.label, extension: f.extensions[0] })),
+      }
+      return showPanel<SaveTargetAnswer>(p, realm, call.forward, (signal) => files.saveTarget(request, signal), (outcome) => {
+        if ('gaveUp' in outcome) return reply.ok({ cancelled: true })
+        if ('error' in outcome) {
+          const name = toPluginError(outcome.error).refusal
+          if (name === 'no_user_activation') return reply.refuse(name, NO_ACTIVATION_BROWSER)
+          return reply.refuse(name === 'files_extension_refused' ? 'files_extension_refused' : 'save_failed')
+        }
+        const chosen = outcome.answer
+        if (chosen.cancelled) return reply.ok({ cancelled: true })
+        if (!reply.live()) return
+        // The chosen name decides, among the formats it can be.
+        const fitting = formats.filter((f) => formatForName(chosen.name, [f]) !== null)
+        const format = fitting.find((f) => f.id === chosen.formatId) ?? fitting[0]
+        if (format === undefined) return reply.refuse('files_extension_refused')
+        const now = sched.now()
+        for (const [token, held] of realm.saveTokens) if (now > held.expires) realm.saveTokens.delete(token)
+        const token = newToken()
+        realm.saveTokens.set(token, { target: chosen.target, epoch, expires: now + SAVE_TOKEN_MS })
+        reply.ok({ cancelled: false, token, format_id: format.id })
+      })
+    }
+
+    const multiple = params.multiple === true
+    const request = { plugin: p.id, title: `${shownName(p)}: open ${multiple ? 'files' : 'a file'}`, formats, multiple }
+    showPanel<OpenFilesAnswer>(p, realm, call.forward, (signal) => files.open(request, signal), (outcome) => {
+      if ('gaveUp' in outcome) return reply.ok({ cancelled: true })
+      if ('error' in outcome) {
+        const name = toPluginError(outcome.error).refusal
+        if (name === 'no_user_activation') return reply.refuse(name, NO_ACTIVATION_BROWSER)
+        return reply.refuse(name === 'files_too_large' || name === 'files_too_many' || name === 'files_extension_refused' ? name : 'files_read_failed')
+      }
+      if (outcome.answer.cancelled) return reply.ok({ cancelled: true })
+      if (reply.live()) handOver(p, realm, call, formats, outcome.answer.files)
+    })
+  }
+
+  /** Answers `hew.files.open` with what was read: all of it, or nothing and
+   *  why. */
+  function handOver(
+    p: Tracked,
+    realm: LiveRealm,
+    call: HostCall,
+    formats: { id: string; extensions: string[] }[],
+    picked: { name: string; bytes: ArrayBuffer }[],
+  ): void {
+    const reply = answers(p, p.gen, realm, call)
+    if (picked.length > MAX_OPEN_FILES) return reply.refuse('files_too_many')
+    const files: { name: string; format_id: string; buffer: number }[] = []
+    let total = 0
+    for (const [index, file] of picked.entries()) {
+      const name = baseName(file.name)
+      const format = formatForName(name, formats)
+      if (format === null) return reply.refuse('files_extension_refused')
+      total += file.bytes.byteLength
+      if (file.bytes.byteLength > MAX_OPEN_FILE_BYTES || total > MAX_OPEN_PICK_BYTES) return reply.refuse('files_too_large')
+      files.push({ name, format_id: format.id, buffer: index })
+    }
+    // Outstanding until the reply is posted, which is at once.
+    if (realm.outstanding + total > OUTSTANDING_BYTES) return reply.refuse('files_quota_exceeded')
+    const buffers = picked.map((f) => f.bytes)
+    post(p, { t: 'bus_bytes', frame: JSON.stringify({ jsonrpc: '2.0', id: call.id, result: { cancelled: false, files } }), buffers }, [...buffers])
+  }
+
+  /** `hew.files.write` and `hew.clipboard.write_text`, with their bytes.
+   *  Resolves once the answer is posted. */
+  async function bytesEffect(p: Tracked, gen: number, realm: LiveRealm, call: { method: string; frame: string; id: unknown }, bytes: ArrayBuffer): Promise<void> {
+    const reply = answers(p, gen, realm, call)
+    const invalid = (message: string): void => reply.send(JSON.stringify({ jsonrpc: '2.0', id: call.id, error: { code: -32602, message } }))
+    if (call.method === 'hew.clipboard.write_text') {
+      let text: string
+      try {
+        text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      } catch {
+        return invalid('the clipboard text must be UTF-8')
+      }
+      try {
+        await env.clipboard!.writeText(p.id, text)
+      } catch {
+        return reply.refuse('clipboard_unavailable')
+      }
+      return reply.ok({})
+    }
+    const params = (JSON.parse(call.frame) as { params?: { token?: unknown } }).params
+    const token = String(params?.token)
+    const held = realm.saveTokens.get(token)
+    // Spent before anything is awaited: a token writes once.
+    realm.saveTokens.delete(token)
+    if (held === undefined || held.epoch !== documentEpoch || sched.now() > held.expires) return reply.refuse('files_token_invalid')
+    try {
+      await env.files!.write(held.target, bytes)
+    } catch (e) {
+      // The plugin is told neither the path nor what the system said.
+      log('warn', `Plugin ${p.id}: a file could not be written: ${String(e)}`)
+      return reply.refuse('save_failed')
+    }
+    reply.ok({ saved: true })
   }
 
   // ------------------------------------------------------------- storage
@@ -1923,7 +3242,7 @@ export function createPluginHost(
 
   // --------------------------------------------------------------- files
   /** Package bytes `realm` had read for it in the last second. */
-  const filesReadLastSecond = (realm: LiveRealm): number => {
+  const filesReadLastSecond = (realm: FileServing): number => {
     const now = sched.now()
     while (realm.fileReads.length > 0 && now - realm.fileReads[0].at >= 1000) realm.fileReads.shift()
     let total = 0
@@ -1940,9 +3259,24 @@ export function createPluginHost(
    * bound is answered missing.
    */
   function onFiles(p: Tracked, gen: number, realm: LiveRealm, m: Extract<RealmToHost, { t: 'files' }>): void {
-    if (realm.fileIds.has(m.id)) return violation(p, gen, 'the plugin reused a file request id')
-    if (realm.fileIds.size >= 16) return violation(p, gen, 'the plugin has too many file requests open')
-    realm.fileIds.add(m.id)
+    serveFiles(p, gen, realm, realm, m, 'the plugin', (reply, transfer) => post(p, reply, transfer))
+  }
+
+  /** Serves a file request of a realm or a window (`asker`, whose ids;
+   *  `who`, its name) in the realm's line (`realm`); `answer` is called
+   *  with the reply while `p` has not been torn down. */
+  function serveFiles(
+    p: Tracked,
+    gen: number,
+    asker: { fileIds: Set<number> },
+    realm: FileServing,
+    m: { id: number; paths: string[] },
+    who: string,
+    answer: (reply: Extract<HostToRealm, { t: 'files' }>, transfer: Transferable[]) => void,
+  ): void {
+    if (asker.fileIds.has(m.id)) return violation(p, gen, `${who} reused a file request id`)
+    if (asker.fileIds.size >= 16) return violation(p, gen, `${who} has too many file requests open`)
+    asker.fileIds.add(m.id)
     realm.files = realm.files.then(async () => {
       const entries: { path: string; bytes: ArrayBuffer }[] = []
       const missing: string[] = []
@@ -1969,26 +3303,591 @@ export function createPluginHost(
           missing.push(path)
         }
       }
-      realm.fileIds.delete(m.id)
-      if (p.gen === gen) post(p, { t: 'files', id: m.id, entries, missing }, entries.map((e) => e.bytes))
+      asker.fileIds.delete(m.id)
+      if (p.gen === gen) answer({ t: 'files', id: m.id, entries, missing }, entries.map((e) => e.bytes))
     }).catch((e: unknown) => {
-      realm.fileIds.delete(m.id)
+      asker.fileIds.delete(m.id)
       log('error', `a file request from ${p.id} failed in the host: ${String(e)}`)
       // The plugin's request is still answered: everything missing.
-      if (p.gen === gen) post(p, { t: 'files', id: m.id, entries: [], missing: [...new Set(m.paths)] })
+      if (p.gen === gen) answer({ t: 'files', id: m.id, entries: [], missing: [...new Set(m.paths)] }, [])
     })
+  }
+
+  // ------------------------------------------------------------- windows
+  /** The window `id` that `p`'s manifest declares, or null. */
+  function declaredWindow(manifest: PluginManifest, id: string): WindowContribution | null {
+    const list = manifest.contributes?.windows
+    if (!Array.isArray(list)) return null
+    return list.find((w): w is WindowContribution => typeof w === 'object' && w !== null && w.id === id) ?? null
+  }
+
+  const unitsMessage = (): UnitsMessage => {
+    const units = env.units?.() ?? { format: 'm' as const, precision: 3, locale: env.locale() }
+    return { t: 'units', format: units.format, precision: units.precision, locale: units.locale }
+  }
+
+  const themeMessage = (): ThemeMessage => ({ t: 'theme', theme: env.theme(), tokens: env.themeTokens?.() ?? {} })
+
+  /** Where an open window stands, as the window layer is told. */
+  const rowState = (p: Tracked, entry: OpenWindow): PluginWindowRow['state'] => {
+    if (p.state === 'blocked') return 'blocked'
+    if (p.state === 'crashed' || entry.halted || entry.surface?.stopped === true) return 'stopped'
+    return entry.surface?.ready === true ? 'running' : 'starting'
+  }
+
+  /** The window's title as shown: what the plugin set, else the manifest's,
+   *  cleaned, else its id. */
+  const windowTitle = (p: Tracked, entry: OpenWindow): string => {
+    if (entry.title !== null) return entry.title
+    const declared = declaredWindow(p.manifest, entry.id)
+    return (declared === null ? '' : cleanText(localText(declared.title, env.locale()), MAX_WINDOW_TITLE_CHARS)) || entry.id
+  }
+
+  /** The rows the layer was last told, as JSON. */
+  let rowsShown = '[]'
+  function showWindows(): void {
+    const layer = env.windowLayer
+    if (layer === undefined) return
+    const rows: { order: number; row: PluginWindowRow }[] = []
+    for (const [id, list] of windows) {
+      const p = plugins.get(id)
+      if (p === undefined) continue
+      for (const entry of list.values()) {
+        const state = rowState(p, entry)
+        rows.push({
+          order: entry.order,
+          row: {
+            plugin: id,
+            window: entry.id,
+            pluginName: shownName(p),
+            title: windowTitle(p, entry),
+            state,
+            blocked: state === 'blocked' ? p.blocked : null,
+            ...(state === 'stopped' && p.state === 'crashed' && stopNotices.has(p) ? { notice: stopNotices.get(p) } : {}),
+          },
+        })
+      }
+    }
+    const list = rows.sort((a, b) => a.order - b.order).map((r) => r.row)
+    const text = JSON.stringify(list)
+    if (text === rowsShown) return
+    rowsShown = text
+    guardedHost(() => layer.show(list))
+  }
+
+  const focusWindow = (id: string, window: string): void => guardedHost(() => env.windowLayer?.focus(id, window))
+
+  const postSurface = (s: LiveSurface, message: HostToSurface, transfer: Transferable[] = []): void => {
+    try {
+      s.channel.port.postMessage(message, transfer)
+    } catch (e) {
+      log('warn', `could not reach a plugin window: ${String(e)}`)
+    }
+  }
+
+  /** Removes a window's frame and stops everything it had running; with
+   *  `refocus`, as `SurfaceChannel.remove` says. */
+  const dropSurface = (s: LiveSurface, refocus = false): void => {
+    s.closed = true
+    for (const t of s.timers) clearTimeout(t)
+    s.timers = []
+    if (s.focusCheck !== null) clearTimeout(s.focusCheck)
+    s.focusCheck = null
+    s.channel.port.onmessage = null
+    s.channel.port.onmessageerror = null
+    try {
+      if (refocus) s.channel.remove(true)
+      else s.channel.remove()
+    } catch {
+      /* already gone */
+    }
+  }
+
+  async function openWindow(id: string, window: string, params?: unknown): Promise<void> {
+    if (disposed) throw new Error('the plugin host has stopped')
+    if (viewer) throw new Error('plugin windows cannot open in Shop Mode')
+    if (windowsRefused()) throw new Error(windowsRefusal())
+    const p = plugins.get(id)
+    if (p === undefined) throw new Error(`there is no plugin ${id} here`)
+    if (declaredWindow(p.manifest, window) === null) throw new Error(`${id} declares no window ${window}`)
+    const text = windowParams(params)
+    if (text === null) throw new Error(`a window's params must be JSON of at most ${MAX_WINDOW_PARAMS} characters`)
+    if (windows.get(id)?.has(window) !== true && (p.state === 'crashed' || storeBlocked(p))) throw new Error(`${id} is stopped`)
+    await openEntry(p, window, text)
+  }
+
+  /** A window's params as the JSON text the host keeps, or null. */
+  function windowParams(params: unknown): string | null {
+    let text: string | undefined
+    try {
+      text = JSON.stringify(params === undefined ? {} : params)
+    } catch {
+      text = undefined
+    }
+    return typeof text !== 'string' || !withinChars(text, MAX_WINDOW_PARAMS) ? null : text
+  }
+
+  /**
+   * Lists `p`'s declared window `window` with `params` and starts its frame,
+   * before returning (the promise is the start's). One already open is
+   * brought forward and given the params; one left without a running page
+   * gets a new frame when the plugin may run again.
+   */
+  function openEntry(p: Tracked, window: string, params: string): Promise<void> {
+    if (windowsRefused()) return Promise.resolve()
+    let list = windows.get(p.id)
+    if (list === undefined) {
+      list = new Map()
+      windows.set(p.id, list)
+    }
+    let entry = list.get(window)
+    if (entry !== undefined) {
+      entry.params = params
+      focusWindow(p.id, window)
+      const s = entry.surface
+      if (entry.halted || s?.stopped === true) {
+        if (p.state === 'crashed' || storeBlocked(p)) return Promise.resolve()
+        if (s !== null) dropSurface(s)
+        entry.surface = null
+      } else {
+        if (s !== null && !s.closed) postSurface(s, { t: 'params', params })
+        return Promise.resolve()
+      }
+    } else {
+      entry = { id: window, params, surface: null, starting: null, halted: false, title: null, order: ++windowCount }
+      list.set(window, entry)
+    }
+    return startSurface(p, entry)
+  }
+
+  /**
+   * Starts a frame for `entry`: the plugin's realm first (started for it
+   * when it does not run), then the window's page read from the package,
+   * the frame and its handshake, and in one step `surface_open` to the
+   * background and `surface_start`, `units` and `theme` to the frame, the
+   * two ends of a new channel between them. A failure closes the window
+   * (reason `host`) with one line in the log; the plugin runs on.
+   */
+  async function startSurface(p: Tracked, entry: OpenWindow): Promise<void> {
+    if (entry.starting !== null || entry.surface !== null) return
+    const token = {}
+    entry.starting = token
+    entry.halted = false
+    showWindows()
+    const current = (): boolean => entry.starting === token && windows.get(p.id)?.get(entry.id) === entry
+    const failed = (message: string): void => {
+      if (!current()) return
+      entry.starting = null
+      log('warn', `Plugin ${p.id} ${p.version}: the window ${entry.id} could not start: ${cleanText(message, 2_000)}`)
+      closeWindow(p.id, entry.id, 'host')
+    }
+
+    const realm = await activate(p, 'surface')
+    if (!current()) return
+    if (realm === null || p.realm !== realm) {
+      // A plugin that stopped or was blocked leaves its window open, under
+      // the notice that says so.
+      if (p.state !== 'crashed' && p.state !== 'blocked') return failed('the plugin did not start')
+      entry.starting = null
+      entry.halted = true
+      showWindows()
+      return
+    }
+    const gen = p.gen
+    const declared = declaredWindow(p.manifest, entry.id)
+    if (declared === null) return failed('the plugin no longer declares it')
+    const path = typeof declared.html === 'string' ? packagePath(declared.html) : null
+    if (path === null) return failed('its page is not a path in the package')
+    let html: ArrayBuffer
+    try {
+      html = await env.store.readFile(p.id, path)
+      // A buffer of another global (a store that answers from one) is
+      // copied into one of this page's, which is what is transferred.
+      if (!(html instanceof ArrayBuffer)) html = new Uint8Array(html).slice().buffer
+    } catch (e) {
+      return failed(`${path} could not be read (${toPluginError(e).message})`)
+    }
+    if (!current()) return
+    // The realm went while the page was read: start over with the plugin
+    // as it is now (a stopped one fails).
+    if (p.gen !== gen || p.realm !== realm) {
+      entry.starting = null
+      return startSurface(p, entry)
+    }
+    if (html.byteLength > MAX_WINDOW_HTML) return failed(`${path} is larger than ${MAX_WINDOW_HTML >> 20} MiB`)
+    if (env.openSurface === undefined) return failed('this window cannot show plugin windows')
+
+    let surface: LiveSurface | null = null
+    let channel: SurfaceChannel
+    try {
+      const title = windowTitle(p, entry)
+      channel = await env.openSurface({ plugin: p.id, window: entry.id, title }, () => {
+        if (surface !== null) guardedHost(() => navigated(p, entry, surface as LiveSurface, 'load'))
+      })
+    } catch (e) {
+      return failed(e instanceof Error ? e.message : String(e))
+    }
+    if (!current() || p.gen !== gen || p.realm !== realm) {
+      try {
+        channel.remove()
+      } catch {
+        /* already gone */
+      }
+      if (!current()) return
+      entry.starting = null
+      return startSurface(p, entry)
+    }
+
+    entry.starting = null
+    const s: LiveSurface = {
+      number: ++surfaceCount,
+      channel,
+      realm,
+      gen,
+      meter: new RateMeter(() => sched.now(), SURFACE_LIMITS.messagesPerSecond, SURFACE_LIMITS.charsPerSecond),
+      ready: false,
+      failed: false,
+      closed: false,
+      stopped: false,
+      editable: false,
+      lastPointer: -Infinity,
+      focusCheck: null,
+      inertWarnedAt: -Infinity,
+      pingN: 0,
+      unanswered: 0,
+      timers: [],
+      fileIds: new Set(),
+    }
+    surface = s
+    entry.surface = s
+    channel.port.onmessage = (ev) => guarded(p, gen, () => onSurface(p, gen, entry, s, ev))
+    channel.port.onmessageerror = () => guarded(p, gen, () => violation(p, gen, `the window ${entry.id} sent a message that could not be read`))
+    channel.onFocusEnter?.((why) => guardedHost(() => focusEntered(p, entry, s, why)))
+    // One step: the background hears of the page before the page can say
+    // anything to it.
+    const direct = new MessageChannel()
+    post(p, { t: 'surface_open', window: entry.id, surface: s.number, params: entry.params }, [direct.port1])
+    postSurface(
+      s,
+      {
+        t: 'surface_start',
+        plugin: p.id,
+        version: p.version,
+        window: entry.id,
+        surface: s.number,
+        html,
+        path,
+        params: entry.params,
+        ...surfaceKeyPlatform(env.platform, env.isMac ?? false),
+      },
+      [html, direct.port2],
+    )
+    postSurface(s, unitsMessage())
+    postSurface(s, themeMessage())
+    s.timers.push(
+      setTimeout(() => {
+        if (!s.ready && !s.closed && !s.stopped && entry.surface === s) guardedHost(() => startFailed(p, entry, s, 'it did not start in time'))
+      }, timings.startMs),
+    )
+  }
+
+  /** A message from a window's boot script: checked and counted against the
+   *  window's own limits; a failure of either stops the plugin. */
+  function onSurface(p: Tracked, gen: number, entry: OpenWindow, s: LiveSurface, ev: MessageEvent): void {
+    if (s.closed || s.stopped || entry.surface !== s) return
+    const who = `the window ${entry.id}`
+    if (ev.ports.length > 0) return violation(p, gen, `${who} sent a port`)
+    const checked = checkSurfaceMessage(ev.data)
+    if (!checked.ok) return violation(p, gen, `${who} sent ${checked.reason}`)
+    const over = s.meter.add(checked.size)
+    if (over !== null) return violation(p, gen, `${who} sent ${over}`)
+    const m: SurfaceToHost = checked.msg
+    switch (m.t) {
+      case 'pong':
+        if (m.n === s.pingN) s.unanswered = 0
+        return
+      case 'ready':
+        if (s.ready || s.failed) return violation(p, gen, `${who} said it was ready twice`)
+        s.ready = true
+        showWindows()
+        for (const t of s.timers) clearTimeout(t)
+        s.timers = [
+          setInterval(() => {
+            if (s.closed || s.stopped) return
+            if (s.unanswered >= 2) {
+              guardedHost(() => navigated(p, entry, s, 'ping'))
+              return
+            }
+            s.unanswered++
+            postSurface(s, { t: 'ping', n: ++s.pingN })
+          }, timings.pingMs),
+        ]
+        return
+      case 'start_failed':
+        if (s.ready || s.failed) return violation(p, gen, `${who} said it could not start after it had`)
+        s.failed = true
+        return startFailed(p, entry, s, m.message)
+      case 'error':
+        // Nothing stops: a window's page is the plugin's to fix.
+        log('error', `Plugin ${p.id} ${p.version}, window ${entry.id}: ${cleanText(m.message, LIMITS.errorMessageChars)}`)
+        return
+      case 'user_activation':
+        // In any state: an act in a window that wakes the plugin counts.
+        activations.set(p.id, sched.now())
+        if (m.kind === 'pointer') {
+          s.lastPointer = sched.now()
+          focusWindow(p.id, entry.id)
+        }
+        return
+      case 'focus':
+        s.editable = m.editable
+        return
+      case 'files':
+        return serveFiles(p, gen, s, s.realm, m, who, (reply, transfer) => {
+          if (!s.closed && !s.stopped && entry.surface === s) postSurface(s, reply, transfer)
+        })
+      case 'key_forward':
+        return forwardKey(p, s, m)
+      case 'escape':
+        // Back to Hew; nothing is forwarded.
+        if (s.channel.focused()) s.channel.blur()
+        return
+      case 'open_url':
+        return surfaceLink(p, entry, s, m.url)
+      case 'pagehide':
+        return navigated(p, entry, s, 'pagehide')
+    }
+  }
+
+  /**
+   * A key pressed in plugin `p`'s window `s` (6.3): dropped unless the
+   * frame has the focus now, and beyond `FORWARDED_KEYS_PER_SECOND` for
+   * all the plugin's windows; else handed to the keymap, which builds the
+   * chord, applies its guards and its table, and runs the command. Undo,
+   * Redo and the Scene writes may run when the plugin's grant, read now,
+   * holds `model.write`.
+   */
+  function forwardKey(p: Tracked, s: LiveSurface, m: Extract<SurfaceToHost, { t: 'key_forward' }>): void {
+    if (!s.channel.focused()) return
+    const now = sched.now()
+    let times = keyTimes.get(p.id)
+    if (times === undefined) {
+      times = []
+      keyTimes.set(p.id, times)
+    }
+    while (times.length > 0 && now - times[0] >= 1_000) times.shift()
+    if (times.length >= FORWARDED_KEYS_PER_SECOND) return
+    times.push(now)
+    if (env.forwardKey === undefined) return
+    const granted = [...p.installed.grant, ...p.installed.optional_granted]
+    const allowHistory = !viewer && granted.includes('model.write')
+    const key: ForwardedKey = {
+      key: m.key,
+      code: m.code,
+      keyCode: m.keyCode,
+      alt: m.alt,
+      ctrl: m.ctrl,
+      meta: m.meta,
+      shift: m.shift,
+      repeat: m.repeat,
+      isComposing: m.isComposing,
+    }
+    guardedHost(() => env.forwardKey?.(key, { allowHistory }))
+  }
+
+  /**
+   * R40: the keyboard focus came into window `s` from Hew's page, for the
+   * reason `why` (the list is `FocusEntry`'s). Each entry is judged on its
+   * own: a check still waiting from an earlier one is dropped. A Tab or
+   * Hew's own move keeps it; otherwise it stays for the person's pointer
+   * press in the window, reported up to `FOCUS_POINTER_MS` before or within
+   * `FOCUS_GRACE_MS` after, and else goes back where it was, with one warn
+   * line: the page took it itself. Nothing stops; a page that keeps trying
+   * keeps losing.
+   */
+  function focusEntered(p: Tracked, entry: OpenWindow, s: LiveSurface, why: FocusEntry): void {
+    if (s.focusCheck !== null) clearTimeout(s.focusCheck)
+    s.focusCheck = null
+    if (s.closed || entry.surface !== s) return
+    if (why === 'typing') {
+      // R50: taken from the person's typing, past the gate: counted in this
+      // run of the plugin, and the third stops it.
+      const run = focusThefts.get(p)
+      const n = run !== undefined && run.gen === p.gen ? run.n + 1 : 1
+      focusThefts.set(p, { gen: p.gen, n })
+      if (n >= FOCUS_THEFTS_TO_STOP) {
+        stopForFocusTheft(p)
+        return
+      }
+    }
+    if (why === 'inert' || why === 'typing') {
+      // R48: the frame was inert, and the frame has put it back already.
+      // One line a second at most: a page can try fifty times in one.
+      const now = sched.now()
+      if (now - s.inertWarnedAt < 1_000) return
+      s.inertWarnedAt = now
+      log('warn', `Plugin ${p.id} ${p.version}: the window ${entry.id} took the keyboard focus while Hew held it, so Hew put it back`)
+      return
+    }
+    if (why !== 'page') return
+    const at = sched.now()
+    if (at - s.lastPointer <= FOCUS_POINTER_MS) return
+    s.focusCheck = setTimeout(() => {
+      s.focusCheck = null
+      guardedHost(() => {
+        if (s.closed || entry.surface !== s || s.lastPointer >= at - FOCUS_POINTER_MS || !s.channel.focused()) return
+        s.channel.restoreFocus?.()
+        log('warn', `Plugin ${p.id} ${p.version}: the window ${entry.id} took the keyboard focus without a click or Tab in it, so Hew put it back`)
+      })
+    }, FOCUS_GRACE_MS)
+  }
+
+  /** The window that has the focus, with its list entry; null when none. */
+  function focusedSurface(): { entry: OpenWindow; s: LiveSurface } | null {
+    for (const list of windows.values()) {
+      for (const entry of list.values()) {
+        const s = entry.surface
+        if (s !== null && !s.closed && s.channel.focused()) return { entry, s }
+      }
+    }
+    return null
+  }
+
+  function surfaceEdit(command: string, readClipboard: () => Promise<string | null>): boolean {
+    if (disposed) return false
+    if (command === SURFACE_SELECT_NONE) return focusedSurface() !== null
+    if (SURFACE_FIELD_DROPS.has(command)) return focusedSurface()?.s.editable === true
+    const edit = SURFACE_EDITS.get(command)
+    if (edit === undefined) return false
+    const found = focusedSurface()
+    if (found === null) return false
+    const { entry, s } = found
+    if (!s.editable) return edit !== 'undo' && edit !== 'redo'
+    if (edit !== 'paste') {
+      postSurface(s, { t: 'edit', command: edit })
+      return true
+    }
+    void (async () => {
+      let text: string | null
+      try {
+        text = await readClipboard()
+      } catch {
+        return
+      }
+      if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > MAX_EDIT_PASTE_BYTES) return
+      // Only to the field that still has the focus.
+      if (s.closed || entry.surface !== s || !s.editable || !s.channel.focused()) return
+      postSurface(s, { t: 'edit', command: 'paste', text })
+    })()
+    return true
+  }
+
+  /** A window that could not build its page: closed, with why. */
+  function startFailed(p: Tracked, entry: OpenWindow, s: LiveSurface, message: string): void {
+    if (s.closed || entry.surface !== s) return
+    log('warn', `Plugin ${p.id} ${p.version}: the window ${entry.id} could not start: ${cleanText(message, 2_000)}`)
+    closeWindow(p.id, entry.id, 'host')
+  }
+
+  /** A window whose frame left its page (seen by `how`): closed by Hew,
+   *  once, and the plugin runs on. */
+  function navigated(p: Tracked, entry: OpenWindow, s: LiveSurface, how: 'load' | 'pagehide' | 'ping'): void {
+    if (s.closed || s.stopped || entry.surface !== s) return
+    log('warn', `Plugin ${p.id} ${p.version}: the window ${entry.id} closed: it left its page (${how})`)
+    closeWindow(p.id, entry.id, 'host', true)
+  }
+
+  /**
+   * Closes plugin `id`'s window `window`, in one step: `surface_gone` to the
+   * background while it runs, the frame removed and its pings stopped, the
+   * window off the list, then the window events (`surface_closed` first
+   * for a page that navigated) while the plugin can hear them.
+   */
+  function closeWindow(id: string, window: string, reason: WindowCloseReason, wasNavigated = false): void {
+    const list = windows.get(id)
+    const entry = list?.get(window)
+    if (list === undefined || entry === undefined) return
+    list.delete(window)
+    if (list.size === 0) windows.delete(id)
+    entry.starting = null
+    const s = entry.surface
+    entry.surface = null
+    const p = plugins.get(id)
+    const alive = p !== undefined && p.state === 'activated' && p.realm !== null && p.realm.unloading === null
+    if (s !== null && alive && !s.stopped && s.realm === p.realm && s.gen === p.gen) {
+      post(p, { t: 'surface_gone', window, surface: s.number, reason })
+    }
+    if (s !== null) dropSurface(s)
+    showWindows()
+    if (alive) noteWindowEvent(p, window, reason, wasNavigated)
+  }
+
+  /** Reports a window's close to the plugin through the kernel's events. */
+  function noteWindowEvent(p: Tracked, window: string, reason: WindowCloseReason, wasNavigated: boolean): void {
+    const scene = env.scene()
+    const note = (scene as unknown as UiEventScene | null)?.note_ui_event
+    if (scene === null || typeof note !== 'function') return
+    try {
+      if (wasNavigated) note.call(scene, p.id, 'surface_closed', window, undefined)
+      note.call(scene, p.id, 'window_closed', window, reason)
+      pumpEvents(scene)
+    } catch (e) {
+      log('warn', `Plugin ${p.id}: the close of its window ${window} could not be reported: ${String(e)}`)
+    }
+  }
+
+  /** The plugin stopped: its windows stay, under Hew's notice, and each is
+   *  told so; nothing they send is heard. */
+  function stopWindows(id: string): void {
+    for (const entry of windows.get(id)?.values() ?? []) {
+      const s = entry.surface
+      if (s === null && entry.starting === null) entry.halted = true
+      if (s === null || s.closed || s.stopped) continue
+      s.stopped = true
+      for (const t of s.timers) clearTimeout(t)
+      s.timers = []
+      s.channel.port.onmessage = null
+      s.channel.port.onmessageerror = null
+      postSurface(s, { t: 'stopped' })
+    }
+  }
+
+  /** Removes plugin `id`'s frames with no message to anyone; with
+   *  `forget`, the list of its windows goes too, and with `refocus`, as
+   *  `SurfaceChannel.remove` says. Starts under way stop. */
+  function dropWindows(id: string, forget: boolean, refocus = false): void {
+    const list = windows.get(id)
+    if (list === undefined) return
+    for (const entry of list.values()) {
+      entry.starting = null
+      if (entry.surface !== null) dropSurface(entry.surface, refocus)
+      entry.surface = null
+    }
+    if (forget) windows.delete(id)
+  }
+
+  /** Gives every window on `p`'s list a new frame, starting the plugin for
+   *  them when it does not run. */
+  function reopenWindows(p: Tracked): void {
+    for (const entry of [...(windows.get(p.id)?.values() ?? [])]) void startSurface(p, entry)
   }
 
   // ------------------------------------------------------------ teardown
   type Ending = { kind: 'crash'; reason: string; detail: string } | { kind: 'unload'; reason: UnloadReason }
 
   function teardown(p: Tracked, ending: Ending): void {
+    // The end of an idle unload hands the plugin's events over: the
+    // listener opened when the unload began stays, and so do the events
+    // kept for the next start.
+    const handover = ending.kind === 'unload' && ending.reason === 'idle' && p.realm !== null && p.realm.unloading !== null
     p.gen++
     p.activation = null
     p.joiners.clear()
-    p.held = []
-    p.heldDropped = 0
-    closeListener(p)
+    if (!handover) {
+      p.held = []
+      p.heldDropped = 0
+      closeListener(p)
+    }
     for (const [conn, q] of [...starting]) {
       if (q !== p) continue
       starting.delete(conn)
@@ -2033,10 +3932,19 @@ export function createPluginHost(
       // Calls that waited for an idle unload to end go on (and start the
       // plugin again, if it may still run).
       realm.unloading?.resolve()
-      try {
-        scene?.api_connection_close(realm.conn)
-      } catch {
-        /* the scene is gone */
+      // While the listener is not subscribed yet (it waits for the document
+      // to be free), the realm's connection stays open and subscribed in
+      // its place, so no event goes unheard in between.
+      if (handover && p.listener?.ready !== true && !realm.scopeHeld && startingEvents(p.manifest).length > 0) {
+        closeBridge(p)
+        p.bridge = realm.conn
+        byBridge.set(realm.conn, p)
+      } else {
+        try {
+          scene?.api_connection_close(realm.conn)
+        } catch {
+          /* the scene is gone */
+        }
       }
     }
     // Writes the plugin made before it stopped still land, and so do its
@@ -2044,6 +3952,8 @@ export function createPluginHost(
     if (p.writes.size > 0) void flushWrites(p)
     flushConsole(p)
     p.closeRequest?.()
+    // With the realm gone, a closing sheet answers nobody.
+    closeSheets(p.id)
     if (realm !== null && ending.kind === 'unload') report(p, ending.reason === 'idle' ? 'idle' : 'unloaded', ending.reason)
     // A start waiting for the document sees the teardown.
     nudge()
@@ -2061,11 +3971,33 @@ export function createPluginHost(
     }
   }
 
+  /** R50: each plugin's focus entries counted in its current run. */
+  const focusThefts = new WeakMap<Tracked, { gen: number; n: number }>()
+  /** Why a plugin's windows show it stopped, where the notice says so. */
+  const stopNotices = new WeakMap<Tracked, string>()
+
+  /**
+   * R50: a window took the keyboard from the person's typing too often.
+   * The plugin stops as a violation, and its frames leave the document, so
+   * a page that would keep trying cannot: the windows keep their strip,
+   * their notice (with why) and Reload.
+   */
+  function stopForFocusTheft(p: Tracked): void {
+    if (p.state === 'crashed' || plugins.get(p.id) !== p) return
+    stopNotices.set(p, FOCUS_THEFT_REASON)
+    crash(p, p.gen, 'violation', FOCUS_THEFT_REASON)
+    // The focus goes back to the field it was taken from (F11: only here).
+    dropWindows(p.id, false, true)
+    for (const entry of windows.get(p.id)?.values() ?? []) entry.halted = true
+    showWindows()
+  }
+
   /** Stops a realm that misbehaved. Its commands are unregistered until the
    *  plugin is turned off and on again (or the window reloads). */
   function crash(p: Tracked, gen: number, reason: string, detail: string): void {
     if (p.gen !== gen || p.state === 'crashed' || plugins.get(p.id) !== p) return
     teardown(p, { kind: 'crash', reason, detail })
+    stopWindows(p.id)
     setState(p, 'crashed', reason)
     try {
       env.scene()?.unregister_plugin_commands(p.id)
@@ -2076,11 +4008,13 @@ export function createPluginHost(
     try {
       // Shop has no Settings > Plugins; a reload starts a new host there,
       // where the plugin is no longer stopped.
-      env.toast(
+      const message =
         env.platform === 'shop'
           ? `${p.name} stopped working. Reload the page to start it again.`
-          : `${p.name} stopped working. To start it again, turn it off and on in Settings > Plugins.`,
-      )
+          : `${p.name} stopped working. To start it again, turn it off and on in Settings > Plugins.`
+      // With a window open, the toast offers the Reload its window does.
+      if ((windows.get(p.id)?.size ?? 0) === 0) env.toast(message)
+      else env.toast(message, { kind: 'error', action: { label: 'Reload', run: () => void restartPlugin(p.id) } })
     } catch {
       /* a toast that fails must not stop the host */
     }
@@ -2105,6 +4039,7 @@ export function createPluginHost(
       realm.storageIds.size === 0 &&
       realm.fileIds.size === 0 &&
       realm.requests === 0 &&
+      (windows.get(p.id)?.size ?? 0) === 0 &&
       p.joiners.size === 0 &&
       sched.now() - realm.lastActivity >= timings.idleMs
     )
@@ -2115,6 +4050,10 @@ export function createPluginHost(
   function unloadIdle(p: Tracked, gen: number, realm: LiveRealm): void {
     let resolve: () => void = () => {}
     const done = new Promise<void>((r) => (resolve = r))
+    // From here the realm is sent no event (the event sink checks
+    // `unloading`), and its listener opens: at once while the document is
+    // free; while it is held, the realm's connection stays subscribed in
+    // its place (`onHandoverFrame`, and `bridge` once the realm has gone).
     realm.unloading = { done, resolve }
     log('info', `Plugin ${p.id} ${p.version} unloads: it has been idle for ${Math.round(timings.idleMs / 1000)} s.`)
     try {
@@ -2122,6 +4061,7 @@ export function createPluginHost(
     } catch {
       /* already gone: the timer below ends it */
     }
+    ensureListener(p)
     // `drainMs` (2 s) is longer than the SDK's `unloadWaitMs` (1.5 s, the
     // most a realm waits for its unload listeners and their storage writes
     // before it says `unloaded`), so a realm that keeps to its limit is
@@ -2149,16 +4089,18 @@ export function createPluginHost(
     teardown(p, { kind: 'unload', reason: 'idle' })
     setState(p, 'enabled')
     ensureListener(p)
+    // Events kept during the unload start the plugin again.
+    if (p.held.length > 0) eventStart(p)
   }
 
   // --------------------------------------------------------------- grants
   /**
    * Applies the stored record's grant to `p`'s running realm when it
    * differs from the one the realm holds (a grant that only adds optional
-   * permissions; any other change reloads instead): the kernel builds the
-   * grant, the realm's connection takes it in place, the realm is told
-   * (`grant`), and the change is reported (`grant_changed`). A realm that
-   * is starting picks it up when it is ready. Nothing happens if the
+   * permissions; any other change rebuilds the plugin instead): the kernel
+   * builds the grant, the realm's connection takes it in place, the realm is
+   * told (`grant`), and the change is reported (`grant_changed`). A realm
+   * that is starting picks it up when it is ready. Nothing happens if the
    * kernel cannot do it; the plugin is reloaded instead.
    */
   function applyGrant(p: Tracked): void {
@@ -2183,9 +4125,11 @@ export function createPluginHost(
       log('info', `Plugin ${p.id} ${p.version} was granted more while it runs.`)
     } catch (e) {
       log('warn', `Plugin ${p.id} ${p.version}: the new grant could not be applied while it runs (${String(e)}); it is reloaded.`)
+      dropWindows(p.id, false)
       teardown(p, { kind: 'unload', reason: 'reload' })
       setState(p, 'enabled')
       ensureListener(p)
+      reopenWindows(p)
     }
   }
 
@@ -2226,11 +4170,14 @@ export function createPluginHost(
    * must be one of the stored manifest's optional permissions; one request
    * per plugin at a time; a minute of no after a no; names already held
    * are granted without asking; the person must have just acted in the
-   * plugin's own UI (the stamp is spent); then the person decides. While
+   * plugin's own UI, or a command their click started must be open (the
+   * stamp is spent); then the person decides. While
    * they do, the clock of the forward the request was made in is stopped,
-   * for at most `decisionMs`. A yes is applied to the running realm before
-   * the answer, which lists the names asked for that are now held. Every
-   * request is answered once, and never after its realm has gone.
+   * for at most `decisionMs`; past it, or once the realm goes, the question
+   * is withdrawn through the decider's signal and a later answer to it is
+   * ignored. A yes is applied to the running realm before the answer, which
+   * lists the names asked for that are now held. Every request is answered
+   * once, and never after its realm has gone.
    */
   function permissionRequest(p: Tracked, gen: number, realm: LiveRealm, frame: string, forward: OpenForward | undefined): void {
     let parsed: { id?: unknown; params?: unknown }
@@ -2272,10 +4219,8 @@ export function createPluginHost(
     }
     const toAsk = names.filter((n) => !held().includes(n))
     if (toAsk.length === 0) return answer({ result: { granted: names } })
-    const actedAt = activations.get(p.id)
-    activations.delete(p.id)
-    if (actedAt === undefined || sched.now() - actedAt > timings.activationMs) {
-      return refuse('no_user_activation', "A plugin can ask for a permission only right after you act in the plugin's own window or panel.")
+    if (!takeActivation(p, realm)) {
+      return refuse('no_user_activation', 'A plugin can ask for a permission only right after you act in it, for example by choosing one of its menu items.')
     }
     const decider = env.grants
     if (decider === undefined) return refuse('request_declined', 'Hew cannot ask for permissions here.')
@@ -2284,9 +4229,19 @@ export function createPluginHost(
     realm.requests++
     forward?.pause()
     let open = true
+    // Withdraws the question when it closes before the person answered:
+    // at the timeout and when the realm goes (crash, reload, dispose).
+    const withdraw = new AbortController()
+    let settled = false
+    const abandon = (): void => {
+      close()
+      refuse('request_declined', 'The command this was asked in has ended.')
+    }
     const close = (): void => {
       if (!open) return
       open = false
+      forward?.givingUp.delete(abandon)
+      if (!settled) withdraw.abort()
       clearTimeout(limit)
       requestOpen.delete(p.id)
       realm.requests--
@@ -2294,18 +4249,20 @@ export function createPluginHost(
       if (p.closeRequest === close) p.closeRequest = undefined
     }
     p.closeRequest = close
+    forward?.givingUp.add(abandon)
     const limit = setTimeout(() => {
       close()
       refuse('request_declined', `Nobody answered within ${Math.round(timings.decisionMs / 60_000)} minutes.`)
     }, timings.decisionMs)
     let decided: Promise<'granted' | 'declined'>
     try {
-      decided = decider.decide(p.id, toAsk)
+      decided = decider.decide(p.id, toAsk, withdraw.signal)
     } catch (e) {
       decided = Promise.reject(e)
     }
     decided.then(
       async (outcome) => {
+        settled = true
         if (outcome !== 'granted') {
           if (open) declinedUntil.set(p.id, Date.now() + timings.declineMs)
           close()
@@ -2325,6 +4282,7 @@ export function createPluginHost(
         answer({ result: { granted: held() } })
       },
       (e: unknown) => {
+        settled = true
         close()
         log('warn', `Plugin ${p.id}: its permission request could not be put to the person: ${String(e)}`)
         // Another question is on the screen: the plugin may ask again once
@@ -2341,9 +4299,11 @@ export function createPluginHost(
 
   // ------------------------------------------------------------ listeners
   /** Whether `p` should have a listener now: it may run, does not run or
-   *  start, and its manifest lists events to start it. */
+   *  start (or its realm unloads for idleness), and its manifest lists
+   *  events to start it. */
   function wantsListener(p: Tracked): boolean {
-    return !disposed && plugins.get(p.id) === p && p.state === 'enabled' && p.realm === null && p.activation === null && startingEvents(p.manifest).length > 0
+    const quiet = p.realm === null ? p.state === 'enabled' : p.realm.unloading !== null && p.state === 'activated'
+    return !disposed && plugins.get(p.id) === p && quiet && p.activation === null && startingEvents(p.manifest).length > 0
   }
 
   /** The names a successful `hew.event.subscribe` reply lists, or null. */
@@ -2423,6 +4383,10 @@ export function createPluginHost(
     // listened for.
     listener.names = declared.filter((n) => subscribed.includes(n))
     listener.ready = true
+    // Subscribed: the connection an unloaded realm left open closes in the
+    // same step (an event drained before this went to it and is kept; one
+    // drained after comes here).
+    closeBridge(p)
     // A grant widened while it opened (`widenListener` waits for `ready`)
     // applies now: the connection takes it and asks again for what the
     // old one refused, and closes only if the new one gets none either.
@@ -2444,6 +4408,7 @@ export function createPluginHost(
       p.held = []
       p.heldDropped = 0
     }
+    closeBridge(p)
     const listener = p.listener
     if (listener === null) return
     p.listener = null
@@ -2453,6 +4418,39 @@ export function createPluginHost(
     } catch {
       /* the scene is gone */
     }
+  }
+
+  /** Closes the connection an idle-unloaded realm left open, if any. */
+  function closeBridge(p: Tracked): void {
+    const conn = p.bridge
+    if (conn === null) return
+    p.bridge = null
+    byBridge.delete(conn)
+    try {
+      env.scene()?.api_connection_close(conn)
+    } catch {
+      /* the scene is gone */
+    }
+  }
+
+  /**
+   * An event on the connection of a realm unloading for idleness, or on the
+   * one it left open (`bridge`). It was subscribed with the plugin's own
+   * `hew.events.on` too, so only the names its manifest starts it for are
+   * kept; and once the listener is subscribed to a name the listener has
+   * every such event (they go to whoever is subscribed when they are
+   * drained), so this copy is dropped. What is kept starts the plugin
+   * again, once its realm has gone.
+   */
+  function onHandoverFrame(p: Tracked, frame: string): void {
+    const method = frameMethod(frame)
+    if (method === undefined || !method.startsWith('hew.event.')) return
+    const name = method.slice('hew.event.'.length)
+    if (!startingEvents(p.manifest).includes(name)) return
+    const listener = p.listener
+    if (listener?.ready === true && listener.names.includes(name)) return
+    hold(p, frame)
+    eventStart(p)
   }
 
   /** An event the listener heard: kept, and the plugin started (now, or
@@ -2493,6 +4491,143 @@ export function createPluginHost(
     p.heldDropped = 0
   }
 
+  // ------------------------------------------------------------- actions
+  /** The one connection every plugin's actions are called on: this
+   *  window's own, opened by the first click. Its identity in a forward's
+   *  caller (`live:<conn>`, which no plugin and no other caller has) is how
+   *  `serve` knows a forward a click started. */
+  let actionConnection: { scene: Scene; opened: Promise<number> } | null = null
+  let actionIdentity: string | null = null
+  let actionConn: number | null = null
+  let actionCalls = 0
+  /** Actions running now, by `<plugin id> <action id>`. */
+  const running = new Set<string>()
+
+  const closeActionConnection = (): void => {
+    const held = actionConnection
+    actionConnection = null
+    actionIdentity = null
+    if (held === null || actionConn === null) return
+    const conn = actionConn
+    actionConn = null
+    try {
+      held.scene.api_connection_close(conn)
+    } catch {
+      /* the scene is gone */
+    }
+  }
+
+  function openActionConnection(scene: Scene): Promise<number> {
+    if (actionConnection?.scene === scene) return actionConnection.opened
+    closeActionConnection()
+    const conn = scene.api_connection_open()
+    actionConn = conn
+    actionIdentity = `live:${conn}`
+    const hello = async (): Promise<number> => {
+      for (const [method, params] of [
+        ['hew.meta.hello', { protocol: 1 }],
+        ['hew.doc.attach', {}],
+      ] as const) {
+        const reply = await dispatch(conn, JSON.stringify({ jsonrpc: '2.0', id: `host-${method}`, method, params }))
+        if (reply === undefined || !replySucceeded(reply)) throw new Error(`${method} was refused`)
+      }
+      return conn
+    }
+    const opened = hello().catch((e: unknown) => {
+      // The next click opens another.
+      if (actionConn === conn) closeActionConnection()
+      throw e
+    })
+    actionConnection = { scene, opened }
+    return opened
+  }
+
+  /** The plugin and action a click names, when the action may run now. */
+  function clickable(pluginId: string, actionId: string, when: WhenContext) {
+    const p = plugins.get(pluginId)
+    if (disposed || p === undefined || p.state === 'crashed' || p.state === 'blocked') return null
+    const action = findAction(p.manifest, actionId)
+    if (action === undefined || isToolCommand(action.command) || !whenHolds(action, when)) return null
+    if (env.platform === 'shop' && hiddenInShop(p.manifest, action)) return null
+    if (isWindowCommand(action.command) && windowsRefused()) return null
+    return { p, action }
+  }
+
+  /** Whether a call of this window made now would wait for the document. */
+  const documentHeld = (scene: Scene): boolean => scene.busy() || waiting.length > 0
+
+  const actionToast = (p: Tracked, text: string): void => {
+    guardedHost(() => env.toast(cleanText(`${pluginName(p.id, p.manifest.name, env.locale())}: ${text}`, 400)))
+  }
+
+  /** Reads an action's reply, and tells the person about a failure that
+   *  nothing else tells them about. */
+  function actionEnded(p: Tracked, method: string, reply: string): ActionOutcome {
+    const error = (JSON.parse(reply) as { error?: { code?: unknown; message?: unknown; data?: Record<string, unknown> } }).error
+    if (error === undefined) return 'ran'
+    if (error.data?.refusal === 'plugin_command_cancelled') return 'cancelled'
+    // The person turned it off or removed it while it ran, or a reload
+    // replaced it, which ends what it was running: no failure to tell of.
+    const gone = (): boolean => disposed || plugins.get(p.id) !== p
+    // A plugin that stopped has its own toast.
+    const tell = (text: string): void => {
+      if (!gone() && plugins.get(p.id)?.state !== 'crashed') actionToast(p, text)
+    }
+    const explanation = error.data?.explanation
+    const text = typeof explanation === 'string' && explanation !== '' ? explanation : String(error.message)
+    if (error.code === -32601 && error.data?.plugin === p.id) {
+      log('warn', `Plugin ${p.id} registers no handler for ${cleanText(method, 200)}.`)
+      tell('The plugin has no handler for this action. Its author needs to fix it.')
+    } else if (error.data?.reason === 'crashed') {
+      // The realm's report of the error that stops it may still be on its
+      // way behind this reply.
+      setTimeout(() => tell(text), CRASH_REPORT_MS)
+    } else tell(text)
+    return 'failed'
+  }
+
+  async function runAction(pluginId: string, actionId: string, when: WhenContext): Promise<ActionOutcome> {
+    const found = clickable(pluginId, actionId, when)
+    if (found === null) return 'disabled'
+    const { p, action } = found
+    if (isWindowCommand(action.command)) {
+      const scene = env.scene()
+      if (scene === null || documentHeld(scene)) return 'busy'
+      const window = action.command.slice('ui.open:'.length)
+      const params = windowParams(action.args)
+      if (declaredWindow(p.manifest, window) === null || params === null) return 'failed'
+      activations.set(p.id, sched.now())
+      void openEntry(p, window, params).catch((e: unknown) => log('error', `an action of ${pluginId} failed in the host: ${String(e)}`))
+      return 'ran'
+    }
+    // Neither an action id nor a plugin id holds a space.
+    const key = `${pluginId} ${actionId}`
+    if (running.has(key)) return 'in_flight'
+    const scene = env.scene()
+    // Dropped, as every menu action is: `dispatch` would queue it.
+    if (scene === null || documentHeld(scene)) return 'busy'
+    // The click is the person's act whatever state the plugin is in.
+    if (p.state === 'activating') {
+      activations.set(p.id, sched.now())
+      return 'starting'
+    }
+    running.add(key)
+    try {
+      const conn = await openActionConnection(scene)
+      if (env.scene() !== scene || clickable(pluginId, actionId, when)?.p !== p) return 'disabled'
+      if (documentHeld(scene)) return 'busy'
+      activations.set(p.id, sched.now())
+      const method = `${pluginId}.${action.command}`
+      const reply = await dispatch(conn, JSON.stringify({ jsonrpc: '2.0', id: `host-action-${++actionCalls}`, method, params: action.args ?? {} }))
+      return reply === undefined ? 'failed' : actionEnded(p, method, reply)
+    } catch (e) {
+      log('error', `an action of ${pluginId} failed in the host: ${String(e)}`)
+      return 'failed'
+    } finally {
+      running.delete(key)
+    }
+  }
+
   // ---------------------------------------------------------------- sync
   const register = (p: Tracked): boolean => {
     const scene = env.scene()
@@ -2508,8 +4643,10 @@ export function createPluginHost(
     }
   }
 
+  // `installed_at_ms` is in it: an install of the same version over itself
+  // replaces the code.
   const keyOf = (installed: Installed): string =>
-    JSON.stringify([installed.version, [...installed.grant].sort(), [...installed.optional_granted].sort()])
+    JSON.stringify([installed.version, installed.installed_at_ms, [...installed.grant].sort(), [...installed.optional_granted].sort()])
 
   /** Whether `p` is blocked by what the store says, which only the store
    *  lifts. */
@@ -2529,6 +4666,9 @@ export function createPluginHost(
     if (p.state === 'crashed') return
     const running = p.realm !== null || p.activation !== null || p.state === 'activating' || p.state === 'activated'
     if (running) teardown(p, { kind: 'unload', reason: 'disable' })
+    // Its windows stay under the notice that says why; they open again
+    // only when asked.
+    stopWindows(p.id)
     closeListener(p)
     // Stopped by a review mark, it starts again if the mark clears; any
     // other block forgets that it ran.
@@ -2568,6 +4708,23 @@ export function createPluginHost(
     await sync()
   }
 
+  /** The plugins a Reload is under way for. */
+  const restarting = new Set<string>()
+  async function restartPlugin(id: string): Promise<void> {
+    const p = plugins.get(id)
+    if (disposed || p === undefined || restarting.has(id) || p.state === 'blocked') return
+    const left = [...(windows.get(id)?.values() ?? [])].some((w) => w.halted || w.surface?.stopped === true)
+    if (p.state !== 'crashed' && !left) return
+    restarting.add(id)
+    try {
+      await reload(id)
+      const next = plugins.get(id)
+      if (next !== undefined) await activate(next, 'surface')
+    } finally {
+      restarting.delete(id)
+    }
+  }
+
   /** Failed list reads in a row while a reload waited. */
   let listRetries = 0
   async function syncNow(): Promise<boolean> {
@@ -2595,6 +4752,14 @@ export function createPluginHost(
       return false
     }
     if (disposed) return false
+    const present = new Set<string>()
+    const names = new Map<string, LocalizableString>()
+    for (const l of listed) {
+      present.add(l.kind === 'installed' ? l.installed.id : l.id)
+      if (l.kind === 'installed') names.set(l.installed.id, l.manifest.name)
+    }
+    installedNames = names
+    guardedHost(() => env.sweepUiState?.(present))
     const devMode = await devModeNow()
     if (disposed) return false
     const enabled = new Map<string, { installed: Installed; manifest: PluginManifest }>()
@@ -2603,8 +4768,13 @@ export function createPluginHost(
     }
     for (const [id, p] of [...plugins]) {
       if (enabled.has(id)) continue
+      // Turned off or uninstalled: its windows go, with no message.
+      dropWindows(id, true)
       teardown(p, { kind: 'unload', reason: 'disable' })
       plugins.delete(id)
+      showWindows()
+      // Turned off or uninstalled: an act before that counts for nothing.
+      activations.delete(id)
       try {
         env.scene()?.unregister_plugin_commands(id)
       } catch {
@@ -2615,10 +4785,36 @@ export function createPluginHost(
       const key = keyOf(installed)
       const blockedBy = storeBlock(installed, devMode)
       let p = plugins.get(id)
+      // Only the permissions changed: the same install, and no reload asked.
+      const grantOnly =
+        p !== undefined &&
+        p.key !== key &&
+        p.version === installed.version &&
+        p.installed.installed_at_ms === installed.installed_at_ms &&
+        !force.has(id)
+      // A crashed plugin stays crashed: it takes the new record and nothing
+      // else, so its commands stay unregistered.
+      if (p !== undefined && grantOnly && p.state === 'crashed') {
+        p.installed = installed
+        p.manifest = manifest
+        p.key = key
+        continue
+      }
+      // So does one a failed start blocked, which a change of grant does not
+      // try again. What the store says may still block it for its own reason.
+      if (p !== undefined && grantOnly && p.state === 'blocked' && !storeBlocked(p) && !onlyAddsOptional(p.installed, installed)) {
+        p.installed = installed
+        p.manifest = manifest
+        p.key = key
+        if (blockedBy !== null) block(p, blockedBy)
+        continue
+      }
       // A change that only adds optional permissions keeps the plugin as it
       // is and applies the grant to it in place; anything else rebuilds it.
-      const widened = p !== undefined && p.key !== key && !force.has(id) && p.state !== 'crashed' && onlyAddsOptional(p.installed, installed)
+      const widened = p !== undefined && grantOnly && onlyAddsOptional(p.installed, installed)
       if (p !== undefined && (p.key === key || widened) && !force.has(id)) {
+        // A folder's refreshed manifest keeps the version and the grant.
+        const manifestChanged = JSON.stringify(p.manifest) !== JSON.stringify(manifest)
         p.installed = installed
         p.manifest = manifest
         p.key = key
@@ -2632,11 +4828,14 @@ export function createPluginHost(
           // or if a review mark stopped it while it ran.
           const resume = p.resume
           p.resume = false
-          setState(p, 'enabled')
           p.blocked = null
+          setState(p, 'enabled')
+          void readIcons(p, manifestChanged)
           if (startsWithHew(p)) startUp(p)
           else if (resume) void activate(p, 'command')
+          continue
         } else p.resume = false
+        if (manifestChanged) void readIcons(p, true)
         continue
       }
       // Running, starting, or stopped by a start that could not read its
@@ -2646,7 +4845,25 @@ export function createPluginHost(
       const wasRunning =
         p !== undefined &&
         (p.state === 'activating' || p.state === 'activated' || (p.state === 'blocked' && !storeBlocked(p)) || (p.resume && p.state === 'enabled'))
-      if (p !== undefined) teardown(p, { kind: 'unload', reason: 'reload' })
+      // For a change of grant: not running (never started, or unloaded or
+      // unloading for being idle) stays so, and a permission taken back from
+      // one that runs or is starting restarts it.
+      const unloading = p !== undefined && p.realm !== null && p.realm.unloading !== null
+      const stopped = grantOnly && (p?.state === 'enabled' || unloading)
+      const restart = p !== undefined && grantOnly && !unloading && (p.state === 'activating' || p.state === 'activated') && takesBack(p.installed, installed)
+      // Opening a window again starts its plugin, so a change of grant does
+      // not do it for one that is stopped or could not start.
+      const windowsStayStopped = stopped || (grantOnly && p?.state === 'blocked')
+      if (p !== undefined) {
+        // A window the new manifest no longer declares closes while the
+        // old realm can still hear it; the rest get new frames once the
+        // new realm runs, and the old one is told nothing of them.
+        for (const window of [...(windows.get(id)?.keys() ?? [])]) {
+          if (declaredWindow(manifest, window) === null) closeWindow(id, window, 'host')
+        }
+        dropWindows(id, false)
+        teardown(p, { kind: 'unload', reason: 'reload' })
+      }
       p = {
         id,
         version: installed.version,
@@ -2655,7 +4872,7 @@ export function createPluginHost(
         manifest,
         key,
         // Only a folder's new version is followed by the reload that starts
-        // it again; a grant change, or a package's update, is not.
+        // it again; a package's update is not.
         resume: wasRunning && !force.has(id) && installed.source.kind === 'dir' && p !== undefined && p.version !== installed.version,
         state: 'enabled',
         blocked: null,
@@ -2667,6 +4884,7 @@ export function createPluginHost(
         heldDropped: 0,
         listener: null,
         listenerOpening: null,
+        bridge: null,
         eventStarts: { nextAt: p?.eventStarts.nextAt ?? 0, gapMs: p?.eventStarts.gapMs ?? timings.eventStartMs, timer: null },
         writes: p?.writes ?? new Map(),
         writeTimer: null,
@@ -2675,11 +4893,14 @@ export function createPluginHost(
         reported: null,
         reportedBy: 0,
         reportRetry: null,
+        icons: new Map(),
+        iconRead: 0,
         consoleOut: [],
         consoleTimer: null,
       }
       plugins.set(id, p)
       setState(p, 'enabled')
+      void readIcons(p)
       if (!register(p)) {
         setState(p, 'crashed')
         continue
@@ -2688,11 +4909,18 @@ export function createPluginHost(
         block(p, blockedBy)
         continue
       }
+      if (windowsStayStopped) {
+        stopWindows(id)
+        showWindows()
+      }
+      if (stopped) continue
       if (startsWithHew(p)) startUp(p)
-      else if (wasRunning && force.has(id)) void activate(p, 'command')
+      else if (restart || (wasRunning && force.has(id))) void activate(p, 'command')
+      if (!windowsStayStopped) reopenWindows(p)
     }
     // Every plugin that should listen for its events and does not yet.
     for (const p of plugins.values()) ensureListener(p)
+    publish()
     return true
   }
 
@@ -2700,6 +4928,23 @@ export function createPluginHost(
     // The start itself waits while a command holds the document.
     if (plugins.get(p.id) === p && p.state === 'enabled') void activate(p, 'startup')
   }
+
+  /** Tells every realm and window that runs, or is starting, what the
+   *  units or the theme are now. */
+  function tellAll(message: () => UnitsMessage | ThemeMessage): void {
+    guardedHost(() => {
+      const now = message()
+      for (const p of plugins.values()) {
+        if (p.realm !== null && p.realm.unloading === null) post(p, now)
+        for (const entry of windows.get(p.id)?.values() ?? []) {
+          const s = entry.surface
+          if (s !== null && !s.closed && !s.stopped) postSurface(s, now)
+        }
+      }
+    })
+  }
+  const unlistenUnits = env.onUnitsChange?.(() => tellAll(unitsMessage)) ?? (() => {})
+  const unlistenTheme = env.onThemeChange?.(() => tellAll(themeMessage)) ?? (() => {})
 
   const unlistenStore = env.store.onChanged(() => void sync())
   // A folder plugin's folder changed. The notice is a hint: the store is
@@ -2730,9 +4975,19 @@ export function createPluginHost(
       return out
     },
     noteUserActivation(id) {
-      const p = plugins.get(id)
-      if (!disposed && p !== undefined && p.state === 'activated' && p.realm?.ready === true) activations.set(id, sched.now())
+      // Whatever its state: a click that wakes a plugin counts.
+      if (!disposed && plugins.has(id)) activations.set(id, sched.now())
     },
+    runAction,
+    restartPlugin,
+    openWindow,
+    closeWindow(id, window, reason) {
+      guardedHost(() => closeWindow(id, window, reason))
+    },
+    openWindows(id) {
+      return [...(windows.get(id)?.keys() ?? [])]
+    },
+    surfaceEdit,
     listening() {
       return [...plugins.values()]
         .filter((p) => p.listener?.ready === true)
@@ -2743,6 +4998,8 @@ export function createPluginHost(
       if (disposed) return
       disposed = true
       unlistenStore()
+      unlistenUnits()
+      unlistenTheme()
       unlistenDev()
       unlistenStorage()
       unregisterSink()
@@ -2752,6 +5009,7 @@ export function createPluginHost(
       for (const p of plugins.values()) {
         if (p.reportRetry !== null) clearTimeout(p.reportRetry)
         p.reportRetry = null
+        dropWindows(p.id, true)
         teardown(p, { kind: 'unload', reason: 'window_closed' })
         try {
           env.scene()?.unregister_plugin_commands(p.id)
@@ -2760,6 +5018,10 @@ export function createPluginHost(
         }
       }
       plugins.clear()
+      // No window is left.
+      showWindows()
+      closeActionConnection()
+      guardedHost(() => env.contributions?.publish({ plugins: [], names: new Map() }))
       for (const w of waiting.splice(0)) w()
       nudge()
     },

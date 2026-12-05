@@ -6,26 +6,32 @@
  *
  *  - a message is a plain object with a known `t`, exactly the keys that
  *    type allows, and fields of the right type and range;
- *  - every field whose size the sender chooses is a string, so a
- *    message's size is the sum of its strings' lengths, read field by
- *    field; nothing is stringified, walked or copied to measure it, and
- *    the number of keys is counted only up to one past what is allowed;
+ *  - every field whose size the sender chooses is a string, or (in
+ *    `bus_bytes`) one `ArrayBuffer`, so a message's size is the sum of its
+ *    strings' lengths, read field by field, and a buffer's is its
+ *    `byteLength`, counted apart as bytes; nothing is stringified, walked,
+ *    decoded or copied to measure it, and the number of keys is counted
+ *    only up to one past what is allowed;
  *  - a message may hold at most `messageChars` of text, and a realm may
  *    send at most `messagesPerSecond` messages and `charsPerSecond` of
- *    text in any rolling second.
+ *    text in any rolling second, and `bytesPerSecond` of buffers (the
+ *    host's second meter).
  *
  * Anything else is a violation: the caller crashes the realm. Neither
  * function here throws.
  */
 
-import type { BootToHost, ConsoleLevel, RealmToHost, StorageOp, StorageScope } from '../../../../sdk/plugin/src/protocol'
+import type { BootToHost, ConsoleLevel, RealmToHost, StorageOp, StorageScope, SurfaceToHost } from '../../../../sdk/plugin/src/protocol'
 
 export const LIMITS = {
   /** Text in one message, in UTF-16 code units (1 MiB). */
   messageChars: 1 << 20,
-  /** One transferred buffer. No message a realm sends carries one yet; the
-   *  limit is here for the ones that will. */
+  /** One transferred buffer (`bus_bytes`). */
   transferBytes: 256 << 20,
+  /** The frame beside a buffer, in characters. */
+  bytesFrameChars: 65_536,
+  /** Buffers a realm may send in any rolling second, in bytes. */
+  bytesPerSecond: 256 << 20,
   messagesPerSecond: 1_000,
   /** Text a realm may send in any rolling second. */
   charsPerSecond: 16 << 20,
@@ -58,6 +64,7 @@ const KEYS: Record<RealmToHost['t'], readonly string[]> = {
   pong: ['t', 'n'],
   unloaded: ['t'],
   error: ['t', 'message', 'stack'],
+  bus_bytes: ['t', 'forward', 'frame', 'bytes'],
 }
 
 const BOOT_KEYS: Record<BootToHost['t'], readonly string[]> = {
@@ -97,6 +104,21 @@ export function wellFormed(s: string): boolean {
 }
 const bad = (reason: string): never => {
   throw new Violation(reason)
+}
+
+/** The brand check of `ArrayBuffer.prototype.byteLength`: it answers only
+ *  for a real, unshared `ArrayBuffer` of any JavaScript realm, and throws
+ *  for a view, a `SharedArrayBuffer` or anything made to look like one. */
+const BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get as (this: unknown) => number
+
+/** The length of `v` when it is an `ArrayBuffer`, else null. Reads no byte. */
+export function bufferLength(v: unknown): number | null {
+  if (typeof v !== 'object' || v === null) return null
+  try {
+    return BYTE_LENGTH.call(v)
+  } catch {
+    return null
+  }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -225,6 +247,18 @@ function checkRealm(data: unknown): { msg: RealmToHost; size: number } {
       if (has(m, 'stack')) msg.stack = text(m, 'stack', LIMITS.errorStackChars)
       return { msg, size: message.length + (msg.stack?.length ?? 0) }
     }
+    case 'bus_bytes': {
+      const frame = text(m, 'frame', LIMITS.bytesFrameChars, 1)
+      const bytes = m.bytes
+      const length = bufferLength(bytes)
+      if (length === null) bad('bytes is not an ArrayBuffer')
+      if ((length as number) > LIMITS.transferBytes) bad(`bytes is longer than ${LIMITS.transferBytes}`)
+      // The very buffer the realm sent. Only the frame is text: the buffer
+      // is counted by the host's byte meter.
+      const msg: RealmToHost = { t: 'bus_bytes', frame, bytes: bytes as ArrayBuffer }
+      if (has(m, 'forward')) msg.forward = id(m, 'forward')
+      return { msg, size: frame.length }
+    }
   }
   return bad('unknown message type')
 }
@@ -256,11 +290,120 @@ export function checkBootMessage(data: unknown): Checked<BootToHost> {
   }
 }
 
+/** What the boot script of a plugin window may send in one message, and in
+ *  any rolling second (`RateMeter`). */
+export const SURFACE_LIMITS = {
+  messagesPerSecond: 200,
+  charsPerSecond: 1 << 20,
+  startFailedChars: 2_000,
+  keyChars: 32,
+  codeChars: 32,
+  urlChars: 2_048,
+} as const
+
+const SURFACE_KEYS: Record<SurfaceToHost['t'], readonly string[]> = {
+  files: ['t', 'id', 'paths'],
+  ready: ['t'],
+  start_failed: ['t', 'message'],
+  error: ['t', 'message', 'stack'],
+  user_activation: ['t', 'kind'],
+  focus: ['t', 'editable'],
+  key_forward: ['t', 'key', 'code', 'keyCode', 'alt', 'ctrl', 'meta', 'shift', 'repeat', 'isComposing'],
+  escape: ['t'],
+  open_url: ['t', 'url'],
+  pagehide: ['t'],
+  pong: ['t', 'n'],
+}
+
+function flag(m: Record<string, unknown>, key: string): boolean {
+  const v = m[key]
+  if (typeof v !== 'boolean') bad(`${key} is not true or false`)
+  return v as boolean
+}
+
+function checkSurface(data: unknown): { msg: SurfaceToHost; size: number } {
+  if (!isRecord(data)) bad('not an object')
+  const m = data as Record<string, unknown>
+  const t = m.t
+  if (typeof t !== 'string' || !Object.prototype.hasOwnProperty.call(SURFACE_KEYS, t)) bad('unknown message type')
+  onlyKeys(m, SURFACE_KEYS[t as SurfaceToHost['t']])
+  switch (t as SurfaceToHost['t']) {
+    case 'ready':
+    case 'escape':
+    case 'pagehide':
+      return { msg: { t } as SurfaceToHost, size: 0 }
+    case 'files': {
+      const paths = strings(m, 'paths', LIMITS.filesPerRequest, LIMITS.pathChars, 1)
+      let size = 0
+      for (const p of paths) {
+        if (p.length === 0) bad('paths holds an empty path')
+        size += p.length
+      }
+      return { msg: { t: 'files', id: id(m, 'id'), paths: [...paths] }, size }
+    }
+    case 'start_failed': {
+      const message = text(m, 'message', SURFACE_LIMITS.startFailedChars)
+      return { msg: { t: 'start_failed', message }, size: message.length }
+    }
+    case 'error': {
+      const message = text(m, 'message', LIMITS.errorMessageChars)
+      const msg: SurfaceToHost = { t: 'error', message }
+      if (has(m, 'stack')) msg.stack = text(m, 'stack', LIMITS.errorStackChars)
+      return { msg, size: message.length + (msg.stack?.length ?? 0) }
+    }
+    case 'user_activation': {
+      const kind = m.kind
+      if (kind !== 'pointer' && kind !== 'key') bad('unknown activation kind')
+      return { msg: { t: 'user_activation', kind: kind as 'pointer' | 'key' }, size: 0 }
+    }
+    case 'focus':
+      return { msg: { t: 'focus', editable: flag(m, 'editable') }, size: 0 }
+    case 'key_forward': {
+      const key = text(m, 'key', SURFACE_LIMITS.keyChars, 1)
+      const code = text(m, 'code', SURFACE_LIMITS.codeChars)
+      const keyCode = id(m, 'keyCode')
+      if (keyCode > 0xffff) bad('keyCode is out of range')
+      const msg: SurfaceToHost = {
+        t: 'key_forward',
+        key,
+        code,
+        keyCode,
+        alt: flag(m, 'alt'),
+        ctrl: flag(m, 'ctrl'),
+        meta: flag(m, 'meta'),
+        shift: flag(m, 'shift'),
+        repeat: flag(m, 'repeat'),
+        isComposing: flag(m, 'isComposing'),
+      }
+      return { msg, size: key.length + code.length }
+    }
+    case 'open_url': {
+      const url = text(m, 'url', SURFACE_LIMITS.urlChars, 1)
+      return { msg: { t: 'open_url', url }, size: url.length }
+    }
+    case 'pong':
+      return { msg: { t: 'pong', n: id(m, 'n') }, size: 0 }
+  }
+  return bad('unknown message type')
+}
+
+/** Checks one message from the boot script of a plugin window's frame,
+ *  with the same rules as a realm's. Ports are checked by the caller: a
+ *  message with one is a violation. */
+export function checkSurfaceMessage(data: unknown): Checked<SurfaceToHost> {
+  try {
+    const { msg, size } = checkSurface(data)
+    return { ok: true, msg, size }
+  } catch (e) {
+    return { ok: false, reason: e instanceof Violation ? e.message : 'unreadable message' }
+  }
+}
+
 /**
  * Counts what a realm sends over any rolling second: at most
- * `messagesPerSecond` messages and `charsPerSecond` of text. Keeps one
- * entry per message in the window, so it never holds more than the limit
- * plus one.
+ * `messagesPerSecond` messages and `charsPerSecond` of text (or, for a
+ * meter of buffers, of `unit`). Keeps one entry per message in the window,
+ * so it never holds more than the limit plus one.
  */
 export class RateMeter {
   private times: number[] = []
@@ -272,6 +415,7 @@ export class RateMeter {
     private readonly now: () => number,
     private readonly maxMessages: number = LIMITS.messagesPerSecond,
     private readonly maxChars: number = LIMITS.charsPerSecond,
+    private readonly unit: 'text' | 'bytes' = 'text',
   ) {}
 
   /** Records a message of `size`; returns a reason when it breaks a limit. */
@@ -290,7 +434,7 @@ export class RateMeter {
     this.sizes.push(size)
     this.chars += size
     if (this.times.length - this.head > this.maxMessages) return 'more than the allowed messages in one second'
-    if (this.chars > this.maxChars) return 'more than the allowed text in one second'
+    if (this.chars > this.maxChars) return `more than the allowed ${this.unit} in one second`
     return null
   }
 }

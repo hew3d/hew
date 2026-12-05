@@ -5,6 +5,10 @@ function bigObject(n) {
   return o;
 }
 
+function bytesFrame(method, params) {
+  return JSON.stringify({ jsonrpc: '2.0', id: 'bytes', method: method, params: params });
+}
+
 var SHAPES = {
   'oversize-frame': function () {
     RAW.post({ t: 'bus', frame: 'x'.repeat(2 << 20) });
@@ -33,6 +37,16 @@ var SHAPES = {
   },
   'forged-hello-ack': function () {
     RAW.post({ t: 'hello_ack' });
+  },
+  // What only a plugin window's frame may report, said by the background.
+  'forged-key-forward': function () {
+    RAW.post({ t: 'key_forward', key: 'z', code: 'KeyZ', keyCode: 90, alt: false, ctrl: true, meta: false, shift: false, repeat: false, isComposing: false });
+  },
+  'forged-user-activation': function () {
+    RAW.post({ t: 'user_activation', kind: 'pointer' });
+  },
+  'forged-open-url': function () {
+    RAW.post({ t: 'open_url', url: 'https://example.com/' });
   },
   'unknown-type': function () {
     RAW.post({ t: 'eval', code: '1' });
@@ -77,6 +91,43 @@ var SHAPES = {
   'big-transferred-buffer': function () {
     var buffer = new ArrayBuffer(200 << 20);
     RAW.post({ t: 'bus', frame: 'x', buffer: buffer }, [buffer]);
+  },
+  // The byte channel: one request with one transferred buffer, and only
+  // for the two commands whose content is not in their params.
+  'bytes-wrong-method': function () {
+    var buffer = new ArrayBuffer(8);
+    RAW.post({ t: 'bus_bytes', frame: bytesFrame('hew.doc.save', {}), bytes: buffer }, [buffer]);
+  },
+  'bytes-notification': function () {
+    var buffer = new ArrayBuffer(8);
+    RAW.post({ t: 'bus_bytes', frame: JSON.stringify({ jsonrpc: '2.0', method: 'hew.files.write', params: { token: 'a' } }), bytes: buffer }, [buffer]);
+  },
+  'bytes-view': function () {
+    RAW.post({ t: 'bus_bytes', frame: bytesFrame('hew.files.write', { token: 'a' }), bytes: new Uint8Array(8) });
+  },
+  'bytes-missing': function () {
+    RAW.post({ t: 'bus_bytes', frame: bytesFrame('hew.files.write', { token: 'a' }) });
+  },
+  'bytes-second-buffer': function () {
+    var first = new ArrayBuffer(8);
+    var second = new ArrayBuffer(8);
+    RAW.post({ t: 'bus_bytes', frame: bytesFrame('hew.files.write', { token: 'a' }), bytes: first, more: second }, [first, second]);
+  },
+  'bytes-oversize-frame': function () {
+    var buffer = new ArrayBuffer(8);
+    RAW.post({ t: 'bus_bytes', frame: bytesFrame('hew.files.write', { token: 'a'.repeat(65536) }), bytes: buffer }, [buffer]);
+  },
+  'bytes-port': function () {
+    var buffer = new ArrayBuffer(8);
+    var channel = new MessageChannel();
+    RAW.post({ t: 'bus_bytes', frame: bytesFrame('hew.files.write', { token: 'a' }), bytes: buffer }, [buffer, channel.port1]);
+  },
+  // Not a junk shape but a flood: 512 MiB of well-formed writes at once.
+  'bytes-flood': function () {
+    for (var i = 0; i < 8; i++) {
+      var buffer = new ArrayBuffer(64 << 20);
+      RAW.post({ t: 'bus_bytes', frame: JSON.stringify({ jsonrpc: '2.0', id: 'flood' + i, method: 'hew.files.write', params: { token: 'a' } }), bytes: buffer }, [buffer]);
+    }
   },
   'message-flood': function () {
     for (var i = 0; i < 3000; i++) RAW.post({ t: 'pong', n: 0 });

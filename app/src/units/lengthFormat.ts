@@ -42,7 +42,7 @@ export const UNIT_SUFFIX: Record<LengthFormat, string> = {
   m: 'm',
   cm: 'cm',
   mm: 'mm',
-  arch: '', // composite (feet + inches) — no single suffix
+  arch: '', // composite (feet + inches), no single suffix
   frac_in: '"',
   dec_in: '"',
 }

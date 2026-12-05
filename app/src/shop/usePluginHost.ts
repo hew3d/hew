@@ -21,6 +21,7 @@ import type { LiveBridgeDeps } from '../api/liveBridge'
 import * as LogStore from '../log/LogStore'
 import { loaderEnabled } from '../preview'
 import { loadPluginHost } from '../preview/loaderRoots'
+import type { PluginToastLook, PluginUi } from '../preview/loaderRoots'
 import type { Scene } from '../wasm/loader'
 
 export interface ShopPluginHostOptions {
@@ -29,11 +30,14 @@ export interface ShopPluginHostOptions {
    *  hooks. Selection, isolate and entering are absent on purpose: those
    *  directives are no-ops in Shop. */
   bridge: LiveBridgeDeps
-  toast: (message: string) => void
+  toast: (message: string, look?: PluginToastLook) => void
   /** The title of the open document, for the lifecycle frames. */
   title: () => string
   /** The window's test harness object (`__hew_shop_test`), when it exists. */
   harness: () => Record<string, unknown> | null
+  /** Given the host's way to plugin menus when it starts, and null when it
+   *  stops. Absent when the window does not take the contributions. */
+  onPluginUi?: (ui: PluginUi | null) => void
 }
 
 export interface ShopPluginHost {
@@ -58,7 +62,7 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
       .then((start) => {
         if (cancelled) return
         const o = optsRef.current
-        stop = start({ bridge: o.bridge, toast: o.toast, platform: 'shop', harness: o.harness() })
+        stop = start({ bridge: o.bridge, toast: o.toast, platform: 'shop', harness: o.harness(), onPluginUi: o.onPluginUi })
         running.current = true
       })
       .catch((err: unknown) => LogStore.log.error('plugins', `The plugin host did not start: ${String(err)}`))

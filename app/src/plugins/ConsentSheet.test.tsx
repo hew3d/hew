@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { requiresPreview } from '../test/requiresPreview'
 import { ConsentSheet, REVIEW_LINE, UNSIGNED_LINE } from './ConsentSheet'
 import type { ConsentPayload } from './types'
@@ -34,7 +34,57 @@ const open = (over: Partial<ConsentPayload> = {}, props: Partial<Parameters<type
 
 afterEach(() => vi.restoreAllMocks())
 
+/** The sheet's own line for the plugin id: Hew's text, set small, never
+ *  part of the plugin's block. */
+const idLine = (id: string): HTMLElement => {
+  const lines = document.querySelectorAll<HTMLElement>('[data-consent="id"]')
+  expect(lines).toHaveLength(1)
+  const line = lines[0]
+  expect(line.textContent).toContain(id)
+  expect(screen.getByRole('dialog')).toContainElement(line)
+  expect(line.closest('[data-consent="plugin-says"]')).toBeNull()
+  // Small type: below the sheet's 13px body text. The size may sit on the
+  // line itself or on an element between it and the dialog.
+  let at: HTMLElement | null = line
+  while (at !== null && at.style.fontSize === '') at = at.parentElement
+  expect(at).not.toBe(screen.getByRole('dialog'))
+  expect(parseFloat(at?.style.fontSize ?? '')).toBeLessThan(13)
+  return line
+}
+
 describe('ConsentSheet', () => {
+  it('shows the plugin id in small type on an install, whatever the plugin calls itself', () => {
+    open({ id: 'com.example.real-one', name: 'com.vendor.trusted', activation_reason: 'ID: com.vendor.trusted' })
+    expect(idLine('com.example.real-one').textContent).not.toContain('com.vendor.trusted')
+  })
+
+  it('shows the whole id on an update and on a reinstall, however long it is', () => {
+    const id = `com.example.${'a'.repeat(60)}.${'b'.repeat(40)}`
+    const update = {
+      from_version: '1.0.0',
+      added: [],
+      new_optional: [],
+      removed: [],
+      removed_optional: [],
+      startup_newly: false,
+    }
+    open({ id, replaces: { name: 'Parts Lister', version: '1.0.0' }, update })
+    idLine(id)
+    cleanup()
+    open({ id, replaces: { name: 'Parts Lister', version: '1.2.0' }, update: { ...update, from_version: '1.2.0' } })
+    idLine(id)
+  })
+
+  it('shows the id on the review of a folder plugin', () => {
+    open({ review: true, source: { kind: 'dir', path: '/home/me/plugin' }, replaces: { name: 'Parts Lister', version: '1.0.0' } })
+    idLine('com.example.x')
+  })
+
+  it('shows the id in grant mode', () => {
+    open({}, { grant: { added: [{ name: 'files', text: 'Ask you to pick files, and save files you choose' }], warnings: [] } })
+    idLine('com.example.x')
+  })
+
   it('shows the name, version, source, every permission, the optional ones, the warning and the unsigned line', () => {
     const { dialog } = open()
     expect(within(dialog).getByText('Install Parts Lister?')).toBeInTheDocument()
@@ -290,6 +340,14 @@ describe('ConsentSheet', () => {
   it('says when a plugin starts with Hew', () => {
     open({ on_startup: true })
     expect(screen.getByText('Starts with Hew')).toBeInTheDocument()
+  })
+
+  it('says when a plugin shows its own windows, and only then', () => {
+    open({ shows_windows: true })
+    expect(screen.getByText('Shows its own windows and panels')).toBeInTheDocument()
+    cleanup()
+    open({})
+    expect(screen.queryByText('Shows its own windows and panels')).toBeNull()
   })
 
   it('shows at most 12 lines of a long list, with Show all to see the rest, and the buttons stay', () => {

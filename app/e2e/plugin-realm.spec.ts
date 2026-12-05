@@ -239,6 +239,20 @@ test.describe('the realm', () => {
     expect((await states(page))[pkg.id]).toBe('activated')
   })
 
+  test('a command that declares no undo label takes the label its handler gave its first transaction', async ({ page }) => {
+    await bootWithPlugins(page)
+    const pkg = hostilePackage('mutator', {
+      permissions: ['model.read', 'model.write'],
+      commands: [{ id: 'box', class: 'mutating' }],
+    })
+    await installPackage(page, pkg)
+    expect((await call(page, methodOf(pkg, 'box'), { count: 2 })).error).toBeUndefined()
+    const status = (await call(page, 'hew.history.status', {})).result as { entries: { undo: { label: string; origin: unknown }[] } }
+    const top = status.entries.undo.at(-1)!
+    expect(top.label).toBe('Plugin box 1')
+    expect(JSON.stringify(top.origin)).toContain(`plugin:${pkg.id}`)
+  })
+
   test('a plugin cannot borrow another plugin’s grant, and a refused write leaves no trace', async ({ page }) => {
     await bootWithPlugins(page)
     // Two copies of one plugin: one may write, one may only read.

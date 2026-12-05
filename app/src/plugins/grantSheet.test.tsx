@@ -69,6 +69,18 @@ describe('requestGrant on the web', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  it('names the plugin by its id, in small type, as well as by its name', async () => {
+    const { inst } = fakeInstaller('web')
+    const answer = requestGrant(inst, 'com.example.one', ['files'])
+    const dialog = await screen.findByRole('dialog', { name: 'Allow more for this plugin?' })
+    const shown = dialog.querySelector('[data-consent="id"]')?.textContent ?? ''
+    // Answered before anything is asserted: one sheet at a time, so a sheet
+    // left open would fail the tests after this one.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await answer
+    expect(shown).toContain('com.example.one')
+  })
+
   it('keeps what was already granted when it adds more', async () => {
     const { inst, mock } = fakeInstaller('web', record({ optional_granted: ['view'] }))
     const answer = requestGrant(inst, 'com.example.one', ['files'])
@@ -192,6 +204,7 @@ describe('requestGrant on the desktop', () => {
 describe('the web decider the host passes for a plugin\'s own request', () => {
   it('is the sheet entry point, shaped as the host\'s GrantDecider', () => {
     expect(webGrantDecider.decide).toBe(decideGrant)
-    expect(decideGrant.length).toBe(2)
+    // The id, the names, and the signal that cancels the question.
+    expect(decideGrant.length).toBe(3)
   })
 })

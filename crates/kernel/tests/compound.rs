@@ -431,6 +431,37 @@ fn compound_with_material_create_keeps_the_palette_after_undo() {
     );
 }
 
+/// A relabeled compound's entry carries the new label and keeps its
+/// origin; only the innermost compound can be relabeled.
+#[test]
+fn set_compound_label_names_the_entry_and_only_the_innermost() {
+    let (mut doc, mut world) = seeded();
+    let outer = doc.begin_compound(plugin_meta("com.example.parts.cut"));
+    let inner = doc.begin_compound(plugin_meta("Inner"));
+    let hash = doc.state_hash();
+    assert_eq!(
+        doc.set_compound_label(outer, "Not now".into()),
+        Err(DocumentError::CompoundTokenMismatch)
+    );
+    assert_eq!(doc.state_hash(), hash);
+    doc.end_compound(inner).expect("inner");
+    transaction(&mut doc, &mut world, &[Op::Attr(6)], "a");
+    doc.set_compound_label(outer, "Cut list".into())
+        .expect("relabel");
+    assert!(doc.end_compound(outer).expect("end").committed);
+    let meta = doc.peek_undo_meta().expect("an entry");
+    assert_eq!(meta.label, "Cut list");
+    assert_eq!(
+        meta.origin,
+        HistoryOrigin::Connection("plugin:com.example.parts".into())
+    );
+    // Nothing open: a mismatch.
+    assert_eq!(
+        doc.set_compound_label(outer, "Late".into()),
+        Err(DocumentError::CompoundTokenMismatch)
+    );
+}
+
 #[test]
 fn end_with_wrong_token_is_mismatch_and_changes_nothing() {
     let (mut doc, mut world) = seeded();

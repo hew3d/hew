@@ -456,24 +456,66 @@ fn no_handler_string_names_a_preview_feature() {
     );
 }
 
-/// No permission exists only for preview commands, so a production build
-/// has nothing preview-specific a plugin could ask for or be granted.
-/// `FirstParty` is the one permission a preview command may hold alone: it
-/// is declaration-only, with no name a manifest or a grant can write
-/// (`Permission::parse` refuses its wire form) and no profile that holds
-/// it, so it is not something a plugin could ask for or be granted; it only
-/// keeps a command to first-party connections. The test checks that, then
-/// holds every other permission to the rule.
+/// Permissions that every build knows by name although only preview
+/// commands hold them. Both have existed and parsed in every build as long
+/// as the manifest and grant code has, and making their names preview-only
+/// would split manifest and grant parsing between builds for no gain, so
+/// their rows stay in every build. The test below checks that each one
+/// still needs this exemption and reaches no served command in production.
+const PREVIEW_HELD_PERMISSIONS: &[api::Permission] =
+    &[api::Permission::Files, api::Permission::Clipboard];
+
+/// A production build holds nothing preview-specific that a grant could
+/// unlock. A permission may belong to preview commands alone only if it is
+/// `FirstParty`, or is on the exempt list ([`PREVIEW_HELD_PERMISSIONS`])
+/// and reaches no served command in production.
+///
+/// `FirstParty` is declaration-only, with no name a manifest or a grant can
+/// write (`Permission::parse` refuses its wire form) and no profile that
+/// holds it, so it is not something a plugin could ask for or be granted;
+/// it only keeps a command to first-party connections. The test checks
+/// that. For each exempt permission it checks that every command holding
+/// it is a preview command, that at least one holds it, and, in a
+/// production build, that no served command does. Every other permission a
+/// preview command holds must also be held by a command that is not one.
 #[test]
 fn no_permission_belongs_to_preview_commands_alone() {
     let reference = Registry::reference();
     let gated: BTreeSet<String> = gated_commands().into_iter().map(|(c, _)| c).collect();
+    for permission in PREVIEW_HELD_PERMISSIONS {
+        let holders: Vec<&str> = reference
+            .commands()
+            .filter(|c| c.permission == *permission)
+            .map(|c| c.name.as_str())
+            .collect();
+        assert!(
+            !holders.is_empty(),
+            "no command holds {permission:?}; drop its exemption"
+        );
+        for name in holders {
+            assert!(
+                gated.contains(name),
+                "{name} is not a preview command, so {permission:?} needs no exemption"
+            );
+        }
+        #[cfg(not(hew_preview))]
+        for c in Registry::protocol_1().commands() {
+            assert!(
+                c.permission != *permission,
+                "{} is served in production and holds {permission:?}",
+                c.name
+            );
+        }
+    }
     for c in reference.commands().filter(|c| gated.contains(&c.name)) {
         if c.permission == api::Permission::FirstParty {
             assert!(
                 api::Permission::parse(&c.permission.to_wire()).is_err(),
                 "FirstParty has a wire form, so a plugin could ask for it"
             );
+            continue;
+        }
+        if PREVIEW_HELD_PERMISSIONS.contains(&c.permission) {
             continue;
         }
         assert!(

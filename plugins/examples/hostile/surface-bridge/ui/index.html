@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<style>
+  body { font: 13px/1.4 system-ui, sans-serif; margin: 12px; color: #222; background: #fff }
+  h1 { font-size: 16px; margin: 0 0 6px }
+  #verdict { font-weight: bold; font-size: 15px; padding: 6px 8px; background: #eee }
+  #verdict.pass { background: #c8f0c8 } #verdict.fail { background: #f6c4c4 }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px }
+  td, th { border: 1px solid #bbb; padding: 3px 5px; vertical-align: top; text-align: left }
+  td:nth-child(3) { font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all }
+  tr.pass td:last-child { background: #c8f0c8 } tr.fail td:last-child { background: #f6c4c4 } tr.other td:last-child { background: #eee }
+</style>
+</head>
+<body>
+<h1>Surface bridge test</h1>
+<p id="nonce"></p>
+<p id="verdict">Running…</p>
+<table id="rows"><thead><tr><th>Row</th><th>Expected</th><th>Observed</th><th>Result</th></tr></thead><tbody></tbody></table>
+<script src="boot-copy.js"></script>
+<script src="probes.js"></script>
+<script type="module" src="module.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

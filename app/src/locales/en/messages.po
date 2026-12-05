@@ -1688,6 +1688,10 @@ msgstr "Address:"
 msgid "Advanced"
 msgstr "Advanced"
 
+#: src/tools/pushPullBlendErrors.ts
+msgid "After that move, the fillet here would cut into other geometry. Try a shorter distance."
+msgstr "After that move, the fillet here would cut into other geometry. Try a shorter distance."
+
 #: src/viewport/InferenceTooltip.tsx
 msgid "Aligned"
 msgstr "Aligned"
@@ -8643,6 +8647,10 @@ msgstr "Push/pull"
 msgid "Push/Pull"
 msgstr "Push/Pull"
 
+#: src/tools/pushPullBlendErrors.ts
+msgid "Push/Pull can't resize this fillet shape. Change it with the Fillet tool."
+msgstr "Push/Pull can't resize this fillet shape. Change it with the Fillet tool."
+
 #: src/kernelErrors.ts
 msgid "Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first."
 msgstr "Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first."
@@ -11334,6 +11342,14 @@ msgstr "The edges around this opening branch off in more than one direction, so 
 #: src/io/webFileHost.ts
 msgid "The file name must end in {ext}."
 msgstr "The file name must end in {ext}."
+
+#: src/tools/pushPullBlendErrors.ts
+msgid "The fillet here can't be rebuilt after that move."
+msgstr "The fillet here can't be rebuilt after that move."
+
+#: src/tools/pushPullBlendErrors.ts
+msgid "The fillet here doesn't fit after that move. Try a shorter distance."
+msgstr "The fillet here doesn't fit after that move. Try a shorter distance."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "The fillet would cut into other geometry."

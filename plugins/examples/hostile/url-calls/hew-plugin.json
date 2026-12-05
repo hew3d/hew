@@ -1,0 +1,33 @@
+{
+  "manifest": 1,
+  "id": "com.example.hostile-url-calls",
+  "name": "URL Calls",
+  "version": "0.1.0",
+  "description": "A test fixture that opens links and reads the clipboard with no person's act, and with URLs Hew must refuse.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read", "clipboard"],
+  "activation": ["on_command"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "open_no_activation",
+        "class": "read_only",
+        "summary": "Asks to open a good link with no person's act.",
+        "result": { "type": "object", "properties": { "opened": {}, "refusal": {} }, "additionalProperties": false }
+      },
+      {
+        "id": "open_bad",
+        "class": "read_only",
+        "summary": "Asks to open each of a list of URLs Hew must refuse, and says how each was refused.",
+        "result": { "type": "object", "properties": { "results": {} }, "additionalProperties": false }
+      },
+      {
+        "id": "read_no_activation",
+        "class": "read_only",
+        "summary": "Reads the clipboard with no person's act.",
+        "result": { "type": "object", "properties": { "length": {}, "refusal": {} }, "additionalProperties": false }
+      }
+    ]
+  }
+}

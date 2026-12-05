@@ -189,6 +189,45 @@ describe('installLiveBridge', () => {
     }
   })
 
+  // A `.skp` open steps between paints with the Scene not busy, so a
+  // forwarded save would serialize half a document.
+  it.each([
+    ['a bare save', { method: 'hew.doc.save', params: {} }],
+    ['a save handing back bytes', { method: 'hew.doc.save', params: { return_bytes: true } }],
+    ['a transaction holding a save', { method: 'hew.doc.transact', params: { commands: [{ method: 'hew.doc.save', params: {} }] } }],
+  ])('refuses %s document_busy, undispatched, while a .skp open is stepping', async (_name, request) => {
+    let opening = true
+    const pushCameraState = vi.fn()
+    installLiveBridge({ ...deps, pushCameraState, isOpeningDocument: () => opening })
+    await flush()
+    fire('hew://api-connection-open', { connId: 1 })
+    scene.api_dispatch.mockReturnValue(JSON.stringify({ reply: '{"jsonrpc":"2.0","id":5,"result":{}}' }))
+    const frame = JSON.stringify({ jsonrpc: '2.0', id: 5, ...request })
+    fire('hew://api-frame', { connId: 1, frame })
+    await vi.waitFor(() => expect(emitMock).toHaveBeenCalledWith('hew://api-reply', expect.anything()))
+    const calls = emitMock.mock.calls as unknown as [string, { frame: string }][]
+    const sent = calls.find(([event]) => event === 'hew://api-reply')![1]
+    expect(JSON.parse(sent.frame)).toMatchObject({
+      id: 5,
+      error: { code: -32000, data: { refusal: 'document_busy', failed_method: 'hew.doc.save' } },
+    })
+    expect(scene.api_dispatch).not.toHaveBeenCalled()
+    expect(pushCameraState).not.toHaveBeenCalled()
+    // Once the open lands, the same frame is dispatched.
+    opening = false
+    fire('hew://api-frame', { connId: 1, frame })
+    expect(scene.api_dispatch).toHaveBeenCalledOnce()
+  })
+
+  it('dispatches a frame that saves nothing while a .skp open is stepping', async () => {
+    installLiveBridge({ ...deps, isOpeningDocument: () => true })
+    await flush()
+    fire('hew://api-connection-open', { connId: 1 })
+    scene.api_dispatch.mockReturnValue(JSON.stringify({ reply: '{"jsonrpc":"2.0","id":5,"result":{}}' }))
+    fire('hew://api-frame', { connId: 1, frame: '{"jsonrpc":"2.0","id":5,"method":"hew.query.scene","params":{}}' })
+    expect(scene.api_dispatch).toHaveBeenCalledOnce()
+  })
+
   it('registers all three window-scoped listeners', async () => {
     installLiveBridge(deps)
     await flush()

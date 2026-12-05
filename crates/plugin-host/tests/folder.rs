@@ -553,7 +553,7 @@ fn every_manifest_field_either_needs_review_or_refreshes() {
         ),
         (
             "menus",
-            json!({ "contributes": { "commands": base["contributes"]["commands"], "menus": [] } }),
+            json!({ "contributes": { "commands": base["contributes"]["commands"], "menus": { "tools": [] } } }),
             Some("authority_changed"),
         ),
         ("version", json!({ "version": "1.2.0" }), None),

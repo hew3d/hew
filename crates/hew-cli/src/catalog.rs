@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::stdout::print_failure_to;
 use reqwest::Url;
 use sources::{CatalogSource, Category, SourceIndex, SourceRef};
 
@@ -842,9 +843,7 @@ pub fn run_check(
     };
     let failures = check_source(reference, fetcher, policy);
     for f in &failures {
-        if writeln!(out, "{}: {}", f.code, f.message).is_err() {
-            return 1;
-        }
+        print_failure_to(out, format_args!("{}: {}", f.code, f.message));
     }
     i32::from(!failures.is_empty())
 }

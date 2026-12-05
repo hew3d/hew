@@ -481,13 +481,32 @@ mod tests {
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\n{{ echo \"$1 $2 $3\"; stat -c %a \"$3\"; stat -c %a \"$(dirname \"$3\")\"; head -c 7 \"$3\"; }} > '{}'\nexit {status}\n",
+                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{{ echo \"$1 $2 $3\"; stat -c %a \"$3\"; stat -c %a \"$(dirname \"$3\")\"; head -c 7 \"$3\"; }} > '{}'\nexit {status}\n",
                 root.join("record").display()
             ),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&script);
         (root, script)
+    }
+
+    /// Runs the script once with `--probe` (which exits before recording
+    /// anything) until it executes. A sibling test thread forking while the
+    /// script was still open for writing hands its child that descriptor, and
+    /// exec then fails with ETXTBSY for a moment. The write has closed by
+    /// now, so a retry only waits out that fork.
+    #[cfg(target_os = "linux")]
+    fn wait_until_executable(script: &Path) {
+        const ETXTBSY: i32 = 26;
+        for _ in 0..400 {
+            match std::process::Command::new(script).arg("--probe").status() {
+                Err(err) if err.raw_os_error() == Some(ETXTBSY) => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                _ => return,
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]

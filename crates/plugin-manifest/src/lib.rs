@@ -7,6 +7,11 @@
 //! always reports the same one; the order is part of the contract and is
 //! documented beside each step below and in PLUGINS.md.
 
+mod contributions;
+mod when;
+
+pub use contributions::*;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The manifest format version this parser reads.
@@ -17,6 +22,34 @@ pub const MAX_ID_LEN: usize = 128;
 pub const MAX_NAME_LEN: usize = 64;
 /// Most commands one manifest may contribute.
 pub const MAX_COMMANDS: usize = 256;
+/// Most actions one manifest may contribute.
+pub const MAX_ACTIONS: usize = 128;
+/// Most toolbars one manifest may contribute.
+pub const MAX_TOOLBARS: usize = 16;
+/// Most items one toolbar may hold.
+pub const MAX_TOOLBAR_ITEMS: usize = 32;
+/// Most entries one menu list may hold: a root's, or a submenu's.
+pub const MAX_MENU_ENTRIES: usize = 64;
+/// Most windows one manifest may contribute.
+pub const MAX_WINDOWS: usize = 16;
+/// Most formats in each of `exportFormats` and `importFormats`.
+pub const MAX_FORMATS: usize = 32;
+/// Most extensions one import format may list.
+pub const MAX_FORMAT_EXTENSIONS: usize = 8;
+/// Longest action description, in characters.
+pub const MAX_DESCRIPTION_LEN: usize = 200;
+/// Longest `when` clause, in bytes.
+pub const MAX_WHEN_BYTES: usize = 512;
+/// The shortest side a window size may name.
+pub const WINDOW_MIN_SIDE: u32 = 48;
+/// The longest side a window size may name.
+pub const WINDOW_MAX_SIDE: u32 = 4096;
+/// The size a window opens at, as `[width, height]`, when its manifest
+/// gives no `default` (each side raised to `min` where that is larger).
+pub const DEFAULT_WINDOW_SIZE: [u32; 2] = [480, 360];
+/// Largest action icon file, in bytes (checked by whatever has the file;
+/// the parser sees only its path).
+pub const MAX_ICON_BYTES: usize = 64 << 10;
 /// Largest `agent.notes` file, in bytes (checked by the installer, which
 /// has the file; the parser sees only its path).
 pub const MAX_AGENT_NOTES_BYTES: usize = 4096;
@@ -113,10 +146,38 @@ pub enum LocalizableString {
     },
 }
 
+impl LocalizableString {
+    /// The text to show in `locale`: the value under that exact tag, else
+    /// the value under `en`, else the value under the first key in
+    /// code-point order. A plain string is itself, and a catalog key
+    /// answers the key.
+    pub fn text_for(&self, locale: &str) -> &str {
+        match self {
+            LocalizableString::Plain(text) => text,
+            LocalizableString::ByLocale(map) => map
+                .get(locale)
+                .or_else(|| map.get("en"))
+                .or_else(|| map.values().next())
+                .map_or("", String::as_str),
+            LocalizableString::Key { key } => key,
+        }
+    }
+}
+
 impl<'de> serde::Deserialize<'de> for LocalizableString {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error;
-        let value = serde_json::Value::deserialize(d)?;
+        // Read through `contributions::distinct_keys`: a plain
+        // `serde_json::Value` keeps the last of a locale written twice.
+        let value = match contributions::string_or_object::<contributions::DistinctKeys, D>(
+            d,
+            "a string, a locale map, or a `$t` key object",
+        )? {
+            Ok(text) => serde_json::Value::String(text),
+            Err(contributions::DistinctKeys(map)) => {
+                serde_json::Value::Object(map.into_iter().collect())
+            }
+        };
         match value {
             serde_json::Value::String(s) => Ok(LocalizableString::Plain(s)),
             serde_json::Value::Object(map) => {
@@ -264,21 +325,34 @@ pub struct Contributes {
     pub commands: Vec<CommandContribution>,
     #[serde(default)]
     pub presave: bool,
+    #[serde(default, deserialize_with = "contributions::objects")]
+    pub actions: Vec<ActionContribution>,
+    #[serde(default, deserialize_with = "contributions::objects")]
+    pub toolbars: Vec<ToolbarContribution>,
+    /// Menu entries by root name (one of [`MENU_ROOTS`]).
+    #[serde(default, deserialize_with = "contributions::distinct_keys")]
+    pub menus: BTreeMap<String, Vec<MenuEntry>>,
+    #[serde(default, deserialize_with = "contributions::objects")]
+    pub windows: Vec<WindowContribution>,
+    #[serde(
+        default,
+        rename = "exportFormats",
+        deserialize_with = "contributions::objects"
+    )]
+    pub export_formats: Vec<ExportFormat>,
+    #[serde(
+        default,
+        rename = "importFormats",
+        deserialize_with = "contributions::objects"
+    )]
+    pub import_formats: Vec<ImportFormat>,
     // Opaque until their stages validate them.
-    #[serde(default)]
-    pub actions: Option<serde_json::Value>,
-    #[serde(default)]
-    pub toolbars: Option<serde_json::Value>,
-    #[serde(default)]
-    pub menus: Option<serde_json::Value>,
     #[serde(default)]
     pub tools: Option<serde_json::Value>,
     #[serde(default)]
     pub hud: Option<serde_json::Value>,
     #[serde(default)]
     pub panels: Option<serde_json::Value>,
-    #[serde(default)]
-    pub windows: Option<serde_json::Value>,
     #[serde(default, rename = "viewportSurfaces")]
     pub viewport_surfaces: Option<serde_json::Value>,
     #[serde(default)]
@@ -296,10 +370,6 @@ pub struct Contributes {
     pub settings: Option<serde_json::Value>,
     #[serde(default, rename = "printPages")]
     pub print_pages: Option<serde_json::Value>,
-    #[serde(default, rename = "exportFormats")]
-    pub export_formats: Option<serde_json::Value>,
-    #[serde(default, rename = "importFormats")]
-    pub import_formats: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -407,6 +477,61 @@ pub enum ManifestError {
     DuplicateRequirement(String),
     SelfRequirement,
     UnsupportedApi(u32),
+    /// An action, toolbar, window or format id, or a tool id in a
+    /// reference. `point` says where it was found.
+    InvalidContributionId {
+        point: String,
+        id: String,
+    },
+    DuplicateContribution {
+        point: String,
+        id: String,
+    },
+    TooManyContributions {
+        point: String,
+        count: usize,
+        limit: usize,
+    },
+    /// A label, title or description that is empty or too long.
+    TextTooLong {
+        field: String,
+        limit: usize,
+    },
+    /// A `{ "$t": key }` text under `contributes`.
+    LocalizationKeyUnsupported {
+        field: String,
+    },
+    IconNotSvg(String),
+    /// A `command` that names no declared command, an unknown verb, or an
+    /// undeclared window.
+    UnknownTarget {
+        point: String,
+        target: String,
+    },
+    WhenInvalid {
+        action: String,
+        why: String,
+    },
+    /// A toolbar or menu item that is not a declared action.
+    UnknownItem {
+        point: String,
+        item: String,
+    },
+    UnknownMenuRoot(String),
+    MenuSeparatorMisplaced(String),
+    WindowSizeInvalid {
+        window: String,
+        why: String,
+    },
+    /// A bad format extension, or a bad list of them.
+    InvalidExtension {
+        point: String,
+        why: String,
+    },
+    ExecutableExtension {
+        point: String,
+        extension: String,
+    },
 }
 
 impl ManifestError {
@@ -433,6 +558,20 @@ impl ManifestError {
             ManifestError::DuplicateRequirement(_) => "duplicate_requirement",
             ManifestError::SelfRequirement => "self_requirement",
             ManifestError::UnsupportedApi(_) => "api_unsupported",
+            ManifestError::InvalidContributionId { .. } => "invalid_contribution_id",
+            ManifestError::DuplicateContribution { .. } => "duplicate_contribution",
+            ManifestError::TooManyContributions { .. } => "too_many_contributions",
+            ManifestError::TextTooLong { .. } => "text_too_long",
+            ManifestError::LocalizationKeyUnsupported { .. } => "localization_key_unsupported",
+            ManifestError::IconNotSvg(_) => "icon_not_svg",
+            ManifestError::UnknownTarget { .. } => "unknown_target",
+            ManifestError::WhenInvalid { .. } => "when_invalid",
+            ManifestError::UnknownItem { .. } => "unknown_item",
+            ManifestError::UnknownMenuRoot(_) => "unknown_menu_root",
+            ManifestError::MenuSeparatorMisplaced(_) => "menu_separator_misplaced",
+            ManifestError::WindowSizeInvalid { .. } => "window_size_invalid",
+            ManifestError::InvalidExtension { .. } => "invalid_extension",
+            ManifestError::ExecutableExtension { .. } => "executable_extension",
         }
     }
 
@@ -495,6 +634,53 @@ impl ManifestError {
             }
             ManifestError::UnsupportedApi(v) => format!(
                 "This plugin speaks API {v}, and this version of Hew speaks API {SUPPORTED_API}. Update Hew, or ask the author for a compatible build."
+            ),
+            ManifestError::InvalidContributionId { point, id } => format!(
+                "\"{id}\" in {point} is not a valid id. Use 1 to 64 lowercase letters, digits and hyphens, starting with a letter or digit."
+            ),
+            ManifestError::DuplicateContribution { point, id } => format!(
+                "The id \"{id}\" appears more than once in {point}. Give each entry its own id."
+            ),
+            ManifestError::TooManyContributions {
+                point,
+                count,
+                limit,
+            } => format!(
+                "{point} holds {count} entries, and may hold at most {limit}. Remove some of them."
+            ),
+            ManifestError::TextTooLong { field, limit } => format!(
+                "{field} must be 1 to {limit} characters in every language. Change its length."
+            ),
+            ManifestError::LocalizationKeyUnsupported { field } => format!(
+                "{field} uses a \"$t\" catalog key, which Hew cannot show yet. Write the text itself, or one text per language."
+            ),
+            ManifestError::IconNotSvg(path) => format!(
+                "The action icon \"{path}\" is not an SVG file. Use a file whose name ends in \".svg\"."
+            ),
+            ManifestError::UnknownTarget { point, target } => format!(
+                "\"{target}\" in {point} names nothing this plugin can run. Name a command or window the manifest declares."
+            ),
+            ManifestError::WhenInvalid { action, why } => format!(
+                "The \"when\" of the action \"{action}\" cannot be read: {why}. Fix the expression."
+            ),
+            ManifestError::UnknownItem { point, item } => format!(
+                "\"{item}\" in {point} is not an action this plugin declares. Declare the action, or remove the item."
+            ),
+            ManifestError::UnknownMenuRoot(root) => format!(
+                "\"{root}\" is not a menu Hew has. Use one of: {}.",
+                MENU_ROOTS.join(", ")
+            ),
+            ManifestError::MenuSeparatorMisplaced(list) => format!(
+                "A separator in {list} starts it, ends it, or follows another separator. Put separators only between items."
+            ),
+            ManifestError::WindowSizeInvalid { window, why } => format!(
+                "The size of the window \"{window}\" is not accepted: {why}. Fix the size."
+            ),
+            ManifestError::InvalidExtension { point, why } => format!(
+                "The file extensions of {point} are not accepted: {why}. Fix the extensions."
+            ),
+            ManifestError::ExecutableExtension { point, extension } => format!(
+                "{point} names the extension \"{extension}\", which can run as a program. Choose another extension."
             ),
         }
     }
@@ -764,6 +950,24 @@ fn name_ok(text: &str) -> bool {
 ///    `permission`, and refusal names.
 /// 10. `requires`: per entry, the id grammar and reservation, a repeated
 ///     id, then the plugin itself.
+///
+/// In steps 12 and 13 and 15 to 17 a list is checked as: every id's
+/// grammar, then a repeated id, then the count, then entry by entry. A
+/// text is checked for the `$t` form, then for its length.
+///
+/// 11. Every command's `label`: no `$t` form.
+/// 12. `actions`: per action `label`, `description`, `icon` (a package
+///     path, then `.svg`; `light` before `dark`), `command`, `when`.
+/// 13. `toolbars`: per toolbar `label`, the item count, each item.
+/// 14. `menus`: every root name; then per root, in key order, the entry
+///     count, each entry (a submenu: its label, item count, items, then
+///     separators), then the root list's separators.
+/// 15. `windows`: per window `title`, `html`, `min`, `default`, then
+///     `default` against `min`.
+/// 16. `exportFormats`: per format `label`, `extension` (grammar, then
+///     executable), `command`.
+/// 17. `importFormats`: as step 16, with the number of extensions and then
+///     repeats checked before the extensions, each in turn.
 pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     // 1
     let manifest: Manifest =
@@ -867,6 +1071,8 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
             return Err(ManifestError::SelfRequirement);
         }
     }
+    // 11 to 17
+    contributions::validate(&manifest.contributes)?;
     Ok(manifest)
 }
 
@@ -1113,11 +1319,120 @@ mod tests {
             ManifestError::DuplicateRequirement("a.b".into()),
             ManifestError::SelfRequirement,
             ManifestError::UnsupportedApi(2),
+            ManifestError::InvalidContributionId {
+                point: "actions".into(),
+                id: "X".into(),
+            },
+            ManifestError::DuplicateContribution {
+                point: "actions".into(),
+                id: "x".into(),
+            },
+            ManifestError::TooManyContributions {
+                point: "actions".into(),
+                count: 129,
+                limit: MAX_ACTIONS,
+            },
+            ManifestError::TextTooLong {
+                field: "x".into(),
+                limit: MAX_NAME_LEN,
+            },
+            ManifestError::LocalizationKeyUnsupported { field: "x".into() },
+            ManifestError::IconNotSvg("a.png".into()),
+            ManifestError::UnknownTarget {
+                point: "x".into(),
+                target: "y".into(),
+            },
+            ManifestError::WhenInvalid {
+                action: "x".into(),
+                why: "y".into(),
+            },
+            ManifestError::UnknownItem {
+                point: "x".into(),
+                item: "y".into(),
+            },
+            ManifestError::UnknownMenuRoot("x".into()),
+            ManifestError::MenuSeparatorMisplaced("x".into()),
+            ManifestError::WindowSizeInvalid {
+                window: "x".into(),
+                why: "y".into(),
+            },
+            ManifestError::InvalidExtension {
+                point: "x".into(),
+                why: "y".into(),
+            },
+            ManifestError::ExecutableExtension {
+                point: "x".into(),
+                extension: "exe".into(),
+            },
         ];
         let names: BTreeSet<&str> = all.iter().map(ManifestError::name).collect();
         assert_eq!(names.len(), all.len());
         for e in &all {
             assert!(!e.explanation().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_text_shown_follows_the_host_locale_then_en_then_the_first_key() {
+        let by = |pairs: &[(&str, &str)]| {
+            LocalizableString::ByLocale(
+                pairs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            )
+        };
+        let no_english = by(&[("de", "A"), ("fr", "B")]);
+        assert_eq!(no_english.text_for("fr"), "B");
+        assert_eq!(no_english.text_for("ja"), "A");
+        let english = by(&[("en", "A"), ("ja", "B")]);
+        assert_eq!(english.text_for("ja"), "B");
+        assert_eq!(english.text_for("pt-BR"), "A");
+        assert_eq!(LocalizableString::Plain("P".into()).text_for("fr"), "P");
+    }
+
+    /// What [`parse`] serializes, it reads again as the same manifest: the
+    /// web store hands that text back to the kernel.
+    #[test]
+    fn a_serialized_manifest_parses_to_itself() {
+        for text in [
+            include_str!("../tests/golden/valid/contributions.json"),
+            include_str!("../tests/golden/valid/contributions-empty.json"),
+            include_str!("../tests/golden/valid/contributions-limits.json"),
+            include_str!("../tests/golden/valid/opencutlist.json"),
+        ] {
+            let first = parse(text).unwrap();
+            let again = parse(&serde_json::to_string(&first).unwrap()).unwrap();
+            assert_eq!(again, first);
+        }
+    }
+
+    /// The typed points take objects; an array is not read as one by
+    /// position.
+    #[test]
+    fn an_entry_written_as_an_array_is_malformed() {
+        for contributes in [
+            serde_json::json!({ "actions": [["a", "A", null, null, "ui.open:w", {}, null]] }),
+            serde_json::json!({ "toolbars": [["t", "T", []]] }),
+            serde_json::json!({ "windows": [["w", "W", "w.html", null, null]] }),
+            serde_json::json!({ "exportFormats": [["x", "X", "csv", null]] }),
+            serde_json::json!({ "importFormats": [["x", "X", ["csv"], null]] }),
+            serde_json::json!({ "menus": { "tools": [["More", []]] } }),
+            serde_json::json!({ "actions": [{
+                "id": "a", "label": "A", "command": "ui.open:w",
+                "icon": ["a.svg", "b.svg"]
+            }] }),
+        ] {
+            let text = serde_json::json!({
+                "manifest": 1, "id": "com.example.a", "name": "A", "version": "1.0.0",
+                "api": 1, "main": "main.js", "contributes": contributes
+            })
+            .to_string();
+            assert_eq!(
+                parse(&text).unwrap_err().name(),
+                "manifest_malformed",
+                "{text}"
+            );
         }
     }
 

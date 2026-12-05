@@ -22,6 +22,7 @@
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { objectBoundsFromMesh, partFrameFromMesh } from '../test/meshBounds'
+import { requiresPreview } from '../test/requiresPreview'
 
 /** Sets `window.innerWidth`/`innerHeight` (jsdom's own are read-only own
  *  properties, not plain assignable fields) — matches `orientation.test.ts`'s
@@ -169,6 +170,7 @@ const mockScene = {
 const pluginHostControl = vi.hoisted(() => ({
   load: null as (() => Promise<(opts: unknown) => () => void>) | null,
   enabled: false,
+  gateOff: false,
 }))
 vi.mock('../preview/loaderRoots', () => ({
   get loadPluginHost() {
@@ -177,10 +179,16 @@ vi.mock('../preview/loaderRoots', () => ({
   PluginsPane: null,
   ProbeRoot: null,
 }))
-vi.mock('../preview', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../preview')>()),
-  loaderEnabled: () => pluginHostControl.enabled,
-}))
+vi.mock('../preview', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../preview')>()
+  return {
+    ...actual,
+    loaderEnabled: () => pluginHostControl.enabled,
+    // Asked when Shop takes the contributions, not once at import.
+    behaviorEnabled: (id: string) =>
+      id === 'plugin-contributions' ? pluginHostControl.enabled && !pluginHostControl.gateOff : actual.behaviorEnabled(id),
+  }
+})
 vi.mock('../api/eventPump', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/eventPump')>()),
   pumpEvents: vi.fn(),
@@ -216,10 +224,14 @@ import { makeFileHost } from '../io/fileHost'
 import { listRecents, recordRecent } from '../io/recents'
 import { isArQuickLookCandidate, launchArQuickLook } from './arQuickLook'
 import { setLengthUnit } from '../settings/units'
+import { setThemeSetting } from '../settings/theme'
 import { getSceneTransitions, SCENE_TRANSITION_MS } from '../settings/sceneTransitions'
 import { HINT_STORAGE_KEYS } from './hints'
 import { loadKernel } from '../wasm/loader'
 import { pumpEvents } from '../api/eventPump'
+import { createContributionStore, type ContributionStore } from '../plugins/contributionStore'
+import { hostToast } from '../plugins/pluginToast'
+import { createPluginUi } from '../plugins/pluginUi'
 import type { NodeRef } from '../panels/treeModel'
 import type { Snap } from '../tools/types'
 
@@ -292,6 +304,8 @@ function latestViewportProps(): {
   onSelectSnap?: (snap: Snap | null) => void
   onIsolateRequest?: (node: NodeRef) => void
   onInternalToolChange?: (name: string) => void
+  onEnterContext?: (node: NodeRef) => void
+  onExitContext?: () => void
   onTapeMeasurePoints?: (points: readonly [number, number, number][]) => void
   onProjectionChange?: (projection: 'perspective' | 'parallel') => void
   onCameraSettled?: () => void
@@ -2129,3 +2143,265 @@ describe('ShopApp — plugin host', () => {
     expect(api.setHidden).toHaveBeenCalled()
   })
 })
+
+describe('ShopApp — plugin menus', () => {
+  const ID = 'com.example.menus'
+  let store: ContributionStore
+  let runAction: ReturnType<typeof vi.fn<(plugin: string, action: string, when: unknown) => Promise<'ran'>>>
+  let handed: boolean
+
+  const publish = (): void =>
+    store.publish({
+      names: new Map([[ID, 'Example Menus']]),
+      plugins: [
+        {
+          id: ID,
+          state: 'enabled',
+          blocked: null,
+          icons: new Map(),
+          manifest: {
+            id: ID,
+            name: 'Example Menus',
+            version: '1.0.0',
+            contributes: {
+              commands: [
+                { id: 'read', class: 'read_only', summary: 'Reads.' },
+                { id: 'write', class: 'mutating', summary: 'Writes.' },
+              ],
+              actions: [
+                { id: 'info', label: 'Wombat info', command: 'read', when: "platform == 'shop'" },
+                { id: 'edit', label: 'Wombat edit', command: 'write' },
+                { id: 'win', label: 'Wombat window', command: 'ui.open:main' },
+                { id: 'prefs', label: 'Wombat prefs', command: 'read' },
+                { id: 'never', label: 'Wombat never', command: 'read', when: 'selection.count == 1' },
+              ],
+              menus: {
+                'shop.document': ['info', '-', { submenu: 'Deeper', items: ['edit', 'never'] }, 'win'],
+                'shop.settings': ['prefs'],
+                edit: ['info'],
+              },
+            },
+          },
+        },
+      ],
+    })
+
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    store = createContributionStore()
+    runAction = vi.fn(async (_p: string, _a: string, _w: unknown) => 'ran' as const)
+    handed = false
+    pluginHostControl.enabled = true
+    pluginHostControl.gateOff = false
+    pluginHostControl.load = () =>
+      Promise.resolve((opts: unknown) => {
+        const o = opts as { onPluginUi?(ui: unknown): void }
+        handed = true
+        o.onPluginUi?.(createPluginUi({ store, host: { runAction } }) as never)
+        return () => o.onPluginUi?.(null)
+      })
+  })
+  afterEach(() => {
+    pluginHostControl.enabled = false
+    pluginHostControl.gateOff = false
+    pluginHostControl.load = null
+  })
+
+  async function started() {
+    await renderAndLoad()
+    await waitFor(() => expect(handed).toBe(true))
+    act(() => publish())
+  }
+  const openDocumentMenu = () => fireEvent.click(screen.getByLabelText(/^document menu/i))
+  const row = (text: string) => screen.getByText(text).closest('button')!
+
+  it('shows the shop.document items in the document menu, submenus flattened, with what Shop cannot do left out', async () => {
+    await started()
+    openDocumentMenu()
+    expect(row('Wombat info')).toHaveTextContent('Example Menus')
+    expect(row('Wombat info')).not.toBeDisabled()
+    // A false `when` greys; a window or a mutating command is not offered.
+    expect(row('Wombat never')).toBeDisabled()
+    expect(screen.queryByText('Wombat edit')).toBeNull()
+    expect(screen.queryByText('Wombat window')).toBeNull()
+    expect(screen.queryByText('Wombat prefs')).toBeNull()
+  })
+
+  it('runs one with Shop’s own state, and closes the menu', async () => {
+    await started()
+    openDocumentMenu()
+    fireEvent.click(row('Wombat info'))
+    await waitFor(() => expect(runAction).toHaveBeenCalledTimes(1))
+    expect(runAction.mock.calls[0].slice(0, 2)).toEqual([ID, 'info'])
+    expect(runAction.mock.calls[0][2]).toMatchObject({
+      platform: 'shop',
+      selection: { count: 0, kind: 'none' },
+      context: { depth: 0, kind: 'root' },
+      tool: { active: 'Select' },
+      document: { saved: true },
+    })
+    expect(screen.queryByTestId('shop-document-panel')).toBeNull()
+  })
+
+  it('shows the shop.settings items in the settings menu, and closes it on a run', async () => {
+    await started()
+    fireEvent.click(screen.getByRole('button', { name: /^settings$/i }))
+    fireEvent.click(row('Wombat prefs'))
+    await waitFor(() => expect(runAction).toHaveBeenCalledTimes(1))
+    expect(runAction.mock.calls[0].slice(0, 2)).toEqual([ID, 'prefs'])
+    expect(screen.queryByTestId('shop-settings-panel')).toBeNull()
+  })
+
+  it('reads a `when` from Shop’s own tool and entered context, to draw and to run (R2)', async () => {
+    await started()
+    act(() =>
+      store.publish({
+        names: new Map([[ID, 'Example Menus']]),
+        plugins: [
+          {
+            id: ID,
+            state: 'enabled',
+            blocked: null,
+            icons: new Map(),
+            manifest: {
+              id: ID,
+              name: 'Example Menus',
+              version: '1.0.0',
+              contributes: {
+                commands: [{ id: 'read', class: 'read_only', summary: 'Reads.' }],
+                actions: [
+                  { id: 'taping', label: 'Wombat taping', command: 'read', when: "tool.active == 'Tape Measure'" },
+                  { id: 'top', label: 'Wombat top', command: 'read', when: 'context.depth == 0' },
+                  { id: 'inside', label: 'Wombat inside', command: 'read', when: "context.kind == 'instance'" },
+                ],
+                menus: { 'shop.document': ['taping', 'top', 'inside'] },
+              },
+            },
+          },
+        ],
+      }),
+    )
+    openDocumentMenu()
+    expect(row('Wombat taping')).toBeDisabled()
+    expect(row('Wombat top')).not.toBeDisabled()
+    expect(row('Wombat inside')).toBeDisabled()
+    act(() => latestViewportProps().onInternalToolChange!('Tape Measure'))
+    act(() => latestViewportProps().onEnterContext!({ kind: 'instance', id: 1n }))
+    if (screen.queryByTestId('shop-document-panel') === null) openDocumentMenu()
+    expect(row('Wombat taping')).not.toBeDisabled()
+    expect(row('Wombat top')).toBeDisabled()
+    expect(row('Wombat inside')).not.toBeDisabled()
+    fireEvent.click(row('Wombat inside'))
+    await waitFor(() => expect(runAction).toHaveBeenCalledTimes(1))
+    expect(runAction.mock.calls[0][2]).toMatchObject({ context: { depth: 1, kind: 'instance' }, tool: { active: 'Tape Measure' } })
+  })
+
+  it('draws a themed icon again when the system theme changes under Auto', async () => {
+    const real = window.matchMedia
+    let dark = true
+    const listeners = new Set<() => void>()
+    vi.stubGlobal('matchMedia', undefined)
+    window.matchMedia = ((query: string) =>
+      query.includes('prefers-color-scheme')
+        ? {
+            get matches() {
+              return dark
+            },
+            media: query,
+            addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+            removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+          }
+        : real?.(query)) as typeof window.matchMedia
+    // The setting is a module singleton an earlier test may have changed.
+    setThemeSetting('auto')
+    try {
+      await started()
+      act(() =>
+        store.publish({
+          names: new Map([[ID, 'Example Menus']]),
+          plugins: [
+            {
+              id: ID,
+              state: 'enabled',
+              blocked: null,
+              icons: new Map([
+                ['light.svg', 'data:image/svg+xml;base64,TElHSFQ='],
+                ['dark.svg', 'data:image/svg+xml;base64,REFSSw=='],
+              ]),
+              manifest: {
+                id: ID,
+                name: 'Example Menus',
+                version: '1.0.0',
+                contributes: {
+                  commands: [{ id: 'read', class: 'read_only', summary: 'Reads.' }],
+                  actions: [{ id: 'info', label: 'Wombat info', command: 'read', icon: { light: 'light.svg', dark: 'dark.svg' } }],
+                  menus: { 'shop.document': ['info'] },
+                },
+              },
+            },
+          ],
+        }),
+      )
+      openDocumentMenu()
+      const icon = () => row('Wombat info').querySelector('img')!.getAttribute('src')
+      expect(icon()).toContain('REFSSw==')
+      act(() => {
+        dark = false
+        for (const fn of [...listeners]) fn()
+      })
+      expect(icon()).toContain('TElHSFQ=')
+    } finally {
+      window.matchMedia = real
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows none while the plugin-contributions behavior is off', async () => {
+    pluginHostControl.gateOff = true
+    await started()
+    openDocumentMenu()
+    expect(screen.getByTestId('shop-document-panel')).toBeInTheDocument()
+    expect(screen.queryByText(/wombat/i)).toBeNull()
+  })
+})
+
+describe('ShopApp — a plugin’s toasts', () => {
+  type Options = { toast(message: string, look?: { isError: boolean; actions?: { label: string; run(): void }[] }): void }
+  let options: Options | null
+
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    options = null
+    pluginHostControl.enabled = true
+    pluginHostControl.load = () =>
+      Promise.resolve((opts: unknown) => {
+        options = opts as Options
+        return () => {}
+      })
+  })
+  afterEach(() => {
+    pluginHostControl.enabled = false
+    pluginHostControl.load = null
+  })
+
+  it('shows the plugin’s name with its words', async () => {
+    await renderAndLoad()
+    await waitFor(() => expect(options).not.toBeNull())
+    act(() => options!.toast(...hostToast('Cut list saved', { from: 'Wombat List' })))
+    expect(screen.getByText('Wombat List: Cut list saved')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+  })
+
+  it('draws the toast’s button, which takes taps, runs once and closes the toast', async () => {
+    await renderAndLoad()
+    await waitFor(() => expect(options).not.toBeNull())
+    const run = vi.fn()
+    act(() => options!.toast(...hostToast('Wombat List stopped working.', { kind: 'error', action: { label: 'Reload', run } })))
+    const button = screen.getByRole('button', { name: 'Reload' })
+    expect(button.parentElement!.style.pointerEvents).toBe('auto')
+    fireEvent.click(button)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Wombat List stopped working.')).toBeNull()
+  })
+})
+

@@ -114,6 +114,17 @@ pub struct CommandDecl {
     /// commands, leaving a live viewport showing a document that no
     /// longer existed.
     pub mutates_document: bool,
+    /// Whether running the command has no document, selection, view,
+    /// library, grant or connection effect, so a host may skip what it does
+    /// after a command that could have had one (docs/agents/HEW_API.md §6).
+    ///
+    /// Declared command by command ([`PURE_READS`]). NOT derivable from
+    /// [`CommandClass`] or `mutates_document`: the selection and view
+    /// commands are `ReadOnly` and leave `mutates_document` false. Always
+    /// false for a plugin command, whose "read_only" is its own word for
+    /// code Hew does not run. Not part of the `hew.meta.capabilities`
+    /// reply.
+    pub pure_read: bool,
 }
 
 impl CommandDecl {
@@ -147,6 +158,7 @@ struct Draft {
     refusals: Vec<&'static str>,
     implemented: bool,
     mutates_document: bool,
+    pure_read: bool,
 }
 
 impl Draft {
@@ -172,9 +184,54 @@ impl Draft {
             refusals: self.refusals.into_iter().map(str::to_string).collect(),
             implemented: self.implemented,
             mutates_document: self.mutates_document,
+            pure_read: self.pure_read,
         }
     }
 }
+
+/// The first-party commands declared pure reads
+/// ([`CommandDecl::pure_read`]). A command joins only after its handler,
+/// and every host answer it asks for, has been read and found to have no
+/// effect; `tests/commands_pure_read.rs` then runs it against a host that
+/// records each effect asked of it.
+///
+/// `hew.meta.hello` is not one: it opens the connection. Nor are
+/// `hew.compute.project` and `stretch`, which are declared and not
+/// implemented.
+const PURE_READS: &[&str] = &[
+    "hew.attr.get",
+    "hew.compute.boolean",
+    "hew.compute.measure",
+    "hew.compute.offset",
+    "hew.compute.outline",
+    "hew.compute.shells",
+    "hew.compute.slice",
+    "hew.doc.health",
+    "hew.geo.get",
+    "hew.library.describe",
+    "hew.library.list",
+    "hew.library.status",
+    "hew.meta.capabilities",
+    "hew.meta.documents",
+    "hew.query.changes_since",
+    "hew.query.context",
+    "hew.query.entity",
+    "hew.query.faces",
+    "hew.query.measure",
+    "hew.query.mesh",
+    "hew.query.occurrences",
+    "hew.query.part_frame",
+    "hew.query.raycast",
+    "hew.query.resolve",
+    "hew.query.scene",
+    "hew.query.signature",
+    "hew.query.topology",
+    "hew.scenes.list",
+    "hew.selection.get",
+    "hew.sketch.units",
+    "hew.solid.imprints",
+    "hew.view.hidden",
+];
 
 /// Why [`Registry::register_plugin`] refused a plugin's commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -591,6 +648,8 @@ impl Registry {
                     // The common case; the solitary commands that DO
                     // change the document are corrected just below.
                     mutates_document: matches!(class, CommandClass::ModelMutating),
+                    // Only by name, from `PURE_READS` below.
+                    pure_read: false,
                 },
             );
         };
@@ -898,7 +957,7 @@ impl Registry {
             M,
             Kernel,
             Req,
-            "Push/pull a face of a solid with the tool's full semantics.",
+            "Push/pull a face of a solid with the tool's full semantics; a face of a fillet or chamfer resizes or removes that blend, and a face next to one carries the blend along.",
         );
         add(
             "hew.solid.cap",
@@ -1604,6 +1663,13 @@ impl Registry {
             "What a plugin did in the app: when it started, stopped or was unloaded, and why.",
         );
         add(
+            "hew.plugin.console",
+            S,
+            Host,
+            Std,
+            "What a plugin logged to the app's console: its newest lines.",
+        );
+        add(
             "hew.plugin.reload",
             S,
             Host,
@@ -1620,6 +1686,51 @@ impl Registry {
             Std,
             "Ask the person to grant this plugin optional permissions its manifest declares.",
         );
+        // hew.ui.* (docs/agents/PLUGINS.md "Windows"): Preview commands the
+        // page's plugin host performs for a running plugin. Solitary and
+        // never a transaction's: each is an effect on the user's window.
+        for (name, summary) in [
+            ("hew.ui.toast", "Show a short message from this plugin."),
+            ("hew.ui.open", "Open one of this plugin's windows."),
+            ("hew.ui.close", "Close one of this plugin's windows."),
+            (
+                "hew.ui.window.set",
+                "Resize, move or retitle one of this plugin's open windows.",
+            ),
+            (
+                "hew.ui.window.focus",
+                "Bring one of this plugin's open windows to the front.",
+            ),
+            ("hew.ui.ask", "Ask the person to fill in a short form."),
+            (
+                "hew.ui.open_url",
+                "Ask the person to open a web page in their browser.",
+            ),
+        ] {
+            add(name, S, Host, Std, summary);
+        }
+        // hew.files.* and hew.clipboard.* (docs/agents/PLUGINS.md "Files",
+        // "Clipboard"): Preview commands the page's plugin host performs for
+        // a running plugin. Solitary: each is an effect outside the
+        // document.
+        for (name, summary) in [
+            (
+                "hew.files.save_target",
+                "Ask the person where to save a file this plugin makes.",
+            ),
+            (
+                "hew.files.write",
+                "Write a file where the person chose to save it.",
+            ),
+            (
+                "hew.files.open",
+                "Ask the person to choose files for this plugin to read.",
+            ),
+            ("hew.clipboard.read_text", "Read the clipboard's text."),
+            ("hew.clipboard.write_text", "Replace the clipboard's text."),
+        ] {
+            add(name, S, Host, Std, summary);
+        }
         // Printing (docs/design/printing.md §9b): headless-renderable like
         // hew.view.snapshot (the same core-profile carve-out below).
         add(
@@ -4259,6 +4370,51 @@ impl Registry {
         }
         {
             let cmd = commands
+                .get_mut("hew.plugin.console")
+                .expect("declared above");
+            cmd.implemented = true;
+            cmd.summary = "What a plugin logged to the app's console, newest first: each line's time, level (log, info, warn, error) and text, at most `limit` lines (default 200, at most 500). Reads only; the lines are kept by the app and go with the plugin when it is uninstalled.";
+            cmd.params_schema = serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "an installed plugin's id" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 200, "description": "how many lines to read, newest first" }
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            });
+            cmd.result_schema = serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "at": { "type": "integer", "description": "milliseconds since the Unix epoch" },
+                                "level": { "type": "string", "enum": ["log", "info", "warn", "error"] },
+                                "text": { "type": "string", "description": "cleaned, at most 2000 characters" }
+                            },
+                            "required": ["at", "level", "text"]
+                        }
+                    }
+                },
+                "required": ["lines"]
+            });
+            cmd.refusals = vec![
+                "host_capability_missing",
+                "plugins_disabled",
+                "no_plugin_dir",
+                "invalid_params",
+                "not_installed",
+                "installed_unreadable",
+                "storage_unreadable",
+                "dry_run_host_command",
+                "io",
+            ];
+        }
+        {
+            let cmd = commands
                 .get_mut("hew.plugin.reload")
                 .expect("declared above");
             cmd.implemented = true;
@@ -4302,7 +4458,7 @@ impl Registry {
                 .get_mut("hew.permissions.request")
                 .expect("declared above");
             cmd.implemented = true;
-            cmd.summary = "Ask the person using Hew to grant this plugin some of the optional permissions its manifest declares (optionalPermissions). Only a plugin can ask, from its own connection, and only right after the person acted in that plugin's own window or panel; Hew shows what the plugin would be able to do and the person decides. Names the plugin already holds are granted without asking. The grant applies at once to the running plugin, which receives a grant message and keeps running. After a no, the same plugin is refused for a minute. Not available in Shop Mode. Any other caller is refused host_capability_missing.";
+            cmd.summary = "Ask the person using Hew to grant this plugin some of the optional permissions its manifest declares (optionalPermissions). Only a plugin can ask, from its own connection, and only right after the person used one of that plugin's actions or acted in one of its windows; Hew shows what the plugin would be able to do and the person decides. Names the plugin already holds are granted without asking. The grant applies at once to the running plugin, which receives a grant message and keeps running. After a no, the same plugin is refused for a minute. Not available in Shop Mode. Any other caller is refused host_capability_missing.";
             cmd.params_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -4337,6 +4493,346 @@ impl Registry {
                 "request_declined",
                 "not_available_in_shop",
             ];
+        }
+
+        // hew.ui.*: the page's plugin host performs these for a running
+        // plugin; any other caller is refused once its params check out.
+        {
+            let window = || {
+                serde_json::json!({
+                    "type": "string", "minLength": 1, "maxLength": 64,
+                    "description": "a window id from the manifest's contributes.windows"
+                })
+            };
+            let none = || {
+                serde_json::json!({
+                    "type": "object", "properties": {}, "additionalProperties": false
+                })
+            };
+            let object = |properties: serde_json::Value, required: &[&str]| {
+                serde_json::json!({
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                    "additionalProperties": false
+                })
+            };
+            let text = |max: usize| serde_json::json!({ "type": "string", "minLength": 1, "maxLength": max });
+            let field = object(
+                serde_json::json!({
+                    "id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "lowercase letters, digits and hyphens; names the value in the result" },
+                    "kind": { "type": "string", "enum": ["check", "text", "number", "length", "select"] },
+                    "label": text(64),
+                    "default": { "type": ["boolean", "string", "number"], "description": "true or false for check; text for text; a number for number and length (length in meters); one of the options for select" },
+                    "options": { "type": "array", "items": text(64), "minItems": 1, "maxItems": 64, "description": "select only, and required there" },
+                    "min": { "type": "number", "description": "number and length only" },
+                    "max": { "type": "number", "description": "number and length only" },
+                    "step": { "type": "number", "description": "number and length only; above zero" },
+                    "placeholder": { "type": "string", "maxLength": 64, "description": "text, number and length only" }
+                }),
+                &["id", "kind", "label"],
+            );
+            for (name, summary, params, result, extra) in [
+                (
+                    "hew.ui.toast",
+                    "Show a short message from this plugin, under the plugin's name. Needs no permission. A plugin may show at most 5 in 10 seconds; repeats are combined. Any other caller is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "text": text(200),
+                            "kind": { "type": "string", "enum": ["info", "warning", "error"], "description": "info when left out" }
+                        }),
+                        &["text"],
+                    ),
+                    none(),
+                    &[][..],
+                ),
+                (
+                    "hew.ui.open",
+                    "Open one of this plugin's windows. A window that is already open is brought to the front and given the new params. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "window": window(),
+                            "params": { "description": "any JSON value, given to the window's page; at most 65536 characters as JSON text" }
+                        }),
+                        &["window"],
+                    ),
+                    none(),
+                    &["not_available_in_shop", "unknown_window"][..],
+                ),
+                (
+                    "hew.ui.close",
+                    "Close one of this plugin's windows. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.",
+                    object(serde_json::json!({ "window": window() }), &["window"]),
+                    object(
+                        serde_json::json!({
+                            "closed": { "type": "boolean", "description": "false when the window was not open" }
+                        }),
+                        &["closed"],
+                    ),
+                    &["not_available_in_shop", "unknown_window"][..],
+                ),
+                (
+                    "hew.ui.window.set",
+                    "Resize, move or retitle one of this plugin's open windows. Hew keeps the window inside its own window and no smaller than its minimum, and the title bar always shows the plugin's name. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "window": window(),
+                            "size": {
+                                "oneOf": [
+                                    { "type": "string", "enum": ["default"] },
+                                    { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 4096 }, "minItems": 2, "maxItems": 2 }
+                                ],
+                                "description": "[width, height] in CSS pixels, or \"default\" for the manifest's default size"
+                            },
+                            "position": {
+                                "oneOf": [
+                                    { "type": "string", "enum": ["center"] },
+                                    { "type": "array", "items": { "type": "number", "minimum": -100000, "maximum": 100000 }, "minItems": 2, "maxItems": 2 }
+                                ],
+                                "description": "[x, y] in CSS pixels from the viewport's corner, or \"center\""
+                            },
+                            "title": text(64)
+                        }),
+                        &["window"],
+                    ),
+                    none(),
+                    &["not_available_in_shop", "unknown_window", "window_not_open"][..],
+                ),
+                (
+                    "hew.ui.window.focus",
+                    "Bring one of this plugin's open windows to the front. Needs no permission. Not available in Shop Mode. Any other caller is refused host_capability_missing.",
+                    object(serde_json::json!({ "window": window() }), &["window"]),
+                    none(),
+                    &["not_available_in_shop", "unknown_window", "window_not_open"][..],
+                ),
+                (
+                    "hew.ui.ask",
+                    "Ask the person to fill in a short form, shown by Hew under the plugin's name. The answer is the values by field id, or cancelled. Needs no permission and no open window. One form at a time per plugin. Any other caller is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "title": text(64),
+                            "fields": { "type": "array", "items": field, "maxItems": 16 },
+                            "buttons": { "type": "array", "items": text(32), "minItems": 2, "maxItems": 2, "description": "[accept, cancel] labels" }
+                        }),
+                        &["title", "fields"],
+                    ),
+                    serde_json::json!({
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "properties": { "values": { "type": "object", "description": "one value per field, by id; a length is in meters" } },
+                                "required": ["values"],
+                                "additionalProperties": false
+                            },
+                            {
+                                "type": "object",
+                                "properties": { "cancelled": { "type": "boolean", "enum": [true] } },
+                                "required": ["cancelled"],
+                                "additionalProperties": false
+                            }
+                        ]
+                    }),
+                    &["request_pending"][..],
+                ),
+                (
+                    "hew.ui.open_url",
+                    "Ask the person to open a web page in their browser. Hew shows the whole address and the person confirms each time, so no permission is needed. Only right after the person used one of this plugin's actions or acted in one of its windows, only http and https addresses, at most 2048 characters. Not available in Shop Mode. Any other caller is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "url": { "type": "string", "minLength": 1, "description": "an http or https address of at most 2048 characters" }
+                        }),
+                        &["url"],
+                    ),
+                    object(
+                        serde_json::json!({
+                            "opened": { "type": "boolean", "description": "false when the person canceled" }
+                        }),
+                        &["opened"],
+                    ),
+                    &[
+                        "not_available_in_shop",
+                        "url_scheme_refused",
+                        "url_too_long",
+                        "no_user_activation",
+                        "request_pending",
+                    ][..],
+                ),
+            ] {
+                let cmd = commands.get_mut(name).expect("declared above");
+                cmd.implemented = true;
+                cmd.summary = summary;
+                cmd.params_schema = params;
+                cmd.result_schema = result;
+                cmd.refusals = ["host_capability_missing"]
+                    .into_iter()
+                    .chain(extra.iter().copied())
+                    .chain(["dry_run_host_command"])
+                    .collect();
+            }
+        }
+
+        // hew.files.* and hew.clipboard.*: the page's plugin host sends each
+        // frame here first and acts only on host_capability_missing, which
+        // is therefore every other caller's answer too. A declaration has no
+        // field for a limit, so each summary states its own.
+        {
+            use crate::commands::files::{MAX_OPEN_FILES, MAX_SAVE_FORMATS};
+            let object = |properties: serde_json::Value, required: &[&str]| {
+                serde_json::json!({
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                    "additionalProperties": false
+                })
+            };
+            let none = || object(serde_json::json!({}), &[]);
+            let formats = |max: usize, from: &str| {
+                serde_json::json!({
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 64 },
+                    "maxItems": max,
+                    "description": format!("at least one format id from the manifest's contributes.{from}")
+                })
+            };
+            let cancelled = || {
+                object(
+                    serde_json::json!({ "cancelled": { "type": "boolean", "enum": [true] } }),
+                    &["cancelled"],
+                )
+            };
+            let chosen = || serde_json::json!({ "type": "boolean", "enum": [false] });
+            let text = || serde_json::json!({ "type": "string" });
+            for (name, summary, params, result, extra) in [
+                (
+                    "hew.files.save_target",
+                    "Ask the person where to save a file this plugin makes, in one of the named formats from its manifest. The plugin never sees a path: the answer is a token for hew.files.write and the chosen format, or cancelled. A token works once, expires after 5 minutes, and does not survive the plugin stopping or the document being replaced or saved under a new identity. Only right after the person acted in this plugin's menu item, button or window; one save or open dialog at a time per plugin. Executable file names are refused. Any caller but a running plugin is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "suggested_name": { "type": "string", "minLength": 1, "description": "the file name the dialog starts with; Hew removes anything that is not a plain file name" },
+                            "formats": formats(MAX_SAVE_FORMATS, "exportFormats")
+                        }),
+                        &["suggested_name", "formats"],
+                    ),
+                    serde_json::json!({
+                        "oneOf": [
+                            cancelled(),
+                            object(
+                                serde_json::json!({
+                                    "cancelled": chosen(),
+                                    "token": text(),
+                                    "format_id": { "type": "string", "description": "which of the named formats the person chose" }
+                                }),
+                                &["cancelled", "token", "format_id"],
+                            )
+                        ]
+                    }),
+                    &[
+                        "no_user_activation",
+                        "request_pending",
+                        "files_format_unknown",
+                        "files_extension_refused",
+                        "save_failed",
+                    ][..],
+                ),
+                (
+                    "hew.files.write",
+                    "Write a file where the person chose with hew.files.save_target. The bytes travel beside the call, never in its params, so use the SDK's hew.files.write(token, data). At most 64 MiB a file, and at most 256 MiB of one plugin's file and clipboard data in flight. On the desktop a failed write leaves an existing file as it was. Any caller but a running plugin is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "token": { "type": "string", "minLength": 1, "description": "from hew.files.save_target" }
+                        }),
+                        &["token"],
+                    ),
+                    object(
+                        serde_json::json!({ "saved": { "type": "boolean", "enum": [true] } }),
+                        &["saved"],
+                    ),
+                    &[
+                        "files_token_invalid",
+                        "files_extension_refused",
+                        "files_too_large",
+                        "files_quota_exceeded",
+                        "save_failed",
+                    ][..],
+                ),
+                (
+                    "hew.files.open",
+                    "Ask the person to choose files for this plugin to read, in the named formats from its manifest. At most 16 files, 64 MiB each and 128 MiB together, within the 256 MiB of file and clipboard data one plugin may have in flight. The plugin never sees a path: each file comes back as its name, the first named format that lists its extension, and its bytes. The bytes travel beside the reply, so use the SDK's hew.files.open, which gives each file its bytes. Only right after the person acted in this plugin's menu item, button or window; one save or open dialog at a time per plugin. Any caller but a running plugin is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "formats": formats(plugin_manifest::MAX_FORMATS, "importFormats"),
+                            "multiple": { "type": "boolean", "default": false, "description": "whether the person may choose more than one file" }
+                        }),
+                        &["formats"],
+                    ),
+                    serde_json::json!({
+                        "oneOf": [
+                            cancelled(),
+                            object(
+                                serde_json::json!({
+                                    "cancelled": chosen(),
+                                    "files": {
+                                        "type": "array",
+                                        "items": object(
+                                            serde_json::json!({
+                                                "name": text(),
+                                                "format_id": text(),
+                                                "buffer": { "type": "integer", "minimum": 0, "description": "the index of this file's bytes among the buffers that travel beside the reply; the SDK puts bytes in its place" }
+                                            }),
+                                            &["name", "format_id", "buffer"],
+                                        ),
+                                        "maxItems": MAX_OPEN_FILES
+                                    }
+                                }),
+                                &["cancelled", "files"],
+                            )
+                        ]
+                    }),
+                    &[
+                        "no_user_activation",
+                        "request_pending",
+                        "files_format_unknown",
+                        "files_extension_refused",
+                        "files_too_many",
+                        "files_too_large",
+                        "files_quota_exceeded",
+                        "files_read_failed",
+                    ][..],
+                ),
+                (
+                    "hew.clipboard.read_text",
+                    "Read the clipboard's text, at most 1 MiB. Only right after the person acted in this plugin's menu item, button or window. Any caller but a running plugin is refused host_capability_missing.",
+                    none(),
+                    object(serde_json::json!({ "text": text() }), &["text"]),
+                    &[
+                        "no_user_activation",
+                        "clipboard_too_large",
+                        "clipboard_unavailable",
+                    ][..],
+                ),
+                (
+                    "hew.clipboard.write_text",
+                    "Replace the clipboard's text, at most 1 MiB. The text travels beside the call, never in its params, so use the SDK's hew.clipboard.writeText(text). Any caller but a running plugin is refused host_capability_missing.",
+                    none(),
+                    none(),
+                    &[
+                        "clipboard_too_large",
+                        "clipboard_unavailable",
+                        "files_quota_exceeded",
+                    ][..],
+                ),
+            ] {
+                let cmd = commands.get_mut(name).expect("declared above");
+                cmd.implemented = true;
+                cmd.summary = summary;
+                cmd.params_schema = params;
+                cmd.result_schema = result;
+                cmd.refusals = ["host_capability_missing"]
+                    .into_iter()
+                    .chain(extra.iter().copied())
+                    .chain(["dry_run_host_command"])
+                    .collect();
+            }
         }
 
         // hew.entity.*, hew.context.*, hew.group.*, hew.component.*,
@@ -6604,7 +7100,7 @@ impl Registry {
                 "type": "object",
                 "properties": {
                     "face": push_face,
-                    "distance": { "type": "number" }
+                    "distance": { "type": "number", "description": "meters in the object's own units (the definition's for a member reached through a path, with no instance scale applied); positive moves the face outward. On a face of a fillet or chamfer along an outside edge, outward shrinks the blend and inward grows it; along an inside corner it is the other way round" }
                 },
                 "required": ["face", "distance"]
             });
@@ -8099,14 +8595,15 @@ impl Registry {
             }
         }
 
-        // A document replacement cannot be undone by a compound abort, so
-        // it is refused while one is open (docs/agents/PLUGINS.md
-        // "Compounds").
+        // A document replacement cannot be undone by a compound abort, and
+        // a save would write a compound's half-made changes, so both are
+        // refused while one is open (docs/agents/PLUGINS.md "Compounds").
         for name in [
             "hew.doc.new",
             "hew.doc.open",
             "hew.doc.revert",
             "hew.doc.close",
+            "hew.doc.save",
         ] {
             commands
                 .get_mut(name)
@@ -8162,6 +8659,13 @@ impl Registry {
             {
                 draft.refusals.push("newer_node");
             }
+        }
+
+        for name in PURE_READS {
+            commands
+                .get_mut(name)
+                .expect("PURE_READS names a declared command")
+                .pure_read = true;
         }
 
         for (name, permission) in permission_table() {
@@ -8272,6 +8776,7 @@ impl Registry {
                     refusals: decl.refusals.clone(),
                     implemented: true,
                     mutates_document: mutating,
+                    pure_read: false,
                 },
             );
         }
@@ -8393,6 +8898,7 @@ fn plugin_decl_from_capability(entry: &serde_json::Value) -> Option<CommandDecl>
         refusals,
         implemented: entry.get("implemented")?.as_bool()?,
         mutates_document: mutating,
+        pure_read: false,
     })
 }
 
@@ -8423,7 +8929,7 @@ fn tidied_schema() -> serde_json::Value {
 /// model-mutating, `hew.library.save` read-only).
 pub fn permission_table() -> Vec<(&'static str, Permission)> {
     use Permission::*;
-    let rows: [(Permission, &[&'static str]); 10] = [
+    let rows: [(Permission, &[&'static str]); 12] = [
         (
             Always,
             &[
@@ -8434,6 +8940,15 @@ pub fn permission_table() -> Vec<(&'static str, Permission)> {
                 "hew.event.subscribe",
                 "hew.event.unsubscribe",
                 "hew.permissions.request",
+                // A plugin's own windows need no permission;
+                // hew.ui.open_url asks the person on every call.
+                "hew.ui.toast",
+                "hew.ui.open",
+                "hew.ui.close",
+                "hew.ui.window.set",
+                "hew.ui.window.focus",
+                "hew.ui.ask",
+                "hew.ui.open_url",
             ],
         ),
         (
@@ -8598,6 +9113,14 @@ pub fn permission_table() -> Vec<(&'static str, Permission)> {
             ],
         ),
         (
+            Files,
+            &["hew.files.save_target", "hew.files.write", "hew.files.open"],
+        ),
+        (
+            Clipboard,
+            &["hew.clipboard.read_text", "hew.clipboard.write_text"],
+        ),
+        (
             DocumentsSave,
             &["hew.doc.save", "hew.doc.export", "hew.doc.import"],
         ),
@@ -8625,6 +9148,7 @@ pub fn permission_table() -> Vec<(&'static str, Permission)> {
                 "hew.plugin.list",
                 "hew.plugin.dev",
                 "hew.plugin.activity",
+                "hew.plugin.console",
                 "hew.plugin.reload",
             ],
         ),
@@ -8701,8 +9225,13 @@ mod tests {
                     "local name {local} breaks the command id grammar"
                 );
             } else {
+                // `hew.<namespace>.<command>`, and for a plugin's own
+                // windows one level more (`hew.ui.window.set`).
+                let segments = cmd.name.split('.').count();
                 assert!(
-                    cmd.name.starts_with("hew.") && cmd.name.split('.').count() == 3,
+                    cmd.name.starts_with("hew.")
+                        && (segments == 3
+                            || (segments == 4 && cmd.name.starts_with("hew.ui.window."))),
                     "malformed name {}",
                     cmd.name
                 );
@@ -8992,8 +9521,8 @@ mod tests {
     /// command appears exactly once, and the always-granted set is exactly
     /// the handshake, introspection, attaching to the bound document, the
     /// transaction container, the event subscriptions, and a plugin's
-    /// request for optional permissions (a Preview command). The set this
-    /// build serves leaves the Preview one out of a production build, so a
+    /// request for optional permissions and a plugin's own UI (Preview
+    /// commands). The set this build serves leaves the Preview ones out of a production build, so a
     /// production capability listing is what it was before it existed.
     #[test]
     fn every_command_has_a_permission() {
@@ -9032,6 +9561,13 @@ mod tests {
                 "hew.event.subscribe",
                 "hew.event.unsubscribe",
                 "hew.permissions.request",
+                "hew.ui.toast",
+                "hew.ui.open",
+                "hew.ui.close",
+                "hew.ui.window.set",
+                "hew.ui.window.focus",
+                "hew.ui.ask",
+                "hew.ui.open_url",
             ]
             .into_iter()
             .collect()
@@ -9054,6 +9590,19 @@ mod tests {
         .collect();
         if crate::preview::PREVIEW_BUILD {
             expected.insert("hew.permissions.request".into());
+            expected.extend(
+                [
+                    "hew.ui.toast",
+                    "hew.ui.open",
+                    "hew.ui.close",
+                    "hew.ui.window.set",
+                    "hew.ui.window.focus",
+                    "hew.ui.ask",
+                    "hew.ui.open_url",
+                ]
+                .into_iter()
+                .map(String::from),
+            );
         }
         assert_eq!(served, expected);
     }

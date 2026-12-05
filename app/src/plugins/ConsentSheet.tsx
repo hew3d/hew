@@ -12,6 +12,10 @@
  * Enter does nothing at all, so a stray keypress never installs; focus
  * starts on Cancel. The plugin's cleaned name and version are always shown.
  *
+ * Under the name and version, in small type, is the plugin's id (Hew's
+ * line, `data-consent="id"`), so a name the plugin chose cannot pass for
+ * another plugin.
+ *
  * In grant mode (`grant`, the lines the kernel gave for a change to a
  * plugin's optional permissions) it asks "Allow more for this plugin?" and
  * shows only the plugin's cleaned name and version, what the change would
@@ -31,6 +35,7 @@ import { PathText } from './pathText'
 import { cleanText, MAX_NAME_CHARS } from './pluginText'
 import { buttonStyle } from './styles'
 import type { ConsentPayload, PermissionLine } from './types'
+import { useSheetZ } from '../panels/sheetZ'
 
 /** The fixed line for a package no one has signed. Kept in step with
  *  `UNSIGNED_LINE` in `crates/plugin-host`. */
@@ -39,6 +44,10 @@ export const UNSIGNED_LINE = 'Unsigned. Hew cannot tell who made this.'
 /** The review's line in place of the replaces line. Kept in step with
  *  `REVIEW_LINE` in `crates/plugin-host`. */
 export const REVIEW_LINE = "This plugin's folder now asks for different permissions."
+
+/** The line for a manifest that declares a window. Kept in step with
+ *  `WINDOWS_LINE` in `crates/plugin-host`. */
+export const WINDOWS_LINE = 'Shows its own windows and panels'
 
 export interface ConsentSheetProps {
   consent: ConsentPayload
@@ -102,6 +111,7 @@ function Section({ heading, children }: { heading: string; children: ReactNode }
 }
 
 export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error = null, grant }: ConsentSheetProps) {
+  const zIndex = useSheetZ()
   const sheet = useRef<HTMLDivElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const onCancelRef = useRef(onCancel)
@@ -213,7 +223,7 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 500,
+        zIndex,
         background: 'var(--backdrop-dim, rgba(8,10,13,0.45))',
         display: 'flex',
         alignItems: 'center',
@@ -247,6 +257,10 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
           </h2>
           <div style={{ color: 'var(--text-faint, #888)', marginTop: '2px', overflowWrap: 'anywhere' }}>
             {review ? `${consent.name}, version ${consent.version}` : `Version ${consent.version}`}
+          </div>
+          {/* Hew's own line, small: the id tells apart a plugin that calls itself by another's name. */}
+          <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', marginTop: '2px', overflowWrap: 'anywhere' }}>
+            {`ID: ${consent.id}`}
           </div>
           {granting && (
             <>
@@ -345,6 +359,12 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
             <div style={{ marginTop: '10px' }}>
               <strong style={{ color: 'var(--text-primary, #eee)' }}>Starts with Hew</strong>
               <span> It asks to run whenever Hew starts.</span>
+            </div>
+          )}
+
+          {consent.shows_windows === true && (
+            <div data-consent="windows" style={{ marginTop: '10px' }}>
+              {WINDOWS_LINE}
             </div>
           )}
 

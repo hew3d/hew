@@ -225,10 +225,12 @@ pub mod blend;
 /// `hew.view.camera` (view.rs) — not a command namespace of its own, so
 /// it carries no `handler`.
 mod camera;
+pub mod clipboard;
 pub mod compute;
 pub mod doc;
 pub mod draft;
 pub mod entity;
+pub mod files;
 pub mod geo;
 pub mod health;
 pub mod history;
@@ -245,6 +247,7 @@ pub mod sketch;
 pub mod solid;
 pub mod structure;
 pub mod style;
+pub mod ui;
 pub mod view;
 
 /// The handler a first-party command runs, after the Preview wall
@@ -297,4 +300,7 @@ pub fn handler(name: &str) -> Option<Handler> {
         .or_else(|| object::handler(name))
         .or_else(|| array::handler(name))
         .or_else(|| plugin::handler(name))
+        .or_else(|| ui::handler(name))
+        .or_else(|| files::handler(name))
+        .or_else(|| clipboard::handler(name))
 }

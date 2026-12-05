@@ -233,6 +233,7 @@ fn dry_run_refuses_every_command_the_desktop_shell_answers() {
         "hew.plugin.list",
         "hew.plugin.dev",
         "hew.plugin.activity",
+        "hew.plugin.console",
         "hew.plugin.reload",
     ] {
         let one = json!({ "method": method, "params": { "path": "/tmp/x.hew" } });

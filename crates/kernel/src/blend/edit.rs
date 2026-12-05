@@ -383,11 +383,14 @@ impl Object {
     /// record when it has one (taking later blends in the way off ahead of
     /// it, see [`Object::unwind_blend`]), else by derivation verified by
     /// re-blending the restored edges with the derived profile. A record
-    /// that does not fit falls back to the derivation.
+    /// that does not fit falls back to the derivation, accepted only when
+    /// it finds the recorded kind at the recorded size (the kind alone for
+    /// a round with radius handles, whose `radius` is not a size).
     ///
     /// # Errors
     /// `UnknownBlend` for an id no face carries; `BlendModified` when the
-    /// restoration is undefined or does not reproduce the blend.
+    /// restoration is undefined or does not reproduce the blend (with a
+    /// record, whatever the derivation's own refusal).
     pub(crate) fn restore_blend(&self, id: BlendId) -> Result<Restored, BlendError> {
         if self.has_blend_record(id) {
             match self.unwind_blend(id) {
@@ -414,7 +417,27 @@ impl Object {
                     });
                 }
                 Err(BlendError::UnknownBlend) => return Err(BlendError::UnknownBlend),
-                Err(_) => {}
+                Err(_) => {
+                    // The record no longer fits: the derivation stands in
+                    // only when it finds the blend the record describes, of
+                    // its kind and size. Another reading of what is left (a
+                    // chamfer across a different corner) is not this blend,
+                    // and a blend the derivation cannot restore at all has
+                    // been changed, whatever the derivation's own reason.
+                    let recorded = self.blend_records()[&id].spec.profile.clone();
+                    let derived = self
+                        .restore_blend_derived(id)
+                        .map_err(|_| BlendError::BlendModified)?;
+                    return if same_profile_size(
+                        &recorded,
+                        &derived.spec.profile,
+                        !derived.spec.handles.is_empty(),
+                    ) {
+                        Ok(derived)
+                    } else {
+                        Err(BlendError::BlendModified)
+                    };
+                }
             }
         }
         self.restore_blend_derived(id)
@@ -1043,6 +1066,33 @@ impl Object {
     }
 }
 
+/// Whether two profiles are one kind at one size, within
+/// [`tol::BLEND_VERIFY`]: a round and a cove are not, nor are two chamfers
+/// whose setbacks differ (in either order). When `b` is a round with
+/// radius handles (`b_handled`, a tapered or variable round) only the kind
+/// is compared: its `radius` is not a size.
+fn same_profile_size(a: &BlendProfile, b: &BlendProfile, b_handled: bool) -> bool {
+    let near = |x: f64, y: f64| (x - y).abs() <= tol::BLEND_VERIFY;
+    match (a, b) {
+        (BlendProfile::Round { .. }, BlendProfile::Round { .. }) if b_handled => true,
+        (
+            BlendProfile::Chamfer {
+                setback_a: a0,
+                setback_b: a1,
+            },
+            BlendProfile::Chamfer {
+                setback_a: b0,
+                setback_b: b1,
+            },
+        ) => (near(*a0, *b0) && near(*a1, *b1)) || (near(*a0, *b1) && near(*a1, *b0)),
+        (BlendProfile::Bullnose { .. }, BlendProfile::Bullnose { .. }) => true,
+        _ => {
+            std::mem::discriminant(a) == std::mem::discriminant(b)
+                && a.size().zip(b.size()).is_some_and(|(x, y)| near(x, y))
+        }
+    }
+}
+
 /// The two ends of a straight chain of `edges` and its length, or `None`
 /// when they do not form one open chain.
 fn chain_ends(obj: &Object, edges: &[EdgeId]) -> Option<(Point3, Point3, f64)> {
@@ -1075,7 +1125,9 @@ fn chain_ends(obj: &Object, edges: &[EdgeId]) -> Option<(Point3, Point3, f64)> {
 impl Object {
     /// Push/Pull on a face of a blend (WP08 §5.1): moves the blend surface
     /// `distance` along that facet's outward normal, resizing the blend;
-    /// pulled to or past the sharp edge, it removes it.
+    /// pulled so far that less than [`tol::BLEND_KEEP_MIN`] of it would be
+    /// left (its radius, a chamfer's shorter setback, a custom shape's
+    /// width), it removes it.
     ///
     /// # Errors
     /// `UnknownBlend` for an untagged face; `BlendModified`; a bullnose
@@ -1097,7 +1149,10 @@ impl Object {
             Some(super::Convexity::Convex) => -1.0,
             _ => 1.0,
         };
-        let pm = tol::POINT_MERGE;
+        // The blend is removed when the push would leave it smaller than
+        // this, in the object's own units; a size that is not a number (a
+        // degenerate corner) counts as nothing left.
+        let gone = |size: f64| size.is_nan() || size < tol::BLEND_KEEP_MIN;
         let reblend = |profile: BlendProfile| -> Result<Object, BlendError> {
             r.reblend(
                 id,
@@ -1112,17 +1167,18 @@ impl Object {
         match r.spec.profile.clone() {
             BlendProfile::Round { radius, segments } => {
                 let m = radius * gap + sigma * distance;
-                if m <= pm {
+                let size = m / gap;
+                if gone(size) {
                     return r.object.rewind_blends(&r.dependents);
                 }
                 reblend(BlendProfile::Round {
-                    radius: m / gap,
+                    radius: size,
                     segments,
                 })
             }
             BlendProfile::Cove { radius, segments } => {
                 let rr = radius - distance;
-                if rr <= pm {
+                if gone(rr) {
                     return r.object.rewind_blends(&r.dependents);
                 }
                 reblend(BlendProfile::Cove {
@@ -1140,7 +1196,7 @@ impl Object {
                 .sqrt();
                 let h = setback_a * setback_b * trig::sin(theta) / chord;
                 let k = (h + sigma * distance) / h;
-                if k <= pm {
+                if gone(k * setback_a.min(setback_b)) {
                     return r.object.rewind_blends(&r.dependents);
                 }
                 reblend(BlendProfile::Chamfer {
@@ -1164,7 +1220,7 @@ impl Object {
                     })
                     .fold(0.0, f64::max);
                 let k = (h + sigma * distance) / h;
-                if k <= pm {
+                if gone(k * width) {
                     return r.object.rewind_blends(&r.dependents);
                 }
                 reblend(BlendProfile::Custom {
@@ -1179,17 +1235,26 @@ impl Object {
 
     /// Blend-aware Push/Pull of a face beside blends (WP08 §5.2): restore
     /// those blends, push/pull the face, and re-apply each on the same face
-    /// pairs. Any failure is an error and the caller falls back to the
-    /// ordinary Push/Pull.
+    /// pairs, extended across the walls the push raised where a blend ran
+    /// along a face the push stepped, at a corner the blend ran through
+    /// (never at an end of its chain). Any failure is an error and the
+    /// caller falls back to the ordinary Push/Pull.
     ///
     /// # Errors
-    /// `UnknownBlend` when no blend is beside `face`; any restoration,
-    /// Push/Pull or re-blend failure.
+    /// `Push(UnknownFace)` for a stale `face`; `Blend(UnknownBlend)` when
+    /// no blend is beside `face`; `Push(..)` with the push's own refusal;
+    /// `Blend(..)` for any restoration or re-blend failure
+    /// (`BlendModified` when a blend cannot be put back on its faces).
     pub(crate) fn push_pull_with_blends(
         &self,
         face: FaceId,
         distance: f64,
-    ) -> Result<Object, BlendError> {
+    ) -> Result<Object, NeighborPushError> {
+        if self.faces().get(face).is_none() {
+            return Err(NeighborPushError::Push(
+                crate::ops::PushPullError::UnknownFace,
+            ));
+        }
         // Blends with a face across an edge of `face`.
         let mut ids: BTreeSet<BlendId> = BTreeSet::new();
         for l in self.face_loops(face) {
@@ -1203,7 +1268,7 @@ impl Object {
             }
         }
         if ids.is_empty() || self.blend_of_face(face).is_some() {
-            return Err(BlendError::UnknownBlend);
+            return Err(BlendError::UnknownBlend.into());
         }
         // Restore each, keeping its edges as face pairs through every later
         // restoration's re-added ids.
@@ -1243,16 +1308,140 @@ impl Object {
             dependents.extend(r.dependents);
             cur = r.object;
         }
-        cur.push_pull(target, distance)
-            .map_err(|_| BlendError::BlendModified)?;
+        // The faces each blend runs along through a corner of its chain: a
+        // face that two of its edges share (the cap a rim goes round).
+        let runs: Vec<BTreeSet<FaceId>> = kept
+            .iter()
+            .map(|(pairs, _, _)| {
+                let mut count: BTreeMap<FaceId, usize> = BTreeMap::new();
+                for &(a, b) in pairs {
+                    *count.entry(a).or_default() += 1;
+                    *count.entry(b).or_default() += 1;
+                }
+                count
+                    .into_iter()
+                    .filter(|&(_, n)| n >= 2)
+                    .map(|(f, _)| f)
+                    .collect()
+            })
+            .collect();
+        // The corners of each blend's chain before the push, with how many
+        // of its edges meet there: two where it ran through, one at an end.
+        let corners: Vec<Vec<(Point3, usize)>> = kept
+            .iter()
+            .map(|(pairs, _, _)| {
+                let mut count: Vec<(Point3, usize)> = Vec::new();
+                let chain = cur.edges().keys().filter(|&e| {
+                    cur.edge_faces(e).is_some_and(|(x, y)| {
+                        pairs
+                            .iter()
+                            .any(|&(a, b)| (a == x && b == y) || (a == y && b == x))
+                    })
+                });
+                for e in chain {
+                    let Some((a, b)) = cur.edge_endpoints(e) else {
+                        continue;
+                    };
+                    for p in [a, b] {
+                        match count
+                            .iter_mut()
+                            .find(|(q, _)| q.approx_eq(p, tol::POINT_MERGE))
+                        {
+                            Some(c) => c.1 += 1,
+                            None => count.push((p, 1)),
+                        }
+                    }
+                }
+                count
+            })
+            .collect();
+        // A corner on the pushed face moves with it, along its normal: it is
+        // found after the push where it went, and a corner the chain ran
+        // through also where it was (where a raised wall still meets the
+        // chain). An end on the pushed face is kept where it went only.
+        let ring: Vec<Point3> = cur
+            .face_loops(target)
+            .into_iter()
+            .flat_map(|l| cur.loop_positions(l).collect::<Vec<_>>())
+            .collect();
+        let shift = cur.faces()[target].plane.normal() * distance;
+        let on_ring = |p: Point3| ring.iter().any(|q| q.approx_eq(p, tol::POINT_MERGE));
+        // (corners run through, ends that moved), per blend.
+        let corners: Vec<(Vec<Point3>, Vec<Point3>)> = corners
+            .into_iter()
+            .map(|cs| {
+                let mut through = Vec::new();
+                let mut moved_ends = Vec::new();
+                for (p, n) in cs {
+                    if n >= 2 {
+                        through.push(p);
+                        if on_ring(p) {
+                            through.push(p + shift);
+                        }
+                    } else if on_ring(p) {
+                        moved_ends.push(p + shift);
+                    }
+                }
+                (through, moved_ends)
+            })
+            .collect();
+        // Where each face pair's edges were, and where an end on the pushed
+        // face went: a step stands in for a pair whose edge is gone only
+        // where it meets one of these.
+        let pair_points: Vec<Vec<Vec<Point3>>> = kept
+            .iter()
+            .map(|(pairs, _, _)| {
+                pairs
+                    .iter()
+                    .map(|&(a, b)| {
+                        let mut pts = Vec::new();
+                        for e in cur.edges().keys() {
+                            let Some((x, y)) = cur.edge_faces(e) else {
+                                continue;
+                            };
+                            if !((a == x && b == y) || (a == y && b == x)) {
+                                continue;
+                            }
+                            let Some((p, q)) = cur.edge_endpoints(e) else {
+                                continue;
+                            };
+                            for p in [p, q] {
+                                pts.push(p);
+                                if on_ring(p) {
+                                    pts.push(p + shift);
+                                }
+                            }
+                        }
+                        pts
+                    })
+                    .collect()
+            })
+            .collect();
+        let report = cur
+            .push_pull(target, distance)
+            .map_err(NeighborPushError::Push)?;
+        if report.face != target {
+            for (pairs, _, _) in &mut kept {
+                for p in pairs.iter_mut() {
+                    for f in [&mut p.0, &mut p.1] {
+                        if *f == target {
+                            *f = report.face;
+                        }
+                    }
+                }
+            }
+        }
+        let walls: BTreeSet<FaceId> = report.created_faces.iter().copied().collect();
         // Every blend goes back under its own id.
         let _reserved = super::ReservedBlendIds::new(
             kept.iter()
                 .map(|(_, _, id)| *id)
                 .chain(dependents.iter().map(|d| d.id)),
         );
-        for (pairs, spec, id) in kept {
-            let edges: Vec<EdgeId> = cur
+        for ((((pairs, spec, id), run), (through, moved_ends)), pair_points) in
+            kept.into_iter().zip(runs).zip(corners).zip(pair_points)
+        {
+            let mut edges: Vec<EdgeId> = cur
                 .edges()
                 .keys()
                 .filter(|&e| {
@@ -1264,16 +1453,189 @@ impl Object {
                 })
                 .collect();
             if edges.is_empty() {
-                return Err(BlendError::BlendModified);
+                return Err(BlendError::BlendModified.into());
             }
-            cur = super::with_forced_blend_id(Some(id), || {
-                cur.blend_edges_plain(&BlendSpec { edges, ..spec })
-            })?
-            .0;
+            // The push raised walls where the face met slanted neighbors,
+            // stepping the outline of a face the blend runs along: the
+            // wall's edges on that face carry the run across the step, so a
+            // closed rim stays closed. Only edges joined to the chain at a
+            // corner it ran through are taken: at an end of an open chain
+            // the blend stopped, and it stops there still.
+            let mut step: Vec<EdgeId> = Vec::new();
+            let ends = |e: EdgeId| {
+                let he = cur.half_edges()[cur.edges()[e].half_edge];
+                [he.origin, cur.half_edges()[he.next].origin]
+            };
+            let at_any = |edges: &[EdgeId], points: &[Point3]| -> BTreeSet<_> {
+                edges
+                    .iter()
+                    .flat_map(|&e| ends(e))
+                    .filter(|&v| {
+                        let p = cur.vertices()[v].position;
+                        points.iter().any(|q| q.approx_eq(p, tol::POINT_MERGE))
+                    })
+                    .collect()
+            };
+            // Takes the step edges joined (in turn) to `at`.
+            let follow = |step: &mut Vec<EdgeId>, mut at: BTreeSet<_>| {
+                let mut taken = Vec::new();
+                loop {
+                    let before = step.len();
+                    step.retain(|&e| {
+                        let joined = ends(e).iter().any(|v| at.contains(v));
+                        if joined {
+                            taken.push(e);
+                            at.extend(ends(e));
+                        }
+                        !joined
+                    });
+                    if step.len() == before {
+                        break;
+                    }
+                }
+                taken
+            };
+            if !walls.is_empty() && !run.is_empty() {
+                step = cur
+                    .edges()
+                    .keys()
+                    .filter(|&e| {
+                        cur.edge_faces(e).is_some_and(|(x, y)| {
+                            (walls.contains(&x) && run.contains(&y))
+                                || (walls.contains(&y) && run.contains(&x))
+                        })
+                    })
+                    .filter(|e| !edges.contains(e))
+                    .collect();
+                let at = at_any(&edges, &through);
+                let taken = follow(&mut step, at);
+                edges.extend(taken);
+            }
+            // An end of the chain on the pushed face went with it; the one
+            // step from there straight back to where the end was is tried
+            // only when the blend cannot end where the end went (a wall
+            // stands across it there): with it, the blend ends where it
+            // ended before. Nothing past that step is ever taken.
+            let near = |p: Point3, q: Point3| p.approx_eq(q, tol::POINT_MERGE);
+            // Only an end the chain still has: a chain edge on the pushed
+            // face ends where the end went.
+            let chain_ends: Vec<Point3> = edges
+                .iter()
+                .filter_map(|&e| cur.edge_endpoints(e))
+                .flat_map(|(p, q)| [p, q])
+                .collect();
+            let end_steps: Vec<EdgeId> = moved_ends
+                .iter()
+                .filter(|&&went| chain_ends.iter().any(|&p| near(p, went)))
+                .filter_map(|&went| {
+                    let was = went - shift;
+                    step.iter().copied().find(|&e| {
+                        cur.edge_endpoints(e).is_some_and(|(p, q)| {
+                            (near(p, went) && near(q, was)) || (near(p, was) && near(q, went))
+                        })
+                    })
+                })
+                .collect();
+            // Nothing of the blend is dropped on the way: each of its edges
+            // came through, or its edge is gone and a step taken on one of
+            // its faces, at a corner of that edge (where it was or went),
+            // carries the blend on in its place. Otherwise the carry would
+            // be a smaller blend, which is not this one.
+            let carried_on = |i: usize, edges: &[EdgeId]| {
+                let (a, b) = pairs[i];
+                edges.iter().any(|&e| {
+                    cur.edge_faces(e)
+                        .is_some_and(|(x, y)| (a == x && b == y) || (a == y && b == x))
+                }) || edges.iter().any(|&e| {
+                    let beside = cur.edge_faces(e).is_some_and(|(x, y)| {
+                        (walls.contains(&x) && (y == a || y == b))
+                            || (walls.contains(&y) && (x == a || x == b))
+                    });
+                    beside
+                        && cur.edge_endpoints(e).is_some_and(|(p, q)| {
+                            pair_points[i].iter().any(|&r| near(r, p) || near(r, q))
+                        })
+                })
+            };
+            if !(0..pairs.len()).all(|i| carried_on(i, &edges)) {
+                return Err(BlendError::BlendModified.into());
+            }
+            // A step not asked for; what the built blend must leave sharp.
+            let candidates: Vec<EdgeId> = step;
+            let build = |edges: Vec<EdgeId>| -> Result<(Object, BlendReport), BlendError> {
+                let built = super::with_forced_blend_id(Some(id), || {
+                    cur.blend_edges_plain(&BlendSpec {
+                        edges: edges.clone(),
+                        ..spec.clone()
+                    })
+                })?;
+                // The built blend took exactly the edges asked: each of them
+                // is gone from the result, and every step not asked for is
+                // still there (perhaps shortened where the blend ends on it).
+                let sharp = |e: EdgeId| {
+                    cur.edge_endpoints(e).is_some_and(|(p, q)| {
+                        built.0.edges().keys().any(|f| {
+                            built.0.edge_endpoints(f).is_some_and(|(x, y)| {
+                                (near(x, p) && near(y, q)) || (near(x, q) && near(y, p))
+                            })
+                        })
+                    })
+                };
+                let exact = edges.iter().all(|&e| !sharp(e))
+                    && candidates.iter().filter(|e| !edges.contains(e)).all(|&e| {
+                        cur.edge_endpoints(e)
+                            .is_some_and(|seg| !edges_on(&built.0, seg).is_empty())
+                    });
+                if exact {
+                    Ok(built)
+                } else {
+                    Err(BlendError::BlendModified)
+                }
+            };
+            let retry = (!end_steps.is_empty()).then_some(|| {
+                build(
+                    edges
+                        .iter()
+                        .copied()
+                        .chain(end_steps.iter().copied())
+                        .collect(),
+                )
+            });
+            cur = first_or_retry(build(edges.clone()), retry)?.0;
         }
         dependents.sort_by_key(|d| d.seq);
         dependents.dedup_by_key(|d| d.id);
-        cur.rewind_blends(&dependents)
+        Ok(cur.rewind_blends(&dependents)?)
+    }
+}
+
+/// The first build's result, or, when it failed and there is a second
+/// way to build, that one's result; when both fail, the first's error
+/// (the one that names what stood in the way of the blend as asked).
+fn first_or_retry<T>(
+    first: Result<T, BlendError>,
+    retry: Option<impl FnOnce() -> Result<T, BlendError>>,
+) -> Result<T, BlendError> {
+    match (first, retry) {
+        (Ok(t), _) => Ok(t),
+        (Err(e), Some(again)) => again().map_err(|_| e),
+        (Err(e), None) => Err(e),
+    }
+}
+
+/// Why a Push/Pull of a face beside blends failed: a blend that could not
+/// be restored or rebuilt, or the push of the face itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NeighborPushError {
+    /// A blend could not be taken off or put back.
+    Blend(BlendError),
+    /// The plain push of the face refused.
+    Push(crate::ops::PushPullError),
+}
+
+impl From<BlendError> for NeighborPushError {
+    fn from(e: BlendError) -> NeighborPushError {
+        NeighborPushError::Blend(e)
     }
 }
 
@@ -1791,6 +2153,39 @@ mod tests {
     use super::*;
     use crate::math::Plane;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_retry_is_taken_only_after_a_failure_and_the_first_error_stands() {
+        let ok = |n: u8| -> Result<u8, BlendError> { Ok(n) };
+        let radius = BlendError::RadiusTooLarge {
+            max: 0.0,
+            limited_by: super::super::LimitFeature::Unknown,
+        };
+        let never = || -> Result<u8, BlendError> { panic!("no retry after a success") };
+        assert_eq!(first_or_retry(ok(1), Some(never)), Ok(1));
+        assert_eq!(first_or_retry(Err(radius), Some(|| ok(2))), Ok(2));
+        // Both fail: the first build's error, not the retry's.
+        assert_eq!(
+            first_or_retry(
+                Err(radius),
+                Some(|| Err::<u8, _>(BlendError::Obstructed {
+                    at: Point3::new(0.0, 0.0, 0.0),
+                }))
+            ),
+            Err(radius)
+        );
+        assert_eq!(
+            first_or_retry(
+                Err(BlendError::BlendModified),
+                Some(|| Err::<u8, _>(radius))
+            ),
+            Err(BlendError::BlendModified)
+        );
+        assert_eq!(
+            first_or_retry(Err(radius), None::<fn() -> Result<u8, BlendError>>),
+            Err(radius)
+        );
+    }
 
     /// A convex solid from its polygons, each turned to face away from
     /// the vertex centroid.

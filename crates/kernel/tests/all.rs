@@ -45,6 +45,8 @@ mod blend_ext_specs;
 mod blend_feature_specs;
 mod blend_features_memo_specs;
 mod blend_props;
+mod blend_push_fix_specs;
+mod blend_push_near_specs;
 mod blend_record_specs;
 mod blend_restore_cost_specs;
 mod blend_rim_specs;

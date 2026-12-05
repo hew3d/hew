@@ -8,6 +8,7 @@
 //! (docs/agents/HEW_API.md §11.2, §12) — see [`hew_cli::live`].
 
 use hew_cli::live::LiveOptions;
+use hew_cli::stdout::print;
 use std::path::PathBuf;
 
 /// The top-level help page. Structure follows bettercli.org's help-page
@@ -391,7 +392,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
 /// rather than dumping the whole top-level page.
 fn help_requested(args: &[String], page: &str) -> bool {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        print!("{page}");
+        print(format_args!("{page}"));
         return true;
     }
     false
@@ -491,11 +492,11 @@ fn main() {
         // where it can be piped and paged. Only a usage ERROR prints it
         // to stderr, alongside what went wrong.
         "-h" | "--help" | "help" => {
-            print!("{}", usage());
+            print(format_args!("{}", usage()));
             0
         }
         "-V" | "--version" => {
-            println!("hew-cli {}", hew_cli::VERSION);
+            print(format_args!("hew-cli {}\n", hew_cli::VERSION));
             0
         }
         other => usage_error(&unknown_subcommand(other)),
@@ -662,7 +663,7 @@ fn library_subcommand(args: &[String]) -> i32 {
             }
         }
         Some("-h" | "--help") => {
-            print!("{USAGE_LIBRARY_INDEX}");
+            print(format_args!("{USAGE_LIBRARY_INDEX}"));
             0
         }
         Some(other) => usage_error(&format!(
@@ -743,7 +744,7 @@ fn catalog_subcommand(args: &[String]) -> i32 {
             // is a reference, so a list line such as `-h` is refused by the
             // check rather than read as a flag; `--` ends flag parsing.
             if rest.len() == 1 && rest[0] == "--help" {
-                print!("{USAGE_CATALOG}");
+                print(format_args!("{USAGE_CATALOG}"));
                 return 0;
             }
             if rest.first().map(String::as_str) == Some("--") {
@@ -807,13 +808,13 @@ fn catalog_subcommand(args: &[String]) -> i32 {
                 &iso_utc_now(),
             ) {
                 Ok(report) => {
-                    println!(
-                        "built {} fresh, {} stale, {} removed, {} failed",
+                    print(format_args!(
+                        "built {} fresh, {} stale, {} removed, {} failed\n",
                         report.fresh.len(),
                         report.stale.len(),
                         report.removed.len(),
                         report.failed.len()
-                    );
+                    ));
                     for s in &report.stale {
                         eprintln!("stale (kept the last snapshot): {s}");
                     }
@@ -829,7 +830,7 @@ fn catalog_subcommand(args: &[String]) -> i32 {
             }
         }
         Some("-h" | "--help") => {
-            print!("{USAGE_CATALOG}");
+            print(format_args!("{USAGE_CATALOG}"));
             0
         }
         Some(other) => usage_error(&format!(

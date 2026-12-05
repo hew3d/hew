@@ -30,18 +30,26 @@ export type GrantOutcome = 'granted' | 'declined'
 
 let sheetOpen = false
 
-/** Shows the grant sheet; resolves `true` on "Allow", `false` on a cancel. */
-function askOnSheet(consent: ConsentPayload, grant: { added: PermissionLine[]; warnings: string[] }): Promise<boolean> {
+/** Shows the grant sheet; resolves `true` on "Allow", `false` on a cancel.
+ *  An abort of `signal` takes the sheet off the page and resolves `false`. */
+function askOnSheet(consent: ConsentPayload, grant: { added: PermissionLine[]; warnings: string[] }, signal?: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
+    if (signal?.aborted === true) return resolve(false)
     const box = document.createElement('div')
     document.body.appendChild(box)
     const root = createRoot(box)
+    let done = false
     const finish = (answer: boolean): void => {
+      if (done) return
+      done = true
+      signal?.removeEventListener('abort', withdraw)
       sheetOpen = false
       root.unmount()
       box.remove()
       resolve(answer)
     }
+    const withdraw = (): void => finish(false)
+    signal?.addEventListener('abort', withdraw, { once: true })
     sheetOpen = true
     root.render(createElement(ConsentSheet, { consent, grant, onInstall: () => finish(true), onCancel: () => finish(false) }))
   })
@@ -52,9 +60,12 @@ function askOnSheet(consent: ConsentPayload, grant: { added: PermissionLine[]; w
  * writes the wider grant when the person says yes. Rejects (a `PluginError`)
  * when the plugin is not installed or does not declare one of the names,
  * when another question is open, when the record changed while the person
- * was deciding, or where there is nobody to ask.
+ * was deciding, or where there is nobody to ask. Once `signal` aborts (a
+ * plugin's question that timed out or whose plugin went), the sheet leaves
+ * the page, nothing is written and the answer is `declined`. The desktop
+ * branch is the Settings switch's and takes no signal.
  */
-export async function requestGrant(inst: PluginInstaller, id: string, add: string[]): Promise<GrantOutcome> {
+export async function requestGrant(inst: PluginInstaller, id: string, add: string[], signal?: AbortSignal): Promise<GrantOutcome> {
   const cap = grantCapable(inst)
   if (cap === null) throw new PluginError('unsupported', 'Permissions cannot be changed here.')
   const row = (await inst.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
@@ -68,6 +79,8 @@ export async function requestGrant(inst: PluginInstaller, id: string, add: strin
   const grant = [...row.installed.grant]
   const holdsAll = (granted: readonly string[]): boolean => add.every((n) => granted.includes(n))
   if (holdsAll(held)) return 'granted'
+  const cancelled = (): boolean => signal?.aborted === true
+  if (cancelled()) return 'declined'
 
   if (inst.tier === 'desktop') {
     // The shell asks, and answers with the record as it stands.
@@ -85,6 +98,7 @@ export async function requestGrant(inst: PluginInstaller, id: string, add: strin
     optional: [],
     warnings: [],
     on_startup: false,
+    shows_windows: false,
     activation_reason: null,
     signer: null,
     unsigned: false,
@@ -93,9 +107,11 @@ export async function requestGrant(inst: PluginInstaller, id: string, add: strin
     update: null,
   }
   if (sheetOpen) throw new PluginError('confirmation_open', 'Another confirmation is already open. Answer it first, then try again.')
-  if (!(await askOnSheet(consent, lines))) return 'declined'
+  if (cancelled()) return 'declined'
+  if (!(await askOnSheet(consent, lines, signal))) return 'declined'
   // What was shown is what is written, or nothing is.
   const now = (await inst.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
+  if (cancelled()) return 'declined'
   if (now === undefined || now.kind !== 'installed' || recordFingerprint(now.installed) !== recordFingerprint(row.installed)) {
     throw new PluginError('plugin_changed', 'This plugin changed while you were deciding. Check it, then try again.')
   }
@@ -104,8 +120,8 @@ export async function requestGrant(inst: PluginInstaller, id: string, add: strin
 
 /** The web's answer to a running plugin that asks for more
  *  (`hew.permissions.request`): the sheet, over the document window. */
-export function decideGrant(id: string, add: string[]): Promise<GrantOutcome> {
-  return requestGrant(pluginInstaller(), id, add)
+export function decideGrant(id: string, add: string[], signal?: AbortSignal): Promise<GrantOutcome> {
+  return requestGrant(pluginInstaller(), id, add, signal)
 }
 
 /** `decideGrant` as the host's `GrantDecider`. */

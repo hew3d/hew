@@ -96,7 +96,8 @@ test('the switch asks first, the running plugin is told in place, and turning it
   await sw.click()
   await expect(sw).not.toBeChecked()
   await expect(sheet).toHaveCount(0)
-  await expect.poll(async () => (await hidden()).ok, { timeout: 15_000 }).toBe(false)
+  // A call caught by the restart is answered with an error and no result: ask again.
+  await expect.poll(async () => (await hidden() as Hidden | undefined)?.ok, { timeout: 15_000 }).toBe(false)
 })
 
 test('a request from the plugin is refused without an act by the person, and with one shows the sheet and goes on in place', async ({ page }, info) => {

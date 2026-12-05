@@ -1,0 +1,155 @@
+{
+  "manifest": 1,
+  "id": "com.example.menus",
+  "name": "Menus",
+  "version": "0.1.0",
+  "description": "Puts an item in every menu, a dock verb, Shop items and a menu of its own, and adds a marker to the model.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": [
+    "model.read",
+    "model.write"
+  ],
+  "activation": [
+    "on_command"
+  ],
+  "contributes": {
+    "actions": [
+      {
+        "id": "add-marker",
+        "label": "Add Marker",
+        "description": "Adds a small labeled box to the model, as one undo step.",
+        "command": "mark"
+      },
+      {
+        "id": "dock-marker",
+        "label": "Marker",
+        "description": "Adds a marker beside the selection.",
+        "command": "mark",
+        "when": "selection.count != 0"
+      },
+      {
+        "id": "open-log",
+        "label": "Marker Log",
+        "description": "Opens the marker log window.",
+        "command": "ui.open:log"
+      },
+      {
+        "id": "shop-count",
+        "label": "Count Objects",
+        "description": "Says how many objects the model holds.",
+        "command": "count"
+      }
+    ],
+    "toolbars": [
+      {
+        "id": "markers",
+        "label": "Markers",
+        "items": [
+          "add-marker",
+          "open-log"
+        ]
+      }
+    ],
+    "menus": {
+      "file": [
+        "add-marker",
+        "-",
+        "open-log"
+      ],
+      "edit": [
+        "add-marker"
+      ],
+      "object": [
+        "add-marker",
+        "-",
+        {
+          "submenu": "Markers",
+          "items": [
+            "open-log",
+            "shop-count"
+          ]
+        }
+      ],
+      "view": [
+        "open-log"
+      ],
+      "draw": [
+        "add-marker"
+      ],
+      "tools": [
+        "add-marker"
+      ],
+      "camera": [
+        "add-marker"
+      ],
+      "window": [
+        "open-log"
+      ],
+      "help": [
+        "open-log",
+        "-",
+        "shop-count"
+      ],
+      "plugin": [
+        "add-marker",
+        "open-log"
+      ],
+      "context": [
+        "dock-marker"
+      ],
+      "dock": [
+        "dock-marker"
+      ],
+      "shop.document": [
+        "shop-count"
+      ],
+      "shop.settings": [
+        "shop-count"
+      ]
+    },
+    "windows": [
+      {
+        "id": "log",
+        "title": "Marker Log",
+        "html": "ui/index.html",
+        "min": [
+          200,
+          160
+        ],
+        "default": [
+          320,
+          220
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "id": "mark",
+        "class": "mutating",
+        "summary": "Adds one labeled box to the model, as one undo step named for the plugin.",
+        "result": {
+          "type": "object",
+          "properties": {
+            "ok": {},
+            "marks": {},
+            "refusal": {}
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "count",
+        "class": "read_only",
+        "summary": "Says how many objects the model holds.",
+        "result": {
+          "type": "object",
+          "properties": {
+            "objects": {}
+          },
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

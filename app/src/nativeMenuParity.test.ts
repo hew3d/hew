@@ -880,3 +880,42 @@ describe('native menu ↔ keymap', () => {
     expect(/generate_handler!\[[\s\S]*?\bset_menu_accelerators\b/.test(source)).toBe(true)
   })
 })
+
+/**
+ * Plugin items are not part of the parity table: they are made at run time
+ * from what a window pushes (`plugin_set_menus`), so no static chain,
+ * dispatch arm, keymap command or label table may name one. One arm of
+ * `on_menu_event` forwards them all, by prefix, ahead of the guard that
+ * drops unlisted ids while an auxiliary window has focus.
+ */
+describe('native menu parity \u2014 plugin items stay outside the table', () => {
+  const source = readFileSync(MAIN_RS, 'utf8')
+  const isPluginId = (id: string): boolean => id.startsWith('plugin:') || id.startsWith('plugin-toolbar:') || id.startsWith('plugin-menu:')
+
+  it('main.rs builds no plugin item and maps none by name', () => {
+    expect(/"plugin(-toolbar|-menu)?:[^"]*"\s*=>/.test(source)).toBe(false)
+    expect(/(check_item|gated_item|edit_item|with_id)\(\s*(handle,\s*(&mut \w+,\s*)?)?"plugin(-toolbar|-menu)?:/.test(source)).toBe(false)
+  })
+
+  it('the keymap and label tables name no plugin item', () => {
+    const named = [
+      ...NATIVE_COMMANDS,
+      ...Object.keys(NATIVE_ALIASES),
+      ...Object.keys(NATIVE_MENU_LABELS),
+      ...Object.values(TOOL_MENU_IDS),
+    ].filter((v): v is string => typeof v === 'string')
+    expect(named.length).toBeGreaterThan(0)
+    expect(named.filter(isPluginId)).toEqual([])
+  })
+
+  it('one prefix arm forwards plugin events, before the auxiliary-window guard', () => {
+    const start = source.indexOf('.on_menu_event(')
+    expect(start, 'no on_menu_event in main.rs').toBeGreaterThan(-1)
+    const handler = source.slice(start)
+    const arm = handler.indexOf('preview_menu::plugin_event(id, preview_menu::WALL_ON)')
+    const guard = handler.indexOf('!is_document_window_label(focused.label())')
+    expect(arm, 'no plugin arm in on_menu_event').toBeGreaterThan(-1)
+    expect(guard).toBeGreaterThan(-1)
+    expect(arm).toBeLessThan(guard)
+  })
+})

@@ -2,7 +2,7 @@
  *  hook for everything that shows a shortcut. */
 
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import { resolveKeydown } from './dispatch'
+import { resolveKeydown, type DispatchContext } from './dispatch'
 import { commandForChord, currentKeymap, subscribeKeymap, type Keymap } from './keymap'
 import { nativeChord } from './nativeMenu'
 
@@ -29,6 +29,29 @@ function dialogOwnsKeyboard(): boolean {
   return document.querySelector('[role="dialog"]:not([aria-modal="false"])') !== null
 }
 
+/** The context the dispatcher resolves a key in, from the options of the
+ *  moment. */
+export function dispatchContext(o: KeymapDispatchOptions): DispatchContext {
+  return {
+    isMac: o.isMac,
+    nativeMenu: o.nativeMenu,
+    welcomeOpen: o.welcomeOpen?.() ?? false,
+    toolCapturesKey: (key) => o.toolCapturesKey?.(key) ?? false,
+    dialogOpen: dialogOwnsKeyboard,
+    commandForChord,
+    nativeChord,
+  }
+}
+
+/** The options of each mounted dispatcher, oldest first. */
+const mounted: { current: KeymapDispatchOptions }[] = []
+
+/** The options of the dispatcher mounted last and still mounted, read now;
+ *  null when none is. */
+export function mountedDispatchOptions(): KeymapDispatchOptions | null {
+  return mounted.length === 0 ? null : mounted[mounted.length - 1].current
+}
+
 /** Installs the window keydown listener that runs keymap commands. */
 export function useKeymapDispatch(options: KeymapDispatchOptions): void {
   const ref = useRef(options)
@@ -36,22 +59,19 @@ export function useKeymapDispatch(options: KeymapDispatchOptions): void {
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       const o = ref.current
-      const res = resolveKeydown(ev, {
-        isMac: o.isMac,
-        nativeMenu: o.nativeMenu,
-        welcomeOpen: o.welcomeOpen?.() ?? false,
-        toolCapturesKey: (key) => o.toolCapturesKey?.(key) ?? false,
-        dialogOpen: dialogOwnsKeyboard,
-        commandForChord,
-        nativeChord,
-      })
+      const res = resolveKeydown(ev, dispatchContext(o))
       if (res.kind === 'ignore') return
       if (res.kind === 'run' && o.allow !== undefined && !o.allow(res.id)) return
       ev.preventDefault()
       if (res.kind === 'run') o.run(res.id)
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    mounted.push(ref)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      const at = mounted.lastIndexOf(ref)
+      if (at >= 0) mounted.splice(at, 1)
+    }
   }, [])
 }
 

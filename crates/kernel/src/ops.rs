@@ -4219,7 +4219,9 @@ impl Object {
     /// axis, radial pie-slice walls) or when the face pivots as a whole (a
     /// prism wall whose two vertical edges stay parallel); a face that
     /// would genuinely bend refuses with
-    /// [`PushPullError::WallNeighborNonPlanar`]. Every reshaped face is
+    /// [`PushPullError::WallNeighborNonPlanar`], and so does a neighbor
+    /// claiming a surface of its own (a groove's cylinder) that the move
+    /// takes it off. Every reshaped face is
     /// re-fit and re-checked (simple boundary, holes strictly inside,
     /// orientation preserved) and the wall's surface references map to the
     /// new radius — never dropped, the wall is still exactly that cylinder.
@@ -4356,6 +4358,31 @@ impl Object {
             refit_face_plane(&mut obj, fid)?;
         }
         if bent {
+            return Err(PushPullError::WallNeighborNonPlanar);
+        }
+        // A reshaped neighbor that claims a surface of its own (a groove's
+        // cylinder cut into the wall) keeps its plane but not, in general,
+        // its claim: its vertices on the wall moved radially about a
+        // different axis. Refused as a bent neighbor, never dropped — a
+        // claim lost on some facets of a wall would split that wall.
+        let bent_off_claim = affected.iter().any(|&fid| {
+            let f = &obj.faces[fid];
+            f.surface.is_some_and(|claim| {
+                !claim.same_surface(&surface) && {
+                    let points: Vec<Point3> = std::iter::once(f.outer_loop)
+                        .chain(f.inner_loops.iter().copied())
+                        .flat_map(|l| obj.loop_positions(l))
+                        .collect();
+                    !crate::surface::validate_face_claim(
+                        &claim,
+                        &f.plane,
+                        &points,
+                        obj.planarity_tol,
+                    )
+                }
+            })
+        });
+        if bent_off_claim {
             return Err(PushPullError::WallNeighborNonPlanar);
         }
 

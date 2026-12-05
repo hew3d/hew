@@ -508,10 +508,11 @@ impl Connection {
             }
             return Response::err(id, codes::NOT_READY, "hew.meta.hello first").into();
         }
-        // A compound abort cannot undo a document replacement, so these
-        // wait while a plugin command holds the document, whoever asks
+        // A compound abort cannot undo a document replacement, and a save
+        // would write the compound's half-made changes, so these wait while
+        // a plugin command holds the document, whoever asks
         // (docs/agents/PLUGINS.md "Compounds").
-        if doc.compound_open() && transact::DOCUMENT_REPLACING.contains(&cmd.name.as_str()) {
+        if doc.compound_open() && transact::BUSY_WHILE_COMPOUND.contains(&cmd.name.as_str()) {
             return Response::err_with(
                 id,
                 codes::REFUSED,
@@ -2185,6 +2186,65 @@ mod tests {
     }
 
     #[test]
+    fn saving_is_busy_while_a_compound_is_open() {
+        let registry = Registry::protocol_1();
+        let mut doc = kernel::Document::new();
+        let mut conn = ready(&registry, &mut doc);
+        let token = doc.begin_compound(kernel::CompoundMeta {
+            label: "Parts".into(),
+            origin: kernel::HistoryOrigin::Connection("plugin:com.example.lib".into()),
+            coalesce: None,
+        });
+        // A save would write the compound's half-made changes, a copy as
+        // much as a save in place.
+        let busy = |r: Response| {
+            let e = r.error.expect("refused");
+            assert_eq!(e.code, codes::REFUSED);
+            let data = e.data.expect("data");
+            assert_eq!(data["refusal"], "document_busy");
+            assert_eq!(data["failed_method"], "hew.doc.save");
+            assert_eq!(data["failed_index"], 0);
+        };
+        for (i, params) in [
+            serde_json::json!({}),
+            serde_json::json!({"path": "/nowhere.hew", "copy": true}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            busy(replied(conn.dispatch(
+                &registry,
+                &mut doc,
+                &mut crate::host::NoHost,
+                req(10 + i as i64, "hew.doc.save", params.clone()),
+            )));
+            // The same command as the sole command of a transaction.
+            busy(replied(conn.dispatch(
+                &registry,
+                &mut doc,
+                &mut crate::host::NoHost,
+                req(
+                    20 + i as i64,
+                    "hew.doc.transact",
+                    serde_json::json!({"commands": [{"method": "hew.doc.save", "params": params}]}),
+                ),
+            )));
+        }
+        doc.abort_compound(token).expect("abort");
+        // With the compound gone, save reaches the host again.
+        let r = replied(conn.dispatch(
+            &registry,
+            &mut doc,
+            &mut crate::host::NoHost,
+            req(30, "hew.doc.save", serde_json::json!({})),
+        ));
+        assert_eq!(
+            r.error.unwrap().data.unwrap()["refusal"],
+            "host_capability_missing"
+        );
+    }
+
+    #[test]
     fn sole_plugin_transact_honors_expect_generation() {
         let registry = plugin_registry();
         let mut doc = kernel::Document::new();
@@ -2661,12 +2721,12 @@ mod tests {
         }
     }
 
-    /// `hew.plugin.activity` and `hew.plugin.reload` are the desktop app's
+    /// `hew.plugin.activity`, `hew.plugin.console` and `hew.plugin.reload` are the desktop app's
     /// to answer: a frame that reaches the kernel is refused after its
     /// params are checked, a plugin is refused them outright, and a
     /// production build refuses them `preview_only`.
     #[test]
-    fn plugin_activity_and_reload_reach_the_kernel_only_to_be_refused() {
+    fn plugin_activity_console_and_reload_reach_the_kernel_only_to_be_refused() {
         use crate::Permission::ModelRead;
         let registry = Registry::protocol_1();
         let mut doc = kernel::Document::new();
@@ -2679,7 +2739,11 @@ mod tests {
         let plugin_grant = Grant::plugin("com.example.p", Some("doc_1"), perms(&[ModelRead]));
         let mut plugin = Connection::for_plugin(plugin_grant, "plugin:com.example.p");
         hello(&mut plugin, &mut doc);
-        for method in ["hew.plugin.activity", "hew.plugin.reload"] {
+        for method in [
+            "hew.plugin.activity",
+            "hew.plugin.console",
+            "hew.plugin.reload",
+        ] {
             let e = call(
                 &mut first,
                 &mut doc,

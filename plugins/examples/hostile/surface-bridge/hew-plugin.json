@@ -1,0 +1,16 @@
+{
+  "manifest": 1,
+  "id": "com.example.hostile-surface-bridge",
+  "name": "Surface Bridge Test",
+  "version": "0.1.0",
+  "description": "A test fixture whose window tries to reach the desktop shell's bridge, and shows what it found.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_surface_open"],
+  "contributes": {
+    "actions": [{ "id": "open", "label": "Surface Bridge Test", "command": "ui.open:main" }],
+    "menus": { "plugin": ["open"] },
+    "windows": [{ "id": "main", "title": "Surface Bridge Test", "html": "ui/index.html" }]
+  }
+}

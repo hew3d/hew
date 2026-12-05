@@ -329,6 +329,8 @@ impl Document {
                 ..
             } => {
                 b.object(Modified, *object);
+                // A definition member's reshape changes the definition.
+                b.owner_defs(&[*object], &[], &[]);
                 b.objects(Added, split_off.iter().copied());
                 if !split_off.is_empty() {
                     b.parent(*parent);

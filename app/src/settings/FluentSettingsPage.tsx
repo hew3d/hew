@@ -22,6 +22,8 @@
 import { Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { paneAllowed, previewBuild } from '../preview'
 import { PluginsPane } from '../preview/loaderRoots'
+import { PREVIEW_SETTINGS } from '../preview/copy'
+import { PreviewPane } from '../preview/PreviewPane'
 import {
   getLengthUnit,
   setLengthUnit,
@@ -530,7 +532,8 @@ export function FluentSettingsPage({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <div ref={pageRef} style={pageStyle} role="dialog" aria-modal="true" aria-label={t`Settings`}>
+    // The mark tells Hew's plugin sheets to draw over this page.
+    <div ref={pageRef} style={pageStyle} role="dialog" aria-modal="true" aria-label={t`Settings`} data-settings-page={previewBuild ? '' : undefined}>
       <div style={headerStyle}>
         <button
           style={backBtnStyle}
@@ -685,6 +688,17 @@ export function FluentSettingsPage({ onBack }: { onBack: () => void }) {
               <Suspense fallback={null}>
                 <PluginsPane />
               </Suspense>
+            </>
+          )}
+
+          {/* The Preview switches (the Plugins one among them), which the
+              Settings window elsewhere has as its Preview tab. */}
+          {previewBuild && (
+            <>
+              <div style={sectionHeaderStyle}>{PREVIEW_SETTINGS.heading}</div>
+              <div style={{ ...cardStyle, display: 'block' }}>
+                <PreviewPane />
+              </div>
             </>
           )}
 

@@ -1,0 +1,16 @@
+{
+  "manifest": 1,
+  "id": "com.example.hostile-crash-window",
+  "name": "Crash Window",
+  "version": "0.1.0",
+  "description": "A test fixture: its window's button makes the background fail fatally.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read"],
+  "activation": ["on_command"],
+  "contributes": {
+    "actions": [{ "id": "open", "label": "Crash Window", "command": "ui.open:main" }],
+    "menus": { "plugin": ["open"] },
+    "windows": [{ "id": "main", "title": "Crash Window", "html": "ui/index.html", "default": [300, 200] }]
+  }
+}

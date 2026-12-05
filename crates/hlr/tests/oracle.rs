@@ -95,8 +95,16 @@ fn box_strategy() -> impl Strategy<Value = (f64, f64, f64, f64, f64, f64)> {
     )
 }
 
+/// Cases per property: PROPTEST_CASES when it is set, else 48.
+fn proptest_cases() -> u32 {
+    std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(48)
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 48, .. ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: proptest_cases(), .. ProptestConfig::default() })]
 
     #[test]
     fn visible_pieces_are_unoccluded_and_hidden_pieces_are_occluded(

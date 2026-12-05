@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page, type TestInfo } from '@playwrigh
 import { settleFrame } from './helpers/render'
 import { MULTI_CLICK_MS } from '../src/viewport/multiClick'
 import { requiresPreview } from './helpers/preview'
+import { outlinerEditingChips } from './helpers/outliner'
 
 // Drives a Preview feature: skipped in the production-shape run (e2e/helpers/preview.ts).
 requiresPreview('fillet')
@@ -1611,3 +1612,267 @@ test('Fillet main settings and combined profile menu keep their order when optio
   await page.keyboard.press('Escape')
   await expectNoCardFocus(card)
 })
+
+// ---------------------------------------------------------------------------
+// Push/Pull on rounds and chamfers inside a component, and on world objects.
+// The harness builds the box, makes it a component with a second instance, and
+// rounds or chamfers one edge (it stands in for hovering that edge); every
+// edit after that is a real pointer or keyboard event: a double-click to open
+// the component, the Push/Pull tool's click on a facet, typed distance, Enter.
+// A positive typed distance pulls the facet away from the solid (shrinks the
+// blend); a negative one pushes into it (grows the blend). The distance is the
+// facet's own move along its normal, so a change in the blend's size is that
+// distance over the blend's depth ratio: a round's facet is a fraction
+// (sqrt(2) - 1) of the radius from the corner, a symmetric chamfer's face
+// 1 / sqrt(2) of its setback. The specs type the distance that makes the size
+// change the playtest names.
+// ---------------------------------------------------------------------------
+
+const ROUND_5MM = '{"kind":"round","radius":0.005,"segments":6}'
+const CHAMFER_5MM = '{"kind":"chamfer","setback_a":0.005,"setback_b":0.005}'
+
+/** A camera close on the top front edge of a box whose front face is at y = 0
+ *  and top at z = `top`, centered on x = `cx`: a 5 mm blend spans tens of pixels. */
+async function lookAtTopFrontEdge(page: Page, cx: number, top: number): Promise<void> {
+  await page.evaluate(
+    (c) =>
+      window.__hew_test!.setCamera({
+        position: [c.cx + 0.03, -0.2, c.top + 0.12],
+        target: [c.cx, 0, c.top - 0.005],
+        up: [0, 0, 1],
+        fovDeg: 14,
+      }),
+    { cx, top },
+  )
+  await settleFrame(page)
+}
+
+/** A point on the blend's strip that is not on a face: for a round, the middle of
+ *  the facet 37.5 degrees round the arc; for a chamfer, the middle of its one
+ *  face. `size` is the blend's size in meters; the box's top is at `top`. */
+function blendFacetPoint(
+  kind: 'round' | 'chamfer',
+  cx: number,
+  top: number,
+  size: number,
+): [number, number, number] {
+  if (kind === 'chamfer') return [cx, size / 2, top - size / 2]
+  const a = (37.5 * Math.PI) / 180
+  const rr = size * Math.cos((7.5 * Math.PI) / 180)
+  return [cx, size - rr * Math.cos(a), top - size + rr * Math.sin(a)]
+}
+
+interface PartSetup {
+  component: string
+  /** The instance at x = 0..0.1 and the one beside it at x = 0.25..0.35. */
+  first: string
+  second: string
+  member: string
+}
+
+/** A 100 mm box made a component, a second instance beside it, and the top
+ *  front edge blended at 5 mm in the first. */
+async function setupBlendedPart(page: Page, profile: string): Promise<PartSetup> {
+  await setup(page)
+  return page.evaluate((profile) => {
+    const t = window.__hew_test!
+    const box = t.drawBox([0, 0, 0], [0.1, 0.1, 0], 0.1)
+    const made = t.makeComponent([box])
+    const second = t.placeInstance(made.component, 0.25, 0, 0)
+    const member = t.getComponentMemberObjects(made.component)[0]
+    t.filletEdgesInInstance(made.instance, member, [[0.05, 0, 0.1]], profile)
+    return { component: made.component, first: made.instance, second, member }
+  }, profile)
+}
+
+/** The component's one blend, as the Fillet tool reports its size, in mm. */
+async function blendSizeMm(page: Page, member: string): Promise<number | null> {
+  const rows = await features(page, member)
+  return rows.length === 0 ? null : rows[0].size! * 1000
+}
+
+/** Double-click the first instance's top face to open the component. */
+async function openComponent(page: Page, cx: number, top: number): Promise<void> {
+  await page.evaluate(
+    (c) =>
+      window.__hew_test!.setCamera({
+        position: [c.cx + 0.2, -0.3, c.top + 0.25],
+        target: [c.cx, 0.05, c.top / 2],
+        up: [0, 0, 1],
+        fovDeg: 30,
+      }),
+    { cx, top },
+  )
+  await settleFrame(page)
+  await page.keyboard.press('Space')
+  const p = await pagePoint(page, [cx, 0.05, top])
+  await page.mouse.dblclick(p.x, p.y)
+  await expect(outlinerEditingChips(page)).toHaveCount(1)
+  await page.waitForTimeout(200)
+}
+
+/** Push/Pull on the blend facet at `at`: arm the tool, press and release on
+ *  it, type `mm` and Enter. */
+async function pushPullFacetByTyping(page: Page, at: [number, number, number], mm: string): Promise<void> {
+  await page.keyboard.press('p')
+  await clickWorld(page, at)
+  await page.keyboard.type(mm)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(250)
+}
+
+/** The facet's own move, in mm, that changes a blend's size by `sizeMm`. */
+const roundMoveMm = (sizeMm: number): string => (sizeMm * (SQRT2 - 1)).toFixed(6)
+const chamferMoveMm = (sizeMm: number): string => (sizeMm / SQRT2).toFixed(6)
+
+/** Every toast on screen: Push/Pull's refusals and notes land there. */
+const toasts = (page: Page) => page.getByTestId('toast')
+
+/** The blend sizes, in mm, that `instance` draws. The instance the component
+ *  was opened through draws from the session, so ask about the other one. */
+async function sizesSeenBy(page: Page, instance: string): Promise<Array<number | null>> {
+  return page.evaluate((i) => {
+    const t = window.__hew_test!
+    return t.getInstanceExpandedMembers(i).flatMap((o) => t.blendFeatures(o).map((r) => (r.size === null ? null : r.size * 1000)))
+  }, instance)
+}
+
+/** How many expanded members `instance` draws. Guards the empty-list
+ *  assertions: `sizesSeenBy(...)` is `[]` both when the blend is gone and
+ *  when the member list was never expanded. */
+async function expandedMemberCount(page: Page, instance: string): Promise<number> {
+  return page.evaluate((i) => window.__hew_test!.getInstanceExpandedMembers(i).length, instance)
+}
+
+/** The volume of a plain 100 mm cube, built beside whatever is there, for
+ *  "the box matches an unchamfered one". */
+async function plainCubeVolume(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const t = window.__hew_test!
+    const id = t.drawBox([0.5, 0.5, 0], [0.6, 0.6, 0], 0.1)
+    return t.getObjectVolume(id)
+  })
+}
+
+test('Push/Pull in an open component: grow a round facet by 2 mm, and the second instance shows it', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  const part = await setupBlendedPart(page, ROUND_5MM)
+  expect(await blendSizeMm(page, part.member)).toBeCloseTo(5, 4)
+  await openComponent(page, 0.05, 0.1)
+  await lookAtTopFrontEdge(page, 0.05, 0.1)
+  await shot(page, info, 'pp-round-before')
+  await pushPullFacetByTyping(page, blendFacetPoint('round', 0.05, 0.1, 0.005), `-${roundMoveMm(2)}`)
+  await expect(toasts(page)).toHaveCount(0)
+  expect(await blendSizeMm(page, part.member)).toBeCloseTo(7, 3)
+  expect(await sizesSeenBy(page, part.second)).toEqual([expect.closeTo(7, 3)])
+  await shot(page, info, 'pp-round-grown')
+})
+
+test('Push/Pull in an open component: shrink a round facet past the round, and it is gone from both instances', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  const part = await setupBlendedPart(page, ROUND_5MM)
+  await openComponent(page, 0.05, 0.1)
+  await lookAtTopFrontEdge(page, 0.05, 0.1)
+  const plain = await plainCubeVolume(page)
+  await pushPullFacetByTyping(page, blendFacetPoint('round', 0.05, 0.1, 0.005), '6')
+  await expect(toasts(page)).toHaveCount(0)
+  expect(await features(page, part.member)).toHaveLength(0)
+  expect(await expandedMemberCount(page, part.second)).toBeGreaterThan(0)
+  expect(await sizesSeenBy(page, part.second)).toEqual([])
+  // The corner is square again: the cube is whole.
+  expect(await page.evaluate((m) => window.__hew_test!.getObjectVolume(m), part.member)).toBeCloseTo(plain, 8)
+  await shot(page, info, 'pp-round-gone')
+  // The Fillet tool offers a fresh fillet on that edge: hover says so, a
+  // click arms it with the radius readout.
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Shift+F')
+  await moveToWorld(page, [0.05, 0.0005, 0.1])
+  await page.waitForTimeout(150)
+  await expect(page.getByText('Click an edge or a face to round it', { exact: false })).toBeVisible()
+  await clickWorld(page, [0.05, 0.0005, 0.1])
+  await page.waitForTimeout(150)
+  await expect(page.getByTestId('measurement-box').getByText('Radius', { exact: true })).toBeVisible()
+})
+
+test('Push/Pull in an open component: a 5 mm chamfer shrinks to 3 mm, then goes, and the box is whole', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  const part = await setupBlendedPart(page, CHAMFER_5MM)
+  expect(await blendSizeMm(page, part.member)).toBeCloseTo(5, 4)
+  await openComponent(page, 0.05, 0.1)
+  await lookAtTopFrontEdge(page, 0.05, 0.1)
+  const plain = await plainCubeVolume(page)
+  await pushPullFacetByTyping(page, blendFacetPoint('chamfer', 0.05, 0.1, 0.005), chamferMoveMm(2))
+  await expect(toasts(page)).toHaveCount(0)
+  expect(await blendSizeMm(page, part.member)).toBeCloseTo(3, 3)
+  expect(await sizesSeenBy(page, part.second)).toEqual([expect.closeTo(3, 3)])
+  await shot(page, info, 'pp-chamfer-3mm')
+  await pushPullFacetByTyping(page, blendFacetPoint('chamfer', 0.05, 0.1, 0.003), '6')
+  await expect(toasts(page)).toHaveCount(0)
+  expect(await features(page, part.member)).toHaveLength(0)
+  expect(await expandedMemberCount(page, part.second)).toBeGreaterThan(0)
+  expect(await sizesSeenBy(page, part.second)).toEqual([])
+  expect(await page.evaluate((m) => window.__hew_test!.getObjectVolume(m), part.member)).toBeCloseTo(plain, 8)
+  await shot(page, info, 'pp-chamfer-gone')
+})
+
+test('Push/Pull in an open component: the top face up 10 mm keeps a 5 mm round that the Fillet tool still edits', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  const part = await setupBlendedPart(page, ROUND_5MM)
+  await openComponent(page, 0.05, 0.1)
+  await lookAtTopFrontEdge(page, 0.05, 0.1)
+  await page.keyboard.press('p')
+  await clickWorld(page, [0.05, 0.02, 0.1])
+  await page.keyboard.type('10')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(250)
+  await expect(toasts(page)).toHaveCount(0)
+  const b = await page.evaluate((m) => window.__hew_test!.getObjectBounds(m), part.member)
+  expect(b[5]).toBeCloseTo(0.11, 6)
+  expect(b[5] - b[2]).toBeCloseTo(0.11, 6)
+  expect(await blendSizeMm(page, part.member)).toBeCloseTo(5, 3)
+  expect((await features(page, part.member))[0].intact).toBe(true)
+  await shot(page, info, 'pp-top-raised')
+  // The round is a round still: the Fillet tool takes it from its hover, and a
+  // typed size resizes it.
+  await lookAtTopFrontEdge(page, 0.05, 0.11)
+  await page.keyboard.press('Shift+F')
+  await moveToWorld(page, blendFacetPoint('round', 0.05, 0.11, 0.005))
+  await page.waitForTimeout(150)
+  await expect(page.getByText('Click to resize this fillet', { exact: false })).toBeVisible()
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  await expect(page.getByText('Drag the handle or type a size', { exact: false })).toBeVisible()
+  await page.keyboard.type('6')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(250)
+  expect(await blendSizeMm(page, part.member)).toBeCloseTo(6, 3)
+})
+
+for (const [label, side] of [['25.4 mm', 0.0254], ['1 m', 1]] as const) {
+  test(`Push/Pull on a world ${label} box: a 5 mm chamfer pulled 4.9995 mm is gone, the corner square, no message`, async ({ page }, info) => {
+    test.setTimeout(120_000)
+    await setup(page)
+    const ids = await page.evaluate(
+      (side) => {
+        const t = window.__hew_test!
+        const id = t.drawBox([0, 0, 0], [side, side, 0], side)
+        const plain = t.drawBox([side * 3, 0, 0], [side * 4, side, 0], side)
+        t.filletEdges(id, [[side / 2, 0, side]], '{"kind":"chamfer","setback_a":0.005,"setback_b":0.005}')
+        return { id, plain }
+      },
+      side,
+    )
+    expect(await blendSizeMm(page, ids.id)).toBeCloseTo(5, 4)
+    await lookAtTopFrontEdge(page, side / 2, side)
+    await pushPullFacetByTyping(page, blendFacetPoint('chamfer', side / 2, side, 0.005), chamferMoveMm(4.9995))
+    await expect(toasts(page)).toHaveCount(0)
+    expect(await features(page, ids.id)).toHaveLength(0)
+    const [v, plainV] = await page.evaluate(
+      (ids) => [window.__hew_test!.getObjectVolume(ids.id), window.__hew_test!.getObjectVolume(ids.plain)],
+      ids,
+    )
+    expect(v).toBeCloseTo(plainV, 9)
+    await shot(page, info, `pp-world-${side}`)
+  })
+}

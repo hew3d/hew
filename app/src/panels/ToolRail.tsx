@@ -29,6 +29,8 @@ import libraryBooksSvg from '@material-symbols/svg-400/outlined/library_books.sv
 import chevronLeftSvg from '@material-symbols/svg-400/outlined/chevron_left.svg?raw'
 import chevronRightSvg from '@material-symbols/svg-400/outlined/chevron_right.svg?raw'
 import searchSvg from '@material-symbols/svg-400/outlined/search.svg?raw'
+import { ExtraIcon } from './ExtraIcon'
+import { extraTip, type ExtraItem } from './extraItems'
 
 /** Content width of the rail (the container adds its own padding and
  * hairline border): wide shows names and shortcut chips, narrow fits one
@@ -66,6 +68,12 @@ export interface ToolRailProps {
   narrow?: boolean
   /** When set, a chevron at the top of the rail toggles `narrow`. */
   onToggleNarrow?: () => void
+  /** Extra groups of buttons drawn after the tools and before Library: each
+   *  heads with its label (a divider when `narrow`), and each item is a
+   *  plain button, not a tool. */
+  extraGroups?: { key: string; label: string; items: ExtraItem[] }[]
+  /** Runs an extra group's item the person clicked, by its id. */
+  onRunExtra?: (id: string) => void
 }
 
 /** Resting command-palette field for the top of the rail (all platforms —
@@ -220,6 +228,46 @@ function GroupHeading({ label, narrow }: { label: string; narrow: boolean }) {
   )
 }
 
+/** One extra item as a rail button: named, titled with its note and state,
+ *  and inert while disabled. */
+function ExtraRow({ item, narrow, onRun }: { item: ExtraItem; narrow: boolean; onRun: (id: string) => void }) {
+  const [hovered, setHovered] = useState(false)
+  const tip = extraTip(item)
+  return (
+    <button
+      type="button"
+      aria-label={item.label}
+      title={tip}
+      disabled={!item.enabled}
+      onClick={() => onRun(item.id)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 'var(--space-4)',
+        padding: '6px var(--space-4)',
+        borderRadius: 'var(--radius-control)',
+        border: 'none',
+        width: '100%',
+        textAlign: 'start',
+        cursor: item.enabled ? 'pointer' : 'default',
+        fontFamily: 'var(--font-family-ui)',
+        fontSize: 'var(--font-size-tool-row)',
+        fontWeight: 400,
+        color: 'var(--text-secondary)',
+        background: hovered && item.enabled ? 'var(--surface-hover)' : 'transparent',
+        opacity: item.enabled ? 1 : 0.5,
+      }}
+    >
+      <ExtraIcon icon={item.icon} />
+      {!narrow && (
+        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
+      )}
+    </button>
+  )
+}
+
 function KbdChip({ shortcut, active }: { shortcut: string; active: boolean }) {
   if (shortcut === '') return null
   return (
@@ -371,6 +419,8 @@ export function ToolRail({
   libraryOpen = false,
   narrow = false,
   onToggleNarrow,
+  extraGroups,
+  onRunExtra,
 }: ToolRailProps) {
   // Subscribes the rail to locale changes so tool names and headings re-resolve.
   const { t, i18n } = useLingui()
@@ -421,6 +471,14 @@ export function ToolRail({
           </div>
         ))}
       </div>
+      {extraGroups?.map((group) => (
+        <div key={group.key}>
+          <GroupHeading label={group.label} narrow={narrow} />
+          {group.items.map((item) => (
+            <ExtraRow key={item.id} item={item} narrow={narrow} onRun={(id) => onRunExtra?.(id)} />
+          ))}
+        </div>
+      ))}
       {onOpenLibrary !== undefined && (
         <div>
           <GroupHeading label={t`Library`} narrow={narrow} />

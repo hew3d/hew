@@ -34,7 +34,9 @@ const connectSrc = (csp: string): string => (csp.split('; ').find((d) => d.start
 const DESKTOP_CONNECT = "connect-src 'self' ipc: http://ipc.localhost blob:"
 const OLD_WEB_PRODUCTION =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'"
-const SCRIPT_HASH = "'sha256-01VLapYTaY8NvdSpPUYwfMX5qN5kCuRh/4+zFeJB5l0='"
+// The plugin realm's boot script changes with the SDK; its hash is the
+// committed one (bootArtifacts.test.ts holds the policies to it).
+const SCRIPT_HASH = `'sha256-${readFileSync(join(ROOT, 'app/src/plugins/boot/boot-1.hash'), 'utf8').trim()}'`
 
 describe('policies.json', () => {
   it('web.production allows any https host and nothing else changed', () => {
@@ -46,7 +48,8 @@ describe('policies.json', () => {
     expect(connectSrc(POLICIES.web.preview)).toBe("connect-src 'self' blob: https:")
     expect(POLICIES.web.preview).toContain(SCRIPT_HASH)
     expect(POLICIES.web.preview.replace(' blob: https:;', ' blob:;')).toBe(
-      OLD_WEB_PRODUCTION.replace("'wasm-unsafe-eval';", `'wasm-unsafe-eval' ${SCRIPT_HASH};`),
+      // `blob:` runs a plugin window's package scripts.
+      OLD_WEB_PRODUCTION.replace("'wasm-unsafe-eval';", `'wasm-unsafe-eval' blob: ${SCRIPT_HASH};`),
     )
   })
 

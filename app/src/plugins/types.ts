@@ -50,6 +50,65 @@ export function needsConsent(installed: Installed): boolean {
 /** A string a manifest can write in one language, several, or as a catalog key. */
 export type LocalizableString = string | Record<string, string> | { $t: string }
 
+/** The contribution points of a manifest the kernel has checked. Texts
+ *  under it are never `{ $t }` keys. Absent keys read as empty. */
+export interface PluginContributes {
+  actions?: ActionContribution[]
+  toolbars?: ToolbarContribution[]
+  /** By menu root name. */
+  menus?: Record<string, MenuEntry[]>
+  windows?: WindowContribution[]
+  exportFormats?: ExportFormat[]
+  importFormats?: ImportFormat[]
+  [unknown: string]: unknown
+}
+
+export interface ActionContribution {
+  id: string
+  label: LocalizableString
+  description?: LocalizableString | null
+  /** SVG package paths. */
+  icon?: string | { light: string; dark: string } | null
+  /** A local command id, or `ui.open:`, `tool.activate:` or `tool.toggle:`
+   *  and a target. */
+  command: string
+  args?: Record<string, unknown>
+  when?: string | null
+}
+
+export interface ToolbarContribution {
+  id: string
+  label: LocalizableString
+  /** Action ids and `tool:<tool id>` references. */
+  items: string[]
+}
+
+/** An action id, a `tool:` reference, `'-'` for a separator, or a submenu. */
+export type MenuEntry = string | { submenu: LocalizableString; items: string[] }
+
+export interface WindowContribution {
+  id: string
+  title: LocalizableString
+  html: string
+  /** `[width, height]`. */
+  min?: [number, number] | null
+  default?: [number, number] | null
+}
+
+export interface ExportFormat {
+  id: string
+  label: LocalizableString
+  extension: string
+  command?: string | null
+}
+
+export interface ImportFormat {
+  id: string
+  label: LocalizableString
+  extensions: string[]
+  command?: string | null
+}
+
 /** The parts of a manifest the app reads. */
 export interface PluginManifest {
   id: string
@@ -60,6 +119,7 @@ export interface PluginManifest {
   permissions?: string[]
   optionalPermissions?: string[]
   requires?: { id: string; range: string }[]
+  contributes?: PluginContributes
   [unknown: string]: unknown
 }
 
@@ -89,6 +149,9 @@ export interface ConsentPayload {
   optional: PermissionLine[]
   warnings: string[]
   on_startup: boolean
+  /** The manifest declares a window (absent from a kernel that does not
+   *  say). */
+  shows_windows?: boolean
   activation_reason: string | null
   signer: string | null
   unsigned: boolean
@@ -197,6 +260,9 @@ export interface PluginInstaller {
   /** The version `rollback` would restore, to show before going back. Web
    *  only: the desktop shell confirms natively instead. */
   previous?(id: string): Promise<{ installed: Installed; manifest: PluginManifest }>
+  /** One package file's bytes, by package path. Rejects when it cannot be
+   *  read. */
+  readFile?(id: string, rel: string): Promise<ArrayBuffer>
   /** A blob URL for an icon, for an `<img>` and nothing else; null when the
    *  plugin has none or it cannot be read. The caller revokes it. */
   iconUrl(id: string, rel: string): Promise<string | null>

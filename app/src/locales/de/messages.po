@@ -1657,6 +1657,10 @@ msgstr "Adresse:"
 msgid "Advanced"
 msgstr "Erweitert"
 
+#: src/tools/pushPullBlendErrors.ts
+msgid "After that move, the fillet here would cut into other geometry. Try a shorter distance."
+msgstr "Nach dieser Verschiebung würde die Abrundung hier in andere Geometrie schneiden. Versuchen Sie einen kürzeren Abstand."
+
 #: src/viewport/InferenceTooltip.tsx
 msgid "Aligned"
 msgstr "Ausgerichtet"
@@ -8503,6 +8507,10 @@ msgstr "Drücken/Ziehen"
 msgid "Push/Pull"
 msgstr "Drücken/Ziehen"
 
+#: src/tools/pushPullBlendErrors.ts
+msgid "Push/Pull can't resize this fillet shape. Change it with the Fillet tool."
+msgstr "Drücken/Ziehen kann diese Abrundungsform nicht ändern. Ändern Sie sie mit dem Abrunden-Werkzeug."
+
 #: src/kernelErrors.ts
 msgid "Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first."
 msgstr "Drücken/Ziehen braucht hier eine auf die Fläche gezeichnete Form. Zeichnen Sie zuerst einen geschlossenen Umriss auf die Fläche."
@@ -11137,6 +11145,14 @@ msgstr "Die Kanten um diese Öffnung verzweigen sich in mehr als eine Richtung, 
 #: src/io/webFileHost.ts
 msgid "The file name must end in {ext}."
 msgstr "Der Dateiname muss auf {ext} enden."
+
+#: src/tools/pushPullBlendErrors.ts
+msgid "The fillet here can't be rebuilt after that move."
+msgstr "Die Abrundung hier kann nach dieser Verschiebung nicht neu aufgebaut werden."
+
+#: src/tools/pushPullBlendErrors.ts
+msgid "The fillet here doesn't fit after that move. Try a shorter distance."
+msgstr "Die Abrundung passt hier nach dieser Verschiebung nicht mehr. Versuchen Sie einen kürzeren Abstand."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "The fillet would cut into other geometry."

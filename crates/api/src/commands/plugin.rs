@@ -1,5 +1,5 @@
-//! `hew.plugin.list`, `hew.plugin.dev`, `hew.plugin.activity` and
-//! `hew.plugin.reload` (docs/agents/PLUGINS.md "Developer mode"): Preview
+//! `hew.plugin.list`, `hew.plugin.dev`, `hew.plugin.activity`,
+//! `hew.plugin.console` and `hew.plugin.reload` (docs/agents/PLUGINS.md "Developer mode"): Preview
 //! commands (`preview-features.json`) that the desktop app
 //! answers itself, before a request reaches a dispatcher. A request that
 //! does reach this one came to a host with no plugins to show, so each
@@ -24,6 +24,7 @@ pub(crate) fn handler(name: &str) -> Option<Handler> {
         "hew.plugin.list" => Some(list),
         "hew.plugin.dev" => Some(dev),
         "hew.plugin.activity" => Some(activity),
+        "hew.plugin.console" => Some(console),
         "hew.plugin.reload" => Some(reload),
         "hew.permissions.request" => Some(permissions_request),
         _ => None,
@@ -54,9 +55,35 @@ fn activity(_: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     Err(CmdError::Refusal(unsupported("read a plugin's activity")))
 }
 
+fn console(_: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    console_params(params)?;
+    Err(CmdError::Refusal(unsupported("read a plugin's console")))
+}
+
 fn reload(_: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     plugin_id_param(params, "hew.plugin.reload")?;
     Err(CmdError::Refusal(unsupported("reload a plugin")))
+}
+
+/// `{id, limit?}`: the shape `hew.plugin.console` takes. `limit`, when
+/// given, is an integer from 1 to 500.
+fn console_params(params: &Value) -> Result<(), CmdError> {
+    let method = "hew.plugin.console";
+    let ok = params.as_object().is_some_and(|m| {
+        m.keys().all(|k| k == "id" || k == "limit")
+            && m.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| (1..=128).contains(&id.len()))
+            && m.get("limit")
+                .is_none_or(|l| l.as_u64().is_some_and(|n| (1..=500).contains(&n)))
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(CmdError::Params(format!(
+            "{method} takes {{id, limit?}}, an installed plugin's id and at most 500 lines"
+        )))
+    }
 }
 
 /// `{id}` and nothing else: the shape both shell-answered per-plugin

@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use crate::stdout::print;
 use sources::{IndexHeader, LocalItem, LocalMeta, SourceIndex};
 
 /// Pixel size of the PNG written for each item. Must stay equal to the size
@@ -342,11 +343,11 @@ fn write_index(
     for w in warnings {
         eprintln!("{w}");
     }
-    println!(
-        "wrote {INDEX_FILE}: {} item(s), {} thumbnail(s)",
+    print(format_args!(
+        "wrote {INDEX_FILE}: {} item(s), {} thumbnail(s)\n",
         index.items.len(),
         thumbnails.len()
-    );
+    ));
     Ok(())
 }
 
@@ -424,7 +425,10 @@ fn check(folder: &Path, index: &SourceIndex) -> Result<(), String> {
         }
     }
     if problems.is_empty() {
-        println!("{INDEX_FILE} is up to date ({} item(s))", index.items.len());
+        print(format_args!(
+            "{INDEX_FILE} is up to date ({} item(s))\n",
+            index.items.len()
+        ));
         Ok(())
     } else {
         problems.push(format!(

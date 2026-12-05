@@ -17,8 +17,27 @@
   "contributes": {
     "actions": [
       {
-        "command": "com.tinyworkshop.opencutlist.cutlist.generate",
-        "id": "open"
+        "args": {},
+        "command": "ui.open:cutlist",
+        "description": null,
+        "icon": {
+          "dark": "icons/open-dark.svg",
+          "light": "icons/open.svg"
+        },
+        "id": "open",
+        "label": "OpenCutList",
+        "when": null
+      },
+      {
+        "args": {
+          "scope": "selection"
+        },
+        "command": "cutlist.generate",
+        "description": null,
+        "icon": null,
+        "id": "generate",
+        "label": "Generate",
+        "when": "selection.count != 0"
       }
     ],
     "commands": [
@@ -27,7 +46,8 @@
         "concurrency": "serial",
         "id": "cutlist.generate",
         "label": {
-          "$t": "command.generate"
+          "en": "Generate cut list",
+          "fr": "Générer la fiche de débit"
         },
         "params": {
           "additionalProperties": false,
@@ -77,6 +97,26 @@
         },
         "summary": "Set the grain direction stored on a part.",
         "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "export.csv",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Builds the cut list as CSV.",
+        "timeout_ms": 50000
       }
     ],
     "dialogSlots": {
@@ -91,10 +131,10 @@
     ],
     "exportFormats": [
       {
-        "extensions": [
-          "csv"
-        ],
-        "id": "csv"
+        "command": "export.csv",
+        "extension": "csv",
+        "id": "cutlist-csv",
+        "label": "Cut list (CSV)"
       }
     ],
     "hud": {
@@ -102,17 +142,22 @@
     },
     "importFormats": [
       {
+        "command": null,
         "extensions": [
-          "ocl"
+          "csv"
         ],
-        "id": "ocl"
+        "id": "parts-csv",
+        "label": "Parts list (CSV)"
       }
     ],
     "menus": {
-      "extensions": [
-        {
-          "action": "open"
-        }
+      "dock": [
+        "generate"
+      ],
+      "plugin": [
+        "open",
+        "-",
+        "generate"
       ]
     },
     "panels": [
@@ -140,8 +185,10 @@
       {
         "id": "main",
         "items": [
-          "open"
-        ]
+          "open",
+          "tool:pick"
+        ],
+        "label": "OpenCutList"
       }
     ],
     "tools": [
@@ -156,7 +203,17 @@
     ],
     "windows": [
       {
-        "id": "cutlist"
+        "default": [
+          1150,
+          640
+        ],
+        "html": "index.html",
+        "id": "cutlist",
+        "min": [
+          720,
+          480
+        ],
+        "title": "OpenCutList"
       }
     ]
   },

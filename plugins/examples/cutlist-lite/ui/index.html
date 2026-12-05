@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 10px; box-sizing: border-box; font: var(--hew-font-size, 13px)/1.4 var(--hew-font, system-ui, sans-serif); color: var(--hew-text); background: var(--hew-surface) }
+  .bar { display: flex; flex-wrap: wrap; gap: var(--hew-space-s, 4px); align-items: flex-end; margin-bottom: var(--hew-space-m, 8px) }
+  table { width: 100%; border-collapse: collapse }
+  th, td { text-align: start; padding: 3px 6px; border-bottom: 1px solid var(--hew-border-hairline, #ddd); vertical-align: middle }
+  th { color: var(--hew-text-secondary); font-weight: 600 }
+  .muted { color: var(--hew-text-muted); font-size: var(--hew-font-size-small, 12px) }
+  #status { min-height: 1.4em; margin: var(--hew-space-m, 8px) 0 }
+  a { color: var(--hew-accent) }
+</style>
+</head>
+<body>
+<div class="bar">
+  <hew-field id="filter" label="Filter" placeholder="Part name"></hew-field>
+</div>
+<div class="bar">
+  <hew-button id="export" variant="primary">Export CSV</hew-button>
+  <hew-button id="import">Import CSV</hew-button>
+  <hew-button id="copy">Copy</hew-button>
+  <hew-button id="pack">Pack</hew-button>
+  <hew-button id="ping">Ping</hew-button>
+</div>
+<p class="muted"><span id="summary"></span></p>
+<table>
+  <thead><tr><th>Part</th><th>Length</th><th>Width</th><th>Thickness</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<p id="status" role="status"></p>
+<p class="muted">Selection changes received: <span id="count">0</span></p>
+<p class="muted"><a href="https://example.com/hew/cut-list-help">Help with the cut list</a></p>
+<script src="page.js"></script>
+</body>
+</html>

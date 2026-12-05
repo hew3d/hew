@@ -21,6 +21,20 @@ const MAX_SOURCE_CHARS: usize = 512;
 /// signing exists.
 pub const UNSIGNED_LINE: &str = "Unsigned. Hew cannot tell who made this.";
 
+/// The fixed line for a plugin whose manifest declares a window.
+pub const WINDOWS_LINE: &str = "Shows its own windows and panels";
+
+/// Appends [`WINDOWS_LINE`] when `manifest` declares a window.
+fn push_windows_line(out: &mut String, shows_windows: bool) {
+    if shows_windows {
+        out.push_str(&format!("\n{WINDOWS_LINE}\n"));
+    }
+}
+
+fn shows_windows(manifest: &Manifest) -> bool {
+    !manifest.contributes.windows.is_empty()
+}
+
 /// One permission, with Hew's English copy for it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PermissionLine {
@@ -70,6 +84,9 @@ pub struct ConsentPayload {
     pub warnings: Vec<String>,
     /// Whether the plugin asks to start with Hew (`on_startup`).
     pub on_startup: bool,
+    /// Whether the manifest declares a window; the sheet then shows
+    /// [`WINDOWS_LINE`]. Derived by Hew: showing them needs no permission.
+    pub shows_windows: bool,
     /// The plugin's own words about why (`activationReason`), cleaned.
     /// Plugin text: the sheet shows it under "The plugin says", apart from
     /// Hew's lines.
@@ -235,6 +252,12 @@ pub fn value_line(text: &str, max_chars: usize) -> String {
             .trim_start(),
     );
     out
+}
+
+/// The plugin's id as the second line of a native confirmation, after the
+/// name: Hew's own line, so a name the plugin chose cannot pass for an id.
+fn id_line(id: &str) -> String {
+    format!("ID: {}\n", value_line(id, MAX_VALUE_LINE_CHARS))
 }
 
 /// The English form of a localizable manifest string: the plain text, the
@@ -539,6 +562,7 @@ pub fn consent(
         optional,
         warnings,
         on_startup,
+        shows_windows: shows_windows(manifest),
         activation_reason,
         unsigned: signer.is_none(),
         signer,
@@ -632,17 +656,19 @@ fn texts(lines: &[PermissionLine]) -> Vec<&str> {
 /// The payload as plain text, for a confirmation a host builds itself (the
 /// desktop's native dialog) from the payload it holds rather than from
 /// anything the page sends. It carries what the consent sheet shows, in
-/// this order: name and version; the source line; for a folder,
+/// this order: name and version; the plugin's id ([`id_line`]); the source
+/// line; for a folder,
 /// [`FOLDER_LINE`]; [`UNSIGNED_LINE`]; the replacement line
 /// ([`reinstall_line`] for the installed version again, [`REVIEW_LINE`]
 /// for a review); the warnings; on an update, "New since vX:" with the
 /// added and newly optional permissions, then "No longer asks for:" with
 /// the removed ones; "Starts with Hew." (or "Now starts with Hew." when the
-/// update adds it); "It can:" with the permissions; "May ask for later:"
+/// update adds it); [`WINDOWS_LINE`] for a manifest with a window; "It can:" with the permissions; "May ask for later:"
 /// with the optional ones; and last the plugin's own words under "The
 /// plugin says:". Each list shows at most [`MAX_SUMMARY_LINES`] lines.
 pub fn consent_summary(payload: &ConsentPayload) -> String {
     let mut out = format!("{} {}\n", payload.name, payload.version);
+    out.push_str(&id_line(&payload.id));
     match &payload.source {
         InstallSource::File { name } => out.push_str(&format!(
             "From file:\n{}\n",
@@ -702,6 +728,7 @@ pub fn consent_summary(payload: &ConsentPayload) -> String {
             "\nStarts with Hew.\n"
         });
     }
+    push_windows_line(&mut out, payload.shows_windows);
     // A review lists what changed above, so the full list would say the
     // new permissions twice: it lists only what the plugin keeps.
     let changes = payload.update.as_ref().filter(|_| payload.review);
@@ -735,7 +762,8 @@ pub fn consent_summary(payload: &ConsentPayload) -> String {
 /// What a rollback brings back, as plain text for a confirmation the host
 /// builds itself: "NAME vCURRENT goes back to vPREVIOUS.", the warnings of
 /// the previous manifest ([`permission_warnings`] of its permissions and
-/// optional permissions, as [`consent`] computes them), then "It will be
+/// optional permissions, as [`consent`] computes them), [`WINDOWS_LINE`]
+/// when it declares a window, then "It will be
 /// able to:" with one line of Hew's copy per permission the previous
 /// record holds (its grant, then its optional grants), at most
 /// [`MAX_SUMMARY_LINES`]. The name is the previous manifest's, cleaned.
@@ -745,8 +773,9 @@ pub fn rollback_summary(
     previous_manifest: &Manifest,
 ) -> String {
     let mut out = format!(
-        "{}\nGoes back from v{} to v{}.\n",
+        "{}\n{}Goes back from v{} to v{}.\n",
         value_line(&display_name(previous_manifest), MAX_NAME_CHARS),
+        id_line(&current.id),
         current.version,
         previous.version
     );
@@ -757,6 +786,7 @@ pub fn rollback_summary(
         .cloned()
         .collect();
     push_warnings(&mut out, &permission_warnings(&declared));
+    push_windows_line(&mut out, shows_windows(previous_manifest));
     let lines: Vec<String> = previous
         .grant
         .iter()
@@ -769,16 +799,19 @@ pub fn rollback_summary(
 }
 
 /// A grant being widened, as plain text for the host's own confirmation:
-/// `name_version` (the host passes the plugin's cleaned name and version),
-/// then "It will also be able to:" with a line per permission in `added`
+/// `id` (the plugin's id, on the second line), `name_version` (the host
+/// passes the plugin's cleaned name and version), then "It will also be
+/// able to:" with a line per permission in `added`
 /// (at most [`MAX_SUMMARY_LINES`]), then the warnings the `resulting`
 /// grant triggers ([`permission_warnings`]).
 pub fn grant_change_summary(
+    id: &str,
     name_version: &str,
     added: &[PermissionName],
     resulting: &[PermissionName],
 ) -> String {
     let mut out = format!("{}\n", clean_text(name_version, MAX_REASON_CHARS));
+    out.push_str(&id_line(id));
     let lines: Vec<String> = added.iter().map(|p| permission_line(p).text).collect();
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     push_list(&mut out, "It will also be able to:", &lines);
@@ -797,8 +830,9 @@ fn name_version(installed: &Installed, manifest: &Manifest) -> String {
 /// folder itself is not touched.
 pub fn uninstall_summary(installed: &Installed, manifest: &Manifest) -> String {
     let mut out = format!(
-        "{}\nRemoves the plugin, its earlier version, and everything it saved.\n",
-        name_version(installed, manifest)
+        "{}\n{}Removes the plugin, its earlier version, and everything it saved.\n",
+        name_version(installed, manifest),
+        id_line(&installed.id)
     );
     if matches!(installed.source, InstallSource::Dir { .. }) {
         out.push_str(FOLDER_KEPT_LINE);
@@ -810,11 +844,16 @@ pub fn uninstall_summary(installed: &Installed, manifest: &Manifest) -> String {
 /// What turning a plugin on allows, as plain text for the host's own
 /// confirmation: the cleaned name and version; [`UNSIGNED_LINE`] when no
 /// signer is recorded; the warnings of what it holds; "Starts with Hew."
-/// when its manifest asks to; then "It can:" with a line per permission
+/// when its manifest asks to; [`WINDOWS_LINE`] when it declares a window;
+/// then "It can:" with a line per permission
 /// the record holds (its grant, then its optional grants), at most
 /// [`MAX_SUMMARY_LINES`].
 pub fn enable_summary(installed: &Installed, manifest: &Manifest) -> String {
-    let mut out = format!("{}\n", name_version(installed, manifest));
+    let mut out = format!(
+        "{}\n{}",
+        name_version(installed, manifest),
+        id_line(&installed.id)
+    );
     if installed.signer.is_none() {
         out.push_str(UNSIGNED_LINE);
         out.push('\n');
@@ -829,6 +868,7 @@ pub fn enable_summary(installed: &Installed, manifest: &Manifest) -> String {
     if manifest.activation.contains(&Activation::OnStartup) {
         out.push_str("\nStarts with Hew.\n");
     }
+    push_windows_line(&mut out, shows_windows(manifest));
     let lines: Vec<String> = held.iter().map(|p| permission_line(p).text).collect();
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     push_list(&mut out, "It can:", &lines);

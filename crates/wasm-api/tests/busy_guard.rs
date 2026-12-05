@@ -121,6 +121,22 @@ fn every_mutating_scene_method_is_guarded_or_exempt() {
     }
 }
 
+/// The read scope is the connection's alone, and a plugin host opens and
+/// closes it around commands that run while a compound holds the document,
+/// so both methods are exempt (and, by the test above, real methods).
+#[test]
+fn the_read_scope_methods_are_exempt() {
+    for name in [
+        "api_connection_begin_read_scope",
+        "api_connection_end_read_scope",
+    ] {
+        assert!(
+            wasm_api::BUSY_EXEMPT.contains(&name),
+            "{name} must be in BUSY_EXEMPT"
+        );
+    }
+}
+
 /// The runtime half, through the public surface: with a compound open
 /// around a plugin command, the UI's undo and drawing refuse
 /// `DocumentBusy`; after the abort they work again.

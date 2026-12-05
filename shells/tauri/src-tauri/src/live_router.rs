@@ -195,10 +195,11 @@ const HOST_METHODS: &[&str] = &[
 ];
 
 /// The plugin commands the shell answers itself, in a preview build only.
-/// None completes anything that manages a plugin: `hew.plugin.list` and
-/// `hew.plugin.activity` read, `hew.plugin.dev` only asks the page to show
-/// a request (`preview_only::plugins::bus_dev`), and `hew.plugin.reload`
-/// only asks the hosts to reload a developer-folder plugin that is running
+/// None completes anything that manages a plugin: `hew.plugin.list`,
+/// `hew.plugin.activity` and `hew.plugin.console` read, `hew.plugin.dev`
+/// only asks the page to show a request
+/// (`preview_only::plugins::bus_dev`), and `hew.plugin.reload` only asks
+/// the hosts to reload a developer-folder plugin that is running
 /// (`preview_only::plugin_data::bus_reload`). A production build has no
 /// such entry, so these are forwarded and answered as any unknown method
 /// is.
@@ -207,6 +208,7 @@ const PREVIEW_HOST_METHODS: &[&str] = &[
     "hew.plugin.list",
     "hew.plugin.dev",
     "hew.plugin.activity",
+    "hew.plugin.console",
     "hew.plugin.reload",
 ];
 #[cfg(not(hew_preview))]
@@ -258,22 +260,83 @@ pub(crate) enum Routed {
     /// sole command of a `hew.doc.transact` envelope — the canonical MCP
     /// invocation of a solitary command (§6.4, §13) — and so is answered
     /// in the transaction result shape.
+    ///
+    /// `label` and `expect_generation` are the envelope's own members (a
+    /// bare command has none): the reply echoes the one, and the other is
+    /// checked against the target document before anything runs.
     Host {
         id: Value,
         method: &'static str,
         params: Value,
         wrapped: bool,
+        label: Option<String>,
+        expect_generation: Option<u64>,
     },
     /// Everything else: forward to a webview. `line` has the envelope's
     /// `document` member removed; `document` is that member, the target
     /// for this one request. `is_hello` marks the reply as one whose
-    /// `documents` the shell fills in.
+    /// `documents` the shell fills in. `method` is the frame's top-level
+    /// method (`""` when it has none), which a refusal the shell answers
+    /// for the forward names.
     Forward {
         line: String,
         document: Option<String>,
         needs_reply: bool,
         is_hello: bool,
+        method: String,
     },
+}
+
+/// `crates/api`'s `transact::TxParams`, mirrored: the same members, types
+/// and serde attributes, so the shell answers exactly the envelopes the
+/// dispatcher accepts and forwards the rest for the dispatcher's own
+/// refusal. The fixture list in the tests here and in
+/// `crates/api/tests/transact_envelope.rs` keeps the two in step.
+#[derive(serde::Deserialize)]
+struct TxParamsMirror {
+    #[serde(default)]
+    label: Option<String>,
+    commands: Vec<TxCommandMirror>,
+    #[serde(default)]
+    expect_generation: Option<u64>,
+    #[serde(default)]
+    coalesce: Option<String>,
+    #[serde(rename = "dry_run", default)]
+    _dry_run: bool,
+}
+
+/// `crates/api`'s `transact::TxCommand`, mirrored (see [`TxParamsMirror`]).
+#[derive(serde::Deserialize)]
+struct TxCommandMirror {
+    #[serde(rename = "method")]
+    _method: String,
+    #[serde(rename = "as", default)]
+    _label: Option<String>,
+    #[serde(default)]
+    params: Option<Value>,
+}
+
+/// The envelope `params` as the dispatcher reads them, or `None` when the
+/// dispatcher refuses them: they do not parse as `TxParams`, or `coalesce`
+/// is outside `transact::precheck`'s 1..=64 bytes.
+fn parse_envelope(params: &Value) -> Option<TxParamsMirror> {
+    let tx = serde_json::from_value::<TxParamsMirror>(params.clone()).ok()?;
+    if tx
+        .coalesce
+        .as_ref()
+        .is_some_and(|key| key.is_empty() || key.len() > 64)
+    {
+        return None;
+    }
+    Some(tx)
+}
+
+/// The top-level `method` of `line`, `""` when it has none.
+fn frame_method(line: &str) -> String {
+    serde_json::from_str::<Value>(line)
+        .ok()
+        .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// Classifies `line`. An unparseable frame is forwarded untouched — the
@@ -300,6 +363,7 @@ fn classify_skipping(line: &str, skip: Option<&str>) -> Routed {
             document: None,
             needs_reply: true,
             is_hello: false,
+            method: frame_method(line),
         };
     }
     let Ok(mut value) = serde_json::from_str::<Value>(line) else {
@@ -308,6 +372,7 @@ fn classify_skipping(line: &str, skip: Option<&str>) -> Routed {
             document: None,
             needs_reply: true,
             is_hello: false,
+            method: String::new(),
         };
     };
     // `id: null` is a notification, same rule as the dispatcher's.
@@ -351,6 +416,8 @@ fn classify_skipping(line: &str, skip: Option<&str>) -> Routed {
                     method: host_method,
                     params: with_envelope(host_method, params),
                     wrapped: false,
+                    label: None,
+                    expect_generation: None,
                 },
                 None => Routed::Drop,
             };
@@ -370,16 +437,28 @@ fn classify_skipping(line: &str, skip: Option<&str>) -> Routed {
             let commands = params.get("commands").and_then(Value::as_array);
             if let Some([only]) = commands.map(Vec::as_slice) {
                 let inner = only.get("method").and_then(Value::as_str);
-                if let Some(host_method) = host_methods.iter().find(|m| Some(**m) == inner) {
+                // An envelope the dispatcher would refuse (a bad `label`,
+                // `coalesce` or `as`) is forwarded for that refusal, whose
+                // text stays the dispatcher's own.
+                let answered = host_methods
+                    .iter()
+                    .find(|m| Some(**m) == inner)
+                    .and_then(|m| parse_envelope(&params).map(|tx| (m, tx)));
+                if let Some((host_method, mut tx)) = answered {
                     return match id {
                         Some(id) => Routed::Host {
                             id,
                             method: host_method,
                             params: with_envelope(
                                 host_method,
-                                only.get("params").cloned().unwrap_or_else(|| json!({})),
+                                tx.commands
+                                    .pop()
+                                    .and_then(|c| c.params)
+                                    .unwrap_or_else(|| json!({})),
                             ),
                             wrapped: true,
+                            label: tx.label,
+                            expect_generation: tx.expect_generation,
                         },
                         None => Routed::Drop,
                     };
@@ -402,6 +481,7 @@ fn classify_skipping(line: &str, skip: Option<&str>) -> Routed {
         document,
         needs_reply: id.is_some(),
         is_hello: method.as_deref() == Some("hew.meta.hello"),
+        method: method.unwrap_or_default(),
     }
 }
 
@@ -409,10 +489,21 @@ fn ok_reply(id: &Value, result: Value) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
 }
 
-/// A command result in the shape the client's envelope asked for.
-fn command_reply(id: &Value, method: &str, wrapped: bool, result: Value) -> String {
+/// A command result in the shape the client's envelope asked for. A
+/// wrapped command's result is labeled as the dispatcher labels it: the
+/// envelope's `label`, else the method (`transact.rs`).
+fn command_reply(
+    id: &Value,
+    method: &str,
+    wrapped: bool,
+    label: Option<&str>,
+    result: Value,
+) -> String {
     if wrapped {
-        ok_reply(id, json!({ "results": [result], "label": method }))
+        ok_reply(
+            id,
+            json!({ "results": [result], "label": label.unwrap_or(method) }),
+        )
     } else {
         ok_reply(id, result)
     }
@@ -940,10 +1031,100 @@ fn entry_for_label(app: &AppHandle, conn: &ConnRoute, label: &str) -> Value {
 
 // ------------------------------------------------------------ webview ops
 
-/// Why a webview-side operation did not complete.
+/// Why a webview-side operation did not complete. `detail` is the
+/// answer's own (`{}` when it has none).
+#[derive(Debug)]
 struct OpError {
     refusal: String,
     message: String,
+    detail: Value,
+}
+
+/// Reads a window's answer that an operation did not complete; what it
+/// leaves out reads as `window_not_ready`.
+fn op_error(answer: &Value) -> OpError {
+    let text = |key: &str, default: &str| {
+        answer
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or(default)
+            .to_string()
+    };
+    OpError {
+        refusal: text("refusal", "window_not_ready"),
+        message: text("message", "The window could not do that."),
+        detail: answer.get("detail").cloned().unwrap_or_else(|| json!({})),
+    }
+}
+
+/// An operation's `generation_moved`, which reaches the client as the
+/// probe's does; any other refusal is the command's to name.
+fn generation_refusal(e: &OpError) -> Option<Refused> {
+    (e.refusal == "generation_moved").then(|| Refused {
+        name: "generation_moved",
+        explanation: e.message.clone(),
+        detail: e.detail.clone(),
+    })
+}
+
+/// The name each shell-answered command gives a window's refusal. A refusal
+/// the command can pass on keeps its name (`document_busy` among them: the
+/// window is held by a plugin command or a `.skp` still opening, and the
+/// client may try again); anything else is the command's own failure.
+fn close_refusal_name(refusal: &str) -> &'static str {
+    match refusal {
+        "document_busy" => "document_busy",
+        "unsaved_changes" => "unsaved_changes",
+        "unknown_document" => "unknown_document",
+        _ => "window_not_ready",
+    }
+}
+
+/// See [`close_refusal_name`].
+fn save_refusal_name(refusal: &str) -> &'static str {
+    match refusal {
+        "document_busy" => "document_busy",
+        "unknown_document" => "unknown_document",
+        "format_mismatch" => "format_mismatch",
+        _ => "save_failed",
+    }
+}
+
+/// See [`close_refusal_name`].
+fn revert_refusal_name(refusal: &str) -> &'static str {
+    match refusal {
+        "document_busy" => "document_busy",
+        "unknown_document" => "unknown_document",
+        "nothing_to_revert" => "nothing_to_revert",
+        _ => "load_failed",
+    }
+}
+
+/// A client's `expect_generation`, checked by the probe against the
+/// document in `window`, which a command's operation hands on to the
+/// window to compare again just before it acts.
+#[derive(Debug, Clone, PartialEq)]
+struct CarriedGeneration {
+    window: String,
+    expect_generation: u64,
+}
+
+/// `args` for a command's next operation in `op_window`. Only the first
+/// operation carries the generation (taken on the first call, whatever its
+/// window), so a command that sends two cannot refuse its own second step;
+/// and only into the probed window, since another window's document has a
+/// generation of its own (an explicit `params.document` naming another
+/// document is checked against the envelope's, as HEW_API.md §6.5 means).
+fn op_args(args: Value, op_window: &str, carried: &mut Option<CarriedGeneration>) -> Value {
+    let mut args = args;
+    if let Some(c) = carried.take() {
+        if c.window == op_window {
+            if let Some(object) = args.as_object_mut() {
+                object.insert("expect_generation".into(), json!(c.expect_generation));
+            }
+        }
+    }
+    args
 }
 
 /// Asks `label`'s webview to run one operation that only it can do with
@@ -985,6 +1166,7 @@ fn run_op_within(
         return Err(OpError {
             refusal: "unknown_document".into(),
             message: "That document's window has closed.".into(),
+            detail: json!({}),
         });
     }
     let outcome = rx.recv_timeout(timeout);
@@ -995,21 +1177,11 @@ fn run_op_within(
         .remove(&op_id);
     match outcome {
         Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => Ok(()),
-        Ok(v) => Err(OpError {
-            refusal: v
-                .get("refusal")
-                .and_then(Value::as_str)
-                .unwrap_or("window_not_ready")
-                .to_string(),
-            message: v
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("The window could not do that.")
-                .to_string(),
-        }),
+        Ok(v) => Err(op_error(&v)),
         Err(_) => Err(OpError {
             refusal: "window_not_ready".into(),
             message: "The window did not answer in time.".into(),
+            detail: json!({}),
         }),
     }
 }
@@ -1248,10 +1420,15 @@ fn cmd_open(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<Val
     cmd_open_inner(app, conn, params)
 }
 
-fn cmd_close(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<Value, Refused> {
+fn cmd_close(
+    app: &AppHandle,
+    conn: &mut ConnRoute,
+    params: &Value,
+    carried: Option<CarriedGeneration>,
+) -> Result<Value, Refused> {
     let state = app.state::<LiveApi>();
     let _lifecycle = state.window_ops.lock().unwrap_or_else(|e| e.into_inner());
-    cmd_close_inner(app, conn, params)
+    cmd_close_inner(app, conn, params, carried)
 }
 
 fn cmd_attach(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<Value, Refused> {
@@ -1292,7 +1469,9 @@ fn cmd_close_inner(
     app: &AppHandle,
     conn: &mut ConnRoute,
     params: &Value,
+    carried: Option<CarriedGeneration>,
 ) -> Result<Value, Refused> {
+    let mut carried = carried;
     let named = params.get("document").and_then(Value::as_str);
     let discard = params
         .get("discard")
@@ -1314,18 +1493,19 @@ fn cmd_close_inner(
         app,
         &label,
         "close",
-        json!({ "discard": discard }),
+        op_args(json!({ "discard": discard }), &label, &mut carried),
         CLOSE_ANSWER_TIMEOUT,
     ) {
+        // The document moved since the client read it: nothing is closed,
+        // and a wedged-window discard does not apply.
+        if let Some(r) = generation_refusal(&e) {
+            return Err(r);
+        }
         if discard && e.refusal == "window_not_ready" {
             crate::clear_recovery_for_label(app, &label);
             destroy_window(app, &label);
         } else {
-            let name = match e.refusal.as_str() {
-                "unsaved_changes" => "unsaved_changes",
-                "unknown_document" => "unknown_document",
-                _ => "window_not_ready",
-            };
+            let name = close_refusal_name(&e.refusal);
             return Err(Refused {
                 name,
                 explanation: e.message,
@@ -1414,7 +1594,13 @@ fn is_doc_format(name: &str) -> bool {
 /// to the file (title, recents, "open the same file" focus) exactly as if
 /// the user had pressed Save — instead of handing bytes to a client that
 /// would leave the app still calling the document dirty.
-fn cmd_save(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<Value, Refused> {
+fn cmd_save(
+    app: &AppHandle,
+    conn: &mut ConnRoute,
+    params: &Value,
+    carried: Option<CarriedGeneration>,
+) -> Result<Value, Refused> {
+    let mut carried = carried;
     if let Some(extra) = params.as_object().and_then(|o| {
         o.keys().find(|k| {
             !matches!(
@@ -1526,13 +1712,12 @@ fn cmd_save(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<Val
     if let Some(c) = compat {
         op["compat"] = json!(c);
     }
-    if let Err(e) = run_op(app, &label, "save", op) {
+    if let Err(e) = run_op(app, &label, "save", op_args(op, &label, &mut carried)) {
+        if let Some(r) = generation_refusal(&e) {
+            return Err(r);
+        }
         return Err(Refused {
-            name: match e.refusal.as_str() {
-                "unknown_document" => "unknown_document",
-                "format_mismatch" => "format_mismatch",
-                _ => "save_failed",
-            },
+            name: save_refusal_name(&e.refusal),
             explanation: e.message,
             detail: json!({ "document": entry }),
         });
@@ -1546,7 +1731,13 @@ fn cmd_save(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<Val
 /// without falls through to the dispatcher, which refuses
 /// `nothing_to_revert`. The window refuses the same way for a document
 /// with no changes, as only it knows.
-fn cmd_revert(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<Value, Refused> {
+fn cmd_revert(
+    app: &AppHandle,
+    conn: &mut ConnRoute,
+    params: &Value,
+    carried: Option<CarriedGeneration>,
+) -> Result<Value, Refused> {
+    let mut carried = carried;
     if let Some(extra) = params
         .as_object()
         .and_then(|o| o.keys().find(|k| k.as_str() != "document"))
@@ -1558,13 +1749,17 @@ fn cmd_revert(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<V
     }
     let named = params.get("document").and_then(Value::as_str);
     let (label, entry) = target_of(app, conn, named)?;
-    if let Err(e) = run_op(app, &label, "revert", json!({})) {
+    if let Err(e) = run_op(
+        app,
+        &label,
+        "revert",
+        op_args(json!({}), &label, &mut carried),
+    ) {
+        if let Some(r) = generation_refusal(&e) {
+            return Err(r);
+        }
         return Err(Refused {
-            name: match e.refusal.as_str() {
-                "unknown_document" => "unknown_document",
-                "nothing_to_revert" => "nothing_to_revert",
-                _ => "load_failed",
-            },
+            name: revert_refusal_name(&e.refusal),
             explanation: e.message,
             detail: json!({ "document": entry }),
         });
@@ -1579,27 +1774,33 @@ fn cmd_focus(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Result<Va
     Ok(json!({ "document": entry_for_label(app, conn, &label) }))
 }
 
+/// Runs a shell-answered command. `carried` is the envelope's checked
+/// `expect_generation`, handed only to `save`, `revert` and `close`, whose
+/// operation the window runs against the document's state.
 fn run_host_command(
     app: &AppHandle,
     conn: &mut ConnRoute,
     method: &str,
     params: &Value,
+    carried: Option<CarriedGeneration>,
 ) -> Result<Value, Refused> {
     match method {
         "hew.meta.documents" => Ok(json!({ "documents": documents_for(app, conn) })),
         "hew.doc.attach" => cmd_attach(app, conn, params),
         "hew.doc.new" => cmd_new(app, conn, params),
         "hew.doc.open" => cmd_open(app, conn, params),
-        "hew.doc.close" => cmd_close(app, conn, params),
+        "hew.doc.close" => cmd_close(app, conn, params, carried),
         "hew.doc.focus" => cmd_focus(app, conn, params),
-        "hew.doc.save" => cmd_save(app, conn, params),
-        "hew.doc.revert" => cmd_revert(app, conn, params),
+        "hew.doc.save" => cmd_save(app, conn, params, carried),
+        "hew.doc.revert" => cmd_revert(app, conn, params, carried),
         #[cfg(hew_preview)]
         "hew.plugin.list" => cmd_plugin_list(app),
         #[cfg(hew_preview)]
         "hew.plugin.dev" => cmd_plugin_dev(app, params),
         #[cfg(hew_preview)]
         "hew.plugin.activity" => cmd_plugin_activity(app, params),
+        #[cfg(hew_preview)]
+        "hew.plugin.console" => cmd_plugin_console(app, params),
         #[cfg(hew_preview)]
         "hew.plugin.reload" => cmd_plugin_reload(app, params),
         _ => Err(Refused::new("unimplemented", method.to_string())),
@@ -1648,6 +1849,13 @@ fn cmd_plugin_dev(app: &AppHandle, params: &Value) -> Result<Value, Refused> {
 fn cmd_plugin_activity(app: &AppHandle, params: &Value) -> Result<Value, Refused> {
     let state = plugin_state(app)?;
     crate::preview_only::plugin_data::bus_activity(&state, params).map_err(bus_refused)
+}
+
+/// `hew.plugin.console {id, limit?}`: read-only.
+#[cfg(hew_preview)]
+fn cmd_plugin_console(app: &AppHandle, params: &Value) -> Result<Value, Refused> {
+    let state = plugin_state(app)?;
+    crate::preview_only::plugin_data::bus_console(&state, params).map_err(bus_refused)
 }
 
 /// `hew.plugin.reload {id}`: asks every window's host to reload a
@@ -1700,6 +1908,304 @@ fn unsubscribe_elsewhere(app: &AppHandle, conn: &ConnRoute, label: &str, line: &
     }
 }
 
+// ------------------------------------------------------------- the host arm
+
+/// What the router needs from the running app to answer a shell-answered
+/// command, so the decisions in [`host_arm`] and [`envelope_target`] can
+/// be tested without one.
+trait HostSide {
+    /// The window of the document `query` names.
+    fn resolve_document(&mut self, query: &str) -> Result<String, Refused>;
+    /// Makes sure the connection holds a ready, attached session in `label`.
+    fn ensure_session(&mut self, label: &str) -> Result<(), Refused>;
+    /// The connection's current window, if it still has one.
+    fn current_window(&mut self) -> Option<String>;
+    /// A request id of the shell's own, unique on this connection.
+    fn next_probe_id(&mut self) -> String;
+    /// Sends `line` to `label` on this connection's session and waits for
+    /// the reply.
+    fn send_and_await(
+        &mut self,
+        label: &str,
+        line: &str,
+        timeout: Duration,
+    ) -> Result<String, SendError>;
+    /// Aborts whatever compound `label` holds for this connection, which is
+    /// about to close.
+    fn abort(&mut self, label: &str);
+    /// Window `label` has gone: forget this connection's session there.
+    /// True when it was the connection's current window, which is then
+    /// detached.
+    fn detach_gone(&mut self, label: &str) -> bool;
+    fn run_host_command(
+        &mut self,
+        method: &'static str,
+        params: &Value,
+        carried: Option<CarriedGeneration>,
+    ) -> Result<Value, Refused>;
+}
+
+/// The running app's [`HostSide`], for one connection.
+struct AppSide<'a> {
+    app: &'a AppHandle,
+    conn: &'a mut ConnRoute,
+}
+
+impl HostSide for AppSide<'_> {
+    fn resolve_document(&mut self, query: &str) -> Result<String, Refused> {
+        target_of(self.app, self.conn, Some(query)).map(|(label, _)| label)
+    }
+
+    fn ensure_session(&mut self, label: &str) -> Result<(), Refused> {
+        ensure_session(self.app, self.conn, label)
+    }
+
+    fn current_window(&mut self) -> Option<String> {
+        current_window(self.app, self.conn.conn_id)
+    }
+
+    fn next_probe_id(&mut self) -> String {
+        self.conn.probe_seq += 1;
+        format!("hew-probe-{}", self.conn.probe_seq)
+    }
+
+    fn send_and_await(
+        &mut self,
+        label: &str,
+        line: &str,
+        timeout: Duration,
+    ) -> Result<String, SendError> {
+        send_and_await(self.app, label, self.conn.conn_id, line, timeout)
+    }
+
+    fn abort(&mut self, label: &str) {
+        let _ = self.app.emit_to(
+            label,
+            "hew://api-abort",
+            ConnPayload {
+                conn_id: self.conn.conn_id,
+            },
+        );
+    }
+
+    fn detach_gone(&mut self, label: &str) -> bool {
+        let was_current = {
+            let state = self.app.state::<LiveApi>();
+            let mut conn_window = state.conn_window.lock().expect("conn_window mutex");
+            detach_gone(
+                &mut conn_window,
+                &mut self.conn.opened,
+                self.conn.conn_id,
+                label,
+            )
+        };
+        crate::live::clear_window_subscriptions(self.app, self.conn.conn_id, label);
+        was_current
+    }
+
+    fn run_host_command(
+        &mut self,
+        method: &'static str,
+        params: &Value,
+        carried: Option<CarriedGeneration>,
+    ) -> Result<Value, Refused> {
+        run_host_command(self.app, self.conn, method, params, carried)
+    }
+}
+
+/// Forgets connection `conn_id`'s session in window `gone`, and detaches
+/// the connection only when `gone` was its current window: a window named
+/// for one request going away leaves the attachment as it was. True when
+/// it detached.
+fn detach_gone(
+    conn_window: &mut HashMap<u32, String>,
+    opened: &mut HashMap<String, bool>,
+    conn_id: u32,
+    gone: &str,
+) -> bool {
+    opened.remove(gone);
+    if conn_window.get(&conn_id).map(String::as_str) == Some(gone) {
+        conn_window.remove(&conn_id);
+        true
+    } else {
+        false
+    }
+}
+
+/// The reply to a request whose window closed under it: §4.2's `-32002`
+/// when it was the connection's current window, else `unknown_document`
+/// naming `method`, the answer the request gets if it is sent again.
+fn window_gone_reply(id: &Value, method: &str, was_current: bool) -> String {
+    if was_current {
+        error_reply(id, NO_DOCUMENT, "the attached document's window closed")
+    } else {
+        refusal_reply(
+            id,
+            method,
+            "unknown_document",
+            "That document's window has closed.",
+            json!({}),
+        )
+    }
+}
+
+/// The window a request goes to: the envelope's `document` (with a ready
+/// session there), else the connection's current window. `Err` is the
+/// client's reply, a refusal naming `method` or `-32002`.
+fn envelope_target<S: HostSide>(
+    side: &mut S,
+    id: &Value,
+    method: &str,
+    document: Option<&str>,
+) -> Result<String, String> {
+    let refused = |r: Refused| refusal_reply(id, method, r.name, &r.explanation, r.detail);
+    match document {
+        Some(query) => {
+            let label = side.resolve_document(query).map_err(refused)?;
+            side.ensure_session(&label).map_err(refused)?;
+            Ok(label)
+        }
+        None => side
+            .current_window()
+            .ok_or_else(|| error_reply(id, NO_DOCUMENT, "no document attached")),
+    }
+}
+
+/// The frame that asks a window whether its document is still at
+/// `expect_generation`: an envelope with no commands, which the dispatcher
+/// answers `generation_moved` when stale and otherwise refuses for what it
+/// checks afterwards, with nothing run.
+fn probe_frame(probe_id: &str, expect_generation: u64) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": probe_id,
+        "method": "hew.doc.transact",
+        "params": { "expect_generation": expect_generation, "commands": [] },
+    })
+    .to_string()
+}
+
+/// What the probe's reply means.
+#[derive(Debug, PartialEq)]
+enum ProbeVerdict {
+    /// The generation check passed: run the command.
+    Proceed,
+    /// The client's reply, as it stands.
+    Answer(String),
+}
+
+/// Reads the probe's reply. `-32602` and `-32002` under the probe's own id
+/// come after the dispatcher's generation check, so it passed; anything
+/// else (`generation_moved` included) is the client's reply, with the
+/// client's id in place of the probe's and nothing else changed.
+fn probe_verdict(reply: &str, probe_id: &str, client_id: &Value) -> ProbeVerdict {
+    let Ok(mut value) = serde_json::from_str::<Value>(reply) else {
+        return ProbeVerdict::Answer(reply.to_string());
+    };
+    let ours = value.get("id").and_then(Value::as_str) == Some(probe_id);
+    let code = value.pointer("/error/code").and_then(Value::as_i64);
+    if ours && matches!(code, Some(INVALID_PARAMS | NO_DOCUMENT)) {
+        return ProbeVerdict::Proceed;
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert("id".into(), client_id.clone());
+    }
+    ProbeVerdict::Answer(value.to_string())
+}
+
+/// Answers a shell-answered command (`routed` is [`Routed::Host`]): the
+/// `hello` check, then the envelope's `expect_generation` probe, then the
+/// command. `line` is the client's frame as it arrived.
+fn host_arm<S: HostSide>(side: &mut S, hello_done: bool, line: &str, routed: Routed) -> Outcome {
+    let Routed::Host {
+        id,
+        method,
+        params,
+        wrapped,
+        label,
+        expect_generation,
+    } = routed
+    else {
+        unreachable!("host_arm answers a Host frame");
+    };
+    if !hello_done {
+        return Outcome::Reply(error_reply(&id, NOT_READY, "hew.meta.hello first"));
+    }
+    let mut carried = None;
+    if let Some(expected) = expect_generation {
+        // The generation is the envelope document's (HEW_API.md §6.5): the
+        // envelope's `document`, else the current window, as a forward of
+        // the same frame would reach.
+        let document = serde_json::from_str::<Value>(line).ok().and_then(|v| {
+            v.get("document")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        let target = match envelope_target(side, &id, "hew.doc.transact", document.as_deref()) {
+            Ok(target) => target,
+            Err(reply) => return Outcome::Reply(reply),
+        };
+        let probe_id = side.next_probe_id();
+        match side.send_and_await(&target, &probe_frame(&probe_id, expected), REPLY_TIMEOUT) {
+            Ok(reply) => match probe_verdict(&reply, &probe_id, &id) {
+                ProbeVerdict::Proceed => {}
+                ProbeVerdict::Answer(reply) => return Outcome::Reply(reply),
+            },
+            Err(SendError::Timeout) => {
+                // Replies are matched per connection, so a late probe reply
+                // could answer a later request: close, as a forward does.
+                side.abort(&target);
+                return Outcome::ReplyThenClose(crate::live::synthesize_timeout_reply(line));
+            }
+            Err(SendError::WindowGone) => {
+                let was_current = side.detach_gone(&target) || document.is_none();
+                return Outcome::Reply(window_gone_reply(&id, "hew.doc.transact", was_current));
+            }
+        }
+        // The window compares again just before it acts, for the commands
+        // whose operation writes, replaces or closes the document.
+        if matches!(method, "hew.doc.save" | "hew.doc.revert" | "hew.doc.close") {
+            carried = Some(CarriedGeneration {
+                window: target,
+                expect_generation: expected,
+            });
+        }
+    }
+    match side.run_host_command(method, &params, carried) {
+        Ok(result) => Outcome::Reply(command_reply(
+            &id,
+            method,
+            wrapped,
+            label.as_deref(),
+            result,
+        )),
+        // An invalid-params refusal is protocol-level (-32602), not a
+        // typed refusal — mirror the dispatcher's own classes, and its
+        // naming of the envelope's command.
+        Err(r)
+            if r.name == "invalid_params"
+                || r.name == "invalid_path"
+                || r.name == "invalid_focus" =>
+        {
+            let message = if wrapped {
+                format!("command 0: {}", r.explanation)
+            } else {
+                r.explanation
+            };
+            Outcome::Reply(error_reply(&id, INVALID_PARAMS, &message))
+        }
+        // The window's own recheck: answered as the probe's refusal is.
+        Err(r) if r.name == "generation_moved" => Outcome::Reply(refusal_reply(
+            &id,
+            "hew.doc.transact",
+            r.name,
+            &r.explanation,
+            r.detail,
+        )),
+        Err(r) => Outcome::Reply(refusal_reply(&id, method, r.name, &r.explanation, r.detail)),
+    }
+}
+
 // ------------------------------------------------------------------ entry point
 
 /// Handles one sanitized client frame for `conn` and says what the
@@ -1712,7 +2218,8 @@ pub(crate) fn handle_frame(app: &AppHandle, conn: &mut ConnRoute, line: &str) ->
     // unsaved document with no path falls through to the dispatcher, which
     // hands the bytes back for the client to write. `hew.doc.revert` is the
     // shell's only for a document that has a file; one without falls
-    // through to the dispatcher, which refuses `nothing_to_revert`.
+    // through to the dispatcher, which refuses `nothing_to_revert`. This
+    // comes before anything the host arm does, its generation probe too.
     if let Routed::Host {
         method: method @ ("hew.doc.save" | "hew.doc.revert"),
         params,
@@ -1730,36 +2237,16 @@ pub(crate) fn handle_frame(app: &AppHandle, conn: &mut ConnRoute, line: &str) ->
     }
     match routed {
         Routed::Drop => Outcome::NoReply,
-        Routed::Host {
-            id,
-            method,
-            params,
-            wrapped,
-        } => {
-            if conn.hello.is_none() {
-                return Outcome::Reply(error_reply(&id, NOT_READY, "hew.meta.hello first"));
-            }
-            // An invalid-params refusal is protocol-level (-32602), not a
-            // typed refusal — mirror the dispatcher's own classes.
-            match run_host_command(app, conn, method, &params) {
-                Ok(result) => Outcome::Reply(command_reply(&id, method, wrapped, result)),
-                Err(r)
-                    if r.name == "invalid_params"
-                        || r.name == "invalid_path"
-                        || r.name == "invalid_focus" =>
-                {
-                    Outcome::Reply(error_reply(&id, INVALID_PARAMS, &r.explanation))
-                }
-                Err(r) => {
-                    Outcome::Reply(refusal_reply(&id, method, r.name, &r.explanation, r.detail))
-                }
-            }
+        host @ Routed::Host { .. } => {
+            let hello_done = conn.hello.is_some();
+            host_arm(&mut AppSide { app, conn }, hello_done, line, host)
         }
         Routed::Forward {
             line,
             document,
             needs_reply,
             is_hello,
+            method,
         } => {
             // Remember the (sanitized) hello for session replay.
             if is_hello && conn.hello.is_none() {
@@ -1769,20 +2256,12 @@ pub(crate) fn handle_frame(app: &AppHandle, conn: &mut ConnRoute, line: &str) ->
                 .ok()
                 .and_then(|v| v.get("id").cloned())
                 .unwrap_or(Value::Null);
-            let target = match document.as_deref() {
-                Some(query) => match target_of(app, conn, Some(query)) {
-                    Ok((label, _)) => Ok(label),
-                    Err(r) => Err(refusal_reply(
-                        &id,
-                        "hew.doc.attach",
-                        r.name,
-                        &r.explanation,
-                        r.detail,
-                    )),
-                },
-                None => current_window(app, conn.conn_id)
-                    .ok_or_else(|| error_reply(&id, NO_DOCUMENT, "no document attached")),
-            };
+            let target = envelope_target(
+                &mut AppSide { app, conn },
+                &id,
+                &method,
+                document.as_deref(),
+            );
             let label = match target {
                 Ok(label) => label,
                 Err(reply) => {
@@ -1793,21 +2272,6 @@ pub(crate) fn handle_frame(app: &AppHandle, conn: &mut ConnRoute, line: &str) ->
                     }
                 }
             };
-            if document.is_some() {
-                if let Err(r) = ensure_session(app, conn, &label) {
-                    return if needs_reply {
-                        Outcome::Reply(refusal_reply(
-                            &id,
-                            "hew.doc.attach",
-                            r.name,
-                            &r.explanation,
-                            r.detail,
-                        ))
-                    } else {
-                        Outcome::NoReply
-                    };
-                }
-            }
             if !needs_reply {
                 return if send_notification(app, &label, conn.conn_id, &line) {
                     Outcome::NoReply
@@ -1830,29 +2294,18 @@ pub(crate) fn handle_frame(app: &AppHandle, conn: &mut ConnRoute, line: &str) ->
                     // The connection closes: abort whatever compound the
                     // window holds for its forward, so the document is
                     // not left held.
-                    let _ = app.emit_to(
-                        label.as_str(),
-                        "hew://api-abort",
-                        ConnPayload {
-                            conn_id: conn.conn_id,
-                        },
-                    );
+                    AppSide { app, conn }.abort(&label);
                     Outcome::ReplyThenClose(crate::live::synthesize_timeout_reply(&line))
                 }
                 Err(SendError::WindowGone) => {
-                    // The window closed mid-request: detach, answer §4.2's
-                    // -32002 and keep the connection for a re-attach.
-                    app.state::<LiveApi>()
-                        .conn_window
-                        .lock()
-                        .expect("conn_window mutex")
-                        .remove(&conn.conn_id);
-                    crate::live::clear_window_subscriptions(app, conn.conn_id, &label);
-                    Outcome::Reply(error_reply(
-                        &id,
-                        NO_DOCUMENT,
-                        "the attached document's window closed",
-                    ))
+                    // The window closed mid-request: forget it, and keep
+                    // the connection for a re-attach. A frame with no
+                    // `document` went to the current window, so it answers
+                    // §4.2's -32002 even when that window's attachment was
+                    // already dropped elsewhere.
+                    let was_current =
+                        AppSide { app, conn }.detach_gone(&label) || document.is_none();
+                    Outcome::Reply(window_gone_reply(&id, &method, was_current))
                 }
             }
         }
@@ -1926,6 +2379,27 @@ mod tests {
     }
 
     #[test]
+    fn refusal_name_maps_keep_what_a_command_can_pass_on() {
+        let names: [fn(&str) -> &'static str; 3] =
+            [save_refusal_name, revert_refusal_name, close_refusal_name];
+        for name in names {
+            let e = op_error(&json!({ "ok": false, "refusal": "document_busy" }));
+            assert_eq!(name(&e.refusal), "document_busy");
+            assert_eq!(name("unknown_document"), "unknown_document");
+        }
+        // What a command cannot pass on stays its own failure.
+        assert_eq!(save_refusal_name("window_not_ready"), "save_failed");
+        assert_eq!(revert_refusal_name("window_not_ready"), "load_failed");
+        assert_eq!(close_refusal_name("something_else"), "window_not_ready");
+        assert_eq!(save_refusal_name("format_mismatch"), "format_mismatch");
+        assert_eq!(
+            revert_refusal_name("nothing_to_revert"),
+            "nothing_to_revert"
+        );
+        assert_eq!(close_refusal_name("unsaved_changes"), "unsaved_changes");
+    }
+
+    #[test]
     fn documents_carry_dirty_path_and_label() {
         let mut state = DocState::default();
         state.set_dirty("main", true);
@@ -1987,6 +2461,8 @@ mod tests {
                 method: "hew.doc.attach",
                 params: json!({"document":"doc_2"}),
                 wrapped: false,
+                label: None,
+                expect_generation: None,
             }
         );
         let wrapped = classify(
@@ -1999,6 +2475,8 @@ mod tests {
                 method: "hew.doc.new",
                 params: json!({"focus":"front"}),
                 wrapped: true,
+                label: None,
+                expect_generation: None,
             }
         );
     }
@@ -2180,14 +2658,17 @@ mod tests {
             .to_string(),
         ] {
             assert!(repeats_an_envelope_member(&line), "{line}");
-            assert_eq!(
-                classify(&line),
-                Routed::Forward {
-                    line: line.clone(),
-                    document: None,
-                    needs_reply: true,
-                    is_hello: false,
-                },
+            assert!(
+                matches!(
+                    classify(&line),
+                    Routed::Forward {
+                        line: forwarded,
+                        document: None,
+                        needs_reply: true,
+                        is_hello: false,
+                        ..
+                    } if forwarded == line
+                ),
                 "{line}"
             );
         }
@@ -2232,8 +2713,12 @@ mod tests {
     }
 
     #[test]
-    fn the_activity_and_reload_commands_are_the_shells_only_in_a_preview_build() {
-        for method in ["hew.plugin.activity", "hew.plugin.reload"] {
+    fn the_activity_console_and_reload_commands_are_the_shells_only_in_a_preview_build() {
+        for method in [
+            "hew.plugin.activity",
+            "hew.plugin.console",
+            "hew.plugin.reload",
+        ] {
             let bare = classify(&format!(
                 r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"id":"com.example.a"}}}}"#
             ));
@@ -2263,6 +2748,8 @@ mod tests {
                 method: "hew.doc.close",
                 params: json!({"discard":true,"document":"doc_2"}),
                 wrapped: false,
+                label: None,
+                expect_generation: None,
             }
         );
         let wrapped = classify(
@@ -2275,6 +2762,8 @@ mod tests {
                 method: "hew.doc.focus",
                 params: json!({"document":"doc_3"}),
                 wrapped: true,
+                label: None,
+                expect_generation: None,
             }
         );
         // An explicit param wins over the envelope.
@@ -2358,6 +2847,7 @@ mod tests {
             document,
             needs_reply,
             is_hello,
+            ..
         } = routed
         else {
             panic!("should forward");
@@ -2410,6 +2900,7 @@ mod tests {
             &json!(1),
             "hew.doc.focus",
             true,
+            None,
             json!({"a":1}),
         ))
         .unwrap();
@@ -2419,6 +2910,7 @@ mod tests {
             &json!(1),
             "hew.doc.focus",
             false,
+            None,
             json!({"a":1}),
         ))
         .unwrap();
@@ -2440,5 +2932,1114 @@ mod tests {
         assert_eq!(r["error"]["data"]["failed_method"], "hew.doc.close");
         assert_eq!(r["error"]["data"]["failed_index"], 0);
         assert_eq!(r["error"]["data"]["detail"]["k"], 1);
+    }
+
+    // ------------------------------------------- the envelope of a lone command
+
+    /// A `hew.doc.transact` whose one command is `method`. `members` are
+    /// more members of its params.
+    fn enveloped(method: &str, members: Value) -> String {
+        enveloped_command(json!({ "method": method, "params": {} }), members)
+    }
+
+    fn enveloped_command(command: Value, members: Value) -> String {
+        let mut params = json!({ "commands": [command] });
+        for (key, value) in members.as_object().expect("members are an object") {
+            params[key] = value.clone();
+        }
+        json!({ "jsonrpc": "2.0", "id": 41, "method": "hew.doc.transact", "params": params })
+            .to_string()
+    }
+
+    /// `line` with the envelope's `document` member.
+    fn addressed(line: &str, document: &str) -> String {
+        let mut frame: Value = serde_json::from_str(line).unwrap();
+        frame["document"] = json!(document);
+        frame.to_string()
+    }
+
+    /// Every command the shell answers: the cases below run over the two
+    /// lists, so a command that joins either one is covered.
+    fn all_shell_answered() -> Vec<&'static str> {
+        let methods = shell_answered();
+        assert!(methods.contains(&"hew.doc.save"));
+        #[cfg(hew_preview)]
+        assert!(methods.contains(&"hew.plugin.activity"));
+        #[cfg(hew_preview)]
+        assert!(methods.contains(&"hew.plugin.console"));
+        methods
+    }
+
+    const MOVED: &str =
+        "The document changed since this envelope was computed. Read it again and resend.";
+
+    /// The dispatcher's `generation_moved` reply (`crates/api`,
+    /// `tests/transact_envelope.rs`).
+    fn moved_reply(id: Value, expected: u64, actual: u64) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": -32000,
+                "message": "refused",
+                "data": {
+                    "refusal": "generation_moved",
+                    "failed_index": 0,
+                    "failed_method": "hew.doc.transact",
+                    "detail": { "expected": expected, "actual": actual },
+                    "explanation": MOVED,
+                }
+            }
+        })
+    }
+
+    fn rpc_error(id: Value, code: i64) -> String {
+        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": "m" } }).to_string()
+    }
+
+    /// How the fake window answers the probe.
+    enum Probe {
+        /// An error with this code, under the probe's id.
+        Code(i64),
+        /// `generation_moved`, under the probe's id.
+        Moved,
+        /// This reply as it stands.
+        Verbatim(String),
+        Fails(SendError),
+    }
+
+    /// A [`HostSide`] with no app behind it, recording what the router
+    /// asks of it, in order.
+    struct Fake {
+        calls: Vec<String>,
+        conn_window: HashMap<u32, String>,
+        opened: HashMap<String, bool>,
+        probe: Option<Probe>,
+        session_fails: bool,
+        /// The frames sent, with the window and the patience given each.
+        sent: Vec<(String, Value, Duration)>,
+        aborted: Vec<String>,
+        gone: Vec<String>,
+        /// What `run_host_command` was handed.
+        carried: Option<Option<CarriedGeneration>>,
+        result: Option<Result<Value, Refused>>,
+    }
+
+    impl Fake {
+        /// Connection 1, current window `main`, whose probe passes.
+        fn new() -> Fake {
+            Fake {
+                calls: Vec::new(),
+                conn_window: HashMap::from([(1, "main".to_string())]),
+                opened: HashMap::from([("main".to_string(), true)]),
+                probe: Some(Probe::Code(-32602)),
+                session_fails: false,
+                sent: Vec::new(),
+                aborted: Vec::new(),
+                gone: Vec::new(),
+                carried: None,
+                result: Some(Ok(json!({ "ran": true }))),
+            }
+        }
+
+        fn with_probe(probe: Probe) -> Fake {
+            let mut fake = Fake::new();
+            fake.probe = Some(probe);
+            fake
+        }
+
+        fn unattached() -> Fake {
+            let mut fake = Fake::new();
+            fake.conn_window.clear();
+            fake
+        }
+
+        fn ran(&self) -> bool {
+            self.carried.is_some()
+        }
+    }
+
+    impl HostSide for Fake {
+        /// `doc_N` names window `main-N`; `doc_1` names `main`.
+        fn resolve_document(&mut self, query: &str) -> Result<String, Refused> {
+            self.calls.push(format!("resolve {query}"));
+            match query.strip_prefix("doc_") {
+                Some("1") => Ok("main".into()),
+                Some("9") => Err(Refused::new("unknown_document", "no such document")),
+                Some(n) => Ok(format!("main-{n}")),
+                None => Err(Refused::new("unknown_document", "no such document")),
+            }
+        }
+
+        fn ensure_session(&mut self, label: &str) -> Result<(), Refused> {
+            self.calls.push(format!("session {label}"));
+            if self.session_fails {
+                return Err(Refused::new("window_not_ready", "still starting"));
+            }
+            self.opened.insert(label.to_string(), true);
+            Ok(())
+        }
+
+        fn current_window(&mut self) -> Option<String> {
+            self.conn_window.get(&1).cloned()
+        }
+
+        fn next_probe_id(&mut self) -> String {
+            "hew-probe-77".into()
+        }
+
+        fn send_and_await(
+            &mut self,
+            label: &str,
+            line: &str,
+            timeout: Duration,
+        ) -> Result<String, SendError> {
+            self.calls.push(format!("send {label}"));
+            let frame: Value = serde_json::from_str(line).unwrap();
+            let id = frame["id"].clone();
+            let expected = frame["params"]["expect_generation"].as_u64().unwrap_or(0);
+            self.sent.push((label.to_string(), frame, timeout));
+            match self.probe.take().expect("one probe at most") {
+                Probe::Code(code) => Ok(rpc_error(id, code)),
+                Probe::Moved => Ok(moved_reply(id, expected, expected + 1).to_string()),
+                Probe::Verbatim(reply) => Ok(reply),
+                Probe::Fails(e) => Err(e),
+            }
+        }
+
+        fn abort(&mut self, label: &str) {
+            self.aborted.push(label.to_string());
+        }
+
+        fn detach_gone(&mut self, label: &str) -> bool {
+            self.gone.push(label.to_string());
+            detach_gone(&mut self.conn_window, &mut self.opened, 1, label)
+        }
+
+        fn run_host_command(
+            &mut self,
+            method: &'static str,
+            _params: &Value,
+            carried: Option<CarriedGeneration>,
+        ) -> Result<Value, Refused> {
+            self.calls.push(format!("run {method}"));
+            self.carried = Some(carried);
+            self.result.take().expect("run once")
+        }
+    }
+
+    /// Runs `line`'s host command against `fake`, hello done.
+    fn run_arm(fake: &mut Fake, line: &str) -> Outcome {
+        let routed = classify(line);
+        assert!(matches!(routed, Routed::Host { .. }), "{line}: {routed:?}");
+        host_arm(fake, true, line, routed)
+    }
+
+    /// A reply that leaves the connection open.
+    fn kept(outcome: Outcome) -> Value {
+        match outcome {
+            Outcome::Reply(reply) => serde_json::from_str(&reply).unwrap(),
+            Outcome::ReplyThenClose(reply) => panic!("closes: {reply}"),
+            Outcome::NoReply => panic!("no reply"),
+            Outcome::Close => panic!("closed without a reply"),
+        }
+    }
+
+    // --- expect_generation
+
+    #[test]
+    fn a_wrapped_commands_expect_generation_is_read_from_the_envelope() {
+        for method in all_shell_answered() {
+            let line = enveloped(method, json!({ "expect_generation": 7 }));
+            match classify(&line) {
+                Routed::Host {
+                    method: m,
+                    wrapped: true,
+                    expect_generation: Some(7),
+                    ..
+                } => assert_eq!(m, method),
+                other => panic!("{method}: {other:?}"),
+            }
+            match classify(&enveloped(method, json!({}))) {
+                Routed::Host {
+                    expect_generation: None,
+                    ..
+                } => {}
+                other => panic!("{method}: {other:?}"),
+            }
+            // A bare command has no envelope: its params are the command's.
+            let bare = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"expect_generation":7,"label":"x"}}}}"#
+            );
+            match classify(&bare) {
+                Routed::Host {
+                    wrapped: false,
+                    label: None,
+                    expect_generation: None,
+                    ..
+                } => {}
+                other => panic!("{method}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_probe_is_an_empty_transaction_with_the_clients_generation() {
+        let frame: Value = serde_json::from_str(&probe_frame("hew-probe-3", 7)).unwrap();
+        assert_eq!(
+            frame,
+            json!({
+                "jsonrpc": "2.0",
+                "id": "hew-probe-3",
+                "method": "hew.doc.transact",
+                "params": { "expect_generation": 7, "commands": [] }
+            })
+        );
+        let large: Value = serde_json::from_str(&probe_frame("hew-probe-4", u64::MAX)).unwrap();
+        assert_eq!(
+            large["params"]["expect_generation"].as_u64(),
+            Some(u64::MAX)
+        );
+    }
+
+    /// The reply `verdict` passes on.
+    fn answered(verdict: ProbeVerdict) -> Value {
+        match verdict {
+            ProbeVerdict::Answer(reply) => serde_json::from_str(&reply).unwrap(),
+            ProbeVerdict::Proceed => panic!("went on to the command"),
+        }
+    }
+
+    #[test]
+    fn the_probe_goes_on_only_when_the_generation_check_passed() {
+        let probe = "hew-probe-3";
+        for client in [json!(41), json!("client-id")] {
+            for code in [-32602, -32002] {
+                assert_eq!(
+                    probe_verdict(&rpc_error(json!(probe), code), probe, &client),
+                    ProbeVerdict::Proceed,
+                    "{code}"
+                );
+            }
+        }
+    }
+
+    /// Whatever else the probe gets back is the client's reply, with the
+    /// client's id in place of the probe's and nothing else changed.
+    #[test]
+    fn a_passed_on_probe_reply_carries_the_clients_id() {
+        let probe = "hew-probe-3";
+        for client in [json!(41), json!("client-id")] {
+            for reply in [
+                moved_reply(json!(probe), 7, 9),
+                serde_json::from_str(&rpc_error(json!(probe), -32004)).unwrap(),
+                serde_json::from_str(&rpc_error(json!(probe), -32001)).unwrap(),
+                serde_json::from_str(&rpc_error(json!(probe), -32003)).unwrap(),
+                json!({ "jsonrpc": "2.0", "id": probe, "error": { "code": -32000, "message": "refused", "data": { "refusal": "document_busy" } } }),
+                // An empty transaction never succeeds.
+                json!({ "jsonrpc": "2.0", "id": probe, "result": {} }),
+                // Not the probe's reply, so its code says nothing.
+                serde_json::from_str(&rpc_error(json!("hew-probe-2"), -32602)).unwrap(),
+                serde_json::from_str(&rpc_error(json!("hew-probe-2"), -32002)).unwrap(),
+            ] {
+                let mut expected = reply.clone();
+                expected["id"] = client.clone();
+                assert_eq!(
+                    answered(probe_verdict(&reply.to_string(), probe, &client)),
+                    expected,
+                    "{reply}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_stale_generation_refuses_before_any_command_runs() {
+        for method in all_shell_answered() {
+            let line = enveloped(method, json!({ "expect_generation": 7, "label": "Mine" }));
+            let mut fake = Fake::with_probe(Probe::Moved);
+            assert_eq!(
+                kept(run_arm(&mut fake, &line)),
+                moved_reply(json!(41), 7, 8),
+                "{method}"
+            );
+            assert!(!fake.ran(), "{method}");
+            assert_eq!(fake.calls, ["send main"], "{method}");
+        }
+    }
+
+    #[test]
+    fn a_current_generation_probes_then_runs_the_command() {
+        for method in all_shell_answered() {
+            for code in [-32602, -32002] {
+                let line = enveloped(method, json!({ "expect_generation": 7 }));
+                let mut fake = Fake::with_probe(Probe::Code(code));
+                let reply = kept(run_arm(&mut fake, &line));
+                assert_eq!(reply["result"]["results"][0]["ran"], true, "{method}");
+                assert_eq!(
+                    fake.calls,
+                    ["send main".to_string(), format!("run {method}")],
+                    "{method}"
+                );
+                let (_, frame, patience) = &fake.sent[0];
+                assert_eq!(
+                    *frame,
+                    serde_json::from_str::<Value>(&probe_frame("hew-probe-77", 7)).unwrap()
+                );
+                // A forward's patience, not a readiness probe's: a busy
+                // window must not cost the client its connection.
+                assert_eq!(*patience, REPLY_TIMEOUT);
+                assert!(fake.aborted.is_empty() && fake.gone.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn without_expect_generation_nothing_is_probed() {
+        for method in all_shell_answered() {
+            let bare = format!(r#"{{"jsonrpc":"2.0","id":41,"method":"{method}","params":{{}}}}"#);
+            for line in [bare, enveloped(method, json!({}))] {
+                // With no window either: the command decides what it needs.
+                let mut fake = Fake::unattached();
+                kept(run_arm(&mut fake, &line));
+                assert_eq!(fake.calls, [format!("run {method}")], "{method}");
+                assert_eq!(fake.carried, Some(None), "{method}");
+            }
+        }
+    }
+
+    #[test]
+    fn hello_is_checked_before_the_probe() {
+        for method in all_shell_answered() {
+            let line = enveloped(method, json!({ "expect_generation": 7 }));
+            for mut fake in [Fake::new(), Fake::unattached()] {
+                let reply = kept(host_arm(&mut fake, false, &line, classify(&line)));
+                assert_eq!(reply["error"]["code"], -32004, "{method}");
+                assert_eq!(reply["id"], 41, "{method}");
+                assert!(fake.calls.is_empty(), "{method}: {:?}", fake.calls);
+            }
+        }
+    }
+
+    #[test]
+    fn the_probe_goes_to_the_envelopes_document_in_a_ready_session() {
+        for method in all_shell_answered() {
+            let line = addressed(
+                &enveloped(method, json!({ "expect_generation": 7 })),
+                "doc_2",
+            );
+            let mut fake = Fake::new();
+            kept(run_arm(&mut fake, &line));
+            assert_eq!(
+                fake.calls,
+                [
+                    "resolve doc_2".to_string(),
+                    "session main-2".to_string(),
+                    "send main-2".to_string(),
+                    format!("run {method}"),
+                ],
+                "{method}"
+            );
+        }
+    }
+
+    /// `expect_generation` is the envelope document's generation
+    /// (HEW_API.md §6.5), also when the command's own `document` names
+    /// another one.
+    #[test]
+    fn the_generation_probed_is_the_envelopes_not_a_params_document() {
+        let line = enveloped_command(
+            json!({ "method": "hew.doc.close", "params": { "document": "doc_2" } }),
+            json!({ "expect_generation": 7 }),
+        );
+        let mut fake = Fake::new();
+        kept(run_arm(&mut fake, &line));
+        assert_eq!(fake.calls, ["send main", "run hew.doc.close"]);
+        assert_eq!(
+            fake.carried,
+            Some(Some(CarriedGeneration {
+                window: "main".into(),
+                expect_generation: 7
+            }))
+        );
+    }
+
+    /// A target that cannot be had answers as a forward's does, naming the
+    /// envelope's method, and nothing runs.
+    #[test]
+    fn a_probe_target_that_cannot_be_had_refuses_naming_the_envelope() {
+        for method in all_shell_answered() {
+            let line = enveloped(method, json!({ "expect_generation": 7 }));
+            for (document, session_fails, name) in [
+                ("doc_9", false, "unknown_document"),
+                ("doc_2", true, "window_not_ready"),
+            ] {
+                let line = addressed(&line, document);
+                // `attach` and the other commands that take a target get
+                // the envelope's `document` as a param too; the refusal is
+                // still the envelope's.
+                let mut fake = Fake::new();
+                fake.session_fails = session_fails;
+                let reply = kept(run_arm(&mut fake, &line));
+                assert_eq!(reply["id"], 41);
+                assert_eq!(reply["error"]["data"]["refusal"], name, "{method}");
+                assert_eq!(
+                    reply["error"]["data"]["failed_method"], "hew.doc.transact",
+                    "{method}"
+                );
+                assert!(!fake.ran() && fake.sent.is_empty(), "{method}");
+            }
+        }
+    }
+
+    fn assert_no_document(reply: Value) {
+        assert_eq!(reply["id"], 41, "{reply}");
+        assert_eq!(reply["error"]["code"], -32002, "{reply}");
+        assert_eq!(reply["error"]["message"], "no document attached", "{reply}");
+    }
+
+    /// With no current window and no envelope `document`, there is no
+    /// generation to check: even a command that needs no attached document
+    /// answers `-32002`, whether the envelope is to be probed or forwarded
+    /// for its refusal.
+    fn assert_needs_a_window(method: &'static str) {
+        let line = enveloped(method, json!({ "expect_generation": 7 }));
+        let mut fake = Fake::unattached();
+        assert_no_document(kept(run_arm(&mut fake, &line)));
+        assert!(!fake.ran() && fake.sent.is_empty());
+
+        for members in [json!({ "label": 5 }), json!({ "coalesce": "" })] {
+            let line = enveloped(method, members);
+            let Routed::Forward {
+                method: frame_method,
+                document: None,
+                ..
+            } = classify(&line)
+            else {
+                panic!("{line} should forward");
+            };
+            let mut fake = Fake::unattached();
+            let reply = envelope_target(&mut fake, &json!(41), &frame_method, None)
+                .expect_err("no window to forward to");
+            assert_no_document(serde_json::from_str(&reply).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_checked_new_with_no_window_to_ask_answers_no_document() {
+        assert_needs_a_window("hew.doc.new");
+    }
+
+    #[test]
+    fn a_checked_open_with_no_window_to_ask_answers_no_document() {
+        assert_needs_a_window("hew.doc.open");
+    }
+
+    // --- the probe's failures
+
+    #[test]
+    fn a_passed_on_probe_reply_ends_the_command() {
+        let line = enveloped("hew.doc.revert", json!({ "expect_generation": 7 }));
+        for probe in [
+            Probe::Code(-32004),
+            Probe::Verbatim(rpc_error(json!("hew-probe-1"), -32602)),
+        ] {
+            let mut fake = Fake::with_probe(probe);
+            let reply = kept(run_arm(&mut fake, &line));
+            assert_eq!(reply["id"], 41, "{reply}");
+            assert!(reply.get("error").is_some(), "{reply}");
+            assert!(!fake.ran());
+        }
+    }
+
+    /// A late probe reply must never answer a later request, so a timeout
+    /// ends the connection, as a forward's does.
+    #[test]
+    fn a_probe_timeout_answers_aborts_and_closes() {
+        for method in all_shell_answered() {
+            for (document, window) in [(None, "main"), (Some("doc_2"), "main-2")] {
+                let mut line = enveloped(method, json!({ "expect_generation": 7 }));
+                if let Some(document) = document {
+                    line = addressed(&line, document);
+                }
+                let mut fake = Fake::with_probe(Probe::Fails(SendError::Timeout));
+                match run_arm(&mut fake, &line) {
+                    Outcome::ReplyThenClose(reply) => {
+                        // Synthesized from the client's line: its id.
+                        assert_eq!(reply, crate::live::synthesize_timeout_reply(&line));
+                        assert_eq!(reply_id(&reply), Some(json!(41)));
+                    }
+                    _ => panic!("{method}: a timeout closes the connection"),
+                }
+                assert_eq!(fake.aborted, [window], "{method}");
+                assert!(!fake.ran(), "{method}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_probe_whose_current_window_went_detaches_and_answers_no_document() {
+        for (document, window) in [(None, "main"), (Some("doc_1"), "main")] {
+            let mut line = enveloped("hew.doc.revert", json!({ "expect_generation": 7 }));
+            if let Some(document) = document {
+                line = addressed(&line, document);
+            }
+            let mut fake = Fake::with_probe(Probe::Fails(SendError::WindowGone));
+            let reply = kept(run_arm(&mut fake, &line));
+            assert_eq!(reply["id"], 41);
+            assert_eq!(reply["error"]["code"], -32002);
+            assert_eq!(
+                reply["error"]["message"],
+                "the attached document's window closed"
+            );
+            assert_eq!(fake.gone, [window]);
+            assert!(fake.conn_window.is_empty());
+            assert!(!fake.ran());
+        }
+    }
+
+    #[test]
+    fn a_probe_whose_other_window_went_keeps_the_attachment() {
+        let line = addressed(
+            &enveloped("hew.doc.revert", json!({ "expect_generation": 7 })),
+            "doc_2",
+        );
+        let mut fake = Fake::with_probe(Probe::Fails(SendError::WindowGone));
+        let reply = kept(run_arm(&mut fake, &line));
+        assert_eq!(reply["id"], 41);
+        assert_eq!(reply["error"]["data"]["refusal"], "unknown_document");
+        assert_eq!(reply["error"]["data"]["failed_method"], "hew.doc.transact");
+        assert_eq!(fake.gone, ["main-2"]);
+        assert_eq!(fake.conn_window.get(&1).map(String::as_str), Some("main"));
+        assert!(!fake.opened.contains_key("main-2"));
+        assert!(fake.opened.contains_key("main"));
+        assert!(!fake.ran());
+    }
+
+    // --- WindowGone
+
+    #[test]
+    fn only_the_window_that_went_is_detached() {
+        let windows = || {
+            (
+                HashMap::from([(1, "main".to_string()), (2, "main-2".to_string())]),
+                HashMap::from([("main".to_string(), true), ("main-2".to_string(), true)]),
+            )
+        };
+        let (mut conn_window, mut opened) = windows();
+        assert!(!detach_gone(&mut conn_window, &mut opened, 1, "main-2"));
+        // Neither this connection's attachment nor another's.
+        assert_eq!(conn_window, windows().0);
+        assert_eq!(opened, HashMap::from([("main".to_string(), true)]));
+
+        let (mut conn_window, mut opened) = windows();
+        assert!(detach_gone(&mut conn_window, &mut opened, 1, "main"));
+        assert_eq!(conn_window, HashMap::from([(2, "main-2".to_string())]));
+        assert_eq!(opened, HashMap::from([("main-2".to_string(), true)]));
+    }
+
+    #[test]
+    fn a_gone_windows_reply_depends_on_whether_it_was_the_current_one() {
+        for method in ["hew.query.objects", "hew.doc.transact"] {
+            let current: Value =
+                serde_json::from_str(&window_gone_reply(&json!(41), method, true)).unwrap();
+            assert_eq!(current["id"], 41);
+            assert_eq!(current["error"]["code"], -32002);
+            assert_eq!(
+                current["error"]["message"],
+                "the attached document's window closed"
+            );
+            let named: Value =
+                serde_json::from_str(&window_gone_reply(&json!(41), method, false)).unwrap();
+            assert_eq!(named["id"], 41);
+            assert_eq!(named["error"]["code"], -32000);
+            assert_eq!(named["error"]["data"]["refusal"], "unknown_document");
+            assert_eq!(named["error"]["data"]["failed_method"], method);
+            assert_eq!(named["error"]["data"]["failed_index"], 0);
+            assert_eq!(
+                named["error"]["data"]["explanation"],
+                "That document's window has closed."
+            );
+        }
+    }
+
+    // --- label and coalesce
+
+    /// The envelope members, as JSON text, and whether the dispatcher
+    /// accepts them. `crates/api/tests/transact_envelope.rs` holds the
+    /// same list and checks it against `TxParams`: change both together.
+    const TX_ENVELOPE_FIXTURES: &[(&str, bool)] = &[
+        (r#"{"commands":[{"method":"hew.doc.focus"}]}"#, true),
+        (
+            r#"{"commands":[{"method":"hew.doc.focus","params":{}}]}"#,
+            true,
+        ),
+        (
+            r#"{"commands":[{"method":"hew.doc.focus","params":null}]}"#,
+            true,
+        ),
+        (
+            r#"{"commands":[{"method":"hew.doc.focus","as":"a"}]}"#,
+            true,
+        ),
+        (
+            r#"{"commands":[{"method":"hew.doc.focus","as":null}]}"#,
+            true,
+        ),
+        (
+            r#"{"commands":[{"method":"hew.doc.focus","extra":1}]}"#,
+            true,
+        ),
+        (
+            r#"{"extra":1,"commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"label":null,"commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"label":"","commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"label":"Save it","commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"expect_generation":null,"commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"expect_generation":0,"commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"expect_generation":18446744073709551615,"commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"coalesce":null,"commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"coalesce":"k","commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        // 64 bytes, in ASCII and in two-byte characters.
+        (
+            r#"{"coalesce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"coalesce":"éééééééééééééééééééééééééééééééé","commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"dry_run":false,"commands":[{"method":"hew.doc.focus"}]}"#,
+            true,
+        ),
+        (
+            r#"{"label":5,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"label":false,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"label":[],"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (r#"{"commands":[{"method":"hew.doc.focus","as":3}]}"#, false),
+        (
+            r#"{"commands":[{"method":"hew.doc.focus","as":{}}]}"#,
+            false,
+        ),
+        (
+            r#"{"expect_generation":-1,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"expect_generation":1.5,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"expect_generation":7.0,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"expect_generation":"7","commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"expect_generation":true,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"expect_generation":18446744073709551616,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"coalesce":"","commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"coalesce":5,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        // 65 bytes in ASCII, and 66 in 33 two-byte characters.
+        (
+            r#"{"coalesce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"coalesce":"ééééééééééééééééééééééééééééééééé","commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+        (
+            r#"{"dry_run":null,"commands":[{"method":"hew.doc.focus"}]}"#,
+            false,
+        ),
+    ];
+
+    /// The shell answers exactly the envelopes the dispatcher accepts; the
+    /// rest are forwarded byte for byte for the dispatcher's own refusal.
+    #[test]
+    fn the_shell_reads_an_envelope_as_the_dispatcher_does() {
+        for method in all_shell_answered() {
+            for (fixture, accepted) in TX_ENVELOPE_FIXTURES {
+                // Spliced as text, so each value keeps its JSON spelling.
+                let params = fixture.replace("hew.doc.focus", method);
+                let line = format!(
+                    r#"{{"jsonrpc":"2.0","id":41,"method":"hew.doc.transact","params":{params}}}"#
+                );
+                match classify(&line) {
+                    Routed::Host {
+                        method: m,
+                        wrapped: true,
+                        ..
+                    } => {
+                        assert!(accepted, "{method}: answered what is refused: {fixture}");
+                        assert_eq!(m, method);
+                    }
+                    Routed::Forward {
+                        line: forwarded,
+                        document,
+                        needs_reply,
+                        method: frame_method,
+                        ..
+                    } => {
+                        assert!(!accepted, "{method}: forwarded what is accepted: {fixture}");
+                        assert_eq!(forwarded, line, "{method}: {fixture}");
+                        assert_eq!(document, None);
+                        assert!(needs_reply);
+                        assert_eq!(frame_method, "hew.doc.transact");
+                    }
+                    other => panic!("{method} {fixture}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bad_label_or_coalesce_is_the_dispatchers_to_refuse() {
+        for method in all_shell_answered() {
+            for command_and_members in [
+                (json!({ "method": method }), json!({ "label": 5 })),
+                (json!({ "method": method }), json!({ "coalesce": "" })),
+                (
+                    json!({ "method": method }),
+                    json!({ "coalesce": "a".repeat(65) }),
+                ),
+                (json!({ "method": method, "as": 3 }), json!({})),
+                // With a stale generation too, the dispatcher's order of
+                // refusals applies.
+                (
+                    json!({ "method": method }),
+                    json!({ "label": 5, "expect_generation": 7 }),
+                ),
+                (
+                    json!({ "method": method }),
+                    json!({ "coalesce": "", "expect_generation": 7 }),
+                ),
+            ] {
+                let (command, members) = command_and_members;
+                let line = enveloped_command(command, members);
+                assert!(
+                    matches!(
+                        classify(&line),
+                        Routed::Forward { line: ref forwarded, document: None, needs_reply: true, .. }
+                            if *forwarded == line
+                    ),
+                    "{line}"
+                );
+                // The envelope's `document` is the forward's target.
+                match classify(&addressed(&line, "doc_2")) {
+                    Routed::Forward {
+                        line: forwarded,
+                        document,
+                        ..
+                    } => {
+                        assert_eq!(document.as_deref(), Some("doc_2"));
+                        assert_eq!(
+                            serde_json::from_str::<Value>(&forwarded).unwrap(),
+                            serde_json::from_str::<Value>(&line).unwrap()
+                        );
+                    }
+                    other => panic!("{line}: {other:?}"),
+                }
+            }
+            let longest = enveloped(method, json!({ "coalesce": "a".repeat(64) }));
+            assert!(
+                matches!(classify(&longest), Routed::Host { .. }),
+                "{method}"
+            );
+        }
+    }
+
+    // --- the label echoed
+
+    #[test]
+    fn the_reply_echoes_the_clients_label() {
+        for method in all_shell_answered() {
+            // The command's own `params.label` is not the envelope's.
+            let command = json!({ "method": method, "params": { "label": "inner" } });
+            for (members, label, echoed) in [
+                (json!({ "label": "Save it" }), Some("Save it"), "Save it"),
+                (json!({ "label": "" }), Some(""), ""),
+                (json!({ "label": null }), None, method),
+                (json!({}), None, method),
+            ] {
+                let line = enveloped_command(command.clone(), members);
+                match classify(&line) {
+                    Routed::Host { label: read, .. } => {
+                        assert_eq!(read.as_deref(), label, "{method}")
+                    }
+                    other => panic!("{method}: {other:?}"),
+                }
+                let mut fake = Fake::new();
+                assert_eq!(
+                    kept(run_arm(&mut fake, &line))["result"],
+                    json!({ "results": [{ "ran": true }], "label": echoed }),
+                    "{method}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn command_reply_answers_the_label_it_is_given() {
+        let wrapped: Value = serde_json::from_str(&command_reply(
+            &json!(1),
+            "hew.doc.save",
+            true,
+            Some("Save it"),
+            json!({}),
+        ))
+        .unwrap();
+        assert_eq!(wrapped["result"]["label"], "Save it");
+        // A bare command's result has no envelope to label.
+        let bare: Value = serde_json::from_str(&command_reply(
+            &json!(1),
+            "hew.doc.save",
+            false,
+            None,
+            json!({}),
+        ))
+        .unwrap();
+        assert_eq!(bare["result"], json!({}));
+    }
+
+    // --- forward errors name the failed method
+
+    #[test]
+    fn a_forward_carries_its_frames_method() {
+        for (line, method) in [
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"hew.query.objects","document":"doc_9"}"#,
+                "hew.query.objects",
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"hew.doc.transact","params":{"commands":[{"method":"hew.query.scene"},{"method":"hew.query.objects"}]},"document":"doc_9"}"#,
+                "hew.doc.transact",
+            ),
+            (r#"{"jsonrpc":"2.0","id":1}"#, ""),
+            ("{nope", ""),
+        ] {
+            match classify(line) {
+                Routed::Forward { method: read, .. } => assert_eq!(read, method, "{line}"),
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+        // A save or revert the app cannot do is forwarded as the envelope.
+        for method in ["hew.doc.save", "hew.doc.revert"] {
+            match classify_skipping(&enveloped(method, json!({})), Some(method)) {
+                Routed::Forward { method: read, .. } => assert_eq!(read, "hew.doc.transact"),
+                other => panic!("{method}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_forward_refusal_names_the_method_that_failed() {
+        for method in ["hew.query.objects", "hew.doc.transact"] {
+            for (document, session_fails, name) in [
+                ("doc_9", false, "unknown_document"),
+                ("doc_2", true, "window_not_ready"),
+            ] {
+                let mut fake = Fake::new();
+                fake.session_fails = session_fails;
+                let reply = envelope_target(&mut fake, &json!(41), method, Some(document))
+                    .expect_err("refused");
+                let reply: Value = serde_json::from_str(&reply).unwrap();
+                assert_eq!(reply["id"], 41);
+                assert_eq!(reply["error"]["data"]["refusal"], name);
+                assert_eq!(reply["error"]["data"]["failed_method"], method);
+                assert_eq!(reply["error"]["data"]["failed_index"], 0);
+            }
+        }
+        // The two targets that can be had: a named one, with its session
+        // made ready, and the current window as it stands.
+        let mut fake = Fake::new();
+        assert_eq!(
+            envelope_target(&mut fake, &json!(1), "hew.query.scene", Some("doc_2")),
+            Ok("main-2".to_string())
+        );
+        assert_eq!(fake.calls, ["resolve doc_2", "session main-2"]);
+        let mut fake = Fake::new();
+        assert_eq!(
+            envelope_target(&mut fake, &json!(1), "hew.query.scene", None),
+            Ok("main".to_string())
+        );
+        assert!(fake.calls.is_empty());
+    }
+
+    // --- invalid params
+
+    /// The dispatcher names the command of an envelope whose params are
+    /// wrong; a bare command's text is unchanged.
+    #[test]
+    fn a_wrapped_commands_invalid_params_names_command_0() {
+        for method in all_shell_answered() {
+            for name in ["invalid_params", "invalid_path", "invalid_focus"] {
+                let bare = format!(r#"{{"jsonrpc":"2.0","id":41,"method":"{method}"}}"#);
+                for (line, message) in [
+                    (enveloped(method, json!({})), "command 0: why it is wrong"),
+                    (bare, "why it is wrong"),
+                ] {
+                    let mut fake = Fake::new();
+                    fake.result = Some(Err(Refused::new(name, "why it is wrong")));
+                    let reply = kept(run_arm(&mut fake, &line));
+                    assert_eq!(reply["error"]["code"], -32602, "{method} {name}");
+                    assert_eq!(reply["error"]["message"], message, "{method} {name}");
+                }
+            }
+            // A typed refusal's explanation is left as it is, and names
+            // the command.
+            let mut fake = Fake::new();
+            fake.result = Some(Err(Refused::new("last_document", "why")));
+            let reply = kept(run_arm(&mut fake, &enveloped(method, json!({}))));
+            assert_eq!(reply["error"]["data"]["explanation"], "why");
+            assert_eq!(reply["error"]["data"]["failed_method"], method);
+        }
+    }
+
+    // --- the generation carried to the window's operation
+
+    /// The three commands whose operation changes or writes the document
+    /// carry the checked generation to the window, which compares it again
+    /// just before acting.
+    #[test]
+    fn only_save_revert_and_close_carry_the_generation() {
+        for method in all_shell_answered() {
+            let line = addressed(
+                &enveloped(method, json!({ "expect_generation": 7 })),
+                "doc_2",
+            );
+            let mut fake = Fake::new();
+            kept(run_arm(&mut fake, &line));
+            let expected = matches!(method, "hew.doc.save" | "hew.doc.revert" | "hew.doc.close")
+                .then(|| CarriedGeneration {
+                    window: "main-2".into(),
+                    expect_generation: 7,
+                });
+            assert_eq!(fake.carried, Some(expected), "{method}");
+        }
+    }
+
+    #[test]
+    fn only_the_first_operation_in_the_probed_window_gets_the_generation() {
+        let carried = || {
+            Some(CarriedGeneration {
+                window: "main".into(),
+                expect_generation: 7,
+            })
+        };
+        let args = json!({ "discard": true });
+        let mut held = carried();
+        assert_eq!(
+            op_args(args.clone(), "main", &mut held),
+            json!({ "discard": true, "expect_generation": 7 })
+        );
+        // A command's second operation must not refuse its own first.
+        assert_eq!(op_args(args.clone(), "main", &mut held), args);
+
+        // Another window's document has another generation: the value is
+        // not its own, and no later operation gets it either.
+        let mut held = carried();
+        assert_eq!(op_args(args.clone(), "main-2", &mut held), args);
+        assert_eq!(op_args(args.clone(), "main", &mut held), args);
+
+        assert_eq!(op_args(args.clone(), "main", &mut None), args);
+    }
+
+    #[test]
+    fn an_operations_answer_keeps_its_detail() {
+        let e = op_error(&json!({
+            "opId": 3, "ok": false, "refusal": "generation_moved",
+            "message": MOVED, "detail": { "expected": 7, "actual": 8 }
+        }));
+        assert_eq!(e.refusal, "generation_moved");
+        assert_eq!(e.message, MOVED);
+        assert_eq!(e.detail, json!({ "expected": 7, "actual": 8 }));
+        // What an answer leaves out reads as it always has.
+        let e = op_error(&json!({ "ok": false }));
+        assert_eq!(e.refusal, "window_not_ready");
+        assert_eq!(e.message, "The window could not do that.");
+        assert_eq!(e.detail, json!({}));
+    }
+
+    #[test]
+    fn only_generation_moved_is_passed_through_from_an_operation() {
+        for refusal in ["unsaved_changes", "load_failed", "window_not_ready"] {
+            assert!(
+                generation_refusal(&op_error(&json!({ "ok": false, "refusal": refusal })))
+                    .is_none(),
+                "{refusal}"
+            );
+        }
+    }
+
+    /// A refusal from the window's operation reaches the client as the
+    /// probe's does.
+    #[test]
+    fn an_operations_generation_moved_replies_as_the_probes_does() {
+        for method in ["hew.doc.save", "hew.doc.revert", "hew.doc.close"] {
+            let line = enveloped(method, json!({ "expect_generation": 7, "label": "Mine" }));
+            let mut by_probe = Fake::with_probe(Probe::Moved);
+            let from_probe = kept(run_arm(&mut by_probe, &line));
+
+            let error = op_error(&json!({
+                "ok": false, "refusal": "generation_moved",
+                "message": MOVED, "detail": { "expected": 7, "actual": 8 }
+            }));
+            let mut by_op = Fake::new();
+            by_op.result = Some(Err(
+                generation_refusal(&error).expect("generation_moved passes through")
+            ));
+            assert_eq!(kept(run_arm(&mut by_op, &line)), from_probe, "{method}");
+            assert_eq!(from_probe, moved_reply(json!(41), 7, 8), "{method}");
+        }
     }
 }

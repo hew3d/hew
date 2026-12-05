@@ -11,7 +11,10 @@
 
 use api::{Connection, DispatchOutcome, Grant, NoHost, Request, RequestId, Response, codes};
 use kernel::trig;
-use kernel::{Document, ObjectId, Plane, Point3, SurfaceRef, Vec3};
+use kernel::{
+    BlendPush, Document, DocumentError, KernelOpError, ObjectId, Plane, Point3, PushSite,
+    SurfaceRef, Vec3,
+};
 use serde_json::{Value, json};
 
 /// The registry every dispatch in this file runs against.
@@ -2014,4 +2017,546 @@ fn a_blend_where_the_faces_meet_flush_refuses_naming_the_point() {
     ));
     assert_eq!(d["refusal"], "profile_needs_convex_edge");
     assert_eq!(doc.object(tee).unwrap().faces().len(), faces);
+}
+
+// ----------------------- Push/Pull on a round and beside one, in components
+
+/// How far a facet of a right-angle round moves per unit of radius.
+#[cfg(hew_preview)]
+fn round_gap() -> f64 {
+    1.0 / trig::sin(std::f64::consts::FRAC_PI_4) - 1.0
+}
+
+/// A 1 × 1 × 0.5 box made a component, with a round of 0.1 on its
+/// top-front edge. The connection's box handle still names the member.
+/// Returns the member's and the placement's public ids.
+#[cfg(hew_preview)]
+fn rounded_component(doc: &mut Document) -> (Connection, String, String) {
+    let (mut conn, id) = box_in_connection(doc);
+    let made = call_ok(
+        &mut conn,
+        doc,
+        3,
+        "hew.component.create",
+        json!({ "members": [id.clone()] }),
+    );
+    let instance = result_of(&made)["instance"]
+        .as_str()
+        .expect("the placement")
+        .to_string();
+    call_ok(
+        &mut conn,
+        doc,
+        4,
+        "hew.solid.fillet",
+        json!({ "edges": [top_edge(&id)], "radius": 0.1, "propagate": "none" }),
+    );
+    (conn, id, instance)
+}
+
+/// The size and intactness of the one blend on `object`, `None` when it
+/// has none.
+#[cfg(hew_preview)]
+fn the_blend(doc: &Document, public: &str) -> Option<(f64, bool)> {
+    let feats = doc.blend_features(object_of(doc, public)).unwrap();
+    assert!(feats.len() <= 1, "more than one blend: {feats:?}");
+    feats
+        .first()
+        .map(|f| (f.size.unwrap_or(f64::NAN), f.intact))
+}
+
+#[cfg(hew_preview)]
+fn assert_blend_size(got: Option<(f64, bool)>, want: f64) {
+    let (size, intact) = got.expect("the blend is still there");
+    assert!(intact, "the blend reads not intact");
+    assert!(
+        (size - want).abs() <= 0.05 * want,
+        "blend size {size}, wanted about {want}"
+    );
+}
+
+/// A point inside the blend's middle facet, in the part's own units.
+#[cfg(hew_preview)]
+fn facet_point(doc: &Document, public: &str) -> [f64; 3] {
+    let obj = doc.object(object_of(doc, public)).unwrap();
+    let strip: Vec<_> = obj
+        .faces()
+        .iter()
+        .filter(|(_, f)| f.blend.is_some())
+        .map(|(id, _)| id)
+        .collect();
+    let face = &obj.faces()[strip[strip.len() / 2]];
+    let pts: Vec<Point3> = obj.loop_positions(face.outer_loop).collect();
+    let n = pts.len() as f64;
+    [
+        pts.iter().map(|p| p.x).sum::<f64>() / n,
+        pts.iter().map(|p| p.y).sum::<f64>() / n,
+        pts.iter().map(|p| p.z).sum::<f64>() / n,
+    ]
+}
+
+/// Highest z and lowest y of the member's vertices.
+#[cfg(hew_preview)]
+fn top_and_front(doc: &Document, public: &str) -> (f64, f64) {
+    let obj = doc.object(object_of(doc, public)).unwrap();
+    let z = obj
+        .vertices()
+        .values()
+        .map(|v| v.position.z)
+        .fold(f64::MIN, f64::max);
+    let y = obj
+        .vertices()
+        .values()
+        .map(|v| v.position.y)
+        .fold(f64::MAX, f64::min);
+    (z, y)
+}
+
+/// A second placement of the member's definition at half scale, as a
+/// public id: the API takes lengths in the part's own units, so it must
+/// not change anything.
+#[cfg(hew_preview)]
+fn half_scale_placement(doc: &mut Document, instance: &str) -> String {
+    let inst = match api::IdResolver::new(doc).resolve(instance) {
+        Some(kernel::EntityRef::Instance(i)) => i,
+        other => panic!("{instance} is not an instance: {other:?}"),
+    };
+    let def = doc.instance_def(inst).expect("a placement");
+    let pose = kernel::Transform::scale(Vec3::new(0.5, 0.5, 0.5))
+        .then(&kernel::Transform::translation(Vec3::new(4.0, 0.0, 0.0)));
+    let (second, _) = doc.place_instance(def, pose).unwrap();
+    api::ids::public_id(
+        &kernel::EntityRef::Instance(second),
+        doc.sid_of(&kernel::EntityRef::Instance(second)).unwrap(),
+    )
+}
+
+#[test]
+#[cfg(hew_preview)]
+fn push_pull_on_a_round_facet_in_a_component_resizes_it_in_the_parts_units() {
+    let mut doc = Document::new();
+    let (mut conn, id, instance) = rounded_component(&mut doc);
+    let scaled = half_scale_placement(&mut doc, &instance);
+    let before = doc.save();
+    let at = facet_point(&doc, &id);
+    // Through the half-scale placement: the distance is still in the
+    // part's units, with no instance scale applied.
+    call_ok(
+        &mut conn,
+        &mut doc,
+        5,
+        "hew.solid.push_pull",
+        json!({ "face": { "path": [scaled, id.clone()], "at": at },
+                "distance": 0.05 * round_gap() }),
+    );
+    assert_blend_size(the_blend(&doc, &id), 0.05);
+    doc.object(object_of(&doc, &id))
+        .unwrap()
+        .validate()
+        .unwrap();
+    call_ok(&mut conn, &mut doc, 6, "hew.history.undo", json!({}));
+    assert_eq!(doc.save(), before, "one undo takes it back");
+    assert_blend_size(the_blend(&doc, &id), 0.1);
+}
+
+#[test]
+#[cfg(hew_preview)]
+fn push_pull_past_a_round_facets_depth_in_a_component_removes_the_round() {
+    let mut doc = Document::new();
+    let (mut conn, id, _instance) = rounded_component(&mut doc);
+    let at = facet_point(&doc, &id);
+    call_ok(
+        &mut conn,
+        &mut doc,
+        5,
+        "hew.solid.push_pull",
+        json!({ "face": { "object": id.clone(), "at": at },
+                "distance": 0.15 * round_gap() }),
+    );
+    assert!(the_blend(&doc, &id).is_none(), "the round is gone");
+    let obj = doc.object(object_of(&doc, &id)).unwrap();
+    assert_eq!(obj.faces().len(), 6, "the plain box is back");
+    assert!(obj.faces().values().all(|f| f.blend.is_none()));
+    assert!((top_and_front(&doc, &id).0 - 0.5).abs() < 1e-9);
+}
+
+#[test]
+#[cfg(hew_preview)]
+fn push_pull_beside_a_round_in_a_component_carries_it_in_the_parts_units() {
+    for (what, at, top, front) in [
+        ("top", [0.5, 0.5, 0.5], 0.6, 0.0),
+        ("front", [0.5, 0.0, 0.25], 0.5, -0.1),
+    ] {
+        let mut doc = Document::new();
+        let (mut conn, id, instance) = rounded_component(&mut doc);
+        let scaled = half_scale_placement(&mut doc, &instance);
+        let before = doc.save();
+        let r = call_ok(
+            &mut conn,
+            &mut doc,
+            5,
+            "hew.solid.push_pull",
+            json!({ "face": { "path": [scaled, id.clone()], "at": at }, "distance": 0.1 }),
+        );
+        assert_eq!(result_of(&r)["object_id"], json!(id), "{what}");
+        assert_blend_size(the_blend(&doc, &id), 0.1);
+        let (z, y) = top_and_front(&doc, &id);
+        assert!(
+            (z - top).abs() < 1e-9 && (y - front).abs() < 1e-9,
+            "{what}: z={z} y={y}"
+        );
+        doc.object(object_of(&doc, &id))
+            .unwrap()
+            .validate()
+            .unwrap();
+        call_ok(&mut conn, &mut doc, 6, "hew.history.undo", json!({}));
+        assert_eq!(doc.save(), before, "{what}: one undo takes it back");
+    }
+}
+
+/// A locked placement refuses `locked_node` naming the placement, on the
+/// blend facet and on a face beside the blend alike; nothing changes.
+#[test]
+#[cfg(hew_preview)]
+fn push_pull_on_a_locked_rounded_component_refuses_naming_the_instance() {
+    let mut doc = Document::new();
+    let (mut conn, id, instance) = rounded_component(&mut doc);
+    call_ok(
+        &mut conn,
+        &mut doc,
+        5,
+        "hew.entity.lock",
+        json!({ "targets": [instance.clone()] }),
+    );
+    let facet = facet_point(&doc, &id);
+    let before = doc.save();
+    for (n, (what, at)) in [("facet", facet), ("neighbor", [0.5, 0.5, 0.5])]
+        .into_iter()
+        .enumerate()
+    {
+        let d = refusal_of(call(
+            &mut conn,
+            &mut doc,
+            10 + n as i64,
+            "hew.solid.push_pull",
+            json!({ "face": { "object": id.clone(), "at": at }, "distance": 0.02 }),
+        ));
+        assert_eq!(d["refusal"], "locked_node", "{what}: {d}");
+        assert_eq!(d["detail"]["node"], json!(instance), "{what}: {d}");
+        assert_eq!(doc.save(), before, "{what}: nothing changed");
+    }
+}
+
+/// A region that is a whole blend facet extrudes as a Push/Pull of that
+/// facet, inside a component as on a world object.
+#[test]
+#[cfg(hew_preview)]
+fn extruding_a_whole_blend_facet_region_in_a_component_resizes_the_round() {
+    // The control: the same round on a world box.
+    let size_after = |in_component: bool| -> f64 {
+        let mut doc = Document::new();
+        let (mut conn, id) = box_in_connection(&mut doc);
+        if in_component {
+            call_ok(
+                &mut conn,
+                &mut doc,
+                3,
+                "hew.component.create",
+                json!({ "members": [id.clone()] }),
+            );
+        }
+        call_ok(
+            &mut conn,
+            &mut doc,
+            4,
+            "hew.solid.fillet",
+            json!({ "edges": [top_edge(&id)], "radius": 0.1, "propagate": "none" }),
+        );
+        let at = facet_point(&doc, &id);
+        let plane = json!({ "face": { "object": id.clone(), "at": at } });
+        let units = call_ok(
+            &mut conn,
+            &mut doc,
+            5,
+            "hew.sketch.units",
+            json!({ "plane": plane.clone() }),
+        );
+        let region = units["regions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["extrudable"] == false && r["face"].is_object())
+            .unwrap_or_else(|| panic!("a face-backed region: {units}"))["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        call_ok(
+            &mut conn,
+            &mut doc,
+            6,
+            "hew.solid.extrude",
+            json!({ "plane": plane, "region": region, "distance": 0.05 * round_gap() }),
+        );
+        let got = the_blend(&doc, &id);
+        assert!(
+            got.is_some_and(|(_, intact)| intact),
+            "in_component={in_component}: the blend reads not intact: {got:?}"
+        );
+        assert_blend_size(got, 0.05);
+        got.unwrap().0
+    };
+    let world = size_after(false);
+    let component = size_after(true);
+    assert!(
+        (world - component).abs() < 1e-9,
+        "world {world} vs component {component}"
+    );
+}
+
+/// The double refusal at the through-cut exit, rows 1 and 2 of the
+/// refusal table: a push past the far wall that the plain route also
+/// refuses, where the blend-aware push failed for the inner push's own
+/// reason (row 1) or because the round was already ordinary geometry
+/// (row 2, `blend_modified`), returns the plain refusal, in a component
+/// and on a world object, and nothing changes. Row 3 (another blend
+/// cause, which is then named) has no known fixture and is left to the
+/// corpus outcome table; it is NOT covered here.
+#[test]
+#[cfg(hew_preview)]
+fn a_neighbor_push_refused_at_the_through_cut_names_the_plain_refusal() {
+    for in_component in [false, true] {
+        let mut doc = Document::new();
+        let (mut conn, id) = box_in_connection(&mut doc);
+        if in_component {
+            call_ok(
+                &mut conn,
+                &mut doc,
+                3,
+                "hew.component.create",
+                json!({ "members": [id.clone()] }),
+            );
+        }
+        call_ok(
+            &mut conn,
+            &mut doc,
+            4,
+            "hew.solid.fillet",
+            json!({ "edges": [top_edge(&id)], "radius": 0.1, "propagate": "none" }),
+        );
+        if !in_component {
+            // The blend-aware push falls back first, with the inner push's
+            // own cause and nothing changed; only then is the plain
+            // refusal returned.
+            let oid = object_of(&doc, &id);
+            let side = doc
+                .object(oid)
+                .unwrap()
+                .faces()
+                .iter()
+                .find(|(_, f)| f.plane.normal().x > 0.999)
+                .map(|(fid, _)| fid)
+                .expect("the x = 1 side");
+            let fallback = doc
+                .clone()
+                .push_pull_near_blend(PushSite::World, oid, side, -2.0)
+                .unwrap();
+            assert!(
+                matches!(
+                    fallback,
+                    BlendPush::Fallback(DocumentError::Op(KernelOpError::PushPull(_)))
+                ),
+                "expected a push-refusal fallback, got {fallback:?}"
+            );
+        }
+        let before = doc.save();
+        let d = refusal_of(call(
+            &mut conn,
+            &mut doc,
+            5,
+            "hew.solid.push_pull",
+            json!({ "face": { "object": id.clone(), "at": [1.0, 0.5, 0.25] }, "distance": -2.0 }),
+        ));
+        assert_eq!(
+            d["refusal"], "would_vanish",
+            "in_component={in_component}: {d}"
+        );
+        assert_eq!(
+            doc.save(),
+            before,
+            "in_component={in_component}: nothing changed"
+        );
+        // Row 2: break the round with a plain push first (the top down to
+        // 0.05), then push the side again: still the plain refusal.
+        call_ok(
+            &mut conn,
+            &mut doc,
+            6,
+            "hew.solid.push_pull",
+            json!({ "face": { "object": id.clone(), "at": [0.5, 0.5, 0.5] }, "distance": -0.45 }),
+        );
+        assert!(
+            !the_blend(&doc, &id).is_some_and(|(_, intact)| intact),
+            "in_component={in_component}: the round is ordinary geometry now"
+        );
+        let before = doc.save();
+        let d = refusal_of(call(
+            &mut conn,
+            &mut doc,
+            7,
+            "hew.solid.push_pull",
+            json!({ "face": { "object": id.clone(), "at": [1.0, 0.5, 0.02] }, "distance": -2.0 }),
+        ));
+        assert_eq!(
+            d["refusal"], "would_vanish",
+            "row 2, in_component={in_component}: {d}"
+        );
+        assert_eq!(
+            doc.save(),
+            before,
+            "row 2, in_component={in_component}: nothing changed"
+        );
+    }
+}
+
+/// A neighbor push the round cannot follow but a plain push can do is
+/// accepted without an error: the round becomes ordinary geometry.
+#[test]
+#[cfg(hew_preview)]
+fn a_neighbor_push_the_round_cannot_follow_is_accepted_as_a_plain_push() {
+    for in_component in [false, true] {
+        let mut doc = Document::new();
+        let (mut conn, id) = box_in_connection(&mut doc);
+        if in_component {
+            call_ok(
+                &mut conn,
+                &mut doc,
+                3,
+                "hew.component.create",
+                json!({ "members": [id.clone()] }),
+            );
+        }
+        call_ok(
+            &mut conn,
+            &mut doc,
+            4,
+            "hew.solid.fillet",
+            json!({ "edges": [top_edge(&id)], "radius": 0.1, "propagate": "none" }),
+        );
+        // The top (0.5 high) pushed down to 0.05: thinner than the round.
+        let r = call_ok(
+            &mut conn,
+            &mut doc,
+            5,
+            "hew.solid.push_pull",
+            json!({ "face": { "object": id.clone(), "at": [0.5, 0.5, 0.5] }, "distance": -0.45 }),
+        );
+        assert_eq!(result_of(&r)["object_id"], json!(id));
+        assert!(
+            !the_blend(&doc, &id).is_some_and(|(_, intact)| intact),
+            "in_component={in_component}: the round is ordinary geometry now"
+        );
+        doc.object(object_of(&doc, &id))
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+}
+
+/// A blend facet has no fallback: when its edit fails, the blend cause is
+/// the refusal and nothing changes. Growing the round by 0.4 on a box
+/// 0.5 tall does not fit.
+#[test]
+#[cfg(hew_preview)]
+fn a_facet_pull_that_cannot_fit_refuses_with_the_blend_cause_and_changes_nothing() {
+    for in_component in [false, true] {
+        let mut doc = Document::new();
+        let (mut conn, id) = box_in_connection(&mut doc);
+        if in_component {
+            call_ok(
+                &mut conn,
+                &mut doc,
+                3,
+                "hew.component.create",
+                json!({ "members": [id.clone()] }),
+            );
+        }
+        call_ok(
+            &mut conn,
+            &mut doc,
+            4,
+            "hew.solid.fillet",
+            json!({ "edges": [top_edge(&id)], "radius": 0.1, "propagate": "none" }),
+        );
+        let at = facet_point(&doc, &id);
+        let before = doc.save();
+        let d = refusal_of(call(
+            &mut conn,
+            &mut doc,
+            5,
+            "hew.solid.push_pull",
+            json!({ "face": { "object": id.clone(), "at": at }, "distance": -0.4 }),
+        ));
+        assert_eq!(
+            d["refusal"], "radius_too_large",
+            "in_component={in_component}: {d}"
+        );
+        assert_eq!(
+            doc.save(),
+            before,
+            "in_component={in_component}: nothing changed"
+        );
+    }
+}
+
+/// A facet or a neighbor face outside the open group session refuses the
+/// session scope and nothing changes.
+#[test]
+#[cfg(hew_preview)]
+fn push_pull_beside_a_round_outside_the_open_group_session_refuses_the_scope() {
+    for facet in [true, false] {
+        let mut doc = Document::new();
+        let inside = build_box(&mut doc);
+        let outside = build_box(&mut doc);
+        doc.transform_object(
+            outside,
+            &kernel::Transform::translation(Vec3::new(3.0, 0.0, 0.0)),
+        )
+        .unwrap();
+        let (group, _) = doc.group_nodes(&[kernel::NodeId::Object(inside)]).unwrap();
+        let mut conn = Connection::new(Grant::core(), "test");
+        hello_attach(&mut conn, &mut doc);
+        let public = |doc: &Document, o: ObjectId| {
+            api::ids::public_id(
+                &kernel::EntityRef::Object(o),
+                doc.sid_of(&kernel::EntityRef::Object(o)).unwrap(),
+            )
+        };
+        let out_id = public(&doc, outside);
+        call_ok(
+            &mut conn,
+            &mut doc,
+            3,
+            "hew.solid.fillet",
+            json!({ "edges": [{ "object": out_id.clone(), "from": [3.0, 0.0, 0.5], "to": [4.0, 0.0, 0.5] }],
+                    "radius": 0.1, "propagate": "none" }),
+        );
+        doc.open_group_session(group).unwrap();
+        let at = if facet {
+            facet_point(&doc, &out_id)
+        } else {
+            [3.5, 0.5, 0.5]
+        };
+        let before = doc.save();
+        let r = call(
+            &mut conn,
+            &mut doc,
+            4,
+            "hew.solid.push_pull",
+            json!({ "face": { "object": out_id.clone(), "at": at }, "distance": 0.02 }),
+        );
+        assert!(r.error.is_some(), "facet={facet}: the push is out of scope");
+        let d = refusal_of(r);
+        assert_eq!(d["refusal"], "explode_session_scope", "facet={facet}: {d}");
+        assert_eq!(doc.save(), before, "facet={facet}: nothing changed");
+    }
 }

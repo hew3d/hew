@@ -52,14 +52,19 @@ describe('plugin sources', () => {
     for (const word of ['dangerouslySetInnerHTML', 'innerHTML', 'outerHTML', 'insertAdjacentHTML', '<object', '<embed']) {
       expect(frame.includes(word), word).toBe(false)
     }
-    // One srcdoc, from `realmSrcdoc`, whose only inputs are the policy, the
-    // committed boot script and a nonce it checks is 32 hex digits.
-    expect(frame.match(/\.srcdoc\s*=/g)).toHaveLength(1)
-    expect(frame).toContain('frame.srcdoc = realmSrcdoc(nonce)')
-    const body = /export function realmSrcdoc\(nonce: string\): string \{([\s\S]*?)\n\}/.exec(frame)?.[1] ?? ''
+    // Every srcdoc is `realmSrcdoc`'s, one for the background and at most
+    // one for a surface. Its only inputs are the policy, the committed boot
+    // script, a nonce it checks is 32 hex digits, and the realm kind, which
+    // it checks is one of two words.
+    const assigned = [...frame.matchAll(/\.srcdoc\s*=\s*([^\n]+)/g)].map((m) => m[1].trim())
+    expect(assigned.length).toBeGreaterThanOrEqual(1)
+    expect(assigned.length).toBeLessThanOrEqual(2)
+    for (const value of assigned) expect(value).toMatch(/^realmSrcdoc\(nonce(, ('surface'|'background'|kind))?\)$/)
+    const body = /export function realmSrcdoc\([^)]*\): string \{([\s\S]*?)\n\}/.exec(frame)?.[1] ?? ''
     expect(body).toContain("if (!/^[0-9a-f]{32}$/.test(nonce)) throw")
     const interpolated = [...body.matchAll(/\$\{([^}]+)\}/g)].map((m) => m[1])
-    expect(interpolated.sort()).toEqual(['BOOT_SOURCE', 'REALM_CSP', 'nonce'])
+    expect(interpolated.filter((x) => x !== 'kind').sort()).toEqual(['BOOT_SOURCE', 'REALM_POLICY[kind]', 'nonce'])
+    if (interpolated.includes('kind')) expect(body).toMatch(/kind !== 'background' && kind !== 'surface'\)\s*\{?\s*throw/)
     expect(frame).toContain("frame.setAttribute('sandbox', 'allow-scripts')")
   })
 })

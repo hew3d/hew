@@ -18,12 +18,73 @@ import { pumpEvents, setPumpDocumentId } from '../api/eventPump'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { ForwardRequestJson } from '../api/dispatchResult'
 import type { Scene } from '../wasm/loader'
-import { createPluginHost, DEFAULT_TIMINGS, MAX_FORWARD_TIMEOUT_MS, MAX_PENDING_BUS, type HostScheduler, type HostTimings, forwardTimeoutMs, packagePath, readForwardReply, type HostEnv, type PluginHost, type PortLike, type RealmChannel } from './hostCore'
+import type { UnitsState } from '../units/unitsApi'
+import { createPluginHost, DEFAULT_TIMINGS, FOCUS_GRACE_MS, FOCUS_THEFT_REASON, FOCUS_THEFTS_TO_STOP, FOCUS_POINTER_MS, MAX_FORWARD_TIMEOUT_MS, MAX_PENDING_BUS, surfaceKeyPlatform, type HostScheduler, type HostTimings, forwardTimeoutMs, packagePath, readForwardReply, type FocusEntry, type HostEnv, type PluginHost, type PortLike, type RealmChannel, type SurfaceChannel } from './hostCore'
 import type { PluginStorageBackend } from './storageBackend'
+import type { ForwardedKey } from '../keymap/forwarded'
 import type { PluginStoreAccess } from './storeAccess'
 import type { DevChange, Installed, Listed, PluginManifest } from './types'
 import { PluginError } from './pluginError'
 import { compareCodePoints } from './pluginText'
+import { webGrantDecider } from './grantSheet'
+import { createContributionStore, type ContributionStore } from './contributionStore'
+import type { WhenContext } from './when'
+import { ALL_PURE_READ, NOT_ALL_PURE_READ, refreshCounts, transactAnswer, transactFrame } from '../test/pureReadCases'
+
+// ------------------------------------------------- the seam of `hew.ui.*`
+// What the host asks of the window it runs in. These shapes are the
+// contract between the host and the window's own components; hostCore.ts
+// declares them, and these copies pin them.
+
+/** What comes beside a toast's text: who it is from (shown by the window
+ *  as a name), how grave it is, and its one button. */
+type ToastOptions = { from?: string; kind?: 'info' | 'warning' | 'error'; action?: { label: string; run(): void } }
+
+interface AskRequest {
+  plugin: string
+  pluginName: string
+  title: string
+  fields: { id: string; kind: string; label: string; default?: unknown; options?: string[]; min?: number; max?: number; step?: number; placeholder?: string }[]
+  /** `[accept, cancel]`, or null for Hew's own. */
+  buttons: [string, string] | null
+}
+type AskAnswer = { values: Record<string, unknown> } | { cancelled: true }
+interface OpenUrlRequest {
+  plugin: string
+  pluginName: string
+  url: string
+}
+interface PluginSheets {
+  ask(request: AskRequest, signal: AbortSignal): Promise<AskAnswer>
+  /** Resolves true when the person chose to open it (the sheet opened it,
+   *  inside that click). */
+  openUrl(request: OpenUrlRequest, signal: AbortSignal): Promise<boolean>
+}
+interface PluginWindowRow {
+  plugin: string
+  window: string
+  pluginName: string
+  title: string
+  state: 'starting' | 'running' | 'stopped' | 'blocked'
+  blocked: 'needs_developer_mode' | 'needs_review' | 'folder_missing' | 'main_missing' | null
+  /** Why a stopped window's plugin stopped, where the notice says so (R50). */
+  notice?: string
+}
+type WindowChange = { size?: 'default' | [number, number]; position?: 'center' | [number, number]; title?: string }
+interface PluginWindowLayer {
+  /** Every open window of every plugin, after each change. */
+  show(windows: PluginWindowRow[]): void
+  focus(plugin: string, window: string): void
+  set(plugin: string, window: string, change: WindowChange): void
+}
+type RestartingHost = { restartPlugin(id: string): Promise<void> }
+
+/** The installer the web decider writes through, where a test gives one. */
+const webInstaller = vi.hoisted(() => ({ current: null as unknown }))
+vi.mock('./installer', async (original) => {
+  const real = await original<typeof import('./installer')>()
+  return { ...real, pluginInstaller: () => webInstaller.current ?? real.pluginInstaller() }
+})
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const ID = 'com.example.hello'
@@ -34,6 +95,37 @@ interface Decl {
   id: string
   class: 'read_only' | 'mutating'
   timeout_ms?: number
+}
+
+/** The keys each `hew.ui.*` command takes (required ones first), and how
+ *  many are required: enough of the kernel's checks to tell a refused frame
+ *  from one that reaches a host. */
+const UI_PARAMS: Record<string, [number, string[]]> = {
+  'hew.ui.toast': [1, ['text', 'kind']],
+  'hew.ui.open': [1, ['window', 'params']],
+  'hew.ui.close': [1, ['window']],
+  'hew.ui.window.set': [1, ['window', 'size', 'position', 'title']],
+  'hew.ui.window.focus': [1, ['window']],
+  'hew.ui.ask': [2, ['title', 'fields', 'buttons']],
+  'hew.ui.open_url': [1, ['url']],
+}
+
+function uiParamsFit(method: string, params: unknown): boolean {
+  const spec = UI_PARAMS[method]
+  if (spec === undefined || typeof params !== 'object' || params === null) return false
+  const [required, keys] = spec
+  const given = params as Record<string, unknown>
+  if (Object.keys(given).some((k) => !keys.includes(k)) || keys.slice(0, required).some((k) => !(k in given))) return false
+  return method !== 'hew.ui.toast' || (typeof given.text === 'string' && given.text.length >= 1 && given.text.length <= 200)
+}
+
+/** The commands only the plugin host performs, and the permission each needs. */
+const HOST_IO: Record<string, string> = {
+  'hew.files.save_target': 'files',
+  'hew.files.write': 'files',
+  'hew.files.open': 'files',
+  'hew.clipboard.read_text': 'clipboard',
+  'hew.clipboard.write_text': 'clipboard',
 }
 
 /** Just enough of the kernel's dispatcher: hello, attach, a scene read,
@@ -62,6 +154,9 @@ function fakeScene() {
   const events: { conn: number; frame: string }[] = []
   let generation = 1
   const lifecycle: string[] = []
+  /** Each connection's open read scopes; a closed connection takes its own
+   *  with it. */
+  const readScopes = new Map<number, number>()
   const s = {
     docId: undefined as string | undefined,
     document_id: vi.fn((): string | undefined => s.docId),
@@ -122,6 +217,21 @@ function fakeScene() {
     }),
     api_connection_close: vi.fn((id: number) => {
       conns.delete(id)
+      readScopes.delete(id)
+    }),
+    /** Ends asked of an open connection that had no scope open. */
+    strayScopeEnds: [] as number[],
+    /** How many read scopes `id` holds; 0 for a closed connection. */
+    readScopeDepth: (id: number): number => readScopes.get(id) ?? 0,
+    api_connection_begin_read_scope: vi.fn((id: number) => {
+      if (!conns.has(id)) throw new Error('READ_SCOPE: unknown API connection')
+      readScopes.set(id, (readScopes.get(id) ?? 0) + 1)
+    }),
+    api_connection_end_read_scope: vi.fn((id: number) => {
+      if (!conns.has(id)) throw new Error('READ_SCOPE: unknown API connection')
+      const depth = readScopes.get(id) ?? 0
+      if (depth === 0) s.strayScopeEnds.push(id)
+      else readScopes.set(id, depth - 1)
     }),
     register_plugin_commands: vi.fn((id: string, json: string) => {
       registered.set(id, JSON.parse(json) as Decl[])
@@ -132,6 +242,7 @@ function fakeScene() {
     note_plugin_state: vi.fn((id: string, state: string, detail?: string) => {
       s.states.push([id, state, detail])
     }),
+    note_ui_event: vi.fn((_plugin: string, _event: string, _window: string, _reason?: string) => {}),
     api_dispatch: vi.fn((conn: number, frame: string) => s.run(conn, frame, null)),
     api_dispatch_in_forward: vi.fn((conn: number, token: bigint, frame: string) => s.run(conn, frame, Number(token))),
     run(conn: number, frame: string, stamp: number | null): string | undefined {
@@ -143,6 +254,10 @@ function fakeScene() {
         return reply({ error: { code: -32000, message: 'refused', data: { refusal: 'document_busy' } } })
       }
       if (req.method === 'hew.meta.hello' || req.method === 'hew.doc.attach') return reply({ result: {} })
+      // The kernel's read scope (crates/api/src/dispatch.rs): inside one,
+      // nothing that changes the document runs.
+      const scopeRefused = () => reply({ error: { code: -32001, message: 'this command is not available while serving a read-only command', data: { refusal: 'read_only_forward' } } })
+      if ((readScopes.get(conn) ?? 0) > 0 && req.method === 'hew.tag.create') return scopeRefused()
       if (req.method === 'hew.doc.save') {
         const c = conns.get(conn)!
         if (c.plugin !== null && !(c.permissions ?? []).includes('documents.save')) {
@@ -170,6 +285,25 @@ function fakeScene() {
       if (req.method === 'hew.permissions.request') {
         return reply({ error: { code: -32000, message: 'refused', data: { refusal: 'host_capability_missing' } } })
       }
+      // The kernel's `hew.ui.*` (crates/api/src/commands/ui.rs): the params
+      // are checked, then there is no host to show anything.
+      if (req.method.startsWith('hew.ui.')) {
+        if (!uiParamsFit(req.method, req.params)) return reply({ error: { code: -32602, message: 'invalid params' } })
+        return reply({ error: { code: -32000, message: 'refused', data: { refusal: 'host_capability_missing', failed_index: 0, failed_method: req.method, detail: {}, explanation: 'Not here.' } } })
+      }
+      // The files and clipboard commands, as the kernel answers them: a
+      // plugin without the permission is refused, and anyone who reaches
+      // the kernel is told the host must do it, a one-command transaction
+      // included.
+      const hostIo = req.method === 'hew.doc.transact' ? (req.params as { commands?: { method: string }[] } | undefined)?.commands?.[0]?.method : req.method
+      const hostIoPermission = HOST_IO[hostIo ?? '']
+      if (hostIoPermission !== undefined) {
+        const c = conns.get(conn)!
+        if (c.plugin !== null && !(c.permissions ?? []).includes(hostIoPermission)) {
+          return reply({ error: { code: -32001, message: 'not permitted', data: { method: hostIo, permission: hostIoPermission } } })
+        }
+        return reply({ error: { code: -32000, message: 'refused', data: { refusal: 'host_capability_missing' } } })
+      }
       if (req.method === 'hew.query.scene') return reply({ result: { tree: [{ kind: 'object' }, { kind: 'object' }], generation } })
       if (req.method === 'hew.tag.create') {
         generation++
@@ -182,6 +316,7 @@ function fakeScene() {
       for (const [plugin, decls] of registered) {
         const decl = decls.find((d) => `${plugin}.${d.id}` === method)
         if (decl === undefined) continue
+        if ((readScopes.get(conn) ?? 0) > 0 && decl.class === 'mutating') return scopeRefused()
         const token = nextToken++
         pending.set(`${conn}:${token}`, { requestId: req.id, mutating: decl.class === 'mutating', plugin, method })
         return JSON.stringify({
@@ -252,6 +387,18 @@ function fakeScene() {
 
 type FakeScene = ReturnType<typeof fakeScene>
 
+const isBuffer = (v: unknown): v is ArrayBuffer => Object.prototype.toString.call(v) === '[object ArrayBuffer]'
+
+/** The same bytes in a buffer of this environment's own `ArrayBuffer`.
+ *  Under jsdom, what `structuredClone` and `TextEncoder` make belongs to
+ *  Node's realm and fails `instanceof`, which no browser's message does. */
+function ownBuffer(buffer: ArrayBuffer): ArrayBuffer {
+  if (buffer instanceof ArrayBuffer) return buffer
+  const own = new ArrayBuffer((buffer as ArrayBuffer).byteLength)
+  new Uint8Array(own).set(new Uint8Array(buffer))
+  return own
+}
+
 function manifest(over: Partial<Record<string, unknown>> = {}): PluginManifest {
   return {
     id: ID,
@@ -288,7 +435,15 @@ interface Harness {
   scene: FakeScene
   host: PluginHost
   env: HostEnv
-  realms: { channel: RealmChannel; toRealm: HostToRealm[]; send(data: unknown, ports?: MessagePort[]): void; silent: boolean }[]
+  realms: { channel: RealmChannel; toRealm: HostToRealm[]; send(data: unknown, ports?: MessagePort[]): void; silent: boolean; transfers: { message: Wire; transfer: Transferable[] }[] }[]
+  /** The surface frames made, in order. */
+  surfaces: FakeSurface[]
+  /** The keys the host handed to the keymap, in order, each with whether
+   *  Undo and Redo were allowed. */
+  keys: { key: ForwardedKey; allowHistory: boolean }[]
+  /** What happened to realm ports and surface frames, in one order:
+   *  `realm0:<t>`, `surface0:<t>`, `surface0:remove`. */
+  trail: string[]
   list: Listed[]
   changed(): void
   storageChanged(id: string, keys: string[], scope?: 'plugin' | 'document', documentId?: string | null): void
@@ -299,12 +454,41 @@ interface Harness {
   stored: Map<string, string>
   storage: PluginStorageBackend
   toasts: string[]
+  /** Each toast with what came beside its text. */
+  toastCalls: { message: string; options: ToastOptions | undefined }[]
   logs: string[]
   setMain(main: Main): void
   grantCalls: [string, string, string][]
   /** The `viewer` flag of each grant built, in order. */
   viewerCalls: boolean[]
   bridge: LiveBridgeDeps
+}
+
+/** A message of any of the plugin protocols, as the fakes record it. */
+type Wire = { t: string; [key: string]: unknown }
+
+/** A surface frame after its handshake: the host's end of its one port. No
+ *  page runs in it; a test says what the boot script would send. */
+interface FakeSurface {
+  info: { plugin: string; window: string; title: string }
+  channel: SurfaceChannel
+  /** What the host posted, with each message's transfer list. */
+  posted: { message: Wire; transfer: Transferable[] }[]
+  /** Whether pings are answered. */
+  answers: boolean
+  removed: boolean
+  /** Whether the frame is the page's focused element. */
+  focused: boolean
+  /** How often the host took the focus away from it. */
+  blurred: number
+  /** How often the host put the focus back where it was (R40). */
+  restored: number
+  /** The focus comes into the frame from the page: by a Tab there (true or
+   *  'tab'), by Hew's own code ('host'), or with neither (the default). */
+  focusIn(how?: boolean | FocusEntry): void
+  send(data: unknown, ports?: MessagePort[]): void
+  /** The frame element loads a second document. */
+  loadAgain(): void
 }
 
 const flush = async (n = 20): Promise<void> => {
@@ -341,9 +525,14 @@ interface HarnessOpts {
   sched?: HostScheduler
   platform?: 'desktop' | 'web' | 'shop'
   /** Stands in for the store's read of a package file. */
-  readFile?: (id: string, path: string) => Promise<ArrayBuffer>
+  readFile?: (id: string, path: string, maxBytes?: number) => Promise<ArrayBuffer>
   /** Runs before a realm frame answers. */
   beforeOpen?: () => Promise<void>
+  /** Runs before a surface frame answers; a rejection is a frame that
+   *  never completed its handshake. */
+  beforeSurface?: () => Promise<void>
+  /** An environment with no keymap to hand a window's keys to. */
+  noKeymap?: boolean
   /** The shell's developer mode; none (as on the web) when absent. */
   devMode?: () => Promise<boolean>
   /** The person's answers to permission requests. */
@@ -356,6 +545,15 @@ interface HarnessOpts {
   documentId?: string | null
   report?: HostEnv['report']
   console?: HostEnv['console']
+  /** The contributions store the host writes. */
+  contributions?: ContributionStore
+  sweepUiState?: HostEnv['sweepUiState']
+  /** More of `HostEnv`, laid over the harness's own. */
+  env?: Record<string, unknown>
+  /** The effects behind `hew.files.*` and `hew.clipboard.*`. */
+  effects?: Record<string, unknown>
+  /** The Units setting the host passes to realms. */
+  units?: Pick<HostEnv, 'units' | 'onUnitsChange'>
 }
 
 function harness(opts: HarnessOpts = {}): Harness {
@@ -367,15 +565,19 @@ function harness(opts: HarnessOpts = {}): Harness {
   let onDev: ((change: DevChange) => void) | null = null
   const stored = new Map<string, string>()
   const toasts: string[] = []
+  const toastCalls: Harness['toastCalls'] = []
   const logs: string[] = []
   const grantCalls: [string, string, string][] = []
   const viewerCalls: boolean[] = []
   const realms: Harness['realms'] = []
+  const surfaces: FakeSurface[] = []
+  const trail: string[] = []
+  const keys: Harness['keys'] = []
   const h = {} as Harness
   const store: PluginStoreAccess = {
     list: async () => h.list,
     // The main script is the plugin's id, so the realm knows whose it runs.
-    readFile: (id, path) => (opts.readFile ?? (async (i: string) => new TextEncoder().encode(i).buffer as ArrayBuffer))(id, path),
+    readFile: (id, path, maxBytes) => (opts.readFile ?? (async (i: string) => new TextEncoder().encode(i).buffer as ArrayBuffer))(id, path, maxBytes),
     onChanged: (fn) => {
       onChanged = fn
       return () => (onChanged = null)
@@ -445,16 +647,25 @@ function harness(opts: HarnessOpts = {}): Harness {
     ...(opts.grants === undefined ? {} : { grants: opts.grants }),
     ...(opts.report === undefined ? {} : { report: opts.report }),
     ...(opts.console === undefined ? {} : { console: opts.console }),
+    ...(opts.contributions === undefined ? {} : { contributions: opts.contributions }),
+    ...(opts.sweepUiState === undefined ? {} : { sweepUiState: opts.sweepUiState }),
+    ...(opts.effects ?? {}),
+    ...(opts.units ?? {}),
     async openRealm(code) {
       await opts.beforeOpen?.()
       const pluginId = new TextDecoder().decode(code)
-      const entry = { toRealm: [] as HostToRealm[], silent: false } as Harness['realms'][number]
+      const entry = { toRealm: [] as HostToRealm[], silent: false, transfers: [] } as unknown as Harness['realms'][number]
+      const index = realms.length
       let hostPort: PortLike
       // The realm side: the real runtime, its messages cloned to the host.
       const rt = createRuntime({
-        post: (m) => {
+        post: (m: unknown, transfer?: Transferable[]) => {
           if (entry.silent) return
-          queueMicrotask(() => hostPort.onmessage?.({ data: structuredClone(m), ports: [] } as unknown as MessageEvent))
+          // Cloned as the runtime posts it, so a transferred buffer is
+          // gone from the realm the moment the call returns.
+          const data = structuredClone(m, transfer === undefined ? undefined : { transfer }) as { bytes?: unknown }
+          if (isBuffer(data.bytes)) data.bytes = ownBuffer(data.bytes)
+          queueMicrotask(() => hostPort.onmessage?.({ data, ports: [] } as unknown as MessageEvent))
         },
         console: { log: () => {}, info: () => {}, warn: () => {}, error: () => {} },
         now: () => Date.now(),
@@ -462,8 +673,10 @@ function harness(opts: HarnessOpts = {}): Harness {
       ;(opts.mains?.[pluginId] ?? main)(rt.hew, HewRefusal)
       hostPort = {
         onmessage: null,
-        postMessage: (m: unknown) => {
+        postMessage: (m: unknown, transfer: Transferable[] = []) => {
           entry.toRealm.push(m as HostToRealm)
+          entry.transfers.push({ message: m as Wire, transfer })
+          trail.push(`realm${index}:${(m as Wire).t}`)
           const copy = structuredClone(m)
           queueMicrotask(() => {
             if (!entry.silent || (copy as { t: string }).t !== 'ping') rt.receive(copy)
@@ -477,15 +690,66 @@ function harness(opts: HarnessOpts = {}): Harness {
       realms.push(entry)
       return entry.channel
     },
-    toast: (m) => toasts.push(m),
+    async openSurface(info, onLoadAgain) {
+      await opts.beforeSurface?.()
+      const index = surfaces.length
+      const surface = { info, posted: [], answers: true, removed: false, focused: true, blurred: 0, restored: 0 } as unknown as FakeSurface
+      let onEnter: ((why: FocusEntry) => void) | null = null
+      const port: PortLike = {
+        onmessage: null,
+        postMessage: (m: unknown, transfer: Transferable[] = []) => {
+          const message = m as Wire
+          surface.posted.push({ message, transfer })
+          trail.push(`surface${index}:${message.t}`)
+          if (message.t === 'ping' && surface.answers) queueMicrotask(() => surface.send({ t: 'pong', n: message.n }))
+        },
+        close: () => {},
+      }
+      surface.channel = {
+        port,
+        focused: () => surface.focused && !surface.removed,
+        blur: () => {
+          surface.blurred++
+          surface.focused = false
+        },
+        onFocusEnter: (fn) => {
+          onEnter = fn
+        },
+        restoreFocus: () => {
+          surface.restored++
+          surface.focused = false
+        },
+        remove: vi.fn(() => {
+          if (!surface.removed) trail.push(`surface${index}:remove`)
+          surface.removed = true
+        }),
+      }
+      surface.send = (data, ports = []) => port.onmessage?.({ data, ports } as unknown as MessageEvent)
+      surface.focusIn = (how = false) => {
+        surface.focused = true
+        onEnter?.(how === true ? 'tab' : how === false ? 'page' : how)
+      }
+      surface.loadAgain = onLoadAgain
+      surfaces.push(surface)
+      return surface.channel
+    },
+    toast: (m: string, options?: ToastOptions) => {
+      toasts.push(m)
+      toastCalls.push({ message: m, options })
+    },
+    ...(opts.noKeymap === true ? {} : { forwardKey: (key: ForwardedKey, options: { allowHistory: boolean }) => void keys.push({ key, allowHistory: options.allowHistory }) }),
     log: (level, m) => logs.push(`${level}: ${m}`),
     locale: () => 'en',
     theme: () => 'dark',
   }
+  Object.assign(env, opts.env)
   Object.assign(h, {
     scene,
     env,
     realms,
+    surfaces,
+    keys,
+    trail,
     list: opts.list ?? [{ kind: 'installed', installed: installed(), manifest: manifest(), previous_version: null }],
     changed: () => onChanged?.(),
     storageChanged: (id: string, keys: string[], scope: 'plugin' | 'document' = 'plugin', documentId: string | null = null) => onStorage?.(id, keys, scope, documentId),
@@ -494,6 +758,7 @@ function harness(opts: HarnessOpts = {}): Harness {
     stored,
     storage,
     toasts,
+    toastCalls,
     logs,
     setMain: (m: Main) => (main = m),
     grantCalls,
@@ -976,9 +1241,11 @@ describe('the plugin host', () => {
     expect(h.host.states()[ID]).toBe('activated')
     h.list = [{ kind: 'installed', installed: installed({ optional_granted: [] }), manifest: manifest(), previous_version: null }]
     await h.host.sync()
-    expect(h.host.states()[ID]).toBe('enabled')
     expect(h.realms[0].toRealm.at(-1)).toEqual({ t: 'unload', reason: 'reload' })
-    await call(h, `${ID}.greet`)
+    // A permission was taken back from a running plugin: it starts again at
+    // once, with no command asking for it.
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    expect(h.realms).toHaveLength(2)
     expect(h.grantCalls.at(-1)).toEqual([ID, 'doc_1', '["model.read"]'])
   })
 
@@ -1699,6 +1966,15 @@ describe('the plugin host, at the edges of a command', () => {
     expect(push2).toHaveBeenCalledTimes(1)
   })
 
+  it('refuses a save document_busy, undispatched, while a .skp open is stepping', async () => {
+    h = harness()
+    h.bridge.isOpeningDocument = () => true
+    await h.host.sync()
+    const reply = await call(h, 'hew.doc.save', { return_bytes: true })
+    expect(reply.error).toMatchObject({ code: -32000, data: { refusal: 'document_busy' } })
+    expect(h.scene.api_dispatch.mock.calls.some(([, f]) => String(f).includes('hew.doc.save'))).toBe(false)
+  })
+
   describe('storage written behind', () => {
     /** A store whose writes of `held` wait until released. */
     function slowStore(h: Harness, held: string): () => void {
@@ -1776,29 +2052,43 @@ describe('the plugin host, at the edges of a command', () => {
           reads.push(path)
           open++
           most = Math.max(most, open)
-          await new Promise((r) => setTimeout(r, 1))
+          // A read that takes a while: a few microtask yields, so two reads
+          // would overlap if the host let them. No timer.
+          for (let i = 0; i < 4; i++) await Promise.resolve()
           open--
           if (!(path in sizes)) throw new Error('no such file')
           return new ArrayBuffer(sizes[path])
         },
       }
     }
+    // The host's clock is the test's: the one-second bound on bytes moves
+    // only when a test moves it. Nothing here waits on a timer.
+    let clock = 0
+    beforeEach(() => {
+      clock = 0
+    })
+    const clocked = (): HostScheduler => ({ now: () => clock, later: (fn) => queueMicrotask(fn) })
+    /** Lets the host's queued work run, microtasks only, until `ready`. */
+    const settled = async (ready: () => boolean): Promise<void> => {
+      for (let i = 0; i < 10_000 && !ready(); i++) await Promise.resolve()
+      expect(ready()).toBe(true)
+    }
     const filesReply = (h: Harness, id: number) =>
       h.realms[0].toRealm.find((m) => m.t === 'files' && m.id === id) as Extract<HostToRealm, { t: 'files' }> | undefined
 
     it('reads a path named many times once', async () => {
       const files = sizedFiles({ 'a.bin': 1024 })
-      h = harness({ readFile: files.readFile })
+      h = harness({ readFile: files.readFile, sched: clocked() })
       await h.host.sync()
       await call(h, `${ID}.greet`)
       h.realms[0].send({ t: 'files', id: 900, paths: Array.from({ length: 16 }, () => 'a.bin') })
-      await vi.waitFor(() => expect(filesReply(h, 900)).toBeDefined())
+      await settled(() => filesReply(h, 900) !== undefined)
       expect(files.reads).toEqual(['a.bin'])
       expect(filesReply(h, 900)!.entries.map((e) => e.path)).toEqual(['a.bin'])
       expect(filesReply(h, 900)!.missing).toEqual([])
       // Every path named is answered once, a missing one included.
       h.realms[0].send({ t: 'files', id: 901, paths: ['nope.bin', 'a.bin', 'nope.bin', 'a.bin'] })
-      await vi.waitFor(() => expect(filesReply(h, 901)).toBeDefined())
+      await settled(() => filesReply(h, 901) !== undefined)
       expect(filesReply(h, 901)!.entries.map((e) => e.path)).toEqual(['a.bin'])
       expect(filesReply(h, 901)!.missing).toEqual(['nope.bin'])
       expect(h.host.states()[ID]).toBe('activated')
@@ -1812,7 +2102,7 @@ describe('the plugin host, at the edges of a command', () => {
           // fault in serving a file request.
           now: () => {
             if (failFiles && (new Error().stack ?? '').includes('filesReadLastSecond')) throw new Error('boom')
-            return Date.now()
+            return clock
           },
           later: (fn) => queueMicrotask(fn),
         },
@@ -1821,7 +2111,7 @@ describe('the plugin host, at the edges of a command', () => {
       await call(h, `${ID}.greet`)
       failFiles = true
       h.realms[0].send({ t: 'files', id: 905, paths: ['a.bin', 'b.bin', 'a.bin'] })
-      await vi.waitFor(() => expect(filesReply(h, 905)).toBeDefined())
+      await settled(() => filesReply(h, 905) !== undefined)
       expect(filesReply(h, 905)).toMatchObject({ entries: [], missing: ['a.bin', 'b.bin'] })
       expect(h.logs.some((l) => l.includes('a file request from'))).toBe(true)
       expect(h.host.states()[ID]).toBe('activated')
@@ -1829,14 +2119,14 @@ describe('the plugin host, at the edges of a command', () => {
 
     it('bounds the bytes of one request and of one second, serves requests one at a time, and answers the rest missing', async () => {
       const files = sizedFiles({ 'a.bin': 40 * MiB, 'b.bin': 40 * MiB, 'c.bin': 40 * MiB, 'd.bin': 40 * MiB })
-      h = harness({ readFile: files.readFile })
+      h = harness({ readFile: files.readFile, sched: clocked() })
       await h.host.sync()
       await call(h, `${ID}.greet`)
       h.realms[0].send({ t: 'files', id: 901, paths: ['a.bin', 'b.bin'] })
       h.realms[0].send({ t: 'files', id: 902, paths: ['c.bin'] })
       h.realms[0].send({ t: 'files', id: 903, paths: ['d.bin'] })
       h.realms[0].send({ t: 'files', id: 904, paths: ['a.bin'] })
-      await vi.waitFor(() => expect(filesReply(h, 904)).toBeDefined())
+      await settled(() => filesReply(h, 904) !== undefined)
       // One request carries at most 64 MiB: a, not b.
       expect(filesReply(h, 901)!.entries.map((e) => e.path)).toEqual(['a.bin'])
       expect(filesReply(h, 901)!.missing).toEqual(['b.bin'])
@@ -2082,22 +2372,7 @@ describe('the plugin host, a folder plugin', () => {
       notCrashed(h)
     })
 
-    it('does not start again after a stop that was not a folder refresh: a grant change, or developer mode off', async () => {
-      h = harness({ list: folder(), devMode: async () => true })
-      await h.host.sync()
-      await call(h, `${ID}.greet`)
-      // The person narrowed the grant: the plugin is rebuilt, not running.
-      h.list = folder({ grant: [] })
-      h.changed()
-      await flush(60)
-      expect(h.host.states()[ID]).toBe('enabled')
-      // A later save in its folder reloads it, but it was not running.
-      h.devChanged(unchanged)
-      await flush(60)
-      expect(h.host.states()[ID]).toBe('enabled')
-      expect(h.realms).toHaveLength(1)
-      h.host.dispose()
-
+    it('does not start again after a stop that was not a folder refresh: developer mode off', async () => {
       let on = true
       h = harness({ list: folder(), devMode: async () => on })
       await h.host.sync()
@@ -2573,6 +2848,358 @@ describe('the plugin host, idle unload', () => {
   })
 })
 
+// ------------------------------------ an event while a realm unloads
+
+describe('the plugin host, an event while a realm unloads for idleness', () => {
+  let h: Harness
+  let release: ReturnType<typeof gate<void>>
+  /** What the plugin's own `document_changed` and `selection_changed`
+   *  listeners heard, in every realm. */
+  let seen: string[]
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+    release = gate()
+    seen = []
+  })
+  afterEach(() => {
+    release.open()
+    h?.host.dispose()
+    setBusy(null)
+  })
+
+  const slow = { pingMs: 10, idleMs: 150, drainMs: 5_000, eventStartMs: 20 }
+
+  /** Records what it hears, and does not finish unloading until
+   *  `release` opens (the SDK itself gives up after 1.5 s). */
+  const lingering: Main = (hew) => {
+    hew.commands.handle('greet', () => 'hi')
+    for (const name of ['document_changed', 'selection_changed']) {
+      hew.events.on(name, (p) => seen.push(`${name}:${(p as { n: number }).n}`))
+    }
+    hew.lifecycle.on('unload', () => release.promise)
+  }
+
+  /** Another command takes the document, and gives it back. */
+  const holdDocument = (): void => {
+    h.scene.compounds.push({ kernel: 1n, forward: 999 })
+    setBusy({ plugin: 'someone.else', label: null, startedAt: 0, cancel: () => {} })
+  }
+  const freeDocument = (): void => {
+    h.scene.compounds.splice(0)
+    setBusy(null)
+  }
+
+  /** Every event frame sent to any realm, in order. */
+  const delivered = (): string[] => h.realms.flatMap((_, i) => eventsSent(h, i))
+  const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 3_000, interval: 5 })
+
+  /** A plugin started by a command, with its listener's events in the
+   *  manifest. */
+  async function running(opts: HarnessOpts = {}): Promise<void> {
+    h = harness({ list: listed({}, onEvent()), main: lingering, timings: slow, ...opts })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    await flush(20)
+  }
+
+  const draining = (): Promise<void> => until(() => expect(sent(h, 0, 'unload')).toEqual([{ t: 'unload', reason: 'idle' }]))
+
+  it('starts the plugin again for it and delivers it once; the draining realm is not sent it', async () => {
+    await running()
+    await draining()
+    emitAndPump(h, 'document_changed', 1)
+    await flush(40)
+    expect(eventsSent(h, 0)).toEqual([])
+    release.open()
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    expect((h.realms[1].toRealm[0] as { activation: string }).activation).toBe('event')
+    expect(pluginConns(h)).toHaveLength(1)
+    expect(h.host.listening()).toEqual([])
+    await wait(60)
+    expect(seen).toEqual(['document_changed:1'])
+    expect(delivered()).toEqual(['document_changed:1'])
+    expect(h.toasts).toEqual([])
+  })
+
+  it('keeps the order and delivers each once: one before the unload, two during it, one after', async () => {
+    await running()
+    emitAndPump(h, 'document_changed', 1)
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    await draining()
+    emitAndPump(h, 'document_changed', 2)
+    emitAndPump(h, 'document_changed', 3)
+    release.open()
+    await until(() => expect(h.realms).toHaveLength(2))
+    await until(() => expect(h.host.states()[ID]).toBe('activated'))
+    emitAndPump(h, 'document_changed', 4)
+    await until(() => expect(seen).toHaveLength(4))
+    await wait(60)
+    const all = [1, 2, 3, 4].map((n) => `document_changed:${n}`)
+    expect(seen).toEqual(all)
+    expect(eventsSent(h, 0)).toEqual(all.slice(0, 1))
+    expect(delivered()).toEqual(all)
+  })
+
+  it('delivers it once when the realm never says it unloaded and the drain time ends it', async () => {
+    await running({ timings: { ...slow, drainMs: 300 } })
+    await draining()
+    emitAndPump(h, 'document_changed', 1)
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    expect(eventsSent(h, 0)).toEqual([])
+    await wait(60)
+    expect(seen).toEqual(['document_changed:1'])
+    expect(delivered()).toEqual(['document_changed:1'])
+  })
+
+  it('waits out the least time between two event starts, and still delivers it once', async () => {
+    h = harness({ list: listed({}, onEvent()), main: lingering, timings: { ...slow, eventStartMs: 700 } })
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.host.listening()).toEqual([ID]))
+    const first = Date.now()
+    emitAndPump(h, 'document_changed', 1)
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    await draining()
+    emitAndPump(h, 'document_changed', 2)
+    release.open()
+    await until(() => expect(seen).toEqual(['document_changed:1', 'document_changed:2']))
+    expect(Date.now() - first).toBeGreaterThanOrEqual(690)
+    await wait(60)
+    expect(delivered()).toEqual(['document_changed:1', 'document_changed:2'])
+  })
+
+  it('starts the plugin once for an event and a command that both come during the drain', async () => {
+    await running()
+    await draining()
+    emitAndPump(h, 'document_changed', 1)
+    const reply = call(h, `${ID}.greet`)
+    await flush(40)
+    expect(h.realms).toHaveLength(1)
+    release.open()
+    expect((await reply).result).toBe('hi')
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    await wait(60)
+    expect(h.realms).toHaveLength(2)
+    expect(delivered()).toEqual(['document_changed:1'])
+  })
+
+  /**
+   * The document is held from before the realm has been idle long enough.
+   * A host may unload it all the same, or leave it until the document is
+   * free; either way each event is delivered once, and a realm that has
+   * been told to unload is sent none.
+   */
+  async function busyBeforeTheUnload(opts: HarnessOpts = {}): Promise<boolean> {
+    await running(opts)
+    holdDocument()
+    await wait(slow.idleMs + 150)
+    return sent(h, 0, 'unload').length > 0
+  }
+
+  it('delivers it once when the document is held as the unload begins and freed during the drain', async () => {
+    const unloading = await busyBeforeTheUnload()
+    emitAndPump(h, 'document_changed', 1)
+    await flush(40)
+    if (unloading) expect(eventsSent(h, 0)).toEqual([])
+    freeDocument()
+    await flush(40)
+    release.open()
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    await wait(60)
+    expect(seen).toEqual(['document_changed:1'])
+    expect(delivered()).toEqual(['document_changed:1'])
+  })
+
+  it('delivers it once when the document stays held until after the drain has ended', async () => {
+    const unloading = await busyBeforeTheUnload({ timings: { ...slow, drainMs: 250 } })
+    emitAndPump(h, 'document_changed', 1)
+    await flush(40)
+    if (unloading) expect(eventsSent(h, 0)).toEqual([])
+    // Past the drain time: the old realm is gone by now if it was unloading.
+    await wait(450)
+    freeDocument()
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    await wait(60)
+    expect(seen).toEqual(['document_changed:1'])
+    expect(delivered()).toEqual(['document_changed:1'])
+  })
+
+  it('delivers each once, in order, one while the document is held and one after it is freed, all during the drain', async () => {
+    const unloading = await busyBeforeTheUnload()
+    emitAndPump(h, 'document_changed', 1)
+    await flush(40)
+    freeDocument()
+    await flush(60)
+    emitAndPump(h, 'document_changed', 2)
+    await flush(40)
+    if (unloading) expect(eventsSent(h, 0)).toEqual([])
+    release.open()
+    await until(() => expect(seen).toHaveLength(2))
+    await wait(60)
+    expect(seen).toEqual(['document_changed:1', 'document_changed:2'])
+    expect(delivered()).toEqual(['document_changed:1', 'document_changed:2'])
+  })
+
+  // Only `contributes.events` names, with `on_event`, start a plugin or are
+  // listened for while it does not run.
+
+  it('does not start a plugin without on_event again for an event during the drain', async () => {
+    await running({ list: listed({}, { ...onEvent(), activation: ['on_command'] }) })
+    await draining()
+    emitAndPump(h, 'document_changed', 1)
+    await flush(40)
+    release.open()
+    await until(() => expect(h.realms[0].channel.remove).toHaveBeenCalled())
+    await wait(80)
+    expect(h.realms).toHaveLength(1)
+    expect(h.host.listening()).toEqual([])
+    expect(pluginConns(h)).toEqual([])
+    // It was not kept for a later start either.
+    await call(h, `${ID}.greet`)
+    await flush(40)
+    expect(eventsSent(h, 1)).toEqual([])
+  })
+
+  for (const busy of [false, true]) {
+    it(`neither starts the plugin for nor keeps an event its manifest does not list${busy ? ', with the document held' : ''}`, async () => {
+      const opts: HarnessOpts = { list: listed({ grant: ['model.read', 'view'] }, onEvent()) }
+      if (busy) await busyBeforeTheUnload(opts)
+      else {
+        await running(opts)
+        await draining()
+      }
+      emitAndPump(h, 'selection_changed', 1)
+      await flush(40)
+      if (busy) freeDocument()
+      release.open()
+      await until(() => expect(h.host.listening()).toEqual([ID]))
+      await wait(80)
+      expect(h.realms).toHaveLength(1)
+      expect(h.scene.conns.get(pluginConns(h)[0])?.subscriptions).toEqual(new Set(['document_changed']))
+      await call(h, `${ID}.greet`)
+      await flush(40)
+      expect(eventsSent(h, 1)).toEqual([])
+    })
+  }
+
+  it('hands the new realm the listed event only, when an unlisted one came during the drain too', async () => {
+    await running({ list: listed({ grant: ['model.read', 'view'] }, onEvent()) })
+    await draining()
+    emitAndPump(h, 'selection_changed', 1)
+    emitAndPump(h, 'document_changed', 2)
+    release.open()
+    await until(() => expect(h.realms).toHaveLength(2))
+    await until(() => expect(eventsSent(h, 1)).toEqual(['document_changed:2']))
+    await wait(60)
+    expect(eventsSent(h, 1)).toEqual(['document_changed:2'])
+    expect(seen.filter((e) => e.startsWith('document_changed'))).toEqual(['document_changed:2'])
+  })
+
+  it('drops the event, starts nothing and leaves no connection when the plugin is turned off during the drain', async () => {
+    await running()
+    await draining()
+    emitAndPump(h, 'document_changed', 1)
+    await flush(40)
+    h.list = listed({ enabled: false }, onEvent())
+    await h.host.sync()
+    release.open()
+    await wait(80)
+    expect(h.realms).toHaveLength(1)
+    expect(h.host.listening()).toEqual([])
+    expect(pluginConns(h)).toEqual([])
+  })
+})
+
+describe('the plugin host, an event after an idle-unloaded realm has gone, while the document is held', () => {
+  let h: Harness
+  let seen: string[]
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+    seen = []
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    h?.scene.compounds.splice(0)
+    setBusy(null)
+  })
+
+  /** Records what it hears; never answers the unload, so the drain time
+   *  ends it. */
+  const recording: Main = (hew) => {
+    hew.commands.handle('greet', () => 'hi')
+    hew.events.on('document_changed', (p) => seen.push(`document_changed:${(p as { n: number }).n}`))
+    hew.lifecycle.on('unload', () => new Promise<void>(() => {}))
+  }
+  const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 3_000, interval: 5 })
+
+  /** Runs the plugin, holds the document, and waits until its realm has
+   *  unloaded and gone with the document still held. */
+  async function goneWhileHeld(): Promise<void> {
+    h = harness({ list: listed({}, onEvent()), main: recording, timings: { pingMs: 10, idleMs: 150, drainMs: 200, eventStartMs: 20 } })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    await flush(20)
+    h.scene.compounds.push({ kernel: 1n, forward: 999 })
+    setBusy({ plugin: 'someone.else', label: null, startedAt: 0, cancel: () => {} })
+    await until(() => expect(sent(h, 0, 'unload')).toEqual([{ t: 'unload', reason: 'idle' }]))
+    await until(() => expect(h.realms[0].channel.remove).toHaveBeenCalled())
+    await flush(20)
+    // Nothing has taken its events over yet: the listener waits for the
+    // document, and no new realm was started.
+    expect(h.host.listening()).toEqual([])
+    expect(h.realms).toHaveLength(1)
+  }
+  const free = (): void => {
+    h.scene.compounds.splice(0)
+    setBusy(null)
+  }
+
+  it('keeps a connection subscribed for it, and delivers it once when the document is freed', async () => {
+    await goneWhileHeld()
+    expect(pluginConns(h).some((c) => h.scene.conns.get(c)?.subscriptions.has('document_changed') === true)).toBe(true)
+    emitAndPump(h, 'document_changed', 1)
+    await flush(40)
+    free()
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    await wait(60)
+    expect(seen).toEqual(['document_changed:1'])
+    expect(eventsSent(h, 0)).toEqual([])
+    expect(h.realms).toHaveLength(2)
+    expect(h.host.listening()).toEqual([])
+    expect(pluginConns(h)).toHaveLength(1)
+  })
+
+  it('delivers each once, in order, one while held and one after the document is freed', async () => {
+    await goneWhileHeld()
+    emitAndPump(h, 'document_changed', 1)
+    await flush(40)
+    free()
+    emitAndPump(h, 'document_changed', 2)
+    await until(() => expect(seen).toHaveLength(2))
+    emitAndPump(h, 'document_changed', 3)
+    await until(() => expect(seen).toHaveLength(3))
+    await wait(60)
+    expect(seen).toEqual(['document_changed:1', 'document_changed:2', 'document_changed:3'])
+    expect(h.realms).toHaveLength(2)
+    expect(pluginConns(h)).toHaveLength(1)
+  })
+
+  it('closes the kept connection once the listener subscribes, with nothing to deliver', async () => {
+    await goneWhileHeld()
+    free()
+    await until(() => expect(h.host.listening()).toEqual([ID]))
+    expect(pluginConns(h)).toHaveLength(1)
+    expect(h.scene.conns.get(pluginConns(h)[0])?.subscriptions).toEqual(new Set(['document_changed']))
+    emitAndPump(h, 'document_changed', 1)
+    await until(() => expect(seen).toEqual(['document_changed:1']))
+    await wait(60)
+    expect(seen).toEqual(['document_changed:1'])
+  })
+})
+
 describe('the plugin host, a grant widened while the plugin runs', () => {
   let h: Harness
   beforeEach((ctx) => {
@@ -2887,6 +3514,104 @@ describe('the plugin host, a plugin asking for permissions', () => {
     expect((await call(h, `${ID}.greet`, { ask: true })).result).toBe('request_declined')
   })
 
+  /** A decider that never answers by itself and keeps what it was handed. */
+  function waiting() {
+    const signals: (AbortSignal | undefined)[] = []
+    const answers: ((outcome: 'granted' | 'declined') => void)[] = []
+    const grants: NonNullable<HostEnv['grants']> = {
+      decide(_id: string, _add: string[], signal?: AbortSignal) {
+        signals.push(signal)
+        return new Promise((resolve) => answers.push(resolve))
+      },
+    }
+    return { grants, signals, answers }
+  }
+
+  it('cancels the question when nobody answered in time, and not before', async () => {
+    const d = waiting()
+    await start({ grants: d.grants, timings: { decisionMs: 200 } })
+    h.host.noteUserActivation(ID)
+    const reply = ask({ permissions: ['view'] })
+    await vi.waitFor(() => expect(d.signals).toHaveLength(1))
+    expect(d.signals[0]).toBeInstanceOf(AbortSignal)
+    expect(d.signals[0]!.aborted).toBe(false)
+    expect((await reply).error?.data?.refusal).toBe('request_declined')
+    expect(d.signals[0]!.aborted).toBe(true)
+  })
+
+  it('a no that arrives after the timeout starts no minute of refusals, and the next question has its own signal', async () => {
+    const d = waiting()
+    await start({ grants: d.grants, timings: { decisionMs: 100 } })
+    h.host.noteUserActivation(ID)
+    expect((await ask({ permissions: ['view'] })).error?.data?.refusal).toBe('request_declined')
+    d.answers[0]('declined')
+    await flush(20)
+    h.host.noteUserActivation(ID)
+    const second = ask({ permissions: ['view'] })
+    await vi.waitFor(() => expect(d.signals).toHaveLength(2))
+    expect(d.signals[1]).not.toBe(d.signals[0])
+    expect(d.signals[1]?.aborted).toBe(false)
+    await second
+  })
+
+  it('cancels the question when the plugin crashes while the person decides', async () => {
+    const d = waiting()
+    await start({ grants: d.grants })
+    h.host.noteUserActivation(ID)
+    void ask({ permissions: ['view'] })
+    await vi.waitFor(() => expect(d.signals).toHaveLength(1))
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await vi.waitFor(() => expect(d.signals[0]?.aborted).toBe(true))
+    expect(h.host.states()[ID]).toBe('crashed')
+  })
+
+  it('cancels the question when the plugin is reloaded while the person decides', async () => {
+    const d = waiting()
+    await start({ grants: d.grants })
+    h.host.noteUserActivation(ID)
+    void ask({ permissions: ['view'] })
+    await vi.waitFor(() => expect(d.signals).toHaveLength(1))
+    await h.host.reload(ID)
+    expect(d.signals[0]?.aborted).toBe(true)
+  })
+
+  it('cancels the question when the host goes away', async () => {
+    const d = waiting()
+    await start({ grants: d.grants })
+    h.host.noteUserActivation(ID)
+    void ask({ permissions: ['view'] })
+    await vi.waitFor(() => expect(d.signals).toHaveLength(1))
+    h.host.dispose()
+    expect(d.signals[0]?.aborted).toBe(true)
+  })
+
+  it("takes the web's sheet off the page at the timeout, and writes no grant", async () => {
+    const row = () => h.list[0] as Extract<Listed, { kind: 'installed' }>
+    const setGrant = vi.fn(async () => row().installed)
+    webInstaller.current = {
+      tier: 'web',
+      list: async () => h.list,
+      setGrant,
+      grantLines: async () => ({ added: [{ name: 'view', text: 'Follow the view' }], warnings: [] }),
+    }
+    const sheet = () => document.querySelector('[role="dialog"]')
+    try {
+      await start({ grants: webGrantDecider, timings: { decisionMs: 1_500 } })
+      h.host.noteUserActivation(ID)
+      const reply = ask({ permissions: ['view'] })
+      await vi.waitFor(() => expect(sheet()).not.toBeNull(), { timeout: 1_200, interval: 10 })
+      expect((await reply).error?.data?.refusal).toBe('request_declined')
+      await vi.waitFor(() => expect(sheet()).toBeNull())
+      expect(setGrant).not.toHaveBeenCalled()
+      expect(row().installed.optional_granted).toEqual([])
+    } finally {
+      // A sheet left open would block every later question in this file.
+      const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === 'Cancel')
+      cancel?.click()
+      webInstaller.current = null
+    }
+  })
+
   it('a decision that comes after the plugin stopped answers nobody and leaves nothing open', async () => {
     const wait = gate()
     const d = decider(() => 'granted', wait.promise)
@@ -2901,6 +3626,299 @@ describe('the plugin host, a plugin asking for permissions', () => {
     wait.open()
     await flush(60)
     expect(h.realms[0].toRealm.length).toBe(before)
+    expect(pluginConns(h)).toEqual([])
+  })
+})
+
+describe('the plugin host, a permission taken back from a running plugin', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    vi.useRealTimers()
+  })
+
+  const before: Partial<Installed> = { grant: ['model.read', 'view'], optional_granted: ['model.write'] }
+  const takeBacks: [string, Partial<Installed>, string[]][] = [
+    ['an optional permission', { optional_granted: [] }, ['model.read', 'view']],
+    ['a required permission', { grant: ['model.read'] }, ['model.read', 'model.write']],
+    ['one permission while another is added', { optional_granted: ['documents.save'] }, ['model.read', 'view', 'documents.save']],
+  ]
+
+  /** Not running again under the old grant: one connection of the plugin's,
+   *  holding exactly `names`. */
+  const holdsOnly = (h: Harness, names: string[]): void => {
+    const conns = pluginConns(h)
+    expect(conns).toHaveLength(1)
+    expect(h.scene.conns.get(conns[0])?.permissions).toEqual(names)
+  }
+
+  it.each(takeBacks)('restarts it at once on losing %s', async (_name, next, names) => {
+    h = harness({ list: listed(before) })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    const [oldConn] = pluginConns(h)
+    h.list = listed({ ...before, ...next })
+    h.changed()
+    // No command is called: the restart is the host's own.
+    await vi.waitFor(() => expect(h.realms).toHaveLength(2))
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    expect(sent(h, 0, 'unload')).toEqual([{ t: 'unload', reason: 'reload' }])
+    expect(h.realms[0].channel.remove).toHaveBeenCalled()
+    expect(h.scene.conns.has(oldConn)).toBe(false)
+    holdsOnly(h, names)
+    // The old realm never has its grant changed under it.
+    expect(sent(h, 0, 'grant')).toEqual([])
+    expect(h.scene.api_connection_set_grant).not.toHaveBeenCalled()
+    expect(h.toasts).toEqual([])
+    expect((await call(h, `${ID}.greet`)).result).toEqual({ greeting: 'Hello, Hew!' })
+    // A repeat notice restarts nothing.
+    h.changed()
+    await flush(60)
+    expect(h.realms).toHaveLength(2)
+  })
+
+  const sources: Installed['source'][] = [
+    { kind: 'file', name: 'hello.hewplugin' },
+    { kind: 'url', url: 'https://example.com/hello.hewplugin' },
+    { kind: 'git', url: 'https://example.com/hello.git', reference: 'main' },
+    { kind: 'index', id: 'main', url: 'https://example.com/index.json' },
+    { kind: 'dir', path: '/home/me/hello' },
+  ]
+
+  it.each(sources)('restarts it whatever it was installed from: $kind', async (source) => {
+    h = harness({ list: listed({ source }), devMode: async () => true })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    h.list = listed({ source, optional_granted: [] })
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.realms).toHaveLength(2))
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    holdsOnly(h, ['model.read'])
+  })
+
+  it('answers the command it was serving unavailable, and restarts', async () => {
+    h = harness({ main: (hew) => hew.commands.handle('greet', () => new Promise(() => {})) })
+    await h.host.sync()
+    const reply = call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    await flush(60)
+    h.list = listed({ optional_granted: [] })
+    h.changed()
+    expect((await reply).error?.data?.refusal).toBe('plugin_unavailable')
+    await vi.waitFor(() => expect(h.realms).toHaveLength(2))
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    holdsOnly(h, ['model.read'])
+    expect(h.scene.compounds).toEqual([])
+  })
+
+  it('restarts one that is still starting, under the narrower grant', async () => {
+    let taken = false
+    h = harness({
+      // The first start has built its grant; the realm is not open yet.
+      beforeOpen: async () => {
+        if (taken) return
+        taken = true
+        h.list = listed({ optional_granted: [] })
+        await h.host.sync()
+      },
+    })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    await flush(60)
+    holdsOnly(h, ['model.read'])
+    expect(h.grantCalls.map(([, , names]) => names)).toEqual(['["model.read","model.write"]', '["model.read"]'])
+  })
+
+  it('ends with the latest grant when more is taken back while it restarts', async () => {
+    h = harness({ list: listed(before) })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    h.list = listed({ ...before, optional_granted: [] })
+    await h.host.sync()
+    h.list = listed({ grant: ['model.read'], optional_granted: [] })
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    await flush(60)
+    holdsOnly(h, ['model.read'])
+    expect(h.toasts).toEqual([])
+  })
+
+  it('restarts one that starts with Hew once, not twice', async () => {
+    h = harness({ list: listed({ startup_allowed: true }, { activation: ['on_startup', 'on_command'] }) })
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    h.list = listed({ startup_allowed: true, optional_granted: [] }, { activation: ['on_startup', 'on_command'] })
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.realms).toHaveLength(2))
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    await flush(60)
+    expect(h.realms).toHaveLength(2)
+    holdsOnly(h, ['model.read'])
+  })
+})
+
+describe('the plugin host, a grant change to a plugin that is not running', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    vi.useRealTimers()
+  })
+
+  const before: Partial<Installed> = { grant: ['model.read', 'view'], optional_granted: ['model.write'] }
+  const changes: [string, Partial<Installed>][] = [
+    ['an optional permission added', { optional_granted: ['model.write', 'documents.save'] }],
+    ['a required permission added', { grant: ['model.read', 'view', 'documents.save'] }],
+    ['an optional permission taken back', { optional_granted: [] }],
+    ['a required permission taken back', { grant: ['model.read'] }],
+    ['one permission swapped for another', { optional_granted: ['documents.save'] }],
+  ]
+  const startup = { activation: ['on_startup', 'on_command'] }
+  const kinds: [string, Partial<Installed>, Partial<Record<string, unknown>>][] = [
+    ['started by a command', {}, {}],
+    ['started with Hew', { startup_allowed: true }, startup],
+    ['a folder', { source: { kind: 'dir', path: '/home/me/hello' } }, {}],
+  ]
+
+  /** Starts the plugin and makes it stop with an error. */
+  async function crashed(inst: Partial<Installed>, man: Partial<Record<string, unknown>>): Promise<void> {
+    h = harness({ list: listed(inst, man), devMode: async () => true })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('crashed'))
+  }
+
+  /** Stopped as it was: nothing started, registered or connected since. */
+  async function staysCrashed(): Promise<void> {
+    await flush(100)
+    expect(h.host.states()).toEqual({ [ID]: 'crashed' })
+    expect(h.realms).toHaveLength(1)
+    expect(h.scene.registered.has(ID)).toBe(false)
+    expect(pluginConns(h)).toEqual([])
+    expect(h.scene.states.at(-1)?.slice(0, 2)).toEqual([ID, 'crashed'])
+    expect(h.toasts).toHaveLength(1)
+    expect(await h.host.serve(forward(), new AbortController().signal)).toEqual({ failed: 'unavailable' })
+    await flush(60)
+    expect(h.realms).toHaveLength(1)
+  }
+
+  describe.each(kinds)('a crashed plugin, %s', (_kind, source, man) => {
+    it.each(changes)('stays crashed after %s', async (_name, next) => {
+      const inst = { ...before, ...source }
+      await crashed(inst, man)
+      h.list = listed({ ...inst, ...next }, man)
+      h.changed()
+      await h.host.sync()
+      await staysCrashed()
+    })
+  })
+
+  it('stays crashed through one grant change after another, and runs again once turned off and on', async () => {
+    const man = startup
+    const inst = { ...before, startup_allowed: true }
+    await crashed(inst, man)
+    for (const [, next] of changes) {
+      h.list = listed({ ...inst, ...next }, man)
+      await h.host.sync()
+      await staysCrashed()
+    }
+    h.list = listed({ ...inst, enabled: false }, man)
+    await h.host.sync()
+    h.list = listed({ ...inst, optional_granted: [] }, man)
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    expect(h.scene.registered.has(ID)).toBe(true)
+    expect(h.realms).toHaveLength(2)
+  })
+
+  it('a crashed folder plugin kept stopped by a grant change still comes back when its folder is saved', async () => {
+    const inst: Partial<Installed> = { ...before, source: { kind: 'dir', path: '/home/me/hello' } }
+    await crashed(inst, {})
+    h.list = listed({ ...inst, optional_granted: [] })
+    await h.host.sync()
+    await staysCrashed()
+    h.devChanged({ id: ID, manifest_changed: false, reason: null, problem: null })
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('enabled'))
+    expect(h.scene.registered.has(ID)).toBe(true)
+    expect((await call(h, `${ID}.greet`)).result).toEqual({ greeting: 'Hello, Hew!' })
+  })
+
+  it.each([
+    ['with a permission added', { optional_granted: ['model.write', 'documents.save'] }],
+    ['with the same permissions', {}],
+  ])('a crashed plugin installed again over the same version %s is rebuilt and runs', async (_name, next) => {
+    await crashed(before, {})
+    h.list = listed({ ...before, ...next, installed_at_ms: 999 })
+    h.changed()
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('enabled'))
+    expect(h.scene.registered.has(ID)).toBe(true)
+    expect((await call(h, `${ID}.greet`)).result).toEqual({ greeting: 'Hello, Hew!' })
+    expect(h.realms).toHaveLength(2)
+  })
+
+  it.each([
+    ['folder_missing', 'folder_missing'],
+    ['main_missing', 'package_path_invalid'],
+  ])('does not start a startup plugin a failed start left blocked (%s), after a permission is taken back', async (reason, refusal) => {
+    const inst: Partial<Installed> = { ...before, startup_allowed: true, source: { kind: 'dir', path: '/home/me/hello' } }
+    let missing = true
+    let reads = 0
+    h = harness({
+      list: listed(inst, startup),
+      devMode: async () => true,
+      readFile: async (id) => {
+        reads++
+        if (missing) throw new PluginError(refusal, 'gone')
+        return new TextEncoder().encode(id).buffer as ArrayBuffer
+      },
+    })
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.host.reasons()).toEqual({ [ID]: reason }))
+    missing = false
+    h.list = listed({ ...inst, optional_granted: [] }, startup)
+    await h.host.sync()
+    await flush(100)
+    expect(h.host.states()).toEqual({ [ID]: 'blocked' })
+    expect(h.realms).toHaveLength(0)
+    expect(reads).toBe(1)
+    // A saved folder still starts it, with the grant as it is now.
+    h.devChanged({ id: ID, manifest_changed: false, reason: null, problem: null })
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    expect(h.grantCalls.at(-1)?.[2]).toBe(JSON.stringify(['model.read', 'view']))
+  })
+
+  it.each(changes)('does not start one that never ran, after %s', async (_name, next) => {
+    h = harness({ list: listed(before) })
+    await h.host.sync()
+    h.list = listed({ ...before, ...next })
+    await h.host.sync()
+    await flush(100)
+    expect(h.host.states()).toEqual({ [ID]: 'enabled' })
+    expect(h.realms).toHaveLength(0)
+    expect(pluginConns(h)).toEqual([])
+  })
+
+  it.each(changes)('does not start one unloaded for being idle, after %s', async (_name, next) => {
+    h = harness({ list: listed(before), timings: { pingMs: 10, idleMs: 60, drainMs: 200 } })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(h.scene.states.at(-1)).toEqual([ID, 'unloaded', 'idle']))
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('enabled'))
+    h.list = listed({ ...before, ...next })
+    await h.host.sync()
+    await flush(100)
+    expect(h.host.states()).toEqual({ [ID]: 'enabled' })
+    expect(h.realms).toHaveLength(1)
     expect(pluginConns(h)).toEqual([])
   })
 })
@@ -3297,6 +4315,149 @@ describe('the plugin host, starting a plugin on an event', () => {
     expect(h.viewerCalls.length).toBeGreaterThanOrEqual(2)
     expect(h.viewerCalls.every((v) => v)).toBe(true)
     expect(h.scene.conns.get(pluginConns(h)[0])?.permissions).toEqual(['model.read'])
+  })
+})
+
+// ------------------------------------------------------------------- units
+
+/** The Units setting as the host reads it, changed by the test. */
+function fakeUnits() {
+  const listeners = new Set<() => void>()
+  let current: UnitsState = { format: 'mm', precision: 1, locale: 'de' }
+  return {
+    source: {
+      units: () => ({ ...current }),
+      onUnitsChange(fn: () => void) {
+        listeners.add(fn)
+        return () => {
+          listeners.delete(fn)
+        }
+      },
+    },
+    /** Takes `next` and tells every subscriber, changed or not. */
+    set(next: Partial<UnitsState> = {}) {
+      current = { ...current, ...next }
+      for (const fn of [...listeners]) fn()
+    },
+    listeners: () => listeners.size,
+  }
+}
+
+/** Every `units` message realm `n` was sent. */
+const unitsSent = (h: Harness, n: number): unknown[] => sent(h, n, 'units' as HostToRealm['t'])
+
+describe('the plugin host, units in a realm', () => {
+  let h: Harness
+  let units: ReturnType<typeof fakeUnits>
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+    units = fakeUnits()
+  })
+  afterEach(() => h?.host.dispose())
+
+  const GERMAN = { t: 'units', format: 'mm', precision: 1, locale: 'de' }
+
+  it('sends the units right after hello, with only the format, the precision and the locale', async () => {
+    h = harness({ units: units.source })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    expect(h.realms[0].toRealm[0].t).toBe('hello')
+    expect(h.realms[0].toRealm[1]).toEqual(GERMAN)
+    expect(unitsSent(h, 0)).toEqual([GERMAN])
+  })
+
+  it('sends them before the events held while the plugin started', async () => {
+    let duringOpen = (): void => {}
+    h = harness({ units: units.source, list: listed({}, onEvent()), beforeOpen: async () => duringOpen() })
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.host.listening()).toEqual([ID]))
+    duringOpen = () => emitAndPump(h, 'document_changed', 2)
+    emitAndPump(h, 'document_changed', 1)
+    await vi.waitFor(() => expect(eventsSent(h, 0)).toHaveLength(2))
+    const order = h.realms[0].toRealm.map((m) => m.t as string)
+    expect(order[0]).toBe('hello')
+    expect(order[1]).toBe('units')
+    expect(order.indexOf('bus')).toBeGreaterThan(1)
+  })
+
+  it('reads the setting as it is at hello: a change while the plugin starts is what it hears', async () => {
+    let duringOpen = (): void => {}
+    h = harness({ units: units.source, beforeOpen: async () => duringOpen() })
+    await h.host.sync()
+    duringOpen = () => units.set({ format: 'arch', precision: 16, locale: 'en' })
+    await call(h, `${ID}.greet`)
+    expect(h.realms[0].toRealm[1]).toEqual({ t: 'units', format: 'arch', precision: 16, locale: 'en' })
+    expect(unitsSent(h, 0)).toHaveLength(1)
+  })
+
+  it('sends every change to a realm that was sent hello and has not acknowledged it yet', async () => {
+    h = harness({ units: units.source, timings: { startMs: 2_000 } })
+    const open = h.env.openRealm
+    h.env.openRealm = async (...args) => {
+      const channel = await open(...args)
+      h.realms[h.realms.length - 1].silent = true
+      return channel
+    }
+    await h.host.sync()
+    void call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(unitsSent(h, 0)).toHaveLength(1))
+    expect(h.host.states()[ID]).toBe('activating')
+    units.set({ precision: 3 })
+    expect(unitsSent(h, 0)).toEqual([GERMAN, { ...GERMAN, precision: 3 }])
+  })
+
+  it('sends every running plugin each change, of the format, the precision or the language, without comparing', async () => {
+    const other: Listed = { kind: 'installed', installed: installed({ id: OTHER_ID }), manifest: manifest({ id: OTHER_ID }), previous_version: null }
+    h = harness({ units: units.source, list: [...listed(), other] })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    await call(h, `${OTHER_ID}.greet`)
+    units.set({ format: 'cm' })
+    units.set({ precision: 'exact' })
+    units.set({ locale: 'ar-u-nu-latn' })
+    units.set()
+    const last = { t: 'units', format: 'cm', precision: 'exact', locale: 'ar-u-nu-latn' }
+    for (const n of [0, 1]) {
+      expect(unitsSent(h, n)).toEqual([GERMAN, { ...GERMAN, format: 'cm' }, { ...GERMAN, format: 'cm', precision: 'exact' }, last, last])
+    }
+  })
+
+  it('sends them in Shop too', async () => {
+    h = harness({ units: units.source, platform: 'shop' })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    units.set({ format: 'm', precision: 3 })
+    expect(unitsSent(h, 0)).toEqual([GERMAN, { ...GERMAN, format: 'm', precision: 3 }])
+  })
+
+  it('starts no plugin for a change, and leaves the kernel and its units_changed alone', async () => {
+    h = harness({ units: units.source, list: listed({}, onEvent()) })
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.host.listening()).toEqual([ID]))
+    const calls = h.scene.api_dispatch.mock.calls.length
+    const drains = h.scene.drain_events.mock.calls.length
+    units.set({ format: 'm' })
+    await flush(40)
+    expect(h.realms).toHaveLength(0)
+    expect(h.scene.set_display_units).not.toHaveBeenCalled()
+    expect(h.scene.api_dispatch.mock.calls).toHaveLength(calls)
+    expect(h.scene.drain_events.mock.calls).toHaveLength(drains)
+  })
+
+  it('stops listening to the setting when the window closes', async () => {
+    h = harness({ units: units.source })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    expect(units.listeners()).toBeGreaterThan(0)
+    h.host.dispose()
+    expect(units.listeners()).toBe(0)
+    units.set({ format: 'm' })
+    expect(unitsSent(h, 0)).toHaveLength(1)
+  })
+
+  it('does not put units_changed behind the Preview wall', () => {
+    expect(readFileSync(join(ROOT, 'preview-features.json'), 'utf8')).not.toContain('units_changed')
   })
 })
 
@@ -3790,7 +4951,7 @@ describe('the plugin host, a permission request and the realm that made it', () 
     await vi.waitFor(() => expect(decide).toHaveBeenCalledTimes(2))
   })
 
-  it('an act noted while the plugin does not run counts for nothing', async () => {
+  it('an act noted while the plugin does not run counts once it does', async () => {
     let ask!: () => Promise<string>
     const decide = vi.fn(async () => 'granted' as const)
     h = harness({
@@ -3808,8 +4969,8 @@ describe('the plugin host, a permission request and the realm that made it', () 
     await h.host.sync()
     h.host.noteUserActivation(ID)
     await call(h, `${ID}.greet`)
-    await expect(ask()).resolves.toBe('no_user_activation')
-    expect(decide).not.toHaveBeenCalled()
+    await expect(ask()).resolves.toBe('granted')
+    expect(decide).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -3913,5 +5074,5387 @@ describe("the plugin host, Shop's document sequence", () => {
     await flush(40)
     expect(h.docs.get(`${ID}/${D1}`)?.get('k')).toBe('"first"')
     expect(h.realms[0].toRealm.filter((m) => m.t === 'document').slice(told)).toEqual([{ t: 'document', document_id: D2, epoch: 2 }])
+  })
+})
+
+describe('the plugin host, the refresh after a transaction of the window\'s own', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => h?.host.dispose())
+
+  async function run(methods: string[], dryRun: boolean): Promise<Record<string, number>> {
+    h = harness()
+    await h.host.sync()
+    h.scene.api_method_mutates.mockImplementation((m: string) => m === 'hew.doc.transact')
+    h.scene.api_dispatch.mockImplementation((_conn: number, frame: string) =>
+      transactAnswer(methods, dryRun, (JSON.parse(frame) as { id: unknown }).id),
+    )
+    const conn = h.scene.api_connection_open()
+    const spies = {
+      reconcile: h.bridge.reconcile as Mock<() => void>,
+      reconcileVisibility: h.bridge.reconcileVisibility as Mock<() => void>,
+    }
+    spies.reconcile.mockClear()
+    spies.reconcileVisibility.mockClear()
+    const reply = await h.host.dispatch(conn, transactFrame(methods, dryRun))
+    expect(reply).toContain('"results"')
+    return refreshCounts(spies)
+  }
+
+  const NONE = { reconcile: 0, reconcileVisibility: 0 }
+
+  describe.each([false, true])('dry_run %s', (dryRun) => {
+    it.each(ALL_PURE_READ)('is skipped for an envelope of pure reads: $name', async ({ methods }) => {
+      expect(await run(methods, dryRun)).toEqual(NONE)
+    })
+  })
+
+  it.each(NOT_ALL_PURE_READ)('runs for $name', async ({ methods }) => {
+    expect(await run(methods, false)).toEqual({ reconcile: 1, reconcileVisibility: 1 })
+  })
+
+  it.each(NOT_ALL_PURE_READ)('is skipped for a dry run of $name', async ({ methods }) => {
+    expect(await run(methods, true)).toEqual(NONE)
+  })
+})
+
+// ------------------------------------------------------------ the read scope
+
+/** One document write from the plugin, as it came out: `wrote`, or the
+ *  refusal's name. */
+const tryWrite = (hew: Hew): Promise<string> =>
+  hew.api.tag.create({ path: 'x' } as never).then(
+    () => 'wrote',
+    (e: unknown) => (e as { data?: { refusal?: string } }).data?.refusal ?? String(e),
+  )
+
+describe('the plugin host, the read scope of a read-only command', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    vi.useRealTimers()
+  })
+
+  /** Whether connection `conn` is inside a read scope. */
+  const held = (conn: number): boolean => h.scene.readScopeDepth(conn) > 0
+  /** The plugin's own realm connection. */
+  const realmConn = (id = ID): number => {
+    const all = pluginConns(h, id)
+    expect(all, `one connection for ${id}`).toHaveLength(1)
+    return all[0]
+  }
+  /** Nothing is left open and nothing was closed that was never opened. */
+  const expectBalanced = (): void => {
+    for (const conn of h.scene.conns.keys()) expect(h.scene.readScopeDepth(conn), `connection ${conn} holds no read scope`).toBe(0)
+    expect(h.scene.strayScopeEnds, 'no end without a begin').toEqual([])
+  }
+
+  /** `greet` (read-only) stays open until its gate (by `name`) opens;
+   *  `tag` (mutating) writes at once and reports what happened. */
+  function openable() {
+    const gates = new Map<string, ReturnType<typeof gate<unknown>>>()
+    const entered: string[] = []
+    const aborted: string[] = []
+    const inTag: { wrote?: string; held?: boolean }[] = []
+    let hew!: Hew
+    const main: Main = (api) => {
+      hew = api
+      api.commands.handle('greet', (params, ctx) => {
+        const name = (params as { name?: string }).name ?? 'a'
+        const g = gate<unknown>()
+        gates.set(name, g)
+        entered.push(name)
+        ctx.signal.addEventListener('abort', () => aborted.push(name))
+        return g.promise
+      })
+      api.commands.handle('tag', async () => {
+        const held = h.scene.readScopeDepth(pluginConns(h)[0]) > 0
+        inTag.push({ held, wrote: await tryWrite(api) })
+        return { done: true }
+      })
+    }
+    return {
+      main,
+      entered,
+      aborted,
+      inTag,
+      hew: () => hew,
+      release: (name = 'a', value: unknown = { greeting: name }) => gates.get(name)!.open(value),
+      waitFor: (name = 'a') => vi.waitFor(() => expect(entered).toContain(name)),
+    }
+  }
+
+  it("refuses a read-only command's write, holds the scope on the realm's own connection, and ends it when the command is answered", async () => {
+    let during: string | undefined
+    let heldDuring: boolean | undefined
+    let hew!: Hew
+    h = harness({
+      main: (api) => {
+        hew = api
+        api.commands.handle('greet', async () => {
+          heldDuring = held(pluginConns(h)[0])
+          during = await tryWrite(api)
+          return { greeting: during }
+        })
+      },
+    })
+    await h.host.sync()
+    expect((await call(h, `${ID}.greet`)).result).toEqual({ greeting: 'read_only_forward' })
+    expect(heldDuring, 'held before the handler runs').toBe(true)
+    await flush(40)
+    const conn = realmConn()
+    expect(h.scene.api_connection_begin_read_scope.mock.calls.map(([c]) => c)).toEqual([conn])
+    expect(h.scene.api_connection_end_read_scope.mock.calls.map(([c]) => c)).toEqual([conn])
+    expectBalanced()
+    // With nothing open, the plugin writes on its own grant again.
+    expect(await tryWrite(hew)).toBe('wrote')
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+
+  it('does the same for the second command of a running realm', async () => {
+    h = harness({ main: (api) => api.commands.handle('greet', async () => ({ greeting: await tryWrite(api) })) })
+    await h.host.sync()
+    for (const _ of [1, 2]) {
+      expect((await call(h, `${ID}.greet`)).result).toEqual({ greeting: 'read_only_forward' })
+      await flush(40)
+      expectBalanced()
+    }
+    expect(h.realms).toHaveLength(1)
+  })
+
+  it('ends the scope when the command answers with a refusal or throws', async () => {
+    const writes: string[] = []
+    h = harness({
+      main: (api, H) =>
+        api.commands.handle('greet', async (params) => {
+          const wrote = await tryWrite(api)
+          writes.push(wrote)
+          if ((params as { how: string }).how === 'refuse') throw new H('not_today', wrote)
+          throw new Error(wrote)
+        }),
+    })
+    await h.host.sync()
+    for (const how of ['refuse', 'throw']) {
+      const reply = await call(h, `${ID}.greet`, { how })
+      expect(reply.error, how).toBeDefined()
+      expect(writes.at(-1), how).toBe('read_only_forward')
+      await flush(40)
+      expectBalanced()
+    }
+  })
+
+  it("leaves this window's own writes alone while the scope is held", async () => {
+    const o = openable()
+    h = harness({ main: o.main })
+    await h.host.sync()
+    const reading = call(h, `${ID}.greet`)
+    await o.waitFor()
+    const conn = realmConn()
+    expect(held(conn)).toBe(true)
+    expect(await call(h, 'hew.tag.create')).toMatchObject({ result: { label: 'Tag' } })
+    for (const [c] of h.scene.api_connection_begin_read_scope.mock.calls) expect(c).toBe(conn)
+    o.release()
+    await reading
+    await flush(40)
+    expectBalanced()
+  })
+
+  it("holds each plugin's scope on its own connection, for its own commands", async () => {
+    const first = openable()
+    const second = openable()
+    h = harness({
+      list: [
+        { kind: 'installed', installed: installed(), manifest: manifest(), previous_version: null },
+        { kind: 'installed', installed: installed({ id: OTHER_ID }), manifest: manifest({ id: OTHER_ID }), previous_version: null },
+      ],
+      mains: { [ID]: first.main, [OTHER_ID]: second.main },
+    })
+    await h.host.sync()
+    const a = call(h, `${ID}.greet`)
+    await first.waitFor()
+    const b = call(h, `${OTHER_ID}.greet`)
+    await second.waitFor()
+    expect(held(realmConn(ID))).toBe(true)
+    expect(held(realmConn(OTHER_ID))).toBe(true)
+    second.release()
+    await b
+    await flush(40)
+    expect(held(realmConn(ID))).toBe(true)
+    expect(held(realmConn(OTHER_ID))).toBe(false)
+    first.release()
+    await a
+    await flush(40)
+    expectBalanced()
+  })
+
+  it('keeps the scope until the last of several read-only commands settles', async () => {
+    const o = openable()
+    h = harness({ main: o.main })
+    await h.host.sync()
+    const a = call(h, `${ID}.greet`, { name: 'a' })
+    await o.waitFor('a')
+    const b = call(h, `${ID}.greet`, { name: 'b' })
+    await o.waitFor('b')
+    const conn = realmConn()
+    expect(held(conn)).toBe(true)
+    o.release('a')
+    await a
+    await flush(40)
+    expect(held(conn), 'b is still open').toBe(true)
+    expect(await tryWrite(o.hew())).toBe('read_only_forward')
+    o.release('b')
+    await b
+    await flush(40)
+    expectBalanced()
+    expect(await tryWrite(o.hew())).toBe('wrote')
+  })
+
+  it('never opens a scope for a mutating command on its own', async () => {
+    const o = openable()
+    h = harness({ main: o.main })
+    await h.host.sync()
+    expect((await call(h, `${ID}.tag`)).result).toEqual({ done: true })
+    expect(o.inTag).toEqual([{ held: false, wrote: 'wrote' }])
+    expect(h.scene.api_connection_begin_read_scope).not.toHaveBeenCalled()
+    expectBalanced()
+  })
+
+  it('lets a mutating command of the same plugin commit while a read-only one is open, and takes the scope back when it settles', async () => {
+    const o = openable()
+    h = harness({ main: o.main })
+    await h.host.sync()
+    const reading = call(h, `${ID}.greet`)
+    await o.waitFor()
+    const conn = realmConn()
+    expect(held(conn)).toBe(true)
+
+    const tagged = await call(h, `${ID}.tag`)
+    expect(tagged.result).toEqual({ done: true })
+    expect(o.inTag).toEqual([{ held: false, wrote: 'wrote' }])
+    expect(h.scene.compound_end).toHaveBeenCalledTimes(1)
+    expect(h.scene.compound_abort).not.toHaveBeenCalled()
+
+    await flush(40)
+    expect(held(conn), 'the read-only command is still open').toBe(true)
+    expect(await tryWrite(o.hew())).toBe('read_only_forward')
+    o.release()
+    await reading
+    await flush(40)
+    expectBalanced()
+  })
+
+  it('takes the scope back when the mutating command beside it is cancelled', async () => {
+    const o = openable()
+    h = harness({
+      list: [{ kind: 'installed', installed: installed(), manifest: withSlowManifest(), previous_version: null }],
+      main: (api, H) => {
+        o.main(api, H)
+        api.commands.handle('slow', () => new Promise(() => {}))
+      },
+    })
+    await h.host.sync()
+    const reading = call(h, `${ID}.greet`)
+    await o.waitFor()
+    const conn = realmConn()
+    expect(held(conn)).toBe(true)
+    const slow = call(h, `${ID}.slow`)
+    await vi.waitFor(() => expect(sent(h, 0, 'forward')).toHaveLength(2))
+    expect(held(conn), 'lifted while the mutating command runs').toBe(false)
+    getBusy()!.cancel()
+    expect((await slow).error?.data?.refusal).toBe('plugin_command_cancelled')
+    await flush(40)
+    expect(held(conn)).toBe(true)
+    o.release()
+    await reading
+    await flush(40)
+    expectBalanced()
+  })
+
+  it('opens no scope for a read-only command run inside a mutating one, and opens it if that command outlives the outer one', async () => {
+    const finish = gate<unknown>()
+    let nested: { held: boolean; wrote: string } | undefined
+    let outer: ReturnType<typeof gate<unknown>> | undefined
+    h = harness({
+      main: (api) => {
+        api.commands.handle('tag', () => {
+          outer = gate<unknown>()
+          void api.transact([{ method: `${ID}.greet`, params: {} }]).catch(() => {})
+          return outer.promise
+        })
+        api.commands.handle('greet', async () => {
+          nested = { held: held(pluginConns(h)[0]), wrote: await tryWrite(api) }
+          return finish.promise
+        })
+      },
+    })
+    await h.host.sync()
+    const reply = call(h, `${ID}.tag`)
+    await vi.waitFor(() => expect(nested).toBeDefined())
+    // The compound is open: the write lands in the one undo entry.
+    expect(nested).toEqual({ held: false, wrote: 'wrote' })
+    const conn = realmConn()
+    outer!.open({ done: true })
+    expect((await reply).result).toEqual({ done: true })
+    await flush(40)
+    expect(held(conn), 'the read-only command is still open').toBe(true)
+    finish.open({ greeting: 'late' })
+    await flush(60)
+    expectBalanced()
+  })
+
+  it('ends the scope when a read-only command is cancelled, and the plugin writes again', async () => {
+    const o = openable()
+    h = harness({ main: o.main })
+    await h.host.sync()
+    const controller = new AbortController()
+    const answer = h.host.serve(forward(), controller.signal)
+    await o.waitFor()
+    const conn = realmConn()
+    expect(held(conn)).toBe(true)
+    controller.abort()
+    expect(await answer).toEqual({ failed: 'cancelled' })
+    await flush(40)
+    expect(h.host.states()[ID]).toBe('activated')
+    expectBalanced()
+    // The handler returns at last (the SDK stops naming its forward).
+    o.release()
+    await flush(40)
+    expectBalanced()
+    expect(await tryWrite(o.hew())).toBe('wrote')
+  })
+
+  it('leaves no scope behind a command cancelled while its plugin was still starting', async () => {
+    const start = gate()
+    const o = openable()
+    h = harness({ main: o.main, beforeOpen: () => start.promise })
+    await h.host.sync()
+    const controller = new AbortController()
+    const answer = h.host.serve(forward(), controller.signal)
+    await flush(20)
+    controller.abort()
+    expect(await answer).toEqual({ failed: 'cancelled' })
+    start.open()
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activated'))
+    await flush(40)
+    expectBalanced()
+    expect(await tryWrite(o.hew())).toBe('wrote')
+  })
+
+  it('is balanced when a read-only command runs out of time', async () => {
+    vi.useFakeTimers()
+    h = harness({
+      list: [{ kind: 'installed', installed: installed(), manifest: manifest({ contributes: { commands: [{ id: 'greet', class: 'read_only', summary: 's', timeout_ms: 2_000 }] } }), previous_version: null }],
+      main: (api) => api.commands.handle('greet', () => new Promise(() => {})),
+    })
+    await h.host.sync()
+    const reply = call(h, `${ID}.greet`)
+    await vi.advanceTimersByTimeAsync(10)
+    const conn = realmConn()
+    expect(held(conn)).toBe(true)
+    await vi.advanceTimersByTimeAsync(2_001)
+    expect((await reply).error).toMatchObject({ code: -32003, data: { reason: 'timeout' } })
+    expect(held(conn)).toBe(false)
+    expectBalanced()
+  })
+
+  it('is balanced when the plugin crashes or is turned off during a read-only command, and its next realm starts clean', async () => {
+    for (const how of ['crash', 'off'] as const) {
+      const o = openable()
+      h = harness({ main: o.main })
+      await h.host.sync()
+      const reply = call(h, `${ID}.greet`)
+      await o.waitFor()
+      const conn = realmConn()
+      expect(held(conn), how).toBe(true)
+      if (how === 'crash') h.realms[0].send({ t: 'error', message: 'boom' })
+      else {
+        h.list = listed({ enabled: false })
+        await h.host.sync()
+      }
+      expect((await reply).error, how).toBeDefined()
+      await flush(40)
+      expect(h.scene.conns.has(conn), how).toBe(false)
+      expect(held(conn), how).toBe(false)
+      expectBalanced()
+      expect(h.logs.filter((l) => l.includes('READ_SCOPE')), how).toEqual([])
+
+      // Turned off and on: the new realm's connection holds nothing, and
+      // its mutating command commits.
+      h.list = listed({ enabled: false })
+      await h.host.sync()
+      h.list = listed()
+      await h.host.sync()
+      expect((await call(h, `${ID}.tag`)).result, how).toEqual({ done: true })
+      expect(o.inTag.at(-1), how).toEqual({ held: false, wrote: 'wrote' })
+      expectBalanced()
+      h.host.dispose()
+      setBusy(null)
+    }
+  })
+})
+
+describe('the read scope exports and the Preview wall', () => {
+  it('lists both among the plugins feature kernel exports, so the artifact check holds them out of production', () => {
+    const registry = JSON.parse(readFileSync(join(ROOT, 'preview-features.json'), 'utf8')) as {
+      features: { id: string; loader?: { kernelExports: string[] } }[]
+    }
+    const exports = registry.features.find((f) => f.id === 'plugins')!.loader!.kernelExports
+    expect(exports).toContain('api_connection_begin_read_scope')
+    expect(exports).toContain('api_connection_end_read_scope')
+  })
+})
+
+// ------------------------------------------------------ actions and menus
+
+/** What a window sees when an action is clicked. */
+const whenAt = (count = 0, platform: WhenContext['platform'] = 'web'): WhenContext => ({
+  selection: { count, kind: count === 0 ? 'none' : 'object', kinds: count === 0 ? [] : ['object'] },
+  context: { depth: 0, kind: 'root' },
+  tool: { active: 'select' },
+  document: { saved: true },
+  platform,
+})
+
+/** The hello plugin with commands, actions over them and one optional
+ *  permission to ask for. `say`, `peek` and `picked` run read-only
+ *  commands; `add` and `hold` mutating ones. */
+function actionManifest(id = ID, over: Partial<Record<string, unknown>> = {}): PluginManifest {
+  return manifest({
+    id,
+    optionalPermissions: ['view'],
+    contributes: {
+      commands: [
+        { id: 'greet', class: 'read_only', summary: 'Greets.' },
+        { id: 'peek', class: 'read_only', summary: 'Peeks.' },
+        { id: 'tag', class: 'mutating', summary: 'Adds a tag.' },
+        { id: 'hold', class: 'mutating', summary: 'Holds the document.' },
+      ],
+      actions: [
+        { id: 'say', label: 'Say', command: 'greet', args: { name: 'Ada' } },
+        { id: 'say-again', label: 'Say again', command: 'greet' },
+        { id: 'peek', label: 'Peek', command: 'peek' },
+        { id: 'add', label: 'Add', command: 'tag' },
+        { id: 'hold', label: 'Hold', command: 'hold' },
+        { id: 'picked', label: 'Picked', command: 'greet', when: 'selection.count == 1' },
+        { id: 'window', label: 'Window', command: 'ui.open:main' },
+        { id: 'tool', label: 'Tool', command: 'tool.activate:pick' },
+      ],
+      windows: [{ id: 'main', title: 'Main', html: 'ui.html' }],
+    },
+    ...over,
+  })
+}
+
+const actionRow = (id = ID, inst: Partial<Installed> = {}, man: Partial<Record<string, unknown>> = {}): Listed => ({
+  kind: 'installed',
+  installed: installed({ id, optional_granted: [], ...inst }),
+  manifest: actionManifest(id, man),
+  previous_version: null,
+})
+
+/** Asks for a permission as a gated command: `passed` when the activation
+ *  gate let it through to the person (who says no), else the refusal. */
+async function probe(hew: Hew): Promise<string> {
+  try {
+    await hew.api.permissions.request({ permissions: ['view'] } as never)
+    return 'granted'
+  } catch (e) {
+    const refusal = (e as { data?: { refusal?: string } }).data?.refusal ?? String(e)
+    return refusal === 'request_declined' ? 'passed' : refusal
+  }
+}
+
+/** A person who always says no, with no minute of refusals after it (the
+ *  tests give `declineMs: 0`), so `probe` can be repeated. */
+const saysNo: NonNullable<HostEnv['grants']> = { decide: async () => 'declined' }
+
+/** Handlers that stay open until released, recording what they were given. */
+function recorder() {
+  interface Run {
+    command: string
+    params: unknown
+    origin: unknown
+    caller: unknown
+    release(value?: unknown): void
+    fail(error: unknown): void
+  }
+  const runs: Run[] = []
+  const held = new Set<string>()
+  const probes: string[] = []
+  /** What each command does before it answers (or waits to be released). */
+  const bodies = new Map<string, () => Promise<unknown>>()
+  let hew!: Hew
+  const main: Main = (api) => {
+    hew = api
+    for (const command of ['greet', 'peek', 'tag', 'hold']) {
+      api.commands.handle(command, async (params, ctx) => {
+        let release!: (v?: unknown) => void
+        let fail!: (e: unknown) => void
+        const gated = new Promise<unknown>((res, rej) => {
+          release = (v) => res(v ?? { done: command })
+          fail = rej
+        })
+        runs.push({ command, params, origin: (ctx as { origin?: unknown }).origin, caller: ctx.caller, release, fail })
+        const out = await bodies.get(command)?.()
+        return held.has(command) ? gated : (out ?? { done: command })
+      })
+    }
+  }
+  return { main, runs, held, bodies, probes, hew: () => hew, of: (c: string) => runs.filter((r) => r.command === c) }
+}
+
+type ForwardMessage = Extract<HostToRealm, { t: 'forward' }> & { origin?: unknown }
+const forwardsSent = (h: Harness, n = 0): ForwardMessage[] => sent(h, n, 'forward') as ForwardMessage[]
+
+/** The first-party connections the host opened for itself. */
+const hostOwnConns = (h: Harness): number[] => h.scene.api_connection_open.mock.results.map((r) => r.value as number)
+
+describe('the plugin host, running a plugin action', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    vi.useRealTimers()
+  })
+
+  async function start(opts: Partial<HarnessOpts> = {}): Promise<ReturnType<typeof recorder>> {
+    const r = recorder()
+    h = harness({ list: [actionRow()], main: r.main, ...opts })
+    await h.host.sync()
+    return r
+  }
+  const run = (action: string, when: WhenContext = whenAt(), plugin = ID) => h.host.runAction(plugin, action, when)
+
+  it("runs the action's command with its args, starting the plugin, and says nothing on success", async () => {
+    const r = await start()
+    expect(await run('say')).toBe('ran')
+    expect(r.runs.map((x) => [x.command, x.params])).toEqual([['greet', { name: 'Ada' }]])
+    expect(await run('say-again')).toBe('ran')
+    expect(r.runs[1].params).toEqual({})
+    expect(h.realms).toHaveLength(1)
+    expect(h.toasts).toEqual([])
+  })
+
+  it('opens one first-party connection of its own, says hello and attaches on it, uses it for every action, and closes it when disposed', async () => {
+    const r = await start()
+    r.held.add('greet')
+    // Two first clicks at once still open one connection.
+    const a = run('say')
+    const b = run('peek')
+    expect(await b).toBe('ran')
+    await vi.waitFor(() => expect(r.of('greet')).toHaveLength(1))
+    r.of('greet')[0].release()
+    expect(await a).toBe('ran')
+    expect(await run('peek')).toBe('ran')
+    expect(hostOwnConns(h)).toHaveLength(1)
+    const conn = hostOwnConns(h)[0]
+    const methods = h.scene.api_dispatch.mock.calls.filter(([c]) => c === conn).map(([, f]) => (JSON.parse(f) as { method: string }).method)
+    expect(methods.slice(0, 2)).toEqual(['hew.meta.hello', 'hew.doc.attach'])
+    expect(methods.slice(2).sort()).toEqual([`${ID}.greet`, `${ID}.peek`, `${ID}.peek`])
+    expect(h.scene.conns.has(conn)).toBe(true)
+    h.host.dispose()
+    expect(h.scene.api_connection_close).toHaveBeenCalledWith(conn)
+    expect(h.scene.conns.has(conn)).toBe(false)
+  })
+
+  it('takes no forward for a click once the scene the action connection belongs to is gone', async () => {
+    let swapped: ReturnType<typeof fakeScene> | null = null
+    const r = recorder()
+    h = harness({ list: [actionRow()], main: r.main })
+    const first = h.env.scene
+    h.env.scene = () => (swapped === null ? first() : (swapped as unknown as Scene))
+    await h.host.sync()
+    expect(await run('say')).toBe('ran')
+    const conn = hostOwnConns(h)[0]
+    // A new document in Shop: a new scene, whose connections count from the
+    // start again, so another caller there can have the same identity.
+    swapped = fakeScene()
+    await h.host.serve(forward({ token: 99, caller: { identity: `live:${conn}`, plugin: null, app: null, forward: null } }), new AbortController().signal)
+    expect(forwardsSent(h).at(-1)).not.toHaveProperty('origin')
+  })
+
+  it('says nothing about an action that a reload of the plugin ended', async () => {
+    const r = await start()
+    r.held.add('greet')
+    const going = run('say')
+    await vi.waitFor(() => expect(r.of('greet')).toHaveLength(1))
+    await h.host.reload(ID)
+    await going
+    await flush(60)
+    expect(h.toasts).toEqual([])
+  })
+
+  it('marks the forward of an action `origin: "user"` for the realm, and leaves the caller as the kernel said it', async () => {
+    const r = await start()
+    await run('say')
+    const message = forwardsSent(h)[0]
+    expect(message.origin).toBe('user')
+    expect(JSON.parse(message.caller)).toEqual({ identity: `live:${hostOwnConns(h)[0]}`, plugin: null, app: null, forward: null })
+    expect(r.runs[0].origin).toBe('user')
+  })
+
+  it('marks no other forward: not a socket caller, a forward served for the live bridge, or one a plugin makes while an action runs', async () => {
+    const r = await start()
+    await run('say')
+    await call(h, `${ID}.greet`)
+    await h.host.serve(forward({ token: 900, caller: { identity: 'live:999', plugin: null, app: null, forward: null } }), new AbortController().signal)
+    r.bodies.set('greet', async () => {
+      await r.hew().transact([{ method: `${ID}.peek`, params: {} }])
+      return { done: true }
+    })
+    expect(await run('say')).toBe('ran')
+    const marks = forwardsSent(h).map((m) => [m.local, m.origin])
+    expect(marks).toEqual([
+      ['greet', 'user'],
+      ['greet', undefined],
+      ['greet', undefined],
+      ['greet', 'user'],
+      ['peek', undefined],
+    ])
+    for (const m of forwardsSent(h)) if (m.origin === undefined) expect('origin' in m).toBe(false)
+    expect(r.runs.map((x) => x.origin ?? null)).toEqual(['user', null, null, 'user', null])
+  })
+
+  it('runs a mutating action inside one compound, on the realm, with the busy notice', async () => {
+    const r = await start()
+    r.held.add('tag')
+    let wrote: string | undefined
+    r.bodies.set('tag', async () => (wrote = await tryWrite(r.hew())))
+    const done = run('add')
+    await vi.waitFor(() => expect(r.of('tag')).toHaveLength(1))
+    await vi.waitFor(() => expect(wrote).toBe('wrote'))
+    expect(getBusy()?.plugin).toBe(ID)
+    r.of('tag')[0].release()
+    expect(await done).toBe('ran')
+    expect(h.scene.compound_begin).toHaveBeenCalledTimes(1)
+    expect(h.scene.compound_end).toHaveBeenCalledTimes(1)
+    expect(getBusy()).toBeNull()
+  })
+
+  it('does nothing at all for a stale or unusable action: no start, no forward, no toast', async () => {
+    const off = 'com.example.off'
+    const r = await start({ list: [actionRow(), actionRow(off, { enabled: false })] })
+    expect(await run('picked', whenAt(0))).toBe('disabled')
+    expect(await run('picked', whenAt(2))).toBe('disabled')
+    expect(await run('nothing')).toBe('disabled')
+    expect(await run('say', whenAt(), off)).toBe('disabled')
+    expect(await run('say', whenAt(), 'com.example.gone')).toBe('disabled')
+    // A tool action waits for plugin tools.
+    expect(await run('tool')).toBe('disabled')
+    await flush(60)
+    expect(h.realms).toHaveLength(0)
+    expect(r.runs).toEqual([])
+    expect(h.toasts).toEqual([])
+    expect(await run('picked', whenAt(1))).toBe('ran')
+    expect(r.runs).toHaveLength(1)
+  })
+
+  it('does nothing once the host is disposed', async () => {
+    const r = await start()
+    h.host.dispose()
+    expect(await run('say')).toBe('disabled')
+    expect(r.runs).toEqual([])
+  })
+
+  describe('one run in flight for each action', () => {
+    it('ignores a second click, even in the same task, until the run settles', async () => {
+      const r = await start()
+      r.held.add('greet')
+      const first = run('say')
+      const second = run('say')
+      expect(await second).toBe('in_flight')
+      await vi.waitFor(() => expect(r.of('greet')).toHaveLength(1))
+      expect(await run('say')).toBe('in_flight')
+      await flush(60)
+      expect(forwardsSent(h)).toHaveLength(1)
+      r.of('greet')[0].release()
+      expect(await first).toBe('ran')
+      const third = run('say')
+      await vi.waitFor(() => expect(r.of('greet')).toHaveLength(2))
+      r.of('greet')[1].release()
+      expect(await third).toBe('ran')
+      expect(h.toasts).toEqual([])
+    })
+
+    it('is keyed by plugin and action: another action, and the same action id of another plugin, run beside it', async () => {
+      const one = recorder()
+      const two = recorder()
+      one.held.add('greet')
+      two.held.add('greet')
+      h = harness({ list: [actionRow(), actionRow(OTHER_ID)], mains: { [ID]: one.main, [OTHER_ID]: two.main } })
+      await h.host.sync()
+      const a = run('say')
+      await vi.waitFor(() => expect(one.of('greet')).toHaveLength(1))
+      // Same command, another action id.
+      const b = run('say-again')
+      await vi.waitFor(() => expect(one.of('greet')).toHaveLength(2))
+      const c = run('say', whenAt(), OTHER_ID)
+      await vi.waitFor(() => expect(two.of('greet')).toHaveLength(1))
+      for (const x of [...one.runs, ...two.runs]) x.release()
+      expect(await Promise.all([a, b, c])).toEqual(['ran', 'ran', 'ran'])
+    })
+
+    it('is released by a refusal, a cancel and the plugin being turned off', async () => {
+      const r = await start()
+      r.held.add('greet')
+      r.held.add('tag')
+      const refused = run('say')
+      await vi.waitFor(() => expect(r.of('greet')).toHaveLength(1))
+      r.of('greet')[0].fail(new HewRefusal('not_today', 'Not today.'))
+      expect(await refused).toBe('failed')
+
+      const cancelled = run('add')
+      await vi.waitFor(() => expect(r.of('tag')).toHaveLength(1))
+      getBusy()!.cancel()
+      expect(await cancelled).toBe('cancelled')
+
+      const again = run('add')
+      await vi.waitFor(() => expect(r.of('tag')).toHaveLength(2))
+      h.list = [actionRow(ID, { enabled: false })]
+      await h.host.sync()
+      await again
+      expect(getBusy()).toBeNull()
+
+      h.list = [actionRow()]
+      await h.host.sync()
+      const after = run('say')
+      await vi.waitFor(() => expect(r.of('greet')).toHaveLength(2))
+      r.of('greet')[1].release()
+      expect(await after).toBe('ran')
+    })
+  })
+
+  describe('while the document is busy', () => {
+    it('drops the click at once and never runs it later', async () => {
+      const r = await start()
+      r.held.add('hold')
+      const holding = call(h, `${ID}.hold`)
+      await vi.waitFor(() => expect(r.of('hold')).toHaveLength(1))
+      expect(h.scene.busy()).toBe(true)
+      // The very first click of the window: nothing waits for the document.
+      let outcome: string | undefined
+      void run('say').then((o) => (outcome = o))
+      await flush(60)
+      expect(outcome).toBe('busy')
+      expect(await run('add')).toBe('busy')
+      r.of('hold')[0].release()
+      await holding
+      await flush(80)
+      expect(r.runs.map((x) => x.command)).toEqual(['hold'])
+      expect(h.toasts).toEqual([])
+      expect(await run('say')).toBe('ran')
+    })
+
+    it('drops it after the action connection is open too', async () => {
+      const r = await start()
+      await run('say')
+      r.held.add('hold')
+      const holding = run('hold')
+      await vi.waitFor(() => expect(r.of('hold')).toHaveLength(1))
+      expect(await run('say')).toBe('busy')
+      r.of('hold')[0].release()
+      await holding
+      await flush(80)
+      expect(r.of('greet')).toHaveLength(1)
+    })
+  })
+
+  describe('and the state of its plugin', () => {
+    it('wakes a plugin unloaded for sitting idle', async () => {
+      const r = await start({ timings: { pingMs: 10, idleMs: 60, drainMs: 200 } })
+      await run('say')
+      await vi.waitFor(() => expect(h.host.states()[ID]).toBe('enabled'))
+      expect(await run('say')).toBe('ran')
+      expect(h.realms).toHaveLength(2)
+      expect(r.of('greet')).toHaveLength(2)
+      expect(forwardsSent(h, 1)[0].origin).toBe('user')
+    })
+
+    it('ignores a click while the plugin is still starting, and does not run it later', async () => {
+      const starting = gate()
+      const r = await start({ beforeOpen: () => starting.promise })
+      const first = run('say')
+      await vi.waitFor(() => expect(h.host.states()[ID]).toBe('activating'))
+      let outcome: string | undefined
+      void run('peek').then((o) => (outcome = o))
+      await flush(60)
+      expect(outcome).toBe('starting')
+      starting.open()
+      expect(await first).toBe('ran')
+      await flush(60)
+      expect(r.runs.map((x) => x.command)).toEqual(['greet'])
+      expect(h.toasts).toEqual([])
+    })
+
+    it('runs nothing of a crashed plugin', async () => {
+      const r = await start()
+      await run('say')
+      h.realms[0].send({ t: 'error', message: 'boom' })
+      await flush(40)
+      const toasts = h.toasts.length
+      expect(await run('say')).toBe('disabled')
+      expect(r.runs).toHaveLength(1)
+      expect(h.toasts).toHaveLength(toasts)
+    })
+
+    it('runs nothing of a blocked plugin', async () => {
+      const r = await start({ list: [actionRow(ID, { source: { kind: 'dir', path: '/p' } })], devMode: async () => false })
+      expect(h.host.states()[ID]).toBe('blocked')
+      expect(await run('say')).toBe('disabled')
+      expect(r.runs).toEqual([])
+      expect(h.toasts).toEqual([])
+    })
+  })
+
+  describe('in Shop', () => {
+    it('runs nothing that opens a window or whose command is mutating, and runs the rest', async () => {
+      const r = await start({ platform: 'shop' })
+      for (const action of ['add', 'hold', 'window']) expect(await run(action, whenAt(0, 'shop')), action).toBe('disabled')
+      await flush(60)
+      expect(r.runs).toEqual([])
+      expect(h.realms).toHaveLength(0)
+      expect(h.toasts).toEqual([])
+      expect(await run('say', whenAt(0, 'shop'))).toBe('ran')
+    })
+  })
+
+  describe('and how it ends', () => {
+    it("toasts a refusal once, under the plugin's name", async () => {
+      await start({
+        main: (hew, H) =>
+          hew.commands.handle('greet', () => {
+            throw new H('nothing_to_list', 'Select a part first.')
+          }),
+      })
+      expect(await run('say')).toBe('failed')
+      expect(h.toasts).toEqual(['Hello: Select a part first.'])
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('cleans and caps what the plugin wrote, in its name and its explanation', async () => {
+      await start({
+        list: [actionRow(ID, {}, { name: 'Hel‮lo\nPlugin' })],
+        main: (hew, H) =>
+          hew.commands.handle('greet', () => {
+            throw new H('nothing', `‮evil\n\ttext ${'x'.repeat(1_500)}`)
+          }),
+      })
+      await run('say')
+      expect(h.toasts).toHaveLength(1)
+      expect(h.toasts[0].startsWith('Hello Plugin: evil text x')).toBe(true)
+      expect(h.toasts[0]).not.toMatch(/[‮\n\t]/)
+      expect(h.toasts[0].length).toBeLessThanOrEqual(400)
+    })
+
+    it('says so when the plugin has no handler, and logs it', async () => {
+      await start({ main: () => {} })
+      expect(await run('say')).toBe('failed')
+      expect(h.toasts).toHaveLength(1)
+      expect(h.toasts[0]).toMatch(/^Hello: The plugin has no handler for this action/)
+      expect(h.logs.some((l) => l.includes(ID) && l.includes('handler'))).toBe(true)
+    })
+
+    it('adds no second toast when the plugin crashes during the action', async () => {
+      await start({
+        main: (hew) =>
+          hew.commands.handle('greet', () => {
+            throw new Error('boom')
+          }),
+      })
+      expect(await run('say')).toBe('failed')
+      await flush(60)
+      expect(h.host.states()[ID]).toBe('crashed')
+      expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Settings > Plugins.'])
+    })
+
+    it('says nothing when the person cancels', async () => {
+      const r = await start()
+      r.held.add('tag')
+      const done = run('add')
+      await vi.waitFor(() => expect(r.of('tag')).toHaveLength(1))
+      getBusy()!.cancel()
+      expect(await done).toBe('cancelled')
+      expect(h.toasts).toEqual([])
+      expect(h.scene.compound_abort).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
+describe('the plugin host, a click as a user activation', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    vi.useRealTimers()
+  })
+
+  let clock = 0
+  const sched: HostScheduler = { now: () => clock, later: (fn) => queueMicrotask(fn) }
+
+  /** `greet` probes the gate `times` times when `inside` says so. */
+  async function start(opts: Partial<HarnessOpts> = {}) {
+    clock = 1_000_000
+    const r = recorder()
+    let times = 0
+    r.bodies.set('greet', async () => {
+      const n = times
+      for (let i = 0; i < n; i++) r.probes.push(await probe(r.hew()))
+    })
+    h = harness({ list: [actionRow()], main: r.main, grants: saysNo, sched, timings: { declineMs: 0 }, ...opts })
+    await h.host.sync()
+    return { ...r, probing: (n: number) => (times = n) }
+  }
+  const run = (action = 'say') => h.host.runAction(ID, action, whenAt())
+
+  it('lets the command it starts through the gate, on a plugin that was not running', async () => {
+    const r = await start()
+    r.probing(1)
+    expect(await run()).toBe('ran')
+    expect(r.probes).toEqual(['passed'])
+  })
+
+  it('is not given by a call from anywhere else', async () => {
+    const r = await start()
+    r.probing(1)
+    await call(h, `${ID}.greet`)
+    expect(r.probes).toEqual(['no_user_activation'])
+  })
+
+  it('keeps the forward activated for as long as it runs: past the 5 seconds, and for more than one gated call', async () => {
+    const r = await start()
+    r.held.add('greet')
+    const done = run()
+    await vi.waitFor(() => expect(r.of('greet')).toHaveLength(1))
+    clock += 60_000
+    expect(await probe(r.hew())).toBe('passed')
+    // Passing spent the stamp, never the forward's own activation.
+    expect(await probe(r.hew())).toBe('passed')
+    r.of('greet')[0].release()
+    await done
+    await flush(40)
+    expect(await probe(r.hew())).toBe('no_user_activation')
+  })
+
+  it('stamps an activation that outlives a command which asked for nothing, once, for 5 seconds', async () => {
+    const r = await start()
+    await run()
+    clock += 4_900
+    expect(await probe(r.hew())).toBe('passed')
+    expect(await probe(r.hew())).toBe('no_user_activation')
+    await run()
+    clock += 5_001
+    expect(await probe(r.hew())).toBe('no_user_activation')
+  })
+
+  it('has its stamp spent by a gated call that passes while the forward is in flight', async () => {
+    const r = await start()
+    r.probing(1)
+    expect(await run()).toBe('ran')
+    expect(r.probes).toEqual(['passed'])
+    // Well inside the 5 seconds, and nothing in flight: spent.
+    expect(await probe(r.hew())).toBe('no_user_activation')
+  })
+
+  it('ends with the forward however it ends', async () => {
+    const r = await start()
+    r.held.add('tag')
+    const done = h.host.runAction(ID, 'add', whenAt())
+    await vi.waitFor(() => expect(r.of('tag')).toHaveLength(1))
+    getBusy()!.cancel()
+    await done
+    // The handler returns at last, so the SDK stops naming its forward.
+    r.of('tag')[0].release()
+    await flush(40)
+    clock += 5_001
+    expect(await probe(r.hew())).toBe('no_user_activation')
+  })
+
+  it("is the plugin's own: another plugin its command calls is not activated", async () => {
+    const other = recorder()
+    let theirs: string | undefined
+    other.bodies.set('greet', async () => (theirs = await probe(other.hew())))
+    const mine = recorder()
+    mine.bodies.set('greet', async () => {
+      await mine.hew().transact([{ method: `${OTHER_ID}.greet`, params: {} }])
+    })
+    await start({ list: [actionRow(), actionRow(OTHER_ID)], mains: { [ID]: mine.main, [OTHER_ID]: other.main } })
+    expect(await run()).toBe('ran')
+    expect(theirs).toBe('no_user_activation')
+  })
+
+  it('stamps for a click that only opens a window', async () => {
+    const r = await start()
+    await call(h, `${ID}.peek`)
+    await run('window')
+    expect(await probe(r.hew())).toBe('passed')
+  })
+
+  it('does not stamp for a stale item whose `when` no longer holds', async () => {
+    const r = await start()
+    await call(h, `${ID}.peek`)
+    expect(await run('picked')).toBe('disabled')
+    expect(await probe(r.hew())).toBe('no_user_activation')
+  })
+
+  it('stamps from the plugin\'s own UI whatever its state, so a click that wakes it counts', async () => {
+    const r = await start()
+    r.probing(1)
+    expect(h.host.states()[ID]).toBe('enabled')
+    h.host.noteUserActivation(ID)
+    await call(h, `${ID}.greet`)
+    expect(r.probes).toEqual(['passed'])
+  })
+
+  it('forgets the stamp when the plugin is turned off', async () => {
+    const r = await start()
+    h.host.noteUserActivation(ID)
+    h.list = [actionRow(ID, { enabled: false })]
+    await h.host.sync()
+    h.list = [actionRow()]
+    await h.host.sync()
+    await call(h, `${ID}.peek`)
+    expect(await probe(r.hew())).toBe('no_user_activation')
+  })
+})
+
+describe('the plugin host, what it writes to the contributions store', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    vi.useRealTimers()
+  })
+
+  const ids = (store: ContributionStore) => store.snapshot().plugins.map((p) => p.id)
+  const stateOf = (store: ContributionStore, id = ID) => store.snapshot().plugins.find((p) => p.id === id)?.state
+
+  it('publishes the enabled plugins by id, with their manifests, and the name of every installed one', async () => {
+    const store = createContributionStore()
+    const changed = vi.fn()
+    store.subscribe(changed)
+    h = harness({
+      contributions: store,
+      list: [
+        actionRow(OTHER_ID),
+        actionRow('com.example.zed', { enabled: false }, { name: 'Zed' }),
+        { kind: 'unreadable', id: 'com.example.bad', reason: 'x' },
+        actionRow(),
+      ],
+    })
+    await h.host.sync()
+    expect(ids(store)).toEqual([ID, OTHER_ID])
+    expect(store.snapshot().plugins[0].manifest.contributes?.actions?.[0].id).toBe('say')
+    expect(store.snapshot().plugins[0]).toMatchObject({ state: 'enabled', blocked: null })
+    expect(store.snapshot().names.get('com.example.zed')).toBe('Zed')
+    expect(store.snapshot().names.has('com.example.bad')).toBe(false)
+    expect(changed).toHaveBeenCalled()
+  })
+
+  it('reads the icons again when the manifest changes with the same version and grant, and asks for no more than an icon may be', async () => {
+    const store = createContributionStore()
+    let art = 'one'
+    const asked: [string, number | undefined][] = []
+    const withIcons = (paths: Record<string, string>): Listed =>
+      actionRow(ID, {}, { contributes: { actions: Object.entries(paths).map(([id, icon]) => ({ id, label: id, command: 'greet', icon })) } })
+    h = harness({
+      contributions: store,
+      list: [withIcons({ a: 'icons/a.svg', gone: 'icons/gone.svg' })],
+      readFile: async (_id, path, maxBytes) => {
+        asked.push([path, maxBytes])
+        return new TextEncoder().encode(`${path} ${art}`).buffer as ArrayBuffer
+      },
+    })
+    const icons = () => Object.fromEntries([...(store.snapshot().plugins[0]?.icons ?? [])].map(([k, v]) => [k, atob(v.split(',')[1])]))
+    await h.host.sync()
+    await vi.waitFor(() => expect(Object.keys(icons())).toHaveLength(2))
+    art = 'two'
+    h.list = [withIcons({ a: 'icons/a.svg', n: 'icons/new.svg' })]
+    await h.host.sync()
+    await vi.waitFor(() => expect(icons()).toEqual({ 'icons/a.svg': 'icons/a.svg two', 'icons/new.svg': 'icons/new.svg two' }))
+    expect(asked.map(([, max]) => max)).toEqual(asked.map(() => 64 * 1024))
+    // The same manifest again reads nothing.
+    const reads = asked.length
+    await h.host.sync()
+    await flush(40)
+    expect(asked).toHaveLength(reads)
+  })
+
+  it('tells its subscribers as a plugin starts, goes idle and crashes, and keeps a crashed one', async () => {
+    const store = createContributionStore()
+    const seen: (string | undefined)[] = []
+    store.subscribe(() => {
+      const state = stateOf(store)
+      if (seen.at(-1) !== state) seen.push(state)
+    })
+    h = harness({ contributions: store, list: [actionRow()], timings: { pingMs: 10, idleMs: 60, drainMs: 200 } })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(stateOf(store)).toBe('enabled'))
+    await call(h, `${ID}.greet`)
+    h.realms[1].send({ t: 'error', message: 'boom' })
+    await flush(40)
+    expect(seen).toEqual(['enabled', 'activating', 'activated', 'enabled', 'activating', 'activated', 'crashed'])
+    // A sync that changes nothing leaves it crashed and listed.
+    await h.host.sync()
+    expect(stateOf(store)).toBe('crashed')
+  })
+
+  it('publishes why a plugin is blocked', async () => {
+    const store = createContributionStore()
+    h = harness({ contributions: store, list: [actionRow(ID, { source: { kind: 'dir', path: '/p' } })], devMode: async () => false })
+    await h.host.sync()
+    expect(store.snapshot().plugins[0]).toMatchObject({ id: ID, state: 'blocked', blocked: 'needs_developer_mode' })
+  })
+
+  it('drops a disabled or uninstalled plugin, keeps the order when it returns, and leaves nothing stale over five rounds', async () => {
+    const store = createContributionStore()
+    const both = [actionRow(), actionRow(OTHER_ID)]
+    h = harness({ contributions: store, list: both })
+    await h.host.sync()
+    for (let round = 0; round < 5; round++) {
+      h.list = [actionRow(ID, { enabled: false }), actionRow(OTHER_ID)]
+      await h.host.sync()
+      expect(ids(store)).toEqual([OTHER_ID])
+      h.list = both
+      await h.host.sync()
+      expect(ids(store)).toEqual([ID, OTHER_ID])
+      h.list = [actionRow(OTHER_ID)]
+      await h.host.sync()
+      expect(ids(store)).toEqual([OTHER_ID])
+      expect(store.snapshot().names.has(ID)).toBe(false)
+      h.list = both
+      await h.host.sync()
+    }
+  })
+
+  it('keeps what it published when the list cannot be read', async () => {
+    const store = createContributionStore()
+    h = harness({ contributions: store, list: [actionRow()] })
+    await h.host.sync()
+    h.env.store.list = async () => {
+      throw new PluginError('io', 'the disk is busy')
+    }
+    await h.host.sync()
+    expect(ids(store)).toEqual([ID])
+  })
+
+  it('empties the store when the host stops, so a window with the switch off shows nothing', async () => {
+    const store = createContributionStore()
+    h = harness({ contributions: store, list: [actionRow()] })
+    await h.host.sync()
+    const changed = vi.fn()
+    store.subscribe(changed)
+    h.host.dispose()
+    expect(store.snapshot().plugins).toEqual([])
+    expect(changed).toHaveBeenCalled()
+  })
+
+  it("is each window's own: a crash in one leaves the other's items alone", async () => {
+    const first = createContributionStore()
+    const second = createContributionStore()
+    h = harness({ contributions: first, list: [actionRow()] })
+    const other = harness({ contributions: second, list: [actionRow()] })
+    await h.host.sync()
+    await other.host.sync()
+    await call(h, `${ID}.greet`)
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await flush(40)
+    expect(stateOf(first)).toBe('crashed')
+    expect(stateOf(second)).toBe('enabled')
+    other.host.dispose()
+  })
+
+  describe('icons', () => {
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'
+    const withIcons = (): Listed =>
+      actionRow(ID, {}, {
+        contributes: {
+          commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.' }],
+          actions: [
+            { id: 'a', label: 'A', command: 'greet', icon: 'icons/a.svg' },
+            { id: 'b', label: 'B', command: 'greet', icon: { light: 'icons/b.svg', dark: 'icons/gone.svg' } },
+            { id: 'c', label: 'C', command: 'greet', icon: 'icons/big.svg' },
+          ],
+        },
+      })
+    const files = async (id: string, path: string): Promise<ArrayBuffer> => {
+      if (path === 'icons/a.svg' || path === 'icons/b.svg') return new TextEncoder().encode(SVG).buffer as ArrayBuffer
+      if (path === 'icons/big.svg') return new TextEncoder().encode(`<svg>${' '.repeat(64 * 1024)}</svg>`).buffer as ArrayBuffer
+      if (path === 'icons/gone.svg') throw new PluginError('package_path_invalid', 'no such file')
+      return new TextEncoder().encode(id).buffer as ArrayBuffer
+    }
+    const icons = (store: ContributionStore) => store.snapshot().plugins[0]?.icons
+
+    it('reads each action icon into a data: URL, leaving out one that cannot be read or is over 64 KiB', async () => {
+      const store = createContributionStore()
+      h = harness({ contributions: store, list: [withIcons()], readFile: files })
+      await h.host.sync()
+      await vi.waitFor(() => expect([...(icons(store)?.keys() ?? [])].sort()).toEqual(['icons/a.svg', 'icons/b.svg']))
+      await flush(40)
+      expect([...icons(store)!.keys()].sort()).toEqual(['icons/a.svg', 'icons/b.svg'])
+      for (const url of icons(store)!.values()) {
+        expect(url.startsWith('data:image/svg+xml;base64,')).toBe(true)
+        expect(atob(url.slice(url.indexOf(',') + 1))).toBe(SVG)
+      }
+      // Reading icons starts no plugin.
+      expect(h.realms).toHaveLength(0)
+    })
+
+    it('does not bring back a plugin turned off while its icons were being read', async () => {
+      const store = createContributionStore()
+      const slow = gate()
+      h = harness({
+        contributions: store,
+        list: [withIcons()],
+        readFile: async (id, path) => {
+          await slow.promise
+          return files(id, path)
+        },
+      })
+      await h.host.sync()
+      expect(ids(store), 'listed before its icons are read').toEqual([ID])
+      h.list = [actionRow(ID, { enabled: false })]
+      await h.host.sync()
+      slow.open()
+      await flush(80)
+      expect(ids(store)).toEqual([])
+    })
+  })
+
+  describe('private UI state', () => {
+    it('is swept to the ids of a successful listing, disabled and unreadable ones included', async () => {
+      const swept: string[][] = []
+      h = harness({
+        sweepUiState: (present) => swept.push([...present].sort()),
+        list: [actionRow(), actionRow(OTHER_ID, { enabled: false }), { kind: 'unreadable', id: 'com.example.bad', reason: 'x' }],
+      })
+      await h.host.sync()
+      expect(swept.at(-1)).toEqual(['com.example.bad', ID, OTHER_ID])
+      h.list = [actionRow()]
+      await h.host.sync()
+      expect(swept.at(-1)).toEqual([ID])
+    })
+
+    it('is not swept when the list cannot be read', async () => {
+      const sweep = vi.fn()
+      h = harness({ sweepUiState: sweep })
+      h.env.store.list = async () => {
+        throw new PluginError('io', 'the disk is busy')
+      }
+      await h.host.sync()
+      expect(sweep).not.toHaveBeenCalled()
+    })
+  })
+})
+
+// ------------------------------------------------------------------ surfaces
+
+/**
+ * A plugin's windows, host side (CB-SURFACE-CONTRACT.md sections 4, 5 and
+ * 9), and what a window may do with keys (6.3, 6.4). Numbers in names are
+ * the contract's numbered rules. The `hew.ui.*` commands and the window
+ * events are not here.
+ */
+describe('the plugin host, surfaces', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    vi.useRealTimers()
+  })
+
+  const WINDOWS = [
+    { id: 'main', title: 'Main‮ window', html: 'ui/index.html' },
+    { id: 'tools', title: 'Tools', html: 'ui/tools.html' },
+  ]
+  const PAGE = '<!doctype html><p>a page</p>'
+
+  const windowed = (over: Partial<Installed> = {}, windows: unknown[] = WINDOWS): Listed[] => [
+    {
+      kind: 'installed',
+      installed: installed({ optional_granted: [], ...over }),
+      manifest: manifest({
+        ...(over.version === undefined ? {} : { version: over.version }),
+        // `on_surface_open` is not named: opening a window does not ask the
+        // manifest (P2-16).
+        activation: [],
+        optionalPermissions: ['model.write', 'view'],
+        contributes: { commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.' }], windows },
+      }),
+      previous_version: null,
+    },
+  ]
+
+  /** The package: a page for every `.html` path, and the plugin's id for
+   *  anything else (the fake realm knows its main script by it). */
+  const packageFile = async (id: string, path: string): Promise<ArrayBuffer> =>
+    new TextEncoder().encode(path.endsWith('.html') ? PAGE : path.endsWith('.js') && path !== 'dist/background.js' ? `// ${path}` : id).buffer as ArrayBuffer
+
+  async function begin(opts: HarnessOpts = {}): Promise<void> {
+    h = harness({ list: windowed(), readFile: packageFile, ...opts })
+    await h.host.sync()
+  }
+
+  /** Lets queued messages and microtasks run, under real or fake timers. */
+  const settle = async (): Promise<void> => {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1)
+    else await new Promise((r) => setTimeout(r, 5))
+    await flush(40)
+  }
+
+  const posted = (s: FakeSurface, t: string): Wire[] => s.posted.filter((p) => p.message.t === t).map((p) => p.message)
+  const toRealm = (t: string, realm = 0): Wire[] => (h.realms[realm]?.toRealm ?? []).filter((m) => m.t === t) as unknown as Wire[]
+  const logged = (text: string): string[] => h.logs.filter((l) => l.includes(text))
+
+  const openCall = (window = 'main', params?: unknown): void => {
+    // How a refused open is answered is the caller's business, not these cases'.
+    void Promise.resolve(h.host.openWindow(ID, window, params)).catch(() => {})
+  }
+
+  /** Opens a window and waits until the host has started its surface. */
+  async function open(window = 'main', params?: unknown): Promise<FakeSurface> {
+    const before = h.surfaces.length
+    openCall(window, params)
+    for (let i = 0; i < 40; i++) {
+      await settle()
+      const s = h.surfaces[before]
+      if (s !== undefined && posted(s, 'surface_start').length === 1) return s
+    }
+    throw new Error(`no surface was started for ${window}: ${h.logs.join(' | ')}`)
+  }
+
+  async function openReady(window = 'main', params?: unknown): Promise<FakeSurface> {
+    const s = await open(window, params)
+    s.send({ t: 'ready' })
+    await settle()
+    return s
+  }
+
+  /** That the window closed as 9.2 closes one, with `reason`, and the
+   *  plugin runs on. */
+  function expectClosed(s: FakeSurface, reason: 'user' | 'plugin' | 'host', window = 'main'): void {
+    const surface = posted(s, 'surface_start')[0].surface
+    expect(toRealm('surface_gone')).toEqual([{ t: 'surface_gone', window, surface, reason }])
+    expect(s.removed).toBe(true)
+    expect(h.host.openWindows(ID)).not.toContain(window)
+    expect(h.host.states()[ID]).toBe('activated')
+  }
+
+  describe('opening a window', () => {
+    it("starts a stopped plugin with activation 'surface', whatever its manifest's activation says", async () => {
+      await begin()
+      expect(h.realms).toHaveLength(0)
+      await open()
+      expect(h.realms).toHaveLength(1)
+      expect(h.realms[0].toRealm[0]).toMatchObject({ t: 'hello', activation: 'surface', realm: 'background' })
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(h.host.openWindows(ID)).toEqual(['main'])
+    })
+
+    it("posts surface_open to the background, then surface_start, units and theme on the surface port, with the direct channel's two ends", async () => {
+      await begin()
+      const s = await open('main', { part: 7 })
+      expect(s.info).toEqual({ plugin: ID, window: 'main', title: 'Main window' })
+
+      const order = h.trail.filter((e) => e === 'realm0:surface_open' || e.startsWith('surface0:'))
+      expect(order.slice(0, 4)).toEqual(['realm0:surface_open', 'surface0:surface_start', 'surface0:units', 'surface0:theme'])
+
+      const start = s.posted[0]
+      const surface = start.message.surface as number
+      expect(Number.isInteger(surface) && surface >= 1).toBe(true)
+      expect(start.message).toEqual({
+        t: 'surface_start',
+        plugin: ID,
+        version: '0.1.0',
+        window: 'main',
+        surface,
+        html: expect.anything(),
+        path: 'ui/index.html',
+        params: '{"part":7}',
+        native_menu_chords: false,
+        command_key: expect.stringMatching(/^(meta|ctrl)$/),
+      })
+      const html = start.message.html as ArrayBuffer
+      expect(new TextDecoder().decode(html)).toBe(PAGE)
+      expect(start.transfer).toContain(html)
+
+      const announced = h.realms[0].transfers.find((x) => x.message.t === 'surface_open')!
+      expect(announced.message).toEqual({ t: 'surface_open', window: 'main', surface, params: '{"part":7}' })
+
+      expect(posted(s, 'units')[0]).toMatchObject({ format: expect.anything(), precision: expect.anything(), locale: expect.any(String) })
+      expect(posted(s, 'theme')[0]).toMatchObject({ theme: 'dark', tokens: expect.any(Object) })
+
+      // The realm is given one end of a new channel and the surface the other.
+      const ports = (list: Transferable[]): MessagePort[] => list.filter((x): x is MessagePort => !(x instanceof ArrayBuffer))
+      expect(ports(announced.transfer)).toHaveLength(1)
+      expect(ports(start.transfer)).toHaveLength(1)
+      const [backgroundEnd] = ports(announced.transfer)
+      const [pageEnd] = ports(start.transfer)
+      const heard = new Promise<unknown>((resolve) => {
+        pageEnd.onmessage = (ev) => resolve(ev.data)
+      })
+      backgroundEnd.postMessage('across')
+      expect(await heard).toBe('across')
+      backgroundEnd.close()
+      pageEnd.close()
+    })
+
+    it('sends params that are JSON text when none were given', async () => {
+      await begin()
+      const s = await open()
+      const text = posted(s, 'surface_start')[0].params as string
+      expect(() => JSON.parse(text)).not.toThrow()
+    })
+
+    it('takes params of 65,536 characters of JSON and no more', async () => {
+      await begin()
+      const s = await open('main', 'x'.repeat(65_534))
+      expect((posted(s, 'surface_start')[0].params as string).length).toBe(65_536)
+      openCall('tools', 'x'.repeat(65_535))
+      await settle()
+      await settle()
+      expect(h.surfaces).toHaveLength(1)
+      expect(h.host.openWindows(ID)).toEqual(['main'])
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('gives every frame it makes a new, larger surface number', async () => {
+      await begin()
+      const first = await openReady('main')
+      const second = await openReady('tools')
+      h.host.closeWindow(ID, 'main', 'user')
+      const third = await openReady('main')
+      const numbers = [first, second, third].map((s) => posted(s, 'surface_start')[0].surface as number)
+      expect(numbers[1]).toBeGreaterThan(numbers[0])
+      expect(numbers[2]).toBeGreaterThan(numbers[1])
+      expect(h.realms).toHaveLength(1)
+      expect(h.host.openWindows(ID).sort()).toEqual(['main', 'tools'])
+    })
+
+    it('C38: an open window opened again keeps its one frame and number, and the page gets the new params', async () => {
+      await begin()
+      const s = await openReady('main', { n: 1 })
+      openCall('main', { n: 2 })
+      await settle()
+      await settle()
+      expect(h.surfaces).toHaveLength(1)
+      expect(posted(s, 'surface_start')).toHaveLength(1)
+      expect(posted(s, 'params')).toEqual([{ t: 'params', params: '{"n":2}' }])
+      expect(toRealm('surface_open')).toHaveLength(1)
+      expect(h.host.openWindows(ID)).toEqual(['main'])
+    })
+
+    it('makes one frame for a window asked for twice while its plugin starts', async () => {
+      await begin()
+      openCall('main', { n: 1 })
+      openCall('main', { n: 2 })
+      for (let i = 0; i < 10; i++) await settle()
+      expect(h.surfaces).toHaveLength(1)
+      expect(toRealm('surface_open')).toHaveLength(1)
+    })
+
+    it('makes nothing for a window the manifest does not declare', async () => {
+      await begin()
+      await openReady('main')
+      openCall('nope')
+      await settle()
+      await settle()
+      expect(h.surfaces).toHaveLength(1)
+      expect(h.host.openWindows(ID)).toEqual(['main'])
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('makes no surface frame in Shop', async () => {
+      await begin({ platform: 'shop' })
+      openCall('main')
+      for (let i = 0; i < 10; i++) await settle()
+      expect(h.surfaces).toHaveLength(0)
+      expect(h.host.openWindows(ID)).toEqual([])
+    })
+
+    it('does not start a stopped plugin again for a window', async () => {
+      await begin()
+      await call(h, `${ID}.greet`)
+      h.realms[0].send({ t: 'error', message: 'boom' })
+      await settle()
+      openCall('main')
+      for (let i = 0; i < 10; i++) await settle()
+      expect(h.realms).toHaveLength(1)
+      expect(h.surfaces).toHaveLength(0)
+      expect(h.host.states()[ID]).toBe('crashed')
+    })
+  })
+
+  describe('a surface that cannot start', () => {
+    it('C12: start_failed closes the window with reason host and one log line, and the plugin runs on', async () => {
+      await begin()
+      const s = await open()
+      s.send({ t: 'start_failed', message: 'ui/app.js is missing' })
+      await settle()
+      expectClosed(s, 'host')
+      expect(logged('the window main could not start: ui/app.js is missing')).toHaveLength(1)
+      expect(h.toasts).toEqual([])
+    })
+
+    it('no ready within the start time of surface_start is the same failure', async () => {
+      vi.useFakeTimers()
+      await begin()
+      const s = await open()
+      await vi.advanceTimersByTimeAsync(9_000)
+      expect(s.removed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_100)
+      await settle()
+      expectClosed(s, 'host')
+      expect(logged('the window main could not start: it did not start in time')).toHaveLength(1)
+    })
+
+    it('a window that is ready is not closed when the start time passes', async () => {
+      vi.useFakeTimers()
+      await begin()
+      const s = await openReady()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(s.removed).toBe(false)
+      expect(h.host.openWindows(ID)).toEqual(['main'])
+    })
+
+    for (const [name, page] of [
+      ['is missing from the package', async (): Promise<ArrayBuffer> => {
+        throw new PluginError('io', 'no such file')
+      }],
+      ['is over 4 MiB', async (): Promise<ArrayBuffer> => new ArrayBuffer((4 << 20) + 1)],
+    ] as const) {
+      it(`a page that ${name} starts no surface, is logged, and leaves the plugin running`, async () => {
+        await begin({ readFile: (id, path) => (path.endsWith('.html') ? page() : packageFile(id, path)) })
+        openCall('main')
+        for (let i = 0; i < 10; i++) await settle()
+        expect(logged('the window main could not start: ')).toHaveLength(1)
+        expect(h.surfaces.flatMap((s) => posted(s, 'surface_start'))).toEqual([])
+        expect(h.surfaces.every((s) => s.removed)).toBe(true)
+        expect(h.host.openWindows(ID)).toEqual([])
+        expect(h.host.states()[ID]).toBe('activated')
+      })
+    }
+
+    it('a page of exactly 4 MiB is sent', async () => {
+      await begin({ readFile: (id, path) => (path.endsWith('.html') ? Promise.resolve(new ArrayBuffer(4 << 20)) : packageFile(id, path)) })
+      const s = await open()
+      expect((posted(s, 'surface_start')[0].html as ArrayBuffer).byteLength).toBe(4 << 20)
+    })
+
+    it('a frame that never completes its handshake closes the window and leaves the plugin running', async () => {
+      await begin({ beforeSurface: () => Promise.reject(new Error('handshake_timeout')) })
+      openCall('main')
+      for (let i = 0; i < 10; i++) await settle()
+      expect(logged('the window main could not start: ')).toHaveLength(1)
+      expect(h.host.openWindows(ID)).toEqual([])
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+  })
+
+  describe('closing a window', () => {
+    for (const reason of ['user', 'plugin', 'host'] as const) {
+      it(`reason ${reason}: surface_gone to the background, then the frame removed and the window off the list, in one step`, async () => {
+        await begin()
+        const s = await openReady()
+        const from = h.trail.length
+        h.host.closeWindow(ID, 'main', reason)
+        // Nothing was awaited.
+        expect(h.trail.slice(from).filter((e) => e === 'realm0:surface_gone' || e === 'surface0:remove')).toEqual(['realm0:surface_gone', 'surface0:remove'])
+        expectClosed(s, reason)
+      })
+    }
+
+    it('stops its pings and ignores what its port still delivers', async () => {
+      vi.useFakeTimers()
+      await begin()
+      const s = await openReady()
+      h.host.closeWindow(ID, 'main', 'user')
+      const count = s.posted.length
+      s.send({ t: 'eval', code: '1' })
+      s.send({ t: 'ready' })
+      s.send({ t: 'pagehide' })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(s.posted).toHaveLength(count)
+      expect(toRealm('surface_gone')).toHaveLength(1)
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('a window closed while it is still starting gets no surface afterwards', async () => {
+      let answer: () => void = () => {}
+      await begin({ beforeSurface: () => new Promise<void>((r) => (answer = r)) })
+      openCall('main')
+      for (let i = 0; i < 6; i++) await settle()
+      h.host.closeWindow(ID, 'main', 'user')
+      answer()
+      for (let i = 0; i < 6; i++) await settle()
+      expect(h.surfaces.every((s) => s.removed && posted(s, 'surface_start').length === 0)).toBe(true)
+      expect(toRealm('surface_open')).toEqual([])
+      expect(h.host.openWindows(ID)).toEqual([])
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('closing a window that is not open does nothing', async () => {
+      await begin()
+      await openReady()
+      expect(() => h.host.closeWindow(ID, 'tools', 'user')).not.toThrow()
+      expect(() => h.host.closeWindow('com.example.nobody', 'main', 'user')).not.toThrow()
+      expect(toRealm('surface_gone')).toEqual([])
+    })
+
+    it('a removed window leaves the others open', async () => {
+      await begin()
+      const main = await openReady('main')
+      const tools = await openReady('tools')
+      h.host.closeWindow(ID, 'main', 'user')
+      expect(main.removed).toBe(true)
+      expect(tools.removed).toBe(false)
+      expect(h.host.openWindows(ID)).toEqual(['tools'])
+    })
+  })
+
+  describe('a navigated surface (C40, host side)', () => {
+    it('is closed when its frame loads a second document, and the plugin is not stopped', async () => {
+      await begin()
+      const s = await openReady()
+      s.loadAgain()
+      await settle()
+      expectClosed(s, 'host')
+      expect(logged('the window main closed: it left its page (load)')).toHaveLength(1)
+      expect(h.toasts).toEqual([])
+    })
+
+    it('is closed when its boot script reports pagehide', async () => {
+      await begin()
+      const s = await openReady()
+      s.send({ t: 'pagehide' })
+      await settle()
+      expectClosed(s, 'host')
+      expect(logged('the window main closed: it left its page (pagehide)')).toHaveLength(1)
+    })
+
+    it('is closed once when two detectors fire', async () => {
+      await begin()
+      const s = await openReady()
+      s.send({ t: 'pagehide' })
+      s.loadAgain()
+      await settle()
+      expectClosed(s, 'host')
+      expect(logged('it left its page')).toHaveLength(1)
+    })
+
+    it('is pinged from ready on, every 2 s, with numbers from 1', async () => {
+      vi.useFakeTimers()
+      await begin()
+      const s = await open()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(posted(s, 'ping')).toEqual([])
+      s.send({ t: 'ready' })
+      await vi.advanceTimersByTimeAsync(1_900)
+      expect(posted(s, 'ping')).toEqual([])
+      await vi.advanceTimersByTimeAsync(4_200)
+      expect(posted(s, 'ping').map((m) => m.n)).toEqual([1, 2, 3])
+      expect(s.removed).toBe(false)
+    })
+
+    it('is closed when two pings in a row have no matching pong as the next is due, and the plugin is not stopped', async () => {
+      vi.useFakeTimers()
+      await begin()
+      const s = await open()
+      s.answers = false
+      s.send({ t: 'ready' })
+      await vi.advanceTimersByTimeAsync(5_900)
+      expect(s.removed).toBe(false)
+      await vi.advanceTimersByTimeAsync(200)
+      await settle()
+      expectClosed(s, 'host')
+      expect(logged('the window main closed: it left its page (ping)')).toHaveLength(1)
+    })
+
+    it('a pong for the last ping clears the count; a pong for an older one does not', async () => {
+      vi.useFakeTimers()
+      await begin()
+      const s = await open()
+      s.answers = false
+      s.send({ t: 'ready' })
+      await vi.advanceTimersByTimeAsync(4_100)
+      s.send({ t: 'pong', n: 2 })
+      await vi.advanceTimersByTimeAsync(3_800)
+      // 7.9 s: only ping 3 has gone unanswered since.
+      expect(s.removed).toBe(false)
+      await vi.advanceTimersByTimeAsync(200)
+      // 8.1 s: pings 3 and 4 are out. A stale answer changes nothing.
+      s.send({ t: 'pong', n: 3 })
+      await vi.advanceTimersByTimeAsync(2_000)
+      await settle()
+      expectClosed(s, 'host')
+    })
+  })
+
+  describe("the surface's port", () => {
+    const cases: [string, (s: FakeSurface) => void][] = [
+      ['an unknown message', (s) => s.send({ t: 'bus', frame: '{}' })],
+      ['a message with an extra field', (s) => s.send({ t: 'pagehide', x: 1 })],
+      ['a non-object', (s) => s.send('ready')],
+      ['a port', (s) => s.send({ t: 'pong', n: 0 }, [new MessageChannel().port1])],
+      ['an activation of an unknown kind', (s) => s.send({ t: 'user_activation', kind: 'wheel' })],
+      ['a URL over its cap', (s) => s.send({ t: 'open_url', url: 'https://example.com/' + 'a'.repeat(2_048) })],
+      ['a second ready', (s) => s.send({ t: 'ready' })],
+      ['start_failed after ready', (s) => s.send({ t: 'start_failed', message: 'late' })],
+      ['201 messages in one second (C16)', (s) => {
+        for (let i = 0; i < 201; i++) s.send({ t: 'pong', n: 0 })
+      }],
+      ['more than 1 MiB of text in one second', (s) => {
+        for (let i = 0; i < 65; i++) s.send({ t: 'error', message: '', stack: 'x'.repeat(16_384) })
+      }],
+      ['a file request id already open', (s) => {
+        s.send({ t: 'files', id: 4, paths: ['ui/a.js'] })
+        s.send({ t: 'files', id: 4, paths: ['ui/a.js'] })
+      }],
+      ['a seventeenth open file request', (s) => {
+        for (let i = 0; i < 17; i++) s.send({ t: 'files', id: i, paths: ['ui/a.js'] })
+      }],
+    ]
+    for (const [name, act] of cases) {
+      it(`stops the plugin for ${name}`, async () => {
+        await begin()
+        const s = await openReady()
+        expect(() => act(s)).not.toThrow()
+        await settle()
+        expect(h.host.states()[ID]).toBe('crashed')
+        expect(logged('stopped (violation)')).toHaveLength(1)
+      })
+    }
+
+    it('takes exactly 200 messages in a second', async () => {
+      await begin()
+      // `ready` is one of the 200.
+      const s = await open()
+      s.send({ t: 'ready' })
+      for (let i = 0; i < 199; i++) s.send({ t: 'pong', n: 0 })
+      await settle()
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('meters each surface on its own', async () => {
+      await begin()
+      const a = await openReady('main')
+      const b = await openReady('tools')
+      for (let i = 0; i < 150; i++) {
+        a.send({ t: 'pong', n: 0 })
+        b.send({ t: 'pong', n: 0 })
+      }
+      await settle()
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it("writes an error report as one error line of the plugin's log, and stops nothing", async () => {
+      await begin()
+      const s = await openReady()
+      s.send({ t: 'error', message: 'TypeError: the page broke', stack: 'at page.js:1' })
+      await settle()
+      const lines = logged('the page broke')
+      expect(lines).toHaveLength(1)
+      expect(lines[0].startsWith('error: ')).toBe(true)
+      expect(lines[0]).toContain(ID)
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(s.removed).toBe(false)
+    })
+
+    it('serves package files with their buffers transferred, and answers what it cannot read as missing', async () => {
+      await begin({
+        readFile: (id, path) => (path === 'ui/gone.js' ? Promise.reject(new PluginError('io', 'no such file')) : packageFile(id, path)),
+      })
+      const s = await open()
+      s.send({ t: 'files', id: 0, paths: ['ui/a.js', 'ui/gone.js', '../outside.js'] })
+      for (let i = 0; i < 6; i++) await settle()
+      const reply = s.posted.find((p) => p.message.t === 'files')!
+      expect(reply.message).toMatchObject({ t: 'files', id: 0, missing: ['ui/gone.js', '../outside.js'] })
+      const entries = reply.message.entries as { path: string; bytes: ArrayBuffer }[]
+      expect(entries.map((e) => [e.path, new TextDecoder().decode(e.bytes)])).toEqual([['ui/a.js', '// ui/a.js']])
+      expect(reply.transfer).toEqual(entries.map((e) => e.bytes))
+      // The id is free again once answered.
+      s.send({ t: 'files', id: 0, paths: ['ui/a.js'] })
+      for (let i = 0; i < 6; i++) await settle()
+      expect(posted(s, 'files')).toHaveLength(2)
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+  })
+
+  describe('a plugin that stops or restarts', () => {
+    it('a crash leaves the frames in place and tells each surface it stopped: no surface_gone', async () => {
+      await begin()
+      const a = await openReady('main')
+      const b = await openReady('tools')
+      h.realms[0].send({ t: 'error', message: 'boom' })
+      await settle()
+      expect(h.host.states()[ID]).toBe('crashed')
+      for (const s of [a, b]) {
+        expect(posted(s, 'stopped')).toEqual([{ t: 'stopped' }])
+        expect(s.removed).toBe(false)
+      }
+      expect(toRealm('surface_gone')).toEqual([])
+      expect(h.host.openWindows(ID).sort()).toEqual(['main', 'tools'])
+    })
+
+    it('a violation on one surface stops all of them the same way', async () => {
+      await begin()
+      const a = await openReady('main')
+      const b = await openReady('tools')
+      a.send({ t: 'eval' })
+      await settle()
+      expect(posted(b, 'stopped')).toEqual([{ t: 'stopped' }])
+      expect(a.removed).toBe(false)
+      expect(b.removed).toBe(false)
+    })
+
+    for (const how of ['after a crash', 'while it runs'] as const) {
+      it(`C41: a reload ${how} replaces each frame, with a new number and the kept params, and tells the new realm`, async () => {
+        await begin()
+        await openReady('main', { n: 1 })
+        openCall('main', { n: 2 })
+        const old = h.surfaces[0]
+        await openReady('tools')
+        if (how === 'after a crash') {
+          h.realms[0].send({ t: 'error', message: 'boom' })
+          await settle()
+        }
+        const oldNumbers = h.surfaces.map((s) => posted(s, 'surface_start')[0].surface as number)
+        await h.host.reload(ID)
+        await vi.waitFor(() => expect(h.surfaces.slice(2).filter((s) => posted(s, 'surface_start').length === 1)).toHaveLength(2))
+        expect(old.removed).toBe(true)
+        expect(h.surfaces[1].removed).toBe(true)
+        expect(toRealm('surface_gone', 0)).toEqual([])
+        expect(h.realms).toHaveLength(2)
+        if (how === 'after a crash') expect(h.realms[1].toRealm[0]).toMatchObject({ t: 'hello', activation: 'surface' })
+        const fresh = h.surfaces.slice(2)
+        const main = fresh.find((s) => s.info.window === 'main')!
+        expect(posted(main, 'surface_start')[0].params).toBe('{"n":2}')
+        for (const s of fresh) expect(posted(s, 'surface_start')[0].surface as number).toBeGreaterThan(Math.max(...oldNumbers))
+        expect(toRealm('surface_open', 1).map((m) => m.window).sort()).toEqual(['main', 'tools'])
+        expect(h.host.states()[ID]).toBe('activated')
+      })
+    }
+
+    it('disabling removes the frames and forgets the windows, with no message', async () => {
+      await begin()
+      const s = await openReady()
+      h.list = windowed({ enabled: false })
+      await h.host.sync()
+      await settle()
+      expect(s.removed).toBe(true)
+      expect(toRealm('surface_gone')).toEqual([])
+      expect(h.host.openWindows(ID)).toEqual([])
+      h.list = windowed()
+      await h.host.sync()
+      for (let i = 0; i < 6; i++) await settle()
+      expect(h.surfaces).toHaveLength(1)
+    })
+
+    it("disposing the host removes every frame", async () => {
+      await begin()
+      const s = await openReady()
+      h.host.dispose()
+      expect(s.removed).toBe(true)
+    })
+
+    it('an update that removes an open window closes it, and reopens the rest', async () => {
+      await begin()
+      await openReady('main')
+      await openReady('tools')
+      h.list = windowed({ version: '0.2.0' }, [WINDOWS[1]])
+      await h.host.sync()
+      await vi.waitFor(() => expect(h.surfaces.slice(2).map((s) => s.info.window)).toEqual(['tools']))
+      expect(h.surfaces[0].removed).toBe(true)
+      expect(h.surfaces[1].removed).toBe(true)
+      expect(h.host.openWindows(ID)).toEqual(['tools'])
+    })
+
+    it('a replaced document leaves the windows as they are', async () => {
+      await begin()
+      const s = await openReady()
+      h.scene.lifecycle('opened', null)
+      pumpEvents(h.scene as unknown as Scene)
+      await settle()
+      expect(s.removed).toBe(false)
+      expect(h.host.openWindows(ID)).toEqual(['main'])
+    })
+
+    it('a plugin with an open window is not unloaded for idleness; with it closed, it is', async () => {
+      await begin({ timings: { pingMs: 10, idleMs: 60, drainMs: 200 } })
+      await openReady()
+      await new Promise((r) => setTimeout(r, 300))
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(toRealm('unload')).toEqual([])
+      h.host.closeWindow(ID, 'main', 'user')
+      await vi.waitFor(() => expect(h.host.states()[ID]).toBe('enabled'))
+    })
+  })
+
+  // ---------------------------------------------------------------- keys
+
+  /** A `key_forward` as the boot script sends it. */
+  const fields = (over: Partial<ForwardedKey> = {}): ForwardedKey => ({
+    key: 'z', code: 'KeyZ', keyCode: 90, alt: false, ctrl: true, meta: false, shift: false, repeat: false, isComposing: false, ...over,
+  })
+  const pressIn = (s: FakeSurface, over: Partial<ForwardedKey> = {}): void => s.send({ t: 'key_forward', ...fields(over) })
+
+  async function beginGranted(over: Partial<Installed>, opts: HarnessOpts = {}): Promise<void> {
+    await begin({ list: windowed(over), ...opts })
+  }
+
+  /** Whether history was allowed for the one key pressed in `s` now. */
+  async function historyFor(s: FakeSurface): Promise<boolean> {
+    const before = h.keys.length
+    pressIn(s)
+    await settle()
+    expect(h.keys).toHaveLength(before + 1)
+    return h.keys[before].allowHistory
+  }
+
+  /** A clock the test moves, for what is counted per second. */
+  function movableClock() {
+    const clock = { at: 1_000_000 }
+    return { clock, sched: { now: () => clock.at, later: (fn: () => void) => queueMicrotask(fn) } satisfies HostScheduler }
+  }
+
+  describe('keys from a window (6.3)', () => {
+    it("hands a focused window's key to the keymap with its raw fields, and no history for a plugin that cannot write", async () => {
+      await begin()
+      const s = await openReady()
+      pressIn(s, { key: 'r', code: 'KeyR', keyCode: 82, ctrl: false })
+      await settle()
+      expect(h.keys).toHaveLength(1)
+      expect(h.keys[0].key).toMatchObject(fields({ key: 'r', code: 'KeyR', keyCode: 82, ctrl: false }))
+      // The manifest asks for model.write; the person has not granted it.
+      expect(h.keys[0].allowHistory).toBe(false)
+      expect(s.blurred).toBe(0)
+    })
+
+    it('passes every field on, a composition and a repeat included, for the keymap to judge', async () => {
+      await begin()
+      const s = await openReady()
+      const sent = fields({ key: 'Process', code: 'KeyM', keyCode: 229, alt: true, ctrl: false, meta: true, shift: true, repeat: true, isComposing: true })
+      s.send({ t: 'key_forward', ...sent })
+      await settle()
+      expect(h.keys.map((k) => k.key)).toEqual([expect.objectContaining(sent)])
+    })
+
+    for (const [name, over, allowed] of [
+      ['model.write granted as an optional permission', { optional_granted: ['model.write'] }, true],
+      ['model.write among the required ones', { grant: ['model.read', 'model.write'], optional_granted: [] }, true],
+      ['view alone', { grant: ['view'], optional_granted: [] }, false],
+      ['reading and other permissions, not writing', { grant: ['model.read'], optional_granted: ['view', 'documents.save'] }, false],
+    ] as const) {
+      it(`history with ${name}: ${allowed ? 'allowed' : 'not allowed'}`, async () => {
+        await beginGranted({ grant: [...('grant' in over ? over.grant : ['model.read'])], optional_granted: [...over.optional_granted] })
+        const s = await openReady()
+        expect(await historyFor(s)).toBe(allowed)
+      })
+    }
+
+    it('C25: reads the grant at each key: a permission added applies to the next one', async () => {
+      await begin()
+      const s = await openReady()
+      expect(await historyFor(s)).toBe(false)
+      h.list = windowed({ optional_granted: ['model.write'] })
+      await h.host.sync()
+      await settle()
+      expect(s.removed).toBe(false)
+      expect(await historyFor(s)).toBe(true)
+    })
+
+    it("C25: a permission taken back applies at once: nothing more with history, from the old window or the new", async () => {
+      await beginGranted({ optional_granted: ['model.write'] })
+      const s = await openReady()
+      expect(await historyFor(s)).toBe(true)
+      h.list = windowed({ optional_granted: [] })
+      await h.host.sync()
+      const before = h.keys.length
+      pressIn(s)
+      await settle()
+      expect(h.keys.slice(before).filter((k) => k.allowHistory)).toEqual([])
+      await vi.waitFor(() => expect(h.surfaces).toHaveLength(2))
+      const fresh = h.surfaces[1]
+      await vi.waitFor(() => expect(posted(fresh, 'surface_start')).toHaveLength(1))
+      fresh.send({ t: 'ready' })
+      await settle()
+      expect(await historyFor(fresh)).toBe(false)
+    })
+
+    it('C26: a key that arrives when the frame does not have the focus does nothing', async () => {
+      await beginGranted({ optional_granted: ['model.write'] })
+      const s = await openReady()
+      s.focused = false
+      pressIn(s)
+      await settle()
+      expect(h.keys).toEqual([])
+      expect(h.host.states()[ID]).toBe('activated')
+      s.focused = true
+      pressIn(s)
+      await settle()
+      expect(h.keys).toHaveLength(1)
+    })
+
+    it("hears only the window that has the focus", async () => {
+      await begin()
+      const main = await openReady('main')
+      const tools = await openReady('tools')
+      main.focused = false
+      pressIn(main, { key: 'l', code: 'KeyL', ctrl: false })
+      pressIn(tools, { key: 'r', code: 'KeyR', ctrl: false })
+      await settle()
+      expect(h.keys.map((k) => k.key.key)).toEqual(['r'])
+    })
+
+    it('C27: takes 30 keys in a second and drops the rest without stopping the plugin', async () => {
+      const { clock, sched } = movableClock()
+      await begin({ sched })
+      const s = await openReady()
+      for (let i = 0; i < 40; i++) pressIn(s, { key: 'r', code: 'KeyR', ctrl: false })
+      await settle()
+      expect(h.keys).toHaveLength(30)
+      clock.at += 999
+      pressIn(s)
+      await settle()
+      expect(h.keys).toHaveLength(30)
+      clock.at += 1_001
+      for (let i = 0; i < 40; i++) pressIn(s)
+      await settle()
+      expect(h.keys).toHaveLength(60)
+      expect(s.removed).toBe(false)
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(h.toasts).toEqual([])
+    })
+
+    it('counts the keys of all a plugin’s windows together', async () => {
+      const { sched } = movableClock()
+      await begin({ sched })
+      const main = await openReady('main')
+      const tools = await openReady('tools')
+      tools.focused = false
+      for (let i = 0; i < 20; i++) pressIn(main)
+      await settle()
+      main.focused = false
+      tools.focused = true
+      for (let i = 0; i < 20; i++) pressIn(tools)
+      await settle()
+      expect(h.keys).toHaveLength(30)
+    })
+
+    it('does not start the count again for a window closed and opened again', async () => {
+      const { sched } = movableClock()
+      await begin({ sched })
+      const first = await openReady()
+      for (let i = 0; i < 30; i++) pressIn(first)
+      await settle()
+      h.host.closeWindow(ID, 'main', 'user')
+      const second = await openReady()
+      for (let i = 0; i < 10; i++) pressIn(second)
+      await settle()
+      expect(h.keys).toHaveLength(30)
+    })
+
+    it('does not count keys it dropped for want of the focus', async () => {
+      const { sched } = movableClock()
+      await begin({ sched })
+      const s = await openReady()
+      s.focused = false
+      for (let i = 0; i < 100; i++) pressIn(s)
+      await settle()
+      s.focused = true
+      for (let i = 0; i < 30; i++) pressIn(s)
+      await settle()
+      expect(h.keys).toHaveLength(30)
+    })
+
+    it("C7: a forged key_forward on the background's port stops the plugin, and no key runs", async () => {
+      await beginGranted({ optional_granted: ['model.write'] })
+      await openReady()
+      h.realms[0].send({ t: 'key_forward', ...fields() })
+      await settle()
+      expect(h.keys).toEqual([])
+      expect(h.host.states()[ID]).toBe('crashed')
+      expect(logged('stopped (violation)')).toHaveLength(1)
+    })
+
+    it('a key_forward of the wrong shape stops the plugin, and no key runs', async () => {
+      await begin()
+      const s = await openReady()
+      // A window cannot grant itself history.
+      s.send({ t: 'key_forward', ...fields(), allowHistory: true })
+      await settle()
+      expect(h.keys).toEqual([])
+      expect(h.host.states()[ID]).toBe('crashed')
+    })
+
+    it('hears nothing from a window that is closed', async () => {
+      await begin()
+      const s = await openReady()
+      h.host.closeWindow(ID, 'main', 'user')
+      s.removed = false
+      s.focused = true
+      pressIn(s)
+      s.send({ t: 'escape' })
+      await settle()
+      expect(h.keys).toEqual([])
+      expect(s.blurred).toBe(0)
+    })
+
+    it('hears no key from the window of a stopped plugin', async () => {
+      await beginGranted({ optional_granted: ['model.write'] })
+      const s = await openReady()
+      h.realms[0].send({ t: 'error', message: 'boom' })
+      await settle()
+      expect(h.host.states()[ID]).toBe('crashed')
+      pressIn(s)
+      await settle()
+      expect(h.keys).toEqual([])
+    })
+
+    it('with no keymap to hand them to, drops keys and runs on', async () => {
+      await begin({ noKeymap: true })
+      const s = await openReady()
+      pressIn(s)
+      await settle()
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(s.removed).toBe(false)
+    })
+
+    it('escape takes the focus from the window and forwards nothing', async () => {
+      await begin()
+      const s = await openReady()
+      s.send({ t: 'escape' })
+      await settle()
+      expect(s.blurred).toBe(1)
+      expect(h.keys).toEqual([])
+      expect(h.host.openWindows(ID)).toEqual(['main'])
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('escape from a window that does not have the focus moves no focus', async () => {
+      await begin()
+      const s = await openReady()
+      s.focused = false
+      s.send({ t: 'escape' })
+      await settle()
+      expect(s.blurred).toBe(0)
+    })
+  })
+
+  describe('the platform a window is told of (R12)', () => {
+    for (const [platform, isMac, chords, modifier] of [
+      ['desktop', true, true, 'meta'],
+      ['web', true, false, 'meta'],
+      ['shop', true, false, 'meta'],
+      ['desktop', false, false, 'ctrl'],
+      ['web', false, false, 'ctrl'],
+      ['shop', false, false, 'ctrl'],
+    ] as const) {
+      it(`${platform}${isMac ? ' on a Mac' : ''}: native menu chords ${chords}, command key ${modifier}`, () => {
+        expect(surfaceKeyPlatform(platform, isMac)).toEqual({ native_menu_chords: chords, command_key: modifier })
+      })
+    }
+  })
+
+  /**
+   * A native Edit menu command while a plugin window has the focus (6.4,
+   * R11). `surfaceEdit` answers whether it took the command: when it does,
+   * the app must not run it on the model.
+   */
+  describe('native Edit commands with a window focused (R11)', () => {
+    const FIELD_COMMANDS = [
+      ['edit-cut', 'cut'],
+      ['edit-copy', 'copy'],
+      ['edit-select-all', 'select_all'],
+      ['edit-delete', 'delete'],
+      ['undo', 'undo'],
+      ['redo', 'redo'],
+    ] as const
+    const PASTES = ['edit-paste', 'edit-paste-in-place']
+    const DROPPED = ['edit-cut', 'edit-copy', 'edit-paste', 'edit-paste-in-place', 'edit-select-all', 'edit-delete']
+
+    const clipboard = (text: string | null = 'copied') => vi.fn(async () => text)
+
+    async function inWindow(editable: boolean | null): Promise<FakeSurface> {
+      await begin()
+      const s = await openReady()
+      if (editable !== null) s.send({ t: 'focus', editable })
+      await settle()
+      return s
+    }
+
+    it('takes nothing when no window has the focus', async () => {
+      const s = await inWindow(true)
+      s.focused = false
+      const read = clipboard()
+      for (const id of [...FIELD_COMMANDS.map(([id]) => id), ...PASTES]) expect(h.host.surfaceEdit(id, read), id).toBe(false)
+      await settle()
+      expect(posted(s, 'edit')).toEqual([])
+      expect(read).not.toHaveBeenCalled()
+    })
+
+    for (const [id, command] of FIELD_COMMANDS) {
+      it(`${id} in a text field goes to the window as ${command}, whatever the plugin's grant`, async () => {
+        const s = await inWindow(true)
+        const read = clipboard()
+        expect(h.host.surfaceEdit(id, read)).toBe(true)
+        await settle()
+        expect(posted(s, 'edit')).toEqual([{ t: 'edit', command }])
+        expect(read).not.toHaveBeenCalled()
+        expect(h.keys).toEqual([])
+      })
+    }
+
+    for (const id of PASTES) {
+      it(`${id} in a text field reads the clipboard and hands the window its text`, async () => {
+        const s = await inWindow(true)
+        const read = clipboard('two\nlines')
+        expect(h.host.surfaceEdit(id, read)).toBe(true)
+        await settle()
+        expect(read).toHaveBeenCalledTimes(1)
+        expect(posted(s, 'edit')).toEqual([{ t: 'edit', command: 'paste', text: 'two\nlines' }])
+      })
+    }
+
+    it('pastes text of 1 MiB in UTF-8 and nothing longer', async () => {
+      const s = await inWindow(true)
+      // Two bytes each: under the cap in characters, one pair over in bytes.
+      expect(h.host.surfaceEdit('edit-paste', clipboard('é'.repeat((1 << 19) + 1)))).toBe(true)
+      await settle()
+      expect(posted(s, 'edit')).toEqual([])
+      expect(h.host.surfaceEdit('edit-paste', clipboard('é'.repeat(1 << 19)))).toBe(true)
+      await settle()
+      expect(posted(s, 'edit')).toHaveLength(1)
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    for (const [name, read] of [
+      ['cannot be read', async (): Promise<string | null> => Promise.reject(new Error('denied'))],
+      ['holds no text', async (): Promise<string | null> => null],
+    ] as const) {
+      it(`a clipboard that ${name} sends nothing, and the paste still stays off the model`, async () => {
+        const s = await inWindow(true)
+        expect(h.host.surfaceEdit('edit-paste', read)).toBe(true)
+        await settle()
+        expect(posted(s, 'edit')).toEqual([])
+      })
+    }
+
+    for (const [name, leave] of [
+      ['the focus left the window', async (s: FakeSurface) => void (s.focused = false)],
+      ['the focus left the text field', async (s: FakeSurface) => void s.send({ t: 'focus', editable: false })],
+      ['the window closed', async () => void h.host.closeWindow(ID, 'main', 'user')],
+    ] as const) {
+      it(`hands over no clipboard text if ${name} while it was read`, async () => {
+        const s = await inWindow(true)
+        let give: (text: string) => void = () => {}
+        expect(h.host.surfaceEdit('edit-paste', () => new Promise<string>((r) => (give = r)))).toBe(true)
+        await leave(s)
+        await settle()
+        give('secret')
+        await settle()
+        expect(posted(s, 'edit')).toEqual([])
+      })
+    }
+
+    for (const [name, editable] of [
+      ['outside a text field', false],
+      ['before the window reported any focus', null],
+    ] as const) {
+      it(`${name}, Cut, Copy, Paste, Select All and Delete are dropped; Undo and Redo act as always`, async () => {
+        const s = await inWindow(editable)
+        const read = clipboard()
+        for (const id of DROPPED) expect(h.host.surfaceEdit(id, read), id).toBe(true)
+        for (const id of ['undo', 'redo']) expect(h.host.surfaceEdit(id, read), id).toBe(false)
+        await settle()
+        expect(posted(s, 'edit')).toEqual([])
+        expect(read).not.toHaveBeenCalled()
+      })
+    }
+
+    it('goes by the latest focus report of the window that has the focus', async () => {
+      await begin()
+      const main = await openReady('main')
+      const tools = await openReady('tools')
+      main.send({ t: 'focus', editable: true })
+      await settle()
+      main.focused = false
+      expect(h.host.surfaceEdit('undo', clipboard())).toBe(false)
+      tools.focused = false
+      main.focused = true
+      expect(h.host.surfaceEdit('undo', clipboard())).toBe(true)
+      main.send({ t: 'focus', editable: false })
+      await settle()
+      expect(h.host.surfaceEdit('undo', clipboard())).toBe(false)
+      await settle()
+      expect(posted(main, 'edit')).toEqual([{ t: 'edit', command: 'undo' }])
+      expect(posted(tools, 'edit')).toEqual([])
+    })
+
+    it('drops Select None with a window focused, in a field or out of one, and takes nothing with none focused', async () => {
+      const s = await inWindow(true)
+      const read = clipboard()
+      expect(h.host.surfaceEdit('edit-select-none', read)).toBe(true)
+      s.send({ t: 'focus', editable: false })
+      await settle()
+      expect(h.host.surfaceEdit('edit-select-none', read)).toBe(true)
+      s.focused = false
+      expect(h.host.surfaceEdit('edit-select-none', read)).toBe(false)
+      expect(posted(s, 'edit')).toEqual([])
+      expect(read).not.toHaveBeenCalled()
+    })
+
+    it('drops Invert Selection and the special pastes in a text field only, as Hew’s own fields do', async () => {
+      const s = await inWindow(true)
+      const read = clipboard()
+      const ids = ['edit-invert-selection', 'edit-paste-independent', 'edit-paste-linked']
+      for (const id of ids) expect(h.host.surfaceEdit(id, read), id).toBe(true)
+      s.send({ t: 'focus', editable: false })
+      await settle()
+      for (const id of ids) expect(h.host.surfaceEdit(id, read), id).toBe(false)
+      expect(posted(s, 'edit')).toEqual([])
+      expect(read).not.toHaveBeenCalled()
+    })
+
+    it('leaves Save and every other command alone, in a field or out of one', async () => {
+      const s = await inWindow(true)
+      const read = clipboard()
+      const others = ['save', 'save-as', 'new', 'open', 'close', 'print', 'export', 'edit-group', 'tool-rectangle', 'zoom-extents', 'constructor']
+      for (const id of others) expect(h.host.surfaceEdit(id, read), id).toBe(false)
+      s.send({ t: 'focus', editable: false })
+      await settle()
+      for (const id of others) expect(h.host.surfaceEdit(id, read), id).toBe(false)
+      expect(posted(s, 'edit')).toEqual([])
+      expect(read).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a window that takes the keyboard focus by itself (R40)', () => {
+    const stolen = (): string[] => logged('took the keyboard focus')
+
+    async function focusable(): Promise<FakeSurface> {
+      vi.useFakeTimers()
+      await begin()
+      const s = await openReady()
+      s.focused = false
+      return s
+    }
+
+    it('puts the focus back after the grace period, with one warn line, each time', async () => {
+      const s = await focusable()
+      s.focusIn()
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS - 10)
+      expect(s.restored).toBe(0)
+      await vi.advanceTimersByTimeAsync(20)
+      expect(s.restored).toBe(1)
+      expect(stolen()).toHaveLength(1)
+      expect(stolen()[0].startsWith('warn: ')).toBe(true)
+      s.focusIn()
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS + 10)
+      expect(s.restored).toBe(2)
+      expect(stolen()).toHaveLength(2)
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(s.removed).toBe(false)
+    })
+
+    it('R48: an entry the frame put back itself (it was inert) gets one warn line at once and no restore of its own', async () => {
+      const s = await focusable()
+      s.send({ t: 'user_activation', kind: 'pointer' })
+      s.focusIn('inert')
+      expect(stolen()).toHaveLength(1)
+      expect(stolen()[0]).toMatch(/^warn: .*took the keyboard focus while Hew held it/)
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS * 2)
+      expect(s.restored).toBe(0)
+      expect(stolen()).toHaveLength(1)
+      // A page that keeps trying gets one line a second.
+      for (let i = 0; i < 25; i++) {
+        s.focused = false
+        s.focusIn('inert')
+        await vi.advanceTimersByTimeAsync(20)
+      }
+      expect(stolen()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+      s.focused = false
+      s.focusIn('inert')
+      expect(stolen()).toHaveLength(2)
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('keeps a focus the person gave by a pointer press up to a second before', async () => {
+      const s = await focusable()
+      s.send({ t: 'user_activation', kind: 'pointer' })
+      await vi.advanceTimersByTimeAsync(FOCUS_POINTER_MS - 50)
+      s.focusIn()
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS * 2)
+      expect(s.restored).toBe(0)
+      expect(stolen()).toEqual([])
+    })
+
+    it('keeps a focus whose pointer press is reported within the grace period', async () => {
+      const s = await focusable()
+      s.focusIn()
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS - 50)
+      s.send({ t: 'user_activation', kind: 'pointer' })
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS * 2)
+      expect(s.restored).toBe(0)
+      expect(stolen()).toEqual([])
+    })
+
+    it('does not count a pointer press older than a second, a key press, or a press after the grace period', async () => {
+      const s = await focusable()
+      s.send({ t: 'user_activation', kind: 'pointer' })
+      await vi.advanceTimersByTimeAsync(FOCUS_POINTER_MS + 50)
+      s.send({ t: 'user_activation', kind: 'key' })
+      s.focusIn()
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS + 10)
+      s.send({ t: 'user_activation', kind: 'pointer' })
+      await settle()
+      expect(s.restored).toBe(1)
+      expect(stolen()).toHaveLength(1)
+    })
+
+    it('keeps a focus the person tabbed in, and leaves one that has already gone', async () => {
+      const s = await focusable()
+      s.focusIn(true)
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS * 2)
+      expect(s.restored).toBe(0)
+      s.focused = false
+      s.focusIn()
+      s.focused = false
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS * 2)
+      expect(s.restored).toBe(0)
+      expect(stolen()).toEqual([])
+    })
+
+    it('keeps a focus Hew’s own code gave back to the window, as a closing sheet does', async () => {
+      const s = await focusable()
+      s.focusIn('host')
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS * 2)
+      expect(s.restored).toBe(0)
+      expect(stolen()).toEqual([])
+    })
+
+    it('judges each entry by its own reason: a check left from an earlier steal does not take a focus the person then tabbed in', async () => {
+      const s = await focusable()
+      s.focusIn()
+      await vi.advanceTimersByTimeAsync(20)
+      // The person clicks one of Hew's controls, then tabs back in.
+      s.focused = false
+      await vi.advanceTimersByTimeAsync(40)
+      s.focusIn('tab')
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS * 2)
+      expect(s.restored).toBe(0)
+      expect(stolen()).toEqual([])
+    })
+
+    it('stops checking when the window closes', async () => {
+      const s = await focusable()
+      s.focusIn()
+      await h.host.closeWindow(ID, 'main', 'plugin')
+      await vi.advanceTimersByTimeAsync(FOCUS_GRACE_MS * 2)
+      expect(s.restored).toBe(0)
+      expect(stolen()).toEqual([])
+    })
+  })
+
+  describe("a plugin's windows read package files in its realm's line", () => {
+    it('serves the windows of one plugin one request at a time, and counts their bytes in one second', async () => {
+      const MiB = 1 << 20
+      let open = 0
+      let most = 0
+      const reads: string[] = []
+      await begin({
+        sched: { now: () => 0, later: (fn) => queueMicrotask(fn) },
+        readFile: async (id, path) => {
+          if (!path.startsWith('ui/big')) return packageFile(id, path)
+          reads.push(path)
+          open++
+          most = Math.max(most, open)
+          for (let i = 0; i < 4; i++) await Promise.resolve()
+          open--
+          return new ArrayBuffer(48 * MiB)
+        },
+      })
+      const a = await openReady('main')
+      const b = await openReady('tools')
+      a.send({ t: 'files', id: 50, paths: ['ui/big1.bin'] })
+      b.send({ t: 'files', id: 50, paths: ['ui/big2.bin'] })
+      a.send({ t: 'files', id: 51, paths: ['ui/big3.bin'] })
+      for (let i = 0; i < 20; i++) await settle()
+      const got = (s: FakeSurface, id: number) => posted(s, 'files').find((m) => m.id === id) as unknown as { entries: { path: string }[]; missing: string[] }
+      expect(most, 'one read at a time for the plugin').toBe(1)
+      expect(got(a, 50).entries.map((e) => e.path)).toEqual(['ui/big1.bin'])
+      expect(got(b, 50).entries.map((e) => e.path)).toEqual(['ui/big2.bin'])
+      // 144 MiB in the second: the third read is over the plugin's 128 MiB.
+      expect(got(a, 51).missing).toEqual(['ui/big3.bin'])
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+  })
+
+  describe('activation from a surface (P2-8, M1)', () => {
+    type Asked = { granted?: string[]; refusal?: string }
+    let ask: (permission: string) => Promise<Asked>
+
+    async function asking(timings: Partial<HostTimings> = {}): Promise<void> {
+      await begin({
+        timings,
+        grants: {
+          async decide(_id, add) {
+            const row = h.list[0] as Extract<Listed, { kind: 'installed' }>
+            h.list = [{ ...row, installed: { ...row.installed, optional_granted: [...row.installed.optional_granted, ...add] } }]
+            return 'granted'
+          },
+        },
+        main: (hew) => {
+          ask = async (permission) => {
+            try {
+              return (await hew.api.permissions.request({ permissions: [permission] } as never)) as Asked
+            } catch (e) {
+              return { refusal: (e as { data?: { refusal?: string } }).data?.refusal }
+            }
+          }
+        },
+      })
+    }
+
+    it('opening a window is not by itself an act of the person', async () => {
+      await asking()
+      await openReady()
+      expect(await ask('view')).toEqual({ refusal: 'no_user_activation' })
+    })
+
+    for (const kind of ['pointer', 'key'] as const) {
+      it(`a ${kind} report lets the plugin ask once`, async () => {
+        await asking()
+        const s = await openReady()
+        s.send({ t: 'user_activation', kind })
+        expect(await ask('view')).toEqual({ granted: ['view'] })
+        expect(await ask('model.write')).toEqual({ refusal: 'no_user_activation' })
+      })
+    }
+
+    it('counts a report that comes before the surface is ready', async () => {
+      await asking()
+      const s = await open()
+      s.send({ t: 'user_activation', kind: 'pointer' })
+      s.send({ t: 'ready' })
+      await settle()
+      expect(await ask('view')).toEqual({ granted: ['view'] })
+    })
+
+    it('lasts the activation time and no longer', async () => {
+      await asking({ activationMs: 40 })
+      const s = await openReady()
+      s.send({ t: 'user_activation', kind: 'pointer' })
+      await new Promise((r) => setTimeout(r, 90))
+      expect(await ask('view')).toEqual({ refusal: 'no_user_activation' })
+    })
+
+    it("C7: is taken from a surface's port only: from the background's it stops the plugin", async () => {
+      await asking()
+      await openReady()
+      h.realms[0].send({ t: 'user_activation', kind: 'pointer' })
+      await settle()
+      expect(h.host.states()[ID]).toBe('crashed')
+      expect(logged('stopped (violation)')).toHaveLength(1)
+    })
+  })
+})
+
+// ------------------------------------------------------------- hew.ui.*
+//
+// The host's side of `hew.ui.*`. A realm's frame goes to the kernel first,
+// on the realm's own connection; the host performs the effect only when the
+// kernel answers `host_capability_missing`, and hands every other answer to
+// the realm unchanged.
+
+/** A deferred answer to a sheet, with what the host asked it. */
+interface Sheet<Q, A> {
+  request: Q
+  signal: AbortSignal
+  answer(value: A): void
+  fail(error: unknown): void
+}
+
+/** Hew's two sheets, answered by the test. */
+function fakeSheets() {
+  const asks: Sheet<AskRequest, AskAnswer>[] = []
+  const urls: Sheet<OpenUrlRequest, boolean>[] = []
+  const push = <Q, A>(list: Sheet<Q, A>[], request: Q, signal: AbortSignal): Promise<A> =>
+    new Promise<A>((answer, fail) => list.push({ request, signal, answer, fail }))
+  const sheets: PluginSheets = {
+    ask: (request, signal) => push(asks, request, signal),
+    openUrl: (request, signal) => push(urls, request, signal),
+  }
+  return { sheets, asks, urls }
+}
+
+/** The window layer's side of the seam, recorded. */
+function fakeLayer() {
+  const shown: PluginWindowRow[][] = []
+  const layer = {
+    show: vi.fn((rows: PluginWindowRow[]) => {
+      shown.push(structuredClone(rows))
+    }),
+    focus: vi.fn((_plugin: string, _window: string) => {}),
+    set: vi.fn((_plugin: string, _window: string, _change: WindowChange) => {}),
+  } satisfies PluginWindowLayer
+  const rows = (): PluginWindowRow[] => shown.at(-1) ?? []
+  return { layer, shown, rows, row: (window: string) => rows().find((r) => r.window === window) }
+}
+
+type Outcome = { ok?: unknown; refusal?: string; code?: number }
+
+/** How a plugin's call ended. */
+const tried = (call: Promise<unknown>): Promise<Outcome> =>
+  call.then(
+    (ok) => ({ ok }),
+    (e: unknown) => {
+      const err = e as { code?: number; data?: { refusal?: string } }
+      return { code: err.code, ...(err.data?.refusal === undefined ? {} : { refusal: err.data.refusal }) }
+    },
+  )
+
+const UI_WINDOWS = [
+  { id: 'main', title: 'Main‮ window', html: 'ui/index.html' },
+  { id: 'tools', title: 'Tools', html: 'ui/tools.html' },
+]
+
+const uiRow = (id = ID, inst: Partial<Installed> = {}, man: Partial<Record<string, unknown>> = {}): Extract<Listed, { kind: 'installed' }> => ({
+  kind: 'installed',
+  installed: installed({ id, optional_granted: [], ...inst }),
+  manifest: manifest({
+    id,
+    name: 'Hel‮lo\nPlugin',
+    activation: [],
+    optionalPermissions: ['view'],
+    contributes: {
+      commands: [
+        { id: 'greet', class: 'read_only', summary: 'Greets.', timeout_ms: 1_000 },
+        { id: 'tag', class: 'mutating', summary: 'Adds a tag.' },
+      ],
+      actions: [
+        { id: 'show', label: 'Show', command: 'ui.open:main', args: { part: 7 } },
+        { id: 'bare', label: 'Bare', command: 'ui.open:tools' },
+        { id: 'picked', label: 'Picked', command: 'ui.open:tools', when: 'selection.count == 1' },
+        { id: 'go', label: 'Go', command: 'greet' },
+      ],
+      windows: UI_WINDOWS,
+    },
+    ...man,
+  }),
+  previous_version: null,
+})
+
+const uiPackage = async (id: string, path: string): Promise<ArrayBuffer> => new TextEncoder().encode(path.endsWith('.html') ? '<p>a page</p>' : id).buffer as ArrayBuffer
+
+const saysDeclined: NonNullable<HostEnv['grants']> = { decide: async () => 'declined' }
+
+/** Everything a `hew.ui.*` case needs, around one harness. */
+function uiKit() {
+  const s = fakeSheets()
+  const w = fakeLayer()
+  const hews = new Map<string, Hew>()
+  const greet = new Map<string, () => Promise<unknown>>()
+  let h!: Harness
+  let clock = 0
+  const mainFor =
+    (id: string): Main =>
+    (hew) => {
+      hews.set(id, hew)
+      hew.commands.handle('greet', async () => (await greet.get(id)?.()) ?? { done: true })
+      hew.commands.handle('tag', async () => (await greet.get(`${id} tag`)?.()) ?? { done: true })
+    }
+  const settle = async (): Promise<void> => {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1)
+    else await new Promise((r) => setTimeout(r, 5))
+    await flush(60)
+  }
+  const settleLong = async (): Promise<void> => {
+    for (let i = 0; i < 8; i++) await settle()
+  }
+  async function begin(opts: HarnessOpts = {}, env: Record<string, unknown> = {}): Promise<Harness> {
+    h = harness({
+      list: [uiRow()],
+      readFile: uiPackage,
+      main: mainFor(ID),
+      mains: { [ID]: mainFor(ID), [OTHER_ID]: mainFor(OTHER_ID) },
+      sched: { now: () => clock, later: (fn) => queueMicrotask(fn) },
+      grants: saysDeclined,
+      timings: { declineMs: 0 },
+      ...opts,
+      env: { sheets: s.sheets, windowLayer: w.layer, ...env },
+    })
+    await h.host.sync()
+    return h
+  }
+  /** Starts plugin `id` with a command and returns its `hew`. */
+  async function running(id = ID): Promise<Hew> {
+    await call(h, `${id}.greet`)
+    return hews.get(id)!
+  }
+  async function surfaceFor(window = 'main'): Promise<FakeSurface> {
+    for (let i = 0; i < 40; i++) {
+      const found = [...h.surfaces].reverse().find((x) => x.info.window === window && !x.removed && x.posted.some((p) => p.message.t === 'surface_start'))
+      if (found !== undefined) return found
+      await settle()
+    }
+    throw new Error(`no surface for ${window}: ${h.logs.join(' | ')}`)
+  }
+  async function openReady(window = 'main', params?: unknown): Promise<FakeSurface> {
+    void Promise.resolve(h.host.openWindow(ID, window, params)).catch(() => {})
+    const surface = await surfaceFor(window)
+    surface.send({ t: 'ready' })
+    await settle()
+    return surface
+  }
+  /** How the activation gate answers now (it spends a stamp that passes). */
+  async function gate(hew: Hew): Promise<'passed' | string> {
+    const out = await tried(hew.api.permissions.request({ permissions: ['view'] } as never))
+    return out.refusal === 'request_declined' ? 'passed' : (out.refusal ?? JSON.stringify(out))
+  }
+  const posted = (surface: FakeSurface, t: string): Wire[] => surface.posted.filter((p) => p.message.t === t).map((p) => p.message)
+  const toRealm = (t: string, realm = 0): Wire[] => (h.realms[realm]?.toRealm ?? []).filter((m) => m.t === t) as unknown as Wire[]
+  return {
+    ...s,
+    ...w,
+    hews,
+    greet,
+    settle,
+    settleLong,
+    begin,
+    running,
+    surfaceFor,
+    openReady,
+    gate,
+    posted,
+    toRealm,
+    at: (ms: number) => (clock = ms),
+    tick: (ms: number) => (clock += ms),
+    restart: (id = ID): Promise<void> => (h.host as unknown as RestartingHost).restartPlugin(id),
+    dispose() {
+      h?.host.dispose()
+      vi.useRealTimers()
+    },
+  }
+}
+
+type UiKit = ReturnType<typeof uiKit>
+
+/** A fresh kit for each case of the describe block that calls this. */
+function useUiKit(): () => UiKit {
+  let kit: UiKit
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+    kit = uiKit()
+  })
+  afterEach(() => kit?.dispose())
+  return () => kit
+}
+
+const ASK = { title: 'Cut list', fields: [{ id: 'kerf', kind: 'length', label: 'Kerf', default: 0.003 }] }
+const URL_OK = 'https://example.com/docs?page=2#top'
+
+/** The seven commands, each with params that fit. */
+const UI_CALLS: [string, (hew: Hew) => Promise<unknown>][] = [
+  ['hew.ui.toast', (hew) => hew.api.ui.toast({ text: 'Done' })],
+  ['hew.ui.open', (hew) => hew.api.ui.open({ window: 'main' })],
+  ['hew.ui.close', (hew) => hew.api.ui.close({ window: 'main' })],
+  ['hew.ui.window.set', (hew) => hew.api.ui.window.set({ window: 'main', title: 'Parts' })],
+  ['hew.ui.window.focus', (hew) => hew.api.ui.window.focus({ window: 'main' })],
+  ['hew.ui.ask', (hew) => hew.api.ui.ask(ASK as never)],
+  ['hew.ui.open_url', (hew) => hew.api.ui.openUrl({ url: URL_OK })],
+]
+
+describe('the plugin host, hew.ui.* and the kernel', () => {
+  const kit = useUiKit()
+
+  /** That no effect of any `hew.ui.*` command happened. */
+  const nothingShown = (h: Harness): void => {
+    expect(h.toasts).toEqual([])
+    expect(h.surfaces).toHaveLength(0)
+    expect(h.host.openWindows(ID)).toEqual([])
+    expect(kit().asks).toHaveLength(0)
+    expect(kit().urls).toHaveLength(0)
+    expect(kit().layer.focus).not.toHaveBeenCalled()
+    expect(kit().layer.set).not.toHaveBeenCalled()
+  }
+
+  for (const [method, send] of UI_CALLS) {
+    it(`sends ${method} to the kernel first, on the realm's own connection`, async () => {
+      const h = await kit().begin()
+      const hew = await kit().running()
+      h.host.noteUserActivation(ID)
+      void tried(send(hew))
+      await kit().settleLong()
+      const conn = pluginConns(h)[0]
+      const frames = h.scene.api_dispatch.mock.calls.filter(([c]) => c === conn).map(([, f]) => (JSON.parse(f) as { method: string }).method)
+      expect(frames).toContain(method)
+    })
+
+    it(`performs nothing when the kernel answers ${method} with anything but host_capability_missing, and passes the answer on`, async () => {
+      const h = await kit().begin()
+      const hew = await kit().running()
+      h.host.noteUserActivation(ID)
+      const run = h.scene.run
+      h.scene.run = (conn, frame, stamp) => {
+        const req = JSON.parse(frame) as { id: unknown; method: string }
+        if (req.method !== method) return run(conn, frame, stamp)
+        return JSON.stringify({ reply: JSON.stringify({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'refused', data: { refusal: 'dry_run_host_command' } } }) })
+      }
+      expect(await tried(send(hew))).toEqual({ code: -32000, refusal: 'dry_run_host_command' })
+      await kit().settleLong()
+      nothingShown(h)
+    })
+
+    it(`M16: ${method} from a first-party connection gets the kernel's refusal and shows nothing`, async () => {
+      const h = await kit().begin()
+      const params: Record<string, unknown> = { 'hew.ui.toast': { text: 'Done' }, 'hew.ui.ask': ASK, 'hew.ui.open_url': { url: URL_OK } }
+      const reply = await call(h, method, params[method] ?? { window: 'main' })
+      expect(reply.error?.data?.refusal).toBe('host_capability_missing')
+      await kit().settleLong()
+      nothingShown(h)
+    })
+  }
+
+  it("passes the kernel's refusal of bad params on, with no effect", async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    expect(await tried(hew.api.ui.toast({ text: 'x'.repeat(201) }))).toEqual({ code: -32602 })
+    expect(await tried(hew.api.ui.open({ window: 'main', surprise: 1 } as never))).toEqual({ code: -32602 })
+    nothingShown(h)
+  })
+
+  it('counts window params in characters, as the kernel does, not in UTF-16 units', async () => {
+    await kit().begin()
+    const hew = await kit().running()
+    // `{"a":"..."}` is 8 characters around the text; each of these is one
+    // character and two UTF-16 units.
+    const fits = { a: '\u{1F9F1}'.repeat(65_536 - 8) }
+    expect(await tried(hew.api.ui.open({ window: 'main', params: fits }))).toEqual({ ok: {} })
+    expect((await tried(hew.api.ui.open({ window: 'main', params: { a: `${fits.a}x` } }))).code).toBe(-32602)
+  })
+
+  it('where there are no sheets to show, ask and open_url keep the kernel answer', async () => {
+    const h = await kit().begin({}, { sheets: undefined })
+    const hew = await kit().running()
+    h.host.noteUserActivation(ID)
+    expect((await tried(hew.api.ui.ask(ASK as never))).refusal).toBe('host_capability_missing')
+    expect((await tried(hew.api.ui.openUrl({ url: URL_OK }))).refusal).toBe('host_capability_missing')
+  })
+})
+
+describe('the plugin host, hew.ui.toast', () => {
+  const kit = useUiKit()
+
+  const shown = (h: Harness): string[] => h.toastCalls.map((t) => t.message)
+
+  it("shows the text under the plugin's name, both cleaned, with its kind, info when left out", async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    expect(await tried(hew.api.ui.toast({ text: 'Exported‮\n\n3 parts' }))).toEqual({ ok: {} })
+    await hew.api.ui.toast({ text: 'Careful', kind: 'warning' })
+    await hew.api.ui.toast({ text: 'Broken', kind: 'error' })
+    expect(h.toastCalls).toEqual([
+      { message: 'Exported 3 parts', options: { from: 'Hello Plugin', kind: 'info' } },
+      { message: 'Careful', options: { from: 'Hello Plugin', kind: 'warning' } },
+      { message: 'Broken', options: { from: 'Hello Plugin', kind: 'error' } },
+    ])
+  })
+
+  it('needs no permission, window or activation, and works in Shop', async () => {
+    const h = await kit().begin({ platform: 'shop', list: [uiRow(ID, { grant: [] }, { permissions: [] })] })
+    const hew = await kit().running()
+    expect(await tried(hew.api.ui.toast({ text: 'Hello' }))).toEqual({ ok: {} })
+    expect(shown(h)).toEqual(['Hello'])
+  })
+
+  it('shows at most 5 in any 10 seconds, and answers every call', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    const say = async (ms: number, text: string): Promise<void> => {
+      kit().at(ms)
+      expect(await tried(hew.api.ui.toast({ text })), text).toEqual({ ok: {} })
+    }
+    for (let i = 0; i < 5; i++) await say(100_000 + i * 2_000, `toast ${i}`)
+    await say(108_500, 'sixth')
+    await say(109_900, 'seventh')
+    expect(shown(h)).toEqual(['toast 0', 'toast 1', 'toast 2', 'toast 3', 'toast 4'])
+    // The first one leaves the window; the second has not.
+    await say(110_001, 'eighth')
+    await say(110_500, 'ninth')
+    expect(shown(h).slice(5)).toEqual(['eighth'])
+    await say(112_001, 'tenth')
+    expect(shown(h).slice(5)).toEqual(['eighth', 'tenth'])
+  })
+
+  it('combines a repeat: one already shown in the last 10 seconds is not shown again and takes no place', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    kit().at(100_000)
+    for (let i = 0; i < 20; i++) expect(await tried(hew.api.ui.toast({ text: 'Saved' }))).toEqual({ ok: {} })
+    for (const text of ['b', 'c', 'd', 'e', 'f']) await hew.api.ui.toast({ text })
+    expect(shown(h)).toEqual(['Saved', 'b', 'c', 'd', 'e'])
+    kit().at(110_001)
+    await hew.api.ui.toast({ text: 'Saved' })
+    expect(shown(h)).toEqual(['Saved', 'b', 'c', 'd', 'e', 'Saved'])
+  })
+
+  it('counts each plugin by itself, and a reload does not start the count again', async () => {
+    const h = await kit().begin({ list: [uiRow(), uiRow(OTHER_ID, {}, { name: 'Other' })] })
+    kit().at(100_000)
+    const first = await kit().running()
+    for (let i = 0; i < 7; i++) await first.api.ui.toast({ text: `a${i}` })
+    const other = await kit().running(OTHER_ID)
+    await other.api.ui.toast({ text: 'b0' })
+    expect(shown(h)).toEqual(['a0', 'a1', 'a2', 'a3', 'a4', 'b0'])
+    await h.host.reload(ID)
+    kit().at(101_000)
+    const again = await kit().running()
+    await again.api.ui.toast({ text: 'after reload' })
+    expect(shown(h)).toHaveLength(6)
+  })
+})
+
+describe('the plugin host, hew.ui.open, close, window.set and window.focus', () => {
+  const kit = useUiKit()
+
+  it('opens the window with the params and answers {}', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    expect(await tried(hew.api.ui.open({ window: 'main', params: { part: 7 } }))).toEqual({ ok: {} })
+    const surface = await kit().surfaceFor('main')
+    expect(kit().posted(surface, 'surface_start')[0].params).toBe('{"part":7}')
+    expect(h.host.openWindows(ID)).toEqual(['main'])
+    expect(h.toasts).toEqual([])
+  })
+
+  it('M7: on an open window it brings it forward and replaces its params, with no new frame', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    const surface = await kit().openReady('main', { n: 1 })
+    kit().layer.focus.mockClear()
+    expect(await tried(hew.api.ui.open({ window: 'main', params: { n: 2 } }))).toEqual({ ok: {} })
+    expect(kit().layer.focus.mock.calls).toEqual([[ID, 'main']])
+    expect(kit().posted(surface, 'params')).toEqual([{ t: 'params', params: '{"n":2}' }])
+    expect(h.surfaces).toHaveLength(1)
+  })
+
+  it('M10, M9: close answers whether the window was open, and a close is reported as the plugin\'s', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    const surface = await kit().openReady()
+    expect(await tried(hew.api.ui.close({ window: 'tools' }))).toEqual({ ok: { closed: false } })
+    expect(h.scene.note_ui_event).not.toHaveBeenCalled()
+    expect(await tried(hew.api.ui.close({ window: 'main' }))).toEqual({ ok: { closed: true } })
+    expect(surface.removed).toBe(true)
+    expect(kit().toRealm('surface_gone')).toMatchObject([{ window: 'main', reason: 'plugin' }])
+    expect(h.scene.note_ui_event.mock.calls).toEqual([[ID, 'window_closed', 'main', 'plugin']])
+    expect(await tried(hew.api.ui.close({ window: 'main' }))).toEqual({ ok: { closed: false } })
+  })
+
+  it('refuses unknown_window for a window the manifest does not declare', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    const calls = [
+      () => hew.api.ui.open({ window: 'nope' }),
+      () => hew.api.ui.close({ window: 'nope' }),
+      () => hew.api.ui.window.set({ window: 'nope', title: 'x' }),
+      () => hew.api.ui.window.focus({ window: 'nope' }),
+    ]
+    for (const c of calls) expect((await tried(c())).refusal).toBe('unknown_window')
+    expect(h.surfaces).toHaveLength(0)
+    expect(kit().layer.set).not.toHaveBeenCalled()
+    expect(kit().layer.focus).not.toHaveBeenCalled()
+  })
+
+  it('refuses window_not_open to set or focus a declared window that is not open', async () => {
+    await kit().begin()
+    const hew = await kit().running()
+    expect((await tried(hew.api.ui.window.set({ window: 'main', title: 'x' }))).refusal).toBe('window_not_open')
+    expect((await tried(hew.api.ui.window.focus({ window: 'main' }))).refusal).toBe('window_not_open')
+    expect(kit().layer.set).not.toHaveBeenCalled()
+    expect(kit().layer.focus).not.toHaveBeenCalled()
+  })
+
+  it('focus brings the window forward, and set hands the layer what was asked, the title cleaned', async () => {
+    await kit().begin()
+    const hew = await kit().running()
+    await kit().openReady()
+    kit().layer.focus.mockClear()
+    expect(await tried(hew.api.ui.window.focus({ window: 'main' }))).toEqual({ ok: {} })
+    expect(kit().layer.focus.mock.calls).toEqual([[ID, 'main']])
+    expect(await tried(hew.api.ui.window.set({ window: 'main', size: [300, 200], position: 'center' }))).toEqual({ ok: {} })
+    expect(await tried(hew.api.ui.window.set({ window: 'main', size: 'default', position: [10, 20], title: 'Parts‮\n list' } as never))).toEqual({ ok: {} })
+    expect(kit().layer.set.mock.calls).toEqual([
+      [ID, 'main', { size: [300, 200], position: 'center' }],
+      [ID, 'main', { size: 'default', position: [10, 20], title: 'Parts list' }],
+    ])
+  })
+
+  it("reaches only the caller's own windows", async () => {
+    const h = await kit().begin({ list: [uiRow(), uiRow(OTHER_ID)] })
+    const surface = await kit().openReady()
+    const other = await kit().running(OTHER_ID)
+    expect(await tried(other.api.ui.close({ window: 'main' }))).toEqual({ ok: { closed: false } })
+    expect((await tried(other.api.ui.window.focus({ window: 'main' }))).refusal).toBe('window_not_open')
+    expect(surface.removed).toBe(false)
+    expect(h.host.openWindows(ID)).toEqual(['main'])
+  })
+
+  describe('P2-3, M10: in Shop', () => {
+    it('hew.ui.open is refused not_available_in_shop with one plain toast', async () => {
+      const h = await kit().begin({ platform: 'shop' })
+      const hew = await kit().running()
+      expect((await tried(hew.api.ui.open({ window: 'main' }))).refusal).toBe('not_available_in_shop')
+      await kit().settleLong()
+      expect(h.surfaces).toHaveLength(0)
+      expect(h.toasts).toHaveLength(1)
+    })
+
+    it("hew.ui.open_url is refused not_available_in_shop even where no sheet can be drawn", async () => {
+      await kit().begin({ platform: 'shop' }, { sheets: undefined })
+      const hew = await kit().running()
+      expect((await tried(hew.api.ui.openUrl({ url: URL_OK }))).refusal).toBe('not_available_in_shop')
+      // A form works in Shop, so without a sheet it has only the kernel's answer.
+      expect((await tried(hew.api.ui.ask(ASK as never))).refusal).toBe('host_capability_missing')
+    })
+
+    for (const method of ['hew.ui.close', 'hew.ui.window.set', 'hew.ui.window.focus', 'hew.ui.open_url']) {
+      it(`${method} is refused not_available_in_shop`, async () => {
+        const h = await kit().begin({ platform: 'shop' })
+        const hew = await kit().running()
+        h.host.noteUserActivation(ID)
+        const send = UI_CALLS.find(([m]) => m === method)![1]
+        expect((await tried(send(hew))).refusal).toBe('not_available_in_shop')
+        expect(kit().urls).toHaveLength(0)
+      })
+    }
+  })
+})
+
+describe('the plugin host, a ui.open action', () => {
+  const kit = useUiKit()
+
+  const act = (h: Harness, action: string, when: WhenContext = whenAt()) => h.host.runAction(ID, action, when)
+
+  it("P1-20: opens its window with the action's args, starting the plugin with activation 'surface', and runs no command", async () => {
+    const h = await kit().begin()
+    expect(await act(h, 'show')).toBe('ran')
+    const surface = await kit().surfaceFor('main')
+    expect(kit().posted(surface, 'surface_start')[0].params).toBe('{"part":7}')
+    expect(h.realms).toHaveLength(1)
+    expect(h.realms[0].toRealm[0]).toMatchObject({ t: 'hello', activation: 'surface' })
+    expect(kit().toRealm('forward')).toEqual([])
+    expect(h.toasts).toEqual([])
+  })
+
+  it('sends {} for an action with no args, and on an open window brings it forward with them', async () => {
+    const h = await kit().begin()
+    expect(await act(h, 'bare')).toBe('ran')
+    const surface = await kit().surfaceFor('tools')
+    expect(kit().posted(surface, 'surface_start')[0].params).toBe('{}')
+    surface.send({ t: 'ready' })
+    await kit().settle()
+    kit().layer.focus.mockClear()
+    expect(await act(h, 'bare')).toBe('ran')
+    expect(kit().layer.focus.mock.calls).toEqual([[ID, 'tools']])
+    expect(h.surfaces).toHaveLength(1)
+  })
+
+  it('P1-6: the click is an act of the person for the plugin', async () => {
+    const h = await kit().begin()
+    await act(h, 'show')
+    await kit().surfaceFor('main')
+    expect(await kit().gate(kit().hews.get(ID)!)).toBe('passed')
+  })
+
+  it('does nothing while its when is false, for a stopped plugin, or while the document is busy', async () => {
+    const h = await kit().begin()
+    expect(await act(h, 'picked', whenAt(0))).toBe('disabled')
+    h.scene.compounds.push({ kernel: 1n, forward: 999 })
+    expect(await act(h, 'show')).toBe('busy')
+    h.scene.compounds.pop()
+    await kit().settleLong()
+    expect(h.surfaces).toHaveLength(0)
+    expect(h.realms).toHaveLength(0)
+    await kit().running()
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await kit().settle()
+    expect(await act(h, 'show')).toBe('disabled')
+    expect(h.surfaces).toHaveLength(0)
+  })
+
+  it('in Shop it opens nothing', async () => {
+    const h = await kit().begin({ platform: 'shop' })
+    expect(await act(h, 'show', whenAt(0, 'shop'))).toBe('disabled')
+    await kit().settleLong()
+    expect(h.surfaces).toHaveLength(0)
+  })
+})
+
+describe('the plugin host, plugin windows on the Windows desktop (CB-RULINGS R43)', () => {
+  const kit = useUiKit()
+
+  /** A host told it is the Windows desktop, with the gate at `on`. */
+  const windowsDesktop = (on: boolean) =>
+    kit().begin({}, { windowGate: { pluginWindows: () => on, refusal: 'Plugin windows are not available on Windows yet.' } })
+
+  it('while the constant is false, refuses hew.ui.open host_capability_missing with its words', async () => {
+    const h = await windowsDesktop(false)
+    const hew = await kit().running()
+    h.host.noteUserActivation(ID)
+    const error = await hew.api.ui.open({ window: 'main' }).then(
+      () => null,
+      (e: unknown) => e as { data?: { refusal?: string; explanation?: string } },
+    )
+    expect(error?.data?.refusal).toBe('host_capability_missing')
+    expect(error?.data?.explanation).toBe('Plugin windows are not available on Windows yet.')
+    await kit().settleLong()
+    expect(h.surfaces).toHaveLength(0)
+    expect(h.host.openWindows(ID)).toEqual([])
+    // Nothing is open for the rest to act on.
+    expect(await tried(hew.api.ui.close({ window: 'main' }))).toEqual({ ok: { closed: false } })
+    expect((await tried(hew.api.ui.window.focus({ window: 'main' }))).refusal).toBe('window_not_open')
+    expect((await tried(hew.api.ui.window.set({ window: 'main', title: 'x' }))).refusal).toBe('window_not_open')
+  })
+
+  it('while the constant is false, a ui.open action does not run and opens nothing', async () => {
+    const h = await windowsDesktop(false)
+    expect(await h.host.runAction(ID, 'show', whenAt())).toBe('disabled')
+    await expect(h.host.openWindow(ID, 'main')).rejects.toThrow('Plugin windows are not available on Windows yet.')
+    await kit().settleLong()
+    expect(h.surfaces).toHaveLength(0)
+  })
+
+  it('when the constant is true, windows open as anywhere else', async () => {
+    const h = await windowsDesktop(true)
+    const hew = await kit().running()
+    expect(await tried(hew.api.ui.open({ window: 'main' }))).toEqual({ ok: {} })
+    await kit().surfaceFor('main')
+    expect(await h.host.runAction(ID, 'bare', whenAt())).toBe('ran')
+    await kit().surfaceFor('tools')
+  })
+
+  it('reads the gate at each call, so turning it on for the session takes effect at once', async () => {
+    let on = false
+    const h = await kit().begin({}, { windowGate: { pluginWindows: () => on, refusal: 'Plugin windows are not available on Windows yet.' } })
+    expect(await h.host.runAction(ID, 'show', whenAt())).toBe('disabled')
+    on = true
+    expect(await h.host.runAction(ID, 'show', whenAt())).toBe('ran')
+    await kit().surfaceFor('main')
+  })
+})
+
+describe('the plugin host, plugin windows on a tier that is off (CB-RULINGS R45)', () => {
+  const kit = useUiKit()
+
+  it('refuses hew.ui.open with the words the tier gives, and opens nothing', async () => {
+    const h = await kit().begin({}, { windowGate: { pluginWindows: () => false, refusal: 'Plugin windows are not available in the browser yet.' } })
+    const hew = await kit().running()
+    h.host.noteUserActivation(ID)
+    const error = await hew.api.ui.open({ window: 'main' }).then(
+      () => null,
+      (e: unknown) => e as { data?: { refusal?: string; explanation?: string } },
+    )
+    expect(error?.data?.refusal).toBe('host_capability_missing')
+    expect(error?.data?.explanation).toBe('Plugin windows are not available in the browser yet.')
+    expect(await h.host.runAction(ID, 'show', whenAt())).toBe('disabled')
+    await kit().settleLong()
+    expect(h.surfaces).toHaveLength(0)
+  })
+
+  it('without a gate, never refuses', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    expect(await tried(hew.api.ui.open({ window: 'main' }))).toEqual({ ok: {} })
+    await kit().surfaceFor('main')
+    expect(h.host.openWindows(ID)).toEqual(['main'])
+  })
+})
+
+describe('the plugin host, hew.ui.ask', () => {
+  const kit = useUiKit()
+
+  it('M10: needs no window and no activation, and shows the form under the plugin name with its texts cleaned', async () => {
+    await kit().begin()
+    const hew = await kit().running()
+    const result = tried(
+      hew.api.ui.ask({
+        title: 'Cut‮ list\n options',
+        fields: [
+          { id: 'kerf', kind: 'length', label: 'Kerf‮\n width', default: 0.003, min: 0, max: 0.01, step: 0.001, placeholder: 'e.g.‮\n 3 mm' },
+          { id: 'grain', kind: 'select', label: 'Grain', options: ['With', 'Across'], default: 'With' },
+        ],
+        buttons: ['Pack‮\n it', 'Not‮ now'],
+      } as never),
+    )
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    expect(kit().asks[0].request).toEqual({
+      plugin: ID,
+      pluginName: 'Hello Plugin',
+      title: 'Cut list options',
+      fields: [
+        { id: 'kerf', kind: 'length', label: 'Kerf width', default: 0.003, min: 0, max: 0.01, step: 0.001, placeholder: 'e.g. 3 mm' },
+        { id: 'grain', kind: 'select', label: 'Grain', options: ['With', 'Across'], default: 'With' },
+      ],
+      buttons: ['Pack it', 'Not now'],
+    })
+    expect(kit().asks[0].signal.aborted).toBe(false)
+    kit().asks[0].answer({ values: { kerf: 0.004, grain: 'Across' } })
+    expect(await result).toEqual({ ok: { values: { kerf: 0.004, grain: 'Across' } } })
+  })
+
+  it('gives null buttons when the plugin names none, and passes a cancel on; no ui_cancel event is emitted (R10)', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    const result = tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    expect(kit().asks[0].request.buttons).toBeNull()
+    kit().asks[0].answer({ cancelled: true })
+    expect(await result).toEqual({ ok: { cancelled: true } })
+    expect(h.scene.note_ui_event).not.toHaveBeenCalled()
+  })
+
+  it('works in Shop', async () => {
+    await kit().begin({ platform: 'shop' })
+    const hew = await kit().running()
+    const result = tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    kit().asks[0].answer({ cancelled: true })
+    expect(await result).toEqual({ ok: { cancelled: true } })
+  })
+
+  it('P2-14: one at a time for each plugin; a second is refused request_pending, and the next after the answer is shown', async () => {
+    await kit().begin({ list: [uiRow(), uiRow(OTHER_ID)] })
+    const hew = await kit().running()
+    const first = tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    expect((await tried(hew.api.ui.ask(ASK as never))).refusal).toBe('request_pending')
+    expect(kit().asks).toHaveLength(1)
+    const other = await kit().running(OTHER_ID)
+    void tried(other.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(2))
+    expect(kit().asks[1].request.plugin).toBe(OTHER_ID)
+    kit().asks[0].answer({ cancelled: true })
+    await first
+    void tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(3))
+  })
+
+  it('a sheet that fails answers the call and leaves the next one free', async () => {
+    await kit().begin()
+    const hew = await kit().running()
+    const first = tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    kit().asks[0].fail(new Error('the sheet could not be drawn'))
+    expect(await first).toEqual({ ok: { cancelled: true } })
+    void tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(2))
+  })
+
+  it("stops the clock of the forward it was asked in while the person decides", async () => {
+    const h = await kit().begin()
+    // `greet` is given 1 s.
+    kit().greet.set(ID, async () => await kit().hews.get(ID)!.api.ui.ask(ASK as never))
+    const reply = call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 1_500))
+    expect(h.host.states()[ID]).toBe('activated')
+    kit().asks[0].answer({ cancelled: true })
+    expect((await reply).result).toEqual({ cancelled: true })
+  })
+
+  it('two forms that together pass the budget: the second stops the clock only for what is left', async () => {
+    const h = await kit().begin({ timings: { decisionMs: 1_500, pingMs: 60_000 } })
+    // `greet` is given 1 s, and asks twice.
+    kit().greet.set(ID, async () => {
+      await kit().hews.get(ID)!.api.ui.ask(ASK as never)
+      return await kit().hews.get(ID)!.api.ui.ask(ASK as never)
+    })
+    let reply: Reply | undefined
+    void call(h, `${ID}.greet`).then((r) => (reply = r))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 1_100))
+    kit().asks[0].answer({ cancelled: true })
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(2))
+    const second = Date.now()
+    // About 0.4 s of stopped clock is left, then the command's own second.
+    await new Promise((r) => setTimeout(r, 700))
+    expect(reply).toBeUndefined()
+    await vi.waitFor(() => expect(reply).toBeDefined(), { timeout: 2_500, interval: 20 })
+    expect(Date.now() - second).toBeLessThan(2_400)
+    expect(reply!.error).toBeDefined()
+    expect(kit().asks[1].signal.aborted).toBe(true)
+  }, 10_000)
+
+  it('a command that asks again on every cancel is ended by its timeout', async () => {
+    const h = await kit().begin({ timings: { decisionMs: 800, pingMs: 60_000 } })
+    kit().greet.set(ID, async () => {
+      for (;;) await kit().hews.get(ID)!.api.ui.ask(ASK as never)
+    })
+    let reply: Reply | undefined
+    const began = Date.now()
+    void call(h, `${ID}.greet`).then((r) => (reply = r))
+    // The person cancels each form a moment after it shows.
+    let answered = 0
+    const person = setInterval(() => {
+      if (kit().asks.length > answered) kit().asks[answered++].answer({ cancelled: true })
+    }, 100)
+    try {
+      await vi.waitFor(() => expect(reply).toBeDefined(), { timeout: 4_000, interval: 20 })
+    } finally {
+      clearInterval(person)
+    }
+    expect(reply!.error).toBeDefined()
+    // Not before the budget and the command's second are both spent.
+    expect(Date.now() - began).toBeGreaterThan(1_500)
+    expect(answered).toBeGreaterThan(3)
+    expect(h.host.states()[ID]).toBe('crashed')
+  }, 10_000)
+
+  it('a plugin with a form open is not unloaded for idleness; once answered, it is', async () => {
+    const h = await kit().begin({ timings: { pingMs: 10, idleMs: 60, drainMs: 200 }, sched: { now: () => Date.now(), later: (fn) => queueMicrotask(fn) } })
+    const hew = await kit().running()
+    void tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(h.host.states()[ID]).toBe('activated')
+    kit().asks[0].answer({ cancelled: true })
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('enabled'))
+  })
+})
+
+describe('the plugin host, hew.ui.open_url', () => {
+  const kit = useUiKit()
+
+  async function ready(opts: HarnessOpts = {}): Promise<{ h: Harness; hew: Hew; open: (url: string) => Promise<Outcome> }> {
+    kit().at(100_000)
+    const h = await kit().begin(opts)
+    const hew = await kit().running()
+    return { h, hew, open: (url) => tried(hew.api.ui.openUrl({ url })) }
+  }
+
+  it('M10: shows the whole URL under the plugin name, and answers what the person did; the host opens nothing itself', async () => {
+    const opener = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const { h, open } = await ready()
+    for (const [i, opened] of [true, false].entries()) {
+      h.host.noteUserActivation(ID)
+      const result = open(URL_OK)
+      await vi.waitFor(() => expect(kit().urls).toHaveLength(i + 1))
+      expect(kit().urls[i].request).toEqual({ plugin: ID, pluginName: 'Hello Plugin', url: URL_OK })
+      kit().urls[i].answer(opened)
+      expect(await result).toEqual({ ok: { opened } })
+    }
+    expect(opener).not.toHaveBeenCalled()
+    opener.mockRestore()
+  })
+
+  for (const url of ['ftp://example.com/x', 'javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,hi', 'mailto:a@example.com', 'example.com/docs', '//example.com/docs']) {
+    it(`refuses url_scheme_refused for ${url}`, async () => {
+      const { h, open } = await ready()
+      h.host.noteUserActivation(ID)
+      expect((await open(url)).refusal).toBe('url_scheme_refused')
+      expect(kit().urls).toHaveLength(0)
+    })
+  }
+
+  // R39 (S29): user info, and any control character or whitespace, are
+  // refused as a bad scheme is.
+  for (const url of [
+    'https://www.paypal.com@evil.example/',
+    'https://user:pass@example.com/',
+    'https://:pass@example.com/',
+    'https://user@example.com/',
+    ' https://example.com/',
+    'https://example.com/ ',
+    'https://example.com/a b',
+    'https://exa\tmple.com/',
+    'https://example.com/\n',
+    'https://example.com/\u00a0',
+    'https://example.com/\u2028',
+    'https://example.com/\u0000',
+    'https://example.com/\u007f',
+    'https://example.com/\u0085',
+  ]) {
+    it(`refuses url_scheme_refused for ${JSON.stringify(url)}`, async () => {
+      const { h, hew, open } = await ready()
+      h.host.noteUserActivation(ID)
+      expect((await open(url)).refusal).toBe('url_scheme_refused')
+      expect(kit().urls).toHaveLength(0)
+      // Refused before the activation, which is still there.
+      expect(await kit().gate(hew)).toBe('passed')
+    })
+  }
+
+  for (const [given, opened] of [
+    ['HTTPS://EXAMPLE.COM', 'https://example.com/'],
+    ['https://bücher.example/a?b=1', 'https://xn--bcher-kva.example/a?b=1'],
+    ['https://example.com/a/../b', 'https://example.com/b'],
+    ['http://localhost:8080/tool', 'http://localhost:8080/tool'],
+    ['http://192.168.1.10/', 'http://192.168.1.10/'],
+    ['https://@example.com/', 'https://example.com/'],
+  ] as const) {
+    it(`opens the parser's own form of ${given}`, async () => {
+      const { h, open } = await ready()
+      h.host.noteUserActivation(ID)
+      void open(given)
+      await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+      expect(kit().urls[0].request.url).toBe(opened)
+    })
+  }
+
+  it('checks the scheme, then the user info, then the length, then the activation', async () => {
+    const { open } = await ready()
+    expect((await open('ftp://user@example.com/' + 'a'.repeat(3_000))).refusal).toBe('url_scheme_refused')
+    expect((await open('https://user@example.com/' + 'a'.repeat(3_000))).refusal).toBe('url_scheme_refused')
+    expect((await open('https://example.com/ ' + 'a'.repeat(3_000))).refusal).toBe('url_scheme_refused')
+  })
+
+  for (const url of ['http://example.com/', 'HTTPS://EXAMPLE.COM/']) {
+    it(`takes ${url}`, async () => {
+      const { h, open } = await ready()
+      h.host.noteUserActivation(ID)
+      void open(url)
+      await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+    })
+  }
+
+  const sized = (n: number): string => 'https://example.com/' + 'a'.repeat(n - 'https://example.com/'.length)
+
+  it('takes 2,048 characters and refuses url_too_long for one more', async () => {
+    const { h, open } = await ready()
+    h.host.noteUserActivation(ID)
+    expect((await open(sized(2_049))).refusal).toBe('url_too_long')
+    void open(sized(2_048))
+    await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+    expect(kit().urls[0].request.url).toBe(sized(2_048))
+  })
+
+  it('checks the scheme, then the length, then the activation', async () => {
+    const { open } = await ready()
+    expect((await open('ftp://example.com/' + 'a'.repeat(3_000))).refusal).toBe('url_scheme_refused')
+    expect((await open(sized(3_000))).refusal).toBe('url_too_long')
+    expect((await open(URL_OK)).refusal).toBe('no_user_activation')
+    expect(kit().urls).toHaveLength(0)
+  })
+
+  it('a URL refused for its scheme or length leaves the activation unspent', async () => {
+    const { h, hew, open } = await ready()
+    h.host.noteUserActivation(ID)
+    await open('ftp://example.com/')
+    await open(sized(3_000))
+    expect(await kit().gate(hew)).toBe('passed')
+  })
+
+  it('M1: a stamp lets one through and is spent, for every gated command', async () => {
+    const { h, hew, open } = await ready()
+    h.host.noteUserActivation(ID)
+    const first = open(URL_OK)
+    await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+    kit().urls[0].answer(true)
+    await first
+    expect((await open(URL_OK)).refusal).toBe('no_user_activation')
+    expect(await kit().gate(hew)).toBe('no_user_activation')
+    h.host.noteUserActivation(ID)
+    expect(await kit().gate(hew)).toBe('passed')
+    expect((await open(URL_OK)).refusal).toBe('no_user_activation')
+  })
+
+  it('M1: a stamp lasts 5 seconds and no longer', async () => {
+    const { h, open } = await ready()
+    h.host.noteUserActivation(ID)
+    kit().tick(DEFAULT_TIMINGS.activationMs + 1)
+    expect((await open(URL_OK)).refusal).toBe('no_user_activation')
+  })
+
+  it('M1: while a command the click started is open it passes every time, however long it runs', async () => {
+    const { h } = await ready()
+    const outcomes: Outcome[] = []
+    kit().greet.set(ID, async () => {
+      for (let i = 0; i < 2; i++) {
+        kit().tick(60_000)
+        outcomes.push(await tried(kit().hews.get(ID)!.api.ui.openUrl({ url: URL_OK })))
+      }
+      return {}
+    })
+    const run = h.host.runAction(ID, 'go', whenAt())
+    for (let i = 0; i < 2; i++) {
+      await vi.waitFor(() => expect(kit().urls).toHaveLength(i + 1))
+      kit().urls[i].answer(true)
+    }
+    expect(await run).toBe('ran')
+    expect(outcomes).toEqual([{ ok: { opened: true } }, { ok: { opened: true } }])
+  })
+
+  it("stops the clock of the forward it was called in while the sheet is open", async () => {
+    const { h } = await ready()
+    kit().greet.set(ID, async () => await kit().hews.get(ID)!.api.ui.openUrl({ url: URL_OK }))
+    h.host.noteUserActivation(ID)
+    const reply = call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 1_500))
+    expect(h.host.states()[ID]).toBe('activated')
+    kit().urls[0].answer(false)
+    expect((await reply).result).toEqual({ opened: false })
+  })
+
+  it('M10: one URL sheet at a time, apart from the form sheet', async () => {
+    const { h, hew, open } = await ready()
+    void tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    h.host.noteUserActivation(ID)
+    void open(URL_OK)
+    await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+    h.host.noteUserActivation(ID)
+    expect((await open(URL_OK)).refusal).toBe('request_pending')
+    expect(kit().urls).toHaveLength(1)
+  })
+
+  it('a plugin with a URL sheet open is not unloaded for idleness', async () => {
+    const { h, open } = await ready({ timings: { pingMs: 10, idleMs: 60, drainMs: 200, activationMs: 60_000 }, sched: { now: () => Date.now(), later: (fn) => queueMicrotask(fn) } })
+    h.host.noteUserActivation(ID)
+    void open(URL_OK)
+    await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(h.host.states()[ID]).toBe('activated')
+    kit().urls[0].answer(false)
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('enabled'))
+  })
+
+  describe("from a link in a window (the surface's open_url)", () => {
+    const pageLines = (h: Harness): string[] => h.logs.filter((l) => l.startsWith('warn: ') && l.includes(ID))
+
+    it("shows the same sheet after the person's act there, and sends the page nothing back", async () => {
+      await ready()
+      const surface = await kit().openReady()
+      surface.send({ t: 'user_activation', kind: 'pointer' })
+      const before = surface.posted.length
+      surface.send({ t: 'open_url', url: URL_OK })
+      await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+      expect(kit().urls[0].request).toEqual({ plugin: ID, pluginName: 'Hello Plugin', url: URL_OK })
+      kit().urls[0].answer(true)
+      await kit().settleLong()
+      expect(surface.posted.slice(before).filter((p) => p.message.t !== 'ping')).toEqual([])
+    })
+
+    it("opens the parser's own form of the link", async () => {
+      await ready()
+      const surface = await kit().openReady()
+      surface.send({ t: 'user_activation', kind: 'pointer' })
+      surface.send({ t: 'open_url', url: 'HTTPS://Bücher.example/a/../b' })
+      await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+      expect(kit().urls[0].request.url).toBe('https://xn--bcher-kva.example/b')
+    })
+
+    it('spends the stamp', async () => {
+      const { hew } = await ready()
+      const surface = await kit().openReady()
+      surface.send({ t: 'user_activation', kind: 'pointer' })
+      surface.send({ t: 'open_url', url: URL_OK })
+      await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+      expect(await kit().gate(hew)).toBe('no_user_activation')
+    })
+
+    for (const [name, url, activated] of [
+      ['without an activation', URL_OK, false],
+      ['for a scheme that is refused', 'ftp://example.com/', true],
+      ['for an address with user info', 'https://www.paypal.com@evil.example/', true],
+      ['for an address with whitespace', 'https://example.com/a\tb', true],
+    ] as const) {
+      it(`${name} writes one warning to the plugin's log and shows nothing`, async () => {
+        const { h } = await ready()
+        const surface = await kit().openReady()
+        if (activated) surface.send({ t: 'user_activation', kind: 'pointer' })
+        const before = pageLines(h).length
+        surface.send({ t: 'open_url', url })
+        await kit().settleLong()
+        expect(pageLines(h).slice(before)).toHaveLength(1)
+        expect(kit().urls).toHaveLength(0)
+        expect(h.host.states()[ID]).toBe('activated')
+      })
+    }
+
+    it('shows one sheet at a time', async () => {
+      const { h } = await ready()
+      const surface = await kit().openReady()
+      surface.send({ t: 'user_activation', kind: 'pointer' })
+      surface.send({ t: 'open_url', url: URL_OK })
+      await vi.waitFor(() => expect(kit().urls).toHaveLength(1))
+      const before = pageLines(h).length
+      surface.send({ t: 'user_activation', kind: 'pointer' })
+      surface.send({ t: 'open_url', url: URL_OK })
+      await kit().settleLong()
+      expect(kit().urls).toHaveLength(1)
+      expect(pageLines(h).slice(before)).toHaveLength(1)
+    })
+  })
+})
+
+describe('the plugin host, sheets and a plugin that stops', () => {
+  const kit = useUiKit()
+
+  const endings: [string, (h: Harness) => Promise<void> | void][] = [
+    ['crashes', (h) => h.realms[0].send({ t: 'error', message: 'boom' })],
+    ['is reloaded', (h) => h.host.reload(ID)],
+    ['is disabled', (h) => {
+      h.list = [uiRow(ID, { enabled: false })]
+      return h.host.sync()
+    }],
+    ['is uninstalled', (h) => {
+      h.list = []
+      return h.host.sync()
+    }],
+    ['is blocked', (h) => {
+      h.list = [uiRow(ID, { needs_consent: true } as never)]
+      return h.host.sync()
+    }],
+    ['goes with its window', (h) => h.host.dispose()],
+  ]
+  for (const [name, end] of endings) {
+    it(`M10: both sheets close when the plugin ${name}, and a late answer reaches nothing`, async () => {
+      const h = await kit().begin()
+      const hew = await kit().running()
+      void tried(hew.api.ui.ask(ASK as never))
+      h.host.noteUserActivation(ID)
+      void tried(hew.api.ui.openUrl({ url: URL_OK }))
+      await vi.waitFor(() => expect([kit().asks.length, kit().urls.length]).toEqual([1, 1]))
+      await end(h)
+      await kit().settle()
+      expect(kit().asks[0].signal.aborted).toBe(true)
+      expect(kit().urls[0].signal.aborted).toBe(true)
+      const replies = kit().toRealm('bus').length
+      kit().asks[0].answer({ values: {} })
+      kit().urls[0].answer(true)
+      await kit().settleLong()
+      expect(kit().toRealm('bus')).toHaveLength(replies)
+    })
+  }
+
+  it('the plugin that starts again can ask again', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    void tried(hew.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(1))
+    await h.host.reload(ID)
+    const again = await kit().running()
+    void tried(again.api.ui.ask(ASK as never))
+    await vi.waitFor(() => expect(kit().asks).toHaveLength(2))
+    expect(kit().asks[1].signal.aborted).toBe(false)
+  })
+})
+
+describe('the plugin host, window events (M9, R10)', () => {
+  const kit = useUiKit()
+
+  it('reports the close button as user, and a navigated surface with surface_closed first as host', async () => {
+    const h = await kit().begin()
+    await kit().openReady('main')
+    const tools = await kit().openReady('tools')
+    h.host.closeWindow(ID, 'main', 'user')
+    tools.loadAgain()
+    await kit().settle()
+    expect(h.scene.note_ui_event.mock.calls.map((c) => c.filter((a) => a !== undefined))).toEqual([
+      [ID, 'window_closed', 'main', 'user'],
+      [ID, 'surface_closed', 'tools'],
+      [ID, 'window_closed', 'tools', 'host'],
+    ])
+  })
+
+  it('reports a window an update removed as host', async () => {
+    const h = await kit().begin()
+    await kit().openReady('main')
+    h.list = [uiRow(ID, { version: '0.2.0' }, { version: '0.2.0', contributes: { commands: [], windows: [UI_WINDOWS[1]] } })]
+    await h.host.sync()
+    await kit().settle()
+    expect(h.scene.note_ui_event.mock.calls.map((c) => c.filter((a) => a !== undefined))).toEqual([[ID, 'window_closed', 'main', 'host']])
+  })
+
+  for (const [name, end] of [
+    ['a crash', (h: Harness) => h.realms[0].send({ t: 'error', message: 'boom' })],
+    ['disabling', (h: Harness) => {
+      h.list = [uiRow(ID, { enabled: false })]
+      return h.host.sync()
+    }],
+    ['the host going', (h: Harness) => h.host.dispose()],
+  ] as const) {
+    it(`reports nothing on ${name}, even when the window is then closed`, async () => {
+      const h = await kit().begin()
+      await kit().openReady()
+      await end(h)
+      await kit().settle()
+      h.host.closeWindow(ID, 'main', 'user')
+      expect(h.scene.note_ui_event).not.toHaveBeenCalled()
+    })
+  }
+})
+
+describe('the plugin host, the open windows across a restart (P2-4, M7)', () => {
+  const kit = useUiKit()
+
+  it('C-9: taking a permission back restarts the plugin and reopens its windows with their params', async () => {
+    const h = await kit().begin({ list: [uiRow(ID, { optional_granted: ['view'] })] })
+    const old = await kit().openReady('main', { n: 5 })
+    h.list = [uiRow(ID, { optional_granted: [] })]
+    await h.host.sync()
+    await vi.waitFor(() => expect(h.surfaces).toHaveLength(2))
+    const fresh = await kit().surfaceFor('main')
+    expect(old.removed).toBe(true)
+    expect(kit().posted(fresh, 'surface_start')[0].params).toBe('{"n":5}')
+    expect(h.realms).toHaveLength(2)
+  })
+
+  it('C-9: a change of grant after a crash leaves the plugin and its window stopped', async () => {
+    const h = await kit().begin({ list: [uiRow(ID, { optional_granted: ['view'] })] })
+    const old = await kit().openReady('main', { n: 5 })
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await kit().settle()
+    h.list = [uiRow(ID, { optional_granted: [] })]
+    await h.host.sync()
+    await kit().settleLong()
+    expect(h.host.states()[ID]).toBe('crashed')
+    expect(h.realms).toHaveLength(1)
+    expect(h.surfaces).toHaveLength(1)
+    expect(old.removed).toBe(false)
+    expect(h.host.openWindows(ID)).toEqual(['main'])
+  })
+
+  it('C-9: a change of grant to a plugin that is not running does not start it for a window it kept, and Reload still does', async () => {
+    let on = true
+    const folder = (inst: Partial<Installed>) => [uiRow(ID, { source: { kind: 'dir', path: '/home/me/hello' }, ...inst })]
+    const h = await kit().begin({ list: folder({ optional_granted: ['view'] }), devMode: async () => on })
+    await kit().openReady('main', { n: 5 })
+    on = false
+    await h.host.sync()
+    on = true
+    await h.host.sync()
+    await kit().settleLong()
+    expect(h.host.states()[ID]).toBe('enabled')
+    h.list = folder({ optional_granted: [] })
+    await h.host.sync()
+    await kit().settleLong()
+    expect(h.host.states()[ID]).toBe('enabled')
+    expect(h.realms).toHaveLength(1)
+    expect(h.surfaces).toHaveLength(1)
+    expect(h.host.openWindows(ID)).toEqual(['main'])
+    await kit().restart()
+    const fresh = await kit().surfaceFor('main')
+    expect(kit().posted(fresh, 'surface_start')[0].params).toBe('{"n":5}')
+    expect(h.realms).toHaveLength(2)
+  })
+
+  it('a new host (the app starting) opens no window', async () => {
+    const h = await kit().begin()
+    await kit().openReady()
+    h.host.dispose()
+    const next = await kit().begin()
+    await kit().settleLong()
+    expect(next.surfaces).toHaveLength(0)
+    expect(next.host.openWindows(ID)).toEqual([])
+  })
+})
+
+describe('the plugin host, Reload (D7, M8)', () => {
+  const kit = useUiKit()
+
+  async function crashed(h: Harness): Promise<void> {
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await kit().settle()
+    expect(h.host.states()[ID]).toBe('crashed')
+  }
+
+  it("restartPlugin starts a stopped plugin with activation 'surface' and gives its window a new frame with its params", async () => {
+    const h = await kit().begin()
+    const old = await kit().openReady('main', { n: 3 })
+    await crashed(h)
+    await kit().restart()
+    const fresh = await kit().surfaceFor('main')
+    await kit().settleLong()
+    expect(old.removed).toBe(true)
+    expect(h.realms).toHaveLength(2)
+    expect(h.realms[1].toRealm[0]).toMatchObject({ t: 'hello', activation: 'surface' })
+    expect(kit().posted(fresh, 'surface_start')[0].params).toBe('{"n":3}')
+    expect(h.surfaces).toHaveLength(2)
+  })
+
+  it('a second Reload while one is under way is ignored', async () => {
+    let hold: Promise<void> = Promise.resolve()
+    let release: () => void = () => {}
+    const h = await kit().begin({ beforeOpen: () => hold })
+    await kit().openReady()
+    await crashed(h)
+    hold = new Promise<void>((r) => (release = r))
+    const first = kit().restart()
+    await kit().settle()
+    const second = kit().restart()
+    await kit().settle()
+    release()
+    await Promise.all([first, second])
+    await kit().settleLong()
+    expect(h.realms).toHaveLength(2)
+    expect(h.surfaces).toHaveLength(2)
+  })
+
+  it('does nothing for a blocked plugin or an unknown id', async () => {
+    const h = await kit().begin()
+    await kit().openReady()
+    h.list = [uiRow(ID, { needs_consent: true } as never)]
+    await h.host.sync()
+    await kit().restart()
+    await kit().restart('com.example.nobody')
+    await kit().settleLong()
+    expect(h.realms).toHaveLength(1)
+    expect(h.surfaces).toHaveLength(1)
+    expect(h.host.states()[ID]).toBe('blocked')
+  })
+
+  it('P2-4: the toast for a stopped plugin with a window offers the same Reload', async () => {
+    const h = await kit().begin()
+    await kit().openReady()
+    await crashed(h)
+    const toast = h.toastCalls.at(-1)!
+    expect(toast.message).toContain('stopped working')
+    expect(toast.options?.action?.label).toBe('Reload')
+    toast.options!.action!.run()
+    await vi.waitFor(() => expect(h.surfaces).toHaveLength(2))
+    expect(h.realms).toHaveLength(2)
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+})
+
+describe('the plugin host, what the window layer is told (P1-4, M8)', () => {
+  const kit = useUiKit()
+
+  const row = (over: Partial<PluginWindowRow> = {}): PluginWindowRow => ({ plugin: ID, window: 'main', pluginName: 'Hello Plugin', title: 'Main window', state: 'running', blocked: null, ...over })
+
+  it('lists a window as starting before its frame is asked for, so the layer can hold it, then running once the page is ready', async () => {
+    const seen: PluginWindowRow[][] = []
+    await kit().begin({
+      beforeSurface: async () => {
+        seen.push(kit().rows())
+      },
+    })
+    await kit().openReady()
+    expect(seen).toEqual([[row({ state: 'starting' })]])
+    expect(kit().rows()).toEqual([row()])
+  })
+
+  it('M8: lists the window while the plugin itself is still starting', async () => {
+    const h = await kit().begin({ beforeOpen: () => new Promise<void>(() => {}) })
+    void Promise.resolve(h.host.openWindow(ID, 'main')).catch(() => {})
+    await kit().settle()
+    expect(kit().rows()).toEqual([row({ state: 'starting' })])
+  })
+
+  it('lists windows in the order they opened, and drops one that closes', async () => {
+    const h = await kit().begin()
+    await kit().openReady('tools')
+    await kit().openReady('main')
+    expect(kit().rows().map((r) => r.window)).toEqual(['tools', 'main'])
+    h.host.closeWindow(ID, 'tools', 'user')
+    expect(kit().rows()).toEqual([row()])
+    h.host.closeWindow(ID, 'main', 'user')
+    expect(kit().rows()).toEqual([])
+  })
+
+  it('keeps a title the plugin set, for the frames that come after too', async () => {
+    const h = await kit().begin()
+    const hew = await kit().running()
+    await kit().openReady()
+    expect(await tried(hew.api.ui.window.set({ window: 'main', title: 'Parts‮\n list' }))).toEqual({ ok: {} })
+    expect(kit().rows()).toEqual([row({ title: 'Parts list' })])
+    await h.host.reload(ID)
+    await vi.waitFor(() => expect(h.surfaces).toHaveLength(2))
+    await kit().settle()
+    expect(kit().row('main')?.title).toBe('Parts list')
+  })
+
+  it('shows a stopped plugin as stopped, with the window still closable', async () => {
+    const h = await kit().begin()
+    await kit().openReady()
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await kit().settle()
+    expect(kit().rows()).toEqual([row({ state: 'stopped' })])
+    h.host.closeWindow(ID, 'main', 'user')
+    expect(kit().rows()).toEqual([])
+  })
+
+  it('R50: the third focus a window takes from the person’s typing in one run stops the plugin, removes its frames and says why', async () => {
+    const h = await kit().begin()
+    const main = await kit().openReady('main')
+    const tools = await kit().openReady('tools')
+    main.focused = false
+    tools.focused = false
+    main.focusIn('typing')
+    tools.focusIn('typing')
+    await kit().settle()
+    // Two, across the plugin's windows: it runs on.
+    expect(h.host.states()[ID]).toBe('activated')
+    expect(h.logs.filter((l) => l.includes('took the keyboard focus while Hew held it'))).toHaveLength(2)
+    main.focused = false
+    main.focusIn('typing')
+    await kit().settle()
+    expect(h.host.states()[ID]).toBe('crashed')
+    expect(h.logs.filter((l) => l.includes(`stopped (violation): ${FOCUS_THEFT_REASON}`))).toHaveLength(1)
+    expect(FOCUS_THEFT_REASON).toBe('took the keyboard while you were typing')
+    expect(FOCUS_THEFTS_TO_STOP).toBe(3)
+    // The frames leave the document; the windows stay, stopped, with why.
+    expect(main.removed).toBe(true)
+    expect(tools.removed).toBe(true)
+    // Each is told to give the focus back to the field it was taken from.
+    expect(main.channel.remove).toHaveBeenCalledWith(true)
+    expect(tools.channel.remove).toHaveBeenCalledWith(true)
+    expect(kit().rows().map((r) => [r.window, r.state, r.notice])).toEqual([
+      ['main', 'stopped', FOCUS_THEFT_REASON],
+      ['tools', 'stopped', FOCUS_THEFT_REASON],
+    ])
+    // Reload gives the windows new frames, and a new count.
+    await kit().restart()
+    await vi.waitFor(() => expect(h.surfaces).toHaveLength(4))
+    await kit().settle()
+    expect(h.host.states()[ID]).toBe('activated')
+    expect(kit().rows().every((r) => r.notice === undefined)).toBe(true)
+    const again = h.surfaces[2]
+    again.focused = false
+    again.focusIn('typing')
+    again.focused = false
+    again.focusIn('typing')
+    await kit().settle()
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+
+  it('F11: a window closed, its plugin turned off or reloaded removes its frame without sending the focus anywhere', async () => {
+    const h = await kit().begin()
+    const main = await kit().openReady('main')
+    const tools = await kit().openReady('tools')
+    h.host.closeWindow(ID, 'main', 'user')
+    await kit().settle()
+    expect(main.removed).toBe(true)
+    expect(main.channel.remove).toHaveBeenCalled()
+    for (const call of vi.mocked(main.channel.remove).mock.calls) expect(call[0]).not.toBe(true)
+    // A plugin stopped for another reason keeps its frame; Reload takes it.
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await kit().settle()
+    expect(tools.removed).toBe(false)
+    await kit().restart()
+    await vi.waitFor(() => expect(tools.removed).toBe(true))
+    for (const call of vi.mocked(tools.channel.remove).mock.calls) expect(call[0]).not.toBe(true)
+  })
+
+  it('R50: focus taken past the gate while nothing of Hew’s held the keyboard is not counted', async () => {
+    const h = await kit().begin()
+    const main = await kit().openReady('main')
+    for (let i = 0; i < 5; i++) {
+      main.focused = false
+      main.focusIn('inert')
+    }
+    await kit().settle()
+    expect(h.host.states()[ID]).toBe('activated')
+    expect(main.removed).toBe(false)
+  })
+
+  it('shows a plugin stopped for any other reason with no notice of why', async () => {
+    const h = await kit().begin()
+    await kit().openReady()
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await kit().settle()
+    expect(kit().rows()[0]).not.toHaveProperty('notice')
+  })
+
+  it('shows a blocked plugin as blocked, with the reason', async () => {
+    const h = await kit().begin()
+    await kit().openReady()
+    h.list = [uiRow(ID, { needs_consent: true } as never)]
+    await h.host.sync()
+    await kit().settle()
+    expect(kit().rows()).toEqual([row({ state: 'blocked', blocked: 'needs_review' })])
+  })
+
+  for (const [name, end] of [
+    ['disabling', (h: Harness) => {
+      h.list = [uiRow(ID, { enabled: false })]
+      return h.host.sync()
+    }],
+    ['the host going', (h: Harness) => h.host.dispose()],
+  ] as const) {
+    it(`is left with no window after ${name}`, async () => {
+      const h = await kit().begin()
+      await kit().openReady()
+      await end(h)
+      await kit().settle()
+      expect(kit().rows()).toEqual([])
+    })
+  }
+
+  it("raises a window on the person's pointer in it, not on a key", async () => {
+    await kit().begin()
+    const surface = await kit().openReady()
+    kit().layer.focus.mockClear()
+    surface.send({ t: 'user_activation', kind: 'key' })
+    await kit().settle()
+    expect(kit().layer.focus).not.toHaveBeenCalled()
+    surface.send({ t: 'user_activation', kind: 'pointer' })
+    await kit().settle()
+    expect(kit().layer.focus.mock.calls).toEqual([[ID, 'main']])
+  })
+})
+
+describe('the plugin host, units and theme (M12)', () => {
+  const kit = useUiKit()
+
+  /** The app's units and theme, changeable, with the notices the host asks
+   *  to hear. */
+  function appearance() {
+    const unitsHeard = new Set<() => void>()
+    const themeHeard = new Set<() => void>()
+    const state = { format: 'mm' as 'mm' | 'arch', precision: 1 as number | 'exact', locale: 'de', theme: 'dark' as 'dark' | 'light', surface: '#111111' }
+    const listen = (set: Set<() => void>) => (fn: () => void) => {
+      set.add(fn)
+      return () => void set.delete(fn)
+    }
+    return {
+      state,
+      unitsHeard,
+      themeHeard,
+      env: {
+        units: () => ({ format: state.format, precision: state.precision, locale: state.locale }),
+        theme: () => state.theme,
+        themeTokens: () => ({ '--hew-surface': state.surface }),
+        onUnitsChange: listen(unitsHeard),
+        onThemeChange: listen(themeHeard),
+      },
+      changeUnits(format: 'mm' | 'arch' = 'arch') {
+        state.format = format
+        for (const fn of [...unitsHeard]) fn()
+      },
+      changeTheme(theme: 'dark' | 'light' = 'light', surface = '#eeeeee') {
+        state.theme = theme
+        state.surface = surface
+        for (const fn of [...themeHeard]) fn()
+      },
+    }
+  }
+
+  const UNITS = { t: 'units', format: 'mm', precision: 1, locale: 'de' }
+  const THEME = { t: 'theme', theme: 'dark', tokens: { '--hew-surface': '#111111' } }
+  const NEW_UNITS = { ...UNITS, format: 'arch' }
+  const NEW_THEME = { t: 'theme', theme: 'light', tokens: { '--hew-surface': '#eeeeee' } }
+
+  for (const platform of ['web', 'shop'] as const) {
+    it(`C2, C6: a realm is told hello, units and theme in that order before anything else (${platform})`, async () => {
+      const app = appearance()
+      const h = await kit().begin({ platform }, app.env)
+      await kit().running()
+      expect(h.realms[0].toRealm.slice(0, 3).map((m) => m.t)).toEqual(['hello', 'units', 'theme'])
+      expect(h.realms[0].toRealm.slice(1, 3)).toEqual([UNITS, THEME])
+      expect(kit().toRealm('units')).toHaveLength(1)
+      expect(kit().toRealm('theme')).toHaveLength(1)
+    })
+  }
+
+  it('C2: they are posted in the same step as hello, before the realm has answered', async () => {
+    const app = appearance()
+    const h = await kit().begin({ timings: { startMs: 60_000 } }, app.env)
+    const open = h.env.openRealm
+    h.env.openRealm = async (code, onNavigate) => {
+      const channel = await open(code, onNavigate)
+      h.realms[0].silent = true
+      return channel
+    }
+    void call(h, `${ID}.greet`)
+    await vi.waitFor(() => expect(h.realms[0]?.toRealm.length).toBeGreaterThan(0))
+    expect(h.realms[0].toRealm.map((m) => m.t)).toEqual(['hello', 'units', 'theme'])
+    // A change before the realm has answered reaches it too.
+    app.changeUnits()
+    expect(kit().toRealm('units')).toEqual([UNITS, NEW_UNITS])
+  })
+
+  it('C2: an event held while the plugin starts comes after them', async () => {
+    const app = appearance()
+    const h = await kit().begin({ list: listed({}, onEvent()), sched: { now: () => Date.now(), later: (fn) => queueMicrotask(fn) } }, app.env)
+    await vi.waitFor(() => expect(h.host.listening()).toEqual([ID]))
+    emitAndPump(h, 'document_changed', 1)
+    await vi.waitFor(() => expect(h.realms[0] === undefined ? [] : eventsSent(h, 0)).toEqual(['document_changed:1']))
+    expect(h.realms[0].toRealm.slice(0, 3).map((m) => m.t)).toEqual(['hello', 'units', 'theme'])
+  })
+
+  it('C4: a change of units goes to every realm and window, each time, changed or not', async () => {
+    const app = appearance()
+    const h = await kit().begin({ list: [uiRow(), uiRow(OTHER_ID)] }, app.env)
+    const surface = await kit().openReady()
+    await kit().running(OTHER_ID)
+    app.changeUnits()
+    app.changeUnits()
+    await kit().settle()
+    for (const realm of [0, 1]) expect(kit().toRealm('units', realm)).toEqual([UNITS, NEW_UNITS, NEW_UNITS])
+    expect(kit().posted(surface, 'units')).toEqual([UNITS, NEW_UNITS, NEW_UNITS])
+    expect(kit().toRealm('theme')).toHaveLength(1)
+    expect(h.realms).toHaveLength(2)
+  })
+
+  it('C4: a change of theme goes the same way, with the tokens', async () => {
+    const app = appearance()
+    await kit().begin({}, app.env)
+    const surface = await kit().openReady()
+    app.changeTheme()
+    await kit().settle()
+    expect(kit().toRealm('theme')).toEqual([THEME, NEW_THEME])
+    expect(kit().posted(surface, 'theme')).toEqual([THEME, NEW_THEME])
+    expect(kit().toRealm('units')).toHaveLength(1)
+  })
+
+  it('reaches a window that has been sent its page but is not ready', async () => {
+    const app = appearance()
+    const h = await kit().begin({}, app.env)
+    void Promise.resolve(h.host.openWindow(ID, 'main')).catch(() => {})
+    const surface = await kit().surfaceFor('main')
+    app.changeTheme()
+    expect(kit().posted(surface, 'theme')).toEqual([THEME, NEW_THEME])
+  })
+
+  it('starts nothing for a change, and tells nothing to a closed window or a stopped plugin', async () => {
+    const app = appearance()
+    const h = await kit().begin({}, app.env)
+    app.changeUnits('mm')
+    await kit().settle()
+    expect(h.realms).toHaveLength(0)
+    const closed = await kit().openReady('main')
+    const left = await kit().openReady('tools')
+    h.host.closeWindow(ID, 'main', 'user')
+    const closedCount = closed.posted.length
+    app.changeUnits()
+    expect(closed.posted).toHaveLength(closedCount)
+    expect(kit().posted(left, 'units').at(-1)).toEqual(NEW_UNITS)
+    h.realms[0].send({ t: 'error', message: 'boom' })
+    await kit().settle()
+    const realmCount = h.realms[0].toRealm.length
+    const leftCount = left.posted.length
+    app.changeUnits('mm')
+    app.changeTheme()
+    await kit().settleLong()
+    expect(h.realms[0].toRealm).toHaveLength(realmCount)
+    expect(left.posted).toHaveLength(leftCount)
+    expect(h.realms).toHaveLength(1)
+  })
+
+  it('stops listening when the host goes', async () => {
+    const app = appearance()
+    const h = await kit().begin({}, app.env)
+    expect(app.unitsHeard.size).toBeGreaterThan(0)
+    expect(app.themeHeard.size).toBeGreaterThan(0)
+    h.host.dispose()
+    expect(app.unitsHeard.size).toBe(0)
+    expect(app.themeHeard.size).toBe(0)
+  })
+})
+
+// ------------------------------------------------------------------ bytes
+
+const MiB = 1 << 20
+
+/** A request that carries bytes beside it. */
+const bytesFrame = (id: number, method = 'hew.files.write', params: unknown = { token: 'forged' }): string =>
+  JSON.stringify({ jsonrpc: '2.0', id: `bytes-${id}`, method, params })
+
+describe('the plugin host, the byte channel (CB-SURFACE-CONTRACT.md 8, C33 to C37)', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    setBusy(null)
+    vi.useRealTimers()
+  })
+
+  let clock = 0
+  const sched: HostScheduler = { now: () => clock, later: (fn) => queueMicrotask(fn) }
+
+  const settle = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r, 5))
+    await flush(40)
+  }
+
+  /** A running plugin that holds `permissions`. No file or clipboard
+   *  effects are given to the host: what the kernel answers goes back. */
+  async function begin(permissions: string[] = ['model.read', 'files', 'clipboard'], opts: HarnessOpts = {}): Promise<void> {
+    clock = 1_000_000
+    h = harness({
+      list: [{ kind: 'installed', installed: installed({ grant: permissions, optional_granted: [] }), manifest: manifest({ permissions }), previous_version: null }],
+      sched,
+      ...opts,
+    })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+  }
+
+  const send = (frame: string, bytes: ArrayBuffer, more: Record<string, unknown> = {}, ports: MessagePort[] = [], realm = 0): void =>
+    h.realms[realm].send({ t: 'bus_bytes', frame, bytes, ...more }, ports)
+
+  interface BusReply {
+    id: unknown
+    result?: unknown
+    error?: { code: number; data?: { refusal?: string } }
+  }
+  /** What the host posted back for request `id`. */
+  const replies = (id: number, realm = 0): BusReply[] =>
+    (sent(h, realm, 'bus') as unknown as { frame: string }[]).map((m) => JSON.parse(m.frame) as BusReply).filter((r) => r.id === `bytes-${id}`)
+  const refusal = (id: number, realm = 0): string | undefined => replies(id, realm)[0]?.error?.data?.refusal
+
+  /** The frames of `id` the kernel was given. */
+  const dispatched = (id: number): string[] =>
+    [...h.scene.api_dispatch.mock.calls, ...h.scene.api_dispatch_in_forward.mock.calls.map(([c, , f]) => [c, f] as [number, string])]
+      .map(([, f]) => f as string)
+      .filter((f) => (JSON.parse(f) as { id?: unknown }).id === `bytes-${id}`)
+
+  const stoppedFor = (detail: RegExp): void => {
+    expect(h.host.states()[ID]).toBe('crashed')
+    expect(h.logs.filter((l) => l.includes('stopped (violation)')).join('\n')).toMatch(detail)
+  }
+
+  /** Holds the document, as another plugin's compound does: a call outside
+   *  a forward waits in the host until it is let go. */
+  function holdDocument(): () => Promise<void> {
+    const token = h.scene.compound_begin(0, 999n)
+    setBusy({ plugin: 'someone.else', label: null, startedAt: 0, cancel: () => {} })
+    return async () => {
+      h.scene.compound_end(token as bigint)
+      setBusy(null)
+      await settle()
+    }
+  }
+
+  it('sends the frame to the kernel first, on the plugin\'s own connection, and passes its answer back', async () => {
+    await begin()
+    const [conn] = pluginConns(h)
+    send(bytesFrame(1), new ArrayBuffer(16))
+    await settle()
+    expect(dispatched(1)).toEqual([bytesFrame(1)])
+    expect(h.scene.api_dispatch.mock.calls.find(([, f]) => f === bytesFrame(1))?.[0]).toBe(conn)
+    // No effect is given here, so the kernel's answer is the plugin's.
+    expect(replies(1)).toHaveLength(1)
+    expect(refusal(1)).toBe('host_capability_missing')
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+
+  it('C37: a plugin without the permission gets the kernel\'s not_permitted', async () => {
+    await begin(['model.read', 'view'])
+    send(bytesFrame(1), new ArrayBuffer(16))
+    send(bytesFrame(2, 'hew.clipboard.write_text', {}), new ArrayBuffer(16))
+    await settle()
+    for (const id of [1, 2]) expect(replies(id)[0].error).toMatchObject({ code: -32001 })
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+
+  it('runs it inside the forward it names, and refuses one whose forward has ended', async () => {
+    const r = recorder()
+    await begin(undefined, { main: r.main })
+    r.held.add('tag')
+    const before = forwardsSent(h).length
+    const outer = call(h, `${ID}.tag`)
+    await vi.waitFor(() => expect(forwardsSent(h).length).toBe(before + 1))
+    const forward = forwardsSent(h)[before].id
+    send(bytesFrame(1), new ArrayBuffer(4), { forward })
+    await settle()
+    expect(h.scene.api_dispatch_in_forward.mock.calls.map(([, , f]) => f)).toContain(bytesFrame(1))
+    expect(refusal(1)).toBe('host_capability_missing')
+    await vi.waitFor(() => expect(r.of('tag')).toHaveLength(1))
+    r.of('tag')[0].release()
+    await outer
+    await settle()
+    send(bytesFrame(2), new ArrayBuffer(4), { forward })
+    await settle()
+    expect(refusal(2)).toBe('forward_ended')
+    expect(dispatched(2)).toEqual([])
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+
+  it('stops a plugin that names a forward it was not given', async () => {
+    await begin()
+    send(bytesFrame(1), new ArrayBuffer(4), { forward: 987_654 })
+    await settle()
+    stoppedFor(/forward it was not given/)
+    expect(dispatched(1)).toEqual([])
+  })
+
+  const violations: [string, () => void, RegExp][] = [
+    ['C36: another method', () => send(bytesFrame(1, 'hew.doc.save', {}), new ArrayBuffer(4)), /bus_bytes|bytes/],
+    ['a files command that carries no bytes', () => send(bytesFrame(1, 'hew.files.open', { formats: ['csv'] }), new ArrayBuffer(4)), /bus_bytes|bytes/],
+    ['a transaction around a write', () => send(bytesFrame(1, 'hew.doc.transact', { commands: [{ method: 'hew.files.write', params: { token: 'a' } }] }), new ArrayBuffer(4)), /bus_bytes|bytes/],
+    ['a notification', () => send(JSON.stringify({ jsonrpc: '2.0', method: 'hew.files.write', params: { token: 'a' } }), new ArrayBuffer(4)), /bus_bytes|bytes/],
+    ['a frame that is not JSON', () => send('hew.files.write', new ArrayBuffer(4)), /bus_bytes|bytes/],
+    ['C36: a view', () => send(bytesFrame(1), new Uint8Array(4) as unknown as ArrayBuffer), /bytes is not an ArrayBuffer/],
+    ['C36: a second buffer', () => send(bytesFrame(1), new ArrayBuffer(4), { more: new ArrayBuffer(4) }), /unknown field|too many fields/],
+    ['a port beside it', () => send(bytesFrame(1), new ArrayBuffer(4), {}, [new MessageChannel().port1]), /sent a port/],
+  ]
+  for (const [name, act, detail] of violations) {
+    it(`stops the plugin for ${name}, and the kernel never sees it`, async () => {
+      await begin()
+      const calls = h.scene.api_dispatch.mock.calls.length
+      act()
+      await settle()
+      stoppedFor(detail)
+      expect(h.scene.api_dispatch.mock.calls.slice(calls).filter(([, f]) => /hew\.(files|clipboard|doc)/.test(f as string))).toEqual([])
+    })
+  }
+
+  it('C33: a write of 64 MiB reaches the kernel, and one byte more is files_too_large', async () => {
+    await begin()
+    send(bytesFrame(1), new ArrayBuffer(64 * MiB))
+    await settle()
+    expect(refusal(1)).toBe('host_capability_missing')
+    clock += 1_001
+    send(bytesFrame(2), new ArrayBuffer(64 * MiB + 1))
+    await settle()
+    expect(refusal(2)).toBe('files_too_large')
+    expect(dispatched(2)).toEqual([])
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+
+  it('C33: clipboard text of 1 MiB reaches the kernel, and one byte more is clipboard_too_large', async () => {
+    await begin()
+    send(bytesFrame(1, 'hew.clipboard.write_text', {}), new ArrayBuffer(MiB))
+    await settle()
+    expect(refusal(1)).toBe('host_capability_missing')
+    send(bytesFrame(2, 'hew.clipboard.write_text', {}), new ArrayBuffer(MiB + 1))
+    await settle()
+    expect(refusal(2)).toBe('clipboard_too_large')
+    expect(dispatched(2)).toEqual([])
+  })
+
+  it('C34: past 256 MiB outstanding a call is files_quota_exceeded, whichever command; answered ones free their room', async () => {
+    await begin()
+    const letGo = holdDocument()
+    // Four writes of 64 MiB are exactly the quota, spaced past the byte meter.
+    for (let id = 1; id <= 4; id++) {
+      send(bytesFrame(id), new ArrayBuffer(64 * MiB))
+      clock += 1_001
+    }
+    await settle()
+    for (let id = 1; id <= 4; id++) expect(replies(id), `write ${id} is waiting`).toEqual([])
+    send(bytesFrame(5), new ArrayBuffer(1))
+    send(bytesFrame(6, 'hew.clipboard.write_text', {}), new ArrayBuffer(1))
+    await settle()
+    expect(refusal(5)).toBe('files_quota_exceeded')
+    expect(refusal(6)).toBe('files_quota_exceeded')
+    expect(dispatched(5)).toEqual([])
+    expect(dispatched(6)).toEqual([])
+    await letGo()
+    for (let id = 1; id <= 4; id++) expect(refusal(id)).toBe('host_capability_missing')
+    clock += 1_001
+    send(bytesFrame(7), new ArrayBuffer(64 * MiB))
+    await settle()
+    expect(refusal(7)).toBe('host_capability_missing')
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+
+  it('holds no room for what has been answered, over many calls', async () => {
+    await begin()
+    for (let id = 1; id <= 12; id++) {
+      send(bytesFrame(id), new ArrayBuffer(60 * MiB))
+      await settle()
+      expect(refusal(id), `write ${id}`).toBe('host_capability_missing')
+      clock += 1_001
+    }
+  })
+
+  it('M14: a restarted plugin starts with nothing outstanding', async () => {
+    await begin()
+    const letGo = holdDocument()
+    for (let id = 1; id <= 4; id++) {
+      send(bytesFrame(id), new ArrayBuffer(64 * MiB))
+      clock += 1_001
+    }
+    await settle()
+    await h.host.reload(ID)
+    await letGo()
+    await call(h, `${ID}.greet`)
+    const realm = h.realms.length - 1
+    expect(realm).toBe(1)
+    const again = holdDocument()
+    for (let id = 11; id <= 14; id++) {
+      send(bytesFrame(id), new ArrayBuffer(64 * MiB), {}, [], realm)
+      clock += 1_001
+    }
+    await settle()
+    await again()
+    for (let id = 11; id <= 14; id++) expect(refusal(id, realm), `write ${id}`).toBe('host_capability_missing')
+  })
+
+  it('C33, C35: more than 256 MiB of buffers in a second stops the plugin', async () => {
+    await begin()
+    for (let id = 1; id <= 4; id++) send(bytesFrame(id), new ArrayBuffer(64 * MiB))
+    expect(h.host.states()[ID]).toBe('activated')
+    send(bytesFrame(5), new ArrayBuffer(1))
+    stoppedFor(/bytes in one second/)
+  })
+
+  it('counts a buffer as bytes and not as text, and its frame as text', async () => {
+    await begin()
+    // Past the 16 MiB a second a realm's text may be, in buffers.
+    send(bytesFrame(1), new ArrayBuffer(40 * MiB))
+    await settle()
+    expect(h.host.states()[ID]).toBe('activated')
+    clock += 1_001
+    // 257 frames of 64 KiB are past it in frames, with a byte each.
+    const pad = 'a'.repeat(65_536 - bytesFrame(1000, 'hew.files.write', { token: '' }).length)
+    for (let i = 0; i < 257; i++) send(bytesFrame(1000 + i, 'hew.files.write', { token: pad }), new ArrayBuffer(1))
+    stoppedFor(/text in one second/)
+  })
+
+  it('drops it during an idle drain, where it counts for nothing', async () => {
+    await begin(undefined, { timings: { idleMs: 1_000, pingMs: 10, drainMs: 60_000 } })
+    // The realm answers pings but never says it has unloaded.
+    const port = h.realms[0].channel.port
+    const post = port.postMessage.bind(port)
+    port.postMessage = (m: unknown, t?: Transferable[]) => {
+      if ((m as Wire).t === 'unload') h.realms[0].toRealm.push(m as HostToRealm)
+      else post(m, t)
+    }
+    clock += 5_000
+    await vi.waitFor(() => expect(sent(h, 0, 'unload')).toHaveLength(1))
+    for (let id = 1; id <= 8; id++) send(bytesFrame(id), new ArrayBuffer(64 * MiB))
+    await settle()
+    expect(h.logs.filter((l) => l.includes('violation'))).toEqual([])
+    for (let id = 1; id <= 8; id++) {
+      expect(dispatched(id)).toEqual([])
+      expect(replies(id)).toEqual([])
+    }
+  })
+})
+
+// ----------------------------------------------------- files and clipboard
+
+/** The SDK's hand-written wrappers (CB-SURFACE-CONTRACT.md 8.3). */
+interface FilesHew {
+  files: {
+    saveTarget(opts: { suggested_name: string; formats: string[] }): Promise<{ cancelled: boolean; token?: string; format_id?: string }>
+    write(token: string, data: ArrayBuffer | ArrayBufferView | string): Promise<{ saved: true }>
+    open(opts: { formats: string[]; multiple?: boolean }): Promise<{ cancelled: boolean; files?: { name: string; format_id: string; bytes: ArrayBuffer }[] }>
+  }
+  clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
+}
+
+/** The host's effects (`HostEnv.files` and `HostEnv.clipboard`), faked.
+ *  The path is what must never reach a plugin. */
+const SECRET = '/home/someone/private/parts.csv'
+
+function fakeEffects() {
+  type SaveRequest = { plugin: string; title: string; suggestedName: string; formats: { id: string; label: string; extension: string }[] }
+  type OpenRequest = { plugin: string; title: string; formats: { id: string; label: string; extensions: string[] }[]; multiple: boolean }
+  type Chosen = { cancelled: true } | { cancelled: false; name: string; formatId: string; target: unknown }
+  type Opened = { cancelled: true } | { cancelled: false; files: { name: string; bytes: ArrayBuffer }[] }
+  const files = {
+    saveTarget: vi.fn(async (req: SaveRequest, _signal: AbortSignal): Promise<Chosen> => ({
+      cancelled: false,
+      name: 'parts.csv',
+      formatId: req.formats[0].id,
+      target: { path: SECRET },
+    })),
+    write: vi.fn(async (_target: unknown, _bytes: ArrayBuffer): Promise<void> => {}),
+    open: vi.fn(async (_req: OpenRequest, _signal: AbortSignal): Promise<Opened> => ({ cancelled: true })),
+  }
+  const clipboard = {
+    readText: vi.fn(async (_plugin: string): Promise<string> => 'held'),
+    writeText: vi.fn(async (_plugin: string, _text: string): Promise<void> => {}),
+  }
+  return { files, clipboard }
+}
+
+const EXPORTS = [
+  { id: 'csv', label: 'CSV', extension: 'csv' },
+  { id: 'tabbed', label: { en: 'Tabbed', de: 'Tabulator' }, extension: 'csv' },
+  { id: 'json', label: 'JSON', extension: 'json' },
+]
+const IMPORTS = [
+  { id: 'sheet', label: 'Sheet', extensions: ['csv', 'txt'] },
+  { id: 'data', label: 'Data', extensions: ['json', 'csv'] },
+]
+
+const bytesOf = (text: string): ArrayBuffer => ownBuffer(new TextEncoder().encode(text).buffer as ArrayBuffer)
+const textOf = (bytes: ArrayBuffer): string => new TextDecoder().decode(bytes)
+
+/** What a call came to: `ok`, the refusal's name, or the error's code. */
+const outcome = (call: Promise<unknown>): Promise<string> =>
+  call.then(
+    () => 'ok',
+    (e: unknown) => {
+      if (e instanceof HewRefusal) return e.name
+      const x = e as { data?: { refusal?: string }; code?: number; message?: string }
+      return x.data?.refusal ?? (x.code === undefined ? `${x.message}` : `code ${x.code}`)
+    },
+  )
+
+describe('the plugin host, files and the clipboard (P3-3 to P3-7)', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    setBusy(null)
+    vi.useRealTimers()
+  })
+
+  let clock = 0
+  const sched: HostScheduler = { now: () => clock, later: (fn) => queueMicrotask(fn) }
+
+  const settle = async (): Promise<void> => {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1)
+    else await new Promise((r) => setTimeout(r, 5))
+    await flush(40)
+  }
+
+  function row(id = ID, permissions: string[] = ['model.read', 'files', 'clipboard'], man: Record<string, unknown> = {}, formats: { exportFormats?: unknown[]; importFormats?: unknown[] } = {}): Listed {
+    const base = actionManifest(id)
+    return {
+      kind: 'installed',
+      installed: installed({ id, grant: permissions, optional_granted: [] }),
+      manifest: actionManifest(id, {
+        name: 'Cut\u202eList',
+        permissions,
+        contributes: { ...base.contributes, exportFormats: EXPORTS, importFormats: IMPORTS, ...formats },
+        ...man,
+      }),
+      previous_version: null,
+    }
+  }
+
+  async function begin(opts: { permissions?: string[]; formats?: { exportFormats?: unknown[]; importFormats?: unknown[] }; harness?: Partial<HarnessOpts>; without?: boolean } = {}) {
+    clock = 1_000_000
+    const r = recorder()
+    const fx = fakeEffects()
+    h = harness({
+      list: [row(ID, opts.permissions, {}, opts.formats)],
+      main: r.main,
+      sched,
+      ...(opts.without === true ? {} : { effects: fx as unknown as Record<string, unknown> }),
+      ...opts.harness,
+    })
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    const api = (): FilesHew => r.hew() as unknown as FilesHew
+    /** The person acts in the plugin's own UI. */
+    const act = (id = ID): void => h.host.noteUserActivation(id)
+    const target = async (formats = ['csv'], suggested_name = 'parts.csv'): Promise<string> => {
+      act()
+      const got = await api().files.saveTarget({ suggested_name, formats })
+      if (got.token === undefined) throw new Error('no token')
+      return got.token
+    }
+    return { r, fx, api, act, target }
+  }
+
+  const toPlugin = (realm = 0): string =>
+    JSON.stringify(h.realms[realm].toRealm, (_k, v: unknown) => (v instanceof ArrayBuffer ? '[bytes]' : v))
+
+  describe('choosing where to save and writing there', () => {
+    it("asks with a title naming the plugin, the cleaned name, and the manifest's formats in the order named", async () => {
+      const t = await begin({ harness: {} })
+      await t.target(['tabbed', 'json'], '../../private/CON.csv')
+      expect(t.fx.files.saveTarget).toHaveBeenCalledTimes(1)
+      const [req, signal] = t.fx.files.saveTarget.mock.calls[0]
+      expect(req.plugin).toBe(ID)
+      expect(req.title).toContain('CutList')
+      expect(req.title).not.toContain('\u202e')
+      // Cleaned (`fileRules.ts` has the rules): no folder, no device name.
+      expect(req.suggestedName).not.toMatch(/\/|\.\.|^con(\.|$)/i)
+      expect(req.suggestedName).toMatch(/\.csv$/)
+      expect(req.formats).toEqual([
+        { id: 'tabbed', label: 'Tabbed', extension: 'csv' },
+        { id: 'json', label: 'JSON', extension: 'json' },
+      ])
+      expect(signal).toBeInstanceOf(AbortSignal)
+    })
+
+    it("labels formats in Hew's language", async () => {
+      const t = await begin({ harness: {} })
+      h.env.locale = () => 'de'
+      await t.target(['tabbed'])
+      expect(t.fx.files.saveTarget.mock.calls[0][0].formats[0].label).toBe('Tabulator')
+    })
+
+    it('gives the plugin a token and the format, writes the bytes to the target, and never shows it a path', async () => {
+      const t = await begin()
+      t.act()
+      const got = await t.api().files.saveTarget({ suggested_name: 'parts.csv', formats: ['csv'] })
+      expect(Object.keys(got).sort()).toEqual(['cancelled', 'format_id', 'token'])
+      expect(got).toMatchObject({ cancelled: false, format_id: 'csv' })
+      expect(got.token!.length).toBeGreaterThanOrEqual(16)
+      expect(await t.api().files.write(got.token!, 'a,b')).toEqual({ saved: true })
+      expect(t.fx.files.write).toHaveBeenCalledTimes(1)
+      const [target, bytes] = t.fx.files.write.mock.calls[0]
+      expect(target).toEqual({ path: SECRET })
+      expect(textOf(bytes)).toBe('a,b')
+      expect(toPlugin()).not.toContain('/home/')
+      expect(toPlugin()).not.toContain('private')
+    })
+
+    it('answers cancelled when the person cancels', async () => {
+      const t = await begin()
+      t.fx.files.saveTarget.mockResolvedValueOnce({ cancelled: true })
+      t.act()
+      expect(await t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] })).toEqual({ cancelled: true })
+    })
+
+    it('keeps the format the panel chose among those sharing an extension', async () => {
+      const t = await begin()
+      t.fx.files.saveTarget.mockResolvedValueOnce({ cancelled: false, name: 'x.csv', formatId: 'tabbed', target: 1 })
+      t.act()
+      expect(await t.api().files.saveTarget({ suggested_name: 'x.csv', formats: ['csv', 'tabbed'] })).toMatchObject({ format_id: 'tabbed' })
+    })
+
+    it('mints a different token each time, and each writes its own target', async () => {
+      const t = await begin()
+      t.fx.files.saveTarget
+        .mockResolvedValueOnce({ cancelled: false, name: 'a.csv', formatId: 'csv', target: 'first' })
+        .mockResolvedValueOnce({ cancelled: false, name: 'b.csv', formatId: 'csv', target: 'second' })
+      const a = await t.target()
+      const b = await t.target()
+      expect(a).not.toBe(b)
+      await t.api().files.write(b, 'b')
+      await t.api().files.write(a, 'a')
+      expect(t.fx.files.write.mock.calls.map(([target]) => target)).toEqual(['second', 'first'])
+    })
+
+    for (const [what, name] of [
+      ['an executable', 'parts.exe'],
+      ['an executable after a declared extension', 'parts.csv.EXE'],
+      ['an executable with a trailing dot', 'parts.sh.'],
+      ['an extension that is not declared', 'parts.txt'],
+      ['a declared extension the call did not name', 'parts.json'],
+      ['no extension', 'parts'],
+    ]) {
+      it(`refuses a chosen name with ${what}, files_extension_refused, and writes nothing`, async () => {
+        const t = await begin()
+        t.fx.files.saveTarget.mockResolvedValueOnce({ cancelled: false, name, formatId: 'csv', target: 1 })
+        t.act()
+        expect(await outcome(t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }))).toBe('files_extension_refused')
+        expect(t.fx.files.write).not.toHaveBeenCalled()
+      })
+    }
+
+    it('takes the extension in any case', async () => {
+      const t = await begin()
+      t.fx.files.saveTarget.mockResolvedValueOnce({ cancelled: false, name: 'PARTS.CSV', formatId: 'csv', target: 1 })
+      expect((await t.target()).length).toBeGreaterThan(0)
+    })
+
+    it('refuses formats the manifest does not declare for saving, or none, without a panel', async () => {
+      const t = await begin()
+      for (const formats of [['nope'], ['csv', 'nope'], [], ['sheet']]) {
+        t.act()
+        expect(await outcome(t.api().files.saveTarget({ suggested_name: 'a.csv', formats })), JSON.stringify(formats)).toBe('files_format_unknown')
+      }
+      expect(t.fx.files.saveTarget).not.toHaveBeenCalled()
+    })
+
+    it('refuses a declared format with an executable extension, without a panel', async () => {
+      // A manifest like this does not parse; the host checks again.
+      const t = await begin({ formats: { exportFormats: [{ id: 'run', label: 'Script', extension: 'sh' }] } })
+      t.act()
+      expect(await outcome(t.api().files.saveTarget({ suggested_name: 'a', formats: ['run'] }))).toBe('files_extension_refused')
+      expect(t.fx.files.saveTarget).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a save token', () => {
+    it('refuses one that was never given, and writes nothing', async () => {
+      const t = await begin()
+      await t.target()
+      for (const forged of ['forged', '', '__proto__', 'constructor', 'toString']) {
+        expect(await outcome(t.api().files.write(forged, 'a')), JSON.stringify(forged)).toMatch(/files_token_invalid|code -32602/)
+      }
+      expect(t.fx.files.write).not.toHaveBeenCalled()
+    })
+
+    it('is used once, even by two writes at the same moment', async () => {
+      const t = await begin()
+      const token = await t.target()
+      const both = await Promise.all([outcome(t.api().files.write(token, 'a')), outcome(t.api().files.write(token, 'b'))])
+      expect(both).toEqual(['ok', 'files_token_invalid'])
+      expect(await outcome(t.api().files.write(token, 'c'))).toBe('files_token_invalid')
+      expect(t.fx.files.write).toHaveBeenCalledTimes(1)
+    })
+
+    it('is used up by a write that fails, which answers save_failed with no path and no system message', async () => {
+      const t = await begin()
+      const token = await t.target()
+      t.fx.files.write.mockRejectedValueOnce(new Error(`write_file_bytes failed for "${SECRET}": Permission denied (os error 13)`))
+      const failed = (await t.api().files.write(token, 'a').catch((e: unknown) => e)) as HewRefusal
+      expect(failed.name).toBe('save_failed')
+      const told = `${failed.message} ${failed.explanation} ${JSON.stringify(failed.detail)}`
+      expect(told).not.toMatch(/\/home|private|os error|Permission denied/)
+      expect(toPlugin()).not.toMatch(/\/home\/|os error/)
+      expect(await outcome(t.api().files.write(token, 'a'))).toBe('files_token_invalid')
+    })
+
+    it('answers save_failed with its own words when the panel fails', async () => {
+      const t = await begin()
+      t.fx.files.saveTarget.mockRejectedValueOnce(new PluginError('save_failed', `${SECRET} is already there.`))
+      t.act()
+      expect(await outcome(t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }))).toBe('save_failed')
+      expect(toPlugin()).not.toContain('/home/')
+    })
+
+    it('answers no_user_activation when the browser refuses its dialog for an old click (F5)', async () => {
+      const t = await begin()
+      const stale = (): PluginError => new PluginError('no_user_activation', 'The browser shows a file dialog only right after a click.')
+      t.fx.files.saveTarget.mockRejectedValueOnce(stale())
+      t.fx.files.open.mockRejectedValueOnce(stale())
+      t.act()
+      expect(await outcome(t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }))).toBe('no_user_activation')
+      t.act()
+      expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe('no_user_activation')
+    })
+
+    it("is the plugin's own: another plugin's write with it is refused, and does not use it up", async () => {
+      const OTHER_PLUGIN = 'com.example.other'
+      const mine = recorder()
+      const theirs = recorder()
+      const fx = fakeEffects()
+      clock = 1_000_000
+      h = harness({
+        list: [row(ID), row(OTHER_PLUGIN)],
+        mains: { [ID]: mine.main, [OTHER_PLUGIN]: theirs.main },
+        sched,
+        effects: fx as unknown as Record<string, unknown>,
+      })
+      await h.host.sync()
+      await call(h, `${ID}.greet`)
+      await call(h, `${OTHER_PLUGIN}.greet`)
+      const a = mine.hew() as unknown as FilesHew
+      const b = theirs.hew() as unknown as FilesHew
+      h.host.noteUserActivation(ID)
+      const got = await a.files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] })
+      expect(await outcome(b.files.write(got.token!, 'x'))).toBe('files_token_invalid')
+      expect(fx.files.write).not.toHaveBeenCalled()
+      expect(await outcome(a.files.write(got.token!, 'x'))).toBe('ok')
+    })
+
+    it('lasts 5 minutes', async () => {
+      const t = await begin()
+      const early = await t.target()
+      clock += 5 * 60_000 - 1_000
+      expect(await outcome(t.api().files.write(early, 'a'))).toBe('ok')
+      const late = await t.target()
+      clock += 5 * 60_000 + 1
+      expect(await outcome(t.api().files.write(late, 'a'))).toBe('files_token_invalid')
+      expect(t.fx.files.write).toHaveBeenCalledTimes(1)
+    })
+
+    const lifecycle = async (kind: 'opened' | 'saved' | 'closed', id: string | null): Promise<void> => {
+      h.scene.lifecycle(kind, id)
+      pumpEvents(h.scene as unknown as Scene)
+      await settle()
+    }
+
+    for (const [what, steps] of [
+      ['another document opens', [['opened', D2]]],
+      ['the document closes', [['closed', null]]],
+      ['it is closed and opened again (a revert)', [['closed', null], ['opened', D1]]],
+      ['a Save As gives it a new id', [['saved', D2]]],
+    ] as [string, ['opened' | 'saved' | 'closed', string | null][]][]) {
+      it(`is cleared when ${what}`, async () => {
+        const t = await begin()
+        await lifecycle('opened', D1)
+        const token = await t.target()
+        for (const [kind, id] of steps) await lifecycle(kind, id)
+        expect(await outcome(t.api().files.write(token, 'a'))).toBe('files_token_invalid')
+        expect(t.fx.files.write).not.toHaveBeenCalled()
+      })
+    }
+
+    it('survives the first save of a document, an ordinary save and an edit', async () => {
+      const t = await begin()
+      const token = await t.target()
+      await lifecycle('saved', D1)
+      await lifecycle('saved', D1)
+      await call(h, 'hew.tag.create', { name: 'x' })
+      expect(await outcome(t.api().files.write(token, 'a'))).toBe('ok')
+    })
+
+    for (const [what, restart] of [
+      ['a reload', async () => h.host.reload(ID)],
+      [
+        'turning it off and on',
+        async () => {
+          const on = h.list
+          h.list = [row(ID)].map((l) => ({ ...l, installed: installed({ grant: ['model.read', 'files', 'clipboard'], optional_granted: [], enabled: false }) }) as Listed)
+          await h.host.sync()
+          h.list = on
+          await h.host.sync()
+        },
+      ],
+    ] as [string, () => Promise<void>][]) {
+      it(`does not outlive ${what}`, async () => {
+        const t = await begin()
+        const token = await t.target()
+        await restart()
+        await call(h, `${ID}.greet`)
+        await settle()
+        expect(await outcome(t.api().files.write(token, 'a'))).toBe('files_token_invalid')
+        expect(t.fx.files.write).not.toHaveBeenCalled()
+      })
+    }
+  })
+
+  describe('user activation (M1)', () => {
+    const gated: [string, (api: FilesHew) => Promise<unknown>, (fx: ReturnType<typeof fakeEffects>) => Mock][] = [
+      ['saveTarget', (a) => a.files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }), (fx) => fx.files.saveTarget as Mock],
+      ['open', (a) => a.files.open({ formats: ['sheet'] }), (fx) => fx.files.open as Mock],
+      ['clipboard.readText', (a) => a.clipboard.readText(), (fx) => fx.clipboard.readText as Mock],
+    ]
+    for (const [name, run, effect] of gated) {
+      it(`${name} needs an act in the last 5 seconds, and uses it up`, async () => {
+        const t = await begin()
+        expect(await outcome(run(t.api()))).toBe('no_user_activation')
+        t.act()
+        clock += 5_001
+        expect(await outcome(run(t.api()))).toBe('no_user_activation')
+        expect(effect(t.fx)).not.toHaveBeenCalled()
+        t.act()
+        clock += 4_900
+        expect(await outcome(run(t.api()))).toBe('ok')
+        expect(await outcome(run(t.api()))).toBe('no_user_activation')
+        expect(effect(t.fx)).toHaveBeenCalledTimes(1)
+      })
+    }
+
+    it('is given for as long as it runs to a command a click started, for each of the three', async () => {
+      const t = await begin()
+      t.r.held.add('greet')
+      const done = h.host.runAction(ID, 'say', whenAt())
+      await vi.waitFor(() => expect(t.r.of('greet').length).toBe(2))
+      clock += 60_000
+      for (const [name, run] of gated) expect(await outcome(run(t.api())), name).toBe('ok')
+      t.r.of('greet')[1].release()
+      await done
+      await settle()
+      clock += 5_001
+      expect(await outcome(gated[0][1](t.api()))).toBe('no_user_activation')
+    })
+
+    /** Runs `body` inside a command a click on the plugin's action started. */
+    async function inClickedCommand(t: Awaited<ReturnType<typeof begin>>, body: () => Promise<void>): Promise<void> {
+      t.r.held.add('greet')
+      const done = h.host.runAction(ID, 'say', whenAt())
+      await vi.waitFor(() => expect(t.r.of('greet').length).toBe(2))
+      clock += 60_000
+      await body()
+      t.r.of('greet')[1].release()
+      await done
+    }
+
+    describe('one clipboard read per act (R42)', () => {
+      it('a second read in the command a click started is refused', async () => {
+        const t = await begin()
+        await inClickedCommand(t, async () => {
+          expect(await outcome(t.api().clipboard.readText())).toBe('ok')
+          expect(await outcome(t.api().clipboard.readText())).toBe('no_user_activation')
+        })
+        expect(t.fx.clipboard.readText).toHaveBeenCalledTimes(1)
+      })
+
+      it('an act in the plugin between the two lets the second through', async () => {
+        const t = await begin()
+        await inClickedCommand(t, async () => {
+          expect(await outcome(t.api().clipboard.readText())).toBe('ok')
+          t.act()
+          expect(await outcome(t.api().clipboard.readText())).toBe('ok')
+          expect(await outcome(t.api().clipboard.readText())).toBe('no_user_activation')
+        })
+        expect(t.fx.clipboard.readText).toHaveBeenCalledTimes(2)
+      })
+
+      it('a read in a command the person did not start, with no act, is refused', async () => {
+        const t = await begin()
+        t.r.held.add('greet')
+        const done = call(h, `${ID}.greet`)
+        await vi.waitFor(() => expect(t.r.of('greet').length).toBe(2))
+        expect(await outcome(t.api().clipboard.readText())).toBe('no_user_activation')
+        t.r.of('greet')[1].release()
+        await done
+        expect(t.fx.clipboard.readText).not.toHaveBeenCalled()
+      })
+
+      it('the other gated calls keep passing in that command (M1)', async () => {
+        const t = await begin()
+        await inClickedCommand(t, async () => {
+          expect(await outcome(t.api().clipboard.readText())).toBe('ok')
+          for (let i = 0; i < 2; i++) {
+            expect(await outcome(t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }))).toBe('ok')
+            expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe('ok')
+          }
+        })
+      })
+    })
+
+    describe('one save target per act where no dialog is shown (R44)', () => {
+      const save = (t: Awaited<ReturnType<typeof begin>>) => outcome(t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }))
+      const downloads = (t: Awaited<ReturnType<typeof begin>>, yes: boolean): void => {
+        ;(t.fx.files as unknown as { savesWithoutDialog: () => boolean }).savesWithoutDialog = () => yes
+      }
+
+      it('on the download path, a second save_target in the command a click started is refused', async () => {
+        const t = await begin()
+        downloads(t, true)
+        await inClickedCommand(t, async () => {
+          expect(await save(t)).toBe('ok')
+          expect(await save(t)).toBe('no_user_activation')
+        })
+        expect(t.fx.files.saveTarget).toHaveBeenCalledTimes(1)
+      })
+
+      it('on the download path, a press in a window between the two lets the second through', async () => {
+        const t = await begin()
+        downloads(t, true)
+        await inClickedCommand(t, async () => {
+          expect(await save(t)).toBe('ok')
+          t.act()
+          expect(await save(t)).toBe('ok')
+        })
+        expect(t.fx.files.saveTarget).toHaveBeenCalledTimes(2)
+      })
+
+      it('on the download path, a stamp gives one save_target and is spent', async () => {
+        const t = await begin()
+        downloads(t, true)
+        t.act()
+        expect(await save(t)).toBe('ok')
+        expect(await save(t)).toBe('no_user_activation')
+      })
+
+      it('on the dialog path, the second still passes', async () => {
+        const t = await begin()
+        downloads(t, false)
+        await inClickedCommand(t, async () => {
+          expect(await save(t)).toBe('ok')
+          expect(await save(t)).toBe('ok')
+        })
+        expect(t.fx.files.saveTarget).toHaveBeenCalledTimes(2)
+      })
+
+      it('open always shows a picker and is unchanged', async () => {
+        const t = await begin()
+        downloads(t, true)
+        await inClickedCommand(t, async () => {
+          expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe('ok')
+          expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe('ok')
+        })
+      })
+    })
+
+    it('is not given by a call from the socket', async () => {
+      const t = await begin()
+      t.r.held.add('greet')
+      const done = call(h, `${ID}.greet`)
+      await vi.waitFor(() => expect(t.r.of('greet').length).toBe(2))
+      for (const [name, run] of gated) expect(await outcome(run(t.api())), name).toBe('no_user_activation')
+      t.r.of('greet')[1].release()
+      await done
+    })
+
+    it('is not needed to write with a token, or to write the clipboard', async () => {
+      const t = await begin()
+      const token = await t.target()
+      clock += 60_000
+      expect(await outcome(t.api().files.write(token, 'a'))).toBe('ok')
+      expect(await outcome(t.api().clipboard.writeText('x'))).toBe('ok')
+    })
+
+    it('is not spent on a call the grant refuses, which shows nothing', async () => {
+      const t = await begin({ permissions: ['model.read', 'clipboard'] })
+      t.act()
+      expect(await outcome(t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }))).toBe('code -32001')
+      expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe('code -32001')
+      expect(t.fx.files.saveTarget).not.toHaveBeenCalled()
+      expect(t.fx.files.open).not.toHaveBeenCalled()
+      expect(await outcome(t.api().clipboard.readText())).toBe('ok')
+    })
+  })
+
+  describe('opening files', () => {
+    const picked = (...names: [string, string | number][]) => ({
+      cancelled: false as const,
+      files: names.map(([name, content]) => ({ name, bytes: typeof content === 'number' ? new ArrayBuffer(content) : bytesOf(content) })),
+    })
+
+    it("asks with the manifest's formats, and answers each file with the first named format that lists its extension", async () => {
+      const t = await begin()
+      t.fx.files.open.mockImplementation(async () => picked(['a.CSV', 'one'], ['b.json', 'two'], ['c.txt', '']))
+      t.act()
+      const got = await t.api().files.open({ formats: ['sheet', 'data'], multiple: true })
+      expect(got.cancelled).toBe(false)
+      expect(got.files!.map((f) => [f.name, f.format_id, textOf(f.bytes)])).toEqual([
+        ['a.CSV', 'sheet', 'one'],
+        ['b.json', 'data', 'two'],
+        ['c.txt', 'sheet', ''],
+      ])
+      for (const f of got.files!) expect(Object.keys(f).sort()).toEqual(['bytes', 'format_id', 'name'])
+      const [req] = t.fx.files.open.mock.calls[0]
+      expect(req).toEqual({
+        plugin: ID,
+        title: expect.stringContaining('CutList'),
+        formats: [
+          { id: 'sheet', label: 'Sheet', extensions: ['csv', 'txt'] },
+          { id: 'data', label: 'Data', extensions: ['json', 'csv'] },
+        ],
+        multiple: true,
+      })
+      t.act()
+      const reversed = await t.api().files.open({ formats: ['data', 'sheet'] })
+      expect(reversed.files!.find((f) => f.name === 'a.CSV')?.format_id).toBe('data')
+      expect(t.fx.files.open.mock.calls[1][0].multiple).toBe(false)
+    })
+
+    it('sends the bytes as transferred buffers beside a frame that holds none', async () => {
+      const t = await begin()
+      t.fx.files.open.mockImplementation(async () => picked(['a.csv', 'one'], ['b.csv', 'two']))
+      t.act()
+      await t.api().files.open({ formats: ['sheet'], multiple: true })
+      const posted = h.realms[0].transfers.filter((p) => p.message.t === 'bus_bytes')
+      expect(posted).toHaveLength(1)
+      const message = posted[0].message as unknown as { frame: string; buffers: ArrayBuffer[] }
+      expect(posted[0].transfer).toEqual(message.buffers)
+      expect(message.buffers).toHaveLength(2)
+      expect((JSON.parse(message.frame) as { result: unknown }).result).toEqual({
+        cancelled: false,
+        files: [
+          { name: 'a.csv', format_id: 'sheet', buffer: 0 },
+          { name: 'b.csv', format_id: 'sheet', buffer: 1 },
+        ],
+      })
+    })
+
+    it('answers cancelled, as an ordinary reply', async () => {
+      const t = await begin()
+      t.act()
+      expect(await t.api().files.open({ formats: ['sheet'] })).toEqual({ cancelled: true })
+      expect(sent(h, 0, 'bus_bytes' as HostToRealm['t'])).toEqual([])
+    })
+
+    it('refuses formats the manifest does not declare for opening, or none, without a panel', async () => {
+      const t = await begin()
+      for (const formats of [['nope'], ['sheet', 'nope'], [], ['tabbed']]) {
+        t.act()
+        expect(await outcome(t.api().files.open({ formats })), JSON.stringify(formats)).toBe('files_format_unknown')
+      }
+      expect(t.fx.files.open).not.toHaveBeenCalled()
+    })
+
+    it('refuses a declared format with an executable extension, without a panel', async () => {
+      const t = await begin({ formats: { importFormats: [{ id: 'run', label: 'Script', extensions: ['txt', 'bat'] }] } })
+      t.act()
+      expect(await outcome(t.api().files.open({ formats: ['run'] }))).toBe('files_extension_refused')
+      expect(t.fx.files.open).not.toHaveBeenCalled()
+    })
+
+    const refusals: [string, () => [string, string | number][], string][] = [
+      ['17 files', () => Array.from({ length: 17 }, (_, i): [string, string] => [`${i}.csv`, 'a']), 'files_too_many'],
+      ['a file over 64 MiB', () => [['a.csv', (64 << 20) + 1]], 'files_too_large'],
+      ['more than 128 MiB together', () => [['a.csv', 43 << 20], ['b.csv', 43 << 20], ['c.csv', 43 << 20]], 'files_too_large'],
+      ['an extension of none of the formats named', () => [['a.csv', 'a'], ['b.pdf', 'b']], 'files_extension_refused'],
+      ['an executable', () => [['a.csv.exe', 'a']], 'files_extension_refused'],
+    ]
+    for (const [what, files, name] of refusals) {
+      it(`refuses a pick of ${what}, ${name}, and hands over nothing`, async () => {
+        const t = await begin()
+        t.fx.files.open.mockImplementation(async () => picked(...files()))
+        t.act()
+        expect(await outcome(t.api().files.open({ formats: ['sheet'], multiple: true }))).toBe(name)
+        expect(sent(h, 0, 'bus_bytes' as HostToRealm['t'])).toEqual([])
+      })
+    }
+
+    it('takes 16 files, and a file of 64 MiB, and 128 MiB together', async () => {
+      const t = await begin()
+      for (const files of [
+        Array.from({ length: 16 }, (_, i): [string, string] => [`${i}.csv`, 'a']),
+        [['a.csv', 64 << 20], ['b.csv', 64 << 20]] as [string, number][],
+      ]) {
+        t.fx.files.open.mockImplementationOnce(async () => picked(...files))
+        t.act()
+        expect(await outcome(t.api().files.open({ formats: ['sheet'], multiple: true }))).toBe('ok')
+        clock += 1_001
+      }
+    })
+
+    it("answers files_read_failed with no path, and keeps the shell's own limit names", async () => {
+      const t = await begin()
+      t.fx.files.open.mockRejectedValueOnce(new Error(`could not read ${SECRET} (os error 5)`))
+      t.act()
+      expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe('files_read_failed')
+      for (const name of ['files_too_large', 'files_too_many', 'files_extension_refused']) {
+        t.fx.files.open.mockRejectedValueOnce(new PluginError(name, SECRET))
+        t.act()
+        expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe(name)
+      }
+      expect(toPlugin()).not.toMatch(/\/home\/|os error/)
+    })
+
+    it('counts what it reads against the 256 MiB the plugin may have outstanding', async () => {
+      const t = await begin()
+      const tokens: string[] = []
+      for (let i = 0; i < 4; i++) tokens.push(await t.target())
+      const finish: (() => void)[] = []
+      t.fx.files.write.mockImplementation(() => new Promise<void>((resolve) => finish.push(resolve)))
+      const writes: Promise<unknown>[] = []
+      for (const token of tokens) {
+        writes.push(t.api().files.write(token, new ArrayBuffer(64 << 20)))
+        await settle()
+        clock += 1_001
+      }
+      await vi.waitFor(() => expect(finish).toHaveLength(4))
+      t.fx.files.open.mockImplementation(async () => picked(['a.csv', 'a']))
+      t.act()
+      expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe('files_quota_exceeded')
+      for (const done of finish) done()
+      await Promise.all(writes)
+      t.act()
+      expect(await outcome(t.api().files.open({ formats: ['sheet'] }))).toBe('ok')
+    })
+  })
+
+  describe('one panel at a time', () => {
+    for (const first of ['saveTarget', 'open'] as const) {
+      it(`refuses a second saveTarget or open request_pending while ${first} waits`, async () => {
+        const t = await begin()
+        const answer = gate<{ cancelled: true }>()
+        t.fx.files[first].mockImplementationOnce(() => answer.promise)
+        const save = () => t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] })
+        const openFiles = () => t.api().files.open({ formats: ['sheet'] })
+        t.act()
+        const waiting = first === 'saveTarget' ? save() : openFiles()
+        await settle()
+        t.act()
+        expect(await outcome(save())).toBe('request_pending')
+        t.act()
+        expect(await outcome(openFiles())).toBe('request_pending')
+        expect(t.fx.files.saveTarget.mock.calls.length + t.fx.files.open.mock.calls.length).toBe(1)
+        answer.open({ cancelled: true })
+        expect(await waiting).toEqual({ cancelled: true })
+        t.act()
+        expect(await outcome(openFiles())).toBe('ok')
+      })
+    }
+  })
+
+  describe('while a panel is up (R19)', () => {
+    /** `greet`, with a timeout of one second, asks for a target. */
+    async function slowSave(decisionMs: number) {
+      const answer = gate<{ cancelled: true }>()
+      let api!: () => FilesHew
+      const base = actionManifest()
+      const r = recorder()
+      const fx = fakeEffects()
+      fx.files.saveTarget.mockImplementation(() => answer.promise)
+      r.bodies.set('greet', async () => (r.probes.length > 0 ? api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }) : undefined))
+      clock = 1_000_000
+      h = harness({
+        list: [row(ID, undefined, { contributes: { ...base.contributes, exportFormats: EXPORTS, commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.', timeout_ms: 1_000 }] } })],
+        main: r.main,
+        sched,
+        timings: { decisionMs, pingMs: 60_000 },
+        effects: fx as unknown as Record<string, unknown>,
+      })
+      api = () => r.hew() as unknown as FilesHew
+      await h.host.sync()
+      await call(h, `${ID}.greet`)
+      r.probes.push('now ask')
+      vi.useFakeTimers()
+      h.host.noteUserActivation(ID)
+      let reply: unknown
+      void call(h, `${ID}.greet`).then((x) => (reply = x))
+      await vi.advanceTimersByTimeAsync(5)
+      expect(fx.files.saveTarget).toHaveBeenCalledTimes(1)
+      return { fx, answer, reply: () => reply as Reply | undefined }
+    }
+
+    it("the command's own timeout is stopped, and runs again when the panel closes", async () => {
+      const t = await slowSave(60_000)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(h.host.states()[ID]).toBe('activated')
+      expect(t.reply()).toBeUndefined()
+      t.answer.open({ cancelled: true })
+      await vi.advanceTimersByTimeAsync(50)
+      expect(t.reply()?.error).toBeUndefined()
+      expect(h.host.states()[ID]).toBe('activated')
+    })
+
+    it('but not for longer than the longest wait for a person', async () => {
+      const t = await slowSave(3_000)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(t.reply()).toBeDefined()
+    })
+
+    it('the plugin is not unloaded for idleness, whether the panel saves or opens', async () => {
+      for (const which of ['saveTarget', 'open'] as const) {
+        const t = await begin({ harness: { timings: { idleMs: 1_000, pingMs: 10 } } })
+        const answer = gate<{ cancelled: true }>()
+        t.fx.files[which].mockImplementationOnce(() => answer.promise)
+        t.act()
+        const waiting = which === 'saveTarget' ? t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }) : t.api().files.open({ formats: ['sheet'] })
+        await settle()
+        clock += 10 * 60_000
+        await new Promise((r) => setTimeout(r, 60))
+        expect(sent(h, 0, 'unload'), which).toEqual([])
+        answer.open({ cancelled: true })
+        expect(await waiting).toEqual({ cancelled: true })
+        clock += 10_000
+        await vi.waitFor(() => expect(sent(h, 0, 'unload'), which).toHaveLength(1))
+        h.host.dispose()
+      }
+    })
+  })
+
+  describe('the clipboard (P3-6)', () => {
+    it('reads and writes text', async () => {
+      const t = await begin()
+      t.act()
+      expect(await t.api().clipboard.readText()).toBe('held')
+      expect(t.fx.clipboard.readText).toHaveBeenCalledWith(ID)
+      await t.api().clipboard.writeText('h\u00e9llo\t\u20ac \u{1F600}')
+      expect(t.fx.clipboard.writeText).toHaveBeenCalledWith(ID, 'h\u00e9llo\t\u20ac \u{1F600}')
+    })
+
+    it('holds text to 1 MiB of UTF-8, either way', async () => {
+      const t = await begin()
+      const full = '\u00e9'.repeat(524_288)
+      t.fx.clipboard.readText.mockResolvedValueOnce(full).mockResolvedValueOnce(`${full}a`)
+      t.act()
+      expect(await t.api().clipboard.readText()).toBe(full)
+      t.act()
+      expect(await outcome(t.api().clipboard.readText())).toBe('clipboard_too_large')
+      expect(toPlugin().length).toBeLessThan(2 * full.length)
+      expect(await outcome(t.api().clipboard.writeText(full))).toBe('ok')
+      clock += 1_001
+      expect(await outcome(t.api().clipboard.writeText(`${full}a`))).toBe('clipboard_too_large')
+      expect(t.fx.clipboard.writeText).toHaveBeenCalledTimes(1)
+    })
+
+    it('answers clipboard_unavailable when the clipboard fails', async () => {
+      const t = await begin()
+      t.fx.clipboard.readText.mockRejectedValueOnce(new Error('no'))
+      t.fx.clipboard.writeText.mockRejectedValueOnce(new Error('no'))
+      t.act()
+      expect(await outcome(t.api().clipboard.readText())).toBe('clipboard_unavailable')
+      expect(await outcome(t.api().clipboard.writeText('a'))).toBe('clipboard_unavailable')
+    })
+
+    it('refuses bytes that are not UTF-8, as bad params', async () => {
+      const t = await begin()
+      h.realms[0].send({ t: 'bus_bytes', frame: bytesFrame(1, 'hew.clipboard.write_text', {}), bytes: ownBuffer(Uint8Array.from([0x61, 0xff, 0xfe]).buffer) })
+      await settle()
+      const reply = (sent(h, 0, 'bus') as unknown as { frame: string }[]).map((m) => JSON.parse(m.frame) as { id: unknown; error?: { code: number } }).find((m) => m.id === 'bytes-1')
+      expect(reply?.error?.code).toBe(-32602)
+      expect(t.fx.clipboard.writeText).not.toHaveBeenCalled()
+    })
+
+    it('needs the clipboard permission, which can be asked for as an optional one', async () => {
+      const decide = vi.fn(async () => {
+        h.list = [granted(['clipboard'])]
+        return 'granted' as const
+      })
+      const granted = (optional: string[]): Listed => ({
+        kind: 'installed',
+        installed: installed({ grant: ['model.read'], optional_granted: optional }),
+        manifest: actionManifest(ID, { permissions: ['model.read'], optionalPermissions: ['clipboard'] }),
+        previous_version: null,
+      })
+      const t = await begin({ harness: { list: [granted([])], grants: { decide } } })
+      t.act()
+      expect(await outcome(t.api().clipboard.writeText('a'))).toBe('code -32001')
+      t.act()
+      await (t.r.hew() as unknown as { api: { permissions: { request(p: unknown): Promise<unknown> } } }).api.permissions.request({ permissions: ['clipboard'] })
+      expect(await outcome(t.api().clipboard.writeText('a'))).toBe('ok')
+      expect(t.fx.clipboard.writeText).toHaveBeenCalledTimes(1)
+      expect(h.realms).toHaveLength(1)
+    })
+  })
+
+  describe('where nothing is performed', () => {
+    it('a files command sent as a plain frame, or inside a transaction, gets the kernel\'s answer (R28)', async () => {
+      const t = await begin()
+      const token = await t.target()
+      const calls = t.fx.files.saveTarget.mock.calls.length
+      t.act()
+      for (const [method, params] of [
+        ['hew.files.write', { token }],
+        ['hew.clipboard.write_text', {}],
+      ] as const) {
+        h.realms[0].send({ t: 'bus', frame: JSON.stringify({ jsonrpc: '2.0', id: method, method, params }) })
+      }
+      await settle()
+      const replies = (sent(h, 0, 'bus') as unknown as { frame: string }[]).map((m) => JSON.parse(m.frame) as { id: unknown; error?: { data?: { refusal?: string } } })
+      for (const id of ['hew.files.write', 'hew.clipboard.write_text']) {
+        expect(replies.find((m) => m.id === id)?.error?.data?.refusal, id).toBe('host_capability_missing')
+      }
+      for (const [method, params] of [
+        ['hew.files.save_target', { suggested_name: 'a.csv', formats: ['csv'] }],
+        ['hew.files.open', { formats: ['sheet'] }],
+        ['hew.clipboard.read_text', {}],
+      ] as const) {
+        expect(await outcome(t.r.hew().transact([{ method, params }])), method).toBe('host_capability_missing')
+      }
+      expect(t.fx.files.saveTarget).toHaveBeenCalledTimes(calls)
+      expect(t.fx.files.open).not.toHaveBeenCalled()
+      expect(t.fx.files.write).not.toHaveBeenCalled()
+      expect(t.fx.clipboard.readText).not.toHaveBeenCalled()
+      expect(t.fx.clipboard.writeText).not.toHaveBeenCalled()
+    })
+
+    it('a host with no effects passes the kernel\'s answer back', async () => {
+      const t = await begin({ without: true })
+      t.act()
+      expect(await outcome(t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }))).toBe('host_capability_missing')
+      expect(await outcome(t.api().clipboard.writeText('a'))).toBe('host_capability_missing')
+    })
+
+    it('a socket caller is answered by the kernel, and nothing happens (M16)', async () => {
+      const t = await begin()
+      for (const method of Object.keys(HOST_IO)) {
+        expect((await call(h, method, {})).error?.data?.refusal, method).toBe('host_capability_missing')
+      }
+      expect(t.fx.files.saveTarget).not.toHaveBeenCalled()
+      expect(t.fx.clipboard.readText).not.toHaveBeenCalled()
+    })
+
+    it("P3-7: in Shop the grant refuses all five, and nothing is shown, read or written", async () => {
+      const t = await begin({ harness: { platform: 'shop' } })
+      for (const run of [
+        () => t.api().files.saveTarget({ suggested_name: 'a.csv', formats: ['csv'] }),
+        () => t.api().files.open({ formats: ['sheet'] }),
+        () => t.api().files.write('forged', 'a'),
+        () => t.api().clipboard.readText(),
+        () => t.api().clipboard.writeText('a'),
+      ]) {
+        t.act()
+        expect(await outcome(run())).toBe('code -32001')
+      }
+      for (const effect of [...Object.values(t.fx.files), ...Object.values(t.fx.clipboard)]) expect(effect).not.toHaveBeenCalled()
+    })
   })
 })

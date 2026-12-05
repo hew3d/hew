@@ -5,12 +5,17 @@
  * of the window: it listens from the first time the pane asks, a later notice
  * without a problem clears the entry, and a list that no longer holds the
  * plugin drops it.
+ *
+ * Kept beside it, and apart: what the developer-mode check of a plugin's
+ * window pages (`pageCheck.ts`) found pointing outside the package. The
+ * watcher's reports and the list's `dev_problem` say nothing about these.
  */
 
 import type { Listed, PluginInstaller } from './types'
 
 interface Store {
   problems: Map<string, string>
+  pages: Map<string, string[]>
   listeners: Set<() => void>
 }
 
@@ -19,7 +24,7 @@ const stores = new WeakMap<PluginInstaller, Store>()
 function storeOf(inst: PluginInstaller): Store {
   let s = stores.get(inst)
   if (s === undefined) {
-    const made: Store = { problems: new Map(), listeners: new Set() }
+    const made: Store = { problems: new Map(), pages: new Map(), listeners: new Set() }
     s = made
     stores.set(inst, made)
     // Held for the life of the window, so a notice that arrives while the
@@ -41,6 +46,22 @@ function storeOf(inst: PluginInstaller): Store {
 /** The problems known now, by plugin id. */
 export function devProblems(inst: PluginInstaller): Record<string, string> {
   return Object.fromEntries(storeOf(inst).problems)
+}
+
+/** What the page check last found, by plugin id. */
+export function pageProblems(inst: PluginInstaller): Record<string, string[]> {
+  return Object.fromEntries(storeOf(inst).pages)
+}
+
+/** Replaces what the page check found for plugin `id`; an empty list clears
+ *  it. */
+export function setPageProblems(inst: PluginInstaller, id: string, references: readonly string[]): void {
+  const s = storeOf(inst)
+  const had = s.pages.get(id) ?? []
+  if (had.length === references.length && had.every((r, i) => r === references[i])) return
+  if (references.length === 0) s.pages.delete(id)
+  else s.pages.set(id, [...references])
+  s.listeners.forEach((l) => l())
 }
 
 /** Calls `fn` when the known problems change. Returns the unsubscribe. */
@@ -75,10 +96,12 @@ export function pruneDevProblems(inst: PluginInstaller, present: Iterable<string
   const s = storeOf(inst)
   const keep = new Set(present)
   let changed = false
-  for (const id of [...s.problems.keys()]) {
-    if (!keep.has(id)) {
-      s.problems.delete(id)
-      changed = true
+  for (const known of [s.problems, s.pages]) {
+    for (const id of [...known.keys()]) {
+      if (!keep.has(id)) {
+        known.delete(id)
+        changed = true
+      }
     }
   }
   if (changed) s.listeners.forEach((l) => l())

@@ -70,7 +70,9 @@ fn no_mcp_tool_definition_names_a_preview_command() {
     }
 }
 
-/// `hew_capabilities` lists a preview command only in a preview build;
+/// `hew_capabilities` lists a preview command only in a preview build, and
+/// in that build it omits the plugin commands MCP refuses (all but
+/// `hew.plugin.list`);
 /// `hew_transact` refuses each `preview_only` in a production build and
 /// runs it in a preview one; `hew_query` never admits one it cannot list.
 /// (`cfg(hew_preview)` is `crates/api`'s, so this crate asks it.)
@@ -87,9 +89,13 @@ fn mcp_lists_and_runs_preview_commands_only_in_a_preview_build() {
         .collect();
     assert!(!listed.is_empty());
     for (command, feature) in gated_commands() {
+        // Capabilities list only what MCP accepts: every preview command
+        // but a plugin command, except `hew.plugin.list`.
+        let accepted =
+            preview && (!command.starts_with("hew.plugin.") || command == "hew.plugin.list");
         assert_eq!(
             listed.contains(&command.as_str()),
-            preview,
+            accepted,
             "{command} listed in a {} build",
             if preview { "preview" } else { "production" }
         );

@@ -25,7 +25,7 @@ export async function seedPluginStore(page: Page): Promise<void> {
     const staging = await plugins.getDirectoryHandle('.staging', { create: true })
     const half = await staging.getDirectoryHandle('com.example.y-0123456789abcdef0123456789abcdef', { create: true })
     await put(half, 'installed.json', 'half written')
-    localStorage.setItem('hew.plugin.com.example.x.test', 'kept')
+    localStorage.setItem('hew.plugin.com.example.x/test', 'kept')
   })
 }
 
@@ -45,7 +45,7 @@ export async function dumpPluginStore(page: Page): Promise<Record<string, string
     } catch {
       /* no plugins folder */
     }
-    out['localStorage:hew.plugin.com.example.x.test'] = localStorage.getItem('hew.plugin.com.example.x.test') ?? '(gone)'
+    out['localStorage:hew.plugin.com.example.x/test'] = localStorage.getItem('hew.plugin.com.example.x/test') ?? '(gone)'
     return out
   })
 }

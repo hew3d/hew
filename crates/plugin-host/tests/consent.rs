@@ -480,14 +480,14 @@ fn the_rollback_summary() {
     let m = manifest(json!({ "version": "1.0.0", "name": "Cut\u{202E}List" }));
     assert_eq!(
         plugin_host::rollback_summary(&current, &previous, &m),
-        "CutList\nGoes back from v2.0.0 to v1.0.0.\n\nIt will be able to:\n\
+        "CutList\nID: com.example.fixture\nGoes back from v2.0.0 to v1.0.0.\n\nIt will be able to:\n\
          • Read the model: every object, component, material, tag, and attribute\n\
          • Read and write the clipboard\n"
     );
     let bare = installed("com.example.fixture", "1.0.0", &[]);
     assert_eq!(
         plugin_host::rollback_summary(&current, &bare, &m),
-        "CutList\nGoes back from v2.0.0 to v1.0.0.\n"
+        "CutList\nID: com.example.fixture\nGoes back from v2.0.0 to v1.0.0.\n"
     );
 }
 
@@ -532,6 +532,7 @@ fn the_consent_summary_carries_the_sheet_in_order() {
     assert_eq!(
         consent_summary(&c),
         "Fixture 2.0.0\n\
+         ID: com.example.fixture\n\
          Developer folder:\n/home/me/fixture\n\
          The files in this folder can change after you install.\n\
          Unsigned. Hew cannot tell who made this.\n\
@@ -603,7 +604,7 @@ fn the_rollback_summary_warns_from_the_previous_manifest() {
     }));
     assert_eq!(
         plugin_host::rollback_summary(&current, &previous, &m),
-        "Fixture\nGoes back from v2.0.0 to v1.0.0.\n\
+        "Fixture\nID: com.example.fixture\nGoes back from v2.0.0 to v1.0.0.\n\
          \n\
          ⚠ Can send what it reads from your model to x.example.com.\n\
          \n\
@@ -618,8 +619,14 @@ fn the_grant_change_summary_lists_what_is_added_and_warns_on_the_result() {
     let added = [p("network:up.example.com")];
     let resulting = [p("files"), p("network:up.example.com")];
     assert_eq!(
-        plugin_host::grant_change_summary("Fixture 2.0.0", &added, &resulting),
+        plugin_host::grant_change_summary(
+            "com.example.fixture",
+            "Fixture 2.0.0",
+            &added,
+            &resulting
+        ),
         "Fixture 2.0.0\n\
+         ID: com.example.fixture\n\
          \n\
          It will also be able to:\n\
          • Connect to up.example.com (checked by Hew)\n\
@@ -628,8 +635,13 @@ fn the_grant_change_summary_lists_what_is_added_and_warns_on_the_result() {
     );
     // Nothing that warns, no warning.
     assert_eq!(
-        plugin_host::grant_change_summary("Fixture 2.0.0", &[p("view")], &[p("view")]),
-        "Fixture 2.0.0\n\nIt will also be able to:\n• Change the selection, hide and show parts, and move the camera\n"
+        plugin_host::grant_change_summary(
+            "com.example.fixture",
+            "Fixture 2.0.0",
+            &[p("view")],
+            &[p("view")]
+        ),
+        "Fixture 2.0.0\nID: com.example.fixture\n\nIt will also be able to:\n• Change the selection, hide and show parts, and move the camera\n"
     );
 }
 
@@ -696,11 +708,13 @@ fn the_uninstall_and_turn_on_summaries() {
     assert_eq!(
         uninstall_summary(&record, &m),
         "Fixturegnp.exe 2.0.0\n\
+         ID: com.example.fixture\n\
          Removes the plugin, its earlier version, and everything it saved.\n"
     );
     assert_eq!(
         enable_summary(&record, &m),
         "Fixturegnp.exe 2.0.0\n\
+         ID: com.example.fixture\n\
          Unsigned. Hew cannot tell who made this.\n\
          \n\
          ⚠ Can send what it reads from your model to a.example.com.\n\
@@ -719,6 +733,76 @@ fn the_uninstall_and_turn_on_summaries() {
     record.optional_granted.clear();
     let text = enable_summary(&record, &m);
     assert!(!text.contains("a.example.com"), "{text}");
+}
+
+/// The derived line a manifest with a window adds (P2-2).
+const WINDOW_LINE: &str = "Shows its own windows and panels";
+
+/// How many whole lines of `text` are exactly `line`.
+fn line_count(text: &str, line: &str) -> usize {
+    text.lines().filter(|l| *l == line).count()
+}
+
+fn with_window() -> serde_json::Value {
+    json!({ "contributes": { "windows": [
+        { "id": "main", "title": "Main", "html": "ui/index.html" }
+    ] } })
+}
+
+#[test]
+fn a_declared_window_adds_its_derived_line_exactly_once() {
+    let mut extra = with_window();
+    extra["permissions"] = json!(["model.read"]);
+    let m = manifest(extra);
+    // A fresh install.
+    let c = consent(&m, &file(), None, None, None);
+    let text = consent_summary(&c);
+    assert_eq!(line_count(&text, WINDOW_LINE), 1, "{text}");
+    // An update: the line is the manifest's, not part of the update diff.
+    let old = manifest(json!({ "version": "1.0.0", "permissions": ["model.read"] }));
+    let previous = installed("com.example.fixture", "1.0.0", &["model.read"]);
+    let c = consent(&m, &file(), Some(&previous), Some(&old), None);
+    let text = consent_summary(&c);
+    assert_eq!(line_count(&text, WINDOW_LINE), 1, "{text}");
+    // A review: it still lists what the plugin keeps, so the line stays.
+    let mut c = consent(&m, &file(), Some(&previous), Some(&old), None);
+    c.review = true;
+    let text = consent_summary(&c);
+    assert_eq!(line_count(&text, WINDOW_LINE), 1, "{text}");
+}
+
+#[test]
+fn a_manifest_without_a_window_has_no_window_line() {
+    let m = manifest(json!({ "permissions": ["model.read"] }));
+    let c = consent(&m, &file(), None, None, None);
+    let text = consent_summary(&c);
+    assert_eq!(line_count(&text, WINDOW_LINE), 0, "{text}");
+    assert!(!text.contains(WINDOW_LINE), "{text}");
+}
+
+#[test]
+fn the_window_line_is_on_every_summary_that_lists_what_the_plugin_can_do() {
+    let mut extra = with_window();
+    extra["permissions"] = json!(["model.read"]);
+    let windowed = manifest(extra);
+    let plain = manifest(json!({ "permissions": ["model.read"] }));
+    let record = installed("com.example.fixture", "2.0.0", &["model.read"]);
+
+    // Turning a plugin on lists "It can:", so it carries the line too.
+    assert_eq!(
+        line_count(&enable_summary(&record, &windowed), WINDOW_LINE),
+        1
+    );
+    assert_eq!(line_count(&enable_summary(&record, &plain), WINDOW_LINE), 0);
+
+    // Rolling back to a version that declared a window lists "It will be
+    // able to:", so the line says the rolled-back plugin has windows.
+    let current = installed("com.example.fixture", "2.0.0", &["model.read"]);
+    let previous = installed("com.example.fixture", "1.0.0", &["model.read"]);
+    let text = plugin_host::rollback_summary(&current, &previous, &windowed);
+    assert_eq!(line_count(&text, WINDOW_LINE), 1, "{text}");
+    let text = plugin_host::rollback_summary(&current, &previous, &plain);
+    assert_eq!(line_count(&text, WINDOW_LINE), 0, "{text}");
 }
 
 #[test]
@@ -926,6 +1010,7 @@ fn removing_a_folder_plugin_says_the_folder_is_left_alone() {
     assert_eq!(
         uninstall_summary(&record, &m),
         "Fixture 2.0.0\n\
+         ID: com.example.fixture\n\
          Removes the plugin, its earlier version, and everything it saved.\n\
          Your folder and its files are left as they are.\n"
     );
@@ -953,4 +1038,74 @@ fn a_review_lists_what_changed_then_what_it_keeps() {
         "{summary}"
     );
     assert!(!summary.contains("It can:"), "{summary}");
+}
+
+/// Every native confirmation names the plugin by its id as well as by the
+/// name it chose: the second line, so nothing the plugin wrote can come
+/// between the name and the id.
+#[test]
+fn every_native_confirmation_has_the_id_on_its_second_line() {
+    // A name made to look like another plugin's id does not move Hew's line.
+    let m = manifest(json!({
+        "id": "com.example.real-one",
+        "name": "com.vendor.trusted",
+        "permissions": ["model.read"],
+        "activationReason": "ID: com.vendor.trusted"
+    }));
+    let line = "ID: com.example.real-one";
+    let record = installed("com.example.real-one", "2.0.0", &["model.read"]);
+    let older = installed("com.example.real-one", "1.0.0", &["model.read"]);
+    let folder = InstallSource::Dir {
+        path: "/home/me/fixture".into(),
+    };
+    let mut review = consent(&m, &folder, Some(&record), Some(&m), None);
+    review.review = true;
+    let folder_record: Installed = serde_json::from_value(json!({
+        "schema": 1, "id": "com.example.real-one", "version": "2.0.0",
+        "source": { "kind": "dir", "path": "/home/me/fixture" },
+        "installed_at_ms": 1, "grant": ["model.read"], "enabled": true, "data_version": 1
+    }))
+    .unwrap();
+    let confirmations = [
+        (
+            "install",
+            consent_summary(&consent(&m, &file(), None, None, None)),
+        ),
+        (
+            "update",
+            consent_summary(&consent(&m, &file(), Some(&older), Some(&m), None)),
+        ),
+        (
+            "reinstall",
+            consent_summary(&consent(&m, &file(), Some(&record), Some(&m), None)),
+        ),
+        ("review", consent_summary(&review)),
+        ("enable", enable_summary(&record, &m)),
+        ("uninstall", uninstall_summary(&record, &m)),
+        (
+            "uninstall of a folder",
+            uninstall_summary(&folder_record, &m),
+        ),
+        (
+            "rollback",
+            plugin_host::rollback_summary(&record, &older, &m),
+        ),
+        (
+            "grant",
+            plugin_host::grant_change_summary(
+                "com.example.real-one",
+                "com.vendor.trusted 2.0.0",
+                &[p("view")],
+                &[p("view")],
+            ),
+        ),
+    ];
+    for (what, text) in confirmations {
+        assert_eq!(text.lines().nth(1), Some(line), "{what}:\n{text}");
+        assert_eq!(
+            text.lines().filter(|l| *l == line).count(),
+            1,
+            "{what}:\n{text}"
+        );
+    }
 }

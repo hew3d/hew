@@ -1014,7 +1014,7 @@ agent never sees a tool it cannot call:
 | `hew_snapshot` | Render to PNG, so the agent sees what it built. |
 | `hew_print_pdf` | Print the document to a PDF at an exact scale, tiled and titled like File ▸ Print…. |
 | `hew_line_drawing` | A hidden-line SVG, or raw 2D segments, for a camera, a standard view, or a Scene. |
-| `hew_capabilities` | Every command's schema and refusal inventory, at run time. |
+| `hew_capabilities` | The schema and refusal inventory of every command these tools accept, at run time. |
 
 The handshake and the working document are handled for you — a
 `hew_transact` call works as the first thing an agent does.

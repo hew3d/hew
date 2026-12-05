@@ -89,6 +89,24 @@ export function getResolvedTheme(): ResolvedTheme {
   return resolveTheme(currentThemeSetting)
 }
 
+/**
+ * Subscribe to everything that can change `getResolvedTheme()`: the setting,
+ * and the system's color scheme, which Auto follows. For a caller that draws
+ * from the resolved theme. Returns an unsubscribe fn.
+ */
+export function subscribeResolved(cb: () => void): () => void {
+  const stopSetting = subscribe(() => cb())
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return stopSetting
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS media query
+  const media = window.matchMedia('(prefers-color-scheme: dark)')
+  const changed = (): void => cb()
+  media.addEventListener?.('change', changed)
+  return () => {
+    stopSetting()
+    media.removeEventListener?.('change', changed)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Cross-window sync
 // ---------------------------------------------------------------------------

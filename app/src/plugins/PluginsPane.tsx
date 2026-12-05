@@ -16,13 +16,19 @@
  * a folder that cannot be found) with Review where there is one, and shows
  * a waiting live API request to load a folder. On the web, where the
  * browser has a folder picker, "From folder…" installs a copy of a folder.
+ *
+ * For a plugin being written (developer mode on the desktop, a folder copied
+ * in on the web) it reads each window's page and says what points outside
+ * the package (`pageCheck.ts`).
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { ConsentSheet } from './ConsentSheet'
+import { ConsentSheet, WINDOWS_LINE } from './ConsentSheet'
+import { useSheetZ } from '../panels/sheetZ'
 import { DevRequestNotice } from './DevRequestNotice'
-import { devProblems, pruneDevProblems, seedDevProblems, watchDevProblems } from './devProblems'
+import { devProblems, pageProblems, pruneDevProblems, seedDevProblems, setPageProblems, watchDevProblems } from './devProblems'
+import { checkPluginPage } from './pageCheck'
 import { PathText } from './pathText'
 import { paneDataFor, runLines, runView, type PaneData } from './paneData'
 import { PluginDetail, sourceLine } from './PluginDetail'
@@ -31,7 +37,7 @@ import { errorText, toPluginError } from './pluginError'
 import { permissionText } from './permissionCopy'
 import { cleanText, displayName } from './pluginText'
 import { buttonStyle } from './styles'
-import { needsConsent, type Installed, type Listed, type PendingView, type PluginInstaller } from './types'
+import { needsConsent, type Installed, type Listed, type PendingView, type PluginInstaller, type PluginManifest } from './types'
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
 
 /** The desktop shell's refusals for a "no" in its own confirmation. */
@@ -143,6 +149,19 @@ function optionalLock(l: Extract<Listed, { kind: 'installed' }>, devMode: boolea
   return null
 }
 
+/** The most references one row lists. */
+const MAX_REFERENCES_SHOWN = 8
+
+/** Whether the window pages of this plugin are checked: the shell's developer
+ *  mode on the desktop; on the web, which has no such switch, a folder copied
+ *  in. Nothing is read from a folder that waits for a review. */
+function pagesChecked(l: Extract<Listed, { kind: 'installed' }>, tier: PluginInstaller['tier'], devMode: boolean | null): boolean {
+  if (needsConsent(l.installed)) return false
+  if (tier === 'desktop') return devMode === true
+  const { source } = l.installed
+  return source.kind === 'file' && source.origin === 'folder'
+}
+
 /** Whether this browser can hand the page a folder. */
 function hasFolderPicker(): boolean {
   return typeof window !== 'undefined' && typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function'
@@ -175,8 +194,8 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
   const [sheetBusy, setSheetBusy] = useState(false)
   const [sheetError, setSheetError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
-  const [turningOn, setTurningOn] = useState<{ id: string; name: string; lines: string[]; shown: string } | null>(null)
-  const [rollingBack, setRollingBack] = useState<{ id: string; version: string; lines: string[]; shown: string } | null>(null)
+  const [turningOn, setTurningOn] = useState<{ id: string; name: string; lines: string[]; showsWindows: boolean; shown: string } | null>(null)
+  const [rollingBack, setRollingBack] = useState<{ id: string; version: string; lines: string[]; showsWindows: boolean; shown: string } | null>(null)
   const [icons, setIcons] = useState<Record<string, string>>({})
   // Developer mode as the shell last said; display only. Null until known,
   // and on the web.
@@ -184,6 +203,8 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
   // What the watcher last said about each folder plugin; kept outside the
   // pane so closing and reopening it does not lose it.
   const [problems, setProblems] = useState<Record<string, string>>(() => devProblems(inst))
+  // What the page check found pointing outside each package.
+  const [pages, setPages] = useState<Record<string, string[]>>(() => pageProblems(inst))
   const iconsRef = useRef<Record<string, string>>({})
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -255,9 +276,44 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
   // A folder that cannot be watched is said once; a later notice for the
   // same plugin without a problem clears it.
   useEffect(() => {
-    setProblems(devProblems(inst))
-    return watchDevProblems(inst, () => setProblems(devProblems(inst)))
+    const read = (): void => {
+      setProblems(devProblems(inst))
+      setPages(pageProblems(inst))
+    }
+    read()
+    return watchDevProblems(inst, read)
   }, [inst])
+
+  // Window pages are read again with every new list, so a fixed page clears
+  // its report.
+  useEffect(() => {
+    // Until the desktop has said whether developer mode is on, nothing is
+    // read and nothing is forgotten.
+    if (items === null || inst.readFile === undefined || (inst.tier === 'desktop' && inst.devMode !== undefined && devMode === null)) return
+    const read = inst.readFile.bind(inst)
+    let stale = false
+    void (async () => {
+      for (const l of items) {
+        if (l.kind !== 'installed') continue
+        const found = new Set<string>()
+        if (pagesChecked(l, inst.tier, devMode)) {
+          for (const w of l.manifest.contributes?.windows ?? []) {
+            try {
+              const bytes = await read(l.installed.id, w.html)
+              checkPluginPage(new TextDecoder().decode(bytes)).forEach((r) => found.add(r))
+            } catch {
+              /* a page that cannot be read has nothing to report */
+            }
+          }
+        }
+        if (stale) return
+        setPageProblems(inst, l.installed.id, [...found])
+      }
+    })()
+    return () => {
+      stale = true
+    }
+  }, [items, devMode, inst])
 
   useEffect(() => {
     itemsRef.current = items
@@ -420,6 +476,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
         id: l.installed.id,
         name: displayName(l.manifest),
         lines: (l.manifest.permissions ?? []).map((p) => permissionText(p)),
+        showsWindows: declaresWindow(l.manifest),
         shown: recordFingerprint(l.installed),
       })
       return Promise.resolve()
@@ -451,6 +508,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
         id,
         version: prev.installed.version,
         lines: (prev.manifest.permissions ?? []).map((p) => permissionText(p)),
+        showsWindows: declaresWindow(prev.manifest),
         shown: rollbackFingerprint(current, prev.installed),
       })
     })
@@ -649,6 +707,19 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
                       </div>
                     )
                   })()}
+                  {pages[l.installed.id] !== undefined && (
+                    <div data-plugin-page-problems="" style={{ marginTop: '4px' }}>
+                      <div style={{ color: 'var(--text-primary, #eee)' }}>
+                        A window's page points outside the plugin's package. Windows load nothing from there.
+                      </div>
+                      {pages[l.installed.id].slice(0, MAX_REFERENCES_SHOWN).map((reference) => (
+                        <PathText key={reference} label="Address" value={reference} />
+                      ))}
+                      {pages[l.installed.id].length > MAX_REFERENCES_SHOWN && (
+                        <div style={noteStyle}>And {pages[l.installed.id].length - MAX_REFERENCES_SHOWN} more.</div>
+                      )}
+                    </div>
+                  )}
                   <details style={{ marginTop: '6px' }}>
                     <summary style={{ cursor: 'pointer' }}>What it can do</summary>
                     <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
@@ -670,8 +741,10 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
                   </details>
                   {rollingBack !== null && rollingBack.id === l.installed.id && (
                     <RollbackConfirm
+                      id={rollingBack.id}
                       version={rollingBack.version}
                       lines={rollingBack.lines}
+                      showsWindows={rollingBack.showsWindows}
                       onKeep={() => setRollingBack(null)}
                       onRollBack={() => {
                         const { id, shown } = rollingBack
@@ -732,8 +805,10 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
 
       {turningOn !== null && (
         <TurnOnSheet
+          id={turningOn.id}
           name={turningOn.name}
           lines={turningOn.lines}
+          showsWindows={turningOn.showsWindows}
           onCancel={() => setTurningOn(null)}
           onAccept={() => {
             const { id, shown } = turningOn
@@ -805,15 +880,25 @@ function useConfirmKeys(
   }, [box, safe])
 }
 
+/** Whether a manifest declares a window, which needs no permission, so the
+ *  web's questions say it in a line of its own, as the desktop's do. */
+function declaresWindow(manifest: PluginManifest): boolean {
+  return (manifest.contributes?.windows?.length ?? 0) > 0
+}
+
 /** The web's in-pane "Go back to ...?": the same keys as the turn-on sheet. */
 function RollbackConfirm({
+  id,
   version,
   lines,
+  showsWindows,
   onKeep,
   onRollBack,
 }: {
+  id: string
   version: string
   lines: string[]
+  showsWindows: boolean
   onKeep: () => void
   onRollBack: () => void
 }) {
@@ -823,6 +908,8 @@ function RollbackConfirm({
   return (
     <div ref={box} role="group" aria-label={`Go back to ${version}?`} style={{ marginTop: '8px' }}>
       <div>Go back to {version}? It will be able to:</div>
+      <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
+      {showsWindows && <div data-consent="windows">{WINDOWS_LINE}</div>}
       <ul style={{ margin: '4px 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
         {lines.length === 0 ? <li>Nothing. It asks for no permissions.</li> : lines.map((t) => <li key={t}>{t}</li>)}
       </ul>
@@ -841,18 +928,23 @@ function RollbackConfirm({
 /** The web's "Turn on this plugin?": Cancel has focus, Escape cancels and
  *  Enter does nothing, so a stray key never turns a plugin on. */
 function TurnOnSheet({
+  id,
   name,
   lines,
+  showsWindows,
   onAccept,
   onCancel,
 }: {
+  id: string
   name: string
   lines: string[]
+  showsWindows: boolean
   onAccept: () => void
   onCancel: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
+  const zIndex = useSheetZ()
   useConfirmKeys(box, cancelButton, onCancel)
 
   return createPortal(
@@ -861,7 +953,7 @@ function TurnOnSheet({
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 500,
+        zIndex,
         background: 'var(--backdrop-dim, rgba(8,10,13,0.45))',
         display: 'flex',
         alignItems: 'center',
@@ -891,6 +983,12 @@ function TurnOnSheet({
         <div style={{ marginTop: '8px', overflowWrap: 'anywhere' }}>
           {name} will run in a sandbox. It will be able to:
         </div>
+        <div data-consent="id" style={{ marginTop: '2px', fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
+        {showsWindows && (
+          <div data-consent="windows" style={{ marginTop: '4px' }}>
+            {WINDOWS_LINE}
+          </div>
+        )}
         <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
           {lines.length === 0 ? <li>Nothing. It asks for no permissions.</li> : lines.map((t) => <li key={t}>{t}</li>)}
         </ul>
@@ -943,6 +1041,7 @@ function RemoveConfirm({ id, label, onKeep, onRemove }: { id: string; label: str
   return (
     <div ref={box} role="group" aria-label={`Uninstall ${label}?`} style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
       <div style={noteStyle}>Remove {label} and its settings?</div>
+      <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
       <div style={{ display: 'flex', gap: '6px' }}>
         <button ref={keep} type="button" style={buttonStyle()} onClick={onKeep}>
           Keep it

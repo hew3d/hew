@@ -95,3 +95,35 @@ fn too_many_commands_fixture_is_one_over_the_limit() {
         .pop();
     plugin_manifest::parse(&trimmed.to_string()).expect("one fewer command parses");
 }
+
+/// Every extension on the executable list is refused in both directions,
+/// and a name a hair away from one is not.
+#[test]
+fn every_executable_extension_is_refused() {
+    let manifest = |point: &str, format: &str| {
+        format!(
+            r#"{{"manifest": 1, "id": "com.example.shapes", "name": "Shapes", "version": "1.0.0", "api": 1, "main": "main.js",
+            "contributes": {{"commands": [{{"id": "run", "class": "read_only", "summary": "Runs."}}], "{point}": [{format}]}}}}"#
+        )
+    };
+    assert_eq!(plugin_manifest::EXECUTABLE_EXTENSIONS.len(), 36);
+    for extension in plugin_manifest::EXECUTABLE_EXTENSIONS {
+        let export = manifest(
+            "exportFormats",
+            &format!(r#"{{"id": "f", "label": "F", "extension": "{extension}"}}"#),
+        );
+        let import = manifest(
+            "importFormats",
+            &format!(r#"{{"id": "f", "label": "F", "extensions": ["csv", "{extension}"]}}"#),
+        );
+        for text in [export, import] {
+            let error = plugin_manifest::parse(&text).expect_err(extension);
+            assert_eq!(error.name(), "executable_extension", "{extension}");
+        }
+    }
+    let fine = manifest(
+        "exportFormats",
+        r#"{"id": "f", "label": "F", "extension": "json"}"#,
+    );
+    plugin_manifest::parse(&fine).expect("json is not executable");
+}

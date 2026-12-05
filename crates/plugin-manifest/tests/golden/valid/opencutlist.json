@@ -57,9 +57,6 @@
         "id": "cutlist.generate",
         "class": "read_only",
         "summary": "Build the cut list for the selection or the whole model.",
-        "label": {
-          "$t": "command.generate"
-        },
         "permission": "model.read",
         "timeout_ms": 120000,
         "concurrency": "serial",
@@ -87,33 +84,61 @@
         },
         "refusals": [
           "nothing_to_list"
-        ]
+        ],
+        "label": {
+          "en": "Generate cut list",
+          "fr": "Générer la fiche de débit"
+        }
       },
       {
         "id": "parts.set_grain",
         "class": "mutating",
         "summary": "Set the grain direction stored on a part."
+      },
+      {
+        "id": "export.csv",
+        "class": "read_only",
+        "summary": "Builds the cut list as CSV."
       }
     ],
     "actions": [
       {
         "id": "open",
-        "command": "com.tinyworkshop.opencutlist.cutlist.generate"
+        "label": "OpenCutList",
+        "icon": {
+          "light": "icons/open.svg",
+          "dark": "icons/open-dark.svg"
+        },
+        "command": "ui.open:cutlist"
+      },
+      {
+        "id": "generate",
+        "label": "Generate",
+        "command": "cutlist.generate",
+        "args": {
+          "scope": "selection"
+        },
+        "when": "selection.count != 0"
       }
     ],
     "toolbars": [
       {
         "id": "main",
+        "label": "OpenCutList",
         "items": [
-          "open"
+          "open",
+          "tool:pick"
         ]
       }
     ],
     "menus": {
-      "extensions": [
-        {
-          "action": "open"
-        }
+      "plugin": [
+        "open",
+        "-",
+        "generate"
+      ],
+      "dock": [
+        "generate"
       ]
     },
     "tools": [
@@ -131,7 +156,17 @@
     ],
     "windows": [
       {
-        "id": "cutlist"
+        "id": "cutlist",
+        "title": "OpenCutList",
+        "html": "index.html",
+        "min": [
+          720,
+          480
+        ],
+        "default": [
+          1150,
+          640
+        ]
       }
     ],
     "viewportSurfaces": [
@@ -166,17 +201,18 @@
     ],
     "exportFormats": [
       {
-        "id": "csv",
-        "extensions": [
-          "csv"
-        ]
+        "id": "cutlist-csv",
+        "label": "Cut list (CSV)",
+        "extension": "csv",
+        "command": "export.csv"
       }
     ],
     "importFormats": [
       {
-        "id": "ocl",
+        "id": "parts-csv",
+        "label": "Parts list (CSV)",
         "extensions": [
-          "ocl"
+          "csv"
         ]
       }
     ],

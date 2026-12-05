@@ -6,6 +6,12 @@
 /// Two points closer than this are considered coincident (meters).
 pub const POINT_MERGE: f64 = 1e-9;
 
+/// A blend that Push/Pull would leave smaller than this is removed
+/// (meters). Equal to `MIN_FILLET_SIZE` in `app/src/tools/filletMath.ts`,
+/// the floor the Fillet tool applies to its own sizes, so the two tools
+/// agree.
+pub const BLEND_KEEP_MIN: f64 = 1e-6;
+
 /// Maximum distance from a face's plane for a vertex to count as lying on it
 /// (meters).
 pub const PLANE_DIST: f64 = 1e-9;

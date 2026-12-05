@@ -1,0 +1,136 @@
+{
+  "manifest": 1,
+  "id": "com.example.cutlist-lite",
+  "name": "Cut List Lite",
+  "version": "0.1.0",
+  "description": "A parts table of the open model, with CSV export and import, a copy to the clipboard, and a packing job across nested Workers.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read", "view", "files"],
+  "optionalPermissions": ["clipboard"],
+  "activation": ["on_command", "on_event"],
+  "activationReason": "Keeps a count of selection changes while its window is open.",
+  "contributes": {
+    "events": ["selection_changed"],
+    "actions": [
+      {
+        "id": "open-cutlist",
+        "label": "Cut List",
+        "description": "Opens the cut list of the whole model.",
+        "command": "ui.open:main"
+      },
+      {
+        "id": "cut-selection",
+        "label": "Cut List of Selection",
+        "description": "Opens the cut list of the selected parts.",
+        "command": "ui.open:main",
+        "args": { "scope": "selection" },
+        "when": "selection.count != 0"
+      },
+      {
+        "id": "export-csv",
+        "label": "Export Cut List as CSV",
+        "description": "Writes the cut list to a CSV file.",
+        "command": "export",
+        "args": { "format": "csv" }
+      }
+    ],
+    "toolbars": [{ "id": "cutlist", "label": "Cut List", "items": ["open-cutlist"] }],
+    "menus": {
+      "file": ["export-csv"],
+      "tools": ["open-cutlist", "cut-selection"]
+    },
+    "windows": [
+      {
+        "id": "main",
+        "title": "Cut List",
+        "html": "ui/index.html",
+        "min": [140, 200],
+        "default": [520, 420]
+      }
+    ],
+    "exportFormats": [
+      { "id": "csv", "label": "CSV cut list", "extension": "csv" },
+      { "id": "csv-plain", "label": "CSV, exact numbers", "extension": "csv" }
+    ],
+    "importFormats": [{ "id": "csv", "label": "CSV cut list", "extensions": ["csv"] }],
+    "commands": [
+      {
+        "id": "parts",
+        "class": "read_only",
+        "summary": "Lists the parts of the model, or only the selected ones, with their three sizes in meters.",
+        "params": {
+          "type": "object",
+          "properties": { "scope": { "enum": ["all", "selection"] } },
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": { "rows": {}, "count": {} },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "export",
+        "class": "read_only",
+        "summary": "Writes the cut list as CSV to a file the person picks.",
+        "params": {
+          "type": "object",
+          "properties": { "format": { "enum": ["csv", "csv-plain"] } },
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": { "cancelled": {}, "saved": {}, "format_id": {}, "rows": {}, "refusal": {} },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "pack",
+        "class": "read_only",
+        "summary": "Runs the packing job across nested Workers that share one compiled module.",
+        "timeout_ms": 120000,
+        "params": {
+          "type": "object",
+          "properties": {
+            "stock": { "type": "number", "minimum": 0.1, "maximum": 50 },
+            "workers": { "type": "integer", "minimum": 1, "maximum": 16 },
+            "candidates": { "type": "integer", "minimum": 1, "maximum": 200000 },
+            "load": { "type": "integer", "minimum": 1, "maximum": 5000000 }
+          },
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "ok": {},
+            "error": {},
+            "longest_m": {},
+            "parts": {},
+            "stock_m": {},
+            "workers": {},
+            "candidates": {},
+            "tried": {},
+            "sticks": {},
+            "wallMs": {},
+            "compiles": {},
+            "slices": {}
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "ping",
+        "class": "read_only",
+        "summary": "Answers at once, to show the plugin still listens while a job runs.",
+        "result": { "type": "object", "properties": { "alive": {}, "at": {} }, "additionalProperties": false }
+      },
+      {
+        "id": "events",
+        "class": "read_only",
+        "summary": "Says how many selection changes the plugin has received.",
+        "result": { "type": "object", "properties": { "count": {} }, "additionalProperties": false }
+      }
+    ]
+  }
+}

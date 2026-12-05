@@ -18,6 +18,25 @@
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
 import type { LiveBridgeDeps } from '../api/liveBridge'
+import type { NativeMenuPush, NativeMenuPushStart, PluginToastLook, PluginUi, PluginWindowLayerProps, PluginWindows, SurfaceEdit } from './pluginUiTypes'
+
+export type {
+  ActionOutcome,
+  ContributionsView,
+  ItemView,
+  MenuNodeView,
+  MenuRootName,
+  PluginMenuView,
+  PluginToastLook,
+  PluginToastOptions,
+  PluginUi,
+  SurfaceEdit,
+  PluginWindowLayerProps,
+  PluginWindows,
+  PluginWindowView,
+  ToolbarView,
+  WhenAppState,
+} from './pluginUiTypes'
 
 type Root = LazyExoticComponent<ComponentType> | null
 
@@ -29,10 +48,19 @@ export const PluginsPane: Root = __HEW_PREVIEW__
   ? lazy(() => import('../plugins/PluginsPane.tsx').then((m) => ({ default: m.PluginsPane })))
   : null
 
+/** The plugin windows over the viewport. */
+export const PluginWindowLayer: LazyExoticComponent<ComponentType<PluginWindowLayerProps>> | null = __HEW_PREVIEW__
+  ? lazy(() => import('../plugins/PluginWindowLayer.tsx').then((m) => ({ default: m.PluginWindowLayer })))
+  : null
+
 /** What `App.tsx` gives the plugin host. */
 export interface PluginHostStart {
   bridge: LiveBridgeDeps
-  toast(message: string): void
+  /** A toast for a plugin; the message already carries its name. */
+  toast(message: string, look?: PluginToastLook): void
+  /** Given the plugin windows to draw when the host starts, and null when
+   *  it stops. Absent where there is no window layer (Shop Mode). */
+  onPluginWindows?(windows: PluginWindows | null): void
   /** Which kind of window the host is for; absent in the editor window.
    *  Shop Mode passes `'shop'`. */
   platform?: 'shop'
@@ -40,7 +68,19 @@ export interface PluginHostStart {
    *  own harness object is not `__hew_test` (Shop Mode's is
    *  `__hew_shop_test`). Read when the host starts. */
   harness?: Record<string, unknown> | null
+  /** Given the window's way to plugin menus and toolbars when the host
+   *  starts, and null when it stops. */
+  onPluginUi?(ui: PluginUi | null): void
+  /** Given what a native Edit menu command must ask first when the host
+   *  starts, and null when it stops. */
+  onSurfaceEdit?(edit: SurfaceEdit | null): void
 }
+
+/** Loads the push of plugin contributions to the native macOS menu; its
+ *  export starts one for this window (inert anywhere but macOS desktop). */
+export const loadNativeMenuPush: (() => Promise<(opts: NativeMenuPushStart) => NativeMenuPush>) | null = __HEW_PREVIEW__
+  ? () => import('../plugins/nativeMenuPush.ts').then((m) => m.startNativeMenuPush)
+  : null
 
 /** Loads the plugin host; its export starts one for this window and returns
  *  the function that stops it. Started only while `loaderEnabled('plugins')`. */

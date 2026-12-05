@@ -12,3 +12,6 @@ license.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 semver = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

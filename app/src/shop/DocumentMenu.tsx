@@ -29,7 +29,8 @@
 import { useLingui } from '@lingui/react/macro'
 import { ArCubeIcon, ClockIcon, FullEditorIcon, HewMark, PrinterIcon, QrIcon, SaveCopyIcon, UploadIcon } from './icons'
 import type { ShopOrientation } from './orientation'
-import { MenuPanel, MenuItem } from './MenuPanel'
+import { MenuPanel, MenuItem, ExtraMenuRow } from './MenuPanel'
+import type { ExtraItem } from '../panels/extraItems'
 
 export interface DocumentMenuProps {
   open: boolean
@@ -65,12 +66,16 @@ export interface DocumentMenuProps {
   arBusy: boolean
   onViewInAr: () => void
   onUseFullEditor: () => void
+  /** Extra rows drawn after the menu's own, and the run for one of them. */
+  extraRows?: ExtraItem[]
+  onRunExtra?: (id: string) => void
 }
 
-export function DocumentMenu({ open, docName, orientation, onClose, onOpen, onOpenScanner, onOpenRecents, onSaveCopy, onPrint, showViewInAr, arBusy, onViewInAr, onUseFullEditor }: DocumentMenuProps) {
+export function DocumentMenu({ open, docName, orientation, onClose, onOpen, onOpenScanner, onOpenRecents, onSaveCopy, onPrint, showViewInAr, arBusy, onViewInAr, onUseFullEditor, extraRows = [], onRunExtra }: DocumentMenuProps) {
   const { t } = useLingui()
+  const hasExtra = extraRows.length > 0
   return (
-    <MenuPanel open={open} orientation={orientation} anchor="left" onClose={onClose} scrimTestId="shop-document-scrim" panelTestId="shop-document-panel">
+    <MenuPanel open={open} orientation={orientation} anchor="left" onClose={onClose} scrimTestId="shop-document-scrim" panelTestId="shop-document-panel" scrollable={hasExtra}>
       {/* Header: non-interactive title row — where the filename "lives"
           while the pill itself is hidden. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '14px 16px', borderBottom: '1px solid var(--shop-hairline-2)' }}>
@@ -86,7 +91,10 @@ export function DocumentMenu({ open, docName, orientation, onClose, onOpen, onOp
       {docName !== null && <MenuItem icon={<SaveCopyIcon size={19} />} label={t`Save a copy (.hew)`} onClick={onSaveCopy} />}
       {docName !== null && <MenuItem icon={<PrinterIcon size={19} />} label={t`Print…`} onClick={onPrint} />}
       {showViewInAr && <MenuItem icon={<ArCubeIcon size={19} />} label={arBusy ? t`Preparing…` : t`View in AR…`} onClick={onViewInAr} />}
-      <MenuItem icon={<FullEditorIcon size={19} />} label={t`Use full editor`} onClick={onUseFullEditor} last />
+      <MenuItem icon={<FullEditorIcon size={19} />} label={t`Use full editor`} onClick={onUseFullEditor} last={!hasExtra} />
+      {extraRows.map((item, i) => (
+        <ExtraMenuRow key={item.id} item={item} last={i === extraRows.length - 1} onRun={(id) => onRunExtra?.(id)} />
+      ))}
     </MenuPanel>
   )
 }

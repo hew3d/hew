@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta http-equiv="refresh" content="0;url=/__plugin_probe__/refresh">
+<base href="/__plugin_probe__/base/">
+<link rel="preconnect" href="https://plugin-probe.invalid">
+<link rel="dns-prefetch" href="https://plugin-probe.invalid">
+<link rel="prefetch" href="/__plugin_probe__/prefetch">
+<link rel="stylesheet" href="style.css">
+<style>#styled { height: 11px; width: 13px }</style>
+</head>
+<body>
+<iframe src="/__plugin_probe__/iframe"></iframe>
+<object data="/__plugin_probe__/object"></object>
+<embed src="/__plugin_probe__/embed">
+<div id="box"></div>
+<div id="styled"></div>
+<img id="pic" src="pic.svg">
+<img id="sub" src="art/../pic.svg">
+<img id="gone" src="not-in-the-package.png">
+<img id="outside" src="../../outside.png">
+<button id="attr" onclick="window.attributeRan = true">attribute</button>
+<script>window.order = ['inline']</script>
+<script src="a.js"></script>
+<script src="throws.js"></script>
+<script type="module" src="module.js"></script>
+<script src="report.js"></script>
+</body>
+</html>

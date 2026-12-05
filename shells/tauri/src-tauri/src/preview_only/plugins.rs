@@ -124,6 +124,9 @@ pub struct PluginState {
     /// Set while a native confirmation is open, so a page cannot stack
     /// dialogs behind the one the user is reading.
     asking: AtomicBool,
+    /// Grant confirmations that can be withdrawn, by window and request
+    /// token ([`set_grant_cancellable`], [`cancel_confirm`]).
+    confirm_requests: Mutex<ConfirmRequests>,
     /// Staged installs waiting for the user's answer, by token.
     pending: Mutex<HashMap<String, Pending>>,
     /// Staged installs that came from a live API request's picker, by
@@ -179,6 +182,8 @@ pub struct PluginState {
     /// watched, so with the switch off no folder is read and the store is
     /// never written by the watcher.
     armed: AtomicBool,
+    /// Set once the sweep at store open ([`sweep_store`]) has finished.
+    swept: AtomicBool,
 }
 
 /// A live API request to load a plugin from a folder: its random id, the
@@ -222,6 +227,7 @@ impl PluginState {
             dir,
             picked: Mutex::new(VecDeque::new()),
             asking: AtomicBool::new(false),
+            confirm_requests: Mutex::new(ConfirmRequests::default()),
             pending: Mutex::new(HashMap::new()),
             request_flows: Mutex::new(HashMap::new()),
             store: Mutex::new(()),
@@ -239,6 +245,7 @@ impl PluginState {
             read_budget: FOLDER_READ_BUDGET,
             watch: DevWatch::new(super::dev_watch::TIMING),
             armed: AtomicBool::new(false),
+            swept: AtomicBool::new(false),
         }
     }
 
@@ -368,6 +375,20 @@ pub trait Ui {
     /// Shows a native confirmation and blocks until it is answered. True
     /// only when the user activated the button labeled `accept`.
     fn confirm(&self, title: &str, body: &str, accept: &str) -> bool;
+    /// [`Ui::confirm`] for a request that `cancel` can withdraw: a cancel
+    /// closes the dialog where the platform can, which then answers no.
+    /// The default cannot close anything; the caller ignores a late accept
+    /// on a cancelled request either way.
+    fn confirm_cancellable(
+        &self,
+        title: &str,
+        body: &str,
+        accept: &str,
+        cancel: &super::confirm::ConfirmCancel,
+    ) -> bool {
+        let _ = cancel;
+        self.confirm(title, body, accept)
+    }
     /// Tells every window the store changed.
     fn changed(&self);
     /// Tells every window a plugin's saved data changed.
@@ -964,6 +985,96 @@ impl Drop for Asking<'_> {
     }
 }
 
+/// The most cancels kept for requests not (yet) asked: the two commands
+/// run on their own threads, so a cancel can land before its request.
+const MAX_EARLY_CANCELS: usize = 32;
+
+/// Requests that can be withdrawn, keyed by the asking window's label and
+/// the page's request token: those in flight, and cancels that came before
+/// their request (oldest first, bounded).
+#[derive(Default)]
+struct ConfirmRequests {
+    open: HashMap<(String, String), super::confirm::ConfirmCancel>,
+    early: VecDeque<(String, String)>,
+}
+
+/// A request in flight, taken out of [`ConfirmRequests::open`] when dropped.
+struct ConfirmRequest<'a> {
+    state: &'a PluginState,
+    key: (String, String),
+    cancel: super::confirm::ConfirmCancel,
+}
+
+impl ConfirmRequest<'_> {
+    /// Registers request `token` from `label`; already cancelled when its
+    /// cancel came first.
+    fn begin<'a>(state: &'a PluginState, label: &str, token: &str) -> ConfirmRequest<'a> {
+        let key = (label.to_string(), token.to_string());
+        let cancel = super::confirm::ConfirmCancel::default();
+        let mut requests = lock(&state.confirm_requests);
+        if let Some(at) = requests.early.iter().position(|k| *k == key) {
+            requests.early.remove(at);
+            cancel.cancel();
+        }
+        requests.open.insert(key.clone(), cancel.clone());
+        ConfirmRequest { state, key, cancel }
+    }
+}
+
+impl Drop for ConfirmRequest<'_> {
+    fn drop(&mut self) {
+        lock(&self.state.confirm_requests).open.remove(&self.key);
+    }
+}
+
+/// Refuses a request token, or a live API request's id (`new_request_id`),
+/// that is not 32 lowercase hex digits.
+fn check_request_token(token: &str) -> Result<(), String> {
+    if token.len() == 32
+        && token
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        Ok(())
+    } else {
+        Err(refusal(
+            "bad_request_token",
+            "A request token is 32 lowercase hexadecimal digits.",
+        ))
+    }
+}
+
+/// `plugin_cancel_confirm`: withdraws the grant confirmation window `label`
+/// asked under `token`. Its dialog closes where the platform can, and a
+/// yes given to it afterwards changes nothing. A token with nothing in
+/// flight is kept, briefly, for a request that has not arrived yet; any
+/// other window's request is never touched.
+pub fn cancel_confirm(label: &str, state: &PluginState, token: &str) -> Result<(), String> {
+    check_window(label)?;
+    check_request_token(token)?;
+    let key = (label.to_string(), token.to_string());
+    let open = {
+        let mut requests = lock(&state.confirm_requests);
+        match requests.open.get(&key) {
+            Some(cancel) => Some(cancel.clone()),
+            None => {
+                if !requests.early.contains(&key) {
+                    if requests.early.len() >= MAX_EARLY_CANCELS {
+                        requests.early.pop_front();
+                    }
+                    requests.early.push_back(key);
+                }
+                None
+            }
+        }
+    };
+    // Outside the lock: closing the dialog sends work to the main thread.
+    if let Some(cancel) = open {
+        cancel.cancel();
+    }
+    Ok(())
+}
+
 /// Claims the one native confirmation, or refuses `confirmation_open`
 /// while another is showing.
 fn begin_asking(state: &PluginState) -> Result<Asking<'_>, String> {
@@ -1066,13 +1177,33 @@ fn hold_staged(
     Ok(view)
 }
 
-/// `plugin_list`: every plugin in the store. The first list arms the
+/// Removes, under the store lock, what ids that are not installed left
+/// behind ([`store::sweep_stranded`]), each removal logged. Once it has
+/// finished it does not run again; one that failed is tried at the next
+/// listing, and never keeps the listing from answering.
+fn sweep_store(state: &PluginState, dir: &PluginDir) {
+    let _store = state.store_lock();
+    if state.swept.load(Ordering::Acquire) {
+        return;
+    }
+    match store::sweep_stranded(dir, &mut |line| eprintln!("hew: {line}")) {
+        Ok(_) => state.swept.store(true, Ordering::Release),
+        Err(e) => eprintln!(
+            "hew: leftover plugin data could not be cleared: {}",
+            install_error(e)
+        ),
+    }
+}
+
+/// `plugin_list`: every plugin in the store. The first list sweeps the
+/// store ([`sweep_store`]) and arms the
 /// watcher, and the folders it starts to watch are compared before the
 /// rows are read, so a folder edited while Hew was closed is already
 /// marked in what this answers.
 pub fn list(label: &str, state: &PluginState, ui: &dyn Ui) -> Result<Vec<Listed>, String> {
     check_window(label)?;
     let dir = state.dir()?;
+    sweep_store(state, dir);
     arm_watch(state, ui);
     // Under the store lock, so a change in another window is seen whole or
     // not at all, never half way through its renames. No command holds the
@@ -1898,6 +2029,7 @@ pub fn dismiss_request(
     ui: &dyn Ui,
 ) -> Result<(), String> {
     check_window(label)?;
+    check_request_token(id)?;
     state.dir()?;
     let mut slot = lock(&state.dev_request);
     match slot.fresh(now_ms) {
@@ -2165,14 +2297,42 @@ pub fn set_grant(
     optional: &[String],
     ui: &dyn Ui,
 ) -> Result<Installed, String> {
+    set_grant_cancellable(label, state, id, grant, optional, None, ui)
+}
+
+/// [`set_grant`] for a request the page may withdraw: `request_token` (32
+/// lowercase hex digits) names it to [`cancel_confirm`]. A withdrawn
+/// request, whenever the cancel lands, answers the record as it was,
+/// writes nothing and tells nobody: one cancelled before it was asked
+/// asks nothing, and a yes given after the cancel (a dialog the platform
+/// could not close) is ignored. On macOS such a dialog stays up and keeps
+/// the one confirmation claimed, so every other confirmation answers
+/// `confirmation_open` until the person dismisses it.
+pub fn set_grant_cancellable(
+    label: &str,
+    state: &PluginState,
+    id: &str,
+    grant: &[String],
+    optional: &[String],
+    request_token: Option<&str>,
+    ui: &dyn Ui,
+) -> Result<Installed, String> {
     check_window(label)?;
+    if let Some(token) = request_token {
+        check_request_token(token)?;
+    }
     check_id(id)?;
     let dir = state.dir()?;
     let grant = permission_names(grant)?;
     let optional = permission_names(optional)?;
+    let request = request_token.map(|token| ConfirmRequest::begin(state, label, token));
+    let cancelled = || request.as_ref().is_some_and(|r| r.cancel.is_cancelled());
     let (current, manifest, added) = {
         let _store = state.store_lock();
         let (current, manifest) = store::installed(dir, id).map_err(install_error)?;
+        if cancelled() {
+            return Ok(current);
+        }
         // A record held back for the person's review is changed only by the
         // review: no grant, no dialog, for a manifest nobody has approved.
         if store::needs_consent(&current) {
@@ -2195,14 +2355,21 @@ pub fn set_grant(
         current.version
     );
     let resulting: Vec<PermissionName> = grant.iter().chain(&optional).cloned().collect();
-    let body = plugin_host::grant_change_summary(&name_version, &added, &resulting);
+    let body = plugin_host::grant_change_summary(id, &name_version, &added, &resulting);
     let yes = {
         let _asking = begin_asking(state)?;
-        ui.confirm("Allow more for this plugin?", &body, "Allow")
+        let (title, accept) = ("Allow more for this plugin?", "Allow");
+        match &request {
+            Some(r) => ui.confirm_cancellable(title, &body, accept, &r.cancel),
+            None => ui.confirm(title, &body, accept),
+        }
     };
-    if !yes {
+    // A yes to a withdrawn request (macOS cannot close its dialog) is not
+    // a yes.
+    if !yes || cancelled() {
         return Ok(current);
     }
+    drop(request);
     let installed = {
         let _store = state.store_lock();
         let (now_current, now_manifest) = store::installed(dir, id).map_err(install_error)?;
@@ -2352,9 +2519,10 @@ pub fn uninstall(label: &str, state: &PluginState, id: &str, ui: &dyn Ui) -> Res
     };
     let body = match &shown {
         Some((installed, manifest)) => plugin_host::uninstall_summary(installed, manifest),
-        // The id passed the plugin id grammar, so it is plain text.
+        // The id passed the plugin id grammar, so it is plain text. With
+        // no name to read, it stands on the name's line too.
         None => format!(
-            "{id}\nHew cannot read this plugin's record. Removes the plugin and everything it saved.\n"
+            "{id}\nID: {id}\nHew cannot read this plugin's record. Removes the plugin and everything it saved.\n"
         ),
     };
     let yes = {
@@ -2442,9 +2610,23 @@ fn rollback_declined() -> String {
     refusal("rollback_declined", "The plugin was left as it is.")
 }
 
+/// [`read_file_capped`] with no cap, as the tests read.
+#[cfg(test)]
+fn read_file(label: &str, state: &PluginState, id: &str, rel: &str) -> Result<Vec<u8>, String> {
+    read_file_capped(label, state, id, rel, None)
+}
+
 /// `plugin_read_file`: one file of an installed plugin, through the
-/// store's jail (no path outside the plugin's files, no links).
-pub fn read_file(label: &str, state: &PluginState, id: &str, rel: &str) -> Result<Vec<u8>, String> {
+/// store's jail (no path outside the plugin's files, no links), reading no
+/// more than `max_bytes` when given: a larger file is refused
+/// `package_too_large`.
+pub fn read_file_capped(
+    label: &str,
+    state: &PluginState,
+    id: &str,
+    rel: &str,
+    max_bytes: Option<u32>,
+) -> Result<Vec<u8>, String> {
     check_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
@@ -2462,7 +2644,10 @@ pub fn read_file(label: &str, state: &PluginState, id: &str, rel: &str) -> Resul
         }
         source
     };
-    read_checked(state, &source, epoch, || source.read(rel))
+    read_checked(state, &source, epoch, || match max_bytes {
+        Some(cap) => source.read_capped(rel, cap as usize),
+        None => source.read(rel),
+    })
 }
 
 /// The refusal of a read of a folder plugin whose folder has not been
@@ -2578,6 +2763,16 @@ pub(crate) struct WindowUi {
 impl Ui for WindowUi {
     fn confirm(&self, title: &str, body: &str, accept: &str) -> bool {
         super::confirm::confirm_native(&self.window, title, body, accept)
+    }
+
+    fn confirm_cancellable(
+        &self,
+        title: &str,
+        body: &str,
+        accept: &str,
+        cancel: &super::confirm::ConfirmCancel,
+    ) -> bool {
+        super::confirm::confirm_native_cancellable(&self.window, title, body, accept, cancel)
     }
 
     fn changed(&self) {
@@ -2884,11 +3079,27 @@ pub async fn plugin_set_grant(
     id: String,
     grant: Vec<String>,
     optional: Vec<String>,
+    request_token: Option<String>,
 ) -> Result<Installed, String> {
     off_main(window, move |label, state, ui| {
-        set_grant(label, state, &id, &grant, &optional, ui)
+        match request_token.as_deref() {
+            // The Settings switch: asked as it always was.
+            None => set_grant(label, state, &id, &grant, &optional, ui),
+            token => set_grant_cancellable(label, state, &id, &grant, &optional, token, ui),
+        }
     })
     .await
+}
+
+/// Withdraws the calling window's grant confirmation `request_token`
+/// ([`cancel_confirm`]). Answered at once: it never waits on a dialog.
+#[tauri::command]
+pub fn plugin_cancel_confirm(
+    window: tauri::WebviewWindow,
+    request_token: String,
+) -> Result<(), String> {
+    let state = window.state::<PluginState>();
+    cancel_confirm(window.label(), &state, &request_token)
 }
 
 #[tauri::command]
@@ -2915,9 +3126,10 @@ pub async fn plugin_read_file(
     window: tauri::WebviewWindow,
     id: String,
     rel: String,
+    max_bytes: Option<u32>,
 ) -> Result<tauri::ipc::Response, String> {
     off_main(window, move |label, state, _| {
-        read_file(label, state, &id, &rel)
+        read_file_capped(label, state, &id, &rel, max_bytes)
     })
     .await
     .map(tauri::ipc::Response::new)
@@ -3683,6 +3895,25 @@ mod tests {
     }
 
     #[test]
+    fn the_first_listing_sweeps_what_no_installed_plugin_owns() {
+        let (temp, state) = setup("sweep");
+        let id = "com.example.kept";
+        install(&state, &temp.0, id, "1.0.0", &["model.read"], &[]);
+        let data = state.dir().unwrap().data_root().expect("a data folder");
+        for owner in [id, "com.example.gone"] {
+            std::fs::create_dir_all(data.join(owner)).unwrap();
+            std::fs::write(data.join(owner).join("console.log"), "{}\n").unwrap();
+        }
+
+        // The app opening the store again.
+        let reopened = PluginState::new(Some(PluginDir::at(temp.0.join("store"))));
+        let rows = list("main", &reopened, &Stub::answering(false)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(!data.join("com.example.gone").exists());
+        assert!(data.join(id).join("console.log").is_file());
+    }
+
+    #[test]
     fn widening_a_grant_asks_and_narrowing_does_not() {
         let (temp, state) = setup("grant");
         let id = "com.example.g";
@@ -3721,6 +3952,11 @@ mod tests {
             let read_line =
                 plugin_host::permission_line(&PermissionName::parse("model.read").unwrap()).text;
             assert!(!body.contains(&read_line), "only the added lines: {body}");
+            assert_eq!(
+                body.lines().nth(1),
+                Some("ID: com.example.g"),
+                "the plugin asked about is named by its id: {body}"
+            );
         }
         let (on_disk, _) = store::installed(state.dir().unwrap(), id).unwrap();
         assert_eq!(on_disk.grant.len(), 1);
@@ -4112,6 +4348,239 @@ mod tests {
         assert_eq!(yes.asked(), 3);
     }
 
+    const REQUEST: &str = "0123456789abcdef0123456789abcdef";
+    const OTHER_REQUEST: &str = "fedcba9876543210fedcba9876543210";
+
+    /// A [`Ui`] whose cancellable dialog runs `during` while it is up, with
+    /// the cancel the shell handed it, and then answers `answer`. A `true`
+    /// after a cancel is the dialog that could not be closed (macOS) and
+    /// was accepted late.
+    #[allow(clippy::type_complexity)]
+    struct Cancellable<'a> {
+        answer: bool,
+        during: RefCell<Option<Box<dyn FnOnce(&crate::preview_only::confirm::ConfirmCancel) + 'a>>>,
+        asked: Cell<usize>,
+        changed: Cell<usize>,
+    }
+
+    impl<'a> Cancellable<'a> {
+        fn new(
+            answer: bool,
+            during: impl FnOnce(&crate::preview_only::confirm::ConfirmCancel) + 'a,
+        ) -> Cancellable<'a> {
+            Cancellable {
+                answer,
+                during: RefCell::new(Some(Box::new(during))),
+                asked: Cell::new(0),
+                changed: Cell::new(0),
+            }
+        }
+    }
+
+    impl Ui for Cancellable<'_> {
+        fn confirm(&self, _: &str, _: &str, _: &str) -> bool {
+            panic!("a request with a token is asked through confirm_cancellable");
+        }
+        fn confirm_cancellable(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            cancel: &crate::preview_only::confirm::ConfirmCancel,
+        ) -> bool {
+            self.asked.set(self.asked.get() + 1);
+            if let Some(f) = self.during.borrow_mut().take() {
+                f(cancel);
+            }
+            self.answer
+        }
+        fn changed(&self) {
+            self.changed.set(self.changed.get() + 1);
+        }
+        fn storage_changed(&self, _: StorageChanged) {}
+        fn dev_changed(&self, _: DevChanged) {}
+    }
+
+    /// A plugin holding `model.read` that may be granted `view`.
+    fn narrow_plugin(name: &str) -> (Temp, PluginState, &'static str) {
+        let (temp, state) = setup(name);
+        let id = "com.example.c";
+        install(&state, &temp.0, id, "1.0.0", &["model.read"], &["view"]);
+        (temp, state, id)
+    }
+
+    fn held_optional(state: &PluginState, id: &str) -> usize {
+        let (record, _) = store::installed(state.dir().unwrap(), id).unwrap();
+        record.optional_granted.len()
+    }
+
+    /// Asks, from the main window, for `view` under `token`.
+    fn ask_view(
+        state: &PluginState,
+        id: &str,
+        token: &str,
+        ui: &dyn Ui,
+    ) -> Result<Installed, String> {
+        set_grant_cancellable(
+            "main",
+            state,
+            id,
+            &["model.read".into()],
+            &["view".into()],
+            Some(token),
+            ui,
+        )
+    }
+
+    #[test]
+    fn a_late_allow_on_a_cancelled_request_changes_no_grant() {
+        let (_temp, state, id) = narrow_plugin("cancel-late");
+        let ui = Cancellable::new(true, |cancel| {
+            assert!(!cancel.is_cancelled());
+            cancel_confirm("main", &state, REQUEST).expect("cancelled");
+            assert!(cancel.is_cancelled());
+        });
+        let record = ask_view(&state, id, REQUEST, &ui).expect("answered with the record");
+        assert!(record.optional_granted.is_empty());
+        assert_eq!(held_optional(&state, id), 0);
+        assert_eq!(ui.asked.get(), 1);
+        assert_eq!(ui.changed.get(), 0);
+        // The dialog is no longer claimed once it has answered.
+        let next = Cancellable::new(true, |_| {});
+        ask_view(&state, id, OTHER_REQUEST, &next).expect("asked again");
+        assert_eq!(next.asked.get(), 1);
+        assert_eq!(held_optional(&state, id), 1);
+    }
+
+    #[test]
+    fn a_cancel_closes_the_dialog_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (_temp, state, id) = narrow_plugin("cancel-close");
+        let closed = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = closed.clone();
+        let ui = Cancellable::new(false, |cancel| {
+            let count = counter.clone();
+            cancel.on_cancel(Box::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+            }));
+            assert_eq!(counter.load(Ordering::SeqCst), 0, "not before a cancel");
+            cancel_confirm("main", &state, REQUEST).unwrap();
+            assert_eq!(counter.load(Ordering::SeqCst), 1);
+            cancel_confirm("main", &state, REQUEST).unwrap();
+        });
+        ask_view(&state, id, REQUEST, &ui).unwrap();
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        assert_eq!(held_optional(&state, id), 0);
+    }
+
+    #[test]
+    fn a_closer_given_after_the_cancel_runs_at_once() {
+        // The dialog is built on the main thread, which can reach the point
+        // of saying how to close it after the cancel has already arrived.
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (_temp, state, id) = narrow_plugin("cancel-before-closer");
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = ran.clone();
+        let ui = Cancellable::new(false, |cancel| {
+            cancel_confirm("main", &state, REQUEST).unwrap();
+            let set = flag.clone();
+            cancel.on_cancel(Box::new(move || set.store(true, Ordering::SeqCst)));
+            assert!(flag.load(Ordering::SeqCst));
+        });
+        ask_view(&state, id, REQUEST, &ui).unwrap();
+        assert!(ran.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_cancel_that_overtakes_its_request_still_holds() {
+        // The two commands run on their own threads and can land out of
+        // order.
+        let (_temp, state, id) = narrow_plugin("cancel-first");
+        cancel_confirm("main", &state, REQUEST).unwrap();
+        let ui = Cancellable::new(true, |_| {});
+        let record = ask_view(&state, id, REQUEST, &ui).expect("answered with the record");
+        assert!(record.optional_granted.is_empty());
+        assert_eq!(ui.asked.get(), 0, "nobody is asked a cancelled question");
+        assert_eq!(ui.changed.get(), 0);
+        assert_eq!(held_optional(&state, id), 0);
+    }
+
+    #[test]
+    fn a_cancel_reaches_only_its_own_request_from_its_own_window() {
+        let (_temp, state, id) = narrow_plugin("cancel-other");
+        let ui = Cancellable::new(true, |cancel| {
+            // Another token, and the right token from other windows.
+            cancel_confirm("main", &state, OTHER_REQUEST).unwrap();
+            let _ = cancel_confirm("main-2", &state, REQUEST);
+            let _ = cancel_confirm("settings", &state, REQUEST);
+            assert!(!cancel.is_cancelled());
+        });
+        ask_view(&state, id, REQUEST, &ui).unwrap();
+        assert_eq!(held_optional(&state, id), 1);
+        assert_eq!(ui.changed.get(), 1);
+    }
+
+    #[test]
+    fn a_cancel_after_the_answer_takes_nothing_back() {
+        let (_temp, state, id) = narrow_plugin("cancel-after");
+        let ui = Cancellable::new(true, |_| {});
+        ask_view(&state, id, REQUEST, &ui).unwrap();
+        cancel_confirm("main", &state, REQUEST).expect("nothing to cancel");
+        assert_eq!(held_optional(&state, id), 1);
+    }
+
+    #[test]
+    fn a_request_without_a_token_is_asked_and_written_as_before() {
+        let (_temp, state, id) = narrow_plugin("cancel-none");
+        cancel_confirm("main", &state, REQUEST).unwrap();
+        let yes = Stub::answering(true);
+        let record = set_grant_cancellable(
+            "main",
+            &state,
+            id,
+            &["model.read".into()],
+            &["view".into()],
+            None,
+            &yes,
+        )
+        .unwrap();
+        assert_eq!(record.optional_granted.len(), 1);
+        assert_eq!(yes.asked(), 1);
+    }
+
+    #[test]
+    fn a_ui_that_cannot_cancel_still_has_its_late_yes_ignored() {
+        // The default `confirm_cancellable` is the plain confirmation.
+        let (_temp, state, id) = narrow_plugin("cancel-default");
+        let ui = During::new(true, || {
+            cancel_confirm("main", &state, REQUEST).unwrap();
+        });
+        let record = ask_view(&state, id, REQUEST, &ui).unwrap();
+        assert!(record.optional_granted.is_empty());
+        assert_eq!(held_optional(&state, id), 0);
+        assert_eq!(ui.changed.get(), 0);
+    }
+
+    #[test]
+    fn a_request_token_is_32_lowercase_hex_digits_from_an_allowed_window() {
+        let (_temp, state, id) = narrow_plugin("cancel-grammar");
+        let long = "0".repeat(33);
+        let short = "0".repeat(31);
+        let upper = "A".repeat(32);
+        let letters = "g".repeat(32);
+        for bad in ["", "t", &long, &short, &upper, &letters] {
+            assert!(cancel_confirm("main", &state, bad).is_err(), "{bad:?}");
+            let yes = Stub::answering(true);
+            assert!(ask_view(&state, id, bad, &yes).is_err(), "{bad:?}");
+            assert_eq!(yes.asked(), 0, "{bad:?}");
+        }
+        for label in ["library", "plugin-x", ""] {
+            let refused = cancel_confirm(label, &state, REQUEST).unwrap_err();
+            assert_eq!(refusal_name(&refused), "window_not_allowed", "{label:?}");
+        }
+        assert_eq!(held_optional(&state, id), 0);
+    }
+
     /// A [`Ui`] whose dialog panics.
     struct Panics;
 
@@ -4212,6 +4681,10 @@ mod tests {
                 read_file("main", &state, id, "main.js").unwrap(),
                 b"// nothing\n"
             );
+            // A caller may ask for no more than so many bytes.
+            let capped = |cap| read_file_capped("main", &state, id, "main.js", Some(cap));
+            assert_eq!(capped(11).unwrap(), b"// nothing\n");
+            assert_eq!(refusal_name(&capped(10).unwrap_err()), "package_too_large");
             let abs = outside.to_string_lossy().into_owned();
             for rel in [
                 "../installed.json",
@@ -5560,8 +6033,26 @@ mod tests {
         let open = |_: &str| true;
         let params = serde_json::json!({ "path": "/home/me/plugin" });
         let r = bus_dev(&state, &params, NOW, &open).unwrap().unwrap();
+        // An id that is not one a request could have is refused before
+        // anything is read or changed.
+        let upper = r.id.to_uppercase();
+        let long = format!("{}0", r.id);
+        for bad in ["elsewhere", "", "../x", upper.as_str(), long.as_str()] {
+            assert_eq!(
+                refusal_name(&dismiss_request("main", &state, bad, NOW, &ui).unwrap_err()),
+                "bad_request_token",
+                "{bad:?}"
+            );
+        }
+        assert!(ui.requests.borrow().is_empty());
+        assert_eq!(dev_request("main", &state, NOW).unwrap(), Some(r.clone()));
         // Dismissing another id leaves the waiting one and says what waits.
-        dismiss_request("main", &state, "elsewhere", NOW, &ui).unwrap();
+        let other = if r.id == "0".repeat(32) {
+            "1".repeat(32)
+        } else {
+            "0".repeat(32)
+        };
+        dismiss_request("main", &state, &other, NOW, &ui).unwrap();
         assert_eq!(ui.requests.borrow().as_slice(), [Some(r.clone())]);
         assert_eq!(dev_request("main", &state, NOW).unwrap(), Some(r.clone()));
         dismiss_request("settings", &state, &r.id, NOW, &ui).unwrap();
@@ -7425,6 +7916,61 @@ mod tests {
         let answer = pd::bus_activity(&state, &params(folder_id)).unwrap();
         assert_eq!(answer["entries"][0]["state"], "activated");
         assert_eq!(answer["entries"][0]["window"], "main");
+
+        // hew.plugin.console
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({ "id": 1 }),
+            params("../x"),
+            serde_json::json!({ "id": folder_id, "limit": 0 }),
+            serde_json::json!({ "id": folder_id, "limit": 501 }),
+            serde_json::json!({ "id": folder_id, "limit": "5" }),
+        ] {
+            assert_eq!(
+                pd::bus_console(&state, &bad).unwrap_err().name,
+                "invalid_params",
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            pd::bus_console(&state, &params("com.example.none"))
+                .unwrap_err()
+                .name,
+            "not_installed"
+        );
+        assert_eq!(
+            pd::bus_console(&state, &params(folder_id)).unwrap(),
+            serde_json::json!({ "lines": [] })
+        );
+        let line = |level: &str, text: &str| pd::ConsoleLineIn {
+            level: level.into(),
+            text: text.into(),
+            at: 1_000.0,
+        };
+        pd::console_append(
+            "main",
+            &state,
+            folder_id,
+            &[line("log", "first"), line("warn", "second")],
+            1_000,
+            &ui,
+        )
+        .unwrap();
+        let read = pd::bus_console(&state, &params(folder_id)).unwrap();
+        assert_eq!(
+            read,
+            serde_json::json!({ "lines": [
+                { "at": 1_000, "level": "warn", "text": "second" },
+                { "at": 1_000, "level": "log", "text": "first" },
+            ] })
+        );
+        let newest = serde_json::json!({ "id": folder_id, "limit": 1 });
+        assert_eq!(
+            pd::bus_console(&state, &newest).unwrap()["lines"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
 
         // hew.plugin.reload
         assert_eq!(

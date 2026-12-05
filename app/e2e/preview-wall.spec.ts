@@ -98,6 +98,50 @@ async function allMenuText(page: Page): Promise<string> {
   return seen.join('\n')
 }
 
+/**
+ * G4 (S10, S11): a preview build's plugin UI keys (`hew.pluginui.`: a
+ * toolbar's shown state, a window's place) and a store key, seeded, survive
+ * a load with no plugin host untouched; no new key of either prefix appears,
+ * no plugin frame is made and no plugin hook is there. Run in the
+ * production-shape build, and in the preview build with the switch off.
+ */
+async function pluginUiKeysAreLeftAlone(page: Page, switchStoredOn: boolean): Promise<void> {
+  await seedPluginStore(page)
+  await page.evaluate((on) => {
+    localStorage.setItem('hew.pluginui.com.example.x/toolbar/main', 'hidden')
+    localStorage.setItem('hew.pluginui.com.example.x/window/main', '{"x":1,"y":2,"w":300,"h":200}')
+    localStorage.setItem('hew.settings.preview', JSON.stringify(on ? { off: [], on: ['plugins'] } : { off: ['plugins'], on: [] }))
+  }, switchStoredOn)
+  const keys = (): Promise<Record<string, string | null>> =>
+    page.evaluate(() =>
+      Object.fromEntries(
+        Object.keys(localStorage)
+          .filter((k) => /^hew\.plugin/.test(k))
+          .sort()
+          .map((k) => [k, localStorage.getItem(k)]),
+      ),
+    )
+  const before = { keys: await keys(), store: await dumpPluginStore(page) }
+  expect(Object.keys(before.keys)).toEqual(['hew.plugin.com.example.x/test', 'hew.pluginui.com.example.x/toolbar/main', 'hew.pluginui.com.example.x/window/main'])
+  await page.reload()
+  await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
+  // The menus a plugin's toolbar and windows would be listed in, opened.
+  for (const menu of ['View', 'Tools', 'Window']) {
+    await page.locator('[data-testid=menu-bar] button', { hasText: menu }).first().click()
+    await page.keyboard.press('Escape')
+  }
+  await page.waitForTimeout(1_500)
+  expect({ keys: await keys(), store: await dumpPluginStore(page) }).toEqual(before)
+  expect(
+    await page.evaluate(() => ({
+      frames: document.querySelectorAll('iframe').length,
+      windows: document.querySelectorAll('[data-plugin-window]').length,
+      hook: (window.__hew_test as unknown as { plugins?: unknown }).plugins !== undefined,
+    })),
+  ).toEqual({ frames: 0, windows: 0, hook: false })
+  await page.evaluate(() => localStorage.removeItem('hew.settings.preview'))
+}
+
 test.describe('production-shape build', () => {
   test.skip(!isProductionShape, `${WALL_SKIP}the production block runs against the production-shape build (HEW_PREVIEW=0); this run is ${buildUnderTest}`)
 
@@ -251,6 +295,10 @@ test.describe('production-shape build', () => {
     })
   }
 
+  test('seeded plugin UI keys are left as they were, even with the switch stored on (G4)', async ({ page }) => {
+    await pluginUiKeysAreLeftAlone(page, true)
+  })
+
   test('a file with a fillet in it opens, renders and saves', async ({ page }) => {
     await settleFrame(page)
     const empty = await page.locator('canvas').first().screenshot()
@@ -297,6 +345,10 @@ test.describe('preview build', () => {
 
   test.beforeEach(async ({ page }) => {
     await boot(page)
+  })
+
+  test('with the Plugins switch off, seeded plugin UI keys are left as they were (G4)', async ({ page }) => {
+    await pluginUiKeysAreLeftAlone(page, false)
   })
 
   test('shows the Preview mark, with its tooltip', async ({ page }) => {

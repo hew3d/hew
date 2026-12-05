@@ -76,8 +76,8 @@ A fillet keeps track of the edges it replaced, so you can change your mind.
 - **Delete** takes the rounding off and brings back the sharp edges. A fillet remembers what it replaced, so this works after you have kept modeling elsewhere, after a save, and when a later fillet runs into it (that one is rebuilt on the sharp corner). If something has cut through the fillet itself since, such as a boolean or a face pushed through it, Hew says so when you click the fillet or try to delete it, and from then on the status bar says it when you hover ("A later edit changed this fillet…"); undo back past that edit to change it.
 - **`Alt`** while you're resizing a fillet makes it a chamfer of the same size (or a chamfer a fillet). The edit stays open on the result, so you can keep sizing it or switch it back.
 - **`8s`** while you're resizing re-facets the fillet with eight facets at its current size.
-- **Push/Pull a fillet's face** and the fillet gets bigger or smaller.
-- **Push/Pull the face next to a fillet** and the fillet comes along: the face moves, and the fillet is rebuilt at the new place.
+- **Push/Pull a fillet's face** and the fillet gets bigger or smaller. Pull it all the way off and the fillet is gone, leaving the sharp edge. This works inside a component too, and every copy follows.
+- **Push/Pull the face next to a fillet** and the fillet comes along: the face moves, and the fillet is rebuilt at the new place. When the fillet can't follow, because the move leaves no room for it or turns its corner into a step, Push/Pull moves the face the ordinary way if it can, and the fillet's faces stay behind as ordinary faces. Click one with the Fillet tool and it says "This fillet has been changed and can't be edited. It's ordinary geometry now." Undo the move to get the fillet back. If the ordinary move can't be made either, nothing changes and Push/Pull says why.
 - **Paint** colors a fillet as one face, not as a dozen thin strips.
 
 Undo takes back exactly what you did, in one step.

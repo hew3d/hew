@@ -1325,6 +1325,7 @@ dependencies = [
 name = "plugin-manifest"
 version = "1.5.1"
 dependencies = [
+ "proptest",
  "semver",
  "serde",
  "serde_json",

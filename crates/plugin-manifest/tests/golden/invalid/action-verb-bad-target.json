@@ -1,0 +1,7 @@
+{
+  "manifest": 1, "id": "com.example.shapes", "name": "Shapes", "version": "1.0.0", "api": 1, "main": "main.js",
+  "contributes": {
+    "commands": [{"id": "run", "class": "read_only", "summary": "Runs."}],
+    "actions": [{"id": "run", "label": "Run", "command": "tool.activate:Smart Paint"}]
+  }
+}

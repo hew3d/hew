@@ -27,8 +27,8 @@ const scope = globalThis as unknown as WorkerScope & { hew?: unknown; HewRefusal
 
 let port: MessagePort | null = null
 const runtime = createRuntime({
-  post(message) {
-    port?.postMessage(message)
+  post(message, transfer) {
+    port?.postMessage(message, transfer ?? [])
   },
   console: scope.console,
   now: () => Date.now(),
@@ -42,7 +42,7 @@ const onPort = (ev: MessageEvent): void => {
   if (port !== null || data === null || typeof data !== 'object' || data.t !== 'port' || ev.ports.length !== 1) return
   scope.removeEventListener('message', onPort)
   port = ev.ports[0]
-  port.onmessage = (e: MessageEvent) => runtime.receive(e.data)
+  port.onmessage = (e: MessageEvent) => runtime.receive(e.data, e.ports)
   port.start()
 }
 scope.addEventListener('message', onPort)

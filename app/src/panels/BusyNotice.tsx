@@ -9,13 +9,13 @@
 import { useEffect, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { useBusy } from '../api/busyState'
+import { useSheetZ } from './sheetZ'
 
 /** How long a command runs before the notice appears, in milliseconds. */
 export const BUSY_NOTICE_DELAY_MS = 250
 
 export function BusyNotice() {
   const busy = useBusy()
-  const { t } = useLingui()
   const [shown, setShown] = useState(false)
 
   useEffect(() => {
@@ -27,7 +27,16 @@ export function BusyNotice() {
   }, [busy])
 
   if (busy === null || !shown) return null
-  const name = busy.label ?? busy.plugin
+  return <Notice name={busy.label ?? busy.plugin} cancel={busy.cancel} />
+}
+
+/** The strip itself: one layer above the plugin sheets wherever they are
+ *  drawn (over the full-window Settings page too), so a command that is
+ *  asking the person something can always be cancelled. It looks for that
+ *  page only while the strip is up. */
+function Notice({ name, cancel }: { name: string; cancel(): void }) {
+  const { t } = useLingui()
+  const zIndex = useSheetZ() + 1
   return (
     <div
       role="status"
@@ -49,11 +58,11 @@ export function BusyNotice() {
         borderRadius: '4px',
         boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
         fontSize: '13px',
-        zIndex: 101,
+        zIndex,
       }}
     >
       <span>{t`${name} is working…`}</span>
-      <button type="button" onClick={() => busy.cancel()}>
+      <button type="button" onClick={() => cancel()}>
         <Trans>Cancel</Trans>
       </button>
     </div>

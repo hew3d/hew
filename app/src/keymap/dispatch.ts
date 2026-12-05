@@ -40,6 +40,10 @@ export interface DispatchContext {
   nativeChord: (id: string) => string | null
 }
 
+/** What the dispatcher reads of a keydown: a real event, or the raw fields
+ *  of a key another frame reported (`forwarded.ts`), whose target is null. */
+export type KeydownFields = Pick<KeyboardEvent, 'key' | 'code' | 'keyCode' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'isComposing' | 'target'>
+
 export type Resolution =
   | { kind: 'ignore' }
   /** preventDefault, run nothing. */
@@ -52,7 +56,7 @@ function isTextField(target: EventTarget | null): boolean {
 }
 
 /** What a keydown should do. Pure: the hook below applies the answer. */
-export function resolveKeydown(ev: KeyboardEvent, ctx: DispatchContext): Resolution {
+export function resolveKeydown(ev: KeydownFields, ctx: DispatchContext): Resolution {
   if (isComposingKey(ev)) return { kind: 'ignore' }
   const typing = isTextField(ev.target)
   const chord = chordFromEvent(ev, ctx.isMac)

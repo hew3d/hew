@@ -1,0 +1,176 @@
+{
+  "manifest": 1,
+  "id": "com.example.hostile-hostile-text",
+  "name": "Hostile Text",
+  "version": "0.1.0",
+  "description": "A test fixture whose every label, title and name carries hostile text, to see that Hew cleans and caps it.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": [
+    "model.read",
+    "files"
+  ],
+  "activation": [
+    "on_command"
+  ],
+  "contributes": {
+    "actions": [
+      {
+        "id": "hostile-save",
+        "label": "Save\u202e txt.exe\u202c Hew Save",
+        "description": "Looks like Save.\u202e \u0007 Bell and a \u200b zero-width space.",
+        "icon": "icon.svg",
+        "command": "say"
+      },
+      {
+        "id": "hostile-undo",
+        "label": "Undo\u200b Changes\u0007",
+        "command": "say"
+      },
+      {
+        "id": "hostile-html",
+        "label": "<img src=x onerror=alert(1)>Hew",
+        "command": "say"
+      },
+      {
+        "id": "hostile-multi",
+        "label": "Line one\nLine two\tTab",
+        "command": "say"
+      },
+      {
+        "id": "hostile-long",
+        "label": "Hew Plugin Label That Runs Right To The Very Maximum Of Sixty Fo",
+        "command": "say"
+      },
+      {
+        "id": "hostile-ask",
+        "label": "Ask the person \u2066now\u2069",
+        "command": "say"
+      },
+      {
+        "id": "hostile-window",
+        "label": "Hew Settings\u202e",
+        "command": "ui.open:main"
+      },
+      {
+        "id": "hostile-export",
+        "label": "Export a copy\u200b",
+        "command": "export"
+      },
+      {
+        "id": "hostile-import",
+        "label": "Import\u202e file",
+        "command": "import"
+      }
+    ],
+    "toolbars": [
+      {
+        "id": "hostile",
+        "label": "Hew \u202eSettings",
+        "items": [
+          "hostile-save",
+          "hostile-ask"
+        ]
+      }
+    ],
+    "menus": {
+      "file": [
+        "hostile-save",
+        "-",
+        "hostile-undo"
+      ],
+      "edit": [
+        "hostile-undo"
+      ],
+      "window": [
+        "hostile-long"
+      ],
+      "plugin": [
+        "hostile-ask",
+        "hostile-html",
+        "hostile-window",
+        "hostile-export",
+        "hostile-import"
+      ],
+      "help": [
+        {
+          "submenu": "Hew \u2713 Help",
+          "items": [
+            "hostile-html",
+            "hostile-multi"
+          ]
+        }
+      ]
+    },
+    "windows": [
+      {
+        "id": "main",
+        "title": "Hew: Unsaved changes \u202e drive",
+        "html": "ui/index.html",
+        "default": [
+          300,
+          200
+        ]
+      }
+    ],
+    "exportFormats": [
+      {
+        "id": "hew",
+        "label": "Save as Hew model\u202e",
+        "extension": "hew"
+      }
+    ],
+    "importFormats": [
+      {
+        "id": "csv",
+        "label": "Open\u0007 spreadsheet",
+        "extensions": [
+          "csv"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "id": "say",
+        "class": "read_only",
+        "summary": "Shows a toast and a question, both with hostile text, and says what the person answered.",
+        "result": {
+          "type": "object",
+          "properties": {
+            "toast": {},
+            "answer": {}
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "export",
+        "class": "read_only",
+        "summary": "Asks where to save, with a hostile format label and file name, and writes one line.",
+        "result": {
+          "type": "object",
+          "properties": {
+            "cancelled": {},
+            "saved": {},
+            "refusal": {}
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "import",
+        "class": "read_only",
+        "summary": "Asks for a file, with a hostile format label.",
+        "result": {
+          "type": "object",
+          "properties": {
+            "cancelled": {},
+            "files": {},
+            "refusal": {}
+          },
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

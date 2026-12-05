@@ -352,6 +352,17 @@ fn path_operand_rule() -> CmdError {
     )
 }
 
+/// What a refusal after a blend-aware fallback returns: the plain one, or
+/// the blend's cause when the kernel's one rule
+/// ([`DocumentError::replaces_plain_push_refusal`]) says it names what
+/// stood in the way.
+fn refusal_over_blend_cause(plain: DocumentError, fallback: Option<DocumentError>) -> CmdError {
+    push_pull_refusal(match fallback {
+        Some(c) if c.replaces_plain_push_refusal() => c,
+        _ => plain,
+    })
+}
+
 fn push_pull_face(
     ctx: &mut Ctx,
     face_ref: locate::FaceRef,
@@ -365,29 +376,27 @@ fn push_pull_face(
     let component = ctx.doc.object_owner_component(face_ref.object);
 
     // A blend face resizes its blend; a face beside blends moves with them
-    // re-applied, falling back to the ordinary Push/Pull (WP08 §5).
-    if component.is_none()
-        && let Some(obj) = ctx.doc.object(face_ref.object)
+    // re-applied. When they cannot be, the steps below run as for any face,
+    // and a refusal there names the blend's cause when it is the more
+    // useful one. Lengths are the object's own units, as for a plain push.
+    let site = match component {
+        Some(component) => kernel::PushSite::Definition { component },
+        None => kernel::PushSite::World,
+    };
+    let fallback = match ctx
+        .doc
+        .push_pull_near_blend(site, face_ref.object, face_ref.face, distance)
+        .map_err(push_pull_refusal)?
     {
-        if obj.blend_of_face(face_ref.face).is_some() {
-            ctx.doc
-                .push_pull_blend(face_ref.object, face_ref.face, distance)
-                .map_err(push_pull_refusal)?;
+        kernel::BlendPush::Edited(_) | kernel::BlendPush::Carried(_) => {
             return Ok(
                 serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(face_ref.object)) }),
             );
         }
-        if obj.face_borders_blend(face_ref.face)
-            && ctx
-                .doc
-                .push_pull_with_blends(face_ref.object, face_ref.face, distance)
-                .is_ok()
-        {
-            return Ok(
-                serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(face_ref.object)) }),
-            );
-        }
-    }
+        kernel::BlendPush::NoBlend => None,
+        kernel::BlendPush::Fallback(cause) => Some(cause),
+    };
+    let refusal = |plain: DocumentError| refusal_over_blend_cause(plain, fallback);
 
     let overshoots = ctx
         .doc
@@ -398,11 +407,11 @@ fn push_pull_face(
             Some(c) => ctx
                 .doc
                 .push_pull_through_in_component(c, face_ref.object, face_ref.face, distance)
-                .map_err(push_pull_refusal)?,
+                .map_err(refusal)?,
             None => ctx
                 .doc
                 .push_pull_through(face_ref.object, face_ref.face, distance)
-                .map_err(push_pull_refusal)?,
+                .map_err(refusal)?,
         };
         let object_ids: Vec<String> = objects
             .iter()
@@ -430,11 +439,11 @@ fn push_pull_face(
         Some(c) => ctx
             .doc
             .apply_def_op(c, face_ref.object, op)
-            .map_err(push_pull_refusal)?,
+            .map_err(refusal)?,
         None => ctx
             .doc
             .apply_object_op(face_ref.object, op)
-            .map_err(push_pull_refusal)?,
+            .map_err(refusal)?,
     };
 
     Ok(serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(face_ref.object)) }))
@@ -2032,4 +2041,56 @@ pub(super) fn delete_imprint(ctx: &mut Ctx, params: &Value) -> Result<Value, Cmd
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod blend_refusal_tests {
+    use super::*;
+    use kernel::{BlendError, KernelOpError, PushPullError, SketchError};
+
+    fn plain() -> DocumentError {
+        DocumentError::Op(KernelOpError::PushPull(PushPullError::DistanceTooSmall))
+    }
+
+    fn name_of(e: CmdError) -> String {
+        match e {
+            CmdError::Refusal(r) => r.name,
+            other => panic!("not a refusal: {other:?}"),
+        }
+    }
+
+    fn plain_name() -> String {
+        name_of(push_pull_refusal(plain()))
+    }
+
+    #[test]
+    fn a_blend_cause_that_names_the_obstacle_replaces_the_plain_refusal() {
+        let cause = DocumentError::Blend(BlendError::UnsupportedVertex {
+            at: kernel::Point3::new(0.0, 0.0, 0.0),
+        });
+        let got = name_of(refusal_over_blend_cause(plain(), Some(cause)));
+        assert_eq!(got, name_of(push_pull_refusal(cause)));
+        assert_ne!(got, plain_name());
+    }
+
+    #[test]
+    fn every_other_cause_leaves_the_plain_refusal() {
+        for cause in [
+            None,
+            Some(DocumentError::Op(KernelOpError::PushPull(
+                PushPullError::DistanceTooSmall,
+            ))),
+            Some(DocumentError::Blend(BlendError::BlendModified)),
+            Some(DocumentError::Blend(BlendError::UnknownBlend)),
+            // Its words speak of resizing a blend facet, never this move.
+            Some(DocumentError::Blend(BlendError::UnsupportedEdge)),
+            Some(DocumentError::Sketch(SketchError::DegenerateSegment)),
+        ] {
+            assert_eq!(
+                name_of(refusal_over_blend_cause(plain(), cause)),
+                plain_name(),
+                "{cause:?}"
+            );
+        }
+    }
 }

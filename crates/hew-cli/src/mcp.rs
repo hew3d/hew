@@ -17,10 +17,11 @@
 
 use crate::host::CliHost;
 use crate::live::{self, LiveOptions};
+use crate::stdout::stream_to;
 use api::{Connection, DispatchOutcome, Grant, Registry, Request, RequestId};
 use kernel::Document;
 use serde_json::{Value, json};
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 
 /// The MCP protocol revision this server speaks.
 const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -40,6 +41,23 @@ const QUERY_BY_NAME: [&str; 3] = [
 /// Settings, so every other `hew.plugin.*` command is refused before
 /// dispatch.
 const AGENT_PLUGIN_COMMANDS: [&str; 1] = ["hew.plugin.list"];
+
+/// Keeps in a capabilities answer only the commands an agent may call: the
+/// ones [`refuse_plugin_management`] accepts by name. Everything else in
+/// the answer is left as the app sent it.
+fn retain_agent_commands(capabilities: &mut Value) {
+    let Some(commands) = capabilities
+        .get_mut("commands")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    commands.retain(|c| {
+        c.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| refuse_plugin_management(name, &Value::Null).is_ok())
+    });
+}
 
 /// Refuses an agent's call that names a `hew.plugin.*` command other than
 /// [`AGENT_PLUGIN_COMMANDS`], as `method` itself or anywhere in a
@@ -677,6 +695,12 @@ impl McpServer {
         if response.error.is_none() {
             label_plugin_result(&self.registry, method, &client_params, &mut value);
         }
+        if method == "hew.meta.capabilities"
+            && response.error.is_none()
+            && let Some(capabilities) = value.get_mut("result")
+        {
+            retain_agent_commands(capabilities);
+        }
         // Live only: a headless host already wrote the item and answered
         // `{path, id}`, so there are no bytes for `finish_save` to find.
         if live
@@ -986,10 +1010,8 @@ pub fn run_stdio(live: Option<&LiveOptions>) -> i32 {
                 return 1;
             }
         }
-        if let Some(response) = server.handle_line(&line)
-            && (writeln!(stdout, "{response}").is_err() || stdout.flush().is_err())
-        {
-            return 1;
+        if let Some(response) = server.handle_line(&line) {
+            stream_to(&mut stdout, format_args!("{response}\n"));
         }
     }
     0
@@ -1205,6 +1227,145 @@ mod tests {
         );
         server.join().expect("fake instance finishes");
         let _ = std::fs::remove_file(&socket_path);
+    }
+
+    /// The names in a capabilities answer.
+    fn command_names(capabilities: &Value) -> Vec<String> {
+        capabilities["commands"]
+            .as_array()
+            .unwrap_or_else(|| panic!("a commands list: {capabilities}"))
+            .iter()
+            .map(|c| c["name"].as_str().expect("a name").to_string())
+            .collect()
+    }
+
+    /// The two ways an agent reads the capabilities.
+    fn capability_calls() -> [Value; 2] {
+        [
+            json!({ "name": "hew_capabilities", "arguments": {} }),
+            json!({ "name": "hew_query", "arguments": { "method": "hew.meta.capabilities" } }),
+        ]
+    }
+
+    /// A live app lists every command it serves. `hew_capabilities`, and
+    /// `hew.meta.capabilities` asked through `hew_query`, list only the ones
+    /// [`refuse_plugin_management`] lets an agent call, and leave the rest
+    /// of the answer alone.
+    #[cfg(unix)]
+    #[test]
+    fn live_mcp_capabilities_list_only_what_mcp_accepts() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+
+        let socket_path = std::path::PathBuf::from("/tmp")
+            .join(format!("hew-mcp-capfilter-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket_path);
+        let listener = UnixListener::bind(&socket_path).expect("bind the fake socket");
+        // `unheard_of` is no command in any build, so the predicate refuses
+        // it in a production and in a preview build alike.
+        let names = [
+            "hew.query.scene",
+            "hew.plugin.list",
+            "hew.plugin.unheard_of",
+            "hew.plugin.activity",
+            "hew.plugin.console",
+            "hew.plugin.dev",
+            "hew.plugin.reload",
+            "hew.permissions.request",
+            "hew.doc.transact",
+        ];
+        let served = json!({
+            "commands": names
+                .iter()
+                .map(|n| json!({ "name": n, "summary": format!("about {n}") }))
+                .collect::<Vec<_>>(),
+            "profile": "app",
+        });
+        let answer = served.clone();
+
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).expect("read a frame") == 0 {
+                    break;
+                }
+                let frame: Value = serde_json::from_str(line.trim_end()).unwrap();
+                let result = match frame["method"].as_str().unwrap() {
+                    "hew.meta.hello" => json!({
+                        "protocol": 1, "app": { "name": "hew", "version": "1.3.0" },
+                        "profile": "app", "encoding": "json", "documents": [] }),
+                    "hew.meta.capabilities" => answer.clone(),
+                    _ => json!({}),
+                };
+                writeln!(
+                    writer,
+                    "{}",
+                    json!({ "jsonrpc": "2.0", "id": frame["id"], "result": result })
+                )
+                .unwrap();
+            }
+        });
+
+        let instance = live::Instance {
+            socket: socket_path.to_str().unwrap().to_string(),
+            token: "t".to_string(),
+            pid: std::process::id(),
+            version: "1.3.0".to_string(),
+            file: std::path::PathBuf::new(),
+        };
+        let session =
+            live::LiveSession::handshake(instance, live::build_hello_request("hew-cli:mcp"))
+                .expect("handshake");
+        let mut mcp = McpServer::from_live_session(session, None).expect("live MCP connects");
+
+        let accepted: Vec<&str> = names
+            .into_iter()
+            .filter(|n| refuse_plugin_management(n, &Value::Null).is_ok())
+            .collect();
+        assert!(accepted.contains(&"hew.plugin.list"));
+        assert!(!accepted.contains(&"hew.plugin.unheard_of"));
+        let mut expected = served.clone();
+        expected["commands"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|c| accepted.contains(&c["name"].as_str().unwrap()));
+
+        for call in capability_calls() {
+            let reply = tool_text(&mut mcp, call.clone());
+            assert_eq!(command_names(&reply["result"]), accepted, "{call}");
+            assert_eq!(reply["result"], expected, "{call}");
+        }
+        drop(mcp);
+        server.join().expect("fake instance finishes");
+        let _ = std::fs::remove_file(&socket_path);
+    }
+
+    /// The same rule over the embedded registry, which in a preview build
+    /// holds plugin commands an agent may not call.
+    #[test]
+    fn embedded_capabilities_list_only_what_mcp_accepts() {
+        for call in capability_calls() {
+            let mut server = McpServer::new();
+            let reply = tool_text(&mut server, call.clone());
+            let names = command_names(&reply["result"]);
+            let refused: Vec<&String> = names
+                .iter()
+                .filter(|n| refuse_plugin_management(n, &Value::Null).is_err())
+                .collect();
+            assert!(
+                refused.is_empty(),
+                "{call} lists commands MCP refuses: {refused:?}"
+            );
+            assert!(names.iter().any(|n| n == "hew.query.scene"), "{call}");
+            assert_eq!(
+                names.iter().any(|n| n == "hew.plugin.list"),
+                api::preview::PREVIEW_BUILD,
+                "{call}: the one plugin command agents may call stays listed"
+            );
+        }
     }
 
     /// `plugin_state` refreshes the live registry: the fake answers

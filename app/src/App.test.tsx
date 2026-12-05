@@ -23,8 +23,8 @@
 import { resetHealthReportCache } from './health/healthReport'
 import { BANNED_RE, readableText } from './health/bannedWords'
 import { StrictMode } from 'react'
-import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
-import { describe, expect, it, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, within, act, cleanup } from '@testing-library/react'
+import { describe, expect, it, vi, beforeAll, afterAll, beforeEach, afterEach, onTestFinished } from 'vitest'
 import { requiresPreview } from './test/requiresPreview'
 
 /**
@@ -57,6 +57,8 @@ const mockScene = {
   document_id: vi.fn(() => undefined),
   ensure_document_id: vi.fn(() => '00000000-0000-4000-8000-000000000000'),
   busy: () => false,
+  // The history generation a live `expect_generation` is compared with.
+  history_generation: vi.fn(() => 5n),
   object_ids: () => new BigUint64Array(),
   group_ids: () => new BigUint64Array(),
   instance_ids: () => new BigUint64Array(),
@@ -354,6 +356,34 @@ vi.mock('./io/recents', () => ({
   recordRecent: vi.fn(async () => undefined),
 }))
 
+// The plugin host's loader root, and the walls in front of it. Off by
+// default (every other test here sees the app's own); the plugin menus block
+// at the end stands in a host that hands the window a real contributions
+// store. `behaviorEnabled` is asked when the app takes the contributions, not
+// once at import.
+const pluginSeam = vi.hoisted(() => ({
+  load: null as null | (() => Promise<(opts: unknown) => () => void>),
+  gateOff: false,
+}))
+vi.mock('./preview/loaderRoots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./preview/loaderRoots')>()
+  return {
+    ...actual,
+    get loadPluginHost() {
+      return pluginSeam.load ?? actual.loadPluginHost
+    },
+  }
+})
+vi.mock('./preview', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./preview')>()
+  return {
+    ...actual,
+    loaderEnabled: (id: string) => (pluginSeam.load !== null && id === 'plugins') || actual.loaderEnabled(id),
+    behaviorEnabled: (id: string) =>
+      id === 'plugin-contributions' && pluginSeam.load !== null ? !pluginSeam.gateOff : actual.behaviorEnabled(id),
+  }
+})
+
 import App from './App'
 import Viewport from './viewport/Viewport'
 import { recordRecent } from './io/recents'
@@ -371,6 +401,11 @@ import { clearOpenAttempt, getFailedOpen } from './log/failedOpen'
 import { clearKernelStop, getKernelStop, getPanicCapture, KERNEL_PANIC_EVENT } from './log/panicCapture'
 import { kernelMemoryBytes } from './wasm/kernelMemory'
 import { resetAllChords, setChords } from './keymap/keymap'
+import { createContributionStore, type ContributionStore } from './plugins/contributionStore'
+import { createPluginUi } from './plugins/pluginUi'
+import { hostToast } from './plugins/pluginToast'
+import { createWindowStore } from './plugins/windowStore'
+import { clearRecent } from './palette/recency'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -2687,6 +2722,218 @@ describe('App — unified Open dialog', () => {
         }
         await screen.findByText('Reverted to the saved file.')
       })
+
+      // The document is half built between the steps of an open: nothing may
+      // write it, to the person's file or to the recovery store.
+      describe('while a stepped open is running, nothing saves the document', () => {
+        beforeEach(() => {
+          scene.save_skp = vi.fn(() => ({ bytes: new Uint8Array([1]), simplified: [], writer_notes: [] }))
+          vi.mocked(fakeFileHost.save).mockImplementation(async (_bytes, ref) => ref)
+        })
+        afterEach(() => {
+          vi.useRealTimers()
+          delete scene.save_skp
+        })
+
+        // From here on an open keeps stepping until the returned call.
+        const holdOpen = () => {
+          let finish = false
+          scene.open_skp_begin = vi.fn(() => ({ phase: 'read', done: 0, total: 1, report }))
+          scene.open_skp_step = vi.fn(() =>
+            finish ? { phase: 'done', done: 1, total: 1, report } : { phase: 'read', done: 0, total: 1 },
+          )
+          return () => { finish = true }
+        }
+        const pickSkp = () =>
+          vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({
+            kind: 'skp',
+            name: 'house.skp',
+            bytes: new Uint8Array([8, 8]),
+            handle: savedHandle,
+          })
+        const dismissReport = async () => {
+          const opened = await screen.findByRole('dialog', { name: 'Open report' })
+          fireEvent.click(within(opened).getByRole('button', { name: /close|ok|done|continue/i }))
+          await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open report' })).not.toBeInTheDocument())
+        }
+        // house.skp is open with unsaved changes, and a second open of it
+        // (Revert) is part way through: the window still names the file.
+        const midReopen = async () => {
+          pickSkp()
+          await renderAndLoad()
+          triggerOpen()
+          await dismissReport()
+          dirtyIt()
+          const finish = holdOpen()
+          await confirmRevert()
+          await waitFor(() => expect(scene.open_skp_step).toHaveBeenCalled())
+          vi.mocked(mockScene.note_document_event).mockClear()
+          return async () => {
+            finish()
+            await screen.findByText('Reverted to the saved file.')
+          }
+        }
+        // Long enough for a save that was let through to reach the file host.
+        const settleAWhile = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+        const expectNothingSaved = () => {
+          expect(scene.save_skp).not.toHaveBeenCalled()
+          expect(fakeFileHost.save).not.toHaveBeenCalled()
+          expect(fakeFileHost.saveAs).not.toHaveBeenCalled()
+          expect(screen.queryByRole('dialog', { name: /^save as$/i })).not.toBeInTheDocument()
+          const willSave = vi
+            .mocked(mockScene.note_document_event)
+            .mock.calls.filter(([kind]) => kind === 'will_save' || kind === 'saved')
+          expect(willSave).toEqual([])
+        }
+        const pressSave = (shiftKey = false) =>
+          fireEvent.keyDown(window, { key: shiftKey ? 'S' : 's', code: 'KeyS', ctrlKey: true, shiftKey })
+        const chooseFileMenu = (item: string) => {
+          fireEvent.click(screen.getByRole('button', { name: /^file$/i }))
+          fireEvent.mouseDown(menubar().getByText(item))
+        }
+
+        it('the Save shortcut does nothing, and works again once the open lands', async () => {
+          const land = await midReopen()
+          const bridge = liveBridge.deps as { isOpeningDocument: () => boolean }
+          try {
+            // What the live bridge and the plugin host refuse a forwarded save by.
+            expect(bridge.isOpeningDocument()).toBe(true)
+            pressSave()
+            await settleAWhile()
+            expectNothingSaved()
+          } finally {
+            await land()
+          }
+          expect(bridge.isOpeningDocument()).toBe(false)
+          pressSave()
+          await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalledOnce())
+        })
+
+        it('the Save shortcut does not turn into Save As on the first open, before the window has a file', async () => {
+          pickSkp()
+          await renderAndLoad()
+          const finish = holdOpen()
+          try {
+            triggerOpen()
+            await waitFor(() => expect(scene.open_skp_step).toHaveBeenCalled())
+            vi.mocked(mockScene.note_document_event).mockClear()
+            pressSave()
+            await settleAWhile()
+            expectNothingSaved()
+          } finally {
+            finish()
+          }
+          await screen.findByRole('dialog', { name: 'Open report' })
+        })
+
+        it('the Save As shortcut does nothing', async () => {
+          const land = await midReopen()
+          try {
+            pressSave(true)
+            await settleAWhile()
+            expectNothingSaved()
+          } finally {
+            await land()
+          }
+          pressSave(true)
+          expect(await screen.findByRole('dialog', { name: /^save as$/i })).toBeInTheDocument()
+        })
+
+        it('File ▸ Save does nothing', async () => {
+          const land = await midReopen()
+          try {
+            chooseFileMenu('Save')
+            await settleAWhile()
+            expectNothingSaved()
+          } finally {
+            await land()
+          }
+        })
+
+        it('File ▸ Save As… does nothing', async () => {
+          const land = await midReopen()
+          try {
+            chooseFileMenu('Save As…')
+            await settleAWhile()
+            expectNothingSaved()
+          } finally {
+            await land()
+          }
+        })
+
+        it('the unsaved-changes dialog\u2019s Save does nothing and does not let the discarding action proceed', async () => {
+          const land = await midReopen()
+          try {
+            chooseFileMenu('New')
+            const dialog = await screen.findByRole('dialog', { name: /unsaved changes/i })
+            const loads = mockScene.load.mock.calls.length
+            vi.mocked(mockScene.note_document_event).mockClear()
+            fireEvent.click(within(dialog).getByRole('button', { name: /^save$/i }))
+            await settleAWhile()
+            expectNothingSaved()
+            // Save did not land, so New is still waiting on an answer.
+            expect(screen.getByRole('dialog', { name: /unsaved changes/i })).toBeInTheDocument()
+            expect(mockScene.load).toHaveBeenCalledTimes(loads)
+            fireEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+          } finally {
+            await land()
+          }
+        })
+
+        it.each([
+          ['in place', {}],
+          ['to a named path', { path: '/tmp/other.skp' }],
+          ['as a copy', { path: '/tmp/copy.skp', copy: true }],
+        ])('the live hew.doc.save %s answers document_busy', async (_name, args) => {
+          const land = await midReopen()
+          try {
+            await waitFor(() => expect(liveBridge.runOp).not.toBeNull())
+            let outcome: unknown
+            await act(async () => { outcome = await liveBridge.runOp!('save', args) })
+            expect(outcome).toMatchObject({ ok: false, refusal: 'document_busy' })
+            expectNothingSaved()
+          } finally {
+            await land()
+          }
+          // Once the open has landed the same request reaches the file. (Its
+          // answer depends on the kernel's saved mark, which this mock has not.)
+          await act(async () => { await liveBridge.runOp!('save', args) })
+          expect(fakeFileHost.save).toHaveBeenCalledOnce()
+        })
+
+        it('the autosave tick writes no recovery snapshot', async () => {
+          const land = await midReopen()
+          const originalSave = mockScene.save
+          const serialize = vi.fn(() => new Uint8Array())
+          mockScene.save = serialize
+          recoveryState.write.mockClear()
+          recoveryState.writeSource.mockClear()
+          try {
+            // The blank load disarmed the tick; a change during the open arms
+            // it again, on the fake clock. Frames stay real: faking them too
+            // would re-render the open's progress hundreds of times.
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+            dirtyIt()
+            await act(async () => {
+              await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS * 2)
+            })
+            expect(serialize).not.toHaveBeenCalled()
+            expect(recoveryState.write).not.toHaveBeenCalled()
+            expect(recoveryState.writeSource).not.toHaveBeenCalled()
+          } finally {
+            mockScene.save = originalSave
+            vi.useRealTimers()
+            await land()
+          }
+          // The same change, once the open has landed, is autosaved.
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+          dirtyIt()
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS * 2)
+          })
+          expect(recoveryState.write).toHaveBeenCalled()
+        })
+      })
     })
 
     it('a change to the document while the file is being read cancels the revert and says so', async () => {
@@ -2930,6 +3177,95 @@ describe('App — unified Open dialog', () => {
           '/tmp/my-house.hew',
           undefined,
         )
+      })
+    })
+
+    // The shell checks a client's `expect_generation` before it asks the
+    // window to act, but an edit can land between the two. The window
+    // compares again, before anything else, for the operations that write,
+    // replace or close the document.
+    describe('a live operation with expect_generation', () => {
+      // The history generation the mock scene reports is 5.
+      const moved = {
+        ok: false,
+        refusal: 'generation_moved',
+        message: 'The document changed since this envelope was computed. Read it again and resend.',
+        detail: { expected: 4, actual: 5 },
+      }
+      const ready = async () => {
+        await openSaved()
+        dirtyIt()
+        await waitFor(() => expect(liveBridge.runOp).not.toBeNull())
+        recoveryState.clear.mockClear()
+        savedHandle.getFile.mockClear()
+        // A save that lands answers the file it wrote.
+        vi.mocked(fakeFileHost.save).mockReset().mockResolvedValue({ name: 'my-house.hew', format: 'hew', handle: savedHandle })
+        return mockScene.load.mock.calls.length
+      }
+      const nothingRan = async (loadsBefore: number) => {
+        await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+        expect(fakeFileHost.save).not.toHaveBeenCalled()
+        expect(savedHandle.getFile).not.toHaveBeenCalled()
+        expect(mockScene.load).toHaveBeenCalledTimes(loadsBefore)
+        expect(recoveryState.clear).not.toHaveBeenCalled()
+        expect(screen.getByText('my-house.hew')).toBeInTheDocument()
+      }
+
+      it.each([
+        ['save', { path: null, copy: false }],
+        ['save', { path: '/tmp/copy.hew', copy: true }],
+        ['revert', {}],
+        ['close', { discard: true }],
+        // Without discard, a changed document would refuse unsaved_changes:
+        // the generation comes first.
+        ['close', { discard: false }],
+      ])('%s %o refuses a stale value before it does anything', async (op, args) => {
+        const loadsBefore = await ready()
+        expect(await liveBridge.runOp!(op, { ...args, expect_generation: 4 })).toEqual(moved)
+        await nothingRan(loadsBefore)
+      })
+
+      it.each(['save', 'revert', 'close'])('%s refuses a stale value ahead of document_busy', async (op) => {
+        const loadsBefore = await ready()
+        const priorBusy = mockScene.busy
+        try {
+          mockScene.busy = () => true
+          expect(await liveBridge.runOp!(op, { expect_generation: 4 })).toEqual(moved)
+          // A current value refuses as it does with none.
+          expect(await liveBridge.runOp!(op, { expect_generation: 5 })).toMatchObject({
+            ok: false,
+            refusal: 'document_busy',
+          })
+          await nothingRan(loadsBefore)
+        } finally {
+          mockScene.busy = priorBusy
+        }
+      })
+
+      describe.each([
+        ['a current value', { expect_generation: 5 }],
+        ['no value', {}],
+      ])('with %s', (_name, generation) => {
+        it('saves', async () => {
+          await ready()
+          // The kernel's saved mark, as a save leaves it (restored after each test).
+          mockScene.at_saved_mark = () => true
+          expect(await liveBridge.runOp!('save', { path: null, copy: false, ...generation })).toEqual({ ok: true })
+          expect(fakeFileHost.save).toHaveBeenCalled()
+        })
+
+        it('reverts', async () => {
+          await ready()
+          expect(await liveBridge.runOp!('revert', { ...generation })).toEqual({ ok: true })
+          expect(savedHandle.getFile).toHaveBeenCalled()
+        })
+
+        it('closes', async () => {
+          await ready()
+          // afterReply destroys the window; the bridge runs it, not this test.
+          expect(await liveBridge.runOp!('close', { discard: true, ...generation })).toMatchObject({ ok: true })
+          expect(recoveryState.clear).toHaveBeenCalled()
+        })
       })
     })
 
@@ -6175,5 +6511,468 @@ describe('App — the bus enters and leaves the user context (hew.view.enter / e
     )
     expect(runOpenExplodeSessionOrFallback).toHaveBeenCalledWith(7n, { kind: 'instance', id: 7n })
     expect(window.__hew_test!.getSelection()).toEqual([{ kind: 'object', id: '3' }])
+  })
+})
+
+describe('App — plugin menus and toolbars', () => {
+  const ID = 'com.example.menus'
+  const TELL = `plugin:${ID}:tell`
+  const MARK = `plugin:${ID}:mark`
+
+  let store: ContributionStore
+  let runAction: ReturnType<typeof vi.fn<(plugin: string, action: string, when: unknown) => Promise<'ran'>>>
+  let handOver: ((ui: unknown) => void) | null
+
+  const publish = (state: 'enabled' | 'crashed' = 'enabled', present = true): void => {
+    store.publish({
+      names: new Map([[ID, 'Example Menus']]),
+      plugins: !present
+        ? []
+        : [
+            {
+              id: ID,
+              state,
+              blocked: null,
+              icons: new Map(),
+              manifest: {
+                id: ID,
+                name: 'Example Menus',
+                version: '1.0.0',
+                contributes: {
+                  actions: [
+                    { id: 'mark', label: 'Wombat mark', command: 'mark', when: 'selection.count == 1' },
+                    { id: 'tell', label: 'Wombat tell', command: 'tell' },
+                  ],
+                  menus: { edit: ['tell'], plugin: ['mark', 'tell'], dock: ['tell'], context: ['mark'] },
+                  toolbars: [{ id: 'main', label: 'Wombat bar', items: ['mark', 'tell'] }],
+                },
+              },
+            },
+          ],
+    })
+  }
+
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    vi.clearAllMocks()
+    localStorage.clear()
+    clearRecent()
+    setTrayLayout(DEFAULT_TRAY_LAYOUT)
+    setShowWelcome(false)
+    store = createContributionStore()
+    runAction = vi.fn(async (_p: string, _a: string, _w: unknown) => 'ran' as const)
+    handOver = null
+    pluginSeam.gateOff = false
+    pluginSeam.load = async () => (opts: unknown) => {
+      const o = opts as { onPluginUi?(ui: unknown): void }
+      handOver = (ui) => o.onPluginUi?.(ui as never)
+      handOver(createPluginUi({ store, host: { runAction } }))
+      return () => handOver?.(null)
+    }
+  })
+
+  afterEach(() => {
+    pluginSeam.load = null
+    mockScene.busy = () => false
+    mockScene.history_entries_json = () => JSON.stringify({ undo: [], redo: [], savedDepth: null })
+    nativeMenu.on = false
+    nativeMenu.menuAction = null
+  })
+
+  /** Renders the app, waits for the host to start, then publishes. */
+  async function started(): Promise<void> {
+    await renderAndLoad()
+    await waitFor(() => expect(handOver).not.toBeNull())
+    act(() => publish())
+  }
+
+  const rail = () => within(screen.getByRole('complementary', { name: 'Tool rail' }))
+  const railButton = (name: RegExp) => rail().queryByRole('button', { name })
+  const dockChip = (id: string) => screen.getByTestId('contextual-dock').querySelector<HTMLButtonElement>(`[data-dock-verb="${id}"]`)
+  const openMenu = (name: string) => fireEvent.click(menubar().getByRole('button', { name }))
+  const selectObject = () => {
+    const calls = vi.mocked(Viewport).mock.calls
+    const props = calls[calls.length - 1][0] as unknown as { onSelectMany(nodes: unknown[], mode: string): void }
+    act(() => props.onSelectMany([{ kind: 'object', id: 4n }], 'replace'))
+  }
+  const isOff = (b: HTMLElement) => b.getAttribute('aria-disabled') === 'true' || (b as HTMLButtonElement).disabled
+
+  it('draws a root item and the plugin menu between Tools and Window, and runs one with the window’s own state', async () => {
+    await started()
+    const names = menubar().getAllByRole('button').map((b) => b.textContent)
+    expect(names.indexOf('Example Menus')).toBe(names.indexOf('Tools') + 1)
+    openMenu('Edit')
+    const row = menubar().getByText('Wombat tell')
+    // The plugin's name is on the row.
+    expect(row.closest('div')).toHaveTextContent('Example Menus')
+    fireEvent.mouseDown(row)
+    await waitFor(() => expect(runAction).toHaveBeenCalledTimes(1))
+    expect(runAction.mock.calls[0].slice(0, 2)).toEqual([ID, 'tell'])
+    expect(runAction.mock.calls[0][2]).toMatchObject({
+      selection: { count: 0, kind: 'none' },
+      context: { depth: 0, kind: 'root' },
+      tool: { active: 'Select' },
+      document: { saved: true },
+      platform: 'web',
+    })
+  })
+
+  it('tells the runner when the document has unsaved changes', async () => {
+    await started()
+    const deps = liveBridge.deps as { reconcile(): void }
+    act(() => deps.reconcile())
+    fireEvent.click(rail().getByRole('button', { name: /wombat tell/i }))
+    await waitFor(() => expect(runAction).toHaveBeenCalled())
+    expect(runAction.mock.calls[0][2]).toMatchObject({ document: { saved: false } })
+  })
+
+  it('draws the toolbar in the rail and the verbs in the dock, enabled as the selection says', async () => {
+    await started()
+    expect(rail().getByText('Wombat bar')).toBeInTheDocument()
+    expect(isOff(railButton(/wombat mark/i)!)).toBe(true)
+    expect(dockChip(MARK)).toBeDisabled()
+    fireEvent.click(railButton(/wombat mark/i)!)
+    expect(runAction).not.toHaveBeenCalled()
+
+    selectObject()
+    await waitFor(() => expect(isOff(railButton(/wombat mark/i)!)).toBe(false))
+    expect(dockChip(MARK)).not.toBeDisabled()
+    fireEvent.click(railButton(/wombat mark/i)!)
+    await waitFor(() => expect(runAction).toHaveBeenCalledTimes(1))
+    expect(runAction.mock.calls[0][2]).toMatchObject({ selection: { count: 1, kind: 'object' } })
+
+    fireEvent.click(dockChip(TELL)!)
+    await waitFor(() => expect(runAction).toHaveBeenCalledTimes(2))
+    expect(runAction.mock.calls[1].slice(0, 2)).toEqual([ID, 'tell'])
+  })
+
+  it('lists in the palette only what can run, in a Plugins group, found by the plugin’s name too', async () => {
+    await started()
+    fireEvent.click(screen.getByRole('button', { name: 'Search tools, actions, help' }))
+    const dialog = () => within(screen.getByRole('dialog', { name: 'Command palette' }))
+    const search = (q: string) => fireEvent.change(dialog().getByRole('textbox', { name: 'Search' }), { target: { value: q } })
+    search('wombat')
+    expect(dialog().getByText('Plugins')).toBeInTheDocument()
+    expect(dialog().queryByText('Wombat mark')).toBeNull()
+    const option = dialog().getByRole('option', { name: /wombat tell/i })
+    expect(option).toHaveTextContent('Example Menus')
+    search('Example Menus')
+    fireEvent.click(dialog().getByText('Wombat tell'))
+    await waitFor(() => expect(runAction).toHaveBeenCalledTimes(1))
+    expect(runAction.mock.calls[0].slice(0, 2)).toEqual([ID, 'tell'])
+  })
+
+  it('shows and hides a toolbar from View ▸ Toolbars, which is absent with none', async () => {
+    await renderAndLoad()
+    await waitFor(() => expect(handOver).not.toBeNull())
+    openMenu('View')
+    expect(menubar().queryByText('Toolbars')).toBeNull()
+    openMenu('View')
+    act(() => publish())
+    const entry = () => {
+      openMenu('View')
+      fireEvent.mouseEnter(menubar().getByText('Toolbars'))
+      const label = menubar().getByText('Wombat bar')
+      return label.closest('div')!
+    }
+    let row = entry()
+    expect(row.textContent).toContain('✓')
+    fireEvent.mouseDown(row)
+    await waitFor(() => expect(railButton(/wombat tell/i)).toBeNull())
+    expect(rail().queryByText('Wombat bar')).toBeNull()
+    row = entry()
+    expect(row.textContent).not.toContain('✓')
+    fireEvent.mouseDown(row)
+    await waitFor(() => expect(railButton(/wombat tell/i)).not.toBeNull())
+  })
+
+  it('follows the store: a crash greys the items and names the state, and removal takes them away', async () => {
+    await started()
+    selectObject()
+    act(() => publish('crashed'))
+    const button = railButton(/wombat tell/i)!
+    expect(isOff(button)).toBe(true)
+    expect(button.getAttribute('title')).toMatch(/stopped/i)
+    expect(dockChip(TELL)).toBeDisabled()
+    act(() => publish('enabled', false))
+    expect(railButton(/wombat/i)).toBeNull()
+    expect(menubar().queryByRole('button', { name: 'Example Menus' })).toBeNull()
+    expect(dockChip(TELL)).toBeNull()
+  })
+
+  it('takes everything away when the host hands back its UI', async () => {
+    await started()
+    act(() => handOver!(null))
+    expect(railButton(/wombat/i)).toBeNull()
+    expect(menubar().queryByRole('button', { name: 'Example Menus' })).toBeNull()
+  })
+
+  it('draws nothing while the plugin-contributions behavior is off', async () => {
+    pluginSeam.gateOff = true
+    await started()
+    expect(railButton(/wombat/i)).toBeNull()
+    expect(menubar().queryByRole('button', { name: 'Example Menus' })).toBeNull()
+    expect(dockChip(TELL)).toBeNull()
+    openMenu('Edit')
+    expect(menubar().queryByText('Wombat tell')).toBeNull()
+  })
+
+  it('drops a click while a plugin command holds the document, like any menu command', async () => {
+    await started()
+    mockScene.busy = () => true
+    fireEvent.click(railButton(/wombat tell/i)!)
+    openMenu('Edit')
+    fireEvent.mouseDown(menubar().getByText('Wombat tell'))
+    await act(async () => {})
+    expect(runAction).not.toHaveBeenCalled()
+  })
+
+  it('runs an item chosen in a native menu', async () => {
+    nativeMenu.on = true
+    await started()
+    await waitFor(() => expect(nativeMenu.menuAction).not.toBeNull())
+    act(() => nativeMenu.menuAction!({ payload: TELL }))
+    await waitFor(() => expect(runAction).toHaveBeenCalledTimes(1))
+    expect(runAction.mock.calls[0].slice(0, 2)).toEqual([ID, 'tell'])
+    expect(runAction.mock.calls[0][2]).toMatchObject({ platform: 'desktop' })
+  })
+
+  describe('and the native macOS menu', () => {
+    // As in the Smooth check mark block: under load a dynamic import of
+    // `invoke` can resolve to the real module, which goes through this.
+    beforeEach(() => {
+      ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+        invoke: (cmd: string, args?: unknown) => nativeMenu.invoke(cmd, args),
+      }
+    })
+    afterEach(() => {
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
+      tauriMode.on = false
+    })
+
+    interface Spec {
+      pluginMenus: { items: { id?: string; enabled?: boolean }[] }[]
+      toolbars: { shown: boolean }[]
+    }
+    const pushes = (spy: { mock: { calls: unknown[][] } } = nativeMenu.invoke): Spec[] =>
+      spy.mock.calls.filter((c) => c[0] === 'plugin_set_menus').map((c) => (c[1] as { spec: Spec }).spec)
+    const last = (): Spec | undefined => pushes()[pushes().length - 1]
+    const markEnabled = () => last()?.pluginMenus[0]?.items.find((i) => i.id === MARK)?.enabled
+    const settled = () => act(async () => { await vi.dynamicImportSettled() })
+
+    it('pushes the contributions on macOS desktop, and again when the selection changes', async () => {
+      nativeMenu.on = true
+      await started()
+      await waitFor(() => expect(markEnabled()).toBe(false))
+      selectObject()
+      await waitFor(() => expect(markEnabled()).toBe(true))
+    })
+
+    it('pushes again when the window gains focus, and not when it loses it', async () => {
+      nativeMenu.on = true
+      // The window's focus events. Spied on the real class: the app's mount
+      // makes several imports of the window module at once, and a module
+      // mock does not reach all of them.
+      const { Window } = await vi.importActual<typeof import('@tauri-apps/api/window')>('@tauri-apps/api/window')
+      const listeners: ((event: { payload: boolean }) => void)[] = []
+      const spy = vi.spyOn(Window.prototype, 'onFocusChanged').mockImplementation(async (cb) => {
+        listeners.push(cb as (event: { payload: boolean }) => void)
+        return () => {}
+      })
+      const internals = (window as unknown as { __TAURI_INTERNALS__: Record<string, unknown> }).__TAURI_INTERNALS__
+      internals.metadata = { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } }
+      internals.transformCallback = () => 0
+      internals.unregisterCallback = () => {}
+      const globals = window as unknown as Record<string, unknown>
+      globals.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
+      onTestFinished(() => {
+        spy.mockRestore()
+        delete globals.__TAURI_EVENT_PLUGIN_INTERNALS__
+      })
+      await started()
+      await waitFor(() => expect(markEnabled()).toBe(false))
+      await waitFor(() => expect(listeners.length).toBeGreaterThan(0))
+      await settled()
+      const before = pushes().length
+      const focus = (payload: boolean) => act(async () => { for (const cb of listeners) cb({ payload }) })
+      await focus(false)
+      await settled()
+      expect(pushes()).toHaveLength(before)
+      await focus(true)
+      await waitFor(() => expect(pushes()).toHaveLength(before + 1))
+      // Unmounted while the stand-in bridge is still there to unlisten from.
+      cleanup()
+      await settled()
+    })
+
+    it('shows and hides a toolbar from its native check item, a plugin command running or not', async () => {
+      nativeMenu.on = true
+      await started()
+      await waitFor(() => expect(nativeMenu.menuAction).not.toBeNull())
+      await waitFor(() => expect(last()?.toolbars[0]?.shown).toBe(true))
+      const choose = () => act(() => nativeMenu.menuAction!({ payload: `plugin-toolbar:${ID}:main` }))
+      choose()
+      await waitFor(() => expect(last()?.toolbars[0]?.shown).toBe(false))
+      expect(railButton(/wombat tell/i)).toBeNull()
+      mockScene.busy = () => true
+      choose()
+      await waitFor(() => expect(last()?.toolbars[0]?.shown).toBe(true))
+      expect(railButton(/wombat tell/i)).not.toBeNull()
+      expect(runAction).not.toHaveBeenCalled()
+    })
+
+    it('clears the window’s items when the host hands back its UI, and pushes no more', async () => {
+      nativeMenu.on = true
+      await started()
+      await waitFor(() => expect(markEnabled()).toBe(false))
+      act(() => handOver!(null))
+      await waitFor(() => expect(last()?.pluginMenus).toEqual([]))
+      await settled()
+      const count = pushes().length
+      selectObject()
+      await settled()
+      expect(pushes()).toHaveLength(count)
+    })
+
+    it('pushes nothing while the plugin-contributions behavior is off', async () => {
+      nativeMenu.on = true
+      pluginSeam.gateOff = true
+      await started()
+      selectObject()
+      await settled()
+      expect(pushes()).toEqual([])
+    })
+
+    it.each([
+      ['the web', false],
+      ['a desktop that is not a Mac', true],
+    ])('pushes nothing on %s', async (_name, desktop) => {
+      tauriMode.on = desktop
+      await started()
+      selectObject()
+      await settled()
+      expect(pushes(tauriCore.invoke)).toEqual([])
+      expect(pushes()).toEqual([])
+    })
+  })
+
+  it('badges a plugin’s history entry with its name', async () => {
+    mockScene.history_entries_json = () =>
+      JSON.stringify({
+        undo: [{ label: 'Wombat edit', origin: { connection: `plugin:${ID}` }, bookkeeping: false }],
+        redo: [],
+        savedDepth: null,
+      })
+    await started()
+    fireEvent.click(screen.getByRole('button', { name: /^changes$/i }))
+    const entry = await screen.findByText('Wombat edit')
+    const badge = within(entry.parentElement!).getByText('Example Menus')
+    expect(badge.getAttribute('title')).toContain(ID)
+    expect(within(entry.parentElement!).queryByText('API')).toBeNull()
+  })
+})
+
+describe('App — the plugin host’s windows and toasts', () => {
+  const ID = 'com.example.windows'
+  type Options = {
+    toast(message: string, look?: { isError: boolean; actions?: { label: string; run(): void }[] }): void
+    onPluginWindows?(windows: unknown): void
+  }
+  let options: Options | null
+
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    vi.clearAllMocks()
+    localStorage.clear()
+    setTrayLayout(DEFAULT_TRAY_LAYOUT)
+    setShowWelcome(false)
+    options = null
+    pluginSeam.gateOff = false
+    pluginSeam.load = async () => (opts: unknown) => {
+      options = opts as Options
+      return () => {}
+    }
+  })
+  afterEach(() => {
+    pluginSeam.load = null
+  })
+
+  async function started(): Promise<Options> {
+    await renderAndLoad()
+    await waitFor(() => expect(options).not.toBeNull())
+    return options!
+  }
+
+  it('mounts the window layer over the viewport, gives the host each frame’s element, and reports close and Reload', async () => {
+    const host = await started()
+    const closeWindow = vi.fn()
+    const restartPlugin = vi.fn(() => new Promise<void>(() => {}))
+    const frames: HTMLElement[] = []
+    const store = createWindowStore({
+      contributions: createContributionStore(),
+      readFile: async () => new ArrayBuffer(0),
+      closeWindow,
+      restartPlugin,
+      createFrame: async (node) => {
+        frames.push(node)
+        return { port: {} as never, focused: () => false, blur: () => {}, remove: () => {} }
+      },
+      locale: () => 'en',
+      log: () => {},
+    })
+    act(() => host.onPluginWindows!(store.windows))
+    // Nothing is drawn, and nothing loaded, while no window is open.
+    expect(document.querySelector('[data-plugin-window]')).toBeNull()
+
+    const elsewhere = document.createElement('input')
+    document.body.appendChild(elsewhere)
+    elsewhere.focus()
+    const row = { plugin: ID, window: 'main', pluginName: 'Wombat List', title: 'Parts', state: 'starting' as const, blocked: null }
+    let opened!: Promise<unknown>
+    act(() => {
+      store.layer.show([row])
+      opened = store.openSurface({ plugin: ID, window: 'main', title: 'Parts' }, () => {})
+    })
+    await waitFor(() => expect(frames).toHaveLength(1))
+    await opened
+    const dialog = screen.getByRole('dialog', { name: /Wombat List/ })
+    expect(frames).toHaveLength(1)
+    expect(dialog.contains(frames[0])).toBe(true)
+    // The layer sits directly in the positioned box the viewport is in.
+    expect(dialog.parentElement!.style.position).toBe('relative')
+    // A window the person did not ask for takes no keys.
+    expect(document.activeElement).toBe(elsewhere)
+    act(() => store.layer.focus(ID, 'main'))
+    expect(document.activeElement).toBe(elsewhere)
+
+    act(() => store.layer.show([{ ...row, state: 'stopped' }]))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reload' }))
+    expect(restartPlugin).toHaveBeenCalledExactlyOnceWith(ID)
+    expect(within(dialog).getByRole('button', { name: 'Reload' })).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(closeWindow).toHaveBeenCalledExactlyOnceWith(ID, 'main')
+
+    act(() => host.onPluginWindows!(null))
+    expect(document.querySelector('[data-plugin-window]')).toBeNull()
+    elsewhere.remove()
+  })
+
+  it('a plugin’s toast carries the plugin’s name, and its words are not read as Hew’s', async () => {
+    const host = await started()
+    act(() => host.toast(...hostToast('kernel panic: unreachable', { from: 'Wombat List', kind: 'info' })))
+    const toast = screen.getByTestId('toast')
+    expect(toast).toHaveTextContent('Wombat List: kernel panic: unreachable')
+    // No crash banner.
+    expect(screen.queryByText(/A kernel error occurred/)).toBeNull()
+    expect(within(toast).queryByRole('button')).toBeNull()
+  })
+
+  it('the stopped plugin’s toast has Reload, which runs once', async () => {
+    const host = await started()
+    const run = vi.fn()
+    act(() => host.toast(...hostToast('Wombat List stopped working.', { kind: 'error', action: { label: 'Reload', run } })))
+    fireEvent.click(within(screen.getByTestId('toast')).getByRole('button', { name: 'Reload' }))
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('toast')).toBeNull()
   })
 })

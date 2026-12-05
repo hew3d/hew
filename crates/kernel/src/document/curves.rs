@@ -190,7 +190,12 @@ impl ReshapeSpec {
             ReshapeSpec::PushPullWithBlends(face, distance) => Ok(ReshapeOutput {
                 after: obj
                     .push_pull_with_blends(*face, *distance)
-                    .map_err(DocumentError::Blend)?,
+                    .map_err(|e| match e {
+                        crate::blend::NeighborPushError::Blend(b) => DocumentError::Blend(b),
+                        crate::blend::NeighborPushError::Push(p) => {
+                            DocumentError::Op(crate::history::KernelOpError::PushPull(p))
+                        }
+                    })?,
                 pieces: Vec::new(),
                 report: ReshapeReport::None,
             }),
@@ -215,6 +220,77 @@ impl ReshapeSpec {
             ReshapeSpec::RemoveBlend(_) => "Remove Fillet",
             ReshapeSpec::ResizeBlend(..) => "Resize Fillet",
             ReshapeSpec::PushPullBlend(..) | ReshapeSpec::PushPullWithBlends(..) => "Push/Pull",
+        }
+    }
+}
+
+/// Where the object of a [`Document::push_pull_near_blend`] lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushSite {
+    /// A world object (or a member of the open explode or group session).
+    World,
+    /// A direct member of `component`'s definition.
+    Definition {
+        /// The definition that owns the object.
+        component: ComponentId,
+    },
+}
+
+/// What a Push/Pull did about the blends at a face.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlendPush {
+    /// The face is a blend facet: the blend was resized or removed.
+    Edited(DocChange),
+    /// The face borders a blend: the push ran and the blends were rebuilt.
+    Carried(DocChange),
+    /// No blend at or beside the face. Nothing changed.
+    NoBlend,
+    /// The face borders a blend and the blend-aware push failed. Nothing
+    /// changed; the caller runs the plain push, and if that refuses too,
+    /// reports this cause instead only when
+    /// [`DocumentError::replaces_plain_push_refusal`] says so.
+    Fallback(DocumentError),
+}
+
+impl DocumentError {
+    /// Whether this cause of a [`BlendPush::Fallback`] replaces the plain
+    /// push's refusal when the plain push then refuses too: only a blend
+    /// refusal that names what stood in the way of this move (a size that
+    /// no longer fits, a profile too wide, an obstruction, a corner or
+    /// faces the blend cannot meet, a later blend that cannot follow, a
+    /// stop off its chain, an edge that became concave or smooth). Any
+    /// other blend refusal (a blend that was already ordinary geometry or
+    /// is gone, an edge the engine does not take, whose words speak of
+    /// resizing a facet, a malformed spec, a kernel fault) and any refusal
+    /// that is not a blend's say nothing about it, so the plain refusal
+    /// stands. Every caller of [`Document::push_pull_near_blend`] follows
+    /// this one rule.
+    pub fn replaces_plain_push_refusal(&self) -> bool {
+        let DocumentError::Blend(e) = self else {
+            return false;
+        };
+        // No wildcard: a new refusal is placed here on purpose.
+        match e {
+            BlendError::RadiusTooLarge { .. }
+            | BlendError::ProfileTooWide { .. }
+            | BlendError::Obstructed { .. }
+            | BlendError::UnsupportedVertex { .. }
+            | BlendError::BlendFacesFlush { .. }
+            | BlendError::DependentBlend
+            | BlendError::StopOutOfRange
+            | BlendError::ProfileNeedsConvexEdge
+            | BlendError::EdgeIsSmooth => true,
+            BlendError::UnknownEdge
+            | BlendError::EmptySpec
+            | BlendError::BlendNeedsSolid
+            | BlendError::UnsupportedEdge
+            | BlendError::BullnoseNeedsParallelSides
+            | BlendError::InvalidProfile
+            | BlendError::SegmentsOutOfRange { .. }
+            | BlendError::NonUniformInstance
+            | BlendError::BlendModified
+            | BlendError::UnknownBlend
+            | BlendError::BlendDegenerate => false,
         }
     }
 }
@@ -471,8 +547,9 @@ impl Document {
         })
     }
 
-    /// Push/Pull on a blend face (WP08 §5.1): resizes the blend; pulled to
-    /// or past the sharp edge, removes it. One undo step.
+    /// Push/Pull on a blend face (WP08 §5.1): resizes the blend; pulled so
+    /// far that less than [`crate::tol::BLEND_KEEP_MIN`] of it would be
+    /// left, removes it. One undo step.
     ///
     /// # Errors
     /// The gate's errors; `Blend(..)`.
@@ -501,6 +578,101 @@ impl Document {
     ) -> Result<DocChange, DocumentError> {
         self.reshape(object, ReshapeSpec::PushPullWithBlends(face, distance))
             .map(|(_, c)| c)
+    }
+
+    /// The one routing decision of a Push/Pull near a blend: a blend facet
+    /// is resized or removed, a face beside a blend is pushed with the
+    /// blend carried along, and anything else is left to the plain push.
+    /// `distance` is in the object's own units. See [`BlendPush`] for what
+    /// each outcome promises.
+    ///
+    /// # Errors
+    /// The plain push's gates (unknown, hidden, frozen or locked object, an
+    /// object that is not a direct member of the named component, a
+    /// definition on loan). After them a face that is not the object's, or
+    /// that has no blend at or beside it, is `NoBlend` whatever the
+    /// distance, so the plain push answers with its own refusals
+    /// (`UnknownFace`, `ObjectNotSolid`, `DistanceTooSmall`). Only for a
+    /// face at or beside a blend: `Op(PushPull(DistanceTooSmall))` for a
+    /// distance that is not finite or smaller than
+    /// [`crate::tol::POINT_MERGE`] in size (the plain push's own line),
+    /// then a group-session scope refusal and any failure of a blend
+    /// facet's own edit. Nothing changes on `Err`.
+    pub fn push_pull_near_blend(
+        &mut self,
+        site: PushSite,
+        object: ObjectId,
+        face: FaceId,
+        distance: f64,
+    ) -> Result<BlendPush, DocumentError> {
+        // 1. The gates of the plain push at the same site, and only those:
+        //    a face with no blend must route exactly as before.
+        if let PushSite::Definition { component } = site {
+            match self.components.get(component) {
+                Some(c) if !c.hidden => {
+                    if !c.members.contains(&NodeId::Object(object)) {
+                        return Err(DocumentError::UnknownObject);
+                    }
+                }
+                _ => return Err(DocumentError::UnknownComponent),
+            }
+            // An on-loan definition's members are session world objects.
+            self.refuse_def_on_loan(component)?;
+        }
+        // The plain world push takes visible world objects only: a
+        // definition's member is not one (members on loan are). Either
+        // site refuses a hidden (deleted) object.
+        if !self
+            .objects
+            .get(object)
+            .is_some_and(|rec| !rec.hidden && (rec.is_world() || !matches!(site, PushSite::World)))
+        {
+            return Err(DocumentError::UnknownObject);
+        }
+        // A member of a frozen shape is frozen with it (OW-1).
+        self.refuse_frozen_object(object)?;
+        // 2. A face with no blend at or beside it (a stale face included)
+        //    is the plain push's, whatever the distance: the plain push
+        //    then answers with its own refusals, in its own order.
+        let obj = &self.objects[object].object;
+        if obj.faces().get(face).is_none() {
+            return Ok(BlendPush::NoBlend);
+        }
+        let facet = obj.blend_of_face(face).is_some();
+        if !facet && !obj.face_borders_blend(face) {
+            return Ok(BlendPush::NoBlend);
+        }
+        // 3. A distance that is a real move, on the plain push's own line.
+        if !distance.is_finite() || distance.abs() < crate::tol::POINT_MERGE {
+            return Err(DocumentError::Op(KernelOpError::PushPull(
+                crate::ops::PushPullError::DistanceTooSmall,
+            )));
+        }
+        // A blend was found: the reshape's own gate, the open session's
+        // scope included, now binds, as an error and never a fallback.
+        self.reshape_target(object)?;
+        // 4. A blend facet: resized or removed, and no fallback (a plain
+        //    push of a facet is a sloped lump).
+        if facet {
+            return self
+                .reshape(object, ReshapeSpec::PushPullBlend(face, distance))
+                .map(|(_, c)| BlendPush::Edited(c));
+        }
+        // 5. A neighbor face: the blends are carried, and drawings on the
+        //    face ride with it as on the plain push. Any failure leaves the
+        //    document as it was and is the caller's cue to push plainly.
+        let ride = match self.plan_face_ride(object, &KernelOp::PushPull { face, distance }) {
+            Ok(r) => r,
+            Err(e) => return Ok(BlendPush::Fallback(e)),
+        };
+        match self.reshape_riding(
+            object,
+            ReshapeSpec::PushPullWithBlends(face, distance),
+            ride,
+        ) {
+            Ok((_, c)) => Ok(BlendPush::Carried(c)),
+            Err(e) => Ok(BlendPush::Fallback(e)),
+        }
     }
 
     /// Paints every face of `face`'s logical face (WP08 §6) as one undo
@@ -714,6 +886,18 @@ impl Document {
         object: ObjectId,
         spec: ReshapeSpec,
     ) -> Result<(ReshapeReport, DocChange), DocumentError> {
+        self.reshape_riding(object, spec, None)
+    }
+
+    /// [`Document::reshape`], with the owned drawing `ride` planned for a
+    /// pushed face ([`Document::plan_face_ride`]) moved along in the same
+    /// undo step once the reshape succeeded.
+    fn reshape_riding(
+        &mut self,
+        object: ObjectId,
+        spec: ReshapeSpec,
+        ride: Option<FaceRide>,
+    ) -> Result<(ReshapeReport, DocChange), DocumentError> {
         self.reshape_target(object)?;
         let out = spec.run(&self.objects[object].object)?;
         let rec = &mut self.objects[object];
@@ -746,16 +930,22 @@ impl Document {
             }
             split_off.push(id);
         }
-        self.undo.push(DocAction::Reshaped {
-            object,
-            before,
-            spec,
-            split_off: split_off.clone(),
-            parent,
-        });
+        let (followups, ridden) = self.install_face_ride(object, ride);
+        self.push_with_followups(
+            DocAction::Reshaped {
+                object,
+                before,
+                spec,
+                split_off: split_off.clone(),
+                parent,
+            },
+            followups,
+        );
         self.commit_new_action();
         self.debug_validate();
-        Ok((out.report, self.repair_change(object, &split_off, parent)))
+        let mut change = self.repair_change(object, &split_off, parent);
+        change.sketches_touched = ridden;
+        Ok((out.report, change))
     }
 
     /// [`Document::reshape`] with the test spec, for the executable specs.

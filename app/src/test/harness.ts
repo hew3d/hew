@@ -208,6 +208,12 @@ export interface HewTestHarness {
    * distance to the point — the harness' stand-in for hovering them.
    */
   filletEdges(object: string, points: Vec3[], profileJson: string): number[]
+  /**
+   * `filletEdges` for `object`, a member of the definition `instance`
+   * places: `points` are in the definition's own frame and the profile's
+   * lengths in world meters (the kernel's in-component blend). One undo step.
+   */
+  filletEdgesInInstance(instance: string, object: string, points: Vec3[], profileJson: string): number[]
   /** The blends on `object`: `{id, kind, faces, size, intact}` rows. */
   blendFeatures(object: string): Array<{ id: number; kind: string; faces: string[]; size: number | null; intact: boolean }>
   /** One blend's row of `blendFeatures`, checking that blend alone; null
@@ -1433,6 +1439,49 @@ export function installTestHarness(deps: HarnessDeps): () => void {
     }
   }
 
+  function filletIn(instance: string | null, object: string, points: Vec3[], profileJson: string): number[] {
+    return act((s) => {
+      const oid = BigInt(object)
+      const edges: bigint[] = []
+      for (const p of points) {
+        let best: { d: number; edge: bigint } | null = null
+        for (const e of s.object_sharp_edges(oid)) {
+          const chain = s.logical_edge(oid, e, false)
+          let seg: Float32Array
+          try {
+            seg = chain.segments()
+          } finally {
+            chain.free()
+          }
+          const a: Vec3 = [seg[0], seg[1], seg[2]]
+          const b: Vec3 = [seg[3], seg[4], seg[5]]
+          const ab: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+          const l2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
+          const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / l2)) : 0
+          const d = Math.hypot(a[0] + ab[0] * t - p[0], a[1] + ab[1] * t - p[1], a[2] + ab[2] * t - p[2])
+          if (best === null || d < best.d) best = { d, edge: e }
+        }
+        if (best === null) throw new Error('filletEdges: the object has no sharp edge')
+        const chain = s.picked_edge(oid, best.edge, true)
+        try {
+          for (const e of chain.edges()) if (!edges.includes(e)) edges.push(e)
+        } finally {
+          chain.free()
+        }
+      }
+      const spec = JSON.stringify({ edges: edges.map(String), profile: JSON.parse(profileJson) })
+      const report =
+        instance === null
+          ? s.blend_edges(oid, spec)
+          : s.blend_edges_in_component(BigInt(instance), oid, spec)
+      try {
+        return Array.from(report.blend_ids())
+      } finally {
+        report.free()
+      }
+    })
+  }
+
   // The kernel's "no/clear material" sentinel is u64::MAX (see paint_face /
   // set_object_material in wasm-api). Map the harness's `null` to it.
   const MATERIAL_NONE = (1n << 64n) - 1n
@@ -1729,44 +1778,10 @@ export function installTestHarness(deps: HarnessDeps): () => void {
       act((s) => s.push_pull(BigInt(object), BigInt(face), distance))
     },
 
-    filletEdges: (object, points, profileJson) =>
-      act((s) => {
-        const oid = BigInt(object)
-        const edges: bigint[] = []
-        for (const p of points) {
-          let best: { d: number; edge: bigint } | null = null
-          for (const e of s.object_sharp_edges(oid)) {
-            const chain = s.logical_edge(oid, e, false)
-            let seg: Float32Array
-            try {
-              seg = chain.segments()
-            } finally {
-              chain.free()
-            }
-            const a: Vec3 = [seg[0], seg[1], seg[2]]
-            const b: Vec3 = [seg[3], seg[4], seg[5]]
-            const ab: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-            const l2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
-            const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / l2)) : 0
-            const d = Math.hypot(a[0] + ab[0] * t - p[0], a[1] + ab[1] * t - p[1], a[2] + ab[2] * t - p[2])
-            if (best === null || d < best.d) best = { d, edge: e }
-          }
-          if (best === null) throw new Error('filletEdges: the object has no sharp edge')
-          const chain = s.picked_edge(oid, best.edge, true)
-          try {
-            for (const e of chain.edges()) if (!edges.includes(e)) edges.push(e)
-          } finally {
-            chain.free()
-          }
-        }
-        const spec = JSON.stringify({ edges: edges.map(String), profile: JSON.parse(profileJson) })
-        const report = s.blend_edges(oid, spec)
-        try {
-          return Array.from(report.blend_ids())
-        } finally {
-          report.free()
-        }
-      }),
+    filletEdges: (object, points, profileJson) => filletIn(null, object, points, profileJson),
+
+    filletEdgesInInstance: (instance, object, points, profileJson) =>
+      filletIn(instance, object, points, profileJson),
 
     blendFeatures: (object) => query((s) => JSON.parse(s.blend_features_json(BigInt(object)))),
     blendFeature: (object, id) => query((s) => JSON.parse(s.blend_feature_json(BigInt(object), id))),

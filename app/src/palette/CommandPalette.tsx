@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { TOOL_ICON_SVG } from '../tools/toolIcons'
 import { InlineIcon } from '../panels/InlineIcon'
+import { ExtraIcon } from '../panels/ExtraIcon'
 import boltSvg from '@material-symbols/svg-400/outlined/bolt.svg?raw'
 import { paletteEntries, paletteShortcut, type PaletteEntry, type PaletteGate, type PaletteGroup } from './registry'
 import { rankEntries } from './search'
@@ -37,17 +38,20 @@ export interface CommandPaletteProps {
   /** Query pre-filled when the palette opens (Help ▸ Search hands its typed
    * text over). Empty/omitted = the usual clean slate. */
   initialQuery?: string
+  /** The heading of the `Extra` group, drawn last. */
+  extraGroupTitle?: string
 }
 
 // oxlint-disable-next-line lingui/no-unlocalized-strings -- group IDs; the header text is resolved by groupTitle()
-const GROUP_ORDER: PaletteGroup[] = ['Tools', 'Actions', 'Model', 'Library']
+const GROUP_ORDER: PaletteGroup[] = ['Tools', 'Actions', 'Model', 'Library', 'Extra']
 
 function RowIcon({ entry }: { entry: PaletteEntry }) {
+  if (entry.group === 'Extra' || entry.icon !== undefined) return <ExtraIcon icon={entry.icon ?? null} size={17} />
   const raw = entry.toolName === undefined ? boltSvg : TOOL_ICON_SVG[entry.toolName]
   return <InlineIcon svg={raw ?? boltSvg} size={17} />
 }
 
-export function CommandPalette({ open, onClose, onRun, extraEntries, gates, initialQuery }: CommandPaletteProps) {
+export function CommandPalette({ open, onClose, onRun, extraEntries, gates, initialQuery, extraGroupTitle }: CommandPaletteProps) {
   const { t, i18n } = useLingui()
   // Re-render on a keymap change so the shortcuts shown stay true.
   useKeymap()
@@ -191,6 +195,8 @@ export function CommandPalette({ open, onClose, onRun, extraEntries, gates, init
         return t`Model`
       case 'Library':
         return t`Library`
+      case 'Extra':
+        return extraGroupTitle ?? ''
     }
   }
   const recentLabels = recentIds
@@ -356,6 +362,24 @@ export function CommandPalette({ open, onClose, onRun, extraEntries, gates, init
                         {entry.description}
                       </div>
                     </div>
+                    {entry.chip !== undefined && (
+                      <span
+                        style={{
+                          fontSize: 'var(--font-size-palette-desc)',
+                          color: 'var(--text-muted)',
+                          border: '1px solid var(--border-hairline)',
+                          borderRadius: 'var(--radius-kbd)',
+                          paddingBlock: '1px',
+                          paddingInline: '6px',
+                          maxWidth: '40%',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {entry.chip}
+                      </span>
+                    )}
                     {disabled && (
                       <span
                         style={{

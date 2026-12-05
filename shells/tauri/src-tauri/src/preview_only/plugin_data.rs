@@ -840,6 +840,47 @@ pub fn bus_activity(
     Ok(serde_json::json!({ "entries": entries }))
 }
 
+/// The most console lines `hew.plugin.console` answers, and the most it
+/// answers when not told ([`DEFAULT_CONSOLE_READ`]).
+pub const MAX_BUS_CONSOLE_LIMIT: usize = 500;
+
+/// `hew.plugin.console {id, limit?}` (live API, read-only): plugin `id`'s
+/// newest console lines as [`console_read`] gives them, as `{lines: [{at,
+/// level, text}]}`, newest first. `limit` is from 1 to
+/// [`MAX_BUS_CONSOLE_LIMIT`] and defaults to [`DEFAULT_CONSOLE_READ`].
+/// Refused `plugins_disabled` / `no_plugin_dir`, `invalid_params` (no id,
+/// not a plugin id, or a `limit` out of range), `not_installed`, and
+/// `storage_unreadable` / `installed_unreadable` / `io` when the lines or
+/// the record cannot be read.
+pub fn bus_console(
+    state: &PluginState,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, BusRefusal> {
+    let dir = state.dir().map_err(bus_refusal)?;
+    let id = bus_id(params, "hew.plugin.console")?;
+    let limit = bus_console_limit(params)?;
+    let _store = state.store_lock();
+    let lines = data::console_read(dir, id, limit).map_err(bus_install_error)?;
+    Ok(serde_json::json!({ "lines": lines }))
+}
+
+/// `limit` as `hew.plugin.console` takes it: absent, or 1 to 500.
+fn bus_console_limit(params: &serde_json::Value) -> Result<usize, BusRefusal> {
+    match params.get("limit") {
+        None => Ok(DEFAULT_CONSOLE_READ),
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (1..=MAX_BUS_CONSOLE_LIMIT as u64).contains(n))
+            .map(|n| n as usize)
+            .ok_or_else(|| {
+                BusRefusal::new(
+                    "invalid_params",
+                    "hew.plugin.console takes a limit from 1 to 500.",
+                )
+            }),
+    }
+}
+
 /// `hew.plugin.reload {id}` (live API): asks every host to reload a
 /// developer-folder plugin, answering the change event to send
 /// (`plugins-dev-changed` with `manifest_changed: false`, which hosts

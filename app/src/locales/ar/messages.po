@@ -1655,6 +1655,10 @@ msgstr "العنوان:"
 msgid "Advanced"
 msgstr "متقدم"
 
+#: src/tools/pushPullBlendErrors.ts
+msgid "After that move, the fillet here would cut into other geometry. Try a shorter distance."
+msgstr ""
+
 #: src/viewport/InferenceTooltip.tsx
 msgid "Aligned"
 msgstr "محاذاة"
@@ -8534,6 +8538,10 @@ msgstr "دفع/سحب"
 msgid "Push/Pull"
 msgstr "دفع/سحب"
 
+#: src/tools/pushPullBlendErrors.ts
+msgid "Push/Pull can't resize this fillet shape. Change it with the Fillet tool."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first."
 msgstr "يحتاج دفع/سحب هنا إلى شكل مرسوم على الوجه. ارسم محيطًا مغلقًا على الوجه أولًا."
@@ -11186,6 +11194,14 @@ msgstr "الحواف حول هذه الفتحة تتفرع في أكثر من ا
 #: src/io/webFileHost.ts
 msgid "The file name must end in {ext}."
 msgstr "يجب أن ينتهي اسم الملف بـ {ext}."
+
+#: src/tools/pushPullBlendErrors.ts
+msgid "The fillet here can't be rebuilt after that move."
+msgstr ""
+
+#: src/tools/pushPullBlendErrors.ts
+msgid "The fillet here doesn't fit after that move. Try a shorter distance."
+msgstr ""
 
 #: src/kernelErrorCopy/blend.ts
 msgid "The fillet would cut into other geometry."

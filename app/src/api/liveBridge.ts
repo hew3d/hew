@@ -71,6 +71,7 @@ import { pumpDocumentId, pumpEvents, registerBroadcastSink, registerEventSink, s
 import { forwardRouter, type ForwardReplyJson, type ForwardRouter } from './forwardRouter'
 import { abortCompound, beginCompound, endCompound, type OpenCompound } from './hostCompounds'
 import { behaviorEnabled } from '../preview'
+import { PURE_READ_METHODS } from './pureReads.gen'
 
 /** What a webview-side live operation answers (`hew://api-op-reply`'s body
  * beside its `opId`). `refusal` names a typed API refusal the shell turns
@@ -80,6 +81,8 @@ export interface LiveOpOutcome {
   ok: boolean
   refusal?: string
   message?: string
+  /** The refusal's `detail` (`generation_moved`'s `{expected, actual}`). */
+  detail?: Record<string, unknown>
   afterReply?: () => Promise<void>
 }
 
@@ -197,6 +200,11 @@ export interface LiveBridgeDeps {
   /** How many crumbs the window has open: session frames plus in-context
    * entries. `exit_context` pops to one fewer. */
   contextDepth?: () => number
+  /** Whether a `.skp` open is still building the document, a few steps at a
+   * time. The Scene is not busy then, so a dispatched save would serialize
+   * half a document: every frame that saves is refused `document_busy`
+   * (`openingSaveReply`). Optional; App.tsx wires it. */
+  isOpeningDocument?: () => boolean
   /** A dispatch wrote something undo history does not hold, so the document
    * is unsaved whatever the kernel's saved mark says
    * (`watchUnrecordedWrites`). Optional; App.tsx wires it. */
@@ -245,6 +253,19 @@ function frameCommands(frame: string): { method?: unknown; params?: unknown }[] 
   } catch {
     return []
   }
+}
+
+/**
+ * The refusal of a frame that saves while a `.skp` open is still building the
+ * document (`LiveBridgeDeps.isOpeningDocument`): the bare `hew.doc.save`, or
+ * a `hew.doc.transact` that holds one. `null` for any other frame, which is
+ * dispatched as usual; a `reply` of undefined is a refused notification.
+ */
+export function openingSaveReply(deps: LiveBridgeDeps, frame: string): { reply: string | undefined } | null {
+  if (deps.isOpeningDocument?.() !== true) return null
+  if (!frameCommands(frame).some((c) => c.method === 'hew.doc.save')) return null
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- refusal text for the developer API, which stays English
+  return { reply: refusedFrame(frame, 'hew.doc.save', 'document_busy', 'a .skp file is still opening', {}) }
 }
 
 /**
@@ -379,21 +400,37 @@ function replySucceeded(reply: string): boolean {
 
 /**
  * Whether a dispatched `frame`/`reply` pair warrants a viewport refresh:
- * the method wasn't one of the read-only ones above, AND the reply
- * actually succeeded (a refusal leaves the document byte-identical,
- * docs/agents/HEW_API.md §14 — refreshing after one would be pure waste). Pure
- * and exported for direct unit testing; malformed input on either side
- * (should not happen — both come from this module's own dispatch call)
- * conservatively answers false rather than guess.
+ * the method wasn't one of the read-only ones above, the frame is not a
+ * transaction of pure reads, AND the reply actually succeeded (a refusal
+ * leaves the document byte-identical, docs/agents/HEW_API.md §14 —
+ * refreshing after one would be pure waste). Pure and exported for direct
+ * unit testing; malformed input on either side (should not happen — both
+ * come from this module's own dispatch call) conservatively answers false
+ * rather than guess.
  */
 export function shouldRefreshAfterDispatch(scene: Scene, frame: string, reply: string): boolean {
-  return refreshesAfter(scene, frameMethod(frame), reply)
+  return refreshesAfter(scene, frameMethod(frame), frame, reply)
 }
 
-/** `shouldRefreshAfterDispatch` for a frame already read by `frameMethod`. */
-export function refreshesAfter(scene: Scene, method: string | undefined, reply: string): boolean {
+/** `shouldRefreshAfterDispatch` for a frame whose `method` `frameMethod`
+ * has already read. The one answer to this for the live bridge and the
+ * plugin host. */
+export function refreshesAfter(scene: Scene, method: string | undefined, frame: string, reply: string): boolean {
   if (method === undefined || !methodMutates(scene, method)) return false
-  return replySucceeded(reply)
+  if (!replySucceeded(reply)) return false
+  return !(method === 'hew.doc.transact' && runsOnlyPureReads(frame))
+}
+
+/**
+ * Whether every command a request frame runs is one the registry declares a
+ * pure read (`pureReads.gen.ts`): no document, selection, view, library,
+ * grant or connection effect. The registry says `hew.doc.transact` may
+ * mutate, whatever it holds; its commands decide. A name the list does not
+ * hold counts as one that may have an effect.
+ */
+function runsOnlyPureReads(frame: string): boolean {
+  const commands = frameCommands(frame)
+  return commands.length > 0 && commands.every((c) => typeof c.method === 'string' && PURE_READ_METHODS.has(c.method))
 }
 
 /** The method a request frame names, or undefined (malformed, a batch, or
@@ -1354,6 +1391,11 @@ export function installLiveBridge(deps: LiveBridgeDeps): () => void {
       if (!scene.busy()) flushQueue()
       return
     }
+    const opening = openingSaveReply(deps, frame)
+    if (opening !== null) {
+      if (opening.reply !== undefined) emitReply(connId, opening.reply)
+      return
+    }
     const method = frameMethod(frame)
     beforeDispatch(deps, scene, method)
     const noteUnrecorded = watchUnrecordedWrites(scene, frame)
@@ -1387,7 +1429,7 @@ export function installLiveBridge(deps: LiveBridgeDeps): () => void {
     const mutatedNow = (): boolean =>
       result.kind === 'pending'
         ? result.forward.mutating && replySucceeded(reply)
-        : result.dryRun !== true && refreshesAfter(scene, method, reply)
+        : result.dryRun !== true && refreshesAfter(scene, method, frame, reply)
     if (result.kind === 'reply' && isEnterFrame(frame) && replySucceeded(reply)) {
       // The one reply that waits for its directive: the window may decline
       // the entry, and the caller must hear that, not `{}`. Whatever throws

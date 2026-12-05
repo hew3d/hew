@@ -76,18 +76,18 @@ pub use axes::{AxesFrame, AxesFrameError};
 pub use blend::{BallAt, Bridge, StationRecord};
 pub use blend::{
     BlendError, BlendFeature, BlendLimit, BlendProfile, BlendReport, BlendSpec, BlendStops,
-    Convexity, CornerStyle, LimitFeature, ProfileSample, ProfileSeg, ProfileShape, RadiusHandle,
-    adjacency_builds_for_test, blend_feature_scans_for_test, blend_verifications_for_test,
-    bundled as bundled_profiles, chain_query_work_for_test, limit_attempts_for_test,
-    limit_probes_for_test, limit_searches_for_test, locate_work_for_test, same_geometry_for_test,
-    swept_balls_for_test, swept_rail_check_for_test,
+    Convexity, CornerStyle, LimitFeature, NeighborPushError, ProfileSample, ProfileSeg,
+    ProfileShape, RadiusHandle, adjacency_builds_for_test, blend_feature_scans_for_test,
+    blend_verifications_for_test, bundled as bundled_profiles, chain_query_work_for_test,
+    limit_attempts_for_test, limit_probes_for_test, limit_searches_for_test, locate_work_for_test,
+    same_geometry_for_test, swept_balls_for_test, swept_rail_check_for_test,
 };
 pub use camera::{CameraProjection, CameraState};
 pub use changes::{
     AttrChange, AttrScope, CHANGE_RING_CAP, ChangeKind, ChangeRecord, ChangeRef, ChangeSet,
 };
 pub use document::{
-    AttrTarget, Axis, CellDecline, CellDeclineReason, CellOutcome, CellScope, CellSeed,
+    AttrTarget, Axis, BlendPush, CellDecline, CellDeclineReason, CellOutcome, CellScope, CellSeed,
     ClosingEdge, CompoundMeta, CompoundOutcome, CompoundToken, DocChange, DocTransaction, Document,
     DocumentError, DraftCurveRun, DraftEdge, DraftRegion, DraftRegionWhy, DraftReport, DraftStore,
     DraftUnit, DrawingInsert, DrawnInsert, DrawnSource, EntityRef, FlipAbout, FollowMePath,
@@ -95,7 +95,7 @@ pub use document::{
     HistoryOrigin, IngestJob, IngestProgress, InsertOptions, InsertReport, LINKED_ATTR_KEY,
     LibraryProvenance, LinkPolicy, LinkedJoin, LinkedWrap, MAX_COMPONENT_DEPTH, MAX_OCCURRENCES,
     MaterialScope, NodeId, Occurrence, OpenEdges, PendingActionKind, PlaneListing, PlaneUnits,
-    PurgeReport, Remap, RenderRoot, WRAPPED_DEF_SID,
+    PurgeReport, PushSite, Remap, RenderRoot, WRAPPED_DEF_SID,
 };
 pub use document::{
     CONTENT_PRINT_SCHEME, LibraryLink, LibraryLinkState, LibraryPrints, LibraryStamp,

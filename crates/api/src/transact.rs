@@ -48,14 +48,17 @@ pub struct TxParams {
     pub dry_run: bool,
 }
 
-/// The commands that replace the document, which a compound abort cannot
-/// restore: refused `document_busy` while a compound is open
-/// (docs/agents/PLUGINS.md "Compounds").
-pub const DOCUMENT_REPLACING: &[&str] = &[
+/// The commands a compound must not race: the ones that replace the
+/// document, which a compound abort cannot restore, and the ones that write
+/// it out, which would persist a compound's half-made changes. Refused
+/// `document_busy` while a compound is open (docs/agents/PLUGINS.md
+/// "Compounds").
+pub const BUSY_WHILE_COMPOUND: &[&str] = &[
     "hew.doc.open",
     "hew.doc.new",
     "hew.doc.revert",
     "hew.doc.close",
+    "hew.doc.save",
 ];
 
 /// The `document_busy` refusal: a document-replacing command while a
@@ -135,7 +138,7 @@ pub fn run(
             && decl.class == CommandClass::Solitary
             && !decl.is_plugin()
         {
-            if doc.compound_open() && DOCUMENT_REPLACING.contains(&cmd.method.as_str()) {
+            if doc.compound_open() && BUSY_WHILE_COMPOUND.contains(&cmd.method.as_str()) {
                 return Err(TxError::Refused {
                     index: 0,
                     method: cmd.method.clone(),

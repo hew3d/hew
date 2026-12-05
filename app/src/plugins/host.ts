@@ -14,34 +14,76 @@
  * (`DevRequestNotice`) in a corner of this window, and tells the shell
  * that this window runs a host (`plugin_host_present`) from start to stop,
  * so the live API refuses `plugins_off` while no window does.
+ *
+ * A plugin's windows are drawn by the window's own layer (`PluginWindowLayer`,
+ * mounted by `App.tsx` from what `windowStore.ts` publishes), and each frame
+ * goes in the element that layer gives. Shop Mode has no layer and no
+ * windows. The form and web page sheets are drawn in both (`sheetLayer.tsx`).
  */
 
+import { i18n } from '@lingui/core'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { setForwardRouter } from '../api/forwardRouter'
+import type { ActionOutcome, ContributionsView, PluginToastLook, PluginUi, PluginWindows, SurfaceEdit, WhenAppState } from '../preview/pluginUiTypes'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import { isTauri } from '../io/fileHost'
 import * as LogStore from '../log/LogStore'
+import { dispatchForwardedKey } from '../keymap/forwarded'
+import { isMac, isWindows } from '../platform'
+import { readAppliedTheme } from '../theme/applyTheme'
 import * as kernelModule from '../wasm/pkg/wasm_api.js'
+import { createContributionStore } from './contributionStore'
+import { MAX_ICON_BYTES } from './contributionView'
 import { DevRequestNotice } from './DevRequestNotice'
-import { createPluginHost, type BlockReason, type ConsoleLine, type PluginHost, type RealmChannel, type RealmState, type ReportedState } from './hostCore'
+import { desktopPluginClipboard, desktopPluginFiles, type ShellInvoke } from './filesDesktop'
+import { webPluginClipboard, webPluginFiles } from './filesWeb'
+import {
+  createPluginHost,
+  type BlockReason,
+  type ConsoleLine,
+  type PluginHost,
+  type RealmChannel,
+  type RealmState,
+  type ReportedState,
+  type SurfaceChannel,
+  type SurfaceInfo,
+} from './hostCore'
 import { noteConsole, noteHostState, resetHostState } from './hostState'
+import { hostUnits } from './hostUnits'
 import { toPluginError } from './pluginError'
 import { pluginInstaller } from './installer'
-import { createRealmFrame } from './realm/frame'
+import { hostToast } from './pluginToast'
+import { createPluginUi } from './pluginUi'
+import { sweepPluginUiState } from './pluginUiState'
+import { createRealmFrame, createSurfaceFrame } from './realm/frame'
+import { createPluginSheets } from './sheetLayer'
+import { readThemeTokens } from './themeTokens'
 import { desktopStorage, webStorage } from './storageBackend'
 import { webGrantDecider } from './grantSheet'
 import { invokeShell, storeAccessForWindow, storeGrantDecider } from './storeAccess'
+import { createWindowStore } from './windowStore'
+import { allowPluginWindowsForSession, checkLinuxPreconnect, onPluginWindowsGate, windowGateFor, windowTier } from './windowsGate'
 
 export interface PluginHostOptions {
   bridge: LiveBridgeDeps
-  toast(message: string): void
+  /** A toast for a plugin; the message already carries its name. */
+  toast(message: string, look?: PluginToastLook): void
+  /** Given the plugin windows to draw when the host starts, and null when
+   *  it stops. Absent where there is no window layer. */
+  onPluginWindows?(windows: PluginWindows | null): void
   /** `'shop'` for Shop Mode: viewer grants, no permission requests, no
    *  desktop request notice. Absent in a document window. */
   platform?: 'shop'
   /** Where the test hooks (`plugins`) go: the window's harness object
    *  (Shop's `__hew_shop_test`). Absent: `window.__hew_test`. */
   harness?: Record<string, unknown> | null
+  /** Given the window's way to plugin menus and toolbars when the host
+   *  starts, and null when it stops. */
+  onPluginUi?(ui: PluginUi | null): void
+  /** Given the host's `surfaceEdit` when it starts, and null when it
+   *  stops: what a native Edit menu command asks first. */
+  onSurfaceEdit?(edit: SurfaceEdit | null): void
 }
 
 /** What the test harness can do with the host. */
@@ -53,17 +95,43 @@ export interface PluginTestHooks {
   /** Why each `blocked` plugin is (`states()` says `blocked`). */
   reasons(): Record<string, BlockReason>
   /** Stands in for a person's act in plugin `id`'s own UI: for a few
-   *  seconds the plugin may ask for an optional permission, once. Nothing
-   *  else sets it until plugins have UI of their own. */
+   *  seconds the plugin may ask for an optional permission, once. A click
+   *  on one of its actions does the same (`PluginUi.run`). */
   activate(id: string): void
   /** The plugins a listener connection is open for. */
   listening(): string[]
+  /** Opens plugin `id`'s window `window`, as `hew.ui.open` does. */
+  openWindow(id: string, window: string, params?: unknown): Promise<void>
+  /** The ids of plugin `id`'s open windows. */
+  openWindows(id: string): string[]
+  /** A native Edit menu command `command` arriving now, as the desktop's
+   *  menu would send it, with the clipboard holding `clipboardText`:
+   *  whether a plugin window took it (`PluginHost.surfaceEdit`). */
+  surfaceEdit(command: string, clipboardText: string | null): boolean
+  /** The view of contributed menus and toolbars this window last asked its
+   *  UI for, or null before it asked. */
+  contributions(): ContributionsView | null
+  /** Runs an item as a click on it would, with the window state of that
+   *  view; `disabled` before there is one. */
+  runItem(id: string): Promise<ActionOutcome>
+  /** Turns plugin windows on for this session on every tier, whatever
+   *  the tier's constant says (`windowsGate.ts`). Present only in a
+   *  test-hook build (`VITE_HEW_TEST=1`, or the dev server). */
+  allowPluginWindows?(): void
+  /** The same call under the name the Windows gate run of R43 uses. */
+  allowWindowsOnWindows?(): void
 }
 
 function grantJson(id: string, document: string, namesJson: string, viewer: boolean): string {
   const fn = (kernelModule as unknown as Record<string, unknown>).plugin_grant_json
   if (typeof fn !== 'function') throw new Error('this kernel cannot grant plugins')
   return (fn as (a: string, b: string, c: string, d: boolean) => string)(id, document, namesJson, viewer)
+}
+
+/** `invoke` with what a raw body takes beside its arguments. */
+const invokeRaw: ShellInvoke = async (command, args, options) => {
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke(command, args, options)
 }
 
 function mountPoint(): HTMLElement {
@@ -74,6 +142,18 @@ function mountPoint(): HTMLElement {
   return mount
 }
 
+async function openSurface(node: HTMLElement, info: SurfaceInfo, onLoadAgain: () => void): Promise<SurfaceChannel> {
+  const frame = await createSurfaceFrame(node, { handshakeMs: 5_000, title: info.title, onLoadAgain })
+  return {
+    port: frame.port,
+    focused: () => frame.focused(),
+    blur: () => frame.blur(),
+    onFocusEnter: (fn) => frame.onFocusEnter(fn),
+    restoreFocus: () => frame.restoreFocus(),
+    remove: (refocus) => frame.remove(refocus),
+  }
+}
+
 async function openRealm(mount: HTMLElement, main: ArrayBuffer, onNavigate: () => void): Promise<RealmChannel> {
   const frame = await createRealmFrame(mount, { handshakeMs: 5_000, onNavigate })
   const channel = new MessageChannel()
@@ -82,6 +162,20 @@ async function openRealm(mount: HTMLElement, main: ArrayBuffer, onNavigate: () =
     control: frame.control,
     port: channel.port1,
     remove: () => frame.remove(),
+  }
+}
+
+/** Calls `listener` when the theme applied to the page changes (the app
+ *  root's `data-theme`, which also follows the system under Auto), and when
+ *  the language does (the font tokens follow it). */
+export function onThemeChange(listener: () => void, root: HTMLElement = document.documentElement): () => void {
+  const observer = new MutationObserver(() => listener())
+  // `lang` is set after the language's own notice (`i18n/activate.ts`).
+  observer.observe(root, { attributes: true, attributeFilter: ['data-theme', 'lang'] })
+  const stopLocale = i18n.on('change', () => listener())
+  return () => {
+    observer.disconnect()
+    stopLocale()
   }
 }
 
@@ -136,10 +230,33 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
   const store = storeAccessForWindow()
   const shell = isTauri ? shellRecorder() : null
   const platform = opts.platform ?? (isTauri ? 'desktop' : 'web')
+  // Each tier reads its own gate (CB-RULINGS R43, R45); Shop refuses every
+  // window anyway.
+  const tier = platform === 'shop' ? null : windowTier(platform, { isMac, isWindows })
+  const windowGate = tier === null ? undefined : windowGateFor(tier)
+  // R45: on the Linux desktop windows stay shut until the shell says link
+  // preconnect is off in this webview.
+  if (tier === 'linux-desktop' && isTauri) void checkLinuxPreconnect((command) => invokeShell(command))
   // Who puts a plugin's request to the person: the shell's own
   // confirmation on the desktop, the page's sheet on the web, nobody on
   // Shop (which refuses every request first).
   const grants = platform === 'desktop' ? storeGrantDecider(store) : platform === 'web' ? webGrantDecider : undefined
+  const contributions = createContributionStore()
+  const sheetLayer = createPluginSheets()
+  // Shop refuses every window, so it has nothing to draw one with.
+  const windowStore =
+    platform === 'shop'
+      ? null
+      : createWindowStore({
+          contributions,
+          // Only the plugin's title icon is read through this.
+          readFile: (id, path) => store.readFile(id, path, MAX_ICON_BYTES),
+          closeWindow: (id, window) => host.closeWindow(id, window, 'user'),
+          restartPlugin: (id) => host.restartPlugin(id),
+          createFrame: openSurface,
+          locale: () => document.documentElement.lang || navigator.language || 'en',
+          log: (message) => LogStore.log.warn('plugins', message),
+        })
   const host: PluginHost = createPluginHost({
     scene: () => opts.bridge.getScene(),
     bridge: opts.bridge,
@@ -147,9 +264,22 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
     store,
     ...(grants === undefined ? {} : { grants }),
     storage: isTauri ? desktopStorage(invokeShell) : webStorage(),
+    contributions,
+    sweepUiState: sweepPluginUiState,
     grantJson,
     openRealm: (main, onNavigate) => openRealm(mount, main, onNavigate),
-    toast: (message) => opts.toast(message),
+    ...(windowStore === null ? {} : { openSurface: windowStore.openSurface, windowLayer: windowStore.layer }),
+    ...(windowGate === undefined ? {} : { windowGate }),
+    sheets: sheetLayer.sheets,
+    // Shop's grant refuses every file and clipboard call before these.
+    files: isTauri ? desktopPluginFiles(invokeRaw) : webPluginFiles(),
+    clipboard: isTauri ? desktopPluginClipboard(invokeRaw) : webPluginClipboard(),
+    ...hostUnits(),
+    themeTokens: () => readThemeTokens(),
+    onThemeChange,
+    isMac,
+    forwardKey: (key, options) => void dispatchForwardedKey(key, options),
+    toast: (message, options) => opts.toast(...hostToast(message, options)),
     report(id, state, reason) {
       noteHostState(id, state, reason)
       return shell?.report(id, state, reason)
@@ -160,10 +290,33 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
     },
     log: (level, message) => LogStore.log[level]('plugins', message),
     locale: () => document.documentElement.lang || navigator.language || 'en',
-    theme: () => (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'),
+    theme: () => readAppliedTheme(),
   })
   setForwardRouter(host)
+  if (windowStore !== null) opts.onPluginWindows?.(windowStore.windows)
   void host.sync()
+  const plainUi = createPluginUi({
+    store: contributions,
+    host,
+    ...(windowGate === undefined ? {} : { noWindows: { now: () => !windowGate.pluginWindows(), subscribe: onPluginWindowsGate } }),
+  })
+  // A click on a plugin's item is the person's own: a window it opens or
+  // brings forward takes the keyboard.
+  const ui: PluginUi = {
+    ...plainUi,
+    run: (itemId, app) => (windowStore === null ? plainUi.run(itemId, app) : windowStore.byUser(() => plainUi.run(itemId, app))),
+  }
+  // What the window was last given, for the test hooks.
+  let drawn: { app: WhenAppState; view: ContributionsView } | null = null
+  opts.onPluginUi?.({
+    ...ui,
+    view(input) {
+      const view = ui.view(input)
+      drawn = { app: input.app, view }
+      return view
+    },
+  })
+  opts.onSurfaceEdit?.((command, readClipboard) => host.surfaceEdit(command, readClipboard))
 
   const harness = opts.harness !== undefined ? opts.harness : (window as { __hew_test?: Record<string, unknown> }).__hew_test
   let testConn: number | null = null
@@ -186,6 +339,18 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
       reasons: () => host.reasons(),
       activate: (id) => host.noteUserActivation(id),
       listening: () => host.listening(),
+      openWindow: (id, window, params) => host.openWindow(id, window, params),
+      openWindows: (id) => host.openWindows(id),
+      surfaceEdit: (command, clipboardText) => host.surfaceEdit(command, async () => clipboardText),
+      contributions: () => drawn?.view ?? null,
+      runItem: async (id) => (drawn === null ? 'disabled' : ui.run(id, drawn.app)),
+    }
+    // The Windows gate run needs plugin windows before they are on
+    // (CB-RULINGS R43): a test-hook build alone can turn them on for the
+    // session. An ordinary build has neither the harness nor this.
+    if (import.meta.env.DEV || import.meta.env.VITE_HEW_TEST === '1') {
+      hooks.allowPluginWindows = allowPluginWindowsForSession
+      hooks.allowWindowsOnWindows = allowPluginWindowsForSession
     }
     harness.plugins = hooks
   }
@@ -205,8 +370,13 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
   }
 
   return () => {
+    opts.onPluginUi?.(null)
+    opts.onSurfaceEdit?.(null)
     stopNotice?.()
+    opts.onPluginWindows?.(null)
     host.dispose()
+    windowStore?.dispose()
+    sheetLayer.dispose()
     setForwardRouter(null)
     if (typeof harness === 'object' && harness !== null) delete harness.plugins
     if (testConn !== null) opts.bridge.getScene()?.api_connection_close(testConn)

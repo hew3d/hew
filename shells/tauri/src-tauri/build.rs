@@ -20,6 +20,27 @@ fn main() {
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", hash.display()));
         println!("cargo::rustc-env=HEW_PLUGIN_BOOT_HASH={}", text.trim());
     }
+    // The B2 probe build of the plugin bridge test
+    // (plugins/examples/hostile/surface-bridge/README.md) leaves the
+    // all-frames guard out, so the barriers under it can be measured alone.
+    // Only a debug, test-mode preview build may: an ordinary preview build,
+    // and every release build, always carries it.
+    println!("cargo::rustc-check-cfg=cfg(hew_no_frame_guard)");
+    println!("cargo::rerun-if-env-changed=HEW_PROBE_NO_FRAME_GUARD");
+    println!("cargo::rerun-if-env-changed=VITE_HEW_TEST");
+    if std::env::var_os("HEW_PROBE_NO_FRAME_GUARD").is_some_and(|v| v == "1") {
+        let debug = std::env::var("PROFILE").is_ok_and(|p| p == "debug");
+        let test = std::env::var_os("VITE_HEW_TEST").is_some_and(|v| v == "1");
+        if !(preview && debug && test) {
+            panic!(
+                "HEW_PROBE_NO_FRAME_GUARD=1 is for the B2 probe build only \
+                 (`pnpm --dir shells/tauri e2e:build:probe-unguarded`): it needs \
+                 HEW_PREVIEW=1, VITE_HEW_TEST=1 and a debug build"
+            );
+        }
+        println!("cargo::rustc-cfg=hew_no_frame_guard");
+        println!("cargo::warning=the plugin frame guard is left out of this build (HEW_PROBE_NO_FRAME_GUARD=1, the B2 probe build)");
+    }
     // The in-app updater runs in a production build with the `updater`
     // feature, and never in a preview build: the one update feed is the
     // production `latest.json`, and a preview install must not replace

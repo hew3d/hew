@@ -377,6 +377,36 @@ impl Scene {
             .map_err(|e| ApiError::new("GRANT", e.name()))
     }
 
+    /// Opens a read scope on a connection (`api::Connection::begin_read_scope`):
+    /// until the matching [`Scene::api_connection_end_read_scope`], every
+    /// call on it that would change the document model is refused
+    /// `read_only_forward` (saving, export, selection and view commands are
+    /// not document-model changes and pass). A plugin host holds one on the
+    /// plugin's own connection while a read-only command of the plugin is
+    /// open and no mutating one is. Scopes nest; closing the connection
+    /// takes them with it. Refuses `READ_SCOPE` for an unknown connection.
+    /// Runs while a compound holds the document (it touches only the
+    /// connection).
+    pub fn api_connection_begin_read_scope(&mut self, conn_id: u32) -> Result<(), ApiError> {
+        let Some(conn) = self.api_connections.get_mut(&conn_id) else {
+            return Err(ApiError::new("READ_SCOPE", "unknown API connection"));
+        };
+        conn.begin_read_scope();
+        Ok(())
+    }
+
+    /// Closes one read scope [`Scene::api_connection_begin_read_scope`]
+    /// opened on a connection; an extra close does nothing. Refuses
+    /// `READ_SCOPE` for an unknown connection. Runs while a compound holds
+    /// the document.
+    pub fn api_connection_end_read_scope(&mut self, conn_id: u32) -> Result<(), ApiError> {
+        let Some(conn) = self.api_connections.get_mut(&conn_id) else {
+            return Err(ApiError::new("READ_SCOPE", "unknown API connection"));
+        };
+        conn.end_read_scope();
+        Ok(())
+    }
+
     /// The host reports a plugin's state; the next [`Scene::drain_events`]
     /// sends `plugin_state` `{plugin, state, detail?}` to every connection
     /// subscribed to it. `id` must follow the plugin id grammar
@@ -412,6 +442,45 @@ impl Scene {
         }
         self.pending_host_events
             .push(("plugin_state".to_string(), params));
+        Ok(())
+    }
+
+    /// The host reports what happened to one of plugin `plugin`'s windows;
+    /// the next [`Scene::drain_events`] sends it to that plugin's own
+    /// subscribed connections and to first-party ones, never to another
+    /// plugin. `event` is `window_closed` `{window, reason}`, with `reason`
+    /// one of `user` (the close button), `plugin` (`hew.ui.close`) or
+    /// `host`, or `surface_closed` `{window}` (Hew closed a page that
+    /// navigated away), which takes no reason. The host reports only while
+    /// the plugin is running. `plugin` must follow the plugin id grammar
+    /// (`MANIFEST_<NAME>` otherwise); an event, window id or reason outside
+    /// these is `PLUGIN_BAD_INPUT`. Nothing is queued on a refusal.
+    pub fn note_ui_event(
+        &mut self,
+        plugin: &str,
+        event: &str,
+        window: &str,
+        reason: Option<String>,
+    ) -> Result<(), ApiError> {
+        plugin_manifest::validate_plugin_id(plugin)
+            .map_err(|e| install_error(&InstallError::Manifest(e)))?;
+        if !plugin_manifest::contribution_id_ok(window) {
+            return Err(bad_input("window", "not a window id"));
+        }
+        let (name, params) = match (event, reason.as_deref()) {
+            ("window_closed", Some(reason @ ("user" | "plugin" | "host"))) => (
+                "window_closed",
+                serde_json::json!({ "window": window, "reason": reason }),
+            ),
+            ("window_closed", _) => return Err(bad_input("reason", "not a close reason")),
+            ("surface_closed", None) => ("surface_closed", serde_json::json!({ "window": window })),
+            ("surface_closed", Some(_)) => {
+                return Err(bad_input("reason", "surface_closed takes none"));
+            }
+            _ => return Err(bad_input("event", "not a window event")),
+        };
+        self.pending_ui_events
+            .push((plugin.to_string(), name, params));
         Ok(())
     }
 }
@@ -1210,5 +1279,192 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(plugin_states(&mut scene).len(), PLUGIN_STATES.len());
+    }
+
+    /// `(conn, method, params)` for every window event one drain sent, the
+    /// broadcast batch included (as connection 0).
+    fn window_events(scene: &mut Scene) -> Vec<(u64, String, Value)> {
+        let out: Value = serde_json::from_str(&scene.drain_events()).unwrap();
+        let mut got = Vec::new();
+        for batch in out.as_array().unwrap() {
+            for frame in batch["frames"].as_array().unwrap() {
+                let frame: Value = serde_json::from_str(frame.as_str().unwrap()).unwrap();
+                let method = frame["method"].as_str().unwrap().to_string();
+                if method.ends_with("_closed") && !method.contains("document") {
+                    got.push((
+                        batch["conn"].as_u64().unwrap_or(0),
+                        method,
+                        frame["params"].clone(),
+                    ));
+                }
+            }
+        }
+        got
+    }
+
+    fn subscribe_window_events(scene: &mut Scene, conn: u32) {
+        hello_attach(scene, conn);
+        let r = reply(
+            scene,
+            conn,
+            json!({"jsonrpc":"2.0","id":3,"method":"hew.event.subscribe",
+                   "params":{"events":["window_closed","surface_closed"]}}),
+        );
+        assert_eq!(
+            r["result"]["subscribed"],
+            json!(["surface_closed", "window_closed"]),
+            "{r}"
+        );
+    }
+
+    /// A window's events reach the plugin that owns it and first-party
+    /// connections, never another plugin or a connected app, though every
+    /// grant may subscribe to the names.
+    #[test]
+    fn a_window_event_reaches_only_its_owner_and_first_party() {
+        let mut scene = Scene::new();
+        let first = scene.api_connection_open();
+        let open = |scene: &mut Scene, id: &str| {
+            let grant = plugin_grant_json(id, "doc_1", "[]", false).unwrap();
+            scene.api_plugin_connection_open(&grant).unwrap()
+        };
+        let owner = open(&mut scene, "com.example.web");
+        let other = open(&mut scene, "com.example.other");
+        let app_grant = serde_json::to_string(&api::Grant::connected_app(
+            "pair-1",
+            std::collections::BTreeSet::from([api::Permission::ModelRead]),
+        ))
+        .unwrap();
+        let app = scene.api_plugin_connection_open(&app_grant).unwrap();
+        for conn in [first, owner, other, app] {
+            subscribe_window_events(&mut scene, conn);
+        }
+        scene.drain_events();
+
+        scene
+            .note_ui_event("com.example.web", "surface_closed", "main", None)
+            .unwrap();
+        scene
+            .note_ui_event(
+                "com.example.web",
+                "window_closed",
+                "main",
+                Some("host".into()),
+            )
+            .unwrap();
+        let surface = (
+            "hew.event.surface_closed".to_string(),
+            json!({ "window": "main" }),
+        );
+        let window = (
+            "hew.event.window_closed".to_string(),
+            json!({ "window": "main", "reason": "host" }),
+        );
+        let expected: Vec<(u64, String, Value)> = [first, owner]
+            .into_iter()
+            .flat_map(|conn| {
+                [surface.clone(), window.clone()]
+                    .map(|(method, params)| (u64::from(conn), method, params))
+            })
+            .collect();
+        assert_eq!(window_events(&mut scene), expected);
+        assert!(window_events(&mut scene).is_empty(), "sent once");
+
+        // The other plugin's own window reaches it and not the first owner.
+        scene
+            .note_ui_event(
+                "com.example.other",
+                "window_closed",
+                "w",
+                Some("user".into()),
+            )
+            .unwrap();
+        let reached: Vec<u64> = window_events(&mut scene).iter().map(|e| e.0).collect();
+        assert_eq!(reached, vec![u64::from(first), u64::from(other)]);
+
+        // With no connection of the owner's, no plugin hears of it.
+        scene.api_connection_close(owner);
+        scene
+            .note_ui_event(
+                "com.example.web",
+                "window_closed",
+                "main",
+                Some("plugin".into()),
+            )
+            .unwrap();
+        let reached: Vec<u64> = window_events(&mut scene).iter().map(|e| e.0).collect();
+        assert_eq!(reached, vec![u64::from(first)]);
+    }
+
+    #[test]
+    fn a_window_event_refuses_bad_input_and_queues_nothing() {
+        let mut scene = Scene::new();
+        let conn = scene.api_connection_open();
+        subscribe_window_events(&mut scene, conn);
+        scene.drain_events();
+        for (id, event, window, reason, expected) in [
+            (
+                "../x",
+                "surface_closed",
+                "main",
+                None,
+                "MANIFEST_INVALID_PLUGIN_ID",
+            ),
+            (
+                "com.example.web",
+                "ui_cancel",
+                "main",
+                None,
+                "PLUGIN_BAD_INPUT",
+            ),
+            (
+                "com.example.web",
+                "plugin_state",
+                "main",
+                None,
+                "PLUGIN_BAD_INPUT",
+            ),
+            (
+                "com.example.web",
+                "window_closed",
+                "main",
+                None,
+                "PLUGIN_BAD_INPUT",
+            ),
+            (
+                "com.example.web",
+                "window_closed",
+                "main",
+                Some("crash"),
+                "PLUGIN_BAD_INPUT",
+            ),
+            (
+                "com.example.web",
+                "surface_closed",
+                "main",
+                Some("host"),
+                "PLUGIN_BAD_INPUT",
+            ),
+            (
+                "com.example.web",
+                "surface_closed",
+                "",
+                None,
+                "PLUGIN_BAD_INPUT",
+            ),
+            (
+                "com.example.web",
+                "surface_closed",
+                "Main",
+                None,
+                "PLUGIN_BAD_INPUT",
+            ),
+        ] {
+            let e = scene
+                .note_ui_event(id, event, window, reason.map(str::to_string))
+                .unwrap_err();
+            assert_eq!(code(e), expected, "{id} {event} {window} {reason:?}");
+        }
+        assert!(window_events(&mut scene).is_empty());
     }
 }

@@ -325,12 +325,14 @@ fn has_file(files: &BTreeMap<String, Vec<u8>>, rel: &str) -> bool {
 /// Builds a [`Package`] from files already read and named by package path
 /// (each one passed [`normalize_path`]): `hew-plugin.json` must be at the
 /// root (`manifest_missing`), be UTF-8, and parse
-/// ([`plugin_manifest::parse`]); `main`, `icon`, `agent.notes` must name
-/// files in the package and `locales.catalogs` a folder holding at least
-/// one (`manifest_file_missing`); at most [`MAX_PERMISSIONS`] permissions
+/// ([`plugin_manifest::parse`]); `main`, `icon`, `agent.notes`, every
+/// action icon and every window's `html` must name files in the package
+/// and `locales.catalogs` a folder holding at least one
+/// (`manifest_file_missing`); at most [`MAX_PERMISSIONS`] permissions
 /// are declared (`too_many_permissions`); `agent.notes` is at most
-/// [`plugin_manifest::MAX_AGENT_NOTES_BYTES`] (`package_too_large`). The
-/// entry count and total size are checked again here so the folder reader
+/// [`plugin_manifest::MAX_AGENT_NOTES_BYTES`] and an action icon at most
+/// [`plugin_manifest::MAX_ICON_BYTES`] (`package_too_large`). The entry
+/// count and total size are checked again here so the folder reader
 /// shares them.
 pub fn package_from_files(files: BTreeMap<String, Vec<u8>>) -> Result<Package, InstallError> {
     if files.len() > MAX_PACKAGE_ENTRIES
@@ -356,6 +358,15 @@ pub fn package_from_files(files: BTreeMap<String, Vec<u8>>) -> Result<Package, I
     let mut named: Vec<&str> = vec![manifest.main.as_str()];
     named.extend(manifest.icon.as_deref());
     named.extend(manifest.agent.as_ref().map(|a| a.notes.as_str()));
+    let action_icons: Vec<&str> = manifest
+        .contributes
+        .actions
+        .iter()
+        .filter_map(|a| a.icon.as_ref())
+        .flat_map(|i| i.paths())
+        .collect();
+    named.extend(&action_icons);
+    named.extend(manifest.contributes.windows.iter().map(|w| w.html.as_str()));
     for rel in named {
         if !has_file(&files, rel) {
             return Err(InstallError::ManifestFileMissing(rel.to_string()));
@@ -366,6 +377,13 @@ pub fn package_from_files(files: BTreeMap<String, Vec<u8>>) -> Result<Package, I
             .get(notes)
             .is_some_and(|f| f.len() > plugin_manifest::MAX_AGENT_NOTES_BYTES)
     {
+        return Err(InstallError::PackageTooLarge);
+    }
+    if action_icons.iter().any(|rel| {
+        files
+            .get(*rel)
+            .is_some_and(|f| f.len() > plugin_manifest::MAX_ICON_BYTES)
+    }) {
         return Err(InstallError::PackageTooLarge);
     }
     if let Some(locales) = &manifest.locales {

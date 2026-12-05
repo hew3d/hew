@@ -3,6 +3,7 @@
  * the record rules it mirrors from the desktop store, and what it refuses.
  */
 
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requiresPreview } from '../test/requiresPreview'
 import { FakeDir, linkedChannels } from '../test/opfsFake'
@@ -17,6 +18,7 @@ import {
   folderNameOk,
   makeWebPluginStore,
   packFolder,
+  pluginKey,
   recordFingerprint,
   rollbackFingerprint,
   storageDelete,
@@ -316,8 +318,8 @@ describe('on, off, uninstall', () => {
     const { root, keys, store } = setup()
     await install(store)
     await install(store, { id: 'com.example.one-more' })
-    keys.set('hew.plugin.com.example.one.prefs', 'x')
-    keys.set('hew.plugin.com.example.one-more.prefs', 'y')
+    keys.set('hew.plugin.com.example.one/prefs', 'x')
+    keys.set('hew.plugin.com.example.one-more/prefs', 'y')
     keys.set('hew.settings.units', 'z')
     const plugins = root.dirs.get('plugins')!
     const staging = await plugins.getDirectoryHandle('.staging', { create: true })
@@ -325,10 +327,60 @@ describe('on, off, uninstall', () => {
     await staging.getDirectoryHandle(`com.example.one-${token}`, { create: true })
     await staging.getDirectoryHandle(`com.example.one-more-${token}`, { create: true })
     await store.uninstall('com.example.one')
-    expect([...keys.keys()].sort()).toEqual(['hew.plugin.com.example.one-more.prefs', 'hew.settings.units'])
+    expect([...keys.keys()].sort()).toEqual(['hew.plugin.com.example.one-more/prefs', 'hew.settings.units'])
     expect(plugins.dirs.has('com.example.one')).toBe(false)
     expect([...staging.dirs.keys()]).toEqual([`com.example.one-more-${token}`])
     expect(await refusal(store.uninstall('com.example.one'))).toBe('not_installed')
+  })
+})
+
+describe('a plugin\'s localStorage keys', () => {
+  it('puts the id, a slash, and the rest percent-encoded', () => {
+    expect(pluginKey('com.example.one', 'prefs')).toBe('hew.plugin.com.example.one/prefs')
+    const rest = 'window/main panel?x=1&y=%2F#é'
+    expect(pluginKey('com.example.one', rest)).toBe(`hew.plugin.com.example.one/${encodeURIComponent(rest)}`)
+  })
+
+  it('cannot alias another plugin\'s key: one slash, which no id holds', () => {
+    const ids = ['com.example', 'com.example.one', 'com.example-one']
+    const rests = ['prefs', 'one.prefs', '.one/prefs', '/one/prefs', '-one/prefs', 'one%2Fprefs']
+    const made = ids.flatMap((id) => rests.map((rest) => pluginKey(id, rest)))
+    expect(new Set(made).size).toBe(made.length)
+    for (const id of ids) {
+      expect(validPluginId(id), id).toBe(true)
+      for (const rest of rests) {
+        const key = pluginKey(id, rest)
+        expect(key.split('/'), key).toHaveLength(2)
+        expect(key.split('/')[0]).toBe(`hew.plugin.${id}`)
+      }
+    }
+    expect(validPluginId('com.example/one')).toBe(false)
+  })
+
+  it('uninstalling com.example removes its keys and leaves com.example.one\'s', async () => {
+    const { keys, store } = setup()
+    await install(store, { id: 'com.example' })
+    await install(store, { id: 'com.example.one' })
+    // Written out, so the purge is held to the format whatever builds keys.
+    const gone = ['hew.plugin.com.example/prefs', 'hew.plugin.com.example/one.prefs', 'hew.plugin.com.example/one%2Fprefs']
+    const kept = ['hew.plugin.com.example.one/prefs', 'hew.plugin.com.example.one/window%2Fmain', 'hew.settings.units']
+    for (const k of [...gone, ...kept]) keys.set(k, 'x')
+    await store.uninstall('com.example')
+    expect([...keys.keys()].sort()).toEqual([...kept].sort())
+    // And the other way about.
+    await install(store, { id: 'com.example' })
+    for (const k of gone) keys.set(k, 'x')
+    await store.uninstall('com.example.one')
+    expect([...keys.keys()].sort()).toEqual([...gone, 'hew.settings.units'].sort())
+  })
+
+  it('is the storage row the preview registry lists', () => {
+    const registry = JSON.parse(readFileSync(new URL('../../../preview-features.json', import.meta.url), 'utf8')) as {
+      features: { id: string; loader?: { storage: string[] } }[]
+    }
+    const rows = registry.features.find((f) => f.id === 'plugins')?.loader?.storage ?? []
+    expect(rows).toContain('localStorage keys: hew.plugin.<id>/')
+    expect(rows).not.toContain('localStorage keys: hew.plugin.')
   })
 })
 
@@ -417,6 +469,35 @@ describe('unreadable records', () => {
     expect(listed.map((l) => l.kind)).toEqual(['unreadable', 'unreadable'])
   })
 
+  it('installs over a stored manifest the kernel now refuses, keeping the record and the saved data', async () => {
+    const kernel = fakeWasm()
+    const strict: PluginWasm = {
+      ...kernel,
+      plugin_manifest_parse(text) {
+        if (text.includes('"shortcut"')) throw 'MANIFEST_MANIFEST_UNKNOWN_FIELD: An action has no shortcut.'
+        return kernel.plugin_manifest_parse(text)
+      },
+    }
+    const { root, store } = setup({ wasm: strict })
+    await install(store)
+    await store.setEnabled('com.example.one', false)
+    await store.storage.storageSet('com.example.one', 'kept', 'yes')
+    await store.storage.docStorageSet('com.example.one', '3f2c9107-5ed4-40a8-806b-1ec297405d83', 'doc-key', 'also')
+    const folder = root.dirs.get('plugins')!.dirs.get('com.example.one')!
+    const old = manifestJson({ contributes: { actions: [{ id: 'open', shortcut: 'Ctrl+R' }] } })
+    folder.files.set('hew-plugin.json', { bytes: new TextEncoder().encode(old), mtime: 1 })
+    expect(await store.list()).toMatchObject([
+      { kind: 'unreadable', id: 'com.example.one', reason: 'An action has no shortcut.' },
+    ])
+
+    const staged = await store.stageFile(pluginFile({ version: '1.0.1' }))
+    expect(staged.consent.update?.from_version).toBe('1.0.0')
+    expect(await store.commit(staged.token, true)).toMatchObject({ version: '1.0.1', enabled: false })
+    expect(await store.list()).toMatchObject([{ kind: 'installed', previous_version: null }])
+    expect(await store.storage.storageGet('com.example.one', 'kept')).toBe('yes')
+    expect(await store.storage.docStorageGet('com.example.one', '3f2c9107-5ed4-40a8-806b-1ec297405d83', 'doc-key')).toBe('also')
+  })
+
   it('ignores staging entries and folders that are not plugin ids', async () => {
     const { root, store } = setup()
     await install(store)
@@ -449,6 +530,14 @@ describe('reading a file back', () => {
     }
     expect(await refusal(store.readFile('..', 'x'))).toBe('invalid_id')
     expect(await refusal(store.readFile('com.example.none', 'x'))).toBe('not_installed')
+  })
+
+  it('refuses a file over the cap it is asked for', async () => {
+    const { store } = setup()
+    await install(store)
+    const length = (await store.readFile('com.example.one', 'dist/background.js')).byteLength
+    expect((await store.readFile('com.example.one', 'dist/background.js', length)).byteLength).toBe(length)
+    expect(await refusal(store.readFile('com.example.one', 'dist/background.js', length - 1))).toBe('package_too_large')
   })
 })
 

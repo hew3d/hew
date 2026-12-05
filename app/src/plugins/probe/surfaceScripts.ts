@@ -109,8 +109,11 @@ export const SURFACE_IPC = `(() => {
   }
   const tryFetch = (url) => {
     const before = violations.length
+    // The desktop shell's frame guard replaces fetch with a function that throws.
+    let call
+    try { call = fetch(url, { method: 'POST', body: '{}' }) } catch (e) { return Promise.resolve('threw ' + String(e && e.name)) }
     return Promise.race([
-      fetch(url, { method: 'POST', body: '{}' }).then((r) => 'allowed ' + r.status, (e) => 'blocked ' + String(e && e.name)),
+      call.then((r) => 'allowed ' + r.status, (e) => 'blocked ' + String(e && e.name)),
       new Promise((res) => setTimeout(() => res('timeout'), 1500)),
     ]).then((outcome) => new Promise((res) => setTimeout(() => res(outcome + ' csp=' + (violations.slice(before).join('+') || 'none')), 20)))
   }

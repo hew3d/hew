@@ -9,7 +9,9 @@
 
 export type V3 = [number, number, number]
 
-/** Sizes under this are treated as "the pointer has not moved yet". */
+/** Sizes under this are treated as "the pointer has not moved yet". Equals
+ *  the kernel's `tol::BLEND_KEEP_MIN`, below which Push/Pull removes a blend;
+ *  keep the two in step. */
 export const MIN_FILLET_SIZE = 1e-6
 
 /** Facet counts the kernel accepts across a round or cove (kernel

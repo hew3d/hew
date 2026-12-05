@@ -19,7 +19,7 @@
  * `.hew-dock` opacity transition). Reduced motion drops both (index.css).
  */
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { TOOL_ICON_SVG } from '../tools/toolIcons'
 import { InlineIcon } from './InlineIcon'
 import inkEraserSvg from '@material-symbols/svg-400/outlined/ink_eraser.svg?raw'
@@ -39,6 +39,8 @@ import joinSvg from '@material-symbols/svg-400/outlined/join.svg?raw'
 import joinLeftSvg from '@material-symbols/svg-400/outlined/join_left.svg?raw'
 import joinInnerSvg from '@material-symbols/svg-400/outlined/join_inner.svg?raw'
 import { deriveDockContext, dockVerbsFor, dockChipLabel, dockVerbLabel, isDockVerbEnabled, type DockContext, type DockGates, type DockVerb } from './dockLogic'
+import { ExtraIcon } from './ExtraIcon'
+import { extraTip, type ExtraItem } from './extraItems'
 import type { NodeRef } from './treeModel'
 
 const NON_TOOL_ICON_SVG: Record<string, string> = {
@@ -85,20 +87,36 @@ function VerbIcon({ verb }: { verb: DockVerb }) {
  * selected just because it's first — only Arc lights up while Arc is the
  * live tool.
  */
-function DockItem({ verb, selected, disabled, onRun }: { verb: DockVerb; selected: boolean; disabled?: boolean; onRun: (id: string) => void }) {
+interface DockItemProps {
+  id: string
+  label: string
+  /** Drawn before the label. */
+  icon: ReactNode
+  /** The tooltip. */
+  title: string
+  /** A line under the label, when there is one. */
+  note?: string
+  /** Whether it is the active tool; absent for an extra verb, which is not one. */
+  selected?: boolean
+  disabled?: boolean
+  onRun: (id: string) => void
+}
+
+function DockItem({ id, label, icon, title, note, selected, disabled, onRun }: DockItemProps) {
   const [hovered, setHovered] = useState(false)
   const isDisabled = disabled === true
+  const isSelected = selected === true
   return (
     <button
       type="button"
-      data-dock-verb={verb.id}
+      data-dock-verb={id}
       aria-pressed={selected}
       aria-disabled={isDisabled}
       disabled={isDisabled}
-      onClick={isDisabled ? undefined : () => onRun(verb.id)}
+      onClick={isDisabled ? undefined : () => onRun(id)}
       onMouseEnter={isDisabled ? undefined : () => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      title={dockVerbLabel(verb)}
+      title={title}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -108,25 +126,59 @@ function DockItem({ verb, selected, disabled, onRun }: { verb: DockVerb; selecte
         minWidth: '60px',
         border: selected ? '1px solid var(--accent-border)' : '1px solid transparent',
         borderRadius: 'var(--radius-panel-item, 11px)',
-        background: selected ? 'var(--accent-tint-18)' : hovered && !isDisabled ? 'var(--surface-hover)' : 'transparent',
-        color: selected ? 'var(--accent-text-strong)' : 'var(--text-secondary)',
+        background: isSelected ? 'var(--accent-tint-18)' : hovered && !isDisabled ? 'var(--surface-hover)' : 'transparent',
+        color: isSelected ? 'var(--accent-text-strong)' : 'var(--text-secondary)',
         opacity: isDisabled ? 0.4 : 1,
         pointerEvents: isDisabled ? 'none' : undefined,
         cursor: isDisabled ? 'default' : 'pointer',
         fontFamily: 'var(--font-family-ui)',
       }}
     >
-      <VerbIcon verb={verb} />
+      {icon}
       <span
         style={{
           fontSize: 'var(--font-size-dock-label, 11px)',
-          fontWeight: selected ? 600 : 400,
+          fontWeight: isSelected ? 600 : 400,
           whiteSpace: 'nowrap',
         }}
       >
-        {dockVerbLabel(verb)}
+        {label}
       </span>
+      {note !== undefined && (
+        <span style={{ fontSize: 'var(--font-size-dock-chip, 9.5px)', color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>{note}</span>
+      )}
     </button>
+  )
+}
+
+/** A first-party verb, as a dock item. */
+function VerbItem({ verb, selected, disabled, onRun }: { verb: DockVerb; selected: boolean; disabled: boolean; onRun: (id: string) => void }) {
+  return (
+    <DockItem
+      id={verb.id}
+      label={dockVerbLabel(verb)}
+      icon={<VerbIcon verb={verb} />}
+      title={dockVerbLabel(verb)}
+      selected={selected}
+      disabled={disabled}
+      onRun={onRun}
+    />
+  )
+}
+
+/** An extra verb, as a dock item: named, with its note and its state. Only
+ *  its own `enabled` greys it. */
+function ExtraVerbItem({ item, onRun }: { item: ExtraItem; onRun: (id: string) => void }) {
+  return (
+    <DockItem
+      id={item.id}
+      label={item.label}
+      icon={<ExtraIcon icon={item.icon} size={21} />}
+      title={extraTip(item)}
+      note={item.note}
+      disabled={!item.enabled}
+      onRun={onRun}
+    />
   )
 }
 
@@ -156,6 +208,8 @@ export interface ContextualDockProps {
    * Make Component) and the booleans — derived in App.tsx from the same
    * `menuGates` memo the Object menu uses. Omitted (tests, storybook-style mounts) = ungated. */
   gates?: DockGates
+  /** Extra verbs, drawn after the first-party ones and run through `onRun`. */
+  extraVerbs?: ExtraItem[]
 }
 
 export function ContextualDock({
@@ -166,6 +220,7 @@ export function ContextualDock({
   activeToolId,
   hoveringSketchRegion = false,
   gates,
+  extraVerbs = [],
 }: ContextualDockProps) {
   const baseContext = deriveDockContext(selectedIds, others)
   // Hover only ever promotes 'empty' -> 'sketch' — any other context (an
@@ -236,13 +291,16 @@ export function ContextualDock({
       </div>
 
       {verbs.map((verb) => (
-        <DockItem
+        <VerbItem
           key={verb.id}
           verb={verb}
           selected={verb.id === activeToolId}
           disabled={!isDockVerbEnabled(verb, hoverPreviewOnly)}
           onRun={onRun}
         />
+      ))}
+      {extraVerbs.map((item) => (
+        <ExtraVerbItem key={`extra:${item.id}`} item={item} onRun={onRun} />
       ))}
     </div>
   )

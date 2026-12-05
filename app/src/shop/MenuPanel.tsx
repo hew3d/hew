@@ -18,6 +18,8 @@
  */
 import type { ShopOrientation } from './orientation'
 import { TOP_STRIP_OFFSET_CSS, LANDSCAPE_LEFT_OFFSET_CSS, LANDSCAPE_RIGHT_OFFSET_CSS } from './ShopApp'
+import { ExtraIcon } from '../panels/ExtraIcon'
+import type { ExtraItem } from '../panels/extraItems'
 
 export interface MenuPanelProps {
   open: boolean
@@ -32,10 +34,13 @@ export interface MenuPanelProps {
    *  bounding box directly (corner-anchoring assertions) without relying on
    *  a row's own DOM shape. */
   panelTestId: string
+  /** The panel holds more rows than fit (extra rows added): it scrolls in
+   *  either orientation. */
+  scrollable?: boolean
   children: React.ReactNode
 }
 
-export function MenuPanel({ open, orientation, anchor, onClose, scrimTestId, panelTestId, children }: MenuPanelProps) {
+export function MenuPanel({ open, orientation, anchor, onClose, scrimTestId, panelTestId, scrollable = false, children }: MenuPanelProps) {
   if (!open) return null
 
   const isLandscape = orientation === 'landscape'
@@ -63,8 +68,8 @@ export function MenuPanel({ open, orientation, anchor, onClose, scrimTestId, pan
           // below the top strip than portrait's 844px one — cap the panel's
           // own height and let ITS content scroll instead of running off
           // the bottom of the screen.
-          maxHeight: isLandscape ? '316px' : undefined,
-          overflowY: isLandscape ? 'auto' : 'hidden',
+          maxHeight: isLandscape ? '316px' : scrollable ? '70vh' : undefined,
+          overflowY: isLandscape || scrollable ? 'auto' : 'hidden',
         }}
       >
         {children}
@@ -90,6 +95,29 @@ export function MenuItem({ icon, label, onClick, last }: { icon: React.ReactNode
     >
       <span aria-hidden="true" style={{ color: 'var(--shop-text-muted)', display: 'flex', flexShrink: 0 }}>{icon}</span>
       {label}
+    </button>
+  )
+}
+
+/** A contributed row in one of these menus: its icon, its label, and its
+ *  note at the end. Greyed and inert while it is disabled. */
+export function ExtraMenuRow({ item, last, onRun }: { item: ExtraItem; last: boolean; onRun: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      disabled={!item.enabled}
+      title={item.title ?? undefined}
+      onClick={() => onRun(item.id)}
+      style={{
+        display: 'flex', alignItems: 'center', gap: '12px', width: '100%', minHeight: '52px', padding: '0 16px',
+        background: 'none', border: 'none', borderBottom: last ? 'none' : '1px solid var(--shop-hairline-2)',
+        fontFamily: 'var(--font-family-ui)', fontSize: '15px', fontWeight: 500, color: 'var(--shop-text)',
+        cursor: item.enabled ? 'pointer' : 'default', textAlign: 'start', opacity: item.enabled ? 1 : 0.5,
+      }}
+    >
+      <ExtraIcon icon={item.icon} size={19} />
+      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
+      <span style={{ flexShrink: 0, fontSize: '12px', color: 'var(--shop-text-muted)' }}>{item.note}</span>
     </button>
   )
 }

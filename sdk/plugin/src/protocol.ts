@@ -21,9 +21,10 @@
  */
 
 /** Why a realm was started: a call to one of its commands, Hew starting
- *  (the person allowed it), or one of the events its manifest lists
- *  (`contributes.events`, with `on_event`). */
-export type ActivationReason = 'command' | 'startup' | 'event'
+ *  (the person allowed it), one of the events its manifest lists
+ *  (`contributes.events`, with `on_event`), or one of its windows being
+ *  opened (the manifest's `activation` is not consulted for that). */
+export type ActivationReason = 'command' | 'startup' | 'event' | 'surface'
 
 /** Why a realm is being stopped. `idle`: nothing went either way for a
  *  while; its commands stay, and the next call starts it again. */
@@ -92,6 +93,9 @@ export type HostToRealm =
       /** Who called, as JSON text (`ForwardCaller`). */
       caller: string
       timeout_ms: number
+      /** Present when the person's click on one of the plugin's actions
+       *  started the command; absent otherwise. */
+      origin?: 'user'
     }
   | { t: 'forward_cancel'; id: number }
   | { t: 'storage_reply'; id: number; scope: StorageScope; ok: true; value?: string | null; keys?: string[] }
@@ -114,6 +118,126 @@ export type HostToRealm =
   /** The person granted the plugin more while it runs: its connection
    *  holds this grant (JSON text, as in `hello`) from now on. */
   | { t: 'grant'; grant: string }
+  /** One of the plugin's windows has a new page (`surface` is the host's
+   *  number for it, never reused). The transfer list holds the background's
+   *  end of the port straight to that page. `params` is JSON text. */
+  | { t: 'surface_open'; window: string; surface: number; params: string }
+  /** That page is gone: closed by the person (`user`), by the plugin
+   *  (`plugin`) or by Hew (`host`: it navigated, failed to start, or an
+   *  update removed its window). */
+  | { t: 'surface_gone'; window: string; surface: number; reason: SurfaceCloseReason }
+  /** The person's units and the app's theme: right after `hello`, and
+   *  again when they change. */
+  | UnitsMessage
+  | ThemeMessage
+  /** The answer to a request whose result carries bytes (`hew.files.open`):
+   *  `frame` is the JSON-RPC response, in which each file's `buffer` is an
+   *  index into `buffers`. Every buffer is transferred. */
+  | { t: 'bus_bytes'; frame: string; buffers: ArrayBuffer[] }
+
+/** Who closed a plugin window. */
+export type SurfaceCloseReason = 'user' | 'plugin' | 'host'
+
+// ------------------------------------------------------- surface host port
+
+/** A length format and precision, as `app/src/units/lengthFormat.ts` has
+ *  them, and the `Intl` locale. */
+export interface UnitsMessage {
+  t: 'units'
+  format: 'm' | 'cm' | 'mm' | 'arch' | 'frac_in' | 'dec_in'
+  precision: 'exact' | 'foot' | number
+  locale: string
+}
+
+/** The app's theme and the public theme tokens (`--hew-*`) with their values. */
+export interface ThemeMessage {
+  t: 'theme'
+  theme: 'light' | 'dark'
+  tokens: Record<string, string>
+}
+
+/**
+ * Host to the boot script of a plugin window's frame, over the one port of
+ * its handshake (the frame's host port). The boot script holds that port in
+ * a closure; the page never gets it.
+ */
+export type HostToSurface =
+  /** Once. `html` (transferred) is the window's page and `path` its package
+   *  path; the transfer list also holds the page's end of the port to the
+   *  background. `params` is JSON text. */
+  | {
+      t: 'surface_start'
+      plugin: string
+      version: string
+      window: string
+      surface: number
+      html: ArrayBuffer
+      path: string
+      params: string
+      /** The platform carries command chords in a native menu (macOS
+       *  desktop): the boot script leaves them alone. */
+      native_menu_chords: boolean
+      command_key: 'meta' | 'ctrl'
+    }
+  | UnitsMessage
+  | ThemeMessage
+  | { t: 'files'; id: number; entries: { path: string; bytes: ArrayBuffer }[]; missing: string[] }
+  /** The window was opened again with new params (JSON text). */
+  | { t: 'params'; params: string }
+  /** A native Edit menu command for the focused text field. */
+  | { t: 'edit'; command: 'cut' | 'copy' | 'paste' | 'select_all' | 'delete' | 'undo' | 'redo'; text?: string }
+  /** The plugin stopped; the page stays under Hew's notice. */
+  | { t: 'stopped' }
+  | { t: 'ping'; n: number }
+  /** Whether the window is open to input now: the pointer is over it, or
+   *  the person put the focus in it (CB-RULINGS R50). While it is not, the
+   *  page's own focus, select and dialog calls do nothing. Sent at the
+   *  start and at each change, at any time. */
+  | { t: 'input'; open: boolean }
+
+/** The boot script of a plugin window's frame, to the host. */
+export type SurfaceToHost =
+  | { t: 'files'; id: number; paths: string[] }
+  /** The page is built and its scripts ran. */
+  | { t: 'ready' }
+  | { t: 'start_failed'; message: string }
+  | { t: 'error'; message: string; stack?: string }
+  | { t: 'user_activation'; kind: 'pointer' | 'key' }
+  | { t: 'focus'; editable: boolean }
+  | {
+      t: 'key_forward'
+      key: string
+      code: string
+      keyCode: number
+      alt: boolean
+      ctrl: boolean
+      meta: boolean
+      shift: boolean
+      repeat: boolean
+      isComposing: boolean
+    }
+  | { t: 'escape' }
+  | { t: 'open_url'; url: string }
+  | { t: 'pagehide' }
+  | { t: 'pong'; n: number }
+
+// ------------------------------------------------------------- direct port
+
+/** A window's page to the plugin's background, over the port the host made
+ *  for the two. The host does not see these. */
+export type PageToBackground =
+  | { t: 'call'; id: number; name: string; params: unknown }
+  | { t: 'cancel'; id: number }
+
+export type BackgroundToPage =
+  | { t: 'reply'; id: number; ok: true; value: unknown }
+  | { t: 'reply'; id: number; ok: false; error: { name: string; message: string; detail: unknown } }
+  | { t: 'event'; name: string; data: unknown }
+
+/** A call's or an event's name. */
+export const NAME = /^[A-Za-z0-9_.:-]{1,64}$/
+/** A refusal's name. */
+export const REFUSAL_NAME = /^[a-z][a-z0-9_]{0,63}$/
 
 export type StorageOp = 'get' | 'set' | 'delete' | 'list'
 
@@ -153,6 +277,10 @@ export type RealmToHost =
   | { t: 'pong'; n: number }
   | { t: 'unloaded' }
   | { t: 'error'; message: string; stack?: string }
+  /** A JSON-RPC request whose content does not fit its params
+   *  (`hew.files.write`, `hew.clipboard.write_text`), with that content as
+   *  one transferred `ArrayBuffer` beside it. `forward` as on `bus`. */
+  | { t: 'bus_bytes'; forward?: number; frame: string; bytes: ArrayBuffer }
 
 /** The `t` values a realm may send. */
 export const REALM_TO_HOST_TYPES = [
@@ -166,6 +294,7 @@ export const REALM_TO_HOST_TYPES = [
   'pong',
   'unloaded',
   'error',
+  'bus_bytes',
 ] as const
 
 /**
@@ -202,6 +331,11 @@ export const RUNTIME_LIMITS = {
   pathChars: 1_024,
   /** Characters kept of a refusal's explanation. */
   refusalExplanationChars: 2_000,
+  /** Calls a window may have in flight at once, and how long one waits:
+   *  by default, and at most. */
+  surfaceCallsOpen: 64,
+  surfaceCallTimeoutMs: 30_000,
+  surfaceCallTimeoutMaxMs: 600_000,
   /** The longest the realm waits, after `unload`, for its unload
    *  listeners and the storage writes they made before it says
    *  `unloaded`; under the host's 2 s for an idle unload. */

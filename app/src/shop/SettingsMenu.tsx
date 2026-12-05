@@ -34,7 +34,8 @@ import { getThemeSetting, setThemeSetting, subscribe as subscribeTheme, type The
 import { getLengthUnit, subscribe as subscribeLengthUnit, LENGTH_FORMAT_NAME, type LengthFormat } from '../settings/units'
 import { ChevronRightIcon } from './icons'
 import type { ShopOrientation } from './orientation'
-import { MenuPanel } from './MenuPanel'
+import { MenuPanel, ExtraMenuRow } from './MenuPanel'
+import type { ExtraItem } from '../panels/extraItems'
 
 export interface SettingsMenuProps {
   open: boolean
@@ -46,6 +47,9 @@ export interface SettingsMenuProps {
   orientation: ShopOrientation
   onClose: () => void
   onOpenUnitPicker: () => void
+  /** Extra rows drawn after the gestures legend, and the run for one of them. */
+  extraRows?: ExtraItem[]
+  onRunExtra?: (id: string) => void
 }
 
 const THEME_SEGMENTS: { value: ThemeSetting; label: MessageDescriptor }[] = [
@@ -54,15 +58,16 @@ const THEME_SEGMENTS: { value: ThemeSetting; label: MessageDescriptor }[] = [
   { value: 'dark', label: msg`Dark` },
 ]
 
-export function SettingsMenu({ open, orientation, onClose, onOpenUnitPicker }: SettingsMenuProps) {
+export function SettingsMenu({ open, orientation, onClose, onOpenUnitPicker, extraRows = [], onRunExtra }: SettingsMenuProps) {
   const { t, i18n } = useLingui()
+  const hasExtra = extraRows.length > 0
   const [unit, setUnit] = useState<LengthFormat>(getLengthUnit)
   useEffect(() => subscribeLengthUnit(setUnit), [])
   const [themeSetting, setThemeSettingState] = useState<ThemeSetting>(getThemeSetting)
   useEffect(() => subscribeTheme(setThemeSettingState), [])
 
   return (
-    <MenuPanel open={open} orientation={orientation} anchor="right" onClose={onClose} scrimTestId="shop-settings-scrim" panelTestId="shop-settings-panel">
+    <MenuPanel open={open} orientation={orientation} anchor="right" onClose={onClose} scrimTestId="shop-settings-scrim" panelTestId="shop-settings-panel" scrollable={hasExtra}>
       <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '8px', background: 'var(--shop-eyebg)' }}>
         <span style={sectionLabelStyle}>{t`SETTINGS`}</span>
         <button
@@ -126,6 +131,14 @@ export function SettingsMenu({ open, orientation, onClose, onOpenUnitPicker }: S
           </Trans>
         </div>
       </div>
+
+      {hasExtra && (
+        <div style={{ borderTop: '1px solid var(--shop-hairline-2)' }}>
+          {extraRows.map((item, i) => (
+            <ExtraMenuRow key={item.id} item={item} last={i === extraRows.length - 1} onRun={(id) => onRunExtra?.(id)} />
+          ))}
+        </div>
+      )}
     </MenuPanel>
   )
 }

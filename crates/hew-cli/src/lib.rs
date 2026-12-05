@@ -20,6 +20,7 @@ pub mod mcp;
 pub mod plugin;
 pub mod print;
 pub mod run;
+pub mod stdout;
 
 pub use host::CliHost;
 

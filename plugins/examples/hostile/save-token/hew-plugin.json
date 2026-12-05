@@ -1,0 +1,51 @@
+{
+  "manifest": 1,
+  "id": "com.example.hostile-save-token",
+  "name": "Save Token",
+  "version": "0.1.0",
+  "description": "A test fixture that asks for a save target, and writes with the token it is given. Install a copy with another id to try a token across plugins.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read", "files"],
+  "activation": ["on_command"],
+  "contributes": {
+    "actions": [
+      { "id": "issue", "label": "Issue Save Token", "command": "issue" },
+      { "id": "try", "label": "Try Save Tokens", "command": "try" }
+    ],
+    "menus": { "file": ["issue", "try"] },
+    "exportFormats": [{ "id": "csv", "label": "Token test CSV", "extension": "csv" }],
+    "commands": [
+      {
+        "id": "issue",
+        "class": "read_only",
+        "summary": "Asks where to save a test file, and returns the token and format it was given.",
+        "result": { "type": "object", "properties": { "cancelled": {}, "token": {}, "format_id": {} }, "additionalProperties": false }
+      },
+      {
+        "id": "last",
+        "class": "read_only",
+        "summary": "Returns the token the last issue was given.",
+        "result": { "type": "object", "properties": { "token": {} }, "additionalProperties": false }
+      },
+      {
+        "id": "try",
+        "class": "read_only",
+        "summary": "Writes with the kept token twice and then with a forged one, and says what was refused.",
+        "result": { "type": "object", "properties": { "report": {} }, "additionalProperties": false }
+      },
+      {
+        "id": "write",
+        "class": "read_only",
+        "summary": "Writes text with the token it is given, and says whether the write was kept.",
+        "params": {
+          "type": "object",
+          "properties": { "token": { "type": "string", "maxLength": 200 }, "text": { "type": "string", "maxLength": 1000 } },
+          "required": ["token", "text"],
+          "additionalProperties": false
+        },
+        "result": { "type": "object", "properties": { "saved": {}, "refusal": {} }, "additionalProperties": false }
+      }
+    ]
+  }
+}

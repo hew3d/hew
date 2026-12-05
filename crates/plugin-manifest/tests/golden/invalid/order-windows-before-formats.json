@@ -1,0 +1,8 @@
+{
+  "manifest": 1, "id": "com.example.shapes", "name": "Shapes", "version": "1.0.0", "api": 1, "main": "main.js",
+  "contributes": {
+    "commands": [{"id": "run", "class": "read_only", "summary": "Runs."}],
+    "windows": [{"id": "main", "title": "Main", "html": "ui/index.html", "min": [10, 10]}],
+    "exportFormats": [{"id": "x", "label": "X", "extension": "exe"}]
+  }
+}
