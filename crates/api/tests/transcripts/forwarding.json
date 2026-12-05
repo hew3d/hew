@@ -77,7 +77,7 @@
           "protocol": 1,
           "app": {
             "name": "hew",
-            "version": "1.5.1"
+            "version": "1.5.2"
           },
           "profile": "plugin",
           "grant": {

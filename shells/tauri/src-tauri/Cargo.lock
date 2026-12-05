@@ -49,7 +49,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "api"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "kernel",
  "plugin-manifest",
@@ -1752,7 +1752,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hew"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "anyhow",
  "fontdb",
@@ -2380,7 +2380,7 @@ dependencies = [
 
 [[package]]
 name = "kernel"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "libm",
  "serde",
@@ -2463,7 +2463,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "library"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "kernel",
  "serde_json",
@@ -3269,7 +3269,7 @@ dependencies = [
 
 [[package]]
 name = "plugin-host"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "api",
  "plugin-manifest",
@@ -3281,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "plugin-manifest"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "semver",
  "serde",
@@ -4848,7 +4848,7 @@ dependencies = [
 
 [[package]]
 name = "tessellate"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "kernel",
 ]

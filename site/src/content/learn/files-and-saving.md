@@ -23,6 +23,8 @@ Before anything would discard unsaved work — closing the window or tab, openin
 
 A SketchUp `.skp` file opens as a document, not only as an import. File ▸ Open takes a `.skp` of any SketchUp version, from SketchUp 3 through 2027 (the format that SketchUp 2021 and later save, or a release from 3 to 8 or 2013 to 2020) the same way it takes a `.hew`: the title shows `Model.skp`, the document starts clean, and Save writes the file back in the format it was opened in. Open Recent, drag-and-drop, and the desktop app's Open With menu all work the same way. File ▸ Import… is separate and unchanged: it adds a SketchUp file's contents to the current document and does not bind the document to that file.
 
+If Hew can read only part of a `.skp`, because the file was cut short or is damaged, it opens as a document with no file of its own. The open report says that Hew couldn't read all of it and won't save over the original, and Save asks where to put the document. The original file stays as it is. A fresh copy of the file, if you can get one, may open whole.
+
 **Save As…** offers sixteen formats:
 
 - **Hew document (.hew)**, the native format.
@@ -60,9 +62,17 @@ Hew autosaves a recovery snapshot of any unsaved changes every **12 seconds**. I
 
 Choose **Recover** to pick up where you left off, or **Discard** to throw the snapshot away. Pressing `Esc` dismisses the dialog *without* discarding — the offer returns next launch, so an accidental keypress can't destroy work.
 
-A recovered `.skp` document comes back still bound to its file, so Save writes it back in the same format.
+Recover removes the stored snapshot only after it has loaded. If a snapshot can't be loaded, Hew says so, keeps it, and offers it again at a later launch. In the browser, Hew then tries the next snapshot if there is one.
 
-On the desktop, each window keeps its own snapshot. If you crash with several windows of unsaved work, the dialog lists every document; **Recover All** brings each one back in its own window, and **Discard All** clears them all.
+A snapshot that is waiting for your decision is never replaced by new work. If you dismiss the offer and keep working, or start Hew by opening a file, Hew stores the new work beside the waiting snapshot. The offer returns at the next launch that starts without a file.
+
+A recovered `.skp` document comes back still bound to its file, so Save writes it back in the same format. A `.skp` that Hew could read only in part is the exception: it had no file of its own before the crash and has none after recovery.
+
+On the desktop, each window keeps its own snapshot. If you crash with several windows of unsaved work, the dialog lists every document; **Recover All** brings each one back in its own window, and **Discard All** clears the ones listed. A snapshot that belongs to a window still open is left alone.
+
+In the browser, each tab keeps its own snapshot, and a launch recovers one document. Reloading a tab that has unsaved work offers that work back.
+
+If Hew can't store a snapshot, for example because the browser's storage is full, a warning appears: "Hew couldn't save a complete recovery copy of this document." It stays until a snapshot is stored or nothing is left unsaved, and Hew tries again every 12 seconds. Save your work when you see it.
 
 Recovery snapshots are an emergency net, not a save system. Save normally, and treat the snapshot as a fallback for when something went wrong.
 

@@ -31,7 +31,9 @@ While a tool is mid-gesture, type a value and press `Enter`. The rules:
 - **Explicit units always win**, in any display mode: `250mm`, `3.5cm`, `1.2m`, `2km`, `6"`, `6in`, `2'`, `2ft`.
 - **Feet-inches-fractions** parse whenever `'` or `"` appears: `5'3"`, `5' 3-1/2"`, `3 1/2"`, `5/8"`.
 - **Rectangle** takes two comma- or `x`-separated dimensions, width across the surface then height up it, mixable: `1cm,100mm`, `2' x 18"`; one value makes a square.
-- **Rotate and Protractor** take plain degrees; **Scale** takes a plain positive factor as-typed (not a length in the display unit) — or an explicit length (`50mm`, `8"`) as a target dimension for the axis being dragged.
+- **Rotate and Protractor** take plain degrees; **Scale** takes a plain positive factor as-typed (not a length in the display unit) — or an explicit length (`50mm`, `8"`) as a target dimension for the axis being dragged. On an edge grip, Scale takes two of these separated by a comma, one for each axis the grip drives.
+- **Decimals use a period.** A comma separates two values, so `2,5` is two values, and a tool that takes one value refuses it.
+- **An entry Hew can't read is refused.** A message says it could not be read, nothing in the model changes, and the entry stays in the box so you can correct it. `3yd` is refused, for example, because yards are not a unit Hew reads.
 
 **Clicking is the same as typing.** A value you click is exactly the value the measurement box shows, as if you had typed it: if the box reads `9.399 mm × 3.787 mm` when you click the second corner, the rectangle is exactly that size, not a few extra digits' worth off. This holds for every tool with a readout, on the ground and on a face. The exception is a click that snaps onto existing geometry (an endpoint, midpoint, intersection, point on an edge, guide point, center, or quadrant): that keeps the exact point you snapped to, because rounding it would land a hair off the geometry you aimed at. Only free picks, on a face, on a plane, or along an axis lock, are rounded to the displayed value.
 
@@ -81,7 +83,7 @@ The Protractor (Tools ▸ Protractor) measures an angle and drops an **angular g
 1. Position the on-screen disk. It lies on the face under your cursor, or the ground plane. Hold `Shift` to lock the current plane, or press an arrow key to force the plane's axis (`→` X, `←` Y, `↑`/`↓` Z).
 2. Click the **apex** (where the angle's corner sits).
 3. Click along a **baseline** (the zero direction).
-4. Sweep to the angle (it snaps near the axes) and click, or type degrees and press `Enter`.
+4. Sweep to the angle (it snaps near the axes) and click, or type degrees and press `Enter`. A typed angle is taken exactly, with no snapping.
 
 The apex and the baseline also take a drag: press on the apex, drag along the baseline, let go, then sweep and click as before.
 

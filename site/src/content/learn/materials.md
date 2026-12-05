@@ -21,7 +21,7 @@ The panel contains:
 - Your **material swatches**: click one to make it the current material and pick up the **Paint** tool in one move — the very next click paints with it (see [Painting](#painting) below). Texture materials show a thumbnail.
 - **Opacity**: drag the slider to make the selected swatch translucent — glass, screens, scrims, anything meant to be seen through. Works the same for colors and textures.
 - **Add color** and **Add texture** are collapsed by default — click either header to expand it. In Add color, name the material and click the swatch button to open the color picker; **+ Add color** stays disabled until you've actually picked a color.
-- **Add texture**: choose a PNG or JPEG image and give it a real-world size (width × height in meters). The image tiles across faces at that physical scale.
+- **Add texture**: choose a PNG or JPEG image and give it a real-world size, width and height. A bare number is meters, and a length with a unit, such as `600mm` or `2'`, is read as typed. The image tiles across faces at that physical scale.
 
 ## Metallic and roughness
 

@@ -11,6 +11,97 @@ you save. Hew 1.5.0 and earlier refuse a file that uses features newer
 than they are. A release that stops older versions from opening its
 files altogether says so under **Changed**.
 
+## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
+
+Every change in this release is a fix, and the largest group is about work that could be lost: a save that replaced a SketchUp file with the part of it Hew had managed to read, a recovery copy that was deleted before it had loaded, and several edits inside an open component or group that saved a file Hew could not open again. If you open SketchUp files in Hew or rely on crash recovery, update.
+
+The file format does not change. 1.5.2 opens and saves the same files as 1.5.1.
+
+### Fixed
+
+#### Saving and files
+
+- Hew no longer saves over a SketchUp file it could not read whole. A `.skp` that was cut short or damaged but still partly readable used to open as the document's own file, and the next Save replaced the whole file with the part that was read, without asking. It now opens as a document with no file of its own: the open report says Hew couldn't read all of it and won't save over the original, and Save asks where to put the document. A file of which nothing can be read is refused instead of opening empty. Affects 1.2.0 through 1.5.1. (9084b1e8)
+- Union, Subtract, or Intersect inside an open component or group no longer loses a result that comes out in two or more pieces. Closing the component deleted it and every copy of it, a save made while it was open wrote the file without them, and in a group the pieces moved out of the group. (9084b1e8)
+- Ungroup inside an open component no longer leaves a file, or an autosave, that will not reopen. Inside an open group, the released parts no longer end up outside it. (be258ebb, 9084b1e8, [#140], found by @DaveMDS)
+- Duplicating a group that holds lines inside an open component, then saving, no longer writes a file that will not reopen. (9084b1e8)
+- Push/Pull on a face whose outlines meet at a corner could build a shape that saved but would not reopen. Hew now refuses that pull. (be258ebb)
+- Revert to Saved, followed at once by File ▸ New, could load the old file over the new document. (588e4f04)
+- Save, Save As, and autosave wait until a large `.skp` that is still opening has finished. (cf3be0a4)
+- Locking a linked copy could leave a lock that Unlock did not remove, and the file reopened with every copy locked. (be258ebb)
+- Undo and Redo put back exactly what a step changed. A line drawn inside an open component came back offset after Undo and Redo, and undoing Update from Library, Make Unique, Explode, or Unlink could bring back parts the file no longer saved. (be258ebb)
+- A component emptied while it was open no longer stays in the model as an invisible, empty component. (be258ebb)
+
+#### Crash recovery
+
+- Recover keeps the autosaved copy until it has loaded. It used to remove the copy first, so one that would not load was gone. A copy that fails now says so, stays stored, and is offered again at the next launch; in the browser Hew goes on to the next copy. (9084b1e8)
+- A window changes only the recovery copy it wrote. Starting Hew by opening a file, or drawing in one window while another copy was still waiting, could overwrite or delete a copy you had not recovered yet. (9084b1e8)
+- A failed autosave says so. In the browser, an autosave that could not be stored, for example when storage was full, failed without a word, and a later Recover could bring back an older document. A warning now stays up until a copy is stored or nothing is unsaved, and Hew retries every 12 seconds, on the desktop too. (9084b1e8)
+- Reloading a browser tab with unsaved work offers that work back. It was never offered, and the reloaded tab could overwrite it. (9084b1e8)
+
+#### Drawing and modeling
+
+- Copying a group's lines out of their plane, or moving some of them out of it, keeps the new lines in the group. They used to land outside it and no longer hid or deleted with it. The same holds for a component's lines. (9084b1e8)
+- Resizing an open group with the Tape Measure resizes its lines along with its solids. Only lines drawn since the group was opened used to resize. (9084b1e8)
+- Moving or copying a drawing that shares an exact circle with another could bend the other shape and drop the moved lines. (9084b1e8)
+- Copying a drawn shape inside an open component out of its plane did nothing and said nothing. (9084b1e8)
+- Paste In Place and Paste independent place copied lines and shapes when there is nothing else on the clipboard. (9084b1e8)
+- Pulling the end of a cylinder no longer leaves flat patches with hard edges on its wall. (9084b1e8, [#93])
+- Follow Me around the rim of a cylinder no longer leaves two hard lines across the flat rings it makes. (9084b1e8)
+- A face swept along a path no longer picks up a circle drawn on a neighboring face, which made later operations on it fail. (be258ebb)
+- The face highlight comes back when you leave a solid's editing context without moving the mouse. (9084b1e8)
+
+#### Typed values
+
+- An entry Hew can't read is refused, and nothing changes. The Measurements box used to drop the characters it didn't know and act on what was left: `2,5` drew 25 m, `3yd` drew 3 m, `48s` on a circle gave it a 48 m radius, and `-3,5` on a rectangle lost its sign. The entry stays in the box so you can correct it. (9084b1e8)
+- The Protractor takes a typed angle exactly. Typing 89 used to give 90, because a typed angle within 2° of an axis snapped to it. (9084b1e8)
+- Scale takes two typed values on an edge grip, one for each axis it drives, separated by a comma: `24cm,24cm` or `2,3`. The comma used to be dropped, so `2,3` scaled by 23. A list on a face or corner grip is refused with the reason. (9084b1e8, [#137])
+- The texture size fields accept units, such as `600mm` or `2'`. A bare number is still meters. (9084b1e8)
+
+#### Opening and importing
+
+- A SketchUp file without scenes opens the way it was saved: with its saved view, its active section cut, and its axes hidden if the file hides them. (9084b1e8)
+- An STL with very long runs of connected triangles no longer crashes the app on import. (9084b1e8)
+- An imported shallow dome or fan with a flat rim keeps its shape. It used to be flattened without a warning. (9084b1e8, [#88])
+- Importing no longer leaves a seam open where several points fall close together along it. (9084b1e8, [#88])
+- A glTF, COLLADA, or SketchUp import names any mesh that came to nothing after cleanup in its report. Such a mesh used to be left out silently. (9084b1e8, [#88])
+
+#### View and interface
+
+- Orbiting a large model, or a view saved far from it, no longer makes the camera leap toward the model. (9084b1e8, [#101])
+- Messages from one document are cleared when another opens. (9084b1e8)
+- Object Info names a drawn Circle, Arc, Polygon, or Line as the Outliner does. It used to call them all "Curve". (9084b1e8)
+- The Fly key legend stays on one line of the status bar. (9084b1e8)
+- Edit ▸ Select None works while the Outliner's filter has focus. (9084b1e8)
+- A click in Model Health is no longer lost when the "Link identical copies" notice arrives; the notice now sits below the report. (9084b1e8)
+
+#### `hew-cli` and the API
+
+- A client that connects while Hew is still starting gets its answer as soon as Hew is ready. It used to wait 60 seconds and then fail, and `hew-cli mcp --live` could answer `initialize` and then fail every tool call. `--launch` waits up to 30 seconds for the app to appear and gives up, with the reason, after 90. (9084b1e8, [#64])
+- `hew-cli` save with no path refuses, and says why, for a `.skp` that was read only in part. `dispatch --file` leaves such a file as it was. (9084b1e8)
+- `hew.selection.get` returns the current selection right after `hew.view.enter`, `hew.view.exit`, or a click. (cf3be0a4)
+- A window that is still opening a `.skp` refuses save, revert, and close with `document_busy`, so a client can tell a moment to retry from a failed write. (cf3be0a4)
+- A `hew.doc.transact` made only of reads no longer rebuilds the window's view. (cf3be0a4)
+- `hew-cli` carries on when its output is closed early, as by `| head`, and exits with the status it would have had. (cf3be0a4)
+
+### Changed
+
+- A selected line moves on its own. Move, Rotate, Scale, Flip, Copy, and Cut used to take the whole connected shape when one of its lines was selected; the line now detaches at its ends, and several selected lines move together. To move the whole shape, click inside it or triple-click a line. Inside an open component, lifting single lines out of their plane is refused, with the reason, in a model that uses tags. (9084b1e8)
+- When a SketchUp file runs Hew out of memory, the screen names `hew-cli`, which comes with the desktop app and is not held to the app's 4 GB limit, and shows the command that converts that file to `.hew`. (9084b1e8)
+- Recovery copies wait until you decide. If you start Hew by opening a file, an earlier copy is kept and offered at the next launch that starts without one. (9084b1e8)
+
+### Security
+
+- The bug-report service gives the same answer for an unknown report id and a wrong token, and records a report as read only when its page is opened from the service's own site. (9084b1e8)
+
+### Development
+
+- The document and session fuzzers cover more operations and check more after each step; they found most of the kernel fixes above. (e20a4854)
+- The validator rejects two edges that join the same two vertices (`EdgesShareEndpoints`), and `HEW_FILE_FORMAT.md` lists that among the reader's checks. The set of files that load does not change. (be258ebb)
+- The release gate compares against v1.5.1. (1ffd682d)
+- The viewer's size budget rises to 750 KB gzipped, a yanked crate is replaced, and the Workers move to a `ws` release without a denial-of-service advisory. (fe36cfbc, 3820406c)
+- The message-catalog check runs where `shasum` is missing, and several timing-sensitive tests no longer depend on machine load. (9084b1e8, cf3be0a4)
+
 ## [1.5.1] (2026-12-02) - The "Looking Ahead" Release
 
 Hew now opens files saved by a newer Hew. Until this release, a file from a newer version was refused outright. From 1.5.1 on, an older Hew shows what it understands, keeps what it doesn't, and writes that back when you save, so a file can go back and forth between two versions without losing anything along the way.
