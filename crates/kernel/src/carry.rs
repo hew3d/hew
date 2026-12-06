@@ -29,7 +29,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::document::{Document, EntityRef};
+use crate::document::{Document, EntityRef, LIBRARY_ATTR_NS};
 use crate::ids::MaterialId;
 use crate::serialize::{
     self, BuiltDocument, DocSaveData, GEOMETRY_FORMAT_VERSION, GeometryBlock, LoadError,
@@ -1541,7 +1541,11 @@ fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
 /// The fingerprints (D13) of the owners `wanted`, from a document's built
 /// manifest: FNV-1a 64 over each entry as this build writes it, with every
 /// dense id replaced by the `sid` it refers to and name, tags, hidden
-/// state, `locked` and carried data left out. An object's also covers its
+/// state, `locked`, the `hew.library` attribute namespace (the Library
+/// stamp, written outside the undo history, so the stamp never costs an
+/// owner its data and never keeps an undo from restoring it; an edit a
+/// Save to Library makes, such as turning a linked set into a component,
+/// still counts) and carried data left out. An object's also covers its
 /// buffer encoded at version 11 with no blocks, its materials given as
 /// their rank among the sorted sids of the materials it uses, plus that
 /// sorted list. Texture and PBR map paths (which hold a dense index) are
@@ -1601,6 +1605,15 @@ pub(crate) fn fingerprints(
         if let Some(o) = v.as_object_mut() {
             for k in ["id", "name", "tags", "hidden", "locked"] {
                 o.remove(k);
+            }
+            // The Library stamp is written outside the history; an entry
+            // whose only attributes were the stamp hashes as one with no
+            // `attrs` key at all.
+            if let Some(Value::Object(attrs)) = o.get_mut("attrs") {
+                attrs.remove(LIBRARY_ATTR_NS);
+                if attrs.is_empty() {
+                    o.remove("attrs");
+                }
             }
         }
     }

@@ -303,6 +303,9 @@ ascending dense-id order (the array index equals the entry's own `id` field).
   Hew also writes the first-party namespace `hew.library` (docs/agents/HEW_API.md
   §8.1). Like every attribute it changes no record field and needs no
   manifest version; a reader that does not know a key keeps it verbatim.
+  Unlike every other attribute, it does not count as a change to its
+  owner when a reader decides whether to keep `tied` data (Container 34,
+  **Unchanged**).
   On a Library item file's document dictionary it holds the item's
   metadata (`id`, `name`, `category`, `keywords`, `collection`,
   `savedAt`, `sourceDoc`) and, written by every save to the Library since
@@ -707,14 +710,29 @@ object's faces, so it cannot outlive an edit to them.
 edited and then returned to its loaded state, by undo or by hand, has its
 `tied` data written again. Hew decides it with a fingerprint taken at load
 and again at save: a hash of the entry the writer would emit for the
-owner, without its dense `id`, `name`, `tags`, `hidden` and `locked`, with
-every dense reference replaced by the `sid` it points at, and for an
-object also its version-11 buffer without blocks. Renaming, tagging,
-hiding and locking an owner therefore keep its `tied` data; moving it,
-painting it or changing its geometry drops it at the next save. A group's
-or a component's entry lists its members, so adding, removing or
-reordering members changes it and editing a member's geometry does not.
-The fingerprint is never written to a file.
+owner, without its dense `id`, `name`, `tags`, `hidden`, `locked` and the
+`hew.library` attribute namespace, with every dense reference replaced by
+the `sid` it points at, and for an object also its version-11 buffer
+without blocks. Renaming, tagging, hiding and locking an owner therefore
+keep its `tied` data, and so does the stamp a save to the Library writes
+on it; moving it, painting it or changing its geometry drops it at the
+next save. A group's or a component's entry lists its members, so adding,
+removing or reordering members changes it and editing a member's geometry
+does not. The fingerprint is never written to a file.
+
+The `hew.library` namespace is left out whole, whoever wrote it. If
+removing it leaves the entry's `attrs` empty, `attrs` is left out too, so
+an owner that holds only that namespace matches one that never had
+attributes. A change to any other attribute counts as an edit. Save to
+Library writes `hew.library` on the source outside the undo history; if
+the namespace counted, the save would drop the source's `tied` data and no
+undo could bring it back.
+
+The stamp is the only part of a Save to Library that is exempt. When the
+save turns a set of linked copies into a named component, the
+definition's entry changes, so the definition's `tied` data is not
+written at the next save. Data owned by its placements is still written,
+and undoing the promotion restores the definition's.
 
 **Read-only** means the owner is frozen as a locked node is (§4.3), by a
 cause the user cannot unlock. An object or a group is frozen with

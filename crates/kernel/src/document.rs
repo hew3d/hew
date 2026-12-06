@@ -9873,9 +9873,11 @@ impl Document {
     /// NOT an undo step: like the tag-visibility registry and the palette's
     /// additions, the stamp is bookkeeping the user never authored as a
     /// geometry edit — it serializes with the document, but undoing model
-    /// work should never un-label a library source. Stale/hidden nodes are
-    /// skipped silently (the selection was validated by the extraction one
-    /// call earlier).
+    /// work should never un-label a library source. For the same reason the
+    /// `hew.library` namespace is left out of the carry fingerprint
+    /// (`carry::fingerprints`), so a stamp never costs an owner the `tied`
+    /// data of a newer build. Stale/hidden nodes are skipped silently (the
+    /// selection was validated by the extraction one call earlier).
     ///
     /// LAST WRITE WINS, deliberately: a definition (or node) can be the
     /// source of only ONE library item — saving the same selection again
@@ -13549,10 +13551,13 @@ impl Document {
     /// ([`Document::bake_lone_copies`]): only a document with `readonly`
     /// data can, so every other document pays nothing.
     fn bake_checkpoint(&self) -> Option<Document> {
-        self.carry
-            .rows()
-            .any(|(_, r)| r.has_readonly())
-            .then(|| self.clone())
+        self.holds_readonly().then(|| self.clone())
+    }
+
+    /// Whether the document carries `readonly` data from a newer Hew: only
+    /// then can a last-copy bake refuse ([`Document::bake_lone_copies`]).
+    fn holds_readonly(&self) -> bool {
+        self.carry.rows().any(|(_, r)| r.has_readonly())
     }
 
     /// Puts back the [`Document::bake_checkpoint`] taken before an edit
@@ -23862,34 +23867,17 @@ impl Document {
     /// [`DocumentError::NewerNode`], with the document put back as it was
     /// before the first bake. The caller puts back its own step and
     /// refuses the whole edit ([`Document::bake_checkpoint`]); this can
-    /// happen only in a document with `readonly` data.
+    /// happen only in a document with `readonly` data. Update from Library
+    /// asks first, part by part ([`Document::refuse_lone_copies_newer`]),
+    /// and skips the part that would refuse instead.
     fn bake_lone_copies(
         &mut self,
         seeds: &[ComponentId],
         keep: &[InstanceId],
         change: &mut DocChange,
     ) -> Result<Option<DocAction>, DocumentError> {
-        let lone_among =
-            |doc: &Document, sets: &[ComponentId]| -> Result<Vec<InstanceId>, DocumentError> {
-                let mut lone: Vec<InstanceId> = Vec::new();
-                for &def in sets {
-                    let Some(last) = doc.lone_world_copy(def, &[]) else {
-                        continue;
-                    };
-                    if keep.contains(&last)
-                        || doc.annotation_anchored_to(NodeId::Instance(last))
-                        || lone.contains(&last)
-                        || doc.check_unlinkable_with(last, false).is_err()
-                    {
-                        continue;
-                    }
-                    doc.refuse_bake_newer(def, last)?;
-                    lone.push(last);
-                }
-                Ok(lone)
-            };
         let mut sets: Vec<ComponentId> = seeds.to_vec();
-        let mut lone = lone_among(self, &sets)?;
+        let mut lone = self.lone_copies_to_bake(&sets, keep)?;
         if lone.is_empty() {
             return Ok(None);
         }
@@ -23933,9 +23921,12 @@ impl Document {
                     }
                 }
             }
-            lone = match lone_among(self, &sets) {
+            lone = match self.lone_copies_to_bake(&sets, keep) {
                 Ok(lone) => lone,
                 Err(e) => {
+                    // The copy named may be one an earlier bake made, which
+                    // goes with the put-back: name a live copy of its set.
+                    let e = checkpoint.newer_node_live(e, self).unwrap_or_else(|e| e);
                     *self = checkpoint;
                     return Err(e);
                 }
@@ -23950,6 +23941,144 @@ impl Document {
                 coalesce: None,
             }),
         }))
+    }
+
+    /// The copies [`Document::bake_lone_copies`] bakes next for the linked
+    /// sets `sets`: each one's lone world copy ([`Document::lone_world_copy`])
+    /// that is not in `keep`, carries no annotation and passes
+    /// [`Document::check_unlinkable`] but for newer data, once each.
+    /// [`DocumentError::NewerNode`] when such a copy's set holds data from
+    /// a newer Hew ([`Document::refuse_bake_newer`]). Pure.
+    fn lone_copies_to_bake(
+        &self,
+        sets: &[ComponentId],
+        keep: &[InstanceId],
+    ) -> Result<Vec<InstanceId>, DocumentError> {
+        let mut lone: Vec<InstanceId> = Vec::new();
+        for &def in sets {
+            let Some(last) = self.lone_world_copy(def, &[]) else {
+                continue;
+            };
+            if keep.contains(&last)
+                || self.annotation_anchored_to(NodeId::Instance(last))
+                || lone.contains(&last)
+                || self.check_unlinkable_with(last, false).is_err()
+            {
+                continue;
+            }
+            self.refuse_bake_newer(def, last)?;
+            lone.push(last);
+        }
+        Ok(lone)
+    }
+
+    /// The refusal [`Document::bake_lone_copies`] would return for `seeds`
+    /// and `keep` on the document as it is now, without changing it: a
+    /// first copy whose set holds data from a newer Hew, or one a bake
+    /// would leave lone in turn. Only a document holding `readonly` data
+    /// can refuse, and a bake can meet such data in turn only in a set its
+    /// copy's definition places at some depth
+    /// ([`Document::defs_reach_newer`]); when one can, the bakes are run on
+    /// a copy, so this check is the bake itself and cannot disagree with
+    /// it.
+    fn refuse_lone_copies_newer(
+        &self,
+        seeds: &[ComponentId],
+        keep: &[InstanceId],
+    ) -> Result<(), DocumentError> {
+        if seeds.is_empty() || !self.holds_readonly() {
+            return Ok(());
+        }
+        let lone = self.lone_copies_to_bake(seeds, keep)?;
+        if lone.is_empty() || !self.defs_reach_newer(lone.iter().map(|&i| self.instances[i].def)) {
+            return Ok(());
+        }
+        self.clone()
+            .bake_lone_copies(seeds, keep, &mut DocChange::default())
+            .map(drop)
+    }
+
+    /// Whether any of `defs`, or a definition one of them places at any
+    /// depth, holds data from a newer Hew ([`Document::def_holds_newer`]):
+    /// the only sets a chain of last-copy bakes starting from copies of
+    /// `defs` can reach, since a bake turns only what its set places into
+    /// world copies and hides only what its set held. Read-only.
+    pub(crate) fn defs_reach_newer(&self, defs: impl IntoIterator<Item = ComponentId>) -> bool {
+        if self.carry.is_empty() {
+            return false;
+        }
+        let mut seen: BTreeSet<ComponentId> = BTreeSet::new();
+        let mut queue: Vec<ComponentId> = defs.into_iter().collect();
+        while let Some(d) = queue.pop() {
+            if !seen.insert(d) || self.components.get(d).is_none() {
+                continue;
+            }
+            if self.def_holds_newer(d).is_some() {
+                return true;
+            }
+            queue.extend(self.def_child_defs(d));
+        }
+        false
+    }
+
+    /// `e` as `self` should report it, when `e` is a
+    /// [`DocumentError::NewerNode`] raised in `at`, a trial state of this
+    /// document that has since been put back (`self`): an instance it
+    /// names that is not live here with the same definition (a copy a
+    /// bake or a plan made in the trial) becomes a live copy of that
+    /// definition here, a world copy first. `Err(e)` unchanged when no
+    /// copy of it is live here; any other error is `Ok` unchanged.
+    pub(crate) fn newer_node_live(
+        &self,
+        e: DocumentError,
+        at: &Document,
+    ) -> Result<DocumentError, DocumentError> {
+        let DocumentError::NewerNode {
+            node: NodeId::Instance(i),
+            since,
+            via_shared_shape,
+        } = e
+        else {
+            return Ok(e);
+        };
+        let def = at.instances.get(i).map(|r| r.def);
+        if self
+            .instances
+            .get(i)
+            .is_some_and(|r| self.instance_row_live(r) && Some(r.def) == def)
+        {
+            return Ok(e);
+        }
+        match def.and_then(|def| self.live_copy_of(def)) {
+            Some(c) => Ok(DocumentError::NewerNode {
+                node: NodeId::Instance(c),
+                since,
+                via_shared_shape,
+            }),
+            None => Err(e),
+        }
+    }
+
+    /// Whether instance row `r` is live: shown, and either in the world
+    /// or in a live definition.
+    fn instance_row_live(&self, r: &InstanceRecord) -> bool {
+        !r.hidden
+            && r.owner_def
+                .is_none_or(|o| self.components.get(o).is_some_and(|c| !c.hidden))
+    }
+
+    /// A live placement of `def`: its first world copy, else its first
+    /// copy inside a definition; `None` when it has none.
+    pub(crate) fn live_copy_of(&self, def: ComponentId) -> Option<InstanceId> {
+        let mut copies = self
+            .instances
+            .iter()
+            .filter(|(_, r)| r.def == def && self.instance_row_live(r));
+        let first = copies.clone().next().map(|(c, _)| c);
+        copies
+            .find(|(_, r)| r.owner_def.is_none())
+            .map(|(c, _)| c)
+            .or(first)
     }
 
     /// Every check [`Document::unlink_copies`] makes on one world placement
@@ -35383,7 +35512,7 @@ fn ingest_build_node(
 /// (`hew.*` is reserved for first-party use at the API boundary —
 /// docs/agents/HEW_API.md §8 — which is exactly what lets the kernel write it here
 /// while no external client can).
-const LIBRARY_ATTR_NS: &str = "hew.library";
+pub(crate) const LIBRARY_ATTR_NS: &str = "hew.library";
 
 /// The `hew.library` key of a linked definition's base content print
 /// (OW-2): what the definition was when it was last in step with its item.

@@ -200,8 +200,11 @@ pub struct LibraryLink {
     /// How many live placements the definition has
     /// ([`Document::definition_usage`]).
     pub copies: usize,
-    /// Whether a lock makes Update from Library skip the definition: the
-    /// very check the update makes ([`Document::library_update_lock`]).
+    /// Whether a lock or data from a newer Hew counts against Update from
+    /// Library taking the definition ([`Document::library_update_lock`]).
+    /// For the last-copy rule it is read from this definition's old
+    /// contents alone, so it may be true for a part the update would take
+    /// and false for one it would skip.
     pub frozen: bool,
 }
 
@@ -1055,13 +1058,27 @@ impl Document {
         self.stamp_library_nodes(nodes, prov, &|def| def_sids.get(&def).copied());
     }
 
-    /// Why a lock would make Update from Library skip definition `def`,
-    /// or `None`: the update replaces its contents, so it refuses when a
-    /// lock freezes the definition, when its contents hold a locked node,
-    /// or when a set of linked copies only its contents place (which goes
-    /// with them) holds one. [`Document::library_links`] reports the same
-    /// check as `frozen`, so a part the status offers is one the update
-    /// takes. `None` for a stale or hidden definition.
+    /// Why a lock or data from a newer Hew would make Update from Library
+    /// skip definition `def`, or `None`: the update replaces its contents,
+    /// so it refuses when a lock freezes the definition, when its contents
+    /// hold a locked node, or when a set of linked copies only its contents
+    /// place (which goes with them) holds one
+    /// ([`DocumentError::LockedNode`], or [`DocumentError::NewerNode`] for
+    /// newer data). It also refuses with [`DocumentError::NewerNode`] when
+    /// taking the old contents away would leave a linked set with one copy
+    /// whose set holds data from a newer Hew, which the last-copy rule
+    /// cannot bake (D19). [`Document::library_links`] reports the same
+    /// check as `frozen`. For the last-copy rule it is a prediction, and
+    /// the update decides: the check sees only this definition's old
+    /// contents, not the item's. An update whose new contents place that
+    /// set again would not bake, yet is reported here. An update can also
+    /// take away copies this definition alone does not, and is then
+    /// skipped with [`DocumentError::NewerNode`] though this returned
+    /// `None`: when it replaces a nested definition in place in the same
+    /// step, or when another part of the same batch takes away another
+    /// copy of the set. A last-copy refusal names a live copy of the set
+    /// concerned, never one only a bake would make. `None` for a stale or
+    /// hidden definition.
     pub fn library_update_lock(&self, def: ComponentId) -> Option<DocumentError> {
         self.components.get(def).filter(|c| !c.hidden)?;
         self.refuse_library_update_lock(def).err()
@@ -1069,13 +1086,53 @@ impl Document {
 
     /// [`Document::library_update_lock`] as a refusal, for a live `def`.
     fn refuse_library_update_lock(&self, def: ComponentId) -> Result<(), DocumentError> {
+        let old = self.refuse_library_update_held(def)?;
+        self.refuse_retire_bake_newer(&old)
+    }
+
+    /// The lock checks of [`Document::library_update_lock`], without the
+    /// last-copy one; returns the old contents (the definition's live
+    /// member subtree) on `Ok`.
+    fn refuse_library_update_held(&self, def: ComponentId) -> Result<Vec<NodeId>, DocumentError> {
         self.refuse_def_frozen(def)?;
         self.refuse_def_holds_lock(def)?;
         let mut old: Vec<NodeId> = Vec::new();
         for &m in &self.components[def].members {
             self.collect_def_subtree(m, &mut old);
         }
-        self.refuse_emptied_sets_frozen(&old)
+        self.refuse_emptied_sets_frozen(&old)?;
+        Ok(old)
+    }
+
+    /// [`DocumentError::NewerNode`] when retiring the rows `old` (hidden,
+    /// with the linked sets that empties) would have the last-copy rule
+    /// meet data from a newer Hew ([`Document::refuse_lone_copies_newer`]).
+    /// Only a document holding `readonly` data can refuse, and only when
+    /// what `old` places reaches such data at some depth
+    /// ([`Document::defs_reach_newer`]): every set the retirement or a
+    /// bake after it can leave with one copy is one of those. Then the
+    /// retirement is made on a copy. Read-only.
+    fn refuse_retire_bake_newer(&self, old: &[NodeId]) -> Result<(), DocumentError> {
+        if !self.holds_readonly()
+            || !self.defs_reach_newer(old.iter().filter_map(|&n| match n {
+                NodeId::Instance(i) => Some(self.instances[i].def),
+                _ => None,
+            }))
+        {
+            return Ok(());
+        }
+        let mut probe = self.clone();
+        for &n in old {
+            probe.set_node_row_hidden(n, true);
+        }
+        let mut removed = old.to_vec();
+        for (_, nodes) in probe.hide_emptied_linked_sets_of(old) {
+            removed.extend(nodes);
+        }
+        let seeds = probe.sets_losing_copies(&removed, &[]);
+        probe
+            .bake_lone_copies(&seeds, &[], &mut DocChange::default())
+            .map(drop)
     }
 
     // -------------------------------------------------- update from Library
@@ -1133,6 +1190,16 @@ impl Document {
     /// - [`DocumentError::LockedNode`]: a lock freezes the definition, its
     ///   contents hold a locked node, or a linked set its contents retire
     ///   holds one (OW-1, [`Document::library_update_lock`]);
+    /// - [`DocumentError::NewerNode`]: data from a newer Hew freezes what
+    ///   the update would change, or the update would leave a linked set
+    ///   with one copy, which the last-copy rule would make plain, while
+    ///   that set (or one such a bake leaves with one copy in turn) holds
+    ///   data from a newer Hew (D19). A part the rule refuses is tried
+    ///   once more after the rest, which may place the set again, and
+    ///   skipped only if it still refuses. The retry is one pass in
+    ///   request order, so a part can be skipped where applying every
+    ///   part at once would have been safe; a later call may take it.
+    ///   The node named is a live copy of that set;
     /// - [`DocumentError::ComponentCycle`]: the result would place a
     ///   definition inside itself;
     /// - [`DocumentError::ComponentDepthExceeded`] /
@@ -1151,56 +1218,127 @@ impl Document {
         // cycle, a depth or width bound, a frozen set it would retire)
         // puts the whole document back and runs the batch again without
         // that part, so every refused part leaves the document exactly as
-        // it was. Each run excludes one more part, so this ends.
+        // it was.
+        //
+        // The last-copy rule depends on what the other parts place: a
+        // later part may place the set again. So a part it refuses is first
+        // deferred, run again after every part not deferred, and skipped
+        // only if it still refuses there. Deferred parts run in request
+        // order and each gets that one retry, so the outcome can still
+        // hang on the order asked: with newer sets X and Y, A dropping X,
+        // B dropping Y and placing X, and C placing Y, [A, B, C] skips A
+        // (retried before B) while [C, B, A] takes all three. Two parts
+        // that each place the set the other drops are both skipped in
+        // either order. Where two parts each take a copy of one set and
+        // one must stay, the later one asked is skipped.
+        // Each run defers or excludes one more part, and a part is
+        // deferred at most once, so this ends after at most twice as many
+        // runs as parts.
         let checkpoint = self.clone();
         let mut excluded: BTreeMap<usize, DocumentError> = BTreeMap::new();
+        let mut deferred: BTreeSet<usize> = BTreeSet::new();
         loop {
-            match self.apply_library_updates(updates, &excluded, digest) {
+            let refused = match self.apply_library_updates(updates, &excluded, &deferred, digest) {
                 Ok(done) => {
-                    // A last copy the run would make plain whose set holds
-                    // data from a newer Hew refuses the whole update.
-                    return self.commit_library_updates(done).inspect_err(|_| {
-                        *self = checkpoint.clone();
-                    });
+                    // Each part was checked against the last-copy rule as
+                    // it went in, so the commit's bake does not refuse; if
+                    // it ever does, the last part applied is skipped
+                    // rather than the whole update refused.
+                    let last = done.applied.last().copied();
+                    match (self.commit_library_updates(done), last) {
+                        (Ok(out), _) => return Ok(out),
+                        (Err(e), Some(index)) => {
+                            tracing::warn!(
+                                target: "kernel::op",
+                                error = %e,
+                                "the last-copy rule refused an update its checks passed"
+                            );
+                            PartRefusal {
+                                index,
+                                error: e,
+                                last_copy: false,
+                            }
+                        }
+                        (Err(e), None) => {
+                            *self = checkpoint;
+                            return Err(e);
+                        }
+                    }
                 }
-                Err((index, e)) => {
-                    *self = checkpoint.clone();
-                    excluded.insert(index, e);
-                }
+                Err(refused) => refused,
+            };
+            // The node a refusal names may exist only in the run being
+            // thrown away: name a live copy of the same set instead, or
+            // else a placement of the part.
+            let error = match checkpoint.newer_node_live(refused.error, self) {
+                Ok(e) => e,
+                Err(
+                    e @ DocumentError::NewerNode {
+                        since,
+                        via_shared_shape,
+                        ..
+                    },
+                ) => checkpoint
+                    .live_copy_of(updates[refused.index].definition)
+                    .map_or(e, |c| DocumentError::NewerNode {
+                        node: NodeId::Instance(c),
+                        since,
+                        via_shared_shape,
+                    }),
+                Err(e) => e,
+            };
+            *self = checkpoint.clone();
+            if refused.last_copy && deferred.insert(refused.index) {
+                continue;
             }
+            excluded.insert(refused.index, error);
         }
     }
 
     /// One run of [`Document::update_definitions_from_items`]: every part
-    /// not `excluded`, in order. `Err((index, error))` when part `index`
-    /// failed a check made after its contents were placed; the caller
-    /// restores the document.
+    /// not `excluded`, in order, but the `deferred` ones after all the
+    /// others. Reports in request order. `Err` when a part failed a check
+    /// made after its contents were placed; the caller restores the
+    /// document.
     fn apply_library_updates(
         &mut self,
         updates: &[LibraryUpdate<'_>],
         excluded: &BTreeMap<usize, DocumentError>,
+        deferred: &BTreeSet<usize>,
         digest: PrintDigest,
-    ) -> Result<LibraryUpdateRun, (usize, DocumentError)> {
+    ) -> Result<LibraryUpdateRun, PartRefusal> {
         let mut run = LibraryUpdateRun::default();
         // Base prints to bring up to date if the step replaces anything:
         // (definition, update index, its stable id in the item).
         let mut restamps: Vec<(ComponentId, usize, u64)> = Vec::new();
-        for (index, u) in updates.iter().enumerate() {
+        // The report's per-part lists, keyed by request index, sorted at
+        // the end since deferred parts run last.
+        let mut updated: Vec<(usize, ComponentId)> = Vec::new();
+        let mut unchanged: Vec<(usize, ComponentId)> = Vec::new();
+        let mut skipped: Vec<(usize, (ComponentId, DocumentError))> = Vec::new();
+        // The rows the run has taken away so far ([`LibraryUpdateRun::removed`]),
+        // kept up to date as parts go in rather than rebuilt for each.
+        let mut removed: Vec<NodeId> = Vec::new();
+        let order = (0..updates.len())
+            .filter(|i| !deferred.contains(i))
+            .chain(deferred.iter().copied().filter(|&i| i < updates.len()));
+        for index in order {
+            let u = &updates[index];
             if let Some(&e) = excluded.get(&index) {
-                run.report.skipped.push((u.definition, e));
+                skipped.push((index, (u.definition, e)));
                 continue;
             }
-            if run.report.updated.contains(&u.definition)
+            if updated.iter().any(|&(_, d)| d == u.definition)
                 || run.report.also_updated.contains(&u.definition)
             {
                 // Already brought in step earlier in this batch.
-                run.report.unchanged.push(u.definition);
+                unchanged.push((index, u.definition));
                 continue;
             }
             let plan = match self.plan_library_update(u, digest) {
                 Ok(plan) => plan,
                 Err(e) => {
-                    run.report.skipped.push((u.definition, e));
+                    skipped.push((index, (u.definition, e)));
                     continue;
                 }
             };
@@ -1211,18 +1349,51 @@ impl Document {
                 }
             }
             if plan.replace.is_empty() {
-                run.report.unchanged.push(u.definition);
+                unchanged.push((index, u.definition));
                 continue;
             }
+            let (swaps, hidden) = (run.swaps.len(), run.hidden_defs.len());
             self.apply_library_plan(u, &plan, &mut run)
-                .map_err(|e| (index, e))?;
-            run.report.updated.push(u.definition);
+                .map_err(|error| PartRefusal {
+                    index,
+                    error,
+                    last_copy: false,
+                })?;
+            removed.extend(
+                run.swaps[swaps..]
+                    .iter()
+                    .flat_map(|s| s.retired.iter().copied()),
+            );
+            removed.extend(
+                run.hidden_defs[hidden..]
+                    .iter()
+                    .flat_map(|(_, n)| n.iter().copied()),
+            );
+            // The last-copy rule the commit applies, tried with every part
+            // so far in place: a part after which it would meet data from
+            // a newer Hew (D19) is refused, and the caller defers it
+            // before it skips it.
+            let seeds = self.sets_losing_copies(&removed, &run.instances);
+            self.refuse_lone_copies_newer(&seeds, &[])
+                .map_err(|error| PartRefusal {
+                    index,
+                    error,
+                    last_copy: true,
+                })?;
+            run.applied.push(index);
+            updated.push((index, u.definition));
             for &(x, _) in plan.replace.iter().skip(1) {
                 if !run.report.also_updated.contains(&x) {
                     run.report.also_updated.push(x);
                 }
             }
         }
+        updated.sort_by_key(|&(i, _)| i);
+        unchanged.sort_by_key(|&(i, _)| i);
+        skipped.sort_by_key(|&(i, _)| i);
+        run.report.updated = updated.into_iter().map(|(_, d)| d).collect();
+        run.report.unchanged = unchanged.into_iter().map(|(_, d)| d).collect();
+        run.report.skipped = skipped.into_iter().map(|(_, s)| s).collect();
         // Only a step that replaces something carries base refreshes: an
         // undo step for a change nobody can see would be noise.
         if !run.swaps.is_empty() {
@@ -1303,10 +1474,18 @@ impl Document {
             }
             return Ok(plan);
         }
-        // A lock on the definition, on anything its old contents hold, or
-        // on a linked set only they place refuses: the old contents go
-        // (OW-1). The status reports the same check.
-        self.refuse_library_update_lock(def)?;
+        // A lock or newer data on the definition, on anything its old
+        // contents hold, or on a linked set only they place refuses: the
+        // old contents go (OW-1). The status makes these checks too. Whether
+        // the last-copy rule meets newer data depends on the new contents
+        // (they may place the set again), so the update checks that once
+        // they are in place ([`Document::apply_library_updates`]). The
+        // status sees only this definition's old contents, so there it is
+        // a prediction either way: it can report a part the update takes
+        // (new contents placing the set again) and miss one the update
+        // skips (a nested definition replaced in the same step, or
+        // another part in the batch taking a copy away too).
+        self.refuse_library_update_held(def)?;
 
         plan.replace.push((def, item_def));
         plan.map.push((item_def, def));
@@ -1353,7 +1532,9 @@ impl Document {
                 continue;
             }
             // Replaced in place only when nothing here would be lost: in
-            // step or changed only in the Library, and no lock holds it.
+            // step or changed only in the Library, no lock holds it, and
+            // retiring its contents would not have the last-copy rule meet
+            // newer data.
             let theirs = u.item.content_print(j, digest).ok();
             let takes = |e: ComponentId, s: &LibraryStamp| -> bool {
                 let (Ok(mine), Some(theirs)) = (self.content_print(e, digest), theirs.as_deref())
@@ -1512,6 +1693,7 @@ impl Document {
         &mut self,
         run: LibraryUpdateRun,
     ) -> Result<(LibraryUpdateReport, DocChange), DocumentError> {
+        let removed = run.removed();
         let LibraryUpdateRun {
             report,
             swaps,
@@ -1522,19 +1704,13 @@ impl Document {
             sketches,
             hidden_defs,
             tags,
+            applied: _,
         } = run;
         if swaps.is_empty() {
             return Ok((report, DocChange::default()));
         }
         // A linked set the old contents placed, left with one copy, has
         // that copy made plain in the same entry (the last-copy rule).
-        let mut removed: Vec<NodeId> = swaps
-            .iter()
-            .flat_map(|s| s.retired.iter().copied())
-            .collect();
-        for (_, nodes) in &hidden_defs {
-            removed.extend(nodes.iter().copied());
-        }
         let seeds = self.sets_losing_copies(&removed, &instances);
         let action = DocAction::UpdatedFromLibrary {
             swaps,
@@ -1770,6 +1946,36 @@ struct LibraryUpdateRun {
     sketches: Vec<SketchId>,
     hidden_defs: Vec<HiddenDef>,
     tags: Vec<(Vec<String>, bool)>,
+    /// The indexes of the parts whose contents were replaced, in order.
+    applied: Vec<usize>,
+}
+
+/// A part of an Update from Library refused once its contents were in
+/// place ([`Document::apply_library_updates`]).
+struct PartRefusal {
+    /// The part's index in the request.
+    index: usize,
+    error: DocumentError,
+    /// Refused by the last-copy rule, which what the other parts place
+    /// can change: the part is run again after the others before it is
+    /// skipped.
+    last_copy: bool,
+}
+
+impl LibraryUpdateRun {
+    /// The rows the run took away so far: every replaced definition's old
+    /// contents, and the members of the linked sets that emptied.
+    fn removed(&self) -> Vec<NodeId> {
+        let mut removed: Vec<NodeId> = self
+            .swaps
+            .iter()
+            .flat_map(|s| s.retired.iter().copied())
+            .collect();
+        for (_, nodes) in &self.hidden_defs {
+            removed.extend(nodes.iter().copied());
+        }
+        removed
+    }
 }
 
 /// A sketch's record: each edge as a sorted pair of rounded ends plus its

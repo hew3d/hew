@@ -14539,9 +14539,12 @@ impl Scene {
     /// }], itemPrints: { "<item id>": { "<def sid>": "p1:<hex>" } } }`.
     /// `state` is `in_step` | `library_newer` | `edited_here` |
     /// `both_changed` | `different` | `item_missing`; `locked` is true when
-    /// a lock would make an update skip the part (the definition, or
-    /// something its contents hold, is locked: the update's own check,
-    /// [`kernel::Document::library_update_lock`]); `itemPrints`
+    /// a lock or data from a newer Hew would make an update skip the part
+    /// ([`kernel::Document::library_update_lock`], on the model as it
+    /// would stand with every open session closed; for the last-copy rule
+    /// it reads one part's old contents alone, so it may be true for a
+    /// part the update would take and false for one it would skip);
+    /// `itemPrints`
     /// holds the prints computed from `bytes`, for the caller to cache by
     /// file hash.
     ///
@@ -14562,9 +14565,12 @@ impl Scene {
         items: &std::collections::BTreeMap<String, LibraryItemInput>,
     ) -> Result<serde_json::Value, ApiError> {
         let (prints, computed) = library_item_prints(items)?;
-        let links = self
-            .doc
-            .library_links_as_if_closed(&prints, api::library_print::sha256_digest);
+        // `locked` and why both come from one view: the document as it
+        // would stand with every open session closed, which is what the
+        // status reports (a session can change whether a last copy could
+        // be made plain, so the open document may answer differently).
+        let view = self.doc.session_closed();
+        let links = view.library_links_as_if_closed(&prints, api::library_print::sha256_digest);
         let rows: Vec<serde_json::Value> = links
             .iter()
             .map(|l| {
@@ -14572,8 +14578,7 @@ impl Scene {
                 // data from a newer Hew, with the release that can edit it,
                 // or a plain "lock". `library_update_lock` is the check
                 // `frozen` came from; the kernel's own answer wins.
-                let (locked_reason, locked_since) = match self.doc.library_update_lock(l.definition)
-                {
+                let (locked_reason, locked_since) = match view.library_update_lock(l.definition) {
                     Some(kernel::DocumentError::NewerNode { since, .. }) => {
                         (Some("newer"), Some(since.to_string()))
                     }

@@ -293,3 +293,149 @@ fn a_member_of_a_read_only_definition_answers_newer() {
     // The placement answers nothing; the pick's object is what tells.
     assert_eq!(scene.node_frozen_reason(2, inst).unwrap(), None);
 }
+
+/// A box of height `h` at `x`, extruded on the ground.
+fn boxed(doc: &mut kernel::Document, x: f64, h: f64) -> kernel::ObjectId {
+    use kernel::{Plane, Point3};
+    let ground = Plane::from_polygon(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+    ])
+    .unwrap();
+    let s = doc.add_sketch(ground);
+    let c = [
+        Point3::new(x, 0.0, 0.0),
+        Point3::new(x + 1.0, 0.0, 0.0),
+        Point3::new(x + 1.0, 1.0, 0.0),
+        Point3::new(x, 1.0, 0.0),
+    ];
+    let sk = doc.sketch_mut(s).unwrap();
+    for i in 0..4 {
+        sk.add_segment(c[i], c[(i + 1) % 4]).unwrap();
+    }
+    let region = doc.extrudable_regions(s).unwrap()[0];
+    doc.extrude_region(s, region, h).unwrap().0
+}
+
+/// Inserts Library item `item` as `id` at `x`.
+fn insert_item(doc: &mut kernel::Document, item: &kernel::Document, id: &str, x: f64) {
+    doc.insert_document(
+        item,
+        &kernel::InsertOptions {
+            pose: kernel::Transform::translation(kernel::Vec3::new(x, 0.0, 0.0)),
+            provenance: Some(kernel::LibraryProvenance {
+                source_id: id.to_string(),
+                content_hash: format!("{id}-1"),
+                prints: item.content_prints_by_sid(api::library_print::sha256_digest),
+            }),
+            origin: None,
+            drawing: kernel::DrawingInsert::Skip,
+            hidden_objects: Default::default(),
+        },
+    )
+    .unwrap();
+}
+
+/// The Library item `src` makes of its placement `inst`.
+fn item_of(src: &kernel::Document, inst: kernel::InstanceId) -> kernel::Document {
+    let item = src
+        .extract_item(&[kernel::NodeId::Instance(inst)], true)
+        .unwrap();
+    kernel::Document::load(&item.save()).unwrap()
+}
+
+/// The status row of `def`.
+fn status_row(scene: &Scene, def: kernel::ComponentId) -> Value {
+    let rows = scene
+        .library_status_core(&std::collections::BTreeMap::new())
+        .unwrap();
+    let id = def.data().as_ffi().to_string();
+    rows["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["definition"] == id.as_str())
+        .cloned()
+        .unwrap_or_else(|| panic!("no row for {id}: {rows}"))
+}
+
+/// A "table" part whose contents hold one copy of a linked set that also
+/// has a world copy and carries newer data: updating the table would leave
+/// the world copy lone, which may not be baked. The status reports it as
+/// held by newer data, and still does while a component session is open
+/// on another part (the session would keep that copy from being baked in
+/// the open document, but the status reads the model as if closed, both
+/// for `locked` and for why).
+#[test]
+fn a_newer_last_copy_block_reads_newer_with_a_session_open_elsewhere() {
+    use kernel::NodeId;
+    let mut src = kernel::Document::new();
+    let o = boxed(&mut src, 0.0, 1.0);
+    let (_, copy, _) = src.wrap_linked(NodeId::Object(o)).unwrap();
+    let (_, table_i, _) = src.make_component(&[NodeId::Instance(copy)]).unwrap();
+    let table_item = item_of(&src, table_i);
+    let mut src = kernel::Document::new();
+    let o = boxed(&mut src, 0.0, 0.2);
+    let (_, shelf_i, _) = src.make_component(&[NodeId::Object(o)]).unwrap();
+    let shelf_item = item_of(&src, shelf_i);
+
+    let mut doc = kernel::Document::new();
+    insert_item(&mut doc, &table_item, "table", 0.0);
+    let set = doc
+        .component_ids()
+        .into_iter()
+        .find(|&c| doc.is_linked_set(c))
+        .unwrap();
+    let table = doc.component_ids().into_iter().find(|&c| c != set).unwrap();
+    doc.place_instance(
+        set,
+        kernel::Transform::translation(kernel::Vec3::new(8.0, 0.0, 0.0)),
+    )
+    .unwrap();
+    insert_item(&mut doc, &shelf_item, "shelf", 12.0);
+    let set_sid = future_file::sid(&doc, kernel::EntityRef::Component(set));
+    let table_sid = future_file::sid(&doc, kernel::EntityRef::Component(table));
+    let kit = future_file::Kit::from_saved(&doc.save());
+    let c = kit.index_of("components", set_sid);
+    let bytes = kit
+        .feature(future_file::Feature::new(
+            "future-ro",
+            "readonly",
+            &["components.future_ro"],
+        ))
+        .entry_key("components", c, "future_ro", "1")
+        .finish();
+    let mut scene = loaded(&bytes);
+    let Some(kernel::EntityRef::Component(table)) =
+        future_file::entity_by_sid(&scene.doc, table_sid)
+    else {
+        panic!("the table");
+    };
+    let Some(kernel::EntityRef::Component(set)) = future_file::entity_by_sid(&scene.doc, set_sid)
+    else {
+        panic!("the set");
+    };
+
+    let row = status_row(&scene, table);
+    assert_eq!(row["locked"], true, "{row}");
+    assert_eq!(row["lockedReason"], "newer", "{row}");
+    assert_eq!(row["lockedSince"], "9.9.0", "{row}");
+
+    let shelf = scene
+        .doc
+        .instance_ids()
+        .into_iter()
+        .find(|&i| {
+            scene
+                .doc
+                .instance_def(i)
+                .is_some_and(|d| d != table && d != set)
+        })
+        .expect("the shelf's placement");
+    scene.doc.open_explode_session(shelf).unwrap();
+    let row = status_row(&scene, table);
+    assert_eq!(row["locked"], true, "{row}");
+    assert_eq!(row["lockedReason"], "newer", "{row}");
+    assert_eq!(row["lockedSince"], "9.9.0", "{row}");
+}

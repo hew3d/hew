@@ -8171,7 +8171,7 @@ Every definition linked to a Library item, and where it stands against the item:
             "type": "string"
           },
           "locked": {
-            "description": "a lock would make an update skip it: the definition or something its contents hold is locked (the same check hew.library.update makes)",
+            "description": "predicts whether a lock or data from a newer Hew would make an update skip it; read from the model alone, and hew.library.update decides: for the last-copy rule it may be true for a part the update takes (its new contents, or another part of the same call, place a linked set again) or false for one it skips (a nested definition replaced in the same step, or two parts of one call that each take away a copy of the same set)",
             "type": "boolean"
           },
           "mine": {

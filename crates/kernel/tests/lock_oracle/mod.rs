@@ -79,6 +79,9 @@ pub struct Frozen {
     /// The definitions that hold `enclosing` nested inside them: each
     /// places it, directly or through further definitions.
     pub outer: Vec<ComponentId>,
+    /// The node the freeze came from (`Document::node_frozen`): this node
+    /// itself, or the placement or container that holds it.
+    pub cause: NodeId,
 }
 
 /// What kind of step ran, for the two transitions a step may make.
@@ -405,6 +408,7 @@ pub fn frozen_snapshot(doc: &Document) -> Vec<Frozen> {
             world: points_f(doc, node),
             enclosing: enclosing_def(doc, node),
             own: doc.node_frozen(node) == Some(node),
+            cause: doc.node_frozen(node).unwrap_or(node),
             outer: enclosing_def(doc, node)
                 .map(|inner| {
                     doc.component_ids()
@@ -486,6 +490,18 @@ pub fn check_frozen_kept(doc: &Document, before: &[Frozen], step: StepKind) -> R
                 && doc
                     .def_frozen(def)
                     .is_some_and(|cause| doc.node_frozen(cause) == Some(cause))
+            {
+                continue;
+            }
+            // Newer data froze it only through a holder (a placement of a
+            // set carrying the data), and a delete took that holder: D20.2
+            // lets a delete take data, so the node it held is free, and
+            // Undo freezes it again.
+            if f.newer
+                && !f.by_lock
+                && !f.own
+                && f.cause != n
+                && (!live(doc, f.cause) || doc.node_frozen(f.cause).is_none())
             {
                 continue;
             }

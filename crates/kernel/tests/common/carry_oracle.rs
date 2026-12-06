@@ -12,8 +12,9 @@
 //!   document carries the data, so every later op of the stream runs on it.
 //! - **Its own digest.** For every entity the harness hashes what the saved
 //!   manifest says about it, with each dense id replaced by the `sid` it
-//!   names, leaving out the name, tags, hidden state, `locked` flag and
-//!   anything the baseline does not define; an object adds its geometry
+//!   names, leaving out the name, tags, hidden state, `locked` flag, the
+//!   `hew.library` attribute namespace (the Library stamp) and anything
+//!   the baseline does not define; an object adds its geometry
 //!   buffer without blocks. Two saves with equal digests mean the entity
 //!   was not edited between them.
 //! - **The model.** The probe data that was in the file the document was
@@ -457,6 +458,14 @@ fn entry_digest(array: &str, text: &str, dense: &Dense, body: Option<&[u8]>) -> 
                     "id" | "name" | "tags" | "hidden" | "locked" | "geometry"
                 )
         });
+        // The Library stamp's namespace is no part of the digest; an entry
+        // whose only attributes were the stamp digests as one with none.
+        if let Some(Value::Object(attrs)) = m.get_mut("attrs") {
+            attrs.remove("hew.library");
+            if attrs.is_empty() {
+                m.remove("attrs");
+            }
+        }
         for (a, key, target) in DENSE_FIELDS {
             if *a == array
                 && let Some(f) = m.get_mut(*key)

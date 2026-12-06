@@ -92,9 +92,10 @@
 //! a walk crossed a component session close, whose undo the kernel
 //! documents as a reconstruction (or holds a session so re-baked); and the
 //! `hew.library` provenance attribute on the rows a library stamp wrote,
-//! which the kernel writes outside the history on purpose, along with the
-//! newer-build data those rows own and what the file holds only on its
-//! account (`Saved::without_library`).
+//! which the kernel writes outside the history on purpose
+//! (`Saved::without_library`). Newer-build data on those rows is compared
+//! exactly: the stamp is not part of the fingerprint that decides whether
+//! `tied` data is written, so it changes nothing there.
 //!
 //! Probe ops (`Op::Probe`) put newer data a build does not know into the
 //! document, and the carry oracle (`common::carry_oracle`,
@@ -838,13 +839,6 @@ fn undo_redo_exact(doc: &mut Document, before: u64, what: &str) -> Result<(), St
 }
 
 thread_local! {
-    /// How many of this thread's ledger comparisons agreed although a
-    /// stamped row held newer-build data on one side only, so a spec can
-    /// tell the exclusion it is about was needed.
-    static NEWER_LEFT_OUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-thread_local! {
     /// The `(table, sid)` rows the last `stamp_library_source` call wrote.
     static STAMPED_ROWS: std::cell::RefCell<Vec<(String, u64)>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -854,28 +848,37 @@ fn take_stamped_rows() -> Vec<(String, u64)> {
     STAMPED_ROWS.with(|rows| std::mem::take(&mut *rows.borrow_mut()))
 }
 
-/// The keys the baseline format does not define on the row `(table, sid)`:
-/// the newer-build data that row owns in this save.
-fn newer_keys(saved: &Saved, (table, sid): &(String, u64)) -> Vec<String> {
+thread_local! {
+    /// How many of this thread's undo steps gave a stamped row, still
+    /// holding its stamp, newer-build data that the same row lacked before
+    /// that undo, so a spec can tell its case reached that state.
+    static NEWER_CAME_BACK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the row is in both saves, holds newer-build data and the
+/// library stamp in `shallow`, and no newer-build data in `deep`.
+fn newer_came_back(deep: &Saved, shallow: &Saved, (table, sid): &(String, u64)) -> bool {
     let Some((_, baseline)) = format_scan::ENTRY_BASELINE.iter().find(|(t, _)| t == table) else {
-        return Vec::new();
+        return false;
     };
-    saved
-        .manifest
-        .get(table)
-        .and_then(serde_json::Value::as_array)
-        .and_then(|rows| {
-            rows.iter()
-                .find(|r| r.get("sid").and_then(serde_json::Value::as_u64) == Some(*sid))
-        })
-        .and_then(serde_json::Value::as_object)
-        .map(|row| {
-            row.keys()
-                .filter(|k| !baseline.contains(&k.as_str()))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
+    let row = |saved: &Saved| {
+        saved
+            .manifest
+            .get(table)?
+            .as_array()?
+            .iter()
+            .find(|r| r.get("sid").and_then(serde_json::Value::as_u64) == Some(*sid))?
+            .as_object()
+            .cloned()
+    };
+    let (Some(deep), Some(shallow)) = (row(deep), row(shallow)) else {
+        return false;
+    };
+    let newer = |r: &serde_json::Map<String, serde_json::Value>| {
+        r.keys().any(|k| !baseline.contains(&k.as_str()))
+    };
+    let stamp = shallow.get("attrs").and_then(|a| a.get("hew.library"));
+    stamp.is_some() && newer(&shallow) && !newer(&deep)
 }
 
 /// The rows whose `hew.library` attribute differs between two saves,
@@ -2056,17 +2059,12 @@ impl Saved {
     /// an object, group, component or instance row is touched, never a
     /// client dictionary that holds a key of that name.
     ///
-    /// Those rows are also compared without the newer-build data they
-    /// own, and without what the file holds only on account of that data:
-    /// its `features` declarations, and with the last of them `needs_hew`
-    /// and the newer container number. Data tied to an unchanged owner is
-    /// written only while the owner is unchanged, and the stamp changes
-    /// the owner for good, so from the stamp on, whether a save holds that
-    /// data no longer follows from the history depth. The carry oracle
-    /// still holds it to its rules at every step.
+    /// Newer-build data on those rows is compared like any other: the
+    /// stamp is left out of the fingerprint that decides whether `tied`
+    /// data is written, so whether a save holds it follows from the
+    /// history depth alone.
     fn without_library(&self, rows: &std::collections::BTreeSet<(String, u64)>) -> Saved {
         let mut out = self.clone();
-        out.remove_newer_data(rows);
         for table in ["objects", "groups", "components", "instances"] {
             if let Some(serde_json::Value::Array(rows_of_table)) = out.manifest.get_mut(table) {
                 for row in rows_of_table {
@@ -2087,111 +2085,7 @@ impl Saved {
         }
         out
     }
-
-    /// Removes the newer-build data the listed rows own, and what the file
-    /// holds only on its account.
-    fn remove_newer_data(&mut self, rows: &std::collections::BTreeSet<(String, u64)>) {
-        let mut claimed = Vec::new();
-        for row in rows {
-            let keys = newer_keys(self, row);
-            let (table, sid) = row;
-            let Some(entry) = self
-                .manifest
-                .get_mut(table)
-                .and_then(serde_json::Value::as_array_mut)
-                .and_then(|rows| {
-                    rows.iter_mut()
-                        .find(|r| r.get("sid").and_then(serde_json::Value::as_u64) == Some(*sid))
-                })
-                .and_then(serde_json::Value::as_object_mut)
-            else {
-                continue;
-            };
-            for key in keys {
-                entry.remove(&key);
-                claimed.push(format!("{table}.{key}"));
-            }
-        }
-        if claimed.is_empty() {
-            return;
-        }
-        let Some(features) = self
-            .manifest
-            .get("features")
-            .and_then(serde_json::Value::as_object)
-        else {
-            return;
-        };
-        let claims_of = |decl: &serde_json::Value| -> Vec<String> {
-            decl.get("claims")
-                .and_then(serde_json::Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .filter_map(|c| c.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let orphaned: Vec<String> = features
-            .iter()
-            .filter(|(_, decl)| {
-                let claims = claims_of(decl);
-                claims.iter().any(|c| claimed.contains(c))
-                    && !claims.iter().any(|c| self.holds_claimed(c))
-            })
-            .map(|(name, _)| name.clone())
-            .collect();
-        let Some(manifest) = self.manifest.as_object_mut() else {
-            return;
-        };
-        let Some(features) = manifest
-            .get_mut("features")
-            .and_then(serde_json::Value::as_object_mut)
-        else {
-            return;
-        };
-        for name in orphaned {
-            features.remove(&name);
-        }
-        if features.is_empty() {
-            manifest.remove("features");
-            manifest.remove("needs_hew");
-            manifest.insert("format_version".to_string(), BASELINE_CONTAINER.into());
-        }
-    }
-
-    /// Whether the file holds data a `features` claim of this form names.
-    fn holds_claimed(&self, claim: &str) -> bool {
-        let rows = |table: &str| {
-            self.manifest
-                .get(table)
-                .and_then(serde_json::Value::as_array)
-                .into_iter()
-                .flatten()
-        };
-        if let Some(tag) = claim.strip_prefix("block:") {
-            self.blobs.iter().any(|(name, bytes)| {
-                name.starts_with("geometry/")
-                    && format_scan::block_tags(bytes)
-                        .iter()
-                        .any(|t| t.as_slice() == tag.as_bytes())
-            })
-        } else if let Some(prefix) = claim.strip_prefix("entry:") {
-            self.blobs.keys().any(|name| name.starts_with(prefix))
-        } else if let Some(key) = claim.strip_prefix("manifest.") {
-            self.manifest.get(key).is_some()
-        } else if let Some((table, kind)) = claim.split_once('#') {
-            rows(table).any(|r| r.get("kind").and_then(serde_json::Value::as_str) == Some(kind))
-        } else if let Some((table, key)) = claim.split_once('.') {
-            rows(table).any(|r| r.get(key).is_some())
-        } else {
-            false
-        }
-    }
 }
-
-/// The container number of a file that carries no newer-build data.
-const BASELINE_CONTAINER: u32 = 33;
 
 /// One cell of a geometry buffer: an integer or flag field (exact), or a
 /// float (compared within the drift epsilon).
@@ -2696,10 +2590,9 @@ struct Drift {
 ///   snapshot was taken: floats only, within [`DRIFT_EPS`]; everything
 ///   else (tree shape, names, tags, locks, attributes, ids, order) is
 ///   still exact;
-/// - the `hew.library` stamp, once the case has called
-///   `stamp_library_source` (written outside the history by design), and,
-///   on the rows it wrote, their newer-build data
-///   ([`Saved::without_library`]).
+/// - the `hew.library` stamp on the rows `stamp_library_source` wrote,
+///   once the case has called it (written outside the history by design;
+///   [`Saved::without_library`]).
 #[derive(Default, Clone)]
 struct Ledger {
     at: std::collections::BTreeMap<usize, Snap>,
@@ -2800,9 +2693,9 @@ impl Ledger {
         // `stamp_library_source` wrote the library attribute of the rows it
         // touched outside the history, so the history can restore another
         // value over it (an update entry replays the stamp recorded when it
-        // ran). Those rows, and only those, are compared without the
-        // attribute and without newer-build data; every other row, and
-        // every other attribute, exactly.
+        // ran). Those rows, and only those, are compared without that
+        // attribute; every other row, every other attribute and all
+        // newer-build data exactly.
         // The update op's own undo/redo check compares the stamp exactly.
         let strip = !self.stamped.is_empty();
         let (a, b);
@@ -2821,14 +2714,7 @@ impl Ledger {
                     .drifts
                     .iter()
                     .any(|d| d.epoch > seen.epoch && d.open_depth < depth));
-        let newer_differs = self
-            .stamped
-            .iter()
-            .any(|row| newer_keys(&seen.saved, row) != newer_keys(&now.saved, row));
         if x == y {
-            if newer_differs {
-                NEWER_LEFT_OUT.set(NEWER_LEFT_OUT.get() + 1);
-            }
             stats::bump(if tolerant {
                 &stats::CMP_TOL_ALLOWED_BUT_EXACT
             } else {
@@ -2901,8 +2787,21 @@ impl Ledger {
 fn step_undo(doc: &mut Document, ledger: &mut Ledger, what: &str) -> Result<(), String> {
     let (u0, r0) = (doc.undo_depth(), doc.redo_depth());
     let crossing = ledger.crossing(doc, true);
+    // Taken from the document itself: the ledger keeps the first state it
+    // saw at a depth, which may predate the stamp.
+    let deep = (!ledger.stamped.is_empty()).then(|| Saved::of(doc));
     doc.undo()
         .map_err(|e| format!("{what}: undo of entry {} refused: {e}", u0 - 1))?;
+    if let Some(deep) = deep {
+        let shallow = Saved::of(doc);
+        if ledger
+            .stamped
+            .iter()
+            .any(|row| newer_came_back(&deep, &shallow, row))
+        {
+            NEWER_CAME_BACK.set(NEWER_CAME_BACK.get() + 1);
+        }
+    }
     if let Some(open_depth) = crossing {
         stats::bump(&stats::DRIFT_EVENTS);
         let epoch = {
@@ -4089,83 +3988,69 @@ fn a_loop_started_elsewhere_by_session_drift_is_the_same_loop() {
     run_case(5, ops).unwrap();
 }
 
-/// The ledger's exclusion reaches only the rows a library stamp wrote:
-/// the library attribute and the newer-build data of those rows, and what
-/// the file holds only on account of that data.
+/// The ledger's exclusion is the `hew.library` attribute of the rows a
+/// library stamp wrote, and nothing else: their newer-build data, a key
+/// the format defines and any other attribute are still compared.
 #[test]
-fn newer_data_is_left_out_only_on_rows_a_stamp_wrote() {
+fn only_the_library_attribute_is_left_out_on_rows_a_stamp_wrote() {
     use serde_json::json;
     let saved = |manifest: serde_json::Value| Saved {
         manifest,
         blobs: Default::default(),
     };
-    let features = json!({"format-probe-tied": {
-        "rule": "tied",
-        "claims": ["components.probe_tied", "instances.probe_tied"],
-    }});
-    let before = saved(json!({
-        "format_version": 34,
-        "needs_hew": "1.5.1",
-        "features": features,
-        "instances": [{"sid": 1, "probe_tied": 7}, {"sid": 2}],
-    }));
-    let after = saved(json!({
-        "format_version": 33,
-        "instances": [{"sid": 1, "attrs": {"hew.library": 1}}, {"sid": 2}],
-    }));
     let row = |sid: u64| ("instances".to_string(), sid);
     let agree = |a: &Saved, b: &Saved, stamped: &[(String, u64)]| {
         let stamped = stamped.iter().cloned().collect();
         a.without_library(&stamped) == b.without_library(&stamped)
     };
-    assert!(agree(&before, &after, &[row(1)]));
-    assert!(!agree(&before, &after, &[]));
-    assert!(!agree(&before, &after, &[row(2)]));
+    let plain = saved(json!({"instances": [{"sid": 1}, {"sid": 2}]}));
+    let stamped = saved(json!({
+        "instances": [{"sid": 1, "attrs": {"hew.library": 1}}, {"sid": 2}],
+    }));
+    assert!(agree(&plain, &stamped, &[row(1)]));
+    assert!(!agree(&plain, &stamped, &[]));
+    assert!(!agree(&plain, &stamped, &[row(2)]));
 
-    // A key the format defines, and another attribute, still show on a
-    // stamped row.
-    for entry in [
-        json!({"sid": 1, "name": "renamed"}),
-        json!({"sid": 1, "attrs": {"other": 1}}),
-    ] {
-        let changed = saved(json!({"format_version": 33, "instances": [entry, {"sid": 2}]}));
-        assert!(!agree(&changed, &after, &[row(1)]));
-    }
-
-    // The data of a row no stamp wrote, with the declaration and
-    // container it needs, is still compared.
+    // Another attribute beside the stamp stays.
     let other = saved(json!({
-        "format_version": 34,
-        "needs_hew": "1.5.1",
-        "features": features,
-        "instances": [{"sid": 1}, {"sid": 2}],
-        "components": [{"sid": 3, "probe_tied": 9}],
+        "instances": [{"sid": 1, "attrs": {"hew.library": 1, "other": 1}}, {"sid": 2}],
     }));
-    assert!(!agree(&other, &after, &[row(1)]));
-    let both = saved(json!({
-        "format_version": 34,
-        "needs_hew": "1.5.1",
-        "features": features,
-        "instances": [{"sid": 1, "probe_tied": 7}, {"sid": 2}],
-        "components": [{"sid": 3, "probe_tied": 9}],
+    assert!(!agree(&other, &stamped, &[row(1)]));
+    let other_only = saved(json!({
+        "instances": [{"sid": 1, "attrs": {"other": 1}}, {"sid": 2}],
     }));
-    assert!(agree(&both, &other, &[row(1)]));
-    let changed = saved(json!({
-        "format_version": 34,
-        "needs_hew": "1.5.1",
-        "features": features,
-        "instances": [{"sid": 1}, {"sid": 2}],
-        "components": [{"sid": 3, "probe_tied": 8}],
-    }));
-    assert!(!agree(&both, &changed, &[row(1)]));
+    assert!(agree(&other, &other_only, &[row(1)]));
+
+    // A key the format defines still shows on a stamped row.
+    let renamed = saved(json!({"instances": [{"sid": 1, "name": "renamed"}, {"sid": 2}]}));
+    assert!(!agree(&renamed, &stamped, &[row(1)]));
+
+    // Newer-build data on a stamped row is compared: the two saves share
+    // the declaration and container it needs and differ in that key alone.
+    let newer = |row: serde_json::Value| {
+        saved(json!({
+            "format_version": 34,
+            "needs_hew": "1.5.1",
+            "features": {"format-probe-tied": {
+                "rule": "tied",
+                "claims": ["instances.probe_tied"],
+            }},
+            "instances": [row, {"sid": 2}],
+        }))
+    };
+    let without_data = newer(json!({"sid": 1, "attrs": {"hew.library": 1}}));
+    let with_data = newer(json!({"sid": 1, "probe_tied": 7, "attrs": {"hew.library": 1}}));
+    assert!(!agree(&with_data, &without_data, &[row(1)]));
 }
 
 /// A placement that loses newer-build data to Make Unique before a stamp
-/// writes it never gets the data back on undo: the stamp stays on it.
+/// writes it gets the data back when the Make Unique is undone: the stamp
+/// stays on it, but is not part of its fingerprint. The ledger compares
+/// the data exactly at every depth.
 #[test]
-fn undo_past_a_stamp_may_not_bring_newer_data_back() {
+fn undo_past_a_stamp_brings_newer_data_back() {
     use Op::*;
-    let left_out = NEWER_LEFT_OUT.get();
+    let came_back = NEWER_CAME_BACK.get();
     run_case(
         3,
         vec![
@@ -4189,8 +4074,8 @@ fn undo_past_a_stamp_may_not_bring_newer_data_back() {
     )
     .unwrap();
     assert!(
-        NEWER_LEFT_OUT.get() > left_out,
-        "no undo went past the stamp without the newer data"
+        NEWER_CAME_BACK.get() > came_back,
+        "no undo gave a stamped row its newer data back"
     );
 }
 
@@ -4390,4 +4275,60 @@ fn ungroup_in_a_component_session_keeps_the_autosave_reopenable() {
         Op::Ungroup { sel: 0 },
     ];
     run_case(3, ops).unwrap();
+}
+
+/// A read-only linked set L (newer data on its definition row) whose
+/// contents place a second linked set S, with two copies of L. Make Unique
+/// of one copy of L (allowed: another stays, D20.4) gives a plain shape
+/// that also places S; deleting L's remaining copy (allowed: delete rule,
+/// D20.2) takes L and its data, undoably. S is then placed by nothing
+/// frozen, so its member is legitimately editable. Seed from a fuzz find.
+#[test]
+fn deleting_a_newer_set_frees_a_shared_shape_it_no_longer_holds() {
+    use Op::*;
+    run_case(
+        4,
+        vec![
+            Delete {
+                sel: 3483630676864357424,
+            },
+            WrapLinked { sel: 0 },
+            Line3D {
+                a: 37205553165351,
+                b: 16537012539721486,
+                tilt: 0,
+                detached: false,
+            },
+            UpdateFromItem { comp: 0, face: 0 },
+            WrapLinked {
+                sel: 1246805365606140582,
+            },
+            Probe(carry_oracle::ProbeOp::Set {
+                owner: 2092581981684373365,
+                what: 13279198073730354783,
+                v: 0,
+            }),
+            Place {
+                comp: 5640547799860642488,
+            },
+            FaceBox {
+                at: 0,
+                detached: false,
+            },
+            MakeUniqueByPath {
+                sel: 6088156425116033728,
+                cascade: false,
+                deep: false,
+            },
+            DeleteMixed {
+                a: 166943647023712314,
+                b: 0,
+                guide: 0,
+                note: 0,
+                mask: 3,
+                stale: false,
+            },
+        ],
+    )
+    .unwrap();
 }

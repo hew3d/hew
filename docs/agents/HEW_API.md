@@ -2154,10 +2154,12 @@ Semantics notes, normative:
   `in_step`, `library_newer`, `edited_here`, `both_changed`, `different`,
   `item_missing`; a part open for editing is reported as it would be
   saved, so the answer is the same inside the part as after leaving it),
-  its item id, name, copy count, whether a lock would
-  make an update skip it (`locked`: the definition is frozen, its contents
-  hold a locked node, or a set of linked copies only its contents place
-  holds one; the very check `hew.library.update` makes), and its prints
+  its item id, name, copy count, whether a lock or data from a newer Hew
+  would make an update skip it (`locked`: the definition is frozen, its
+  contents hold a frozen node, a set of linked copies only its contents
+  place holds one, or taking its contents away would leave a linked set
+  that holds `readonly` data with one copy, which cannot be made plain),
+  and its prints
   (`mine`, `base` when the link has one,
   `theirs` when the item is there). The item's prints come from its
   `prints` metadata, or are computed from the file for an item saved
@@ -2181,9 +2183,36 @@ Semantics notes, normative:
   unchanged, kept, skipped: [{definition, name, refusal, explanation,
   detail}], definitions_added, materials_added}`;
   a skipped part is left exactly as it was (`locked_node`, with the
-  locked node in `detail.node`,
+  locked node in `detail.node`; `newer_node` when data from a newer Hew
+  freezes it, or when the update would leave a linked set that holds
+  such data with one copy;
   `explode_session_scope`, `component_cycle`, `component_depth_exceeded`,
   `component_expansion_exceeded`, `unknown_library_item`, `load_failed`).
+  For `newer_node`, `detail.node` is a node that is live in the model
+  after the call: the frozen node, or for the last-copy case a copy of
+  the linked set, a world copy when there is one, else a copy inside a
+  definition. When no copy of that set is live it is a placement of the
+  skipped part.
+  A part the last-copy rule refuses gets one more try after the other
+  parts of the call, which may place the set again; it is skipped only
+  if it still refuses there. Parts retried this way run in the order
+  named, and each is tried once, so the result can depend on that order
+  and a part can be skipped where applying every part at once would
+  have been safe: two parts that each place the set the other takes
+  away are both skipped. Calling `update` again for a skipped part
+  takes it when a part the first call updated now places the set.
+  When two parts each take away a copy of one set and only one of them
+  can go, the part named first is taken and the other is skipped.
+  `status` reads the model and one definition's old contents at a time,
+  so for the last-copy case `locked` is a prediction and `update`
+  decides. It can be true for a part `update` takes: the item's new
+  contents, or another part of the same call, place that linked set
+  again. It can be false for a part `update` skips with `newer_node`,
+  in two cases: the update also replaces a nested definition in place,
+  and the two together take away copies neither takes alone; or two
+  parts of one call each take away a copy of the same set, `status`
+  shows both unlocked, and `update` skips the second. A skipped part is
+  always named and left as it was.
   A call that named its parts and changed none of them refuses with the
   first part's reason. Palette materials the update added stay after
   undo, like every palette addition. Both read the Library through the
