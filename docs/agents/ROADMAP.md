@@ -715,7 +715,13 @@ below.
   preselect objects to arm all their edges; size by moving or typing
   (`6`, `6,3`, `3,45°`, `8s` facets). A fillet removes material from a
   convex edge and adds it to a concave one. Where new edges meet an
-  existing fillet, the corner is solved again with both, larger first. A
+  existing fillet, the corner is solved again with both, larger first.
+  One edge can be blended alone: the blend ends flat in the plane of the
+  face it runs into. Blends of the same size and profile made one after
+  another become one blend; different sizes stay two and meet along a
+  crease. A click on an edge that runs smoothly round an earlier blend's
+  flat end takes the whole chain when the size fits round that bend, and
+  the chain cut short of it when it does not. A
   size that does not fit clamps to the largest the commit takes, and the
   status bar names what limits it. The options card chooses Round,
   Chamfer, Cove, Bullnose, a built-in router profile or a Library
@@ -746,10 +752,11 @@ below.
   one. A pull that would leave a fillet smaller than 1 µm removes it,
   at any model scale. A push that puts a step in a filleted rim (one
   side of a many-sided prism) rebuilds the fillet along the stepped
-  rim when it fits. When the blend cannot follow, the
-  ordinary Push/Pull runs and the fillet becomes ordinary geometry;
-  when that refuses too, the message gives the fillet's reason in
-  Push/Pull words. `corpus/curves/PUSHPULL.tsv` records the outcome of
+  rim when it fits. The push is always the push of the solid without
+  its fillets, with every fillet that fits put back; a fillet that
+  cannot follow is removed, in the same undo step. Only a push the
+  solid without its fillets refuses is refused, and then nothing
+  changes. `corpus/curves/PUSHPULL.tsv` records the outcome of
   every sampled push (`scripts/pushpull-table.sh`). A resize gives what deleting
   the fillet and filleting its edges again at the new size gives: a
   corner with another fillet is solved again (at the same size the two
@@ -1904,9 +1911,90 @@ below.
   - the surface-solve fallback accepts a strip without checking it against
     the solid; on a leaning boss with a notch, two isolated sizes within
     1 nm of 4.6035 mm and 6.3571 mm build a round that lies inside the solid
-  - one straight base edge of a boss is refused with a limit of zero, so
-    the corner refusal's advice to try the edges one at a time does not
-    work
+  - no round builds on any edge of the grooved knob: every rim, ground
+    and groove edge refuses at every size tried, alone or as a chain,
+    while chamfers build on most of the same edges. The cause is not
+    diagnosed. The corner refusal's advice to try the edges one at a
+    time is false on this model until it is fixed
+  - with propagation off, a piece of a smooth chain that cannot be
+    blended alone (one straight side of a slot, or the arc at its end)
+    is not built as that piece: the tool lights and makes the whole
+    chain in its place, for rounds and chamfers
+  - with propagation off on a solid of more than 300 sharp edges, the
+    hovered piece lights at once and the check for what a click would
+    take runs after the pointer rests for 150 ms. That check still
+    blocks the interface, for about 0.4 to 0.6 s on 3,600 edges
+  - a chamfer on the concave seam around a faceted plinth is refused
+    where a round builds
+  - a vertical round between two base rounds of different sizes is
+    refused
+  - a round on an upright edge above a chamfered base edge can be no
+    larger than the length of upright edge the chamfer leaves (2 mm on a
+    5 mm boss with a 3 mm chamfer); the tool makes a larger one at that
+    limit, and the API refuses it
+  - a round on the edge that meets a tapered round's end is refused,
+    where one beside a constant round builds
+  - a round smaller than the two rounds it meets at a box corner is
+    refused, including one resized down to that
+  - a round or chamfer around a loop where a faceted arc meets a
+    straight edge at a sharp corner is mitered there, and can be no
+    wider than about one facet of the arc: 1.2 mm on the rim of a slot
+    whose wall has been pushed into the material, about 0.349 on a
+    plate with a bite of radius 1 and 12 facets. The tool makes a
+    larger one at that limit and says so. A push that would need more
+    removes the fillet (a 2 mm round on a slot's rim, when the slot's
+    wall is pushed). Going past one facet needs a corner construction
+    that miters on the next facet; the two ignored specs in
+    `blend_sharp_corner_miter_specs.rs` describe it
+  - a round or chamfer on an upright edge above a chamfered base edge is
+    refused where the two walls meet at more than 90 degrees
+  - a round or chamfer on an upright edge above a rounded base edge
+    builds only where the walls are vertical and meet square; at any
+    other corner it is refused
+  - resizing or removing a fillet rebuilds the later fillets beside
+    it. One that can no longer be taken back exactly becomes plain
+    geometry, and one that cannot be rebuilt at all is removed. The
+    preview and a notice say which, and Undo restores it. Keeping such
+    a fillet editable is the open part
+  - a rebuilt chamfer cannot end at a vertex where a sharp edge carries
+    straight on unless its cut happens to land on that vertex (a setback
+    equal to the radius of the round it passes over does; a smaller one
+    does not). The end it needs, a section through the vertex, is not
+    built. Where it is missing, a third fillet or chamfer at a corner
+    where two already meet leaves the first as plain geometry
+  - a chamfer cannot run round the end arc of a round whose radius is
+    no larger than the chamfer's setback on the wall the arc lies in
+    (its inner rail there would have a radius of zero or less). Made
+    fresh, the tool builds it at the largest size that fits and the API
+    refuses it with that limit; rebuilt after a neighbor's Resize or
+    Remove, it is removed. The mitered rail it needs is not built
+  - a refusal that names a vertex (`UnsupportedVertex`) can name a
+    different one for the same solid stored another way, so the same
+    file can report a different place before and after a reload. The
+    refusal itself does not change
+  - a stopped blend over several edges saved before stops had a
+    direction never recorded which end its stop was at. It is read by
+    a fixed rule and can settle on the other end once, on its first
+    resize
+  - a resize or a facet push of a round or chamfer on a Follow Me
+    sweep can be refused for one copy of a solid and built for the
+    same solid stored another way, so it can be refused before a save
+    and work after reopening. `document_fuzz` counts these differences
+    on a renumbered and a reopened copy and does not fail on them
+  - a record does not say which of its edges were picked and which the
+    blend reached by following tangent edges, so a rebuilt blend keeps
+    every edge it once reached. Resizing a round down can remove a
+    chamfer that had run over the round's end (3 mm to 1 mm under a
+    chamfer with a 2 mm setback), where the chamfer on its picked edge
+    alone would build. Removing that round leaves the chamfer on an
+    edge nobody picked, and a new round beside it is then refused
+  - a fillet or chamfer made beside an earlier one can turn the earlier
+    one into plain geometry where the two cannot be solved together
+    (seen on the end facets of a slot)
+  - a push that a fillet cannot follow removes that fillet; it is not
+    yet rebuilt at a smaller size that would fit
+  - a push that brings a face flush with its neighbor can remove a
+    fillet whose edges are still there
 
 ### Longer-term
 

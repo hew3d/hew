@@ -754,15 +754,15 @@ test('Fillet: a swept junction round on a pipe tee resizes from its band and Del
 test('Fillet: a changed fillet offers the resize on hover, refuses on the click, and says why on the next hover', async ({ page }) => {
   await setup(page)
   const id = await page.evaluate(() => window.__hew_test!.drawBox([0, 0, 0], [2, 2, 0], 1))
-  // A 200 mm round on the top front edge, then the top pushed down 900 mm:
-  // the round no longer fits the front face, so it is ordinary geometry now.
-  await page.evaluate((id) => {
+  // A 200 mm round on the top front edge, then a thin box subtracted through
+  // the band: the cut leaves the band as ordinary geometry, so it is not intact.
+  const cut = await page.evaluate((id) => {
     const h = window.__hew_test!
     h.filletEdges(id, [[1, 0, 1]], JSON.stringify({ kind: 'round', radius: 0.2, segments: 6 }))
-    const top = h.pickFace([1, 1, 10], [0, 0, -1])!
-    h.pushPull(top.object, top.face, -0.9)
+    const cutter = h.drawBox([1.6, -0.1, 0], [1.8, 0.3, 0], 2)
+    return h.boolean(1, id, cutter)
   }, id)
-  const rows = await features(page, id)
+  const rows = await features(page, cut)
   expect(rows).toHaveLength(1)
   expect(rows[0].intact).toBe(false)
   // Straight down onto the band, so a screen point is a vertical ray.
@@ -783,7 +783,7 @@ test('Fillet: a changed fillet offers the resize on hover, refuses on the click,
   await moveToWorld(page, [1.1, 0.1, 0])
   await page.waitForTimeout(150)
   await expect(page.getByText('A later edit changed this fillet', { exact: false })).toBeVisible()
-  // Undo the push: the fillet is editable again, and a click opens it.
+  // Undo the cut: the fillet is editable again, and a click opens it.
   await page.evaluate(() => window.__hew_test!.undo())
   expect((await page.evaluate((args) => window.__hew_test!.blendFeature(args.id, args.blend), { id, blend: rows[0].id }))!.intact).toBe(true)
   await moveToWorld(page, [1, 0.1, 0])

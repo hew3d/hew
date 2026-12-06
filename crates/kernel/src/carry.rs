@@ -329,9 +329,32 @@ pub struct CarriedItem {
 
 // ═══════════════════════════════════════════════════════════ registry
 
-/// A feature's `validate` hook (D26): the document, the owner's sid
-/// (`None` for the document), the item.
-pub type ValidateFn = fn(&Document, Option<u64>, &CarriedItem) -> bool;
+/// A feature's `validate` hook (D26): the document, its objects by sid,
+/// the owner's sid (`None` for the document), the item.
+pub type ValidateFn = fn(&Document, &SidObjects, Option<u64>, &CarriedItem) -> bool;
+
+/// A document's live objects by stable id, built once for a pass over the
+/// carried items so each lookup is not a scan of every sid.
+pub struct SidObjects(BTreeMap<u64, crate::ids::ObjectId>);
+
+impl SidObjects {
+    /// The index of `doc`'s objects.
+    pub fn of(doc: &Document) -> SidObjects {
+        SidObjects(
+            doc.sids()
+                .filter_map(|(e, s)| match e {
+                    EntityRef::Object(o) => Some((s, *o)),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// The object with stable id `sid`.
+    pub fn id(&self, sid: u64) -> Option<crate::ids::ObjectId> {
+        self.0.get(&sid).copied()
+    }
+}
 
 /// One feature this build writes (D26).
 pub struct FeatureDef {
@@ -353,15 +376,35 @@ pub struct FeatureDef {
     pub validate: Option<ValidateFn>,
 }
 
-/// The features this build writes (D26). Ships empty. Every entry must be
-/// named in `HEW_FILE_FORMAT.md`, apply `readonly` only to objects, groups
-/// and components, and never claim a `block:` under `keep`; the
-/// `d26_registry_self_test` spec checks each.
-#[cfg(not(feature = "format-probe"))]
-pub static FEATURES: &[FeatureDef] = &[];
+/// `blend-sides`: `objects[].blend_sides`, side A of each edge of every
+/// blend record whose profile is not its own mirror image (see
+/// [`blend_sides_text`]). `tied`: a build that cannot read the key and
+/// edits the object leaves it describing edges and faces that may be gone.
+/// This build moves the data into the records at load and writes it from
+/// them, so it is carried only by a build that does not know it, or as a
+/// leftover.
+pub const BLEND_SIDES: FeatureDef = FeatureDef {
+    name: "blend-sides",
+    since: "1.6.0",
+    rule: CarryRule::Tied,
+    approx: false,
+    claims: &["objects.blend_sides"],
+    label_key: "blend-sides",
+    validate: Some(validate_blend_sides),
+};
 
-/// The features this build writes (D26): under `format-probe`, the probe
-/// features of D28 (see `carry_probe.rs`).
+/// The key [`BLEND_SIDES`] claims on an object entry.
+pub(crate) const BLEND_SIDES_KEY: &str = "blend_sides";
+
+/// The features this build writes (D26), in ascending name order. Every
+/// entry must be named in `HEW_FILE_FORMAT.md`, apply `readonly` only to
+/// objects, groups and components, and never claim a `block:` under
+/// `keep`; the `d26_registry_self_test` spec checks each.
+#[cfg(not(feature = "format-probe"))]
+pub static FEATURES: &[FeatureDef] = &[BLEND_SIDES];
+
+/// The features this build writes (D26): under `format-probe`, the released
+/// ones and the probe features of D28 (see `carry_probe.rs`).
 #[cfg(feature = "format-probe")]
 pub static FEATURES: &[FeatureDef] = probe::FEATURES;
 
@@ -1844,7 +1887,18 @@ pub(crate) fn write_document(
         let root = spans::parse(src).expect("this build's own manifest parses");
         items.retain(|(key, item)| lands(src, &root, table, &built.manifest, *key, item));
     }
-    if items.is_empty() {
+    // The sides this build writes from its own records; a carried
+    // `blend_sides` on the same object (a leftover) gives way to them.
+    let own = own_blend_sides(data, &built.manifest);
+    if !own.is_empty() {
+        items.retain(|(key, item)| match (key, &item.data) {
+            (CarryKey::Sid(s), CarriedData::Key { path, key: k, .. }) => {
+                !(path.is_empty() && k == BLEND_SIDES_KEY && own.iter().any(|(o, _)| o == s))
+            }
+            _ => true,
+        });
+    }
+    if items.is_empty() && own.is_empty() {
         return serialize::write_container(
             &baseline,
             &built.geometry_buffers,
@@ -1931,6 +1985,22 @@ pub(crate) fn write_document(
         }
     }
 
+    if !own.is_empty() {
+        features.insert(BLEND_SIDES.name);
+    }
+    for (sid, raw) in own {
+        entry_keys.push((
+            "objects",
+            sid,
+            Vec::new(),
+            Member {
+                key: BLEND_SIDES_KEY.to_string(),
+                key_raw: BLEND_SIDES_KEY.to_string(),
+                raw,
+            },
+        ));
+    }
+
     // Top-level post-baseline keys: the carried ones, `features` and
     // `needs_hew`, in ascending key order (D12).
     if !features.is_empty() {
@@ -1939,10 +2009,15 @@ pub(crate) fn write_document(
             if i > 0 {
                 text.push(',');
             }
-            let decl = &table.features[*name];
+            // A declaration read from the file goes back as it was; one
+            // this build writes for the first time is its registry entry.
+            let decl = match table.features.get(*name) {
+                Some(d) => d.raw.clone(),
+                None => known_feature(name).map(declaration).unwrap_or_default(),
+            };
             text.push_str(&serde_json::to_string(name).expect("a name serializes"));
             text.push(':');
-            text.push_str(&decl.raw);
+            text.push_str(&decl);
         }
         text.push('}');
         top.push(Member {
@@ -2267,8 +2342,9 @@ impl Document {
         });
     }
 
-    /// The save bytes with carried data (D15, D16): the baseline writer's
-    /// output when nothing is carried, else the container D3 picks.
+    /// The save bytes with carried data (D15, D16) and the blend sides
+    /// this build writes: the baseline writer's output when there is
+    /// neither, else the container D3 picks.
     pub(crate) fn save_carrying(
         &self,
         app_version: &'static str,
@@ -2280,7 +2356,7 @@ impl Document {
             GEOMETRY_FORMAT_VERSION,
             include_document_id,
         );
-        if self.carry.is_empty() {
+        if self.carry.is_empty() && !writes_blend_sides(&data) {
             return serialize::encode_document(data);
         }
         let built = serialize::build_document(&data);
@@ -2518,6 +2594,7 @@ impl Document {
     /// longer matches its object's faces is never metadata to clean up.
     pub(crate) fn validate_carried(&mut self) -> Result<(), LoadError> {
         let mut failed: Vec<(CarryKey, usize)> = Vec::new();
+        let mut objects: Option<SidObjects> = None;
         for (key, row) in &self.carry.rows {
             let owner = match key {
                 CarryKey::Sid(s) => Some(*s),
@@ -2535,7 +2612,8 @@ impl Document {
                 let Some(validate) = def.validate else {
                     continue;
                 };
-                if validate(self, owner, item) {
+                let objects = objects.get_or_insert_with(|| SidObjects::of(self));
+                if validate(self, objects, owner, item) {
                     continue;
                 }
                 if matches!(item.data, CarriedData::Block(_)) {
@@ -2607,6 +2685,195 @@ impl Document {
         table.rows.retain(|_, row| !row.items.is_empty());
         self.mark_changed_not_undoable();
         removed
+    }
+}
+
+// ═══════════════════════════════════════════════════════════ blend sides
+
+/// One object's `blend_sides`: each record id with its sides, ascending.
+pub(crate) type BlendSidesList = Vec<(u32, Vec<bool>)>;
+
+/// `objects[].blend_sides` as written: an array of `{ "id", "a" }`
+/// objects, `id` a record id, the ids strictly ascending, `a` an array of
+/// sides each 0 or 1. `None` for anything else.
+fn parse_blend_sides(raw: &str) -> Option<BlendSidesList> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let mut out: BlendSidesList = Vec::new();
+    for e in v.as_array()? {
+        let e = e.as_object()?;
+        if e.len() != 2 {
+            return None;
+        }
+        let id = u32::try_from(e.get("id")?.as_u64()?).ok()?;
+        if out.last().is_some_and(|(last, _)| *last >= id) {
+            return None;
+        }
+        let a = e
+            .get("a")?
+            .as_array()?
+            .iter()
+            .map(|x| match x.as_u64()? {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            })
+            .collect::<Option<Vec<bool>>>()?;
+        out.push((id, a));
+    }
+    Some(out)
+}
+
+/// [`BLEND_SIDES`]'s `validate`: the item is the key itself on an object
+/// entry, it reads as [`parse_blend_sides`] reads it, and each id names a
+/// record of that object whose profile has two distinct sides, with one
+/// side for each of its segments.
+fn validate_blend_sides(
+    doc: &Document,
+    objects: &SidObjects,
+    owner: Option<u64>,
+    item: &CarriedItem,
+) -> bool {
+    let CarriedData::Key { path, key, raw, .. } = &item.data else {
+        return false;
+    };
+    if !path.is_empty() || key != BLEND_SIDES_KEY {
+        return false;
+    }
+    let Some(obj) = owner
+        .and_then(|s| objects.id(s))
+        .and_then(|o| doc.object(o))
+    else {
+        return false;
+    };
+    let Some(list) = parse_blend_sides(raw) else {
+        return false;
+    };
+    let records = obj.blend_records();
+    list.iter().all(|(id, a)| {
+        records
+            .get(&crate::topo::BlendId(*id))
+            .is_some_and(|r| r.spec.has_sides() && r.spec.edges.len() == a.len())
+    })
+}
+
+/// `obj`'s `blend_sides` text, compact, or `None` when no record it writes
+/// has sides: an entry for every written record that holds them, in
+/// ascending id.
+fn blend_sides_text(obj: &Object) -> Option<String> {
+    let present: BTreeSet<crate::topo::BlendId> = obj
+        .faces()
+        .values()
+        .filter_map(|f| f.blend.map(|t| t.id))
+        .collect();
+    let entries: Vec<String> = obj
+        .blend_records()
+        .iter()
+        .filter(|(id, _)| present.contains(id))
+        .filter_map(|(id, r)| {
+            let a = r.spec.sides.as_ref()?;
+            (r.spec.has_sides() && a.len() == r.spec.edges.len()).then(|| {
+                let bits: Vec<&str> = a.iter().map(|&s| if s { "1" } else { "0" }).collect();
+                format!("{{\"id\":{},\"a\":[{}]}}", id.0, bits.join(","))
+            })
+        })
+        .collect();
+    (!entries.is_empty()).then(|| format!("[{}]", entries.join(",")))
+}
+
+/// The `blend_sides` this build writes from the records, by the `sid` of
+/// each object entry of `manifest` that has some.
+fn own_blend_sides(data: &DocSaveData, manifest: &Manifest) -> Vec<(u64, String)> {
+    let world = data.world_objects.len();
+    manifest
+        .objects
+        .iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let obj: &Object = if i < world {
+                &data.world_objects.get(i)?.1
+            } else {
+                &data.def_objects.get(i - world)?.1
+            };
+            Some((d.sid?, blend_sides_text(obj)?))
+        })
+        .collect()
+}
+
+/// Whether any object a save writes has records with sides.
+fn writes_blend_sides(data: &DocSaveData) -> bool {
+    data.world_objects
+        .iter()
+        .map(|(_, o)| o)
+        .chain(data.def_objects.iter().map(|(_, o, _)| o))
+        .any(|o| blend_sides_text(o).is_some())
+}
+
+/// The declaration this build writes for a feature it knows.
+fn declaration(def: &FeatureDef) -> String {
+    let claims: Vec<String> = def
+        .claims
+        .iter()
+        .map(|c| serde_json::to_string(c).expect("a claim serializes"))
+        .collect();
+    format!(
+        "{{\"since\":\"{}\",\"rule\":\"{}\",{}\"claims\":[{}]}}",
+        def.since,
+        def.rule.token(),
+        if def.approx { "\"approx\":true," } else { "" },
+        claims.join(",")
+    )
+}
+
+impl CarryTable {
+    /// Takes out every `blend-sides` item that passed its `validate` (D3 of
+    /// the feature: the model owns the data in a build that knows it), by
+    /// the `sid` of the object that owns it. A leftover stays, and so does
+    /// every item of a load that reads the feature as unknown.
+    pub(crate) fn take_blend_sides(&mut self) -> Vec<(u64, BlendSidesList)> {
+        if known_feature(BLEND_SIDES.name).is_none()
+            || !self.features.get(BLEND_SIDES.name).is_some_and(|d| d.known)
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let keys: Vec<CarryKey> = self.rows.keys().copied().collect();
+        for key in keys {
+            let CarryKey::Sid(sid) = key else {
+                continue;
+            };
+            let row = self.rows.get_mut(&key).expect("a key of the table");
+            let mut i = row.items.len();
+            while i > 0 {
+                i -= 1;
+                let item = &row.items[i];
+                if item.feature.as_deref() != Some(BLEND_SIDES.name)
+                    || self.leftovers.contains(&(key, i))
+                {
+                    continue;
+                }
+                let CarriedData::Key { raw, .. } = &item.data else {
+                    continue;
+                };
+                let Some(list) = parse_blend_sides(raw) else {
+                    continue;
+                };
+                out.push((sid, list));
+                row.items.remove(i);
+                // A leftover later in the row moves down one.
+                self.leftovers = std::mem::take(&mut self.leftovers)
+                    .into_iter()
+                    .map(|(k, j)| {
+                        if k == key && j > i {
+                            (k, j - 1)
+                        } else {
+                            (k, j)
+                        }
+                    })
+                    .collect();
+            }
+        }
+        self.rows.retain(|_, row| !row.items.is_empty());
+        out
     }
 }
 
@@ -2887,25 +3154,33 @@ mod spans {
 mod probe_wall_tests {
     use super::*;
 
-    /// D28 production wall. Without `format-probe` the registry is empty,
-    /// no feature is known and `load_masked` does not exist. (The kernel's
-    /// own tests always run with the feature, through the self
-    /// dev-dependency; `cargo build -p kernel` and the release builds do
-    /// not, and compile this arm.)
+    /// The features a release writes.
+    const RELEASED: &[&str] = &["blend-sides"];
+
+    /// D28 production wall. Without `format-probe` the registry holds the
+    /// released features only, no probe is known and `load_masked` does
+    /// not exist. (The kernel's own tests always run with the feature,
+    /// through the self dev-dependency; `cargo build -p kernel` and the
+    /// release builds do not, and compile this arm.)
     #[cfg(not(feature = "format-probe"))]
     #[test]
     fn probes_are_absent_without_the_feature() {
-        assert!(FEATURES.is_empty());
+        let names: Vec<_> = FEATURES.iter().map(|f| f.name).collect();
+        assert_eq!(names, RELEASED);
         assert!(known_feature("format-probe-ref").is_none());
     }
 
-    /// D28. With the feature, every registry entry is a probe: the
-    /// registry holds nothing a release writes.
+    /// D28. With the feature, the registry holds the released features and
+    /// the probes.
     #[cfg(feature = "format-probe")]
     #[test]
-    fn the_registry_holds_only_probes_under_the_feature() {
-        assert!(!FEATURES.is_empty());
-        assert!(FEATURES.iter().all(|f| f.name.starts_with("format-probe")));
+    fn the_registry_holds_the_released_features_and_the_probes() {
+        let names: Vec<_> = FEATURES
+            .iter()
+            .map(|f| f.name)
+            .filter(|n| !n.starts_with("format-probe"))
+            .collect();
+        assert_eq!(names, RELEASED);
         assert!(known_feature(probe::REF_FEATURE).is_some());
     }
 }

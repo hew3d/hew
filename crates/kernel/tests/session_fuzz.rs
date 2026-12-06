@@ -114,6 +114,7 @@ use kernel::{
 use proptest::prelude::*;
 use std::num::NonZeroU32;
 
+use crate::common::blend_ops;
 use crate::common::{carry_oracle, format_scan};
 use crate::lock_oracle;
 
@@ -358,6 +359,25 @@ enum Op {
         linked: bool,
         stale: bool,
     },
+    /// An uneven chamfer on a sharp edge of the `sel`-th visible Object
+    /// (`blend_ops`): its record keeps a side for every edge.
+    ChamferUneven {
+        sel: usize,
+        chamfer: blend_ops::UnevenChamfer,
+    },
+    /// Resize a blend of the `sel`-th visible Object to an uneven chamfer.
+    ResizeUneven {
+        sel: usize,
+        pick: usize,
+        factor: f64,
+        ratio: f64,
+        flip: bool,
+    },
+    /// Remove a blend of the `sel`-th visible Object.
+    RemoveBlend {
+        sel: usize,
+        pick: usize,
+    },
     /// Newer data a build does not know (the carry oracle, D29): written
     /// into, cleared from, or copied off the document. Replaces the
     /// document, so it runs only with no component session open.
@@ -455,6 +475,14 @@ fn arb_op() -> impl Strategy<Value = Op> {
                 linked,
                 stale,
             }),
+        5 => (sel(), blend_ops::arb_uneven_chamfer())
+            .prop_map(|(sel, chamfer)| Op::ChamferUneven { sel, chamfer }),
+        2 => (sel(), sel(), 0.3..1.5f64, 0.3..0.9f64, any::<bool>()).prop_map(
+            |(sel, pick, factor, ratio, flip)| Op::ResizeUneven {
+                sel, pick, factor, ratio, flip,
+            }
+        ),
+        1 => (sel(), sel()).prop_map(|(sel, pick)| Op::RemoveBlend { sel, pick }),
         5 => carry_oracle::arb_probe_op().prop_map(Op::Probe),
     ]
 }
@@ -1186,6 +1214,30 @@ fn apply(doc: &mut Document, op: &Op) -> Result<(), String> {
             }
         }
         Op::UpdateFromItem { comp, face } => return update_from_item(doc, comp, face),
+        Op::ChamferUneven { sel, ref chamfer } => {
+            if let Some(o) = pick(&doc.visible_object_ids(), sel) {
+                blend_ops::apply_uneven_chamfer(doc, o, chamfer)?;
+            }
+        }
+        Op::ResizeUneven {
+            sel,
+            pick: blend,
+            factor,
+            ratio,
+            flip,
+        } => {
+            if let Some(o) = pick(&doc.visible_object_ids(), sel) {
+                blend_ops::apply_resize_uneven(doc, o, blend, factor, ratio, flip)?;
+            }
+        }
+        Op::RemoveBlend { sel, pick: blend } => {
+            if let Some(o) = pick(&doc.visible_object_ids(), sel)
+                && let Ok(feats) = doc.blend_features(o)
+                && let Some(f) = pick(&feats.iter().map(|f| f.id).collect::<Vec<_>>(), blend)
+            {
+                let _ = doc.remove_blend(o, f);
+            }
+        }
         Op::Probe(ref p) => {
             carry_oracle::apply_probe(doc, p)?;
         }
@@ -1754,6 +1806,9 @@ fn check_one_step(
             | Op::Rect3D { .. }
             | Op::CloseCells { .. }
             | Op::FaceBox { .. }
+            | Op::ChamferUneven { .. }
+            | Op::ResizeUneven { .. }
+            | Op::RemoveBlend { .. }
     ) || doc.history_generation() == before.1
     {
         return Ok(());

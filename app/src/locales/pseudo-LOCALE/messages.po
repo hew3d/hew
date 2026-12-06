@@ -842,8 +842,24 @@ msgstr ""
 msgid "{name} is working…"
 msgstr ""
 
+#: src/tools/fillet/effectsText.ts
+msgid "{nc, plural, one {# fillet beside it becomes plain geometry} other {# fillets beside it become plain geometry}}"
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nc, plural, one {# fillet is now plain geometry and can't be edited as a fillet. Undo brings it back.} other {# fillets are now plain geometry and can't be edited as fillets. Undo brings them back.}}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{needing} mending: Mend can merge points, separate parts and fill gaps."
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nr, plural, one {Also removes # fillet beside it} other {Also removes # fillets beside it}}"
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nr, plural, one {Removed # fillet that no longer fits. Undo brings it back.} other {Removed # fillets that no longer fit. Undo brings them back.}}"
 msgstr ""
 
 #: src/log/reportBundle.ts
@@ -12040,8 +12056,16 @@ msgstr ""
 msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
 msgstr ""
 
+#: src/tools/fillet/effectsText.ts
+msgid "This fillet becomes plain geometry at this size"
+msgstr ""
+
 #: src/kernelErrorCopy/blend.ts
 msgid "This fillet has been changed and can't be edited. It's ordinary geometry now."
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "This fillet is now plain geometry and can't be resized again. Undo brings it back."
 msgstr ""
 
 #: src/kernelErrors.ts

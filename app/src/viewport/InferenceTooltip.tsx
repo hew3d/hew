@@ -123,6 +123,7 @@ export function InferenceTooltip({ info, detail = null }: { info: InferenceInfo 
         zIndex: 20,
       }}
     >
+      {info.bare !== true && (
       <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
         <span>{label}</span>
         {/* The point named above is a REFERENCE the gesture takes its x/y from,
@@ -152,6 +153,7 @@ export function InferenceTooltip({ info, detail = null }: { info: InferenceInfo 
           </span>
         )}
       </div>
+      )}
       {showDetail && (
         <div data-testid="inference-tip-detail" style={{ color: 'var(--text-secondary)' }}>
           {detail}
@@ -163,7 +165,7 @@ export function InferenceTooltip({ info, detail = null }: { info: InferenceInfo 
           BEFORE the click is refused. Accent-colored so it reads as
           guidance, not as another snap label. */}
       {info.hint !== undefined && (
-        <div data-testid="inference-tip-hint" style={{ color: 'var(--accent-text-on-tint)', fontWeight: 600 }}>
+        <div data-testid="inference-tip-hint" style={{ color: 'var(--accent-text-on-tint)', fontWeight: 600, whiteSpace: 'pre-line' }}>
           {info.hint}
         </div>
       )}

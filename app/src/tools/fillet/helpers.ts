@@ -1,10 +1,11 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- True Curves strings are not yet wrapped for translation: this file is English-only until they are */
 /** Pure helpers shared by the Fillet stages. */
 
-import { formatLength } from '../../settings/units'
+import { formatLengthIn, formatLengthLimit, getLengthUnit, parseLengthToMeters } from '../../settings/units'
 import type { V3 as GeoV3 } from '../../viewport/geoHelpers'
+import type { Ray } from '../../viewport/math'
 import { type CurveToken } from '../curveInput'
-import { getFilletSettings } from '../filletSettings'
+import { getFilletSettings, type FilletProfile } from '../filletSettings'
 import { type V3 } from '../filletMath'
 import { type Corner2d } from '../filletCorner2d'
 import { type CornerTarget } from '../filletPick'
@@ -52,6 +53,15 @@ export function isDigitStart(key: string): boolean {
   return (key >= '0' && key <= '9') || key === '.' || key === '-'
 }
 
+/** Whether `b` is the pointer ray `a` again. The Viewport replays the
+ *  pointer's ray after a key, and a ray rebuilt from the camera can differ
+ *  in its last bits; any real move is many orders larger. */
+export function replaysRay(a: Ray | null, b: Ray): boolean {
+  if (a === null) return false
+  const close = (x: number, y: number): boolean => Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x))
+  return a.origin.every((v, i) => close(v, b.origin[i])) && a.direction.every((v, i) => close(v, b.direction[i]))
+}
+
 export function offsetBy(p: V3, dir: V3, d: number): V3 {
   return [p[0] + dir[0] * d, p[1] + dir[1] * d, p[2] + dir[2] * d]
 }
@@ -92,12 +102,36 @@ export function tokenOf(r: Resolved): CurveToken | null {
   }
 }
 
+/** A size spelled with every digit it has (the Exact precision of the
+ *  current unit): a label naming a size to be made must not round it. */
+export function formatSize(meters: number): string {
+  return formatLengthIn(meters, getLengthUnit(), 'exact')
+}
+
+/** The size of a blend as built, for a status note: spelled as `formatSize`
+ *  does unless that reads larger than the size (one built at a limit sits a
+ *  hair under a round number) or leaves the fractions of an inch for
+ *  decimals. Then it is spelled as the limit was. */
+export function formatBuiltSize(meters: number): string {
+  const exact = formatSize(meters)
+  const unit = getLengthUnit()
+  const decimals = (unit === 'frac_in' || unit === 'arch') && /\d[.,]\d/.test(exact)
+  const read = parseLengthToMeters(exact.replace(',', '.'))
+  return !decimals && read !== null && read <= meters + 1e-12 ? exact : formatLengthLimit(meters)
+}
+
+/** What `profile` takes of the token `t` when it repeats it: only a chamfer
+ *  takes two distances, any other profile the first. */
+export function repeatToken(t: CurveToken, profile: FilletProfile): CurveToken {
+  return t.kind === 'pair' && profile.kind !== 'chamfer' ? { kind: 'length', meters: t.a } : t
+}
+
 export function tokenText(t: CurveToken): string {
   switch (t.kind) {
     case 'length':
-      return formatLength(t.meters)
+      return formatSize(t.meters)
     case 'pair':
-      return `${formatLength(t.a)}, ${formatLength(t.b)}`
+      return `${formatSize(t.a)}, ${formatSize(t.b)}`
     default:
       return ''
   }

@@ -15495,7 +15495,7 @@ Chamfer the edges of a solid, or chamfer a 2D corner, as the Fillet tool's Chamf
       "type": "object"
     },
     "propagate": {
-      "description": "default \"tangent\": each located edge extends along the smooth chain a click on it would take",
+      "description": "default \"tangent\": each located edge extends along the smooth chain a click on it would take; where that chain runs round the end of an earlier fillet and does not fit the size, it stops before that end",
       "enum": [
         "tangent",
         "none"
@@ -15531,12 +15531,26 @@ Chamfer the edges of a solid, or chamfer a 2D corner, as the Fillet tool's Chamf
       },
       "type": "array"
     },
+    "converted_blends": {
+      "description": "ids of blends the command left as plain geometry, a resized blend that its own resize left plain included",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "faces": {
       "description": "new blend faces",
       "type": "integer"
     },
     "object_id": {
       "type": "string"
+    },
+    "removed_blends": {
+      "description": "ids of other blends the command removed",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
     },
     "sketch_id": {
       "description": "a corner of a world sketch: the sketch",
@@ -15996,7 +16010,7 @@ Round, cove, bullnose or profile the edges of a solid, or round a 2D corner, as 
       "type": "string"
     },
     "propagate": {
-      "description": "default \"tangent\": each located edge extends along the smooth chain a click on it would take",
+      "description": "default \"tangent\": each located edge extends along the smooth chain a click on it would take; where that chain runs round the end of an earlier fillet and does not fit the size, it stops before that end",
       "enum": [
         "tangent",
         "none"
@@ -16048,12 +16062,26 @@ Round, cove, bullnose or profile the edges of a solid, or round a 2D corner, as 
       },
       "type": "array"
     },
+    "converted_blends": {
+      "description": "ids of blends the command left as plain geometry, a resized blend that its own resize left plain included",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "faces": {
       "description": "new blend faces",
       "type": "integer"
     },
     "object_id": {
       "type": "string"
+    },
+    "removed_blends": {
+      "description": "ids of other blends the command removed",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
     },
     "sketch_id": {
       "description": "a corner of a world sketch: the sketch",
@@ -17214,6 +17242,13 @@ Push/pull a face of a solid with the tool's full semantics; a face of a fillet o
 {
   "description": "exactly one of object_id / object_ids is present, depending on the tool's three-way branch (HEW_API.md §7 semantics notes); a through push or pull is a boolean, so it can carry tidied",
   "properties": {
+    "converted_blends": {
+      "description": "ids of blends the push left as plain geometry (empty when none)",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "object_id": {
       "description": "the pushed/pulled object, still standing (in-place or sub-face case)",
       "type": "string"
@@ -17222,6 +17257,13 @@ Push/pull a face of a solid with the tool's full semantics; a face of a fillet o
       "description": "a through-cut's resulting pieces, replacing the source object",
       "items": {
         "type": "string"
+      },
+      "type": "array"
+    },
+    "removed_blends": {
+      "description": "ids of blends the push removed (empty when none)",
+      "items": {
+        "type": "integer"
       },
       "type": "array"
     },
@@ -17493,8 +17535,22 @@ Remove a fillet or chamfer, restoring the sharp edges, by naming any face of it.
 ```json
 {
   "properties": {
+    "converted_blends": {
+      "description": "ids of blends the removal left as plain geometry",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "object_id": {
       "type": "string"
+    },
+    "removed_blends": {
+      "description": "ids of other blends the removal took with it",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
     }
   },
   "required": [
@@ -17643,12 +17699,26 @@ Resize a fillet or chamfer (or switch it between round and chamfer) by naming an
       },
       "type": "array"
     },
+    "converted_blends": {
+      "description": "ids of blends the command left as plain geometry, a resized blend that its own resize left plain included",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "faces": {
       "description": "new blend faces",
       "type": "integer"
     },
     "object_id": {
       "type": "string"
+    },
+    "removed_blends": {
+      "description": "ids of other blends the command removed",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
     },
     "sketch_id": {
       "description": "a corner of a world sketch: the sketch",

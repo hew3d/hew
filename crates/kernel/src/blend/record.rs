@@ -23,8 +23,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::edit::{CentroidGrid, EdgeCells};
-use super::{BlendError, BlendProfile, BlendSpec, BlendStops, CornerStyle, RadiusHandle};
+use super::chain::build_chains;
+use super::classify::{EdgeInfo, EdgeKind, classify, info_for};
+use super::edit::{CentroidGrid, EdgeCells, carried_handles, chain_length, chain_start};
+use super::{
+    BlendError, BlendProfile, BlendSpec, BlendStops, CornerStyle, RadiusHandle, Sided, Sides,
+};
 use crate::ids::{EdgeId, FaceId, VertexId};
 use crate::math::{Plane, Point3};
 use crate::patch::{EdgeMeta, PVert, PatchFace, PolyPatch};
@@ -42,8 +46,18 @@ pub struct StoredSpec {
     pub edges: Vec<(Point3, Point3)>,
     /// The cross-section.
     pub profile: BlendProfile,
-    /// The plane of the asymmetric chamfer's primary face.
+    /// The plane of side A's face, where the blend named one. A profile
+    /// with two distinct sides (an asymmetric chamfer, a custom
+    /// cross-section) records the side A it was built with.
     pub primary: Option<Plane>,
+    /// For a profile with two distinct sides, side A of each entry of
+    /// `edges`: true where it is the face whose boundary runs the segment
+    /// from its first point to its second, false where it is the other
+    /// face. Winding is geometry, so this holds whatever the restored
+    /// edges' numbers and storage. `None` for a mirror-image profile and
+    /// for a record read without sides; such a record takes side A from
+    /// `primary`, then from the edges' half-edges.
+    pub(crate) sides: Option<Vec<bool>>,
     /// How three-way corners are built.
     pub corners: CornerStyle,
     /// Stopped blends: distances from each chain end.
@@ -125,7 +139,7 @@ pub(crate) struct Replayed {
     /// The object without the blend.
     pub object: Object,
     /// The blend's spec, its edges located in `object`.
-    pub spec: BlendSpec,
+    pub spec: Sided,
     /// The faces the blend had trimmed → their restored ids.
     pub face_map: BTreeMap<FaceId, FaceId>,
 }
@@ -136,7 +150,7 @@ pub(crate) struct Unwound {
     /// The object without the blend and without `dependents`.
     pub object: Object,
     /// The blend's spec, its edges located in `object`.
-    pub spec: BlendSpec,
+    pub spec: Sided,
     /// The later blends taken off, earliest first.
     pub dependents: Vec<Dependent>,
     /// Faces of the original object re-added along the way → their ids in
@@ -165,6 +179,324 @@ fn compose(
 fn same_plane(a: &Plane, b: &Plane) -> bool {
     a.normal().dot(b.normal()) >= 1.0 - tol::NORMAL_DIRECTION
         && a.signed_distance(b.point()).abs() <= tol::BLEND_VERIFY
+}
+
+/// Whether swapping a profile's two sides can change the blend: an
+/// asymmetric chamfer, or a custom cross-section (which need not mirror).
+pub(crate) fn has_sides(profile: &BlendProfile) -> bool {
+    match profile {
+        BlendProfile::Chamfer {
+            setback_a,
+            setback_b,
+        } => (setback_a - setback_b).abs() > PM,
+        BlendProfile::Custom { .. } => true,
+        BlendProfile::Round { .. } | BlendProfile::Cove { .. } | BlendProfile::Bullnose { .. } => {
+            false
+        }
+    }
+}
+
+/// The indices of `spec.edges` whose segment, as [`Object::edge_endpoints`]
+/// runs, goes against the way its run's stops are measured in the blend as
+/// built ([`super::chain::stops_turned`]).
+fn stop_turned_edges(obj: &Object, spec: &Sided) -> Vec<usize> {
+    let Ok(infos) = classify(obj, spec) else {
+        return Vec::new();
+    };
+    let Ok(chains) = build_chains(
+        obj,
+        &infos,
+        &obj.vertex_edges(),
+        &spec.profile,
+        &spec.sides,
+        spec.primary,
+    ) else {
+        return Vec::new();
+    };
+    let pos = |v| obj.vertices()[v].position;
+    // Each edge and the way its run's stops are measured along it.
+    let mut way: BTreeMap<EdgeId, crate::math::Vec3> = BTreeMap::new();
+    for c in &chains {
+        let turned = super::chain::stops_turned(obj, c, &spec.ways);
+        for (i, info) in c.edges.iter().enumerate() {
+            let d = pos(c.verts[i + 1]) - pos(c.verts[i]);
+            way.insert(info.edge, if turned { -d } else { d });
+        }
+    }
+    spec.edges
+        .iter()
+        .enumerate()
+        .filter(|&(_, e)| {
+            way.get(e)
+                .zip(obj.edge_endpoints(*e))
+                .is_some_and(|(d, (p, q))| (q - p).dot(*d) < 0.0)
+        })
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// What a record of a profile with two distinct sides stores of its sides,
+/// read from the chains as built: side A of every entry of `spec.edges`,
+/// true where it is the face whose half-edge the edge is stored by (which
+/// [`Object::edge_endpoints`] runs along), and a `primary` plane for a
+/// reader that does not read the sides. A build that reads the sides does
+/// not read that plane ([`resolve_sides`]).
+///
+/// The plane is one chain's side A, that chain chosen by its seed (its
+/// lowest-numbered edge, as [`build_chains`] seeds it): the chain whose
+/// seed takes the face the blend was asked to treat as side A, else the
+/// chain of the lowest-numbered edge. Unasked, a seed along a faceted
+/// cylinder takes its own flat face, which a named plane beside none of
+/// its faces would override; then the plane is those seeds' flat plane
+/// where they share one, and none where they do not. `None` where the
+/// edges do not classify or chain.
+fn side_a_plane(obj: &Object, spec: &Sided) -> Option<(Option<Plane>, Vec<bool>)> {
+    let infos = classify(obj, spec).ok()?;
+    let chains = build_chains(
+        obj,
+        &infos,
+        &obj.vertex_edges(),
+        &spec.profile,
+        &spec.sides,
+        spec.primary,
+    )
+    .ok()?;
+    let built: BTreeMap<EdgeId, FaceId> = chains
+        .iter()
+        .flat_map(|c| c.edges.iter().map(|i| (i.edge, i.a)))
+        .collect();
+    let sides = spec
+        .edges
+        .iter()
+        .map(|&e| {
+            let (fa, _) = obj.edge_faces(e)?;
+            Some(built.get(&e)? == &fa)
+        })
+        .collect::<Option<Vec<bool>>>()?;
+    // Each chain's lowest-numbered edge, with the side the chain gave it.
+    let seeds: Vec<&EdgeInfo> = chains
+        .iter()
+        .filter_map(|c| c.edges.iter().min_by_key(|i| i.edge))
+        .collect();
+    let plane_of = |i: &EdgeInfo| obj.faces()[i.a].plane;
+    let asked = spec
+        .primary
+        .filter(|&f| seeds.iter().any(|i| i.a == f))
+        .and_then(|f| obj.faces().get(f));
+    let plane = match asked {
+        Some(face) => face.plane,
+        None => match seeds.first() {
+            Some(i) => plane_of(i),
+            None => return Some((None, sides)),
+        },
+    };
+    if spec.primary.is_none() {
+        let flats: Vec<Plane> = seeds
+            .iter()
+            .filter(|i| i.kind == EdgeKind::AlongAxis)
+            .map(|i| plane_of(i))
+            .collect();
+        if flats.iter().any(|f| !same_plane(f, &plane)) {
+            let first = flats[0];
+            return Some((
+                flats.iter().all(|f| same_plane(f, &first)).then_some(first),
+                sides,
+            ));
+        }
+    }
+    Some((Some(plane), sides))
+}
+
+/// Side A of every edge of a blend made from a record, read from the
+/// record and the geometry alone, so that any numbering of the object's
+/// edges and faces and any storage direction give the same answer.
+///
+/// `edges` are the record's edges located on `obj`, `segments` the record's
+/// segments in their stored order, `recorded` the sides it stores (empty
+/// where it stores none) and `plane` its `primary` plane. Each connected
+/// run of `edges` (a chain as [`build_chains`] groups them) takes, in
+/// order: (1) the recorded sides of its edges; (2) the face on `plane`
+/// that borders one of its edges, the run's earliest such edge in segment
+/// order deciding; (3) the face whose boundary runs the run's first segment
+/// that is not along a faceted cylinder, from that segment's first point to
+/// its second where the record's own profile has two distinct sides (its
+/// stored direction is record content), or, with `lex_first` (a record of
+/// a mirror-image profile resized to a sided one, whose segments run as
+/// their edges happened to be stored when it was captured), from the
+/// segment's end first in x, then y, then z; (4) on a run of edges along a
+/// faceted cylinder alone, the
+/// flat face. The rest of the run follows. Edges a put-back reaches beyond
+/// the record follow their run when the chains are built.
+///
+/// Returns side A of every edge, empty for a profile that is its own
+/// mirror image, and the face rule 2 finds on the earliest edge in segment
+/// order (for any profile), never one chosen by number.
+///
+/// # Errors
+/// `BlendModified` when the recorded sides disagree within one run: the
+/// record does not fit the edges.
+pub(crate) fn resolve_sides(
+    obj: &Object,
+    edges: &[EdgeId],
+    segments: &[super::edit::Segment],
+    recorded: &Sides,
+    plane: Option<Plane>,
+    profile: &BlendProfile,
+    lex_first: bool,
+) -> Result<(Sides, Option<FaceId>), BlendError> {
+    let index = |e: EdgeId| -> usize {
+        obj.edge_endpoints(e)
+            .and_then(|(p, q)| {
+                segments
+                    .iter()
+                    .position(|&s| super::edit::segment_holds(s, p, q))
+            })
+            .unwrap_or(usize::MAX)
+    };
+    let on_plane = |f: FaceId| {
+        plane.is_some_and(|pl| {
+            obj.faces()
+                .get(f)
+                .is_some_and(|face| same_plane(&face.plane, &pl))
+        })
+    };
+    let face_on_plane = |e: EdgeId| -> Option<FaceId> {
+        let (a, b) = obj.edge_faces(e)?;
+        [a, b].into_iter().find(|&f| on_plane(f))
+    };
+    let mut by_order: Vec<EdgeId> = edges.to_vec();
+    by_order.sort_by_key(|&e| (index(e), e));
+    let primary = by_order.iter().find_map(|&e| face_on_plane(e));
+    if !has_sides(profile) {
+        return Ok((Sides::default(), primary));
+    }
+    let runs = edge_runs(obj, edges, profile);
+    let mut out: Vec<(Point3, Point3)> = Vec::new();
+    for run in runs {
+        let mut ordered: Vec<&EdgeInfo> = run.iter().collect();
+        ordered.sort_by_key(|i| (index(i.edge), i.edge));
+        // Whether side A is each edge's `b` rather than its `a`.
+        let mut flip: Option<bool> = None;
+        for i in &ordered {
+            if let Some(f) = recorded.face_a(obj, i.edge) {
+                let this = f != i.a;
+                if flip.is_some_and(|x| x != this) {
+                    return Err(BlendError::BlendModified);
+                }
+                flip = Some(this);
+            }
+        }
+        if flip.is_none() {
+            flip = ordered
+                .iter()
+                .find_map(|i| face_on_plane(i.edge).map(|f| f == i.b));
+        }
+        if flip.is_none() {
+            flip = ordered
+                .iter()
+                .filter(|i| i.kind != EdgeKind::AlongAxis)
+                .find_map(|i| {
+                    let &(s0, s1) = segments.get(index(i.edge))?;
+                    let (from, to) = if lex_first && lex_before(s1, s0) {
+                        (s1, s0)
+                    } else {
+                        (s0, s1)
+                    };
+                    let (fa, fb) = obj.edge_faces(i.edge)?;
+                    // `edge_endpoints` runs along the first face's half-edge.
+                    let (p, q) = obj.edge_endpoints(i.edge)?;
+                    let f = if (q - p).dot(to - from) >= 0.0 {
+                        fa
+                    } else {
+                        fb
+                    };
+                    Some(f == i.b)
+                });
+        }
+        if flip.is_none() {
+            flip = ordered
+                .iter()
+                .find(|i| i.kind == EdgeKind::AlongAxis)
+                .map(|i| obj.faces()[i.a].surface.is_some());
+        }
+        let Some(flip) = flip else { continue };
+        out.extend(run_sides(obj, &run, flip));
+    }
+    let n = out.len();
+    Ok((Sides::of_segments(&out, &vec![true; n]), primary))
+}
+
+/// The connected runs of `edges` for `profile`: the chains
+/// [`build_chains`] groups them in, built with no side named, so only their
+/// membership and each edge's two faces are meant to be read. Edges that
+/// do not chain (the blend refuses then anyway) are each a run of their
+/// own.
+pub(crate) fn edge_runs(
+    obj: &Object,
+    edges: &[EdgeId],
+    profile: &BlendProfile,
+) -> Vec<Vec<EdgeInfo>> {
+    let unnamed = Sided::from(BlendSpec {
+        edges: edges.to_vec(),
+        profile: profile.clone(),
+        primary: None,
+        corners: CornerStyle::Default,
+        stops: None,
+        handles: Vec::new(),
+    });
+    match classify(obj, &unnamed).ok().and_then(|infos| {
+        build_chains(
+            obj,
+            &infos,
+            &obj.vertex_edges(),
+            profile,
+            &Sides::default(),
+            None,
+        )
+        .ok()
+    }) {
+        Some(chains) => chains.into_iter().map(|c| c.edges).collect(),
+        None => edges
+            .iter()
+            .filter_map(|&e| {
+                let (a, _) = obj.edge_faces(e)?;
+                info_for(obj, e, a).ok().map(|i| vec![i])
+            })
+            .collect(),
+    }
+}
+
+/// Each edge of `run` as a segment running the way its side A's boundary
+/// runs ([`Sides`]), side A each edge's `b` where `flip`, else its `a`.
+pub(crate) fn run_sides(obj: &Object, run: &[EdgeInfo], flip: bool) -> Vec<(Point3, Point3)> {
+    run.iter()
+        .filter_map(|i| {
+            let side = if flip { i.b } else { i.a };
+            let (fa, _) = obj.edge_faces(i.edge)?;
+            let (p, q) = obj.edge_endpoints(i.edge)?;
+            Some(if side == fa { (p, q) } else { (q, p) })
+        })
+        .collect()
+}
+
+/// Whether `p` comes before `q` in x, then y, then z, compared exactly.
+fn lex_before(p: Point3, q: Point3) -> bool {
+    (p.x, p.y, p.z).partial_cmp(&(q.x, q.y, q.z)) == Some(std::cmp::Ordering::Less)
+}
+
+/// Segments for edges no record holds (a derived restoration), each
+/// running from its end first in x, then y, then z, in that order of their
+/// first ends: an order and directions read from the geometry alone, for
+/// [`resolve_sides`]' rule 3.
+pub(crate) fn canonical_segments(obj: &Object, edges: &[EdgeId]) -> Vec<super::edit::Segment> {
+    let key = super::chain::lex_key;
+    let mut segs: Vec<super::edit::Segment> = edges
+        .iter()
+        .filter_map(|&e| obj.edge_endpoints(e))
+        .map(|(p, q)| if key(q) < key(p) { (q, p) } else { (p, q) })
+        .collect();
+    segs.sort_by(|x, y| key(x.0).cmp(&key(y.0)).then(key(x.1).cmp(&key(y.1))));
+    segs
 }
 
 fn centroid(ring: &[Point3]) -> Point3 {
@@ -361,33 +693,58 @@ fn consumed_plane(outer: &[Point3], planes: impl Iterator<Item = Plane>) -> Opti
 }
 
 impl StoredSpec {
-    fn of(obj: &Object, spec: &BlendSpec) -> Option<StoredSpec> {
+    /// Whether the profile has two distinct sides, so the record keeps
+    /// them.
+    pub(crate) fn has_sides(&self) -> bool {
+        has_sides(&self.profile)
+    }
+
+    /// Whether `profile` has two distinct sides.
+    pub(crate) fn profile_has_sides(profile: &BlendProfile) -> bool {
+        has_sides(profile)
+    }
+
+    fn of(obj: &Object, spec: &Sided) -> Option<StoredSpec> {
         let edges = spec
             .edges
             .iter()
             .map(|&e| obj.edge_endpoints(e))
             .collect::<Option<Vec<_>>>()?;
-        // An asymmetric chamfer with no primary face takes side A from the
-        // first edge's half-edge, which a restored edge may carry the other
-        // way: the record names the face, so the setbacks stay put.
-        let asymmetric = matches!(
-            spec.profile,
-            BlendProfile::Chamfer { setback_a, setback_b } if (setback_a - setback_b).abs() > PM
-        );
-        let side_a = |e: EdgeId| -> Option<Plane> {
-            let edge = obj.edges().get(e)?;
-            let face = obj.loops()[obj.half_edges()[edge.half_edge].loop_id].face;
-            Some(obj.faces()[face].plane)
+        // Side A left to the edges follows their half-edges and ids, which
+        // restored edges may not keep: a profile that is not its own mirror
+        // image records the face, and each edge's side, so its sides stay
+        // put.
+        let (primary, mut sides) = if has_sides(&spec.profile) {
+            match side_a_plane(obj, spec) {
+                Some((plane, sides)) => (plane, Some(sides)),
+                None => (None, None),
+            }
+        } else {
+            (
+                spec.primary
+                    .and_then(|f| obj.faces().get(f))
+                    .map(|face| face.plane),
+                None,
+            )
         };
-        let primary = match spec.primary {
-            Some(f) => obj.faces().get(f).map(|face| face.plane),
-            None if asymmetric => spec.edges.first().and_then(|&e| side_a(e)),
-            None => None,
-        };
+        // Stops are measured along each run's first segment: every segment
+        // of a run is written the way the run's stops were measured as
+        // built, its side turned with it.
+        let mut edges = edges;
+        if spec.stops.is_some() {
+            for k in stop_turned_edges(obj, spec) {
+                let (a, b) = edges[k];
+                edges[k] = (b, a);
+                if let Some(s) = sides.as_mut() {
+                    s[k] = !s[k];
+                }
+            }
+        }
         Some(StoredSpec {
             edges,
             profile: spec.profile.clone(),
             primary,
+            sides,
             corners: spec.corners,
             stops: spec.stops,
             handles: spec.handles.clone(),
@@ -398,9 +755,15 @@ impl StoredSpec {
     /// edge grew past finds the longer edge; one no edge lies along, the
     /// chord of a blend since removed, finds none).
     ///
+    /// For a profile with two distinct sides every located edge gets its
+    /// side A from [`resolve_sides`], which reads the record and the
+    /// geometry only; the located `primary` is the face that resolver
+    /// finds on the recorded plane, never one chosen by number.
+    ///
     /// # Errors
-    /// `BlendModified` when no edge lies along any segment.
-    pub(crate) fn locate(&self, obj: &Object) -> Result<BlendSpec, BlendError> {
+    /// `BlendModified` when no edge lies along any segment, or when the
+    /// recorded sides disagree within a run of the edges.
+    pub(crate) fn locate(&self, obj: &Object) -> Result<Sided, BlendError> {
         // One grid of the object's edges for every segment, and a set
         // beside the list for membership: the list keeps the order found.
         let cells = EdgeCells::new(obj, &self.edges);
@@ -420,19 +783,66 @@ impl StoredSpec {
         if edges.is_empty() {
             return Err(BlendError::BlendModified);
         }
-        let primary = self.primary.and_then(|plane| {
-            edges
-                .iter()
-                .filter_map(|&e| obj.edge_faces(e))
-                .flat_map(|(a, b)| [a, b])
-                .find(|&f| same_plane(&obj.faces()[f].plane, &plane))
+        let recorded = match &self.sides {
+            Some(a) if a.len() == self.edges.len() && has_sides(&self.profile) => {
+                Sides::of_segments(&self.edges, a)
+            }
+            _ => Sides::default(),
+        };
+        // Side A of every edge, from the record and the geometry alone.
+        let (sides, primary) = resolve_sides(
+            obj,
+            &edges,
+            &self.edges,
+            &recorded,
+            self.primary,
+            &self.profile,
+            false,
+        )?;
+        // The face whose winding the chain follows from the first edge:
+        // side A there where the sides are resolved, else the primary face
+        // where it borders that edge.
+        let first_side = sides.face_a(obj, edges[0]).or_else(|| {
+            primary.filter(|&f| {
+                obj.edge_faces(edges[0])
+                    .is_some_and(|(a, b)| a == f || b == f)
+            })
         });
-        // The chain runs from the first edge's side-A origin, and a
-        // restored edge may carry its half-edge the other way: the stops
-        // and handles, measured from the chain's ends, swap ends with it.
-        let mut stops = self.stops;
+        // With side A named on the first edge the chain follows that face's
+        // winding, which holds however the restored edge is stored. Without
+        // it the chain follows the edge's half-edge, and where that now runs
+        // the other way the handles, measured from the chain's start, swap
+        // ends with it. Stops are measured along each run's first recorded
+        // segment ([`Sided::ways`]), however the chain runs.
+        let side_a_named = first_side.is_some();
         let mut handles = self.handles.clone();
-        if stops.is_some() || !handles.is_empty() {
+        // A chain that grew or shrank since the record was made (a later
+        // blend put back on an edge a re-solve had lengthened, or the
+        // other way) carries its handles by their places in space, from
+        // where the recorded chain started: the far end of the recorded
+        // segments against the way the chain runs. That way is the named
+        // face's winding, which the restored face keeps, or else the
+        // recorded seed segment's.
+        let len0: f64 = self.edges.iter().map(|&(a, b)| (b - a).length()).sum();
+        let regrown =
+            !handles.is_empty() && (chain_length(obj, &edges) - len0).abs() > tol::POINT_MERGE;
+        if regrown {
+            let way = if side_a_named {
+                chain_start(obj, &edges, first_side).map(|(_, u)| u)
+            } else {
+                seed_segment.and_then(|(a, b)| (b - a).normalized().ok())
+            };
+            if let Some(u0) = way
+                && let Some(p0) = self
+                    .edges
+                    .iter()
+                    .flat_map(|&(a, b)| [a, b])
+                    .min_by(|a, b| a.to_vec().dot(u0).total_cmp(&b.to_vec().dot(u0)))
+            {
+                handles = carried_handles(obj, &edges, first_side, (p0, u0, len0), &handles);
+            }
+        }
+        if !side_a_named && !handles.is_empty() && !regrown {
             let reversed = match (seed_segment, obj.edge_endpoints(edges[0])) {
                 (Some((a, b)), Some((p, q))) => (q - p).dot(b - a) < 0.0,
                 _ => false,
@@ -443,23 +853,76 @@ impl StoredSpec {
                     .filter_map(|&e| obj.edge_endpoints(e))
                     .map(|(x, y)| (y - x).length())
                     .sum();
-                stops = stops.map(|s| BlendStops {
-                    start: s.end,
-                    end: s.start,
-                });
                 for h in &mut handles {
                     h.at = (len - h.at).max(0.0);
                 }
             }
         }
-        Ok(BlendSpec {
-            edges,
-            profile: self.profile.clone(),
-            primary,
-            corners: self.corners,
-            stops,
-            handles,
-        })
+        let ways = if self.stops.is_some() {
+            self.stop_ways(obj, &edges)
+        } else {
+            Vec::new()
+        };
+        let located = Sided {
+            spec: BlendSpec {
+                edges,
+                profile: self.profile.clone(),
+                primary,
+                corners: self.corners,
+                stops: self.stops,
+                handles,
+            },
+            sides,
+            keep_off: Some(Vec::new()),
+            put_back_later: Vec::new(),
+            ways,
+        };
+        Ok(located)
+    }
+
+    /// The segments a stopped blend's stops are measured along
+    /// ([`Sided::ways`]), `edges` being the record's edges located on
+    /// `obj`. A record of a profile with two sides that stores no sides
+    /// was written before stops had a direction, its segments running as
+    /// the edges happened to be stored; that build measured a run of one
+    /// edge the way side A's face (the face on `primary`) runs the edge,
+    /// so such a run's segment is turned to run that way. Every other
+    /// segment is as recorded.
+    fn stop_ways(&self, obj: &Object, edges: &[EdgeId]) -> Vec<super::edit::Segment> {
+        let mut ways = self.edges.clone();
+        let Some(plane) = self.primary else {
+            return ways;
+        };
+        if self.sides.is_some() || !has_sides(&self.profile) {
+            return ways;
+        }
+        let on_plane = |f: FaceId| {
+            obj.faces()
+                .get(f)
+                .is_some_and(|face| same_plane(&face.plane, &plane))
+        };
+        for run in edge_runs(obj, edges, &self.profile) {
+            let [info] = run.as_slice() else { continue };
+            let (Some((fa, fb)), Some((p, q))) =
+                (obj.edge_faces(info.edge), obj.edge_endpoints(info.edge))
+            else {
+                continue;
+            };
+            // `edge_endpoints` runs along the first face's half-edge.
+            let d = if on_plane(fa) {
+                q - p
+            } else if on_plane(fb) {
+                p - q
+            } else {
+                continue;
+            };
+            for seg in &mut ways {
+                if super::edit::segment_holds(*seg, p, q) && d.dot(seg.1 - seg.0) < 0.0 {
+                    *seg = (seg.1, seg.0);
+                }
+            }
+        }
+        ways
     }
 
     fn transformed(&self, t: &Transform, k: f64) -> StoredSpec {
@@ -471,6 +934,9 @@ impl StoredSpec {
                 .collect(),
             profile: self.profile.scaled(k),
             primary: self.primary.and_then(|p| transform_plane(&p, t)),
+            // Records are kept only under maps that keep each face's
+            // winding (a reflection drops them), so the sides stand.
+            sides: self.sides.clone(),
             corners: self.corners,
             stops: self.stops.map(|s| BlendStops {
                 start: s.start * k,
@@ -557,6 +1023,57 @@ impl BlendRecord {
     }
 }
 
+/// A face as [`pair_pieces`] sees it: the plane it lies on, where one is
+/// known, and its rings, outer first.
+type Ringed<'a> = (Option<Plane>, &'a [Vec<Point3>]);
+
+/// Which of `faces` each of `pieces` was cut from, by index; `None` for a
+/// piece on none of their planes. Every (piece, face) pair on one plane is
+/// ranked, most positions in common first, then nearest, then in the order
+/// given. Pairs are taken one to one first, best first; a piece left over
+/// (a second piece of a cut face) goes to its best face.
+///
+/// Recording and replaying a blend both pair this way. Replay has only the
+/// faces stored whole and their pieces, which pair among themselves as they
+/// did when the others were there too: a face stored as loop edits had one
+/// piece, taken one to one, and no other.
+fn pair_pieces(faces: &[Ringed], pieces: &[Ringed]) -> Vec<Option<usize>> {
+    let mut pairs: Vec<(usize, f64, usize, usize)> = Vec::new();
+    for (pi, &(plane, rings)) in pieces.iter().enumerate() {
+        let Some(plane) = plane else {
+            continue;
+        };
+        for (fi, &(face_plane, face_rings)) in faces.iter().enumerate() {
+            if !face_plane.is_some_and(|p| same_plane(&p, &plane)) {
+                continue;
+            }
+            let shared = shared_count(face_rings, rings);
+            let d = (centroid(&face_rings[0]) - centroid(&rings[0])).length();
+            pairs.push((shared, d, pi, fi));
+        }
+    }
+    pairs.sort_by(|x, y| {
+        y.0.cmp(&x.0)
+            .then(x.1.total_cmp(&y.1))
+            .then(x.2.cmp(&y.2))
+            .then(x.3.cmp(&y.3))
+    });
+    let mut origin: Vec<Option<usize>> = vec![None; pieces.len()];
+    let mut has_piece = vec![false; faces.len()];
+    for &(_, _, pi, fi) in &pairs {
+        if origin[pi].is_none() && !has_piece[fi] {
+            origin[pi] = Some(fi);
+            has_piece[fi] = true;
+        }
+    }
+    for &(_, _, pi, fi) in &pairs {
+        if origin[pi].is_none() {
+            origin[pi] = Some(fi);
+        }
+    }
+    origin
+}
+
 /// What `after`, the result of blending `before`, replaced on it, as a
 /// record; `None` when nothing was replaced or the spec's edges are gone.
 ///
@@ -565,10 +1082,12 @@ impl BlendRecord {
 /// left, so taking those away and putting the replaced faces back gives
 /// `before`. Each untagged face is matched to the replaced face it came
 /// from (same plane, most positions in common, then nearest); a replaced
-/// face left as exactly one piece with as many loops is stored as loop
-/// edits, so later work elsewhere on it survives a replay, and every other
-/// replaced face is stored whole, its pieces with it (D-228).
-fn capture(before: &Object, after: &Object, id: BlendId, spec: &BlendSpec) -> Option<BlendRecord> {
+/// face left as exactly one piece with as many loops and the same
+/// attributes is stored as loop edits, so later work elsewhere on it
+/// survives a replay, and every other replaced face is stored whole, its
+/// pieces with it (D-228), the paint on those pieces being read again at
+/// replay.
+fn capture(before: &Object, after: &Object, id: BlendId, spec: &Sided) -> Option<BlendRecord> {
     let replaced: Vec<FaceId> = before
         .faces()
         .keys()
@@ -592,43 +1111,20 @@ fn capture(before: &Object, after: &Object, id: BlendId, spec: &BlendSpec) -> Op
         .filter(|(c, cf)| !before.faces().contains_key(*c) && !cf.blend.is_some_and(|t| t.id == id))
         .map(|(c, _)| (c, rings(after, c)))
         .collect();
-    // Every (fresh, replaced) pair on one plane, best first: most positions
-    // in common, then nearest, then by id for a deterministic order.
-    let mut pairs: Vec<(usize, f64, usize, FaceId)> = Vec::new();
-    for (ci, (c, c_rings)) in fresh.iter().enumerate() {
-        let cplane = after.faces()[*c].plane;
-        for &r in &replaced {
-            if !same_plane(&before.faces()[r].plane, &cplane) {
-                continue;
-            }
-            let rr = &before_rings[&r];
-            let shared = shared_count(rr, c_rings);
-            let d = (centroid(&rr[0]) - centroid(&c_rings[0])).length();
-            pairs.push((shared, d, ci, r));
-        }
-    }
-    pairs.sort_by(|x, y| {
-        y.0.cmp(&x.0)
-            .then(x.1.total_cmp(&y.1))
-            .then(x.2.cmp(&y.2))
-            .then(x.3.cmp(&y.3))
-    });
-    // One to one first, best pair first; a fresh face left over (a second
-    // piece of a cut face) goes to its best replaced face; one on no
-    // replaced face's plane is a piece of no face in particular.
-    let mut origin: Vec<Option<FaceId>> = vec![None; fresh.len()];
-    let mut has_child: BTreeSet<FaceId> = BTreeSet::new();
-    for &(_, _, ci, r) in &pairs {
-        if origin[ci].is_none() && !has_child.contains(&r) {
-            origin[ci] = Some(r);
-            has_child.insert(r);
-        }
-    }
-    for &(_, _, ci, r) in &pairs {
-        if origin[ci].is_none() {
-            origin[ci] = Some(r);
-        }
-    }
+    // Which replaced face each fresh one is a piece of; one on no replaced
+    // face's plane is a piece of no face in particular.
+    let faces: Vec<Ringed> = replaced
+        .iter()
+        .map(|r| (Some(before.faces()[*r].plane), before_rings[r].as_slice()))
+        .collect();
+    let new_faces: Vec<Ringed> = fresh
+        .iter()
+        .map(|(c, c_rings)| (Some(after.faces()[*c].plane), c_rings.as_slice()))
+        .collect();
+    let origin: Vec<Option<FaceId>> = pair_pieces(&faces, &new_faces)
+        .into_iter()
+        .map(|o| o.map(|i| replaced[i]))
+        .collect();
     let mut children: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
     let mut orphans: Vec<usize> = Vec::new();
     for (ci, o) in origin.iter().enumerate() {
@@ -643,13 +1139,13 @@ fn capture(before: &Object, after: &Object, id: BlendId, spec: &BlendSpec) -> Op
     for &r in &replaced {
         let kids = children.get(&r).map(Vec::as_slice).unwrap_or(&[]);
         let r_rings = &before_rings[&r];
-        // One piece: loop edits, unless the blend rebuilt the face with
-        // its rings as they were but other attributes (paint, claim, tag),
-        // which only storing it whole puts back (review F6).
+        // One piece: loop edits, unless the blend left the face with other
+        // attributes (paint, claim, tag), which only storing it whole puts
+        // back.
         let edits = match kids {
-            [ci] => loop_edits(r_rings, &fresh[*ci].1).filter(|e| {
-                !e.is_empty() || before.faces()[r].attrs() == after.faces()[fresh[*ci].0].attrs()
-            }),
+            [ci] if before.faces()[r].attrs() == after.faces()[fresh[*ci].0].attrs() => {
+                loop_edits(r_rings, &fresh[*ci].1)
+            }
             _ => None,
         };
         match edits {
@@ -834,6 +1330,22 @@ impl Object {
         .ok()
     }
 
+    /// Test support only: side A of each segment blend `id`'s record
+    /// holds, as the segment run the way side A's boundary runs it; `None`
+    /// where there is no record or it stores no sides.
+    #[doc(hidden)]
+    pub fn blend_record_sides_for_test(&self, id: BlendId) -> Option<Vec<(Point3, Point3)>> {
+        let spec = &self.blend_records.get(&id)?.spec;
+        let sides = spec.sides.as_ref()?;
+        Some(
+            spec.edges
+                .iter()
+                .zip(sides)
+                .map(|(&(p, q), &runs)| if runs { (p, q) } else { (q, p) })
+                .collect(),
+        )
+    }
+
     /// The stored records, by blend id.
     pub(crate) fn blend_records(&self) -> &BTreeMap<BlendId, BlendRecord> {
         &self.blend_records
@@ -859,10 +1371,23 @@ impl Object {
         }
     }
 
+    /// Makes blend `id` ordinary geometry: its faces keep their shape and
+    /// surfaces but lose its tag, and its record goes with them.
+    pub(crate) fn forget_blend(&mut self, id: BlendId) {
+        for f in self.faces.values_mut() {
+            if f.blend.is_some_and(|t| t.id == id) {
+                f.blend = None;
+            }
+        }
+        if self.blend_records.contains_key(&id) {
+            self.blend_records.remove(&id);
+        }
+    }
+
     /// Records on `after`, the result of blending `self` with `spec`, what
     /// blend `id` replaced. Nothing is recorded for a change no record can
     /// hold; such a blend restores by derivation.
-    pub(crate) fn record_blend(&self, after: &mut Object, id: BlendId, spec: &BlendSpec) {
+    pub(crate) fn record_blend(&self, after: &mut Object, id: BlendId, spec: &Sided) {
         // A record left by an earlier blend under this id (its tags dropped
         // by some later op) must not stand in for this one.
         if after.blend_records.contains_key(&id) {
@@ -1054,7 +1579,10 @@ impl Object {
                 plane: Some(self.faces()[g].plane),
             });
         }
-        for cf in &rec.consumed {
+        // What a user can put on a piece (paint, texture placement, the
+        // dictionary) is the piece's now, not the stored face's.
+        let kept = self.kept_on_pieces(&rec.consumed, &piece_order);
+        for (cf, (attrs, _)) in rec.consumed.iter().zip(&kept) {
             // A face cut into pieces comes back on its pieces' plane, the
             // plane it had (one consumed whole takes its ring's).
             let plane = consumed_plane(
@@ -1074,7 +1602,7 @@ impl Object {
             patch.add.push(PatchFace {
                 outer,
                 holes,
-                attrs: cf.attrs,
+                attrs: *attrs,
                 plane,
             });
         }
@@ -1157,9 +1685,9 @@ impl Object {
         let mut object = out.object;
         // The consumed faces come after the edited ones in `patch.add`;
         // each takes back its dictionary, interned in this Object's table.
-        for (cf, &nf) in rec.consumed.iter().zip(&out.faces[edited_order.len()..]) {
-            if !cf.dict.is_empty() {
-                object.set_face_attrs(nf, cf.dict.clone());
+        for ((_, dict), &nf) in kept.into_iter().zip(&out.faces[edited_order.len()..]) {
+            if !dict.is_empty() {
+                object.set_face_attrs(nf, dict);
             }
         }
         object.blend_records.remove(&id);
@@ -1169,6 +1697,76 @@ impl Object {
             spec,
             face_map,
         })
+    }
+
+    /// The attributes and dictionary each face of `consumed` comes back
+    /// with, given the faces its pieces are now (`pieces`). The surface
+    /// claim and blend tag are the stored face's: a blend may take them
+    /// off a piece. Paint, back paint, texture placement and the
+    /// dictionary are a user's to change afterwards, so each comes from a
+    /// piece of that face where one differs from what was stored. Which
+    /// face a piece belongs to is as [`pair_pieces`] has it.
+    fn kept_on_pieces(
+        &self,
+        consumed: &[StoredFace],
+        pieces: &[FaceId],
+    ) -> Vec<(FaceAttrs, crate::attr::AttrDict)> {
+        let mut out: Vec<(FaceAttrs, crate::attr::AttrDict)> = consumed
+            .iter()
+            .map(|cf| (cf.attrs, cf.dict.clone()))
+            .collect();
+        let stored: Vec<Vec<Vec<Point3>>> = consumed
+            .iter()
+            .map(|cf| {
+                std::iter::once(&cf.outer)
+                    .chain(&cf.holes)
+                    .cloned()
+                    .collect()
+            })
+            .collect();
+        let faces: Vec<Ringed> = consumed
+            .iter()
+            .zip(&stored)
+            .map(|(cf, rings)| {
+                let plane =
+                    consumed_plane(&cf.outer, pieces.iter().map(|&g| self.faces()[g].plane));
+                (plane, rings.as_slice())
+            })
+            .collect();
+        let piece_rings: Vec<Vec<Vec<Point3>>> = pieces
+            .iter()
+            .map(|&g| {
+                self.face_loops(g)
+                    .into_iter()
+                    .map(|l| self.loop_positions(l).collect())
+                    .collect()
+            })
+            .collect();
+        let now_pieces: Vec<Ringed> = pieces
+            .iter()
+            .zip(&piece_rings)
+            .map(|(&g, rings)| (Some(self.faces()[g].plane), rings.as_slice()))
+            .collect();
+        for (&g, owner) in pieces.iter().zip(pair_pieces(&faces, &now_pieces)) {
+            let Some(i) = owner else {
+                continue;
+            };
+            let (cf, (attrs, dict)) = (&consumed[i], &mut out[i]);
+            let now = self.faces()[g].attrs();
+            if attrs.material == cf.attrs.material {
+                attrs.material = now.material;
+            }
+            if attrs.back_material == cf.attrs.back_material {
+                attrs.back_material = now.back_material;
+            }
+            if attrs.uv_frame == cf.attrs.uv_frame {
+                attrs.uv_frame = now.uv_frame;
+            }
+            if *dict == cf.dict {
+                *dict = self.face_attrs(g).cloned().unwrap_or_default();
+            }
+        }
+        out
     }
 
     /// Takes blend `id` off by its record, taking off first every later
@@ -1191,54 +1789,74 @@ impl Object {
                 face_map: r.face_map,
             });
         }
-        let tagged: BTreeSet<FaceId> = self
-            .faces()
-            .iter()
-            .filter(|(_, f)| f.blend.is_some_and(|t| t.id == id))
-            .map(|(f, _)| f)
-            .collect();
-        if tagged.is_empty() {
-            return Err(BlendError::UnknownBlend);
-        }
-        let mut later: Vec<(u32, BlendId)> = self
-            .faces_around_blend(&tagged, true)
-            .iter()
-            .filter_map(|&f| self.faces()[f].blend.map(|t| t.id))
-            .filter(|&j| j != id)
-            .filter_map(|j| self.blend_records.get(&j).map(|r| (r.seq, j)))
-            .filter(|&(seq, _)| seq > rec.seq)
-            .collect();
-        later.sort_unstable_by(|x, y| y.cmp(x));
-        later.dedup();
+        // The later blends around this one's faces, on `obj`, latest first.
+        let later_around = |obj: &Object| -> Result<Vec<(u32, BlendId)>, BlendError> {
+            let tagged: BTreeSet<FaceId> = obj
+                .faces()
+                .iter()
+                .filter(|(_, f)| f.blend.is_some_and(|t| t.id == id))
+                .map(|(f, _)| f)
+                .collect();
+            if tagged.is_empty() {
+                return Err(BlendError::UnknownBlend);
+            }
+            let mut later: Vec<(u32, BlendId)> = obj
+                .faces_around_blend(&tagged, true)
+                .iter()
+                .filter_map(|&f| obj.faces()[f].blend.map(|t| t.id))
+                .filter(|&j| j != id)
+                .filter_map(|j| obj.blend_records.get(&j).map(|r| (r.seq, j)))
+                .filter(|&(seq, _)| seq > rec.seq)
+                .collect();
+            later.sort_unstable_by(|x, y| y.cmp(x));
+            later.dedup();
+            Ok(later)
+        };
+        let mut later = later_around(self)?;
         if later.is_empty() {
             return Err(BlendError::BlendModified);
         }
         let mut cur = self.clone();
         let mut dependents: Vec<Dependent> = Vec::new();
         let mut face_map: BTreeMap<FaceId, FaceId> = BTreeMap::new();
-        for (_, j) in later {
-            let Some(jr) = cur.blend_records.get(&j) else {
-                continue;
-            };
-            if !cur
-                .faces()
-                .values()
-                .any(|f| f.blend.is_some_and(|t| t.id == j))
-            {
-                continue;
+        // With the later blends around it off, this blend borders faces
+        // they covered, and a later blend beside those may have moved a
+        // vertex its record splices at (a base round two blends away that
+        // moved the corner of the loop it trimmed): those come off too,
+        // until the record fits or no later blend is left around it.
+        let r = loop {
+            for (_, j) in later {
+                let Some(jr) = cur.blend_records.get(&j) else {
+                    continue;
+                };
+                if !cur
+                    .faces()
+                    .values()
+                    .any(|f| f.blend.is_some_and(|t| t.id == j))
+                {
+                    continue;
+                }
+                let dep = Dependent {
+                    id: j,
+                    seq: jr.seq,
+                    spec: jr.spec.clone(),
+                };
+                let u = cur.unwind_blend(j)?;
+                cur = u.object;
+                face_map = compose(&face_map, &u.face_map);
+                dependents.push(dep);
+                dependents.extend(u.dependents);
             }
-            let dep = Dependent {
-                id: j,
-                seq: jr.seq,
-                spec: jr.spec.clone(),
-            };
-            let u = cur.unwind_blend(j)?;
-            cur = u.object;
-            face_map = compose(&face_map, &u.face_map);
-            dependents.push(dep);
-            dependents.extend(u.dependents);
-        }
-        let r = cur.replay_blend_record(id)?;
+            match cur.replay_blend_record(id) {
+                Ok(r) => break r,
+                Err(e) => {
+                    later = later_around(&cur)?;
+                    if later.is_empty() {
+                        return Err(e);
+                    }
+                }
+            }
+        };
         face_map = compose(&face_map, &r.face_map);
         dependents.sort_by_key(|d| d.seq);
         dependents.dedup_by_key(|d| d.id);
@@ -1259,17 +1877,82 @@ impl Object {
     ///
     /// # Errors
     /// `DependentBlend` when one of them cannot be put back.
-    pub(crate) fn rewind_blends(&self, dependents: &[Dependent]) -> Result<Object, BlendError> {
+    ///
+    /// None spreads onto `off`, the segments of blends that stay off while
+    /// they go back, nor onto another of `dependents`.
+    pub(crate) fn rewind_blends(
+        &self,
+        dependents: &[Dependent],
+        off: &[super::edit::Segment],
+    ) -> Result<Object, BlendError> {
+        self.rewind_with(dependents, off, false)
+    }
+
+    /// [`Object::rewind_blends`] that leaves off, removed, each blend that
+    /// cannot be put back (its edges stay sharp, its record and tags gone),
+    /// as a push beside blends does: a Resize or Remove refuses only where
+    /// its own blend does not build.
+    pub(crate) fn rewind_blends_dropping(
+        &self,
+        dependents: &[Dependent],
+        off: &[super::edit::Segment],
+    ) -> Object {
+        self.rewind_with(dependents, off, true)
+            .expect("a rewind that drops what fails does not fail")
+    }
+
+    fn rewind_with(
+        &self,
+        dependents: &[Dependent],
+        off: &[super::edit::Segment],
+        drop_failed: bool,
+    ) -> Result<Object, BlendError> {
         let _reserved = super::ReservedBlendIds::new(dependents.iter().map(|d| d.id));
+        // A blend left off stays sharp, so the ones put back are put back
+        // again without it: a chain that stopped against its edge, expecting
+        // it to be blended, may no longer end there.
+        let mut off = off.to_vec();
+        let mut kept: Vec<&Dependent> = dependents.iter().collect();
+        loop {
+            match self.rewind_once(&kept, &off) {
+                Ok(cur) => return Ok(cur),
+                Err(_) if !drop_failed => return Err(BlendError::DependentBlend),
+                Err(i) => {
+                    off.extend(kept[i].spec.edges.iter().copied());
+                    kept.remove(i);
+                }
+            }
+        }
+    }
+
+    /// One pass of [`Object::rewind_blends`] over `dependents`, or the
+    /// index of the first that cannot be put back.
+    fn rewind_once(
+        &self,
+        dependents: &[&Dependent],
+        off: &[super::edit::Segment],
+    ) -> Result<Object, usize> {
         let mut cur = self.clone();
-        for d in dependents {
-            let spec = d
-                .spec
-                .locate(&cur)
-                .map_err(|_| BlendError::DependentBlend)?;
-            let (next, _) = super::with_forced_blend_id(Some(d.id), || cur.blend_edges(&spec))
-                .map_err(|_| BlendError::DependentBlend)?;
-            cur = next;
+        for (i, d) in dependents.iter().enumerate() {
+            let mut spec = d.spec.locate(&cur).map_err(|_| i)?;
+            spec.keep_off = Some(
+                off.iter()
+                    .copied()
+                    .chain(
+                        dependents
+                            .iter()
+                            .filter(|o| o.id != d.id)
+                            .flat_map(|o| o.spec.edges.iter().copied()),
+                    )
+                    .collect(),
+            );
+            spec.put_back_later = dependents[i + 1..]
+                .iter()
+                .flat_map(|o| o.spec.edges.iter().copied())
+                .collect();
+            cur = super::with_forced_blend_id(Some(d.id), || cur.blend_edges_sided(&spec))
+                .map_err(|_| i)?
+                .0;
         }
         Ok(cur)
     }
@@ -1278,6 +1961,7 @@ impl Object {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::MaterialId;
 
     fn square(z: f64, up: bool) -> Vec<Point3> {
         let mut r = vec![
@@ -1376,11 +2060,107 @@ mod tests {
             stops: None,
             handles: Vec::new(),
         };
-        let rec = capture(&before, &after, BlendId(1), &spec).unwrap();
+        let rec = capture(&before, &after, BlendId(1), &spec.into()).unwrap();
         assert!(rec.trimmed.is_empty());
         assert_eq!(rec.consumed.len(), 1);
         assert_eq!(rec.consumed[0].attrs, before.faces()[top].attrs());
         assert_eq!(rec.pieces.len(), 1);
+    }
+
+    /// Replay pairs pieces with the stored faces as capture does, one to
+    /// one first: where two faces on one plane are stored whole and both
+    /// pieces lie nearer one of them, each face still takes its own
+    /// piece's paint and dictionary.
+    #[test]
+    fn two_coplanar_whole_faces_each_keep_their_own_pieces_paint() {
+        // A box 5 long whose top is cut at x = 0.5, 1 and 1.5.
+        let xs = [0.0, 0.5, 1.0, 1.5, 5.0];
+        let mut pts = Vec::new();
+        for z in [0.0, 1.0] {
+            for y in [0.0, 1.0] {
+                pts.extend(xs.iter().map(|&x| Point3::new(x, y, z)));
+            }
+        }
+        let at = |x: usize, y: usize, z: usize| z * 10 + y * 5 + x;
+        let mut quads = Vec::new();
+        for i in 0..4 {
+            quads.push(vec![
+                at(i, 0, 1),
+                at(i + 1, 0, 1),
+                at(i + 1, 1, 1),
+                at(i, 1, 1),
+            ]);
+        }
+        let mut bottom: Vec<usize> = (0..5).map(|x| at(x, 1, 0)).collect();
+        bottom.extend((0..5).rev().map(|x| at(x, 0, 0)));
+        quads.push(bottom);
+        for (y, forward) in [(0, true), (1, false)] {
+            let mut low: Vec<usize> = (0..5).map(|x| at(x, y, 0)).collect();
+            let mut high: Vec<usize> = (0..5).rev().map(|x| at(x, y, 1)).collect();
+            low.append(&mut high);
+            if !forward {
+                low.reverse();
+            }
+            quads.push(low);
+        }
+        quads.push(vec![at(0, 0, 0), at(0, 0, 1), at(0, 1, 1), at(0, 1, 0)]);
+        quads.push(vec![at(4, 0, 0), at(4, 1, 0), at(4, 1, 1), at(4, 0, 1)]);
+        let mut obj = Object::from_polygons(&pts, &quads).unwrap();
+        let top_from = |obj: &Object, x: f64| {
+            obj.faces()
+                .iter()
+                .find(|(f, face)| {
+                    face.plane.normal().z > 0.5
+                        && obj
+                            .loop_positions(obj.faces()[*f].outer_loop)
+                            .map(|p| p.x)
+                            .fold(f64::INFINITY, f64::min)
+                            == x
+                })
+                .map(|(f, _)| f)
+                .unwrap()
+        };
+        // The pieces left of the face over 0..1 and of the face over 1..5,
+        // each painted afterwards.
+        let (first, second) = (top_from(&obj, 0.0), top_from(&obj, 1.0));
+        let paint = |n: u64| MaterialId::from(slotmap::KeyData::from_ffi((1 << 32) | n));
+        for (f, n) in [(first, 1), (second, 2)] {
+            obj.faces[f].material = Some(paint(n));
+            let mut dict = crate::attr::AttrDict::default();
+            dict.insert(
+                "piece".into(),
+                [("n".into(), crate::attr::AttrValue::Int(n as i64))].into(),
+            );
+            obj.set_face_attrs(f, dict);
+        }
+        let stored = |x0: f64, x1: f64| StoredFace {
+            outer: vec![
+                Point3::new(x0, 0.0, 1.0),
+                Point3::new(x1, 0.0, 1.0),
+                Point3::new(x1, 1.0, 1.0),
+                Point3::new(x0, 1.0, 1.0),
+            ],
+            holes: Vec::new(),
+            attrs: FaceAttrs {
+                material: None,
+                back_material: None,
+                uv_frame: None,
+                surface: None,
+                blend: None,
+                attrs: crate::topo::AttrSlot::NONE,
+            },
+            dict: Default::default(),
+        };
+        let consumed = [stored(0.0, 1.0), stored(1.0, 5.0)];
+        for order in [[first, second], [second, first]] {
+            let kept = obj.kept_on_pieces(&consumed, &order);
+            let got: Vec<_> = kept.iter().map(|(a, d)| (a.material, d.clone())).collect();
+            let want: Vec<_> = [first, second]
+                .iter()
+                .map(|&f| (obj.faces()[f].material, obj.face_attrs(f).cloned().unwrap()))
+                .collect();
+            assert_eq!(got, want, "pieces in the order {order:?}");
+        }
     }
 
     /// Holes match one to one (review F19): a piece listing one hole twice

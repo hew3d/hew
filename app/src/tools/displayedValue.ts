@@ -30,7 +30,8 @@
  */
 
 import type { Snap } from './types'
-import { formatLength, parseLengthToMeters } from '../settings/units'
+import { getLengthUnit, getPrecision, parseLengthToMeters } from '../settings/units'
+import { formatLengthWith } from '../units/lengthFormat'
 
 const FREE_KINDS: ReadonlySet<string> = new Set([
   'plane',
@@ -74,16 +75,26 @@ function noNegZero(n: number): number {
 
 /**
  * The length the measurement box would show for `meters`, re-read as if
- * typed: `parseLengthToMeters(formatLength(|meters|))` in the current
- * display format, with the sign of `meters` kept. Bit-identical to typing
- * the shown text. Falls back to `meters` itself if the text cannot be
+ * typed: the text in the current display format and precision, with the
+ * sign of `meters` kept. Bit-identical to typing the shown text. The text is
+ * written with a decimal point whatever the interface language shows, since
+ * that is what the parser reads; the digits are the same. Falls back to `meters` itself if the text cannot be
  * parsed (never expected).
  */
 export function displayedLength(meters: number): number {
   if (!Number.isFinite(meters)) return meters
-  const mag = parseLengthToMeters(formatLength(Math.abs(meters)))
+  const format = getLengthUnit()
+  const mag = parseLengthToMeters(formatLengthWith(Math.abs(meters), format, getPrecision(format), 'en'), format)
   if (mag === null || !Number.isFinite(mag)) return meters
   return noNegZero(meters < 0 ? -mag : mag)
+}
+
+/** The size a drag makes for the non-negative `meters` under the pointer:
+ *  the displayed length, except where the display precision is too coarse to
+ *  show it as anything but zero, which keeps it as it is. */
+export function draggedLength(meters: number): number {
+  const shown = displayedLength(meters)
+  return shown > 0 ? shown : meters
 }
 
 /** The angle (degrees) the box shows as `toFixed(1)°`, re-read as typed. */

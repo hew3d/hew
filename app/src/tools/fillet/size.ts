@@ -5,10 +5,11 @@ import type { Snap } from '../types'
 import { sameRay, type Ray } from '../../viewport/math'
 import { kernelErrorMessage } from '../../kernelErrors'
 import { formatLength, getLengthUnit, typedReadout } from '../../settings/units'
+import { draggedLength } from '../displayedValue'
 import { parseCurveInput, type CurveToken } from '../curveInput'
 import { setFilletSegmentsOverride } from '../filletSettings'
 import { MIN_FILLET_SIZE, clampBlendSegments, clampCornerSegments, type V3 } from '../filletMath'
-import { closestOnPolyline, lineParamNearRay, movedHandle, pointAtLength, sameGrip, withHandle, withStop, type GripId, type GripMarker } from '../filletGrips'
+import { closestOnPolyline, gripStateIsActive, lineParamNearRay, movedHandle, pointAtLength, sameGrip, withHandle, withStop, type GripId, type GripMarker } from '../filletGrips'
 import { type FilletLabel } from '../filletLabels'
 import { rayToLocal, toWorldPoint } from '../filletPick'
 import type { Amount, ArmedStage } from './types'
@@ -21,12 +22,12 @@ export class SizeStage {
   constructor(private readonly c: FilletContext) {}
 
   /** The radius handle follows the pointer along its axis: the size is how
-   *  far along the axis the pointer ray passes nearest. */
+   *  far along the axis the pointer ray passes nearest, as the box shows it. */
   sizeFromHandle(s: ArmedStage, ray: Ray): void {
     if (s.handle === null) return
     const along = lineParamNearRay(s.handle.base, s.handle.axis, ray.origin, ray.direction)
     if (along === null) return
-    s.amount = { src: 'handle', size: Math.max(MIN_FILLET_SIZE, along) }
+    s.amount = { src: 'handle', size: draggedLength(Math.max(MIN_FILLET_SIZE, along)) }
     this.c.preview.drawArmedPreview()
     this.refreshGripMarkers()
   }
@@ -86,7 +87,7 @@ export class SizeStage {
     // its edit); a face or empty space only finishes.
     const changed = new Set(s.targets.flatMap((t) => (t.kind === 'solid' ? [t.object] : [])))
     if (!this.finishArmed(s)) return
-    if (this.c.stage.kind === 'idle' && this.c.pick.clickWantsNext(ray, changed)) this.c.dispatchPointerDown(snap, ray)
+    if (this.c.stage.kind === 'idle' && this.c.pick.clickWantsNext(ray, changed)) this.c.dispatchKeepingNote(snap, ray)
   }
 
   /** Commits the armed pick as it stands (typed or sized). False when
@@ -105,20 +106,31 @@ export class SizeStage {
     return this.c.stage !== s
   }
 
-  /** What a finish commits: a typed size as typed (past the limit it is
-   *  refused with the limit named); a handle or pointer size held at a limit
-   *  commits the limit the preview showed, never the raw ask. */
+  /** What a finish commits: a typed or repeated size as asked (past the
+   *  limit the commit brings it down and says so, and the ask stays the size
+   *  to repeat); a handle or pointer size held at a limit commits the limit
+   *  the preview showed, never the raw ask. */
   armedCommitAmount(s: ArmedStage): Amount {
     const amount = currentAmount(s) ?? s.amount
     if (amount === null) return { src: 'handle', size: MIN_FILLET_SIZE }
-    if (amount.src === 'typed' || this.c.clampedHeadline === null) return amount
+    // With grips set the preview's own limit stands for a repeat too: the
+    // user has shaped this one.
+    const asAsked = amount.src === 'typed' || (amount.src === 'handle' && amount.repeat !== undefined && !gripStateIsActive(s.grips))
+    if (asAsked || this.c.clampedHeadline === null) return amount
     // The radius handles were asked at the raw size and clamp with it: they
     // commit scaled by clamped/asked, as the kernel's clamped preview did.
     const asked = s.targets.length > 0 ? resolve(s.targets[0], amount, s.profile) : null
     const askedSize = asked !== null && !('error' in asked) ? asked.headline : null
     const handleScale =
       askedSize !== null && askedSize > this.c.clampedHeadline ? this.c.clampedHeadline / askedSize : 1
-    return { src: 'handle', size: this.c.clampedHeadline, held: { asked: amount, handleScale } }
+    // A repeated uneven chamfer is held in proportion.
+    let repeat = amount.src === 'handle' ? amount.repeat : undefined
+    if (repeat?.kind === 'pair' && askedSize !== null && askedSize > this.c.clampedHeadline) {
+      const k = this.c.clampedHeadline / askedSize
+      repeat = { kind: 'pair', a: this.c.clampedHeadline, b: repeat.b * k }
+    }
+    const limitedBy = askedSize !== null && askedSize > this.c.clampedHeadline * (1 + 1e-9) ? this.c.clampedBy : null
+    return { src: 'handle', size: this.c.clampedHeadline, held: { asked: amount, handleScale, limitedBy }, repeat }
   }
 
   /** Picks a grip up: it becomes the active field and follows the pointer
@@ -187,6 +199,7 @@ export class SizeStage {
     if (s.grab !== null && s.grab.kind === 'radius') this.putGripDown(s)
     if (s.typed === '') {
       if (s.amount !== null) this.c.commit.commitArmed(this.armedCommitAmount(s))
+      else this.c.hooks.onToast('Move more before finishing, or type a size.')
       return
     }
     const token = this.parseTyped(s.typed)
@@ -439,17 +452,27 @@ export class SizeStage {
     if (t.kind !== 'solid') return
     const local = rayToLocal(t.frame, ray)
     const { pts, length, bisectors } = s.gripChain
+    const { scale } = t.frame
+    // A dragged value (object units) is the one the box shows (world).
+    const shown = (v: number): number => draggedLength(v * scale) / scale
+    // The same for a distance along the chain, which must stay on it.
+    const along = (d: number): number => {
+      const q = shown(d)
+      return q <= length ? q : d
+    }
     const g = s.grab
     if (g.kind === 'radius') return
     if (g.kind === 'stop' || g.kind === 'handlePos') {
       const hit = closestOnPolyline(pts, local.origin, local.direction)
       if (hit === null) return
-      s.grips =
-        g.kind === 'stop'
-          ? withStop(s.grips, g.end, g.end === 'start' ? hit.s : hit.s, length)
-          : movedHandle(s.grips, g.index, hit.s, length)
+      // A stop reads as its distance from its own end.
+      const fromEnd = g.kind === 'stop' && g.end === 'end'
+      const at = fromEnd ? length - along(length - hit.s) : along(hit.s)
+      const before = s.grips.handles
+      s.grips = g.kind === 'stop' ? withStop(s.grips, g.end, at, length) : movedHandle(s.grips, g.index, at, length)
       if (g.kind === 'handlePos') {
-        const idx = s.grips.handles.findIndex((h) => Math.abs(h.at - Math.max(0, Math.min(length, hit.s))) < 1e-9)
+        // The moved point is the one new entry, wherever it sorted to.
+        const idx = s.grips.handles.findIndex((h) => !before.includes(h))
         if (idx >= 0) {
           s.grab = { kind: 'handlePos', index: idx }
           s.active = s.grab
@@ -463,9 +486,9 @@ export class SizeStage {
             : pts[pts.length - 1]
           : pointAtLength(pts, s.grips.handles[g.index]?.at ?? 0)
       const axis = g.kind === 'endRadius' ? (g.end === 'start' ? bisectors[0] : bisectors[1]) : bisectors[0]
-      const along = lineParamNearRay(base, axis, local.origin, local.direction)
-      if (along === null) return
-      const radius = Math.max(MIN_FILLET_SIZE, along)
+      const out = lineParamNearRay(base, axis, local.origin, local.direction)
+      if (out === null) return
+      const radius = shown(Math.max(MIN_FILLET_SIZE, out))
       const at = g.kind === 'endRadius' ? (g.end === 'start' ? 0 : length) : (s.grips.handles[g.index]?.at ?? 0)
       s.grips = withHandle(s.grips, at, radius, 1e-9)
     }

@@ -46,7 +46,7 @@ import { resolveHover } from './filletPick'
 import type { Amount, ArmedStage, ArmTarget, HandleFrame, Stage, FilletHooks, FilletOptions } from './fillet/types'
 import { GRIP_DRAG_PX } from './fillet/constants'
 import { seamHint, SMOOTH_HINT, BLEND_CHANGED_HINT, gripHoverStatus, gripStatus } from './fillet/hints'
-import { tokenText, cornerProfileOk, isDigitStart } from './fillet/helpers'
+import { tokenText, repeatToken, replaysRay, cornerProfileOk, isDigitStart } from './fillet/helpers'
 import { currentAmount, specJson } from './fillet/spec'
 import { FilletContext } from './fillet/context'
 import { PickStage } from './fillet/pick'
@@ -94,6 +94,12 @@ export class FilletTool implements Tool {
     setFilletThreeWayCorners(0)
   }
 
+  /** Cursor-side words for what the preview now up removes or converts
+   *  (Tool.hoverHint): informational, never the blocked state. */
+  hoverHint(): string | null {
+    return this.c.effectsHint()
+  }
+
   statusHint(): string {
     const chamfer = getFilletSettings().profile.kind === 'chamfer'
     const other = chamfer ? 'round' : 'chamfer'
@@ -113,7 +119,8 @@ export class FilletTool implements Tool {
       return 'Drag the handle or type a size. Click to finish. Delete removes the fillet.'
     }
     if (this.c.collected.length > 0) {
-      const n = this.c.collected.reduce((sum, c) => sum + c.chain.edges.length, 0)
+      // Two picks along one chain share its edges: each is counted once.
+      const n = new Set(this.c.pick.shownCollected().flatMap((c) => c.chain.edges.map((e) => `${c.object}:${e}`))).size
       return `${n} edge${n === 1 ? '' : 's'} picked. Shift-click to add more, click one to size them, or type ${size}.`
     }
     // A hovered edge or corner takes a typed size itself (`typingPicksHover`),
@@ -133,10 +140,11 @@ export class FilletTool implements Tool {
     if (this.c.retype.isOpen && !hoverTakesTyping) {
       // A round that varied (stops or radius points) repeats as its base
       // size only: a double-click carries no stops or radius points.
-      if (this.c.lastVaried && this.c.lastToken !== null) {
-        return `Type ${size} to adjust. Double-click another edge to repeat ${tokenText(this.c.lastToken)} as a plain ${verb}.`
+      const token = this.c.lastToken === null ? null : repeatToken(this.c.lastToken, getFilletSettings().profile)
+      if (this.c.lastVaried && token !== null) {
+        return `Type ${size} to adjust. Double-click another edge to repeat ${tokenText(token)} as a plain ${verb}.`
       }
-      const repeat = this.c.lastToken === null ? '' : ` ${tokenText(this.c.lastToken)}`
+      const repeat = token === null ? '' : ` ${tokenText(token)}`
       return `Type ${size} to adjust. Double-click another edge to repeat${repeat}.`
     }
     switch (this.c.hover.kind) {
@@ -166,9 +174,19 @@ export class FilletTool implements Tool {
     return a !== null && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)
   }
 
+  /** Resolves an idle hover again where the document has changed with the
+   *  pointer still, so that a key acts on what is under it now. */
+  private refreshHover(): void {
+    if (this.c.stage.kind !== 'idle' || !this.c.hoverIsStale()) return
+    this.c.hover = this.c.lastRay === null ? { kind: 'none' } : resolveHover(this.c.wasmScene, this.c.lastRay, this.c.pickOptions())
+    this.c.pick.redrawHover()
+    this.c.hooks.requestRender()
+  }
+
   capturesKey(key: string): boolean {
     const idle = this.c.stage.kind === 'idle'
     if (this.typingElsewhere()) return false
+    this.refreshHover()
     if (!idle) return this.stageCapturesKey(key)
     if (this.c.collected.length > 0 && (isDigitStart(key) || this.c.retypeTyped !== '')) return true
     if (this.c.hover.kind === 'blend' && (key === 'Delete' || key === 'Backspace')) return true
@@ -211,6 +229,8 @@ export class FilletTool implements Tool {
   /** Quietly close the retype window — the host calls this before an
    *  explicit undo/redo/delete. */
   disarmRetype(): void {
+    // A note describes the model as it was before what is about to run.
+    this.c.note = null
     this.c.retype.close()
     this.c.retypeTyped = ''
     if (this.c.stage.kind === 'idle') this.c.measure('')
@@ -244,6 +264,7 @@ export class FilletTool implements Tool {
    *  arming is replaced. False (nothing done) unless a solid is under the
    *  cursor. */
   armHoveredObject(): boolean {
+    this.refreshHover()
     let h = this.c.hover
     if (this.c.stage.kind === 'armed') {
       if (this.c.lastRay === null) return false
@@ -283,7 +304,14 @@ export class FilletTool implements Tool {
     }
     if (!this.altHeld) return
     this.altHeld = false
-    if (!this.pointerDuringAlt && !this.altChorded && !chorded) this.c.edit.toggleKind()
+    if (!this.pointerDuringAlt && !this.altChorded && !chorded) {
+      this.c.edit.toggleKind()
+      // What a pick with propagation off takes depends on the profile.
+      if (this.c.stage.kind === 'idle') {
+        this.c.pick.redrawHover()
+        this.c.hooks.requestRender()
+      }
+    }
     this.pointerDuringAlt = false
     this.altChorded = false
   }
@@ -307,7 +335,7 @@ export class FilletTool implements Tool {
   onPointerMove(snap: Snap | null, ray: Ray): void {
     // Activated from the rail or a menu: no activation key is coming.
     this.activationKeyPending = false
-    if (!sameRay(this.c.noteRay, ray)) this.c.note = null
+    if (!replaysRay(this.c.noteRay, ray)) this.c.note = null
     this.c.lastSnap = snap
     this.c.pendingMove = { ray, snap }
     if (this.scheduled) return
@@ -516,6 +544,7 @@ export class FilletTool implements Tool {
     }
 
     // Idle.
+    this.refreshHover()
     if (this.c.hover.kind === 'blend' && (key === 'Delete' || key === 'Backspace')) {
       this.c.edit.removeHovered(this.c.hover)
       return
@@ -588,6 +617,7 @@ export class FilletTool implements Tool {
     this.c.preview.clearHighlight()
     this.c.measure('')
     this.c.pick.syncCornerProfile()
+    this.c.pick.quiet()
   }
 
   /** Back to idle with the collected picks kept (the first Esc). */
@@ -681,6 +711,7 @@ export class FilletTool implements Tool {
   }
 
   onHistoryChanged(): void {
+    this.c.note = null
     this.c.dropBlendNotes()
     this.c.retype.close()
     this.c.retypeTyped = ''

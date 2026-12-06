@@ -11,6 +11,7 @@
 //! The work counters bound the queries without a clock: one adjacency
 //! build per query, and work linear in the chain and the object.
 
+use crate::blend_tangent_convexity_specs::ear_boss;
 use crate::common;
 
 use common::curves::*;
@@ -109,6 +110,11 @@ fn ref_logical_edge(obj: &Object, edge: EdgeId, propagate: bool) -> Vec<EdgeId> 
             return None;
         }
         let next = sharing[0];
+        // A tangent chain keeps its convexity: where it truly continues
+        // smoothly the fold cannot change direction.
+        if obj.edge_convexity(next) != obj.edge_convexity(cur) {
+            return None;
+        }
         let (ga, gb) = ref_edge_faces(obj, next)?;
         let (side_cur, side_next) = if l1.contains(&ga) || l1.contains(&gb) {
             (fb, if l1.contains(&ga) { gb } else { ga })
@@ -632,6 +638,9 @@ fn corpus() -> Vec<(&'static str, Object)> {
         p3(0.0, 1.0, 0.0),
     ]);
     out.push(("open facet", open));
+    // A base round's flat end on the next wall: a convex outline tangent
+    // to that wall's concave base edge.
+    out.push(("boss with an ear", ear_boss()));
     out
 }
 

@@ -7109,6 +7109,8 @@ impl Registry {
                 "properties": {
                     "object_id": { "type": "string", "description": "the pushed/pulled object, still standing (in-place or sub-face case)" },
                     "object_ids": { "type": "array", "items": { "type": "string" }, "description": "a through-cut's resulting pieces, replacing the source object" },
+                    "removed_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the push removed (empty when none)" },
+                    "converted_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the push left as plain geometry (empty when none)" },
                     "tidied": tidied_schema()
                 },
                 "description": "exactly one of object_id / object_ids is present, depending on the tool's three-way branch (HEW_API.md §7 semantics notes); a through push or pull is a boolean, so it can carry tidied"
@@ -7556,7 +7558,7 @@ impl Registry {
             let propagate_schema = serde_json::json!({
                 "type": "string",
                 "enum": ["tangent", "none"],
-                "description": "default \"tangent\": each located edge extends along the smooth chain a click on it would take"
+                "description": "default \"tangent\": each located edge extends along the smooth chain a click on it would take; where that chain runs round the end of an earlier fillet and does not fit the size, it stops before that end"
             });
             let stops_schema = serde_json::json!({
                 "type": "object",
@@ -7568,6 +7570,8 @@ impl Registry {
                 "properties": {
                     "object_id": { "type": "string" },
                     "blend_ids": { "type": "array", "items": { "type": "integer" } },
+                    "removed_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of other blends the command removed" },
+                    "converted_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the command left as plain geometry, a resized blend that its own resize left plain included" },
                     "faces": { "type": "integer", "description": "new blend faces" },
                     "sketch_id": { "type": "string", "description": "a corner of a world sketch: the sketch" }
                 },
@@ -7712,7 +7716,11 @@ impl Registry {
             });
             cmd.result_schema = serde_json::json!({
                 "type": "object",
-                "properties": { "object_id": { "type": "string" } },
+                "properties": {
+                    "object_id": { "type": "string" },
+                    "removed_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of other blends the removal took with it" },
+                    "converted_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the removal left as plain geometry" }
+                },
                 "required": ["object_id"]
             });
             cmd.refusals = vec![

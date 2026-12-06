@@ -56,6 +56,34 @@ fn wall_facet_beside_groove(obj: &Object) -> FaceId {
         .expect("an outer wall facet meets the groove")
 }
 
+/// `doc` is the one solid `sharp` becomes when its face is pushed as
+/// ordinary geometry, `volume` mm3, with nothing left of any blend.
+fn assert_is_the_sharp_push(
+    doc: &Document,
+    o: ObjectId,
+    mut sharp: Document,
+    face: FaceId,
+    distance: f64,
+    volume: f64,
+    what: &str,
+) {
+    sharp
+        .apply_object_op(o, kernel::KernelOp::PushPull { face, distance })
+        .unwrap();
+    assert_eq!(doc.visible_object_ids().len(), 1, "{what}: one solid");
+    let now = doc.visible_object_ids()[0];
+    let obj = doc.object(now).unwrap();
+    obj.validate().unwrap();
+    let got = obj.volume().unwrap() * 1e9;
+    assert!((got - volume).abs() < 0.01, "{what}: volume {got} mm3");
+    assert!(
+        kernel::same_geometry_for_test(obj, sharp.object(o).unwrap(), 1e-9),
+        "{what}: not the sharp push"
+    );
+    assert!(obj.faces().values().all(|f| f.blend.is_none()), "{what}");
+    assert!(doc.blend_features(now).unwrap().is_empty(), "{what}");
+}
+
 // ---------------------------------------------- radial offset, neighbors
 
 /// Offsetting a cylinder wall moves vertices a groove's own cylinder walls
@@ -281,17 +309,207 @@ fn slot_rim(doc: &Document, o: ObjectId) -> Vec<EdgeId> {
         .collect()
 }
 
+// ------------------------------------------- the slot rim, from geometry
+
+type Vertex = (f64, f64);
+type Outline = Vec<(Vertex, Option<Vertex>)>;
+
+/// The outline of the slot of [`doc_slotted_box`] after its flat wall at
+/// y = 32 mm is pushed by `d`: the wall at y = 32 mm + d, the two walls
+/// x = 38 and x = 82 mm the push raises, the round ends' facets (with
+/// their circle's center) and the wall y = 48 mm. Counterclockwise about
+/// the slot, so the material is to the right of every edge.
+fn pushed_slot_outline(d: f64) -> Outline {
+    let half = std::f64::consts::PI;
+    let arc = |c: (f64, f64), a0: f64, i: u32| {
+        let a = a0 + half * f64::from(i) / 12.0;
+        (
+            c.0 + 0.008 * kernel::trig::cos(a),
+            c.1 + 0.008 * kernel::trig::sin(a),
+        )
+    };
+    let (right, left) = ((0.082, 0.040), (0.038, 0.040));
+    // Each vertex with the circle of the edge that leaves it.
+    let mut v = vec![
+        ((0.038, 0.032 + d), None),
+        ((0.082, 0.032 + d), None),
+        ((0.082, 0.032), Some(right)),
+    ];
+    v.extend((1..12).map(|i| (arc(right, -half / 2.0, i), Some(right))));
+    v.push(((0.082, 0.048), None));
+    v.push(((0.038, 0.048), Some(left)));
+    v.extend((1..12).map(|i| (arc(left, half / 2.0, i), Some(left))));
+    v.push(((0.038, 0.032), None));
+    v
+}
+
+/// The corners of `outline` moved `w` into the material and mitered: each
+/// is where the moved lines of its two edges cross. A facet of a round end
+/// moves with its two corners set out radially by `w`. Panics where an
+/// edge would be used up.
+fn offset_outline(outline: &[(Vertex, Option<Vertex>)], w: f64) -> Vec<Vertex> {
+    let n = outline.len();
+    let lines: Vec<((f64, f64), (f64, f64))> = (0..n)
+        .map(|i| {
+            let (a, circle) = outline[i];
+            let b = outline[(i + 1) % n].0;
+            let dir = (b.0 - a.0, b.1 - a.1);
+            let from = match circle {
+                Some(c) => {
+                    let k = (0.008 + w) / 0.008;
+                    (c.0 + (a.0 - c.0) * k, c.1 + (a.1 - c.1) * k)
+                }
+                None => {
+                    let len = kernel::trig::hypot(dir.0, dir.1);
+                    (a.0 + w * dir.1 / len, a.1 - w * dir.0 / len)
+                }
+            };
+            (from, dir)
+        })
+        .collect();
+    let out: Vec<(f64, f64)> = (0..n)
+        .map(|i| {
+            let ((p, u), (q, v)) = (lines[(i + n - 1) % n], lines[i]);
+            let cross = u.0 * v.1 - u.1 * v.0;
+            let t = ((q.0 - p.0) * v.1 - (q.1 - p.1) * v.0) / cross;
+            (p.0 + t * u.0, p.1 + t * u.1)
+        })
+        .collect();
+    for i in 0..n {
+        let (a, b) = (out[i], out[(i + 1) % n]);
+        let u = lines[i].1;
+        assert!(
+            (b.0 - a.0) * u.0 + (b.1 - a.1) * u.1 > 0.0,
+            "edge {i} is used up at {w}"
+        );
+    }
+    out
+}
+
+fn outline_area(p: &[(f64, f64)]) -> f64 {
+    (0..p.len())
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % p.len()]);
+            (a.0 * b.1 - b.0 * a.1) / 2.0
+        })
+        .sum()
+}
+
+/// The slot rim's blend of size `size` after the wall is pushed by `d`
+/// stands where the profile says from every wall and from the top, right up
+/// to the corners, where the strips miter: at each depth of the profile its
+/// vertices lie on the outline moved out by that depth's width, every
+/// mitered corner of that outline is one of them, and the volume taken off
+/// the sharp push is the integral of the outlines' areas. All of it comes
+/// from the outline above, not from the blend code.
+fn assert_slot_rim_mitered(
+    doc: &Document,
+    o: ObjectId,
+    mut sharp: Document,
+    face: FaceId,
+    d: f64,
+    profile: &BlendProfile,
+) {
+    let what = format!("{profile:?} at {d}");
+    // (depth below the top, width out from the wall), top down.
+    let band: Vec<(f64, f64)> = match *profile {
+        BlendProfile::Chamfer { setback_a, .. } => vec![(0.0, setback_a), (setback_a, 0.0)],
+        BlendProfile::Round { radius, segments } => (0..=segments)
+            .map(|k| {
+                let a = std::f64::consts::FRAC_PI_2 * f64::from(k) / f64::from(segments);
+                (
+                    radius - radius * kernel::trig::cos(a),
+                    radius - radius * kernel::trig::sin(a),
+                )
+            })
+            .collect(),
+        _ => unreachable!(),
+    };
+    sharp
+        .apply_object_op(o, kernel::KernelOp::PushPull { face, distance: d })
+        .unwrap();
+    let outline = pushed_slot_outline(d);
+    let area = |w: f64| outline_area(&offset_outline(&outline, w));
+    let sharp_volume = sharp.object(o).unwrap().volume().unwrap();
+    let from_outline = 0.120 * 0.080 * 0.030 - area(0.0) * 0.012;
+    assert!(
+        (sharp_volume - from_outline).abs() < 1e-13,
+        "{what}: the outline is not the pushed slot: {sharp_volume} {from_outline}"
+    );
+    let obj = doc.object(o).unwrap();
+    let points: Vec<kernel::Point3> = obj
+        .faces()
+        .values()
+        .filter(|f| f.blend.is_some())
+        .flat_map(|f| obj.loop_positions(f.outer_loop).collect::<Vec<_>>())
+        .collect();
+    let mut stray: f64 = 0.0;
+    let mut missing: f64 = 0.0;
+    for &(s, w) in &band {
+        let ring = offset_outline(&outline, w);
+        let at: Vec<_> = points
+            .iter()
+            .filter(|p| (p.z - (0.030 - s)).abs() < 1e-9)
+            .collect();
+        for p in &at {
+            let off = (0..ring.len())
+                .map(|i| {
+                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                    let u = (b.0 - a.0, b.1 - a.1);
+                    let t = (((p.x - a.0) * u.0 + (p.y - a.1) * u.1) / (u.0 * u.0 + u.1 * u.1))
+                        .clamp(0.0, 1.0);
+                    kernel::trig::hypot(p.x - a.0 - t * u.0, p.y - a.1 - t * u.1)
+                })
+                .fold(f64::MAX, f64::min);
+            stray = stray.max(off);
+        }
+        for c in &ring {
+            let off = at
+                .iter()
+                .map(|p| kernel::trig::hypot(p.x - c.0, p.y - c.1))
+                .fold(f64::MAX, f64::min);
+            missing = missing.max(off);
+        }
+    }
+    // The area is quadratic in the width and the width linear in the depth
+    // on each facet of the profile, so Simpson's rule is exact.
+    let want: f64 = band
+        .windows(2)
+        .map(|p| {
+            let ((s0, w0), (s1, w1)) = (p[0], p[1]);
+            let a0 = area(0.0);
+            (s1 - s0) / 6.0 * (area(w0) + 4.0 * area((w0 + w1) / 2.0) + area(w1) - 6.0 * a0)
+        })
+        .sum();
+    let got = sharp_volume - obj.volume().unwrap();
+    assert!(
+        points
+            .iter()
+            .all(|p| band.iter().any(|b| (p.z - (0.030 - b.0)).abs() < 1e-9)),
+        "{what}: a blend vertex between the profile's depths"
+    );
+    assert!(stray < 1e-9, "{what}: a vertex {stray:e} m off its outline");
+    assert!(
+        missing < 1e-9,
+        "{what}: a mitered corner {missing:e} m short"
+    );
+    assert!(
+        ((got - want) / want).abs() < 1e-8,
+        "{what}: removed {got:e}, mitered {want:e}"
+    );
+    // One face on each edge of the outline for each facet of the profile.
+    assert_eq!(
+        blend_face_count(doc, o),
+        outline.len() * (band.len() - 1),
+        "{what}"
+    );
+}
+
 /// The slot's flat wall at y = 32 mm meets the slot's round ends at
 /// slanted facets, so a push of it raises walls there and steps the top's
-/// outline. The 1 mm rim blend round the slot follows, out and in.
-///
-/// The round pushed 0.5 mm in comes through with about 3700 facets, not
-/// about 280: the swept round, built fresh on the same pushed solid round
-/// the same 28 edges, makes the very same object (facet for facet, same
-/// volume). Its steps are shorter than the round, and the sweep then
-/// stations the whole rim finely (no facet longer than 0.8 mm). The
-/// object is valid and loses what a 1 mm round should; the count is the
-/// builder's, not the carry's.
+/// outline. The 1 mm rim blend round the slot follows, out and in, over
+/// steps shorter than itself too, and miters at every corner of the new
+/// outline.
 #[test]
 fn a_slot_rim_blend_follows_the_steps_a_slot_wall_push_raises() {
     for profile in [round(0.001), chamfer(0.001)] {
@@ -300,8 +518,9 @@ fn a_slot_rim_blend_follows_the_steps_a_slot_wall_push_raises() {
             let o = doc_slotted_box(&mut doc);
             let rim = slot_rim(&doc, o);
             assert_eq!(rim.len(), 26);
+            let sharp = doc.clone();
             blend(&mut doc, o, rim, profile.clone());
-            let wall = {
+            let slot_wall = |doc: &Document| {
                 let obj = doc.object(o).unwrap();
                 obj.faces()
                     .iter()
@@ -315,22 +534,10 @@ fn a_slot_rim_blend_follows_the_steps_a_slot_wall_push_raises() {
                     .map(|(id, _)| id)
                     .expect("the slot wall")
             };
-            let hash = doc.state_hash();
+            let wall = slot_wall(&doc);
             let out = doc
                 .push_pull_near_blend(PushSite::World, o, wall, d)
                 .unwrap();
-            // A 1 mm round fresh on the rim of the slot pushed 2 mm in
-            // refuses at the step's foot, where the round end's first facet
-            // meets the raised wall: the carried round can do no better.
-            if let BlendPush::Fallback(kernel::DocumentError::Blend(
-                kernel::BlendError::UnsupportedVertex { .. },
-            )) = out
-                && matches!(profile, BlendProfile::Round { .. })
-                && d == 0.002
-            {
-                assert_eq!(doc.state_hash(), hash);
-                continue;
-            }
             assert!(
                 matches!(out, BlendPush::Carried(_)),
                 "{profile:?} at {d}: {out:?}"
@@ -342,18 +549,10 @@ fn a_slot_rim_blend_follows_the_steps_a_slot_wall_push_raises() {
                 (after[0].0 - 0.001).abs() < 1e-9,
                 "{profile:?} at {d}: {after:?}"
             );
-            // The 26 rim edges gain the steps the push raises: a chamfer
-            // adds eight faces, a round's count follows its facets. A
-            // 0.5 mm push in with a round is left unpinned: it builds
-            // thousands of faces (reported, not specified here).
-            let faces = blend_face_count(&doc, o);
-            match (&profile, d) {
-                (BlendProfile::Chamfer { .. }, _) => assert_eq!(faces, 34, "at {d}"),
-                (_, -0.0005) => {}
-                (_, 0.0005) => assert_eq!(faces, 268, "at {d}"),
-                _ => assert_eq!(faces, 286, "at {d}"),
-            }
             doc.object(o).unwrap().validate().unwrap();
+            // The 26 rim edges gain the two walls the push raises.
+            let face = slot_wall(&sharp);
+            assert_slot_rim_mitered(&doc, o, sharp, face, d, &profile);
         }
     }
 }
@@ -541,7 +740,8 @@ fn blend_face_count(doc: &Document, o: ObjectId) -> usize {
 /// across the steps: the push is carried on its own seven edges (42
 /// facets, intact, at its size), or, outward, falls back with the
 /// document unchanged. Outward it falls back today: the walls stand where
-/// the round ends and a fresh round of those seven edges refuses too.
+/// the round ends, and a fresh round of those seven edges builds at no size
+/// there, so the edges are refused as ones that cannot be filleted.
 #[test]
 fn an_open_rim_is_not_extended_across_a_step_at_its_ends() {
     for d in [0.010, 0.002, -0.002] {
@@ -555,8 +755,14 @@ fn an_open_rim_is_not_extended_across_a_step_at_its_ends() {
         match out {
             BlendPush::Carried(_) => {}
             BlendPush::Fallback(kernel::DocumentError::Blend(
-                kernel::BlendError::RadiusTooLarge { .. },
+                kernel::BlendError::UnsupportedEdge,
             )) if d > 0.0 => {
+                assert_eq!(doc.state_hash(), hash, "at {d}");
+                continue;
+            }
+            BlendPush::Fallback(kernel::DocumentError::Blend(
+                kernel::BlendError::RadiusTooLarge { max, .. },
+            )) if d > 0.0 && max > 0.0 => {
                 assert_eq!(doc.state_hash(), hash, "at {d}");
                 continue;
             }
@@ -606,8 +812,9 @@ fn octagon_vertical_edge(doc: &Document, o: ObjectId, i: usize) -> EdgeId {
 /// and the verticals at either end). Pushing side 0 out raises walls at
 /// both its ends, and a vertical round there no longer has its edge: the
 /// round turns down the step instead, at a corner of the pushed face the
-/// chain ran through. The carry either keeps every part of the chain or
-/// falls back with nothing changed; it never comes through with less.
+/// chain ran through. The carry either keeps every part of the chain or,
+/// where it cannot, removes the whole round with the sharp push; it never
+/// comes through with less.
 #[test]
 fn a_chain_through_a_corner_of_the_pushed_face_is_never_carried_short() {
     type Pick = fn(&Document, ObjectId) -> Vec<EdgeId>;
@@ -638,38 +845,25 @@ fn a_chain_through_a_corner_of_the_pushed_face_is_never_carried_short() {
         for d in [0.010, 0.002, -0.002] {
             let mut doc = Document::new();
             let o = doc_octagon(&mut doc);
+            let sharp = doc.clone();
             let edges = pick(&doc, o);
             blend(&mut doc, o, edges, round(0.001));
             assert_eq!(blend_face_count(&doc, o), faces, "{name}");
             let side = octagon_side_at(&doc, o, 0);
-            let hash = doc.state_hash();
             let out = doc
                 .push_pull_near_blend(PushSite::World, o, side, d)
                 .unwrap();
-            match out {
-                BlendPush::Carried(_) => {}
-                // In, the round cannot turn the corner the push moved, by
-                // the wall it raises there: it falls back, naming it.
-                BlendPush::Fallback(kernel::DocumentError::Blend(
-                    kernel::BlendError::UnsupportedVertex { at },
-                )) if d < 0.0 => {
-                    // At the corner the push moved: a pushed-face corner of
-                    // the chain, gone 2 mm in, at the top.
-                    assert!((at.z - 0.030).abs() < 1e-9, "{name} at {d}: {at:?}");
-                    assert!(
-                        [0usize, 1].iter().any(|&i| {
-                            let a = std::f64::consts::TAU * i as f64 / 8.0;
-                            let n = std::f64::consts::FRAC_PI_8;
-                            let x = 0.020 * kernel::trig::cos(a) + d * kernel::trig::cos(n);
-                            let y = 0.020 * kernel::trig::sin(a) + d * kernel::trig::sin(n);
-                            (at.x - x).abs() < 1e-9 && (at.y - y).abs() < 1e-9
-                        }),
-                        "{name} at {d}: {at:?}"
-                    );
-                    assert_eq!(doc.state_hash(), hash, "{name} at {d}");
-                    continue;
-                }
-                other => panic!("{name} at {d}: {other:?}"),
+            assert!(
+                matches!(out, BlendPush::Carried(_)),
+                "{name} at {d}: {out:?}"
+            );
+            // In, the round cannot turn the corner the push moved, by the
+            // wall it raises there, and the plain push of the rounded prism
+            // leaves more behind than the round ever took.
+            if d < 0.0 && blend_sizes(&doc, o).is_empty() {
+                let face = octagon_side_at(&sharp, o, 0);
+                assert_is_the_sharp_push(&doc, o, sharp, face, d, 33_022.685, name);
+                continue;
             }
             assert_eq!(blend_face_count(&doc, o), faces, "{name} at {d}");
             let after = blend_sizes(&doc, o);

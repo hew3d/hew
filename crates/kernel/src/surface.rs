@@ -412,13 +412,24 @@ impl crate::topo::Object {
     ///    normals differ by at most [`tol::BLEND_RAIL_NORMAL`] and, where
     ///    the other face has no surface claim and the strip's own turn can be
     ///    read ([`Object::swept_rail_gap`]), the facet leans off the face by
-    ///    no more than the strip turns from one facet to the next; for a
-    ///    claimed
-    ///    strip, its normal and the other face's plane normal, each without
-    ///    its component along the edge, differ by at most
+    ///    no more than the strip turns from one facet to the next (where it
+    ///    cannot be read off the facet, the smallest turn read off a strip
+    ///    facet beside it with a rail on the same face, when there is one);
+    ///    for a claimed strip, its normal and the other face's plane normal,
+    ///    each without its component along the edge, differ by at most
     ///    [`tol::BLEND_CLAIMED_RAIL_NORMAL`] → `Tangent` (a fillet's rail,
     ///    where facets only approximate the tangency);
-    /// 8. otherwise `Hard`.
+    /// 8. one face is a strip of a rolling-ball fillet with no surface claim
+    ///    and the other a claimed strip of a different blend (two fillets
+    ///    joined where a cut cost one facet its claim): with each normal's
+    ///    along-edge part removed, at both endpoints the unclaimed facet's
+    ///    normal lies between the claimed surface's oriented normal and the
+    ///    next strip facet's, and leans from the former by half its strip's
+    ///    turn ([`Object::swept_rail_gap`]; where that cannot be read, the
+    ///    smallest turn read off a strip facet beside it with a rail on the
+    ///    same surface of the other blend) within
+    ///    [`tol::BLEND_CLAIMED_RAIL_NORMAL`] → `Tangent`;
+    /// 9. otherwise `Hard`.
     ///
     /// Two unclaimed coplanar faces (a drawn imprint edge) stay `Hard`
     /// (decision I-20): line drawings and snapshots draw only hard edges.
@@ -490,7 +501,10 @@ impl crate::topo::Object {
         }
         let tangent = match rail_strip {
             _ if agree(tol::NORMAL_DIRECTION) => true,
-            None => false,
+            None => {
+                let l = |h: crate::ids::HalfEdgeId| self.loops()[self.half_edges()[h].loop_id].face;
+                self.bare_facet_meets_claimed_strip(edge, l(e.half_edge), l(twin))
+            }
             Some(s) if s.surface.is_none() => {
                 let (sh, wh) = if std::ptr::eq(s, fa) {
                     (e.half_edge, twin)
@@ -504,10 +518,20 @@ impl crate::topo::Object {
                 // rode along a seam, not a tangency the facets approximate.
                 // A wall with a surface claim is smooth: it has no seam to
                 // ride, and its rail keeps the wide allowance.
+                //
+                // A facet whose own turn cannot be read (a sliver a plane
+                // cut leaves along an end face) is judged by the turn of
+                // the strip facets beside it on the same face.
+                let (fs, fw) = (face_id(sh), face_id(wh));
                 let creased = face_of(wh).surface.is_none()
-                    && self
-                        .swept_rail_gap(face_id(sh), s.plane.normal(), edge, face_id(wh))
-                        .is_some_and(|g| !g.tangent());
+                    && match self.swept_rail_gap(fs, s.plane.normal(), edge, fw) {
+                        Some(g) => !g.tangent(),
+                        None => self
+                            .neighbor_gap(fs, edge, |w| w == fw)
+                            .is_some_and(|(g, ..)| {
+                                self.leans_past(s.plane.normal(), edge, fw, g.turn)
+                            }),
+                    };
                 !creased && agree(tol::BLEND_RAIL_NORMAL)
             }
             Some(s) => {
@@ -531,6 +555,81 @@ impl crate::topo::Object {
         } else {
             EdgeSmoothness::Hard
         }
+    }
+
+    /// Whether `edge`, between faces `a` and `b`, is a joint of two
+    /// fillets where one side has lost its claim (a strip facet a cut gave a
+    /// corner off its surface) and still reads tangent. Each normal is taken
+    /// without its component along the edge. A flat facet of a strip tangent
+    /// to the other fillet's surface is a chord of its own strip, so at both
+    /// ends its normal lies between that surface's and the next strip
+    /// facet's, and leans off the surface by half the strip's turn, within
+    /// [`tol::BLEND_CLAIMED_RAIL_NORMAL`]. `false` for any other pair of
+    /// faces, and where no turn can be read.
+    fn bare_facet_meets_claimed_strip(
+        &self,
+        edge: crate::ids::EdgeId,
+        a: crate::ids::FaceId,
+        b: crate::ids::FaceId,
+    ) -> bool {
+        let (bare, claimed) = if self.faces()[a].surface.is_none() {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let (f, other) = (&self.faces()[bare], &self.faces()[claimed]);
+        let (Some(tag), Some(across)) = (f.blend, other.blend) else {
+            return false;
+        };
+        let strips = tag.id != across.id
+            && tag.kind == crate::topo::BlendKind::Fillet
+            && tag.role == crate::topo::BlendRole::Strip
+            && across.role == crate::topo::BlendRole::Strip;
+        let (true, None, Some(surface)) = (strips, f.surface, other.surface) else {
+            return false;
+        };
+        let n = f.plane.normal();
+        let (g, of, rail) = match self.swept_rail_gap(bare, n, edge, claimed) {
+            Some(g) => (g, bare, edge),
+            None => {
+                // The facet's own turn cannot be read (a sliver the cut
+                // leaves): borrowed from a facet beside it with a rail on
+                // the same surface of the other fillet.
+                let same_wall = |w: crate::ids::FaceId| {
+                    let w = &self.faces()[w];
+                    w.blend.is_some_and(|t| t.id == across.id)
+                        && w.surface.is_some_and(|s| s.same_surface(&surface))
+                };
+                let Some(found) = self.neighbor_gap(bare, edge, same_wall) else {
+                    return false;
+                };
+                found
+            }
+        };
+        let flat = |v: Vec3, along: crate::ids::EdgeId| {
+            let (p, q) = self.edge_endpoints(along)?;
+            let d = unit(q - p)?;
+            unit(v - d * v.dot(d))
+        };
+        // The turn is that of the facet it was read from, across its own rail.
+        let own = flat(self.faces()[of].plane.normal(), rail);
+        let (Some(own), Some(next)) = (own, flat(g.next, rail)) else {
+            return false;
+        };
+        let half_turn = (next - own).length() / 2.0;
+        let (Some((p, q)), Some(n), Some(m)) =
+            (self.edge_endpoints(edge), flat(n, edge), flat(g.next, edge))
+        else {
+            return false;
+        };
+        [p, q].into_iter().all(|x| {
+            self.oriented_normal(claimed, x)
+                .and_then(|a| flat(a, edge))
+                .is_some_and(|a| {
+                    (a - n).dot(m - n) <= 0.0
+                        && ((a - n).length() - half_turn).abs() <= tol::BLEND_CLAIMED_RAIL_NORMAL
+                })
+        })
     }
 
     /// How a swept strip's rail `rail`, between its facet `f` (taken with
@@ -633,6 +732,77 @@ impl crate::topo::Object {
             turn,
             hop,
             next,
+        })
+    }
+
+    /// The strip's turn at the facets beside strip facet `f`: those across
+    /// an edge of `f` that touches an end of `rail`, of the same strip, with
+    /// a rail of their own on a face `is_wall` accepts whose turn can be read
+    /// ([`Object::swept_rail_gap`]). The gap with the smallest such turn, so
+    /// a doubtful rail reads a crease, with the facet and rail it was read
+    /// at. `None` when no neighbor's turn can be read.
+    fn neighbor_gap(
+        &self,
+        f: crate::ids::FaceId,
+        rail: crate::ids::EdgeId,
+        is_wall: impl Fn(crate::ids::FaceId) -> bool,
+    ) -> Option<(RailGap, crate::ids::FaceId, crate::ids::EdgeId)> {
+        let hes = self.half_edges();
+        let dest = |h: crate::ids::HalfEdgeId| hes[hes[h].next].origin;
+        let face_of = |h: crate::ids::HalfEdgeId| self.loops()[hes[h].loop_id].face;
+        let e = self.edges().get(rail)?;
+        let ends = [hes[e.half_edge].origin, dest(e.half_edge)];
+        let tag = self.faces().get(f)?.blend?;
+        let same_strip = |g: crate::ids::FaceId| {
+            self.faces()[g]
+                .blend
+                .is_some_and(|b| b.id == tag.id && b.role == crate::topo::BlendRole::Strip)
+        };
+        let mut best: Option<(RailGap, crate::ids::FaceId, crate::ids::EdgeId)> = None;
+        for h in self.loop_half_edges(self.faces()[f].outer_loop) {
+            if hes[h].edge == rail || ![hes[h].origin, dest(h)].iter().any(|v| ends.contains(v)) {
+                continue;
+            }
+            let Some(twin) = hes[h].twin else {
+                continue;
+            };
+            let g = face_of(twin);
+            if g == f || !same_strip(g) {
+                continue;
+            }
+            let gn = self.faces()[g].plane.normal();
+            for k in self.loop_half_edges(self.faces()[g].outer_loop) {
+                let Some(kt) = hes[k].twin else {
+                    continue;
+                };
+                let wall = face_of(kt);
+                if !is_wall(wall) {
+                    continue;
+                }
+                if let Some(gap) = self.swept_rail_gap(g, gn, hes[k].edge, wall)
+                    && best.is_none_or(|(b, ..)| gap.turn < b.turn)
+                {
+                    best = Some((gap, g, hes[k].edge));
+                }
+            }
+        }
+        best
+    }
+
+    /// Whether the normal `n` parts from `wall`'s oriented normal by more
+    /// than `turn` (a chord) at either end of `rail`.
+    fn leans_past(
+        &self,
+        n: Vec3,
+        rail: crate::ids::EdgeId,
+        wall: crate::ids::FaceId,
+        turn: f64,
+    ) -> bool {
+        self.edge_endpoints(rail).is_some_and(|(p, q)| {
+            [p, q].into_iter().any(|x| {
+                self.oriented_normal(wall, x)
+                    .is_some_and(|w| (w - n).length() > turn)
+            })
         })
     }
 

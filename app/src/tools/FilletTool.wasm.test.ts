@@ -285,7 +285,7 @@ describe('FilletTool through the real kernel', () => {
     expect(asked(spy.mock.calls[spy.mock.calls.length - 1])).toBeCloseTo(0.3, 6)
     // Later moves ask at the limit it found, with the stop still set.
     moveHandle(h, 0.45, [100, 260])
-    expect(asked(spy.mock.calls[spy.mock.calls.length - 1])).toBeLessThan(0.1)
+    expect(asked(spy.mock.calls[spy.mock.calls.length - 1])).toBeLessThanOrEqual(0.1 + 1e-9)
     expect(h.tool.statusHint()).toMatch(/limited to/)
   })
 
@@ -351,7 +351,7 @@ describe('FilletTool through the real kernel', () => {
     // Within the same eighth of the edge: held at the limit it found.
     moveTo(0.17, 132)
     expect(searches()).toBe(1)
-    expect(asked(spy.mock.calls[spy.mock.calls.length - 1])).toBeLessThan(0.1)
+    expect(asked(spy.mock.calls[spy.mock.calls.length - 1])).toBeLessThanOrEqual(0.1 + 1e-9)
     // Each new eighth searches again, three times at most.
     for (const [x, sx] of [
       [0.25, 140],
@@ -591,15 +591,19 @@ describe('FilletTool through the real kernel', () => {
     expect(h.tool.statusHint()).toMatch(/limited to .* by /)
   })
 
-  it('refuses a typed oversize at commit and stays armed', () => {
+  it('commits a typed oversize at the limit and leaves the armed state', () => {
     const h = setup()
     const box = makeBox(h.scene, 1, 1, 0.5)
     click(h, down(0.5, 0.004), [100, 100])
     for (const k of ['5', '0', '0', '0']) h.tool.onKey(key(k))
     h.tool.onKey(key('Enter'))
-    expect(h.hooks.onToast).toHaveBeenCalled()
-    expect(JSON.parse(h.scene.blend_features_json(box))).toHaveLength(0)
-    expect(h.tool.capturingInput()).toBe(true)
+    expect(h.hooks.onToast).not.toHaveBeenCalled()
+    const rows = JSON.parse(h.scene.blend_features_json(box)) as Array<{ size: number }>
+    expect(rows).toHaveLength(1)
+    expect(rows[0].size).toBeGreaterThan(0.499)
+    expect(rows[0].size).toBeLessThanOrEqual(0.5)
+    expect(h.tool.statusHint()).toBe('Fits up to 499.9 mm here. Made a 499.9 mm round.')
+    expect(h.tool.capturingInput()).toBe(false)
   })
 
   it('a face click takes the loop of edges and commits them as one step', () => {
@@ -1331,7 +1335,7 @@ describe('FilletTool through the real kernel', () => {
     const committed = JSON.parse(edges.mock.calls[edges.mock.calls.length - 1][1] as string) as Json
     // The profile is at the limit; every handle radius scaled by the same
     // factor from the radius the pointer asked, as `BlendSpec::at_size` does.
-    expect(committed.profile.radius).toBeLessThan(0.1)
+    expect(committed.profile.radius).toBeLessThanOrEqual(0.1 + 1e-9)
     const factor = committed.profile.radius / 0.45
     // The grip was set at 30 mm while the size was asked at 45 mm.
     expect(committed.handles).toHaveLength(1)
@@ -1560,14 +1564,22 @@ describe('FilletTool through the real kernel', () => {
     const facesA = faceCount(a)
     const facesB = faceCount(b)
     const depth = h.scene.undo_depth()
-    // 15 cm fits the 20 cm box but not the 10 cm one.
+    // The second box refuses for a reason no smaller size answers.
+    const real = h.scene.blend_edges.bind(h.scene)
+    const commit = vi.spyOn(h.scene, 'blend_edges').mockImplementation((object, spec) => {
+      if (object === b) throw new Error('UnsupportedVertex: cannot blend this corner')
+      return real(object, spec)
+    })
     for (const k of ['1', '5', '0', 'Enter']) h.tool.onKey(key(k))
+    // `a` was blended before `b` refused.
+    expect(commit.mock.calls.map((c) => c[0])).toEqual([a, b])
+    commit.mockRestore()
     expect(h.scene.undo_depth()).toBe(depth)
     expect(h.scene.blend_faces(a, 1).length).toBe(0)
     expect(h.scene.blend_faces(b, 1).length).toBe(0)
     expect(faceCount(a)).toBe(facesA)
     expect(faceCount(b)).toBe(facesB)
-    expect(h.hooks.onToast).toHaveBeenCalledWith(expect.stringMatching(/^Nothing changed\. Object \d+ can't take this: /), expect.anything())
+    expect(h.hooks.onToast).toHaveBeenCalledWith(expect.stringMatching(/^Nothing changed\. Object \d+ can't take this: /), 'UnsupportedVertex')
     // The picks stay, so a smaller size can be typed straight away.
     expect(h.tool.statusHint()).toMatch(/^2 edges picked/)
     for (const k of ['2', '0', 'Enter']) h.tool.onKey(key(k))
@@ -1651,17 +1663,35 @@ describe('FilletTool through the real kernel', () => {
     expect(h.scene.object_solid(box)).toBe(true)
   })
 
-  it('a fillet a face was pushed through says so once a click or Delete finds it, never on hover', () => {
+  it('a push a fillet cannot follow removes it, and undo brings it back', () => {
     const h = setup()
     const box = makeBox(h.scene, 1, 1, 1)
     // A 200 mm round on the front top edge, then the top face pushed down to
-    // 100 mm: the round no longer fits the front face, so the push cannot
-    // re-apply it and the band is ordinary geometry now.
+    // 100 mm: the round no longer fits the front face, so the push lifts the
+    // blend away and the fillet is removed.
     click(h, down(0.5, 0.0005), [100, 100])
     for (const k of ['2', '0', '0']) h.tool.onKey(key(k))
     h.tool.onKey(key('Enter'))
     const top = h.scene.pick_face(0.5, 0.5, 10, 0, 0, -1)!
     h.scene.push_pull(box, top.face(), -0.9)
+    expect(JSON.parse(h.scene.blend_features_json(box))).toHaveLength(0)
+    expect(h.scene.object_solid(box)).toBe(true)
+    h.scene.scene_undo().free()
+    const after = JSON.parse(h.scene.blend_features_json(box)) as Array<{ intact: boolean }>
+    expect(after).toHaveLength(1)
+    expect(after[0].intact).toBe(true)
+  })
+
+  it('a fillet a Boolean cut runs through says so once a click or Delete finds it, never on hover', () => {
+    const h = setup()
+    let box = makeBox(h.scene, 1, 1, 1)
+    // A 200 mm round on the front top edge, then a thin box subtracted through
+    // the band near x 0.8 to 0.9: the cut leaves the band as ordinary geometry.
+    click(h, down(0.5, 0.0005), [100, 100])
+    for (const k of ['2', '0', '0']) h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    const cutter = makeBox(h.scene, 0.1, 0.2, 2, 0.8, -0.1)
+    box = h.scene.boolean(1, box, cutter)
     const rows = JSON.parse(h.scene.blend_features_json(box)) as Array<{ id: number; intact: boolean }>
     expect(rows).toHaveLength(1)
     expect(rows[0].intact).toBe(false)
@@ -2207,4 +2237,541 @@ it('card settings redraw the armed kernel preview immediately without a viewport
   expect(JSON.parse(preview.mock.calls.at(-1)![1]).corners).toBe('mitered')
   expect(h.tool.hasArmedGesture()).toBe(true)
   expect(h.hooks.onCommit).not.toHaveBeenCalled()
+})
+
+/** The status line when the tool has nothing in particular to say. */
+const GENERIC_HINTS = [
+  'Click an edge or a face to round it. Shift-click to pick several. Alt = chamfer.',
+  'Drag the handle or type a size. Click to finish. Delete removes the fillet.',
+]
+
+describe('Fillet: every Enter commits or says why not', () => {
+  /** A 1 m box with a 100 mm round on its front top edge, opened for edit. */
+  function editing(): { h: Harness; box: bigint; depth: number } {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.5)
+    const edge = h.scene.pick_solid_edge(0.5, 0.004, 10, 0, 0, -1, 0.02)!
+    h.scene.blend_edges(
+      box,
+      JSON.stringify({ edges: [String(edge.edge())], profile: { kind: 'round', radius: 0.1, segments: 6 } }),
+    )
+    click(h, down(0.5, 0.03), [100, 100])
+    expect(h.tool.statusHint()).toBe(GENERIC_HINTS[1])
+    return { h, box, depth: h.scene.undo_depth() }
+  }
+
+  const spoke = (h: Harness): boolean => h.hooks.onToast.mock.calls.length > 0 || !GENERIC_HINTS.includes(h.tool.statusHint())
+
+  it('Enter on a fillet being edited whose size has not changed says so', () => {
+    const { h, depth } = editing()
+    h.tool.onKey(key('Enter'))
+    expect(h.scene.undo_depth()).toBe(depth)
+    expect(spoke(h)).toBe(true)
+  })
+
+  it('Enter after a typed size is erased again says the size has not changed', () => {
+    const { h, depth } = editing()
+    h.tool.onKey(key('5'))
+    h.tool.onKey(key('Backspace'))
+    h.tool.onKey(key('Enter'))
+    expect(h.scene.undo_depth()).toBe(depth)
+    expect(spoke(h)).toBe(true)
+  })
+})
+
+describe('Fillet: a status note outlasts the replay of the pointer after a key', () => {
+  /** The ray `r` rebuilt from the camera: the same aim, a last bit off. */
+  const rebuilt = (r: Ray): Ray => ({
+    origin: [r.origin[0] + 1e-15, r.origin[1] - 4e-15, r.origin[2] + 3e-15],
+    direction: [r.direction[0] + 3e-16, r.direction[1], r.direction[2] - 1e-16],
+  })
+
+  it('keeps the unchanged note through it and drops it on a real move', () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.5)
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of ['1', '0', '0', 'Enter']) h.tool.onKey(key(k))
+    click(h, down(0.5, 0.03), [500, 500])
+    h.tool.onKey(key('Enter'))
+    h.tool.onPointerMove(null, rebuilt(down(0.5, 0.03)))
+    expect(h.tool.statusHint()).toBe('Nothing changed. The fillet is already 100 mm.')
+    h.tool.onPointerMove(null, down(0.5, 0.031))
+    expect(h.tool.statusHint()).not.toContain('Nothing changed.')
+  })
+})
+
+describe('Fillet: the unchanged note names a size no larger than the fillet', () => {
+  /** A fillet dragged to the limit of a 0.5 m box, opened and left as is. */
+  function unchangedAtLimit(): Harness {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.5)
+    click(h, down(0.5, 0.004), [100, 100])
+    dragHandle(h, 0.9, [100, 100], [300, 100])
+    h.tool.onKey(key('Enter'))
+    click(h, down(0.5, 0.1), [500, 500])
+    h.tool.onKey(key('Enter'))
+    return h
+  }
+
+  it('does not round a size just under 500 mm up to it', () => {
+    expect(unchangedAtLimit().tool.statusHint()).toBe('Nothing changed. The fillet is already 499.9 mm.')
+  })
+
+  it('stays in fractions of an inch', () => {
+    setLengthUnit('frac_in')
+    expect(unchangedAtLimit().tool.statusHint()).toBe('Nothing changed. The fillet is already 19-5/8".')
+  })
+
+  it('goes away with an undo, however still the pointer is', () => {
+    const h = unchangedAtLimit()
+    expect(h.tool.statusHint()).toContain('Nothing changed.')
+    // As the Viewport runs Undo: the tool is disarmed, then told.
+    h.tool.disarmRetype()
+    h.scene.scene_undo().free()
+    h.tool.onHistoryChanged()
+    h.tool.onPointerMove(null, down(0.5, 0.1))
+    expect(h.tool.statusHint()).not.toContain('Nothing changed.')
+  })
+
+  it('goes away when the history changes without a disarm', () => {
+    const h = unchangedAtLimit()
+    h.scene.scene_undo().free()
+    h.tool.onHistoryChanged()
+    expect(h.tool.statusHint()).not.toContain('Nothing changed.')
+  })
+})
+
+describe('Fillet: the repeat hint shows the size the repeat makes', () => {
+  it('names a 1.75 mm round as 1.75 mm', () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.5)
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of ['1', '.', '7', '5', 'Enter']) h.tool.onKey(key(k))
+    expect(h.tool.statusHint()).toContain('Double-click another edge to repeat 1.75 mm.')
+  })
+
+  it('names both distances of an uneven chamfer', () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.5)
+    setFilletProfile({ kind: 'chamfer' })
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of '1.75,2.25') h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    expect(h.tool.statusHint()).toContain('Double-click another edge to repeat 1.75 mm, 2.25 mm.')
+  })
+
+  it('makes both distances of an uneven chamfer when it repeats them', () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.5)
+    makeBox(h.scene, 1, 1, 0.5, 2, 0)
+    setFilletProfile({ kind: 'chamfer' })
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of '10,30') h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    expect(h.tool.statusHint()).toContain('Double-click another edge to repeat 10 mm, 30 mm.')
+    const commit = vi.spyOn(h.scene, 'blend_edges')
+    click(h, down(2.5, 0.004), [300, 300])
+    h.tool.onPointerDown(null, down(2.5, 0.004))
+    h.tool.onDoubleClick(null, down(2.5, 0.004))
+    expect(commit).toHaveBeenCalledTimes(1)
+    const spec = JSON.parse(commit.mock.calls[0][1]) as { profile: { setback_a: number; setback_b: number } }
+    expect(spec.profile.setback_a).toBeCloseTo(0.01, 9)
+    expect(spec.profile.setback_b).toBeCloseTo(0.03, 9)
+  })
+})
+
+describe('Fillet: a repeated uneven chamfer', () => {
+  /** Chamfers the first box 10,30 and leaves a second one to repeat on. */
+  function uneven(depth = 1, height = 0.5): { h: Harness; next: bigint } {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.5)
+    const next = makeBox(h.scene, 1, depth, height, 2, 0)
+    setFilletProfile({ kind: 'chamfer' })
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of '10,30') h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    return { h, next }
+  }
+
+  it('is named and made as its first distance by a round', () => {
+    const { h, next } = uneven()
+    setFilletProfile({ kind: 'round' })
+    expect(h.tool.statusHint()).toContain('Double-click another edge to repeat 10 mm.')
+    click(h, down(2.5, 0.004), [300, 300])
+    h.tool.onPointerDown(null, down(2.5, 0.004))
+    h.tool.onDoubleClick(null, down(2.5, 0.004))
+    const rows = JSON.parse(h.scene.blend_features_json(next)) as Array<{ size: number }>
+    expect(rows.map((r) => r.size)).toEqual([expect.closeTo(0.01, 9)])
+  })
+
+  it('keeps its proportion where it has to be held at a limit', () => {
+    const { h, next } = uneven(1, 0.02)
+    const commit = vi.spyOn(h.scene, 'blend_edges')
+    click(h, down(2.5, 0.002), [300, 300])
+    h.tool.onPointerDown(null, down(2.5, 0.002))
+    h.tool.onDoubleClick(null, down(2.5, 0.002))
+    expect(JSON.parse(h.scene.blend_features_json(next))).toHaveLength(1)
+    // The last commit is the one the kernel took.
+    const spec = JSON.parse(commit.mock.calls[commit.mock.calls.length - 1][1]) as { profile: { setback_a: number; setback_b: number } }
+    expect(spec.profile.setback_b / spec.profile.setback_a).toBeCloseTo(3, 6)
+    expect(spec.profile.setback_a).toBeLessThan(0.01)
+  })
+})
+
+describe('Fillet: a typed size that is too large builds at the largest size that fits', () => {
+  const sizes = (h: Harness, o: bigint): number[] =>
+    (JSON.parse(h.scene.blend_features_json(o)) as Array<{ size: number }>).map((r) => r.size)
+  const type = (h: Harness, s: string): void => {
+    for (const c of s) h.tool.onKey(key(c))
+  }
+  /** What the status bar says after a 99.9 mm limit was made into a round. */
+  const MADE = 'Fits up to 99.9 mm here. Made a 99.9 mm round.'
+
+  /** The one blend on `o` is held just under the 100 mm the box allows. */
+  function expectAtLimit(h: Harness, o: bigint): void {
+    const made = sizes(h, o)
+    expect(made).toHaveLength(1)
+    expect(made[0]).toBeGreaterThan(0.099)
+    expect(made[0]).toBeLessThanOrEqual(0.1)
+  }
+
+  /** Double-clicks the edge under `ray`. */
+  function doubleClick(h: Harness, ray: Ray, screen: [number, number]): void {
+    click(h, ray, screen)
+    h.tool.onPointerDown(null, ray)
+    h.tool.onDoubleClick(null, ray)
+  }
+
+  it('commits at the limit and the status bar says so', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    type(h, '500')
+    h.tool.onKey(key('Enter'))
+    expectAtLimit(h, box)
+    expect(h.hooks.onToast).not.toHaveBeenCalled()
+    expect(h.tool.statusHint()).toBe(MADE)
+  })
+
+  it('commits at the limit when the object is too slow to preview', () => {
+    let t = 0
+    const h = setup(() => (t += SLOW_PREVIEW_MS))
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    type(h, '500')
+    h.tool.onKey(key('Enter'))
+    expectAtLimit(h, box)
+    expect(h.tool.statusHint()).toBe(MADE)
+  })
+
+  it('commits collected picks at the limit', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    h.tool.setShiftHeld(true)
+    click(h, down(0.5, 0.004), [100, 100])
+    h.tool.setShiftHeld(false)
+    type(h, '500')
+    h.tool.onKey(key('Enter'))
+    expectAtLimit(h, box)
+    expect(h.tool.statusHint()).toBe(MADE)
+  })
+
+  it('commits a retyped size at the limit', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    type(h, '10')
+    h.tool.onKey(key('Enter'))
+    type(h, '500')
+    h.tool.onKey(key('Enter'))
+    expectAtLimit(h, box)
+    expect(h.scene.undo_depth()).toBe(2)
+    expect(h.hooks.onToast).not.toHaveBeenCalled()
+    expect(h.tool.statusHint()).toBe(MADE)
+  })
+
+  it('keeps the proportion of an uneven chamfer', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    setFilletProfile({ kind: 'chamfer' })
+    click(h, down(0.5, 0.004), [100, 100])
+    type(h, '500,250')
+    h.tool.onKey(key('Enter'))
+    expect(sizes(h, box)).toHaveLength(1)
+    const ring = (face: bigint): number[] => Array.from(h.scene.face_boundary(box, face))
+    const top = ring(h.scene.pick_face(0.5, 0.5, 10, 0, 0, -1)!.face())
+    const across = Math.min(...top.filter((_, i) => i % 3 === 1))
+    // What is left of the front face can be nanometers tall at the limit,
+    // too thin to aim a ray at: its top is the highest vertex still at y = 0.
+    const mesh = h.scene.object_mesh(box)
+    const p = Array.from(mesh.positions())
+    mesh.free()
+    const dropped = 0.1 - Math.max(...p.filter((_, i) => i % 3 === 2 && Math.abs(p[i - 1]) < 1e-6))
+    const [small, large] = [across, dropped].sort((a, b) => a - b)
+    expect(large / small).toBeCloseTo(2, 2)
+    expect(large).toBeGreaterThan(0.19)
+  })
+
+  it('commits at the limit inside a scaled instance, and names it in world units', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 0.3, 0.05, 0.05)
+    const instance = h.scene.make_component(new Uint8Array([0]), new BigUint64Array([box]))
+    h.scene.transform_instance(instance, new Float64Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0]))
+    click(h, down(0.3, 0.002), [100, 100])
+    type(h, '500')
+    h.tool.onKey(key('Enter'))
+    // Sizes on the definition object are half the world's.
+    const made = sizes(h, box)
+    expect(made).toHaveLength(1)
+    expect(made[0]).toBeGreaterThan(0.0495)
+    expect(made[0]).toBeLessThanOrEqual(0.05)
+    expect(h.tool.statusHint()).toBe(MADE)
+  })
+
+  it('resizes an existing fillet to the limit from a typed size', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    type(h, '20')
+    h.tool.onKey(key('Enter'))
+    click(h, down(0.5, 0.006), [500, 500])
+    type(h, '500')
+    h.tool.onKey(key('Enter'))
+    expectAtLimit(h, box)
+    expect(h.hooks.onToast).not.toHaveBeenCalled()
+    expect(h.tool.statusHint()).toBe(MADE)
+  })
+
+  it('resizes an existing fillet to the limit after a drag past it', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    type(h, '20')
+    h.tool.onKey(key('Enter'))
+    click(h, down(0.5, 0.006), [500, 500])
+    dragHandle(h, 0.9, [500, 500], [700, 500])
+    h.tool.onKey(key('Enter'))
+    expectAtLimit(h, box)
+    expect(h.hooks.onToast).not.toHaveBeenCalled()
+  })
+
+  it('repeats the typed size, not the clamped one, on the next edge', () => {
+    const h = setup()
+    const small = makeBox(h.scene, 1, 0.1, 0.1)
+    const big = makeBox(h.scene, 1, 1, 0.5, 2, 0)
+    click(h, down(0.5, 0.002), [100, 100])
+    type(h, '150')
+    h.tool.onKey(key('Enter'))
+    expectAtLimit(h, small)
+    doubleClick(h, down(2.5, 0.004), [300, 300])
+    expect(sizes(h, big)).toHaveLength(1)
+    expect(sizes(h, big)[0]).toBeCloseTo(0.15, 6)
+  })
+
+  it('keeps the typed size through a repeat that had to be clamped', () => {
+    const h = setup()
+    const first = makeBox(h.scene, 1, 1, 0.5)
+    const small = makeBox(h.scene, 1, 0.1, 0.1, 2, 0)
+    const last = makeBox(h.scene, 1, 1, 0.5, 4, 0)
+    click(h, down(0.5, 0.004), [100, 100])
+    type(h, '150')
+    h.tool.onKey(key('Enter'))
+    expect(sizes(h, first)[0]).toBeCloseTo(0.15, 6)
+    doubleClick(h, down(2.5, 0.002), [300, 300])
+    expectAtLimit(h, small)
+    doubleClick(h, down(4.5, 0.004), [500, 500])
+    expect(sizes(h, last)).toHaveLength(1)
+    expect(sizes(h, last)[0]).toBeCloseTo(0.15, 6)
+  })
+
+  it('keeps the refusal when nothing fits at any size', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    const refuse = (): never => {
+      throw new Error('RadiusTooLarge: radius limited to 0 by unknown')
+    }
+    vi.spyOn(h.scene, 'blend_preview_typed').mockImplementation(refuse)
+    vi.spyOn(h.scene, 'blend_edges').mockImplementation(refuse)
+    type(h, '500')
+    h.tool.onKey(key('Enter'))
+    expect(sizes(h, box)).toHaveLength(0)
+    expect(h.hooks.onToast).toHaveBeenCalledWith(expect.stringContaining('Radius limited to 0 mm'), 'RadiusTooLarge')
+    expect(h.tool.capturingInput()).toBe(true)
+  })
+})
+
+describe('Fillet: a size held at its limit', () => {
+  /** A 100 mm tall box with a 20 mm round on its front top edge, in edit. */
+  function editing(): { h: Harness; box: bigint } {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of ['2', '0', 'Enter']) h.tool.onKey(key(k))
+    click(h, down(0.5, 0.006), [500, 500])
+    return { h, box }
+  }
+
+  it('shows the limit in the box while a resize is dragged past it', () => {
+    const { h } = editing()
+    dragHandle(h, 0.9, [500, 500], [700, 500])
+    expect(h.hooks.onMeasurement).toHaveBeenLastCalledWith('99.9 mm')
+  })
+
+  it('says a fillet already at the limit is unchanged when asked for more', () => {
+    const { h } = editing()
+    for (const k of '500') h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    const depth = h.scene.undo_depth()
+    click(h, down(0.5, 0.03), [800, 800])
+    for (const k of '500') h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    expect(h.scene.undo_depth()).toBe(depth)
+    expect(h.hooks.onToast).not.toHaveBeenCalled()
+    expect(h.tool.statusHint()).toBe('Nothing changed. Fits up to 99.9 mm here. The fillet is already 99.9 mm.')
+  })
+
+  it('keeps the note when the click that finishes also picks the next edge', () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.1)
+    makeBox(h.scene, 1, 1, 0.8, 2, 0)
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of '500') h.tool.onKey(key(k))
+    click(h, down(2.5, 0.004), [300, 300])
+    expect(h.tool.hasArmedGesture()).toBe(true)
+    expect(h.tool.statusHint()).toBe('Fits up to 99.9 mm here. Made a 99.9 mm round.')
+  })
+
+  it('clamps an obstructed commit to the size the preview found', () => {
+    const h = setup()
+    const box = makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    const real = h.scene.blend_edges.bind(h.scene)
+    vi.spyOn(h.scene, 'blend_edges').mockImplementation((object, spec) => {
+      const { radius } = (JSON.parse(spec) as { profile: { radius: number } }).profile
+      if (radius > 0.1) throw new Error('Obstructed: something is in the way')
+      return real(object, spec)
+    })
+    for (const k of '500') h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    expect(JSON.parse(h.scene.blend_features_json(box))).toHaveLength(1)
+    expect(h.hooks.onToast).not.toHaveBeenCalled()
+    expect(h.tool.statusHint()).toBe('Fits up to 99.9 mm here. Made a 99.9 mm round.')
+  })
+
+  it('refuses a negative retype in words about the size', () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of ['2', '0', 'Enter']) h.tool.onKey(key(k))
+    const depth = h.scene.undo_depth()
+    for (const k of ['-', '5', 'Enter']) h.tool.onKey(key(k))
+    expect(h.scene.undo_depth()).toBe(depth)
+    expect(h.hooks.onToast).toHaveBeenLastCalledWith('Type a size larger than zero.')
+  })
+
+  it('names the limit of a refused custom shape in world units inside an instance', () => {
+    const h = setup()
+    const refusal = new Error('ProfileTooWide: the profile needs 0.2; 0.05 is available')
+    const text = (h.tool as unknown as { c: { preview: { refusalText(e: unknown, s: number): string } } }).c.preview.refusalText(refusal, 2)
+    expect(text).toBe('This profile needs 400 mm; 100 mm is available.')
+  })
+})
+
+describe('Fillet: resizing a fillet inside a scaled component', () => {
+  /** A box made a component placed at twice its size (0.6 x 0.2 x 0.2 m in
+   *  the world), with a 10 mm round on its front top edge opened for edit. */
+  function editing(): { h: Harness; box: bigint } {
+    const h = setup()
+    const box = makeBox(h.scene, 0.3, 0.1, 0.1)
+    const instance = h.scene.make_component(new Uint8Array([0]), new BigUint64Array([box]))
+    h.scene.transform_instance(instance, new Float64Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0]))
+    click(h, down(0.3, 0.002), [100, 100])
+    for (const k of ['1', '0', 'Enter']) h.tool.onKey(key(k))
+    expect(size(h, box)).toBeCloseTo(0.005, 9)
+    click(h, down(0.3, 0.003), [500, 500])
+    expect(h.tool.statusHint()).toBe('Drag the handle or type a size. Click to finish. Delete removes the fillet.')
+    return { h, box }
+  }
+  /** The blend's size on the definition object: half the world's. */
+  const size = (h: Harness, o: bigint): number => (JSON.parse(h.scene.blend_features_json(o)) as Array<{ size: number }>)[0].size
+
+  it('makes a typed size that fits in world units', () => {
+    const { h, box } = editing()
+    for (const k of ['3', '0', 'Enter']) h.tool.onKey(key(k))
+    expect(size(h, box)).toBeCloseTo(0.015, 9)
+  })
+
+  it('makes a typed size past the limit at the limit it names', () => {
+    const { h, box } = editing()
+    for (const k of ['5', '0', '0', 'Enter']) h.tool.onKey(key(k))
+    expect(size(h, box)).toBeGreaterThan(0.0999)
+    expect(size(h, box)).toBeLessThanOrEqual(0.1)
+    expect(h.tool.statusHint()).toBe('Fits up to 199.9 mm here. Made a 199.9 mm round.')
+  })
+
+  it('makes a drag past the limit at the limit it names', () => {
+    const { h, box } = editing()
+    dragHandle(h, 0.9, [500, 500], [700, 500])
+    h.tool.onKey(key('Enter'))
+    expect(size(h, box)).toBeGreaterThan(0.0999)
+    expect(size(h, box)).toBeLessThanOrEqual(0.1)
+    expect(h.tool.statusHint()).toBe('Fits up to 199.9 mm here. Made a 199.9 mm round.')
+  })
+
+  it('keeps the size through a switch to a chamfer', () => {
+    const { h, box } = editing()
+    h.tool.setAltHeld(true)
+    h.tool.setAltHeld(false)
+    const rows = JSON.parse(h.scene.blend_features_json(box)) as Array<{ size: number; kind: string }>
+    expect(rows[0].kind).toBe('chamfer')
+    expect(rows[0].size).toBeCloseTo(0.005, 9)
+  })
+})
+
+describe('Fillet: a repeated uneven chamfer held at a limit with grips set', () => {
+  it('keeps its proportion', () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.5)
+    const next = makeBox(h.scene, 1, 1, 0.003, 2, 0)
+    setFilletProfile({ kind: 'chamfer' })
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of '10,30') h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    click(h, down(2.5, 0.0004), [300, 300])
+    // An end stop dragged in from the far end.
+    h.tool.onPointerScreenMove(400, 300)
+    h.tool.onPointerMove(null, down(3, 0))
+    h.tool.onPointerDown(null, down(3, 0))
+    expect(h.tool.measurementLabel()).toBe('Stop')
+    h.tool.onPointerScreenMove(370, 300)
+    h.tool.onPointerMove(null, down(2.7, 0))
+    h.tool.onPointerUp(null, down(2.7, 0))
+    const commit = vi.spyOn(h.scene, 'blend_edges')
+    h.tool.onKey(key('Enter'))
+    expect(JSON.parse(h.scene.blend_features_json(next))).toHaveLength(1)
+    const spec = JSON.parse(commit.mock.calls[commit.mock.calls.length - 1][1]) as {
+      profile: { setback_a: number; setback_b: number }
+      stops?: { end: number }
+    }
+    expect(spec.stops?.end).toBeCloseTo(0.3, 3)
+    expect(spec.profile.setback_a).toBeLessThan(0.01)
+    expect(spec.profile.setback_b / spec.profile.setback_a).toBeCloseTo(3, 6)
+  })
+})
+
+describe('Fillet: a made-at-the-limit note', () => {
+  it('goes away with an undo', () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.1)
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of '500') h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    expect(h.tool.statusHint()).toContain('Made a 99.9 mm round.')
+    h.tool.disarmRetype()
+    h.scene.scene_undo().free()
+    h.tool.onHistoryChanged()
+    h.tool.onPointerMove(null, down(0.5, 0.004))
+    expect(h.tool.statusHint()).not.toContain('Made a')
+  })
 })

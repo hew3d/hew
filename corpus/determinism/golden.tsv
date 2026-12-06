@@ -98,3 +98,10 @@ slotted-box/slot-and-outer-together-round@11mm	ok	e266bd7af98d0d84	213c7050ae90f
 slotted-box/slot-floor-round@7mm	ok	e26fdb4eda40137a	b8ed8dca6aaac66c
 slotted-box/slot-rim-chamfer@11mm	ok	005a6fe8f50e3e76	4d1642505959d30f
 slotted-box/slot-rim-round@11mm	ok	d51ab9aedeecf71c	7667004a99ef833b
+square-boss	built	8f31a5b3486dbd5c	c0fc626b02c92bf7
+square-boss/base-edge-round@3mm	ok	9261240dd76a16c7	d31b5b79a144b49b
+square-boss/fourth-base-edge-after-three@1mm	ok	ed08a969b8864f61	a7e0fcc939e1efdb
+square-boss/second-base-edge-after-05@3mm	ok	68e4cea0fee29f0a	bc692e6d60996740
+square-boss/second-base-edge-after-1@3mm	ok	8f8943c7e4b18d4a	02f9e625c77144a3
+square-boss/third-base-edge-between-two@1mm	ok	38514809a6ba641d	dba481397026b5ab
+square-boss/two-base-edges-round@1mm	ok	c720400726ca64f2	858f1b54f998b41f

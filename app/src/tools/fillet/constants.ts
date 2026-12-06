@@ -48,3 +48,12 @@ export const SEARCHING_REFUSALS = new Set(['RadiusTooLarge', 'Obstructed', 'Prof
 /** The status while an object's live preview is off. */
 export const SLOW_PREVIEW_HINT =
   'This object is large, so there is no live preview. Type a size and press Enter, or click to use the size shown.'
+
+/** The most sharp edges an object may have for a hover with propagation off
+ *  to ask the kernel at once whether the part under it can be blended alone:
+ *  each such preview copies the object, and on large ones the few it takes
+ *  run for most of a second. */
+export const INLINE_PROBE_EDGES = 300
+/** How long the pointer rests on a part of a larger object before that is
+ *  asked. */
+export const HOVER_REST_MS = 150

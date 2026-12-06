@@ -376,24 +376,54 @@ fn push_pull_face(
     let component = ctx.doc.object_owner_component(face_ref.object);
 
     // A blend face resizes its blend; a face beside blends moves with them
-    // re-applied. When they cannot be, the steps below run as for any face,
-    // and a refusal there names the blend's cause when it is the more
-    // useful one. Lengths are the object's own units, as for a plain push.
+    // re-applied (a blend that cannot go back is removed), cutting or
+    // growing through when the solid without them does. When the solid
+    // without them refuses the push, so does this, and the blended solid is
+    // not pushed. When every blend the push meets was already broken, the
+    // steps below run as for any face, and a refusal there names the
+    // blend's cause when it is the more useful one. Lengths are the
+    // object's own units, as for a plain push.
     let site = match component {
         Some(component) => kernel::PushSite::Definition { component },
         None => kernel::PushSite::World,
     };
-    let fallback = match ctx
+    let (near, effects) = ctx
         .doc
-        .push_pull_near_blend(site, face_ref.object, face_ref.face, distance)
-        .map_err(push_pull_refusal)?
-    {
+        .push_pull_near_blend_reported(site, face_ref.object, face_ref.face, distance)
+        .map_err(push_pull_refusal)?;
+    let lists = |v: &mut Value| {
+        v["removed_blends"] = effects
+            .removed
+            .iter()
+            .map(|b| b.0)
+            .collect::<Vec<_>>()
+            .into();
+        v["converted_blends"] = effects
+            .converted
+            .iter()
+            .map(|b| b.0)
+            .collect::<Vec<_>>()
+            .into();
+    };
+    let fallback = match near {
         kernel::BlendPush::Edited(_) | kernel::BlendPush::Carried(_) => {
-            return Ok(
-                serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(face_ref.object)) }),
-            );
+            let mut out = serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(face_ref.object)) });
+            lists(&mut out);
+            return Ok(out);
+        }
+        kernel::BlendPush::Through(objects, _) => {
+            let object_ids: Vec<String> = objects
+                .iter()
+                .map(|&id| public_id_of(ctx, EntityRef::Object(id)))
+                .collect();
+            let mut out = serde_json::json!({ "object_ids": object_ids });
+            lists(&mut out);
+            return Ok(out);
         }
         kernel::BlendPush::NoBlend => None,
+        kernel::BlendPush::Fallback(cause) if cause.is_sharp_push_refusal() => {
+            return Err(push_pull_refusal(cause));
+        }
         kernel::BlendPush::Fallback(cause) => Some(cause),
     };
     let refusal = |plain: DocumentError| refusal_over_blend_cause(plain, fallback);
@@ -417,7 +447,9 @@ fn push_pull_face(
             .iter()
             .map(|&id| public_id_of(ctx, EntityRef::Object(id)))
             .collect();
-        return Ok(serde_json::json!({ "object_ids": object_ids }));
+        let mut out = serde_json::json!({ "object_ids": object_ids });
+        lists(&mut out);
+        return Ok(out);
     }
 
     let is_sub = ctx
@@ -446,7 +478,10 @@ fn push_pull_face(
             .map_err(refusal)?,
     };
 
-    Ok(serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(face_ref.object)) }))
+    let mut out =
+        serde_json::json!({ "object_id": public_id_of(ctx, EntityRef::Object(face_ref.object)) });
+    lists(&mut out);
+    Ok(out)
 }
 
 fn boolean_op(ctx: &mut Ctx, params: &Value, op: kernel::BooleanOp) -> Result<Value, CmdError> {

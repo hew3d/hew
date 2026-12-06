@@ -2373,7 +2373,7 @@ export interface SolidChamferParams {
   edges?: UnspecifiedShape[]
   /** face locator of the face that takes `distances[0]` (or `distance` with `angle`) */
   primary?: UnspecifiedShape
-  /** default "tangent": each located edge extends along the smooth chain a click on it would take */
+  /** default "tangent": each located edge extends along the smooth chain a click on it would take; where that chain runs round the end of an earlier fillet and does not fit the size, it stops before that end */
   propagate?: "tangent" | "none"
   /** meters left sharp at the start and end of the chain */
   stops?: { end?: number; start?: number }
@@ -2381,9 +2381,13 @@ export interface SolidChamferParams {
 
 export interface SolidChamferResult {
   blend_ids?: number[]
+  /** ids of blends the command left as plain geometry, a resized blend that its own resize left plain included */
+  converted_blends?: number[]
   /** new blend faces */
   faces?: number
   object_id?: string
+  /** ids of other blends the command removed */
+  removed_blends?: number[]
   /** a corner of a world sketch: the sketch */
   sketch_id?: string
 }
@@ -2487,7 +2491,7 @@ export interface SolidFilletParams {
   handles?: { at: number; radius: number }[]
   /** "round" (default), "cove", "bullnose", a built-in id such as "builtin:ogee", or a Library profile's id */
   profile?: string
-  /** default "tangent": each located edge extends along the smooth chain a click on it would take */
+  /** default "tangent": each located edge extends along the smooth chain a click on it would take; where that chain runs round the end of an earlier fillet and does not fit the size, it stops before that end */
   propagate?: "tangent" | "none"
   /** meters; required except for a bullnose or a profile */
   radius?: number
@@ -2501,9 +2505,13 @@ export interface SolidFilletParams {
 
 export interface SolidFilletResult {
   blend_ids?: number[]
+  /** ids of blends the command left as plain geometry, a resized blend that its own resize left plain included */
+  converted_blends?: number[]
   /** new blend faces */
   faces?: number
   object_id?: string
+  /** ids of other blends the command removed */
+  removed_blends?: number[]
   /** a corner of a world sketch: the sketch */
   sketch_id?: string
 }
@@ -2731,10 +2739,14 @@ export interface SolidPushPullParams {
 }
 
 export interface SolidPushPullResult {
+  /** ids of blends the push left as plain geometry (empty when none) */
+  converted_blends?: number[]
   /** the pushed/pulled object, still standing (in-place or sub-face case) */
   object_id?: string
   /** a through-cut's resulting pieces, replacing the source object */
   object_ids?: string[]
+  /** ids of blends the push removed (empty when none) */
+  removed_blends?: number[]
   /** present only when the boolean's cut left faces narrower than feature_min (0.1 µm): it merged them into their neighbors, moving no point farther than twice feature_min, or kept them when merging could not give a valid solid. Several booleans in one command sum */
   tidied?: { faces_split: number; feature_min: number; max_move: number; points_moved: number; sites: [number, number, number][]; sites_total: number; slivers_kept: number; slivers_merged: number }
 }
@@ -2768,7 +2780,11 @@ export interface SolidRemoveBlendParams {
 }
 
 export interface SolidRemoveBlendResult {
+  /** ids of blends the removal left as plain geometry */
+  converted_blends?: number[]
   object_id: string
+  /** ids of other blends the removal took with it */
+  removed_blends?: number[]
 }
 
 /**
@@ -2806,9 +2822,13 @@ export interface SolidResizeBlendParams {
 
 export interface SolidResizeBlendResult {
   blend_ids?: number[]
+  /** ids of blends the command left as plain geometry, a resized blend that its own resize left plain included */
+  converted_blends?: number[]
   /** new blend faces */
   faces?: number
   object_id?: string
+  /** ids of other blends the command removed */
+  removed_blends?: number[]
   /** a corner of a world sketch: the sketch */
   sketch_id?: string
 }

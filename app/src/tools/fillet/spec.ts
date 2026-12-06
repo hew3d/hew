@@ -5,17 +5,26 @@ import { formatLengthLimit, getLengthUnit } from '../../settings/units'
 import { arcSegments, segmentsPerTurn } from '../arcMath'
 import { parseCurveInput } from '../curveInput'
 import { getFilletSettings, type FilletProfile } from '../filletSettings'
-import { chamferFromAngle, clampBlendSegments, customArcSegments, roundRadiusFromSetback, type ProfileShapeJson } from '../filletMath'
+import { MIN_FILLET_SIZE, chamferFromAngle, clampBlendSegments, customArcSegments, roundRadiusFromSetback, type ProfileShapeJson } from '../filletMath'
 import { cornerMaxSetback, cornerRadiusFromSetback } from '../filletCorner2d'
 import { gripStateIsActive, handlesForSpec, type GripState } from '../filletGrips'
 import type { Amount, SolidTarget, CornerArm, ArmTarget, Sized, Resolved, ArmedStage, EditStage } from './types'
-import { sizeOf } from './helpers'
+import { sizeOf, scaledSized } from './helpers'
 
 /** Turns an amount into a size for the profile, or says why not. */
 export function resolve(primary: ArmTarget, amountIn: Amount, profile: FilletProfile): Resolved | { error: string } {
-  // The handle names the headline size directly, as a typed length does.
+  // The handle names the headline size directly, as a typed length does;
+  // an uneven chamfer being repeated names both of its distances.
   const amount: Amount =
-    amountIn.src === 'handle' ? { src: 'typed', token: { kind: 'length', meters: amountIn.size } } : amountIn
+    amountIn.src !== 'handle'
+      ? amountIn
+      : {
+          src: 'typed',
+          token:
+            amountIn.repeat?.kind === 'pair' && profile.kind === 'chamfer'
+              ? amountIn.repeat
+              : { kind: 'length', meters: amountIn.size },
+        }
   const theta = primary.kind === 'solid' ? primary.anchor.theta : primary.theta
   const typed = amount.src === 'typed' ? amount.token : null
   if (typed !== null && typed.kind !== 'length' && typed.kind !== 'pair' && typed.kind !== 'lengthAngle') {
@@ -64,6 +73,60 @@ export function resolve(primary: ArmTarget, amountIn: Amount, profile: FilletPro
   }
 }
 
+/** A kernel size limit, in world units, and what sets it. */
+export interface Fit {
+  max: number
+  limitedBy: string
+}
+
+/** `sized` brought down to the primary size `max`, both distances of a
+ *  chamfer by one factor. The primary size is `max` exactly, so a rounding
+ *  error cannot put it back past the limit. */
+export function sizedAt(sized: Sized, max: number): Sized {
+  const size = sizeOf(sized)
+  if (size === null) return sized
+  const s = scaledSized(sized, max / size)
+  switch (s.kind) {
+    case 'round':
+    case 'cove':
+      return { ...s, radius: max }
+    case 'chamfer':
+      return { ...s, a: max }
+    case 'shape':
+      return { ...s, width: max }
+    case 'bullnose':
+      return s
+  }
+}
+
+/** The size to try after `asked` was refused with the limit `max`, or null
+ *  when the limit gives nothing smaller to try. A limit that is the asked
+ *  size to the last bits steps a hair inside it. */
+export function sizeToTry(asked: number, max: number): number | null {
+  if (!(max > MIN_FILLET_SIZE) || max > asked * (1 + 1e-9)) return null
+  return max < asked * (1 - 1e-12) ? max : asked * (1 - 1e-9)
+}
+
+/** "Fits up to 99.9 mm here. Made a 99.9 mm round.": the status note after a
+ *  size too large to build was made at the limit instead. */
+export function fittedNote(fit: Fit, sized: Sized): string {
+  const size =
+    sized.kind === 'chamfer' && sized.asymmetric
+      ? `${formatLengthLimit(sized.a)}, ${formatLengthLimit(sized.b)}`
+      : formatLengthLimit(sizeOf(sized) ?? fit.max)
+  const noun = sized.kind === 'shape' ? 'profile' : sized.kind
+  const article = /^(8|(11|18)(?!\d))/.test(size) ? 'an' : 'a'
+  // A size the kernel knows fits but could not show to be the largest.
+  if (fit.limitedBy === 'known_fit') return `Made ${article} ${size} ${noun}, a size that fits here.`
+  return `Fits up to ${formatLengthLimit(fit.max)} here. Made ${article} ${size} ${noun}.`
+}
+
+/** The facet count a blend spec's profile names; '' for one without. */
+export function facetsOf(spec: string): number | '' {
+  const { profile } = JSON.parse(spec) as { profile: { segments?: number; arc_segments?: number } }
+  return profile.segments ?? profile.arc_segments ?? ''
+}
+
 /** What a size limit depends on besides the size: the profile and its
  *  proportions, the corners, the facet count override. */
 export function limitKey(t: SolidTarget, sized: Sized, profile: FilletProfile): string {
@@ -73,13 +136,21 @@ export function limitKey(t: SolidTarget, sized: Sized, profile: FilletProfile): 
   return [sized.kind, ratio, shape, settings.corners, settings.segmentsOverride ?? ''].join('|')
 }
 
+/** What a blend spec reads of its target. */
+export interface SpecTarget {
+  edges: readonly bigint[]
+  frame: { scale: number }
+  primaryFace: bigint | null
+  anchor: { theta: number; faceA: bigint }
+}
+
 /** The kernel `BlendSpec` JSON for `target` at `sized`, with the size
  *  multiplied by `k` (1/scale for a preview inside an instance) and the
  *  grips converted to the same units. The automatic facet count follows
  *  `facetsFor` (default `sized`): a preview held at the size limit keeps
  *  the asked size's count, as the kernel's own clamped preview does. */
 export function specJson(
-  target: SolidTarget,
+  target: SpecTarget,
   sized: Sized,
   profile: FilletProfile,
   k: number,

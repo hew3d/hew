@@ -32,6 +32,11 @@ pub(crate) fn construct(
     let at = ctx.obj.vertices()[v].position;
     let unsupported = PlanFail::Hard(BlendError::UnsupportedVertex { at });
     if let [(si, which)] = *ends
+        && run_into_blend(ctx, v, si, which, strips, pts, out)?
+    {
+        return Ok(());
+    }
+    if let [(si, which)] = *ends
         && run_out(ctx, v, si, which, strips, pts, out)?
     {
         return Ok(());
@@ -69,7 +74,7 @@ pub(crate) fn construct(
 
 /// The geometric fold of edge `e`, sharp or not: `Some(None)` when its two
 /// faces are coplanar, `None` when it has no two faces.
-fn fold(obj: &crate::topo::Object, e: EdgeId) -> Option<Option<Convexity>> {
+pub(super) fn fold(obj: &crate::topo::Object, e: EdgeId) -> Option<Option<Convexity>> {
     let (a, b) = obj.edge_faces(e)?;
     let n_b = obj.faces()[b].plane.normal();
     if obj.faces()[a].plane.normal().dot(n_b) >= 1.0 - tol::NORMAL_DIRECTION {
@@ -98,6 +103,40 @@ fn line_plane(p: Point3, t: Vec3, plane: &Plane) -> Option<Point3> {
         return None;
     }
     Some(p + t * (-plane.signed_distance(p) / dn))
+}
+
+/// The direction of ruling `j` of strip `s` on its last segment at end
+/// `which`, from the station before toward the end; `None` where a mid
+/// station stands on that segment.
+fn last_ruling(ctx: &Ctx, s: &Strip, which: usize, j: usize) -> Option<Vec3> {
+    let _ = ctx;
+    let last = s.chain.verts.len() - 1;
+    let (end_i, far_i, seg) = if which == 0 {
+        (0, 1, 0)
+    } else {
+        (last, last - 1, last - 1)
+    };
+    if !s.mids[seg].is_empty() {
+        return None;
+    }
+    let end = s.qs[end_i] + s.secs[end_i].offsets[j];
+    let far = s.qs[far_i] + s.secs[far_i].offsets[j];
+    (end - far).normalized().ok()
+}
+
+/// Where the lines `p + s·u` and `q + t·w` cross, or `None` when they run
+/// parallel or pass each other more than [`tol::POINT_MERGE`] apart.
+fn rulings_cross(p: Point3, u: Vec3, q: Point3, w: Vec3) -> Option<Point3> {
+    let c = u.cross(w);
+    let cc = c.dot(c);
+    if cc <= tol::NORMAL_DIRECTION {
+        return None;
+    }
+    let r = q - p;
+    let s = r.cross(w).dot(c) / cc;
+    let t = r.cross(u).dot(c) / cc;
+    let (a, b) = (p + u * s, q + w * t);
+    a.approx_eq(b, tol::POINT_MERGE).then(|| a + (b - a) * 0.5)
 }
 
 /// The other endpoint of edge `e` from `v`.
@@ -144,6 +183,23 @@ fn run_out(
         return Ok(false);
     };
     let at = obj.vertices()[v].position;
+    // A concave chain whose edge goes on past v round a curve: C carries
+    // one side face on smoothly and meets the other in a sharp concave
+    // edge (a base edge beside a rounded vertical edge, picked without
+    // propagation). Running out into C would grow the fill along that
+    // curve, smeared over the rounded corner: refuse instead.
+    if s.convexity == Convexity::Concave {
+        let smooth = |e: EdgeId| {
+            matches!(
+                obj.edge_smoothness(e),
+                crate::surface::EdgeSmoothness::Tangent | crate::surface::EdgeSmoothness::Seam
+            )
+        };
+        let goes_on = |e: EdgeId| !smooth(e) && fold(obj, e).flatten() == Some(Convexity::Concave);
+        if (smooth(e1) && goes_on(e2)) || (smooth(e2) && goes_on(e1)) {
+            return Err(PlanFail::Hard(BlendError::UnsupportedVertex { at }));
+        }
+    }
     let plane_c = obj.faces()[c].plane;
     let t = s.toward_end(obj, which);
     let p = station(ctx, s, which);
@@ -168,8 +224,43 @@ fn run_out(
     if arrives_on_e2 {
         run_c.reverse();
     }
+    // Where C stops at v (a convex corner of C, the next wall past a boss's
+    // base edge), a rail end lands behind v on the line of C's edge with
+    // that side face: C grows out to it. Admitted for C only; the side face
+    // it rails on still checks it.
+    let behind = |e: EdgeId, x: usize| -> bool {
+        other_end(ctx, e, v).is_some_and(|o| {
+            let dir = obj.vertices()[o].position - at;
+            (pts.pos(x) - at).dot(dir) < -tol::POINT_MERGE
+        })
+    };
     if s.convexity == Convexity::Concave {
         out.fill_points.extend(e_pts[1..n].iter().copied());
+        if behind(e1, e_pts[0]) {
+            out.face_fill_points.insert((c, e_pts[0]));
+        }
+        if s.trimmed_b.is_none() && behind(e2, e_pts[n]) {
+            out.face_fill_points.insert((c, e_pts[n]));
+        }
+    } else {
+        // A convex chain run out past C's corner (a rim's round ending on
+        // the step a push raised beside it, or an upright's blend ending on
+        // a base chamfer's face): C grows out to each rail end behind v,
+        // and to each of the section's points between that lies behind v
+        // as that rail end does.
+        let b0 = behind(e1, e_pts[0]);
+        let bn = s.trimmed_b.is_none() && behind(e2, e_pts[n]);
+        if b0 {
+            out.face_fill_points.insert((c, e_pts[0]));
+        }
+        if bn {
+            out.face_fill_points.insert((c, e_pts[n]));
+        }
+        for &x in &e_pts[1..n] {
+            if (b0 && behind(e1, x)) || (bn && behind(e2, x)) {
+                out.face_fill_points.insert((c, x));
+            }
+        }
     }
     out.face_runs.insert((info.a, v), vec![e_pts[0]]);
     out.face_runs.insert((c, v), run_c);
@@ -244,6 +335,479 @@ fn run_out(
     strips[si].ends[which] = StripEnd {
         ruling_cut: e_pts.into_iter().map(Some).collect(),
         facet_extra: vec![Vec::new(); n],
+    };
+    Ok(true)
+}
+
+/// The direction of edge `e` arriving at `v` from its other end.
+fn arriving(ctx: &Ctx, e: EdgeId, v: VertexId) -> Option<Vec3> {
+    let o = other_end(ctx, e, v)?;
+    let pos = |x: VertexId| ctx.obj.vertices()[x].position;
+    (pos(v) - pos(o)).normalized().ok()
+}
+
+/// Where `x` lies across the band between the ruling through `a` along `da`
+/// and the ruling through `b` along `db` (two lines in one plane, `da` a
+/// unit vector): 0 on the first, 1 on the second. Parallel rulings bound a
+/// facet of a prism, converging ones a facet of a cone.
+fn ruled_band(a: Point3, da: Vec3, b: Point3, db: Vec3, x: Point3) -> f64 {
+    if da.cross(db).length() <= 1e-7 {
+        let q = |p: Point3| {
+            let d = p - a;
+            d - da * d.dot(da)
+        };
+        let ab = q(b);
+        let l2 = ab.dot(ab);
+        if l2 <= 0.0 {
+            return f64::NAN;
+        }
+        return q(x).dot(ab) / l2;
+    }
+    // The apex the two rulings meet at.
+    let w0 = a - b;
+    let (aa, bb, cc) = (da.dot(da), da.dot(db), db.dot(db));
+    let (dd, ee) = (da.dot(w0), db.dot(w0));
+    let den = aa * cc - bb * bb;
+    if den.abs() <= f64::EPSILON {
+        return f64::NAN;
+    }
+    let apex = a + da * ((bb * ee - cc * dd) / den);
+    let (y, w, e) = (x - apex, a - apex, b - a);
+    let ye = y.cross(e);
+    let l2 = ye.dot(ye);
+    if l2 <= 0.0 {
+        return f64::NAN;
+    }
+    -y.cross(w).dot(ye) / l2
+}
+
+/// Of two edges of blend `id`'s facet at one of its rail ends, whether the
+/// first (else the second) is the rail, the one that runs along the edge
+/// the blend was made on; the other outlines its flat end. Read from the
+/// blend's record (the picked edge nearest the vertex), else from a round's
+/// tangent rail.
+fn first_is_rail(
+    ctx: &Ctx,
+    id: super::BlendId,
+    v: VertexId,
+    ea: EdgeId,
+    eb: EdgeId,
+) -> Option<bool> {
+    let obj = ctx.obj;
+    let at = obj.vertices()[v].position;
+    let dir = |e: EdgeId| {
+        let (p, q) = obj.edge_endpoints(e)?;
+        (q - p).normalized().ok()
+    };
+    let (da, db) = (dir(ea)?, dir(eb)?);
+    if let Some(rec) = obj.blend_records().get(&id) {
+        let nearest = rec
+            .spec
+            .edges
+            .iter()
+            .filter_map(|&(p, q)| {
+                let d = (q - p).normalized().ok()?;
+                let s = (at - p).dot(d).clamp(0.0, (q - p).length());
+                Some(((p + d * s - at).length(), d))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0));
+        if let Some((_, d)) = nearest {
+            let (xa, xb) = (d.dot(da).abs(), d.dot(db).abs());
+            if (xa - xb).abs() > 0.1 {
+                return Some(xa > xb);
+            }
+        }
+    }
+    use crate::surface::EdgeSmoothness;
+    let hard = |e: EdgeId| obj.edge_smoothness(e) == EdgeSmoothness::Hard;
+    match (hard(ea), hard(eb)) {
+        (false, true) => Some(true),
+        (true, false) => Some(false),
+        _ => None,
+    }
+}
+
+/// A concave strip whose end vertex `v` is the foot of an earlier blend's
+/// flat end, where that blend ran out into the strip's side face E, is
+/// trimmed against the earlier blend. Past both walls the solid is what
+/// lies under both blends' surfaces, each run on into the corner: every
+/// ruling of either ends where it meets the other's surface, so the two
+/// meet along a crease (a miter at equal sizes). Where the earlier blend
+/// stands taller at E, it keeps the part of its flat end above the strip;
+/// where the strip stands taller, the earlier blend's end goes whole and the
+/// strip's rulings above it run on to the plane of the earlier blend's other
+/// side face W, which grows to cap them.
+fn run_into_blend(
+    ctx: &Ctx,
+    v: VertexId,
+    si: usize,
+    which: usize,
+    strips: &mut [Strip],
+    pts: &mut Pts,
+    out: &mut Out,
+) -> Result<bool, PlanFail> {
+    let obj = ctx.obj;
+    let s = &strips[si];
+    if s.convexity != Convexity::Concave || s.trimmed_b.is_some() {
+        return Ok(false);
+    }
+    let edges = ctx.edges_at(v);
+    let faces = ctx.faces_at(v);
+    if edges.len() != 3
+        || faces.len() != 3
+        || edges.iter().filter(|e| ctx.picked.contains(e)).count() != 1
+    {
+        return Ok(false);
+    }
+    let info = s.end_info(which).clone();
+    let others: Vec<FaceId> = faces
+        .iter()
+        .copied()
+        .filter(|&f| f != info.a && f != info.b)
+        .collect();
+    let [c] = others.as_slice() else {
+        return Ok(false);
+    };
+    let c = *c;
+    let Some(tag) = obj.faces()[c].blend else {
+        return Ok(false);
+    };
+    let (Some(ea), Some(eb)) = (
+        ctx.edge_between_faces(v, info.a, c),
+        ctx.edge_between_faces(v, info.b, c),
+    ) else {
+        return Ok(false);
+    };
+    let n2 = s.n;
+    let Some(rail_on_a) = first_is_rail(ctx, tag.id, v, ea, eb) else {
+        return Ok(false);
+    };
+    // E carries the earlier blend's end; the strip's ruling `e_idx` rails
+    // on it.
+    let (e_face, s_face, rail_edge, e_idx) = if rail_on_a {
+        (info.b, info.a, ea, n2)
+    } else {
+        (info.a, info.b, eb, 0)
+    };
+    let pos = |x: VertexId| obj.vertices()[x].position;
+    // The earlier blend's end on E, from v up: arc[i]..arc[i+1] bounds its
+    // facet fac[i].
+    let mut arc: Vec<VertexId> = vec![v];
+    let mut fac: Vec<FaceId> = vec![c];
+    loop {
+        let (cur, f) = (*arc.last().expect("arc"), *fac.last().expect("fac"));
+        let Some(e) = ctx.edge_between_faces(cur, e_face, f) else {
+            return Ok(false);
+        };
+        let Some(up) = other_end(ctx, e, cur) else {
+            return Ok(false);
+        };
+        arc.push(up);
+        let next: Vec<FaceId> = ctx
+            .faces_at(up)
+            .into_iter()
+            .filter(|&g| g != e_face && g != f)
+            .collect();
+        match next.as_slice() {
+            [g] if obj.faces()[*g].blend.is_some_and(|t| t.id == tag.id)
+                && arc.len() <= obj.faces().len() =>
+            {
+                fac.push(*g)
+            }
+            _ => break,
+        }
+    }
+    let m = fac.len();
+    // The face past the end's top: the earlier blend's other side face.
+    let wb: Option<FaceId> = {
+        let rest: Vec<FaceId> = ctx
+            .faces_at(arc[m])
+            .into_iter()
+            .filter(|&g| g != e_face && g != fac[m - 1])
+            .collect();
+        match rest.as_slice() {
+            [g] => Some(*g),
+            _ => None,
+        }
+    };
+    // The earlier blend's ruling through each vertex of its end, pointing
+    // past E.
+    let mut d: Vec<Vec3> = Vec::with_capacity(m + 1);
+    for i in 0..=m {
+        let e = if i == 0 {
+            Some(rail_edge)
+        } else if i < m {
+            ctx.edge_between_faces(arc[i], fac[i - 1], fac[i])
+        } else {
+            wb.and_then(|g| ctx.edge_between_faces(arc[m], fac[m - 1], g))
+        };
+        match e.and_then(|e| arriving(ctx, e, arc[i])) {
+            Some(x) => d.push(x),
+            None if i == m => d.push(d[m - 1]),
+            None => return Ok(false),
+        }
+    }
+    // The strip's rulings at its end (a taper's are its cone's generators).
+    let t = s.toward_end(obj, which);
+    let p = station(ctx, s, which);
+    let dirs: Vec<Vec3> = p
+        .iter()
+        .map(|&pk| match s.apex {
+            Some(apex) => (pk - apex)
+                .normalized()
+                .map(|d| if d.dot(t) < 0.0 { -d } else { d })
+                .unwrap_or(t),
+            None => t,
+        })
+        .collect();
+    let plane_e = obj.faces()[e_face].plane;
+    // The strip's rulings from its rail on S to its rail on E.
+    let order: Vec<usize> = if e_idx == n2 {
+        (0..=n2).collect()
+    } else {
+        (0..=n2).rev().collect()
+    };
+    let eps = 1e-6;
+    // Each ruling against the earlier blend's facets run on past E (facet,
+    // band, point), or, above them, against W's plane (facet index m).
+    let mut xs: Vec<(usize, f64, Point3)> = vec![(0, 0.0, p[0]); n2 + 1];
+    let mut lowest = 0;
+    for &j in &order {
+        let (pj, dj) = (p[j], dirs[j]);
+        let mut hit = None;
+        for (i, &f) in fac.iter().enumerate() {
+            let Some(x) = line_plane(pj, dj, &obj.faces()[f].plane) else {
+                continue;
+            };
+            let lam = ruled_band(pos(arc[i]), d[i], pos(arc[i + 1]), d[i + 1], x);
+            if lam >= -eps && lam <= 1.0 + eps && plane_e.signed_distance(x) >= -tol::POINT_MERGE {
+                hit = Some((i, lam.clamp(0.0, 1.0), x));
+                break;
+            }
+        }
+        if hit.is_none()
+            && let Some(g) = wb
+        {
+            let above = line_plane(pj, dj, &obj.faces()[fac[m - 1]].plane)
+                .is_some_and(|y| ruled_band(pos(arc[m - 1]), d[m - 1], pos(arc[m]), d[m], y) > 1.0);
+            if above
+                && let Some(x) = line_plane(pj, dj, &obj.faces()[g].plane)
+                && plane_e.signed_distance(x) >= -tol::POINT_MERGE
+            {
+                hit = Some((m, 0.0, x));
+            }
+        }
+        let Some(h) = hit else {
+            return Ok(false);
+        };
+        // From S up to E the rulings climb the earlier blend's facets.
+        if h.0 < lowest {
+            return Ok(false);
+        }
+        lowest = h.0;
+        xs[j] = h;
+    }
+    let (hit_top, top_lam, _) = xs[e_idx];
+    // The strip stands taller at E than the earlier blend's end.
+    let taller = hit_top == m;
+    // Where the strip's rail on E meets the end exactly at one of its
+    // vertices, that vertex is the rail's end and stays.
+    let snap = 1e-4;
+    let (top, at_vertex) = if taller {
+        (m, false)
+    } else if top_lam <= snap {
+        if hit_top == 0 {
+            return Ok(false);
+        }
+        (hit_top - 1, true)
+    } else if top_lam >= 1.0 - snap {
+        (hit_top, true)
+    } else {
+        (hit_top, false)
+    };
+    if !taller && top + 1 >= arc.len() {
+        return Ok(false);
+    }
+    // The earlier blend's rulings at arc[0..=top] against the strip.
+    let mut ys: Vec<(usize, f64, Point3)> = Vec::with_capacity(top + 1);
+    for i in 0..=top {
+        let pa = pos(arc[i]);
+        let mut hit = None;
+        for k in 0..n2 {
+            let nrm = (p[k + 1] - p[k]).cross(dirs[k]);
+            let Ok(pl) = Plane::from_point_normal(p[k], nrm.normalized().unwrap_or(nrm)) else {
+                continue;
+            };
+            let Some(x) = line_plane(pa, d[i], &pl) else {
+                continue;
+            };
+            let lam = ruled_band(p[k], dirs[k], p[k + 1], dirs[k + 1], x);
+            if lam >= -eps && lam <= 1.0 + eps && (x - pa).dot(d[i]) >= -tol::POINT_MERGE {
+                hit = Some((k, lam.clamp(0.0, 1.0), x));
+                break;
+            }
+        }
+        let Some(h) = hit else {
+            return Ok(false);
+        };
+        ys.push(h);
+    }
+    // Point indices, shared where two hits coincide.
+    let mut local: Vec<(Point3, usize)> = Vec::new();
+    if at_vertex {
+        let keep = pts.existing(obj, arc[top + 1]);
+        local.push((pos(arc[top + 1]), keep));
+    }
+    let mut idx = |x: Point3, pts: &mut Pts| -> usize {
+        if let Some(&(_, i)) = local.iter().find(|(q, _)| q.approx_eq(x, tol::POINT_MERGE)) {
+            return i;
+        }
+        let i = pts.add(x);
+        local.push((x, i));
+        i
+    };
+    let xi: Vec<usize> = xs.iter().map(|h| idx(h.2, pts)).collect();
+    let yi: Vec<usize> = ys.iter().map(|h| idx(h.2, pts)).collect();
+    // The strip's end: the earlier blend's rulings cross its facets. Those
+    // points lie inside the strip's surface, not on it.
+    let mut facet_extra: Vec<Vec<usize>> = vec![Vec::new(); n2];
+    for (k, extra) in facet_extra.iter_mut().enumerate() {
+        let mut e: Vec<(f64, usize)> = ys
+            .iter()
+            .zip(&yi)
+            .filter(|(h, i)| h.0 == k && **i != xi[k] && **i != xi[k + 1])
+            .map(|(h, i)| (h.1, *i))
+            .collect();
+        e.sort_by(|a, b| a.0.total_cmp(&b.0));
+        e.dedup_by_key(|x| x.1);
+        *extra = e.into_iter().map(|x| x.1).collect();
+        out.claim_free_points.extend(extra.iter().copied());
+    }
+    // The earlier blend's facets run on to the crease.
+    let last_facet = if taller { m - 1 } else { top };
+    for i in 0..=last_facet {
+        let f = fac[i];
+        // In the order the strip's section climbs the facet: a stretch of
+        // the section that lies along the facet's rulings (a flat ledge)
+        // crosses them all at one band value, so the band cannot order it.
+        let mut run: Vec<usize> = vec![yi[i]];
+        for &k in &order {
+            let j = xi[k];
+            if xs[k].0 == i && j != yi[i] && !(at_vertex && j == xi[e_idx]) {
+                run.push(j);
+            }
+        }
+        if i < top {
+            run.push(yi[i + 1]);
+        }
+        run.dedup();
+        for &x in &run {
+            out.face_fill_points.insert((f, x));
+        }
+        let ascending = ctx.next_in_face(f, arc[i]) == Some(arc[i + 1]);
+        if i < top {
+            // The lower vertex takes the run up to the upper one's
+            // replacement, which is the next facet's first point.
+            let upper = *run.last().expect("run");
+            let lower: Vec<usize> = run[..run.len() - 1].to_vec();
+            out.face_runs.insert((f, arc[i + 1]), vec![upper]);
+            if ascending {
+                out.face_runs.insert((f, arc[i]), lower);
+            } else {
+                out.face_runs
+                    .insert((f, arc[i]), lower.into_iter().rev().collect());
+            }
+        } else if ascending {
+            out.face_runs.insert((f, arc[i]), run);
+        } else {
+            out.face_runs
+                .insert((f, arc[i]), run.into_iter().rev().collect());
+        }
+    }
+    // E loses the end's vertices below the strip's rail; S's corner moves
+    // out along the earlier blend's rail.
+    out.face_runs.insert((e_face, v), vec![xi[e_idx]]);
+    for &a in &arc[1..=top] {
+        out.face_runs.insert((e_face, a), Vec::new());
+    }
+    out.face_runs.insert((s_face, v), vec![yi[0]]);
+    out.shortened.entry(rail_edge).or_default().push((v, yi[0]));
+    for i in 1..=top.min(m - 1) {
+        if let Some(seam) = ctx.edge_between_faces(arc[i], fac[i - 1], fac[i]) {
+            out.shortened.entry(seam).or_default().push((arc[i], yi[i]));
+        }
+    }
+    if taller {
+        // W grows out past E to the strip's rulings above the earlier
+        // blend: from its rail, run on to the crease, up to the strip's rail
+        // on E, which ends on the corner edge between E and W.
+        let Some(g) = wb else {
+            return Ok(false);
+        };
+        let (Some(rail_w), Some(corner)) = (
+            ctx.edge_between_faces(arc[m], fac[m - 1], g),
+            ctx.edge_between_faces(arc[m], e_face, g),
+        ) else {
+            return Ok(false);
+        };
+        let mut run: Vec<usize> = vec![yi[m]];
+        for &j in &order {
+            if xs[j].0 == m && run.last() != Some(&xi[j]) {
+                run.push(xi[j]);
+            }
+        }
+        for &x in &run {
+            out.face_fill_points.insert((g, x));
+        }
+        if ctx.next_in_face(g, arc[m]) != other_end(ctx, corner, arc[m]) {
+            run.reverse();
+        }
+        out.face_runs.insert((g, arc[m]), run);
+        out.shortened
+            .entry(rail_w)
+            .or_default()
+            .push((arc[m], yi[m]));
+        out.shortened
+            .entry(corner)
+            .or_default()
+            .push((arc[m], xi[e_idx]));
+        // On a W square to a round's edge the ear is an arc of the section,
+        // as at a run-out: each chord between two rulings that both reach W
+        // is a chord of that circle, in W's plane.
+        let plane_w = obj.faces()[g].plane;
+        let dn = t.dot(plane_w.normal());
+        if s.apex.is_none()
+            && dn.abs() >= 1.0 - tol::NORMAL_DIRECTION
+            && let (BlendProfile::Round { .. }, Some(center), Some(radius)) = (
+                ctx.profile,
+                s.end_sec(which).arc_center,
+                s.end_sec(which).radius,
+            )
+        {
+            let c = s.qs[s.end_index(which)] + center;
+            let center = c + t * (-plane_w.signed_distance(c) / dn);
+            for j in 0..n2 {
+                if xs[j].0 == m && xs[j + 1].0 == m && xi[j] != xi[j + 1] {
+                    out.meta(
+                        xi[j],
+                        xi[j + 1],
+                        EdgeMeta {
+                            curve: Some(CurveGeom { center, radius }),
+                            ..EdgeMeta::default()
+                        },
+                    );
+                }
+            }
+        }
+    } else if !at_vertex && let Some(ear) = ctx.edge_between_faces(arc[top], e_face, fac[top]) {
+        out.shortened
+            .entry(ear)
+            .or_default()
+            .push((arc[top], xi[e_idx]));
+    }
+    strips[si].ends[which] = StripEnd {
+        ruling_cut: xi.into_iter().map(Some).collect(),
+        facet_extra,
     };
     Ok(true)
 }
@@ -355,18 +919,39 @@ fn miter(
         strips[s1].toward_end(obj, w1),
         strips[s2].toward_end(obj, w2),
     );
+    // A strip whose last segment is a prism (every ruling parallel), so
+    // each band between two rulings is flat and two such strips miter
+    // along the polyline where their rulings cross.
+    let prism = |si: usize, w: usize| -> Option<Vec3> {
+        let u = last_ruling(ctx, &strips[si], w, 0)?;
+        (1..=n)
+            .all(|j| {
+                last_ruling(ctx, &strips[si], w, j)
+                    .is_some_and(|v| v.cross(u).length() <= tol::NORMAL_DIRECTION)
+            })
+            .then_some(u)
+    };
+    let prisms = prism(s1, w1).zip(prism(s2, w2));
     let mut e_pts: Vec<Point3> = Vec::with_capacity(n + 1);
     for j in 0..=n {
-        let (Some(a), Some(b)) = (
-            line_plane(p1[map(&i1, t1, j)], d1, &pi),
-            line_plane(p2[map(&i2, t2, j)], d2, &pi),
-        ) else {
+        let (r1, r2) = (p1[map(&i1, t1, j)], p2[map(&i2, t2, j)]);
+        let on_pi = line_plane(r1, d1, &pi)
+            .zip(line_plane(r2, d2, &pi))
+            .filter(|(a, b)| a.approx_eq(*b, tol::POINT_MERGE))
+            .map(|(a, _)| a);
+        // Where the two strips' sections stand off their faces alike (two
+        // straight edges) their rulings meet in the bisector plane. A rim's
+        // section is radial, so its rail stands off its facet's chord by
+        // less than the straight strip's does off its edge and the two
+        // rulings cross off that plane: where both strips are prisms there,
+        // the miter is where their rulings cross.
+        let Some(x) = on_pi.or_else(|| {
+            let (u1, u2) = prisms?;
+            rulings_cross(r1, u1, r2, u2)
+        }) else {
             return Ok(false);
         };
-        if !a.approx_eq(b, tol::POINT_MERGE) {
-            return Ok(false);
-        }
-        e_pts.push(a);
+        e_pts.push(x);
     }
     let idx: Vec<usize> = e_pts.into_iter().map(|p| pts.add(p)).collect();
     match split {

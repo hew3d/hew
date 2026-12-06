@@ -5,6 +5,7 @@ import { afterLate, whenReady } from './previewer'
 import type { Snap } from '../types'
 import { sameRay, type Ray } from '../../viewport/math'
 import { parseKernelErrorCode, kernelErrorMessage } from '../../kernelErrors'
+import { draggedLength } from '../displayedValue'
 import { formatLength, formatLengthLimit, typedReadout } from '../../settings/units'
 import { applyAffine3x4Linear, normalizeV3 } from '../../viewport/geoHelpers'
 import { arcSegments } from '../arcMath'
@@ -12,11 +13,43 @@ import { getFilletSettings, setFilletProfile, toggledProfile } from '../filletSe
 import { MIN_FILLET_SIZE, clampBlendSegments, limitedSentence, type V3 } from '../filletMath'
 import { lineParamNearRay } from '../filletGrips'
 import { blendHoverAt, toWorldPoint, type Frame, type Hover } from '../filletPick'
-import type { Pick, EditStage } from './types'
+import type { Pick, EditStage, Sized } from './types'
 import { FACE_MASK_MAX_TRIANGLES, SLOW_PREVIEW_MS, SLOW_PREVIEW_HINT } from './constants'
-import { offsetBy } from './helpers'
-import { editProfileJson, editSize } from './spec'
+import { offsetBy, formatBuiltSize } from './helpers'
+import { editProfileJson, editSize, sizeToTry, fittedNote, type Fit } from './spec'
 import type { FilletContext } from './context'
+import { effectsOf } from './effectsText'
+
+/** Nothing typed, and the handle never moved or came back to where it was. */
+function isUnchanged(s: EditStage): boolean {
+  if (s.typed !== '') return false
+  const size = editSize(s)
+  return size === null || Math.abs(size - s.size0) < 1e-9
+}
+
+/** Sizes this close (a micrometer) are one size. */
+const SAME_SIZE_M = 1e-6
+
+/** What an edited blend's size is called: the same names the armed pick uses
+ *  for its kind, taken from the blend itself, not from the sticky profile. */
+export function editSizeLabel(s: EditStage): string {
+  if (s.kindOfBlend === 'chamfer') return 'Distance'
+  if (s.kindOfBlend === 'profile') return 'Width'
+  return 'Radius'
+}
+
+/** The size a resize made, in the shape the status note names it. */
+function sizedOfEdit(s: EditStage, size: number): Sized {
+  if (s.kindOfBlend === 'chamfer') return { kind: 'chamfer', a: size, b: size, asymmetric: false }
+  if (s.kindOfBlend === 'profile') return { kind: 'shape', width: size }
+  return { kind: 'round', radius: size }
+}
+
+/** What an edit's size limit depends on besides the size. */
+function editLimitKey(): string {
+  const { profile, segmentsOverride } = getFilletSettings()
+  return [profile.kind, profile.kind === 'shape' ? profile.id : '', segmentsOverride ?? ''].join('|')
+}
 
 export class EditStageOps {
   constructor(private readonly c: FilletContext) {}
@@ -48,6 +81,7 @@ export class EditStageOps {
       blendId: h.blendId,
       kindOfBlend: row.kind,
       size0: (row.size ?? 0.01) * h.frame.scale,
+      hasSize: row.size !== null,
       typed: '',
       amount: null,
       anchorPoint: world,
@@ -79,8 +113,7 @@ export class EditStageOps {
       return
     }
     const k = 1 / s.frame.scale
-    const settings = getFilletSettings()
-    const key = [settings.profile.kind, settings.profile.kind === 'shape' ? settings.profile.id : '', settings.segmentsOverride ?? ''].join('|')
+    const key = editLimitKey()
     const limit = s.limit !== null && s.limit.key === key ? s.limit : null
     const atLimit = limit !== null && size * k > limit.max
     const json = editProfileJson(s, atLimit ? limit.max / k : size, k, size)
@@ -109,18 +142,21 @@ export class EditStageOps {
             return
           }
           this.c.preview.clearPreviewDrawing()
-          this.c.statusLine = this.c.preview.refusalText(r.message)
+          this.c.statusLine = this.c.preview.refusalText(r.message, s.frame.scale)
           return
         }
         if (!r.clamped && r.elapsedMs >= SLOW_PREVIEW_MS) this.c.slowObjects.add(s.object)
         const clamped = atLimit || r.clamped
         if (limit !== null && atLimit) {
-          this.c.statusLine = limitedSentence('Radius', limit.max * s.frame.scale, limit.limitedBy, formatLengthLimit)
+          this.c.statusLine = limitedSentence(editSizeLabel(s), limit.max * s.frame.scale, limit.limitedBy, formatLengthLimit)
         } else if (clamped) {
           s.limit = { key, max: r.maxSize, limitedBy: r.limitedBy }
-          this.c.statusLine = limitedSentence('Radius', r.maxSize * s.frame.scale, r.limitedBy, formatLengthLimit)
+          this.c.statusLine = limitedSentence(editSizeLabel(s), r.maxSize * s.frame.scale, r.limitedBy, formatLengthLimit)
         }
-        this.c.preview.drawResult(s.object, s.frame, r, clamped)
+        // The readout shows the size that will be made, as the armed one does.
+        const held = limit !== null && atLimit ? limit.max : r.maxSize
+        if (clamped && s.typed === '') this.c.measure(formatLengthLimit(held * s.frame.scale))
+        this.c.preview.drawResult(s.object, s.frame, r, clamped, s.blendId)
       },
     )
     // A late answer repaints outside any event; a direct one rides the event.
@@ -142,7 +178,20 @@ export class EditStageOps {
         return
       }
     }
+    // Closing the edit without a change is silent for a click; Enter says so.
+    const unchanged = isUnchanged(s)
     this.commitEdit()
+    if (unchanged) this.sayUnchanged(s)
+  }
+
+  /** The status note for an edit that left the blend as it was; `fit` when a
+   *  larger size was asked of a blend already at its limit. */
+  sayUnchanged(s: EditStage, fit?: Fit): void {
+    const noun = s.kindOfBlend === 'chamfer' || s.kindOfBlend === 'profile' ? s.kindOfBlend : 'fillet'
+    const limit = fit === undefined ? '' : ` Fits up to ${formatLengthLimit(fit.max)} here.`
+    const size = fit === undefined ? formatBuiltSize(s.size0) : formatLengthLimit(s.size0)
+    const already = s.hasSize ? ` The ${noun} is already ${size}.` : ''
+    this.c.commit.say(`Nothing changed.${limit}${already}`)
   }
 
   /** A facet count typed over a blend being edited re-facets it at its
@@ -154,14 +203,16 @@ export class EditStageOps {
       this.drawEditPreview()
       return
     }
+    let effects = effectsOf(undefined, undefined, null)
     try {
       const report =
         s.frame.instance === null
           ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
           : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
+      effects = effectsOf(report.removed_blends(), report.converted_blends(), s.blendId)
       report.free()
     } catch (err) {
-      this.c.hooks.onToast(this.c.preview.refusalText(err), parseKernelErrorCode(err) ?? undefined)
+      this.c.hooks.onToast(this.c.preview.refusalText(err, s.frame.scale), parseKernelErrorCode(err) ?? undefined)
       return
     }
     const { note, noteRay } = this.c
@@ -170,40 +221,86 @@ export class EditStageOps {
     this.c.hooks.onCommit([object])
     this.c.note = note
     this.c.noteRay = noteRay
+    this.c.commit.tellEffects(effects)
   }
 
   commitEdit(): void {
     const s = this.c.stage
     if (s.kind !== 'edit') return
     this.c.finishedAt = this.c.screen
-    const size = editSize(s)
-    if (size === null || (s.typed === '' && Math.abs(size - s.size0) < 1e-9)) {
+    const asked = editSize(s)
+    if (asked === null || isUnchanged(s)) {
       // Nothing changed: the edit closes and the blend stays as it was.
       this.c.commit.clearAfterCommit()
       return
     }
-    if (!(size > MIN_FILLET_SIZE)) {
+    if (!(asked > MIN_FILLET_SIZE)) {
       this.c.hooks.onToast('Type a size larger than zero.')
       return
     }
-    const json = editProfileJson(s, size, 1 / s.frame.scale)
-    if (json === null) {
-      this.c.hooks.onToast('Pick the profile under More shapes first.')
-      return
+    // A dragged size past the limit the preview showed resizes to that limit,
+    // with the asked size's facet count.
+    const shown = s.typed === '' && s.limit !== null && s.limit.key === editLimitKey() ? s.limit : null
+    let size = asked
+    let fit: Fit | null = null
+    if (shown !== null && asked / s.frame.scale > shown.max) {
+      fit = { max: shown.max * s.frame.scale, limitedBy: shown.limitedBy }
+      // Already as large as it goes: there is nothing to resize.
+      if (Math.abs(fit.max - s.size0) <= SAME_SIZE_M) {
+        this.c.commit.clearAfterCommit()
+        this.sayUnchanged(s, fit)
+        return
+      }
+      size = fit.max
     }
-    try {
-      const report =
-        s.frame.instance === null
-          ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
-          : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
-      report.free()
-    } catch (err) {
-      this.c.hooks.onToast(this.c.preview.refusalText(err), parseKernelErrorCode(err) ?? undefined)
-      return
+    let effects = effectsOf(undefined, undefined, null)
+    // The second try is for a limit that is off in its last bits.
+    for (let tries = 2; ; tries--) {
+      // The resize takes world lengths, through an instance too.
+      const json = editProfileJson(s, size, 1, asked)
+      if (json === null) {
+        this.c.hooks.onToast('Pick the profile under More shapes first.')
+        return
+      }
+      try {
+        const report =
+          s.frame.instance === null
+            ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
+            : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
+        effects = effectsOf(report.removed_blends(), report.converted_blends(), s.blendId)
+        report.free()
+        break
+      } catch (err) {
+        const found =
+          tries > 0
+            ? this.c.commit.fitAfter(err, s.frame.scale, () => ({
+                kind: 'edit',
+                object: s.object,
+                blendId: s.blendId,
+                // The preview is of the definition object, in its units.
+                spec: editProfileJson(s, size, 1 / s.frame.scale, asked) ?? json,
+              }))
+            : null
+        const next = found === null ? null : sizeToTry(size, found.max)
+        if (found === null || next === null) {
+          this.c.hooks.onToast(this.c.preview.refusalText(err, s.frame.scale), parseKernelErrorCode(err) ?? undefined)
+          return
+        }
+        // Already as large as it goes: there is nothing to resize.
+        if (Math.abs(found.max - s.size0) <= SAME_SIZE_M) {
+          this.c.commit.clearAfterCommit()
+          this.sayUnchanged(s, found)
+          return
+        }
+        fit = found
+        size = next
+      }
     }
     const object = s.object
     this.c.commit.clearAfterCommit()
     this.c.hooks.onCommit([object])
+    if (fit !== null) this.c.commit.say(fittedNote(fit, sizedOfEdit(s, size)))
+    this.c.commit.tellEffects(effects)
   }
 
   removeEdited(): void {
@@ -217,9 +314,14 @@ export class EditStageOps {
   }
 
   removeBlend(object: bigint, frame: Frame, blendId: number): void {
+    let effects = effectsOf(undefined, undefined, null)
     try {
-      if (frame.instance === null) this.c.wasmScene.remove_blend(object, blendId)
-      else this.c.wasmScene.remove_blend_in_component(frame.instance, object, blendId)
+      const done =
+        frame.instance === null
+          ? this.c.wasmScene.remove_blend(object, blendId)
+          : this.c.wasmScene.remove_blend_in_component(frame.instance, object, blendId)
+      effects = effectsOf(done.removed_blends(), done.converted_blends(), blendId)
+      done.free()
     } catch (err) {
       const code = parseKernelErrorCode(err)
       // The kernel's own check refused it: the hover says so from now on.
@@ -229,6 +331,7 @@ export class EditStageOps {
     }
     this.c.commit.clearAfterCommit()
     this.c.hooks.onCommit([object])
+    this.c.commit.tellEffects(effects)
   }
 
   toggleKind(): void {
@@ -270,13 +373,13 @@ export class EditStageOps {
   switchEditedKind(s: EditStage): void {
     const size = editSize(s) ?? s.size0
     const toChamfer = s.kindOfBlend !== 'chamfer'
-    // `size` is world meters; the kernel takes the instance's own.
-    const local = size / s.frame.scale
+    let effects = effectsOf(undefined, undefined, null)
+    // World meters, as the resize takes them through an instance too.
     const json = toChamfer
-      ? JSON.stringify({ kind: 'chamfer', setback_a: local, setback_b: local })
+      ? JSON.stringify({ kind: 'chamfer', setback_a: size, setback_b: size })
       : JSON.stringify({
           kind: 'round',
-          radius: local,
+          radius: size,
           segments: clampBlendSegments(arcSegments(size, Math.PI / 2)),
         })
     try {
@@ -284,15 +387,17 @@ export class EditStageOps {
         s.frame.instance === null
           ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
           : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
+      effects = effectsOf(report.removed_blends(), report.converted_blends(), s.blendId)
       report.free()
     } catch (err) {
-      this.c.hooks.onToast(this.c.preview.refusalText(err), parseKernelErrorCode(err) ?? undefined)
+      this.c.hooks.onToast(this.c.preview.refusalText(err, s.frame.scale), parseKernelErrorCode(err) ?? undefined)
       return
     }
     const object = s.object
     const { anchorPoint, anchorNormal } = s
     this.c.commit.clearAfterCommit()
     this.c.hooks.onCommit([object])
+    this.c.commit.tellEffects(effects)
     this.reenterEditAt(anchorPoint, anchorNormal)
   }
 
@@ -312,7 +417,7 @@ export class EditStageOps {
     // gets the click.
     const object = s.object
     this.commitEdit()
-    if (this.c.stage.kind === 'idle' && this.c.pick.clickWantsNext(ray, new Set([object]))) this.c.dispatchPointerDown(snap, ray)
+    if (this.c.stage.kind === 'idle' && this.c.pick.clickWantsNext(ray, new Set([object]))) this.c.dispatchKeepingNote(snap, ray)
   }
 
   editHandleUnder(s: EditStage, ray: Ray): boolean {
@@ -339,7 +444,10 @@ export class EditStageOps {
   editSizeFromHandle(s: EditStage, ray: Ray): void {
     const along = lineParamNearRay(s.handle.base, s.handle.axis, ray.origin, ray.direction)
     if (along === null) return
-    s.amount = Math.max(MIN_FILLET_SIZE, along)
+    const size = draggedLength(Math.max(MIN_FILLET_SIZE, along))
+    // Back where the box reads as it did at the start: the blend's own size,
+    // which the display may not show exactly.
+    s.amount = size === draggedLength(s.size0) ? s.size0 : size
   }
 
   /** The edit stage's gizmo: the handle at the band, at the current size. */

@@ -17,6 +17,10 @@
 //! - `fallback:<cause>`: a face beside a blend was pushed, the blend-aware
 //!   push failed for `<cause>`, and the plain push then succeeded, leaving
 //!   a blend rebuilt, resized or gone;
+//! - `through`: a face beside a blend was pushed, the plain push of the
+//!   solid without the blends refused, and that solid was cut or grown
+//!   through with the blends carried (those whose edges the push took away
+//!   are gone);
 //! - `carried:bystander_lost`: the kernel's own routing says the blend-aware
 //!   push worked, but the blends after it are not as they were (a blend
 //!   beside the pushed face was lost on the way). It ranks with
@@ -705,7 +709,7 @@ impl Row {
     /// worked; 0: refused or panicked.
     fn rank(&self) -> u8 {
         match self.outcome.as_str() {
-            "edited" | "removed" | "carried" => 2,
+            "edited" | "removed" | "carried" | "through" => 2,
             o if o.ends_with(BYSTANDER_LOST) || o.starts_with("fallback:") => 1,
             _ => 0,
         }
@@ -783,6 +787,7 @@ fn probe(s: &mut Session, c: &Candidate, distance: f64) -> (String, u64) {
     let word = match s.doc.push_pull_near_blend(site, c.object, c.face, distance) {
         Ok(kernel::BlendPush::Edited(_)) => "edited".into(),
         Ok(kernel::BlendPush::Carried(_)) => "carried".into(),
+        Ok(kernel::BlendPush::Through(..)) => "through".into(),
         Ok(kernel::BlendPush::NoBlend) => "no_blend".into(),
         Ok(kernel::BlendPush::Fallback(e)) => format!("fallback:{}", error_name(&e)),
         Err(e) => format!("err:{}", error_name(&e)),
@@ -804,10 +809,43 @@ fn blend_rows(doc: &Document) -> Vec<((ObjectId, kernel::BlendId), f64, bool)> {
     out
 }
 
+/// Distance from `q` to the segment `a`-`b`.
+fn distance_to_segment(q: [f64; 3], a: kernel::Point3, b: kernel::Point3) -> f64 {
+    let ab = [b.x - a.x, b.y - a.y, b.z - a.z];
+    let aq = [q[0] - a.x, q[1] - a.y, q[2] - a.z];
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    let t = if len2 > 0.0 {
+        ((aq[0] * ab[0] + aq[1] * ab[1] + aq[2] * ab[2]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let d = [aq[0] - t * ab[0], aq[1] - t * ab[1], aq[2] - t * ab[2]];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+/// Whether `q` lies on an edge of `ring`. A point on an edge is shared by
+/// two faces (or by a face and a hole), so it cannot name either one.
+fn on_ring_edge(ring: &[kernel::Point3], q: [f64; 3]) -> bool {
+    (0..ring.len()).any(|i| distance_to_segment(q, ring[i], ring[(i + 1) % ring.len()]) < 1e-9)
+}
+
 /// The face of `obj` (a sharp object) that holds one of `points`: not a
-/// blend face, coplanar with the point, the point inside it.
+/// blend face, coplanar with the point, the point strictly inside it.
 fn face_holding(obj: &kernel::Object, points: &[[f64; 3]]) -> Option<FaceId> {
     for q in points {
+        // A point on the ring of a hole names no face: the hole's edge is
+        // shared with the face around it, and the lookup cannot tell them
+        // apart. The point is skipped for every face.
+        let mut on_hole = false;
+        for (_, f) in obj.faces() {
+            for &l in f.inner_loops.iter() {
+                let ring: Vec<kernel::Point3> = obj.loop_positions(l).collect();
+                on_hole |= on_ring_edge(&ring, *q);
+            }
+        }
+        if on_hole {
+            continue;
+        }
         for (id, f) in obj.faces() {
             if obj.blend_of_face(id).is_some() {
                 continue;
@@ -916,6 +954,7 @@ fn fresh_blend(
         }
     }
     let mut dropped = 0usize;
+    let mut built = String::new();
     for (id, kind, size, edges) in &records {
         let size = match resize {
             Some((r, v)) if r == *id => v,
@@ -952,25 +991,72 @@ fn fresh_blend(
             stops: None,
             handles: Vec::new(),
         };
+        let at = |s: f64| {
+            let mut sp = spec.clone();
+            sp.profile = match kind {
+                kernel::BlendKind::Fillet => kernel::BlendProfile::Round {
+                    radius: s,
+                    segments: api::geom::arc_segments(s, std::f64::consts::FRAC_PI_2),
+                },
+                _ => kernel::BlendProfile::Chamfer {
+                    setback_a: s,
+                    setback_b: s,
+                },
+            };
+            match cur.blend_edges(&sp) {
+                Ok((n, _)) => format!(
+                    "ok(valid={} wt={:?} vol={:?})",
+                    n.validate().is_ok(),
+                    n.watertight(),
+                    n.volume().map(|v| v * 1e9)
+                ),
+                Err(e) => format!("{e:?}"),
+            }
+        };
+        let probe = |e: &kernel::BlendError| {
+            let mut out = format!(
+                "<kind={kind:?} asked={size} edges={} err={e:?}",
+                spec.edges.len()
+            );
+            if let kernel::BlendError::RadiusTooLarge { max, .. } = e
+                && *max > 0.0
+            {
+                out += &format!(" at_max*0.999={}", at(max * 0.999));
+            }
+            for f in [0.9, 0.5, 0.2, 0.05, 0.01] {
+                out += &format!(" x{f}={}", at(size * f));
+            }
+            out += &format!(" maxq={:?}>", cur.max_blend_size(&spec));
+            out
+        };
         match cur.blend_edges(&spec) {
-            Ok((next, _)) => cur = next,
+            Ok((next, _)) => {
+                built += &format!(
+                    " [kind={kind:?} size={size} edges={} before_vol={:?} after_vol={:?} valid={} wt={:?}]",
+                    spec.edges.len(),
+                    cur.volume().map(|v| v * 1e9),
+                    next.volume().map(|v| v * 1e9),
+                    next.validate().is_ok(),
+                    next.watertight()
+                );
+                cur = next
+            }
             Err(
                 e @ (kernel::BlendError::RadiusTooLarge { .. }
                 | kernel::BlendError::ProfileTooWide { .. }),
             ) => {
-                return format!("fresh=named_limit:{}", error_name(&e));
+                return format!("fresh=named_limit:{} {}", error_name(&e), probe(&e));
             }
             Err(e @ kernel::BlendError::Obstructed { .. }) => {
-                let _ = e;
-                return "fresh=obstructed".into();
+                return format!("fresh=obstructed {}", probe(&e));
             }
-            Err(e) => return format!("fresh=generic:{}", error_name(&e)),
+            Err(e) => return format!("fresh=generic:{} {}", error_name(&e), probe(&e)),
         }
     }
     if dropped > 0 {
         format!("fresh=builds edges_unmapped={dropped}")
     } else {
-        "fresh=builds".into()
+        format!("fresh=builds{built}")
     }
 }
 
@@ -1387,6 +1473,12 @@ fn one_push(
                     });
                     row.detail = format!("{} {fresh}", row.detail);
                 }
+            } else if cause == "through" {
+                // The solid without the blends was pushed through, the
+                // blends carried: the face is not where a plain push puts
+                // it, and a blend whose edges went is gone.
+                row.outcome = "through".into();
+                row.detail = format!("{}{hash_note}", row.detail);
             } else if cause == "carried" && unchanged {
                 // The blend-aware path ran and the blends came through.
                 row.detail = format!("{}{hash_note}", row.detail);
@@ -2023,4 +2115,33 @@ fn a_row_that_falls_from_edited_is_worse() {
             "{was} -> {now}: {text}"
         );
     }
+}
+
+/// The sharp-object lookup names the face it was given points of: here the
+/// top of a plate around a boss, whose first candidate points fall in its
+/// hole or on the corners of the boss's walls.
+#[test]
+fn the_sharp_lookup_finds_a_face_with_a_hole_as_itself() {
+    let models = load_models();
+    let (name, model) = models.iter().find(|(n, _)| n == "square-boss").unwrap();
+    let s = Session::build(model, name);
+    let id = s.doc.live_object_ids()[0];
+    let obj = s.doc.object(id).unwrap();
+    let (top, f) = obj
+        .faces()
+        .iter()
+        .find(|(_, f)| !f.inner_loops.is_empty())
+        .unwrap();
+    // The candidate points of a blended plate top, in the order they come.
+    let points = [
+        [0.0, 0.0, 0.004],
+        [-0.01, -0.01, 0.004],
+        [0.02, 0.02, 0.004],
+    ];
+    let found = face_holding(obj, &points).unwrap();
+    assert_eq!(
+        obj.faces()[found].plane.normal(),
+        f.plane.normal(),
+        "asked for the plate top {top:?}"
+    );
 }

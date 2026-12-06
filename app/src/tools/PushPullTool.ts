@@ -21,6 +21,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { projectRayOntoAxis, applyAffine3x4, transformNormalThroughPose } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { pushPullBlendMessage } from './pushPullBlendErrors'
+import { effectsOf, effectsNoticeText, effectsPreviewText, type BlendEffects } from './fillet/effectsText'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
@@ -279,6 +280,10 @@ export class PushPullTool implements Tool {
   }
 
   private stage: Stage = { kind: 'idle' }
+
+  /** What the push now previewed removes or leaves plain among the
+   *  fillets on its object (shown beside the cursor), or null. */
+  private _effects: BlendEffects | null = null
   private preview: THREE.Group
   private wasmScene: WasmScene
   private onCommit: OnPushPullCommit
@@ -796,7 +801,29 @@ export class PushPullTool implements Tool {
   /** Cursor-side guidance (Tool.hoverHint): the same line the refused
    *  click would toast, shown while the face is merely hovered. */
   hoverHint(): string | null {
+    if (this.stage.kind === 'dragging') return this._effects === null ? null : effectsPreviewText(this._effects)
     return this.stage.kind === 'idle' ? this._hoverRefusal : null
+  }
+
+  /** The fillets the push of a face by `distance` removes or leaves plain,
+   *  from the kernel's preview; null when it touches none. */
+  private _blendEffectsAt(distance: number): BlendEffects | null {
+    if (this.stage.kind !== 'dragging') return null
+    const target = this.stage.target
+    if (target.kind !== 'face') return null
+    if (Math.abs(distance) < 1e-6) return null
+    try {
+      const preview = this.wasmScene.push_pull_blend_preview(target.objectHandle, target.faceHandle, distance)
+      try {
+        const e = effectsOf(preview.removed_blends(), preview.converted_blends(), null)
+        return e.removed.length === 0 && e.converted.length === 0 ? null : e
+      } finally {
+        preview.free()
+      }
+    } catch {
+      // The push has no preview to give; the commit says what it says.
+      return null
+    }
   }
 
   /**
@@ -895,6 +922,7 @@ export class PushPullTool implements Tool {
           : { kind: 'region', sketchHandle: idle.sketch, regionHandle: idle.region, normal: idle.normal, instance: idle.instance }
 
       this.typed = ''
+      this._effects = null
       this.stage = { kind: 'dragging', target, anchor, distance: 0 }
     } else if (this.stage.kind === 'dragging') {
       // Second click: commit with current distance
@@ -1015,6 +1043,7 @@ export class PushPullTool implements Tool {
     this.retype.close()
     this.stage = { kind: 'idle' }
     this.typed = ''
+    this._effects = null
     clearPreview(this.preview)
     this.onMeasurementCb('')
     this.lastSnap = null
@@ -1403,6 +1432,9 @@ export class PushPullTool implements Tool {
           } else {
             this.onCommit(target.objectHandle)
           }
+          const effects = effectsOf(report.removed_blends(), report.converted_blends(), null)
+          const notice = effectsNoticeText(effects)
+          if (notice !== null) this.onToast(notice)
         } finally {
           report.free()
         }
@@ -1450,6 +1482,7 @@ export class PushPullTool implements Tool {
     distance: number,
   ): void {
     clearPreview(this.preview)
+    this._effects = this._blendEffectsAt(distance)
 
     if (Math.abs(distance) < 1e-6) return
 

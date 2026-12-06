@@ -2,7 +2,8 @@
 //! blend succeeds, by bisection on "plan, apply and guard all pass".
 
 use super::plan::PlanFail;
-use super::{BlendError, BlendLimit, BlendProfile, BlendSpec, LimitFeature};
+use super::{BlendError, BlendLimit, BlendProfile, BlendSpec, LimitFeature, Sided};
+use crate::math::Point3;
 use crate::tol;
 use crate::topo::Object;
 
@@ -49,6 +50,45 @@ fn feature(f: PlanFail) -> Result<LimitFeature, BlendError> {
     }
 }
 
+/// The cause an attempt gave for refusing, where it gave one: a hard
+/// refusal, or other geometry in the way. A size failure gives none, nor
+/// does invalid topology ([`BlendError::BlendDegenerate`]), nor a size
+/// that is no size (a refusal naming a limit of zero: the smallest sizes a
+/// search tries can be at or below the merge tolerance).
+fn cause(f: PlanFail) -> Option<BlendError> {
+    match f {
+        PlanFail::Size(_) | PlanFail::Hard(BlendError::BlendDegenerate) => None,
+        PlanFail::Hard(BlendError::RadiusTooLarge { max, .. }) if max <= 0.0 => None,
+        PlanFail::Hard(BlendError::ProfileTooWide { available, .. }) if available <= 0.0 => None,
+        PlanFail::Hard(e) => Some(e),
+        PlanFail::Obstructed(at) => Some(BlendError::Obstructed { at }),
+    }
+}
+
+/// The refusal where no size a limit search tried builds: the first cause
+/// an attempt gave ([`cause`]), else that the edge cannot be blended. A
+/// limit of zero is no answer: it names nothing a user can act on.
+fn nothing_builds(first_cause: Option<BlendError>) -> BlendError {
+    first_cause.unwrap_or(BlendError::UnsupportedEdge)
+}
+
+/// What an attempt at `probe` answered, with a refusal of a radius point
+/// that the search scaled to no size read as a size that is none: the asked
+/// radius points are sizes, so the refusal says nothing about the shape.
+fn scaled_to_no_size(probe: &Sided, r: Result<(), PlanFail>) -> Result<(), PlanFail> {
+    match r {
+        Err(PlanFail::Hard(BlendError::StopOutOfRange))
+            if probe.handles.iter().any(|h| h.radius <= tol::POINT_MERGE) =>
+        {
+            Err(PlanFail::Hard(BlendError::RadiusTooLarge {
+                max: 0.0,
+                limited_by: LimitFeature::Unknown,
+            }))
+        }
+        r => r,
+    }
+}
+
 impl Object {
     /// The largest size (the profile's primary length, at most the spec's)
     /// at which `spec` blends as [`Object::blend_edges`] makes it, and the
@@ -61,19 +101,24 @@ impl Object {
     /// asked size fails on size or obstruction, a hard refusal at a smaller
     /// size is not the answer where any size builds: it counts as too large,
     /// naming no feature, and the search goes on (where none builds, the
-    /// floor's hard refusal stands). Which sizes build need not be one
-    /// interval there (a narrow window of refused sizes can lie below the
-    /// limit), and the size named is the one [`swept_limit`] defines from
-    /// the shape alone, the same whatever size is asked. A hard refusal of
-    /// the asked size itself stands.
+    /// answer is the one given under Errors). Which sizes build need not be
+    /// one interval there (a narrow window of refused sizes can lie below
+    /// the limit), and the size named is the one [`swept_limit_above`] defines
+    /// from the shape alone, the same whatever size is asked. A hard refusal
+    /// of the asked size itself stands.
     ///
     /// # Errors
     /// Any hard refusal of the spec at the asked size (`UnknownEdge`,
-    /// `UnsupportedVertex`, …); `RadiusTooLarge { max: 0, … }` when even a
-    /// vanishing size fails (at a re-solved corner where no size up to the
-    /// asked one builds, the refusal at the smallest size tried, a hard one
-    /// as itself).
+    /// `UnsupportedVertex`, …). Where no size the search tries builds, the
+    /// first cause an attempt gave (a hard refusal other than
+    /// `BlendDegenerate`, or `Obstructed`), else `UnsupportedEdge`: never a
+    /// limit of zero.
     pub fn max_blend_size(&self, spec: &BlendSpec) -> Result<BlendLimit, BlendError> {
+        self.max_blend_size_sided(&Sided::from(spec.clone()))
+    }
+
+    /// [`Object::max_blend_size`] with a stored record's sides.
+    pub(crate) fn max_blend_size_sided(&self, spec: &Sided) -> Result<BlendLimit, BlendError> {
         let limit = self.max_blend_size_facets(spec);
         self.with_rolling(spec, limit, false).0
     }
@@ -92,7 +137,7 @@ impl Object {
     /// saw fail. Also returns whether the swept search widened it.
     pub(crate) fn with_rolling(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
         limit: Result<BlendLimit, BlendError>,
         asked_fails: bool,
     ) -> (Result<BlendLimit, BlendError>, bool) {
@@ -140,7 +185,7 @@ impl Object {
     /// bisections, each a facet attempt and at most one swept one; on an
     /// imported mesh, whose attempts take seconds, one size per octave (the
     /// halving of D-74) and two bisections.
-    pub(crate) fn largest_that_rolls(&self, spec: &BlendSpec, asked_fails: bool) -> Option<f64> {
+    pub(crate) fn largest_that_rolls(&self, spec: &Sided, asked_fails: bool) -> Option<f64> {
         let s0 = spec.profile.size()?;
         let rolls = |s: f64| {
             let probe = spec.at_size(s);
@@ -197,15 +242,49 @@ impl Object {
         Some(lo)
     }
 
+    /// The largest size at which `spec` blends, whatever size it asks:
+    /// [`Object::max_blend_size`] searched down from the spec's size, which
+    /// the caller sets past anything the shape takes. No user asked for
+    /// that size, so a hard refusal of it is a size too large like any
+    /// other (a corner the planners cannot turn there may turn at a smaller
+    /// size). `None` where no size the search tries builds.
+    pub(crate) fn largest_blend_size(&self, spec: &Sided) -> Option<f64> {
+        let s0 = spec.profile.size()?;
+        let facets = self.max_blend_size_asking(spec, false);
+        // A swept round's sizes are scanned only a few octaves below the
+        // size asked, so ask near what the facet planners found.
+        let ask = facets
+            .as_ref()
+            .map_or(s0, |l| (l.max * ROLL_ASK_ABOVE).min(s0));
+        self.with_rolling(&spec.at_size(ask), facets, false)
+            .0
+            .ok()
+            .map(|l| l.max)
+    }
+
     /// [`Object::max_blend_size`] for the facet planners (and the corner
     /// re-solve) alone, without the swept blend's sizes.
-    pub(crate) fn max_blend_size_facets(&self, spec: &BlendSpec) -> Result<BlendLimit, BlendError> {
-        let corners = match spec.profile.size() {
+    pub(crate) fn max_blend_size_facets(&self, spec: &Sided) -> Result<BlendLimit, BlendError> {
+        self.max_blend_size_asking(spec, true)
+    }
+
+    /// [`Object::max_blend_size_facets`]; with `asked` false the spec's size
+    /// is only where the search starts, and a hard refusal of it counts as
+    /// too large.
+    fn max_blend_size_asking(&self, spec: &Sided, asked: bool) -> Result<BlendLimit, BlendError> {
+        let start = spec.profile.size();
+        let heard = |probe: &Sided, r: Result<(), PlanFail>| match r {
+            Err(PlanFail::Hard(_)) if !asked && probe.profile.size() == start => {
+                Err(PlanFail::Size(LimitFeature::Unknown))
+            }
+            r => r,
+        };
+        let corners = match start {
             Some(_) => super::edit::CornerResolve::prepare(self, spec),
             None => None,
         };
         let Some(corners) = corners else {
-            return self.max_blend_size_plain(spec);
+            return self.max_blend_size_plain_hearing(spec, heard);
         };
         let soft = |f: &PlanFail| matches!(f, PlanFail::Size(_) | PlanFail::Obstructed(_));
         // A hard refusal at the asked size stands (it is the commit's), but
@@ -213,13 +292,17 @@ impl Object {
         // depends on the size, so whether the planner can build a corner
         // does as well.
         let window = corners.neighbour_sizes();
-        self.max_size_by(spec, Some(&window), false, |probe| {
+        // The planner's refusal of the corner where an attempt answers with
+        // the re-solve's lack of room instead: still a cause it gave.
+        let planner = std::cell::Cell::new(None);
+        let attempt = |probe: &Sided| {
             let resolved = match corners.run(probe, |o, s| {
                 o.blend_attempt(s)
-                    .map(|(after, report, _)| (after, report))
+                    .map(|((after, report, _), _)| (after, report))
                     .map_err(|(f, _)| f)
             }) {
                 Ok(_) => return Ok(()),
+                Err(f) if super::edit::runs_past_its_end(&f) => return Err(f),
                 Err(f) => f,
             };
             // The commit's fallback; where both fail, the re-solve's
@@ -234,12 +317,24 @@ impl Object {
                     | PlanFail::Obstructed(_)
                         if soft(&resolved) =>
                     {
+                        if let PlanFail::Hard(e) = plain {
+                            planner.set(planner.get().or(Some(e)));
+                        }
                         resolved
                     }
                     _ => plain,
                 }),
             }
-        })
+        };
+        let found = self.max_size_by(spec, Some(&window), false, |probe| {
+            heard(probe, attempt(probe))
+        });
+        match found {
+            Err(BlendError::UnsupportedEdge) => {
+                Err(planner.get().unwrap_or(BlendError::UnsupportedEdge))
+            }
+            found => found,
+        }
     }
 
     /// The largest size below `spec`'s that the facet planners build, where
@@ -253,7 +348,7 @@ impl Object {
     /// costs the same in a preview and a commit (58 attempts at most). `None` when no size tried builds; the feature named is the
     /// last size failure the bisection saw, else the scan's, else
     /// `Unknown`.
-    pub(crate) fn hard_corner_limit(&self, spec: &BlendSpec) -> Option<BlendLimit> {
+    pub(crate) fn hard_corner_limit(&self, spec: &Sided) -> Option<BlendLimit> {
         let s0 = spec.profile.size()?;
         // Facet planners only: an edge outside their catalog plans as a
         // swept blend, whose attempts this search does not make.
@@ -321,21 +416,74 @@ impl Object {
     /// facet planners alone, as the limit always has: an imported mesh's
     /// swept limit is [`Object::swept_refusal`]'s own search (D-74).
     ///
-    /// Where any edge is a swept chain, the search is [`swept_limit`]'s:
+    /// Where any edge is a swept chain, the search is [`swept_limit_above`]'s:
     /// below an asked size that failed on size or obstruction, a hard
     /// refusal at a smaller size is not the answer where any size builds
     /// (it counts as too large, naming no feature, and the search goes on),
     /// and the size named does not depend on the size asked. A hard refusal
     /// of the asked size itself stands.
-    pub(crate) fn max_blend_size_plain(&self, spec: &BlendSpec) -> Result<BlendLimit, BlendError> {
+    pub(crate) fn max_blend_size_plain(&self, spec: &Sided) -> Result<BlendLimit, BlendError> {
+        self.max_blend_size_plain_hearing(spec, |_, r| r)
+    }
+
+    /// [`Object::max_blend_size_plain`], each attempt's answer read through
+    /// `heard`.
+    fn max_blend_size_plain_hearing(
+        &self,
+        spec: &Sided,
+        heard: impl Fn(&Sided, Result<(), PlanFail>) -> Result<(), PlanFail>,
+    ) -> Result<BlendLimit, BlendError> {
         let swept = super::classify::classify(self, spec).is_ok_and(|infos| {
             infos
                 .iter()
                 .any(|i| i.kind == super::classify::EdgeKind::Swept)
         });
         self.max_size_by(spec, None, swept, |probe| {
-            self.blend_once(probe).map(|_| ())
+            heard(probe, self.blend_once(probe).map(|_| ()))
         })
+    }
+
+    /// The diagonal of the object's bounds; `None` for an object with no
+    /// vertices.
+    fn extent(&self) -> Option<f64> {
+        let mut points = self.vertices().values().map(|v| v.position);
+        let first = points.next()?;
+        let (lo, hi) = points.fold((first, first), |(lo, hi), p| {
+            (
+                Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+            )
+        });
+        Some((hi - lo).length())
+    }
+
+    /// The smallest size a limit search from the asked size `s0` goes down
+    /// to: [`tol::BLEND_LIMIT_FLOOR_REL`] of `s0`, or of the object's
+    /// [`Object::extent`] where that is smaller. A size asked far beyond
+    /// the object says nothing about the sizes that fit it.
+    fn search_floor(&self, s0: f64) -> f64 {
+        tol::BLEND_LIMIT_FLOOR_REL * self.extent().map_or(s0, |d| s0.min(d))
+    }
+
+    /// The size a limit search for `spec`, asked at `s0`, starts down from:
+    /// `s0`, unless that is beyond any size the object can hold. A size's
+    /// setback on a face is at least the size times half the angle the edge
+    /// turns through, which is no less than [`tol::NORMAL_DIRECTION`] on an
+    /// edge with two directions to blend between, and a setback fits within
+    /// the object's [`Object::extent`]. Radius points far smaller than the
+    /// size asked raise the bound in proportion, as they may be all the
+    /// blend uses.
+    fn search_top(&self, spec: &Sided, s0: f64) -> f64 {
+        let Some(extent) = self.extent() else {
+            return s0;
+        };
+        let largest = spec.handles.iter().map(|h| h.radius).fold(0.0, f64::max);
+        let ratio = if spec.handles.is_empty() {
+            1.0
+        } else {
+            (s0 / largest).max(1.0)
+        };
+        s0.min(2.0 / tol::NORMAL_DIRECTION * extent * ratio)
     }
 
     /// The limit search over `at` (one attempt at a scaled spec). A hard
@@ -349,13 +497,13 @@ impl Object {
     /// build at a single size below them. So the search scans a fixed set
     /// of sizes from the asked one down (see [`scan_limit`]) and
     /// bisects up from the largest that builds. With `swept` (a spec with a
-    /// swept chain, no window) the search is [`swept_limit`]'s.
+    /// swept chain, no window) the search is [`swept_limit_above`]'s.
     pub(crate) fn max_size_by(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
         window: Option<&[f64]>,
         swept: bool,
-        at: impl Fn(&BlendSpec) -> Result<(), PlanFail>,
+        at: impl Fn(&Sided) -> Result<(), PlanFail>,
     ) -> Result<BlendLimit, BlendError> {
         let Some(s0) = spec.profile.size() else {
             // A bullnose has no size: its radius is half the face's width.
@@ -370,33 +518,36 @@ impl Object {
             });
         };
         SEARCHES.with(|c| c.set(c.get() + 1));
+        let floor = self.search_floor(s0);
+        let top = self.search_top(spec, s0);
         let at = |s: f64| {
             ATTEMPTS.with(|c| c.set(c.get() + 1));
-            at(&spec.at_size(s))
+            let probe = spec.at_size(s);
+            scaled_to_no_size(&probe, at(&probe))
         };
         if swept && window.is_none() {
             let import = self.planarity_tol > tol::PLANE_DIST;
-            return swept_limit(s0, import, &at);
+            return swept_limit_above(s0, top, floor, import, &at);
         }
         // Below the asked size (whose own refusal stands): the feature, or
         // `None` for a hard refusal, which counts as too large (it names no
-        // feature, so it does not replace the one found); where nothing
-        // builds, the hard refusal at the floor stands.
+        // feature, so it does not replace the one found).
         let below = |f: PlanFail| feature(f).ok();
-        let fail_hi = match at(s0) {
+        // `why`: the first cause an attempt gave, for where nothing builds.
+        let (fail_hi, mut why) = match at(s0) {
             Ok(()) => {
                 return Ok(BlendLimit {
                     max: s0,
                     limited_by: LimitFeature::Unknown,
                 });
             }
-            Err(f) => feature(f)?,
+            Err(f) => (feature(f)?, cause(f)),
         };
-        let mut hi = s0;
+        let mut hi = top;
         let mut limited_by = fail_hi;
-        let mut lo = tol::BLEND_LIMIT_FLOOR_REL * s0;
+        let mut lo = floor;
         if let Some(neighbours) = window {
-            let (found, above, by) = scan_limit(s0, neighbours, &at)?;
+            let (found, above, by) = scan_limit(top, floor, neighbours, why, &at)?;
             lo = found;
             hi = above;
             if let Some(l) = by {
@@ -406,19 +557,16 @@ impl Object {
             // A vanishing size can fail on its own (a facet narrower than the
             // merge tolerance), so the floor is no lower bound there: try
             // sizes down from the asked one for one that works.
-            let floor_hard = match f {
-                PlanFail::Hard(e) if e != BlendError::BlendDegenerate => Some(e),
-                _ => None,
-            };
-            let floor = below(f).unwrap_or(LimitFeature::Unknown);
+            why = why.or(cause(f));
             let mut found = None;
-            for s in halvings(s0) {
+            for s in halvings(top, floor) {
                 match at(s) {
                     Ok(()) => {
                         found = Some(s);
                         break;
                     }
                     Err(f) => {
+                        why = why.or(cause(f));
                         hi = s;
                         if let Some(l) = below(f) {
                             limited_by = l;
@@ -427,12 +575,7 @@ impl Object {
                 }
             }
             let Some(s) = found else {
-                // Nothing builds: a corner refused at every size is that
-                // refusal, else too large at any size.
-                return Err(floor_hard.unwrap_or(BlendError::RadiusTooLarge {
-                    max: 0.0,
-                    limited_by: floor,
-                }));
+                return Err(nothing_builds(why));
             };
             lo = s;
         }
@@ -458,24 +601,20 @@ impl Object {
     }
 }
 
-/// The sizes the limit search tries down from the asked `s0` where the
-/// floor fails: [`HALVINGS`] halvings of it, largest first, above the
-/// floor.
-fn halvings(s0: f64) -> Vec<f64> {
-    let floor = tol::BLEND_LIMIT_FLOOR_REL * s0;
+/// The sizes the limit search tries down from `top` ([`Object::search_top`])
+/// where the `floor` fails: halvings of it, largest first, above the floor.
+fn halvings(top: f64, floor: f64) -> Vec<f64> {
     let mut tries: Vec<f64> = Vec::new();
-    let mut s = s0;
-    for _ in 0..HALVINGS {
-        s *= 0.5;
+    let mut s = 0.5 * top;
+    while s > floor && s < top {
         tries.push(s);
+        s *= 0.5;
     }
-    tries.retain(|&t| t < s0 && t > floor);
-    tries.sort_by(|x, y| y.total_cmp(x));
     tries.dedup_by(|x, y| (*x - *y).abs() <= tol::POINT_MERGE);
     tries
 }
 
-/// What one attempt below the asked size says to [`swept_limit`].
+/// What one attempt below the asked size says to [`swept_limit_above`].
 #[derive(Clone, Copy)]
 enum Probe {
     /// The size builds.
@@ -499,8 +638,21 @@ impl Probe {
     }
 }
 
+/// [`swept_limit_above`] with the floor of an object that can hold the
+/// asked size.
+#[cfg(test)]
+fn swept_limit(
+    s0: f64,
+    import: bool,
+    at: &impl Fn(f64) -> Result<(), PlanFail>,
+) -> Result<BlendLimit, BlendError> {
+    swept_limit_above(s0, s0, tol::BLEND_LIMIT_FLOOR_REL * s0, import, at)
+}
+
 /// The limit search on a spec with a swept chain, over `at` (one attempt at
-/// a size), from the asked size `s0`; `import` on an imported mesh.
+/// a size), from the asked size `s0`, searching down from `top` (`s0`, or
+/// less where `s0` is beyond any size the object can hold:
+/// [`Object::search_top`]); `import` on an imported mesh.
 ///
 /// Which sizes build is not one interval from zero there. On a rim whose
 /// chamfer meets the corner of a facet at its end, sizes build, then a
@@ -528,48 +680,45 @@ impl Probe {
 ///    saw build.
 ///
 /// A refusal below `s0` is never the answer where some size builds. Where
-/// none does, the floor's hard refusal stands (the corner cannot be built
-/// at any size, as the facet planners' search answers), else too large at
-/// any size (`RadiusTooLarge { max: 0 }`, the floor's feature where it
-/// failed on size).
+/// none does, the answer is the first cause an attempt gave, else
+/// `UnsupportedEdge` ([`nothing_builds`]), as the facet planners' search
+/// answers.
 ///
 /// Natively both bisections stop within [`tol::POINT_MERGE`], so from any
 /// asked size the answer is the same to within it. Steps 1 and 2 make at
-/// most 2 + [`HALVINGS`] + [`BISECTIONS`] attempts (the asked size, the
-/// floor, the scan, the bisection), as the search always could; step 3 at
+/// most 2 attempts (the asked size, the floor), the halving scan (19 sizes
+/// where the object can hold the asked size, one more per octave beyond)
+/// and [`BISECTIONS`]; step 3 at
 /// most [`HARD_SCAN_OCTAVES`] times [`HARD_SCAN_PER_OCTAVE`] sizes and
 /// [`BISECTIONS`] more. On an imported mesh, whose attempts take seconds,
 /// step 3 tries one size per octave and bisects to within
 /// [`super::SWEPT_LIMIT_PRECISION`] of the size, as
 /// [`Object::largest_that_rolls`] rations its own.
-fn swept_limit(
+fn swept_limit_above(
     s0: f64,
+    top: f64,
+    floor: f64,
     import: bool,
     at: &impl Fn(f64) -> Result<(), PlanFail>,
 ) -> Result<BlendLimit, BlendError> {
-    let mut limited_by = match at(s0) {
+    let (mut limited_by, mut why) = match at(s0) {
         Ok(()) => {
             return Ok(BlendLimit {
                 max: s0,
                 limited_by: LimitFeature::Unknown,
             });
         }
-        Err(f) => feature(f)?,
+        Err(f) => (feature(f)?, cause(f)),
     };
-    let floor = tol::BLEND_LIMIT_FLOOR_REL * s0;
-    // `hi` the smallest size seen to fail on size (the asked one to start
-    // with), `below` the largest size under it seen not to, `built` the
+    // `hi` the smallest size seen to fail on size (`top` to start with), `below` the largest size under it seen not to, `built` the
     // largest seen to build and whether `below` is that one.
-    let mut hi = s0;
+    let mut hi = top;
     let (mut below, mut built, mut top_builds);
     let at_floor = at(floor);
-    let floor_hard = match at_floor {
-        Err(PlanFail::Hard(e)) if e != BlendError::BlendDegenerate => Some(e),
-        _ => None,
-    };
+    why = why.or(at_floor.err().and_then(cause));
     match Probe::of(at_floor) {
         Probe::Builds => (below, built, top_builds) = (floor, floor, true),
-        first => {
+        _ => {
             // A vanishing size can fail on its own (a facet narrower than
             // the merge tolerance), so the floor is no lower bound there:
             // sizes down from the asked one, to the first that builds. A
@@ -577,8 +726,10 @@ fn swept_limit(
             // refusal does (not past the size limit).
             let mut under: Option<f64> = None;
             let mut found = None;
-            for s in halvings(s0) {
-                match Probe::of(at(s)) {
+            for s in halvings(top, floor) {
+                let answer = at(s);
+                why = why.or(answer.err().and_then(cause));
+                match Probe::of(answer) {
                     Probe::Builds => {
                         found = Some(s);
                         break;
@@ -593,13 +744,7 @@ fn swept_limit(
                 }
             }
             let Some(s) = found else {
-                return Err(floor_hard.unwrap_or(BlendError::RadiusTooLarge {
-                    max: 0.0,
-                    limited_by: match first {
-                        Probe::TooLarge(l) => l,
-                        _ => LimitFeature::Unknown,
-                    },
-                }));
+                return Err(nothing_builds(why));
             };
             (below, built) = (under.unwrap_or(s), s);
             top_builds = under.is_none();
@@ -681,12 +826,14 @@ fn swept_limit(
 /// neighbour's size and a little above it (an equal-size merge builds at
 /// that one size). Returns the size found, the failing size just above it
 /// (where the bisection starts) and that failure's feature. Where nothing
-/// builds, the refusal at the smallest size tried: a hard refusal (the
-/// corner cannot be built at any size) as itself, else `RadiusTooLarge {
-/// max: 0 }`.
+/// builds, the first cause an attempt gave, `asked` (the asked size's own)
+/// before the scan's from the top down, else `UnsupportedEdge`
+/// ([`nothing_builds`]).
 fn scan_limit(
     s0: f64,
+    floor: f64,
     neighbours: &[f64],
+    asked: Option<BlendError>,
     at: &impl Fn(f64) -> Result<(), PlanFail>,
 ) -> Result<(f64, f64, Option<LimitFeature>), BlendError> {
     let mut sizes: Vec<f64> = Vec::new();
@@ -696,20 +843,20 @@ fn scan_limit(
         sizes.extend((0..SCAN_PER_OCTAVE).map(|k| top - step * k as f64));
         top *= 0.5;
     }
-    while top > tol::BLEND_LIMIT_FLOOR_REL * s0 {
+    while top > floor {
         sizes.push(top);
         top *= 0.5;
     }
-    sizes.push(tol::BLEND_LIMIT_FLOOR_REL * s0);
+    sizes.push(floor);
     for &n in neighbours {
         sizes.extend(NEIGHBOUR_MULTIPLES.iter().map(|k| n * k));
     }
-    sizes.retain(|&t| t < s0 && t >= tol::BLEND_LIMIT_FLOOR_REL * s0);
+    sizes.retain(|&t| t < s0 && t >= floor);
     sizes.sort_by(|x, y| y.total_cmp(x));
     sizes.dedup_by(|x, y| (*x - *y).abs() <= tol::POINT_MERGE);
     let mut above = s0;
     let mut by = None;
-    let mut last = None;
+    let mut why = asked;
     for s in sizes {
         match at(s) {
             Ok(()) => return Ok((s, above, by)),
@@ -718,24 +865,16 @@ fn scan_limit(
                 if let Ok(l) = feature(f) {
                     by = Some(l);
                 }
-                last = Some(f);
+                why = why.or(cause(f));
             }
         }
     }
-    Err(match last {
-        Some(PlanFail::Hard(e)) if e != BlendError::BlendDegenerate => e,
-        Some(f) => BlendError::RadiusTooLarge {
-            max: 0.0,
-            limited_by: feature(f).unwrap_or(LimitFeature::Unknown),
-        },
-        None => BlendError::RadiusTooLarge {
-            max: 0.0,
-            limited_by: LimitFeature::Unknown,
-        },
-    })
+    Err(nothing_builds(why))
 }
 
-/// Halvings of the asked size the limit search tries where the floor fails.
+/// The halvings the limit search makes at most where the object can hold
+/// the asked size (it stops at the floor).
+#[cfg(test)]
 const HALVINGS: usize = 20;
 /// Bisection steps of the limit search, at most (it stops within
 /// [`tol::POINT_MERGE`]).
@@ -756,6 +895,10 @@ const HARD_SCAN_OCTAVES: usize = 3;
 const HARD_SCAN_PER_OCTAVE: usize = 16;
 /// Halvings of the gap after the first size that builds.
 const HARD_BISECTIONS: usize = 10;
+
+/// How far above the facet planners' limit [`Object::largest_blend_size`]
+/// looks for a larger size that rolls.
+const ROLL_ASK_ABOVE: f64 = 8.0;
 
 /// The octaves below the asked size [`Object::largest_that_rolls`] scans.
 const ROLL_SCAN_OCTAVES: usize = 4;
@@ -1033,10 +1176,306 @@ mod tests {
             handles: Vec::new(),
         };
         let before = super::limit_probes_for_test();
-        let limit = hull.hard_corner_limit(&spec).expect("a size builds");
+        let limit = hull
+            .hard_corner_limit(&spec.clone().into())
+            .expect("a size builds");
         let used = super::limit_probes_for_test() - before;
         assert!(used <= 58, "{used}");
         assert!((limit.max - 0.01426).abs() < 3e-4, "{}", limit.max);
         assert_eq!(limit.limited_by, LimitFeature::ShortEdge);
+    }
+}
+
+#[cfg(test)]
+mod nothing_builds_tests {
+    //! Where no size builds, each of the three limit searches answers with
+    //! the cause an attempt gave, else that the edge cannot be blended: never
+    //! with a limit of zero.
+
+    use crate::blend::plan::PlanFail;
+    use crate::blend::{BlendError, BlendProfile, BlendSpec, LimitFeature};
+    use crate::math::Point3;
+    use crate::tol;
+    use crate::topo::Object;
+
+    /// The three searches [`Object::max_size_by`] runs: the facet planners',
+    /// the swept blend's and the corner re-solve's scan.
+    const SEARCHES: [(&str, Option<&[f64]>, bool); 3] = [
+        ("facet", None, false),
+        ("swept", None, true),
+        ("re-solve", Some(&[0.4e-3]), false),
+    ];
+
+    /// Asked sizes about 1 mm, up to which the floor of a search is itself
+    /// no size, and above it.
+    const ASKED: [f64; 3] = [0.5e-3, 1e-3, 5e-3];
+
+    fn solid() -> Object {
+        let p = |x: f64, y: f64, z: f64| Point3::new(x, y, z);
+        Object::from_polygons(
+            &[
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            &[vec![0, 2, 1], vec![0, 1, 3], vec![0, 3, 2], vec![1, 2, 3]],
+        )
+        .unwrap()
+    }
+
+    /// Every search from every asked size, over `below` for the sizes under
+    /// the asked one (which fails on size as asked). A size at or under the
+    /// merge tolerance answers as the classification does.
+    fn answers(below: impl Fn(f64, f64) -> PlanFail) -> Vec<(String, String)> {
+        let obj = solid();
+        let mut out = Vec::new();
+        for (name, window, swept) in SEARCHES {
+            for s0 in ASKED {
+                let spec = BlendSpec {
+                    edges: Vec::new(),
+                    profile: BlendProfile::Round {
+                        radius: s0,
+                        segments: 6,
+                    },
+                    primary: None,
+                    corners: Default::default(),
+                    stops: None,
+                    handles: Vec::new(),
+                };
+                let got = obj.max_size_by(&spec.clone().into(), window, swept, |probe| {
+                    let s = probe.profile.size().unwrap();
+                    Err(if s <= tol::POINT_MERGE {
+                        PlanFail::Hard(BlendError::RadiusTooLarge {
+                            max: 0.0,
+                            limited_by: LimitFeature::Unknown,
+                        })
+                    } else if s >= s0 {
+                        PlanFail::Size(LimitFeature::AdjacentFace)
+                    } else {
+                        below(s, s0)
+                    })
+                });
+                out.push((format!("{name} search, asked {s0}"), format!("{got:?}")));
+            }
+        }
+        out
+    }
+
+    fn assert_all(got: Vec<(String, String)>, want: BlendError) {
+        let want = format!("{:?}", Result::<crate::blend::BlendLimit, _>::Err(want));
+        let wrong: Vec<String> = got
+            .into_iter()
+            .filter(|(_, answer)| *answer != want)
+            .map(|(what, answer)| format!("{what}: {answer}"))
+            .collect();
+        assert!(wrong.is_empty(), "wanted {want}:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn where_every_smaller_size_is_too_large_the_edge_cannot_be_blended() {
+        for fail in [
+            PlanFail::Size(LimitFeature::FacetWidth),
+            PlanFail::Size(LimitFeature::AdjacentFace),
+        ] {
+            assert_all(answers(|_, _| fail), BlendError::UnsupportedEdge);
+        }
+    }
+
+    #[test]
+    fn invalid_topology_below_the_asked_size_is_not_the_cause() {
+        assert_all(
+            answers(|_, _| PlanFail::Hard(BlendError::BlendDegenerate)),
+            BlendError::UnsupportedEdge,
+        );
+        // Mixed with sizes that are merely too large.
+        assert_all(
+            answers(|s, s0| {
+                if s < s0 / 8.0 {
+                    PlanFail::Hard(BlendError::BlendDegenerate)
+                } else {
+                    PlanFail::Size(LimitFeature::FacetWidth)
+                }
+            }),
+            BlendError::UnsupportedEdge,
+        );
+    }
+
+    #[test]
+    fn the_cause_an_attempt_gave_is_the_answer_wherever_it_was_seen() {
+        let cause = BlendError::UnsupportedVertex {
+            at: Point3::new(1.0, 2.0, 3.0),
+        };
+        // Only in a band of sizes well below the asked one and well above
+        // the floor, with sizes too large above it and invalid topology and
+        // sizes that are none under it.
+        assert_all(
+            answers(|s, s0| {
+                if s > s0 / 4.0 {
+                    PlanFail::Size(LimitFeature::AdjacentFace)
+                } else if s > s0 / 32.0 {
+                    PlanFail::Hard(cause)
+                } else {
+                    PlanFail::Hard(BlendError::BlendDegenerate)
+                }
+            }),
+            cause,
+        );
+        // Everywhere below the asked size.
+        assert_all(answers(|_, _| PlanFail::Hard(cause)), cause);
+    }
+}
+
+#[cfg(test)]
+mod search_cost_tests {
+    //! A size asked far beyond an object costs a search no more than one
+    //! somewhat beyond it.
+
+    use crate::blend::plan::PlanFail;
+    use crate::blend::{BlendError, BlendProfile, BlendSpec, LimitFeature};
+    use crate::math::Point3;
+    use crate::tol;
+    use crate::topo::Object;
+    use std::cell::Cell;
+
+    const SEARCHES: [(&str, Option<&[f64]>, bool); 3] = [
+        ("facet", None, false),
+        ("swept", None, true),
+        ("re-solve", Some(&[0.4]), false),
+    ];
+
+    fn solid() -> Object {
+        let p = |x: f64, y: f64, z: f64| Point3::new(x, y, z);
+        Object::from_polygons(
+            &[
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            &[vec![0, 2, 1], vec![0, 1, 3], vec![0, 3, 2], vec![1, 2, 3]],
+        )
+        .unwrap()
+    }
+
+    fn spec(radius: f64) -> BlendSpec {
+        BlendSpec {
+            edges: Vec::new(),
+            profile: BlendProfile::Round {
+                radius,
+                segments: 6,
+            },
+            primary: None,
+            corners: Default::default(),
+            stops: None,
+            handles: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_absurd_size_is_searched_from_the_objects_extent() {
+        let obj = solid();
+        let mut wrong = Vec::new();
+        for (name, window, swept) in SEARCHES {
+            // Sizes up to `fits` build: a plain fit, and one far beyond
+            // the object's extent, as a nearly flat edge takes.
+            for fits in [0.5, 1000.0] {
+                for s0 in [1e30, 1e300] {
+                    let n = Cell::new(0);
+                    let got = obj.max_size_by(&spec(s0).into(), window, swept, |probe| {
+                        n.set(n.get() + 1);
+                        if probe.profile.size().unwrap() <= fits {
+                            Ok(())
+                        } else {
+                            Err(PlanFail::Size(LimitFeature::AdjacentFace))
+                        }
+                    });
+                    let good = got.as_ref().is_ok_and(|l| {
+                        (l.max - fits).abs() <= 1e-6 * fits
+                            && l.limited_by == LimitFeature::AdjacentFace
+                    });
+                    if !good || n.get() > 250 {
+                        wrong.push(format!(
+                            "{name}, {fits} fits, asked {s0}: {got:?} in {}",
+                            n.get()
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// An object with no extent has no size to search below the asked one.
+    #[test]
+    fn an_object_with_no_extent_is_not_searched_down_to_nothing() {
+        let mut obj = solid();
+        for v in obj.vertices.values_mut() {
+            v.position = Point3::new(1.0, 2.0, 3.0);
+        }
+        let mut wrong = Vec::new();
+        for (name, window, swept) in SEARCHES {
+            let n = Cell::new(0);
+            let got = obj.max_size_by(&spec(0.01).into(), window, swept, |probe| {
+                n.set(n.get() + 1);
+                Err(if probe.profile.size().unwrap() <= tol::POINT_MERGE {
+                    PlanFail::Hard(BlendError::BlendDegenerate)
+                } else {
+                    PlanFail::Size(LimitFeature::AdjacentFace)
+                })
+            });
+            if got != Err(BlendError::UnsupportedEdge) || n.get() > 10 {
+                wrong.push(format!("{name}: {got:?} in {}", n.get()));
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod scaled_radius_point_tests {
+    use crate::blend::plan::PlanFail;
+    use crate::blend::{BlendError, BlendProfile, BlendSpec, LimitFeature, RadiusHandle};
+    use crate::math::Point3;
+    use crate::tol;
+    use crate::topo::Object;
+
+    /// A search's smallest sizes scale a spec's radius points to no size,
+    /// which the planner refuses as out of range: no cause of the user's.
+    #[test]
+    fn a_radius_point_scaled_to_no_size_is_not_the_cause() {
+        let p = |x: f64, y: f64, z: f64| Point3::new(x, y, z);
+        let solid = Object::from_polygons(
+            &[
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            &[vec![0, 2, 1], vec![0, 1, 3], vec![0, 3, 2], vec![1, 2, 3]],
+        )
+        .unwrap();
+        let spec = BlendSpec {
+            edges: Vec::new(),
+            profile: BlendProfile::Round {
+                radius: 5e-3,
+                segments: 6,
+            },
+            primary: None,
+            corners: Default::default(),
+            stops: None,
+            handles: vec![RadiusHandle {
+                at: 0.0,
+                radius: 0.5e-3,
+            }],
+        };
+        let got = solid.max_size_by(&spec.clone().into(), None, false, |probe| {
+            Err(if probe.handles[0].radius <= tol::POINT_MERGE {
+                PlanFail::Hard(BlendError::StopOutOfRange)
+            } else {
+                PlanFail::Size(LimitFeature::AdjacentFace)
+            })
+        });
+        assert_eq!(got, Err(BlendError::UnsupportedEdge));
     }
 }

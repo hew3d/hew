@@ -12,18 +12,44 @@ import { FilletGrips } from '../filletGrips'
 import { FilletLabels } from '../filletLabels'
 import { type Hover, type PickOptions } from '../filletPick'
 import type { Pick, Stage, RetypeSpec, FilletHooks, FilletOptions } from './types'
-import { MIN_COMMIT_MOVE_PX } from './constants'
+import { INLINE_PROBE_EDGES, MIN_COMMIT_MOVE_PX } from './constants'
+import { ChainPlans } from './chains'
 import { SyncBlendPreviewer, type BlendPreviewer } from './previewer'
 import type { PickStage } from './pick'
 import type { SizeStage } from './size'
 import type { PreviewStage } from './preview'
 import type { CommitStage } from './commit'
-import type { EditStageOps } from './edit'
+import { editSizeLabel, type EditStageOps } from './edit'
+import { effectsPreviewText, type BlendEffects } from './effectsText'
 
 export class FilletContext {
   stage: Stage = { kind: 'idle' }
 
-  hover: Hover = { kind: 'none' }
+  /** What is under the idle pointer, in the document as it was when it was
+   *  resolved (`hoverAt`, see `dropStaleHover`). */
+  private hovered: Hover = { kind: 'none' }
+  private hoverAt = ''
+
+  get hover(): Hover {
+    return this.hovered
+  }
+
+  set hover(h: Hover) {
+    this.hovered = h
+    this.hoverAt = h.kind === 'none' ? '' : this.historyToken()
+  }
+
+  /** Whether something is hovered that was resolved in an earlier state of
+   *  the document. */
+  hoverIsStale(): boolean {
+    return this.hovered.kind !== 'none' && this.hoverAt !== this.historyToken()
+  }
+
+  /** Lets go of a hover the document has moved on from: its object and edges
+   *  may be gone, so nothing may be asked about them. */
+  dropStaleHover(): void {
+    if (this.hoverIsStale()) this.hover = { kind: 'none' }
+  }
 
   collected: Pick[] = []
   statusLine: string | null = null
@@ -53,6 +79,8 @@ export class FilletContext {
   /** The size the armed preview was held to by a limit, in world units, or
    *  null when it drew the size asked for. */
   clampedHeadline: number | null = null
+  /** What set that limit, as the kernel names it. */
+  clampedBy = 'unknown'
 
   worldPerPixel: ((dist: number) => number) | null = null
 
@@ -90,6 +118,10 @@ export class FilletContext {
 
   readonly now: () => number
 
+  readonly defer: (cb: () => void, ms: number) => () => void
+
+  readonly inlineProbeEdges: number
+
   /** Objects whose previews are too slow to follow the pointer. */
   readonly slowObjects = new Set<bigint>()
 
@@ -97,12 +129,29 @@ export class FilletContext {
    *  other target has something to say). */
   slowSkipped = false
 
+  /** What the preview now drawn removes or converts, by object: the words
+   *  beside the cursor (`effectsHint`). Cleared with the drawing. */
+  readonly effects = new Map<bigint, BlendEffects>()
+
+  /** The words beside the cursor for the preview now up, or null. */
+  effectsHint(): string | null {
+    const all = [...this.effects.values()]
+    if (all.length === 0) return null
+    return effectsPreviewText({
+      removed: all.flatMap((e) => e.removed),
+      converted: all.flatMap((e) => e.converted),
+      ownConverted: all.some((e) => e.ownConverted),
+    })
+  }
+
   /** The retype window's (or the collected arming's) typed buffer, idle. */
   retypeTyped = ''
   ctrlHeld = false
 
   readonly previewGroup: THREE.Group
   readonly wasmScene: WasmScene
+  /** Which edges each pick blends at a size. */
+  readonly plans: ChainPlans
   readonly hooks: FilletHooks
   /** The only path to the kernel's preview answers. */
   readonly previewer: BlendPreviewer
@@ -122,11 +171,19 @@ export class FilletContext {
 
   constructor(wasmScene: WasmScene, previewGroup: THREE.Group, hooks: FilletHooks, opts: FilletOptions = {}) {
     this.wasmScene = wasmScene
+    this.plans = new ChainPlans(wasmScene, () => this.historyToken())
     this.previewGroup = previewGroup
     this.hooks = hooks
     this.retype = new RetypeWindow(wasmScene)
     this.schedule = opts.schedule ?? ((cb) => { requestAnimationFrame(() => cb()) })
     this.now = opts.now ?? (() => performance.now())
+    this.defer =
+      opts.defer ??
+      ((cb, ms) => {
+        const id = setTimeout(cb, ms)
+        return () => clearTimeout(id)
+      })
+    this.inlineProbeEdges = opts.inlineProbeEdges ?? INLINE_PROBE_EDGES
     this.previewer = opts.previewer ?? new SyncBlendPreviewer(wasmScene, this.now)
     this.root.name = 'FilletPreview'
     this.previewGroup.add(this.root)
@@ -143,6 +200,9 @@ export class FilletContext {
 
   heldGripLabel(): string | null {
     const s = this.stage
+    // An edited blend names its size by its own kind, whatever profile the
+    // next pick would use.
+    if (s.kind === 'edit') return editSizeLabel(s)
     if (s.kind !== 'armed' || s.active.kind === 'radius') return null
     switch (s.active.kind) {
       case 'stop':
@@ -158,7 +218,7 @@ export class FilletContext {
   /** The document state the notes on changed blends belong to: any commit,
    *  undo, redo or replaced document gives another. Empty when the scene
    *  cannot say (the notes then last until `dropBlendNotes`). */
-  private historyToken(): string {
+  historyToken(): string {
     try {
       return `${this.wasmScene.history_generation()}:${this.wasmScene.document_epoch()}`
     } catch {
@@ -200,6 +260,15 @@ export class FilletContext {
 
   pickOptions(): PickOptions {
     return { noPropagate: this.ctrlHeld, worldPerPixel: this.worldPerPixel }
+  }
+
+  /** `dispatchPointerDown` for the click that finished a pick or an edit:
+   *  what the finish said stays in the status bar. */
+  dispatchKeepingNote(snap: Snap | null, ray: Ray): void {
+    const { note, noteRay } = this
+    this.dispatchPointerDown(snap, ray)
+    this.note = note
+    this.noteRay = noteRay
   }
 
   movedEnough(armedAt: [number, number] | null, minPx = MIN_COMMIT_MOVE_PX): boolean {

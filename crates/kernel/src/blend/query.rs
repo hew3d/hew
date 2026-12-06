@@ -14,6 +14,17 @@ use crate::surface::EdgeSmoothness;
 use crate::tol;
 use crate::topo::{Object, SurfaceRef};
 
+/// One chain a pick can take, and how large a blend on it can be.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PickCandidate {
+    /// The edges to blend, as [`crate::BlendSpec::edges`].
+    pub edges: Vec<EdgeId>,
+    /// The largest size at which the chain blends. `None` where the pick has
+    /// only this chain and no limit was searched for it
+    /// ([`Object::max_blend_size`] answers).
+    pub max: Option<f64>,
+}
+
 /// The geometry of one interior edge as the blend engine reads it, with
 /// side A the face of `edge.half_edge`.
 pub(crate) struct EdgeFrame {
@@ -293,9 +304,11 @@ impl Object {
     /// edge there separates the same pair. With `propagate`, the walk also
     /// continues along a tangent chain (§4.2): at a stop vertex where exactly
     /// one other sharp edge shares a logical face with the current one,
-    /// every other edge there is smooth, and the two side faces meet
-    /// smoothly (a tangent or seam edge between them at the vertex, or one
-    /// logical face). No angle tolerance is involved.
+    /// every other edge there is smooth, that edge has the current one's
+    /// convexity, and the two side faces meet smoothly (a tangent or seam
+    /// edge between them at the vertex, or one logical face). A tangent
+    /// chain therefore never passes from an inside edge to an outside one.
+    /// No angle tolerance is involved.
     ///
     /// Ordered from one end to the other; a closed chain starts at its lowest
     /// `EdgeId`. Empty if `edge` is not sharp. The walk is bounded by the
@@ -803,6 +816,12 @@ impl<'a> ChainQuery<'a> {
             return None;
         }
         let next = sharing[0];
+        // Where a chain truly continues smoothly both side faces carry on,
+        // so the fold cannot change direction. A change is a cusp, such as
+        // the outline of a round's flat end meeting the edge it ran out on.
+        if obj.edge_convexity(next) != obj.edge_convexity(cur) {
+            return None;
+        }
         let (ga, gb) = obj.edge_faces(next)?;
         // The logical face the two edges share, and the side face of
         // each that is not it.
@@ -833,6 +852,7 @@ impl<'a> ChainQuery<'a> {
         from: EdgeId,
         through: VertexId,
         propagate: bool,
+        stop: &dyn Fn(EdgeId) -> bool,
     ) -> (Vec<EdgeId>, bool) {
         let bound = self.obj.edges().len();
         let mut out = Vec::new();
@@ -844,6 +864,9 @@ impl<'a> ChainQuery<'a> {
             };
             if next == edge {
                 return (out, true);
+            }
+            if stop(next) {
+                return (out, false);
             }
             if !taken.insert(Tally(next)) {
                 return (out, false);
@@ -858,11 +881,22 @@ impl<'a> ChainQuery<'a> {
 
     /// [`Object::logical_edge`] on this query's shared state.
     pub(crate) fn logical_edge(&mut self, edge: EdgeId, propagate: bool) -> Vec<EdgeId> {
+        self.logical_edge_short_of(edge, propagate, &|_| false)
+    }
+
+    /// [`ChainQuery::logical_edge`] that ends each way before the first
+    /// edge `stop` holds.
+    pub(crate) fn logical_edge_short_of(
+        &mut self,
+        edge: EdgeId,
+        propagate: bool,
+        stop: &dyn Fn(EdgeId) -> bool,
+    ) -> Vec<EdgeId> {
         if self.obj.edge_convexity(edge).is_none() {
             return Vec::new();
         }
         let (p, q) = self.ends(edge);
-        let (fwd, closed) = self.walk(edge, edge, q, propagate);
+        let (fwd, closed) = self.walk(edge, edge, q, propagate, stop);
         if closed {
             let mut ring = vec![edge];
             ring.extend(fwd);
@@ -870,7 +904,7 @@ impl<'a> ChainQuery<'a> {
             ring.rotate_left(k);
             return ring;
         }
-        let (back, _) = self.walk(edge, edge, p, propagate);
+        let (back, _) = self.walk(edge, edge, p, propagate, stop);
         let mut out: Vec<EdgeId> = back.into_iter().rev().collect();
         out.push(edge);
         out.extend(fwd);

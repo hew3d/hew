@@ -4557,6 +4557,8 @@ pub(crate) fn blend_records_from_dtos(
                     .collect(),
                 profile: dto.spec.profile.clone(),
                 primary,
+                // Read from `objects[].blend_sides` once the model is built.
+                sides: None,
                 corners: dto.spec.corners,
                 stops: dto.spec.stops,
                 handles: dto.spec.handles.clone(),

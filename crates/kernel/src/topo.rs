@@ -893,6 +893,125 @@ impl Object {
         )
     }
 
+    /// Test support only: the same solid stored differently. Edges, faces,
+    /// loops and half-edges are numbered anew in an order the seed
+    /// shuffles, and about half the edges, again chosen by the seed, have
+    /// their two half-edges stored the other way round. No position, loop
+    /// order, mark, tag or record changes, so every geometric question has
+    /// the answer it had. Vertices keep their ids. Executable specs use it
+    /// to find answers that depend on how an object happens to be stored.
+    #[doc(hidden)]
+    pub fn renumbered_for_test(&self, seed: u64) -> Object {
+        // SplitMix64.
+        let mut state = seed;
+        let mut next = move || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        fn moved<K: slotmap::Key, V: Clone>(
+            table: &SlotMap<K, V>,
+            next: &mut impl FnMut() -> u64,
+        ) -> (SlotMap<K, V>, slotmap::SecondaryMap<K, K>) {
+            let mut order: Vec<K> = table.keys().collect();
+            for i in (1..order.len()).rev() {
+                order.swap(i, (next() % (i as u64 + 1)) as usize);
+            }
+            let mut out = SlotMap::with_key();
+            let mut map = slotmap::SecondaryMap::new();
+            for old in order {
+                map.insert(old, out.insert(table[old].clone()));
+            }
+            (out, map)
+        }
+        let (mut edges, edge) = moved(&self.edges, &mut next);
+        let (mut faces, face) = moved(&self.faces, &mut next);
+        let (mut loops, lp) = moved(&self.loops, &mut next);
+        let (mut half_edges, he) = moved(&self.half_edges, &mut next);
+        let mut vertices = (*self.vertices).clone();
+        let mut shells = (*self.shells).clone();
+        for v in vertices.values_mut() {
+            v.outgoing = he[v.outgoing];
+        }
+        for h in half_edges.values_mut() {
+            h.twin = h.twin.map(|t| he[t]);
+            h.next = he[h.next];
+            h.prev = he[h.prev];
+            h.edge = edge[h.edge];
+            h.loop_id = lp[h.loop_id];
+        }
+        // In the new numbering's order, so the choice follows the seed
+        // alone.
+        for e in edges.values_mut() {
+            e.half_edge = he[e.half_edge];
+            e.twin_half_edge = e.twin_half_edge.map(|t| he[t]);
+            if next() & 1 == 1
+                && let Some(t) = e.twin_half_edge
+            {
+                e.twin_half_edge = Some(e.half_edge);
+                e.half_edge = t;
+            }
+        }
+        for l in loops.values_mut() {
+            l.face = face[l.face];
+            l.first_half_edge = he[l.first_half_edge];
+        }
+        for f in faces.values_mut() {
+            f.outer_loop = lp[f.outer_loop];
+            for l in &mut f.inner_loops {
+                *l = lp[*l];
+            }
+        }
+        for s in shells.values_mut() {
+            for f in &mut s.faces {
+                *f = face[*f];
+            }
+        }
+        let mut out = self.clone();
+        out.vertices = Shared::new(vertices);
+        out.half_edges = Shared::new(half_edges);
+        out.edges = Shared::new(edges);
+        out.loops = Shared::new(loops);
+        out.faces = Shared::new(faces);
+        out.shells = Shared::new(shells);
+        out
+    }
+
+    /// Test support only: the same solid with each vertex listing another
+    /// of its half-edges as its outgoing one, chosen by the seed. Nothing
+    /// else changes. Which half-edge a vertex lists is storage, and a walk
+    /// round the vertex starts there; [`Object::renumbered_for_test`] keeps
+    /// the choice, so this is the way to vary it.
+    #[doc(hidden)]
+    pub fn repointed_vertices_for_test(&self, seed: u64) -> Object {
+        // SplitMix64.
+        let mut state = seed;
+        let mut next = move || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        let mut vertices = (*self.vertices).clone();
+        for (id, v) in vertices.iter_mut() {
+            let leaving: Vec<HalfEdgeId> = self
+                .half_edges
+                .iter()
+                .filter(|(_, h)| h.origin == id)
+                .map(|(h, _)| h)
+                .collect();
+            if !leaving.is_empty() {
+                v.outgoing = leaving[(next() % leaving.len() as u64) as usize];
+            }
+        }
+        let mut out = self.clone();
+        out.vertices = Shared::new(vertices);
+        out
+    }
+
     /// Test support only: overwrites a face's analytic surface claim,
     /// bypassing every invariant (the validator, map-or-drop, stamping
     /// checks). Never call from product code; executable specs use it to

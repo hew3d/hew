@@ -551,7 +551,7 @@ fn chamfer_verticals_over(rim: BlendProfile, asked: f64) -> (Document, ObjectId,
 }
 
 /// Chamfered verticals over a rounded rim build only from about twice the
-/// rim's size (0.4025..0.4975 over a 0.2 rim, 0.1025..0.4975 over 0.05):
+/// rim's size (0.4025..0.4975 over a 0.2 rim, 0.1..0.4975 over 0.05):
 /// the limit search finds that window from any asked size, and where no
 /// size up to the asked one builds, the refusal is the planner's
 /// `UnsupportedVertex`, as the commit's is, not "too large, at most 0".
@@ -561,7 +561,7 @@ fn the_limit_finds_a_window_well_above_the_neighbours_size() {
         (0.2, 2.0, Some(0.4975)),
         (0.2, 0.3, None),
         (0.05, 2.0, Some(0.4975)),
-        (0.05, 0.1, None),
+        (0.05, 0.099, None),
     ] {
         let (doc, o, spec) = chamfer_verticals_over(
             BlendProfile::Round {
@@ -612,6 +612,68 @@ fn the_limit_finds_a_window_well_above_the_neighbours_size() {
         doc.object(o).unwrap().max_blend_size(&spec).unwrap().max,
         0.3
     );
+}
+
+/// The volume of the unit box with its top rim rounded at `rim` in six
+/// segments and its four verticals then cut by chamfer planes of setback
+/// `size`, at least twice `rim`. At depth `d` into the rim's section the
+/// square is inset by `d` and each corner loses a right triangle of legs
+/// `size - 2d`; `d` and the height are linear along each facet, so
+/// Simpson's rule is exact on each.
+fn clipped_rim_volume(rim: f64, size: f64) -> f64 {
+    let area = |d: f64| (1.0 - 2.0 * d).powi(2) - 2.0 * (size - 2.0 * d).powi(2);
+    let at = |i: u32| {
+        let t = std::f64::consts::FRAC_PI_2 * f64::from(i) / 6.0;
+        (rim * (1.0 - trig::cos(t)), rim * trig::sin(t))
+    };
+    (0..6).fold(area(0.0) * (1.0 - rim), |v, i| {
+        let ((d0, z0), (d1, z1)) = (at(i), at(i + 1));
+        v + (z1 - z0) * (area(d0) + 4.0 * area((d0 + d1) / 2.0) + area(d1)) / 6.0
+    })
+}
+
+/// At twice the rim's size the chamfer planes run through the corners of
+/// the flat top: the lowest size of the window over the 0.05 rim.
+#[test]
+fn chamfered_verticals_at_twice_a_rounded_rim_build() {
+    let (rim, size) = (0.05, 0.1);
+    let profile = BlendProfile::Round {
+        radius: rim,
+        segments: 6,
+    };
+    let (mut doc, o, spec) = chamfer_verticals_over(profile, size);
+    let rimmed = doc.object(o).unwrap().clone();
+    assert_eq!(rimmed.max_blend_size(&spec).unwrap().max, size);
+    doc.blend_edges(o, &spec).unwrap();
+    let obj = doc.object(o).unwrap();
+    assert_valid_solid(obj);
+    let (got, want) = (signed_volume(obj), clipped_rim_volume(rim, size));
+    assert!((got - want).abs() < 1e-9, "volume {got}, wants {want}");
+    // Nothing stands outside a vertical chamfer plane, and the top face is
+    // the square those planes meet at.
+    for v in obj.vertices().values() {
+        let p = v.position;
+        let (x, y) = (p.x.min(1.0 - p.x), p.y.min(1.0 - p.y));
+        assert!(x + y >= size - 1e-9, "{p:?} is outside a chamfer plane");
+    }
+    for (x, y) in [(rim, rim), (1.0 - rim, 1.0 - rim)] {
+        assert!(
+            obj.vertices()
+                .values()
+                .any(|v| v.position.approx_eq(p3(x, y, 1.0), 1e-9)),
+            "no top corner at {x}, {y}"
+        );
+    }
+    let features = doc.blend_features(o).unwrap();
+    assert_eq!(features.len(), 2, "{features:?}");
+    assert!(features.iter().all(|f| f.intact), "{features:?}");
+    let chamfers = blend_sized(&doc, o, size);
+    doc.remove_blend(o, chamfers).unwrap();
+    assert!(kernel::same_geometry_for_test(
+        doc.object(o).unwrap(),
+        &rimmed,
+        kernel::tol::BLEND_VERIFY
+    ));
 }
 
 /// Over a 0.2 chamfered rim, chamfered verticals build at 0.2 alone (they

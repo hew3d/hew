@@ -11,8 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::plan::PlanFail;
 use super::{BlendError, BlendProfile, BlendReport, BlendSpec, CornerStyle};
 use crate::ids::{EdgeId, FaceId};
-use crate::math::{Point3, Vec3};
+use crate::math::{Plane, Point3, Vec3};
 use crate::patch::PVert;
+use crate::surface::EdgeSmoothness;
 use crate::tol;
 use crate::topo::{BlendId, BlendKind, BlendRole, Object, SurfaceRef};
 
@@ -62,9 +63,11 @@ pub struct BlendFeature {
 
 /// A verified restoration.
 pub(crate) struct Restored {
+    /// The blend taken off.
+    pub id: BlendId,
     pub object: Object,
     /// The verified re-blend: restored edges, profile, stops and handles.
-    pub spec: BlendSpec,
+    pub spec: super::Sided,
     /// Faces of `self` re-added by the restoration → their new ids.
     pub face_map: BTreeMap<FaceId, FaceId>,
     /// The restored sharp edges, in the restored object.
@@ -74,6 +77,8 @@ pub(crate) struct Restored {
     /// Later blends taken off ahead of this one, to put back with
     /// [`Object::rewind_blends`] once the edit is made.
     pub dependents: Vec<super::record::Dependent>,
+    /// The record's segments, as stored; empty for a derived restoration.
+    pub segments: Vec<Segment>,
 }
 
 impl Restored {
@@ -91,7 +96,28 @@ impl Restored {
     pub(crate) fn reblend(
         &self,
         id: BlendId,
-        spec: &BlendSpec,
+        spec: &super::Sided,
+    ) -> Result<(Object, BlendReport), BlendError> {
+        self.reblend_with(id, spec, false)
+    }
+
+    /// [`Restored::reblend`] that, where a later blend goes back neither
+    /// on the result nor re-solved with it, leaves that blend off, removed
+    /// ([`Object::rewind_blends_dropping`]): the edit refuses only where
+    /// the blend's own re-blend does.
+    pub(crate) fn reblend_dropping(
+        &self,
+        id: BlendId,
+        spec: &super::Sided,
+    ) -> Result<(Object, BlendReport), BlendError> {
+        self.reblend_with(id, spec, true)
+    }
+
+    fn reblend_with(
+        &self,
+        id: BlendId,
+        spec: &super::Sided,
+        drop_failed: bool,
     ) -> Result<(Object, BlendReport), BlendError> {
         // The resized blend keeps its id (unless the re-solve merges it with
         // an equal neighbour, into one blend under a fresh id, as a fresh
@@ -100,8 +126,41 @@ impl Restored {
         let _reserved = super::ReservedBlendIds::new(self.dependents.iter().map(|d| d.id));
         let go = || {
             let (after, report) =
-                super::with_forced_blend_id(Some(id), || self.object.blend_edges(spec))?;
-            after.rewind_report(report, &self.dependents)
+                super::with_forced_blend_id(Some(id), || self.object.blend_edges_sided(spec))?;
+            let put_back = after.rewind_report(report.clone(), &self.dependents);
+            if put_back.is_ok() {
+                return put_back;
+            }
+            let dropping = || {
+                let object = after.rewind_blends_dropping(&self.dependents, &[]);
+                let report = after.report_after_rewind(&object, report.clone(), &self.dependents);
+                (object, report)
+            };
+            // A later blend that cannot go back on the corner as rebuilt
+            // without it is re-solved with it instead, as the command that
+            // made the corner solved them all together: built alone, the
+            // corner can come out in another order than it was made in.
+            let joint = || {
+                CornerResolve::prepare_with(&self.object, spec, &self.dependents)
+                    .and_then(|corners| corners.run(spec, |o, s| o.blend_pass(s)).ok())
+            };
+            match super::with_forced_blend_id(Some(id), joint) {
+                Some((after, mut report)) => {
+                    // The later blends keep their ids and are not this edit's.
+                    report
+                        .blends
+                        .retain(|b| self.dependents.iter().all(|d| d.id != *b));
+                    report.new_faces = after
+                        .faces()
+                        .iter()
+                        .filter(|(_, f)| f.blend.is_some_and(|t| report.blends.contains(&t.id)))
+                        .map(|(fid, _)| fid)
+                        .collect();
+                    Ok((after, report))
+                }
+                None if drop_failed => Ok(dropping()),
+                None => put_back,
+            }
         };
         if self.dependents.is_empty() {
             go()
@@ -112,19 +171,45 @@ impl Restored {
         }
     }
 
+    /// The object with the later blends put back and this blend left off
+    /// ([`Object::rewind_blends`]): none of them spreads onto its edges.
+    /// This blend is gone, so a blend the put-back merges takes a fresh id,
+    /// never this one's: the removed blend is not listed again, whichever
+    /// command removed it.
+    pub(crate) fn rewind(&self) -> Result<Object, BlendError> {
+        let _reserved = super::ReservedBlendIds::new([self.id]);
+        self.object.rewind_blends(&self.dependents, &self.off())
+    }
+
+    /// [`Restored::rewind`] that leaves off, removed, each later blend that
+    /// cannot be put back ([`Object::rewind_blends_dropping`]).
+    pub(crate) fn rewind_dropping(&self) -> Object {
+        let _reserved = super::ReservedBlendIds::new([self.id]);
+        self.object
+            .rewind_blends_dropping(&self.dependents, &self.off())
+    }
+
+    /// This blend's restored edges as segments.
+    fn off(&self) -> Vec<Segment> {
+        self.edges
+            .iter()
+            .filter_map(|&e| self.object.edge_endpoints(e))
+            .collect()
+    }
+
     /// The spec a resize to `profile` re-blends: the restored edges with
     /// the new cross-section, the stops and the primary face kept, and the
     /// radius handles scaled with the size when the kind stays (a round's
     /// handles mean nothing to a chamfer). The resize preview uses the same
-    /// spec, so it shows what the commit makes.
-    pub(crate) fn resized_spec(&self, profile: &BlendProfile) -> BlendSpec {
+    /// spec, so it shows what the commit makes. The resolved sides stay.
+    pub(crate) fn resized_spec(&self, profile: &BlendProfile) -> super::Sided {
         let same_kind =
             std::mem::discriminant(profile) == std::mem::discriminant(&self.spec.profile);
         let ratio = match (profile.size(), self.spec.profile.size()) {
             (Some(n), Some(o)) if same_kind && o > 0.0 => n / o,
             _ => 1.0,
         };
-        BlendSpec {
+        let mut out = self.spec.with_spec(BlendSpec {
             edges: self.edges.clone(),
             profile: profile.clone(),
             primary: self.spec.primary,
@@ -142,6 +227,92 @@ impl Restored {
             } else {
                 Vec::new()
             },
+        });
+        // A profile alike on both sides resized to one with two distinct
+        // sides: side A of every edge as a record of this blend reads it
+        // ([`super::record::resolve_sides`]), its primary plane kept. A
+        // derived restoration has no segments; its edges in an order read
+        // from the geometry stand in for them.
+        if out.sides.is_empty() && super::record::StoredSpec::profile_has_sides(profile) {
+            let segments = if self.segments.is_empty() {
+                super::record::canonical_segments(&self.object, &self.edges)
+            } else {
+                self.segments.clone()
+            };
+            let plane = self
+                .spec
+                .primary
+                .and_then(|f| self.object.faces().get(f))
+                .map(|f| f.plane);
+            if let Ok((sides, primary)) = super::record::resolve_sides(
+                &self.object,
+                &self.edges,
+                &segments,
+                &super::Sides::default(),
+                plane,
+                profile,
+                true,
+            ) {
+                out.sides = sides;
+                out.primary = primary;
+                // Handles, and the stops of a blend not put back from its
+                // record (which are measured along its recorded segments,
+                // [`super::Sided::ways`]), are measured from the chain's
+                // start. Where the side A just resolved runs the chain the
+                // other way from the blend as built, they turn with it, so
+                // they stay at the same physical end.
+                let stops_follow_chain = out.stops.is_some() && out.ways.is_empty();
+                if (stops_follow_chain || !out.handles.is_empty())
+                    && self.chain_turns(&out) == Some(true)
+                {
+                    out.stops = out.stops.map(|s| super::BlendStops {
+                        start: s.end,
+                        end: s.start,
+                    });
+                    let len = chain_length(&self.object, &self.edges);
+                    for h in &mut out.handles {
+                        h.at = (len - h.at).max(0.0);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether `spec` builds this blend's restored edges as one open chain
+    /// run the other way from the chain this blend's own spec builds there;
+    /// `None` where either does not classify or chain as one open chain.
+    fn chain_turns(&self, spec: &super::Sided) -> Option<bool> {
+        let obj = &self.object;
+        let ends = |s: &super::Sided| {
+            let infos = super::classify::classify(obj, s).ok()?;
+            let chains = super::chain::build_chains(
+                obj,
+                &infos,
+                &obj.vertex_edges(),
+                &s.profile,
+                &s.sides,
+                s.primary,
+            )
+            .ok()?;
+            let [c] = chains.as_slice() else { return None };
+            if c.closed {
+                return None;
+            }
+            Some((*c.verts.first()?, *c.verts.last()?))
+        };
+        let built = self.spec.with_spec(BlendSpec {
+            edges: self.edges.clone(),
+            ..self.spec.spec.clone()
+        });
+        let (a0, a1) = ends(&built)?;
+        let (b0, b1) = ends(spec)?;
+        if (a0, a1) == (b0, b1) {
+            Some(false)
+        } else if (a0, a1) == (b1, b0) {
+            Some(true)
+        } else {
+            None
         }
     }
 }
@@ -358,7 +529,7 @@ impl Object {
             if r.dependents.is_empty() {
                 Ok(r)
             } else {
-                r.object.rewind_blends(&r.dependents).map(|_| r)
+                r.rewind().map(|_| r)
             }
         });
         let size = match &restored {
@@ -408,6 +579,8 @@ impl Object {
                         p => p.size().ok_or(BlendError::BlendModified)?,
                     };
                     return Ok(Restored {
+                        id,
+                        segments: self.blend_records()[&id].spec.edges.clone(),
                         edges: u.spec.edges.clone(),
                         spec: u.spec,
                         face_map: u.face_map,
@@ -576,8 +749,37 @@ impl Object {
         if edges.is_empty() {
             return Err(modified);
         }
-        let profile =
-            self.measured_profile(&restored, &origin, &region, kind, &edges, plan.consumed)?;
+        // Measured on the edges in an order read from the geometry (each
+        // edge's midpoint first in x, then y, then z), the first that
+        // measures, so no edge number decides what is read.
+        let mut by_place = edges.clone();
+        by_place.sort_by_key(|&e| {
+            restored
+                .edge_endpoints(e)
+                .map(|(p, q)| super::chain::lex_key(p + (q - p) * 0.5))
+        });
+        let profile = (0..by_place.len())
+            .find_map(|k| {
+                self.measured_profile(
+                    &restored,
+                    &origin,
+                    &region,
+                    kind,
+                    &by_place[k..],
+                    plan.consumed,
+                )
+                .ok()
+            })
+            .ok_or(modified)?;
+        let (profile, sides) = self.derived_sides(
+            id,
+            &restored,
+            &origin,
+            &region,
+            &edges,
+            plan.consumed,
+            profile,
+        );
 
         // Verification: re-blending reproduces the blend. A stopped or
         // tapered fillet's stops and end radii are read back too.
@@ -639,11 +841,17 @@ impl Object {
         } else {
             candidates.push(base);
         }
-        let verified = candidates.into_iter().find(|spec| {
-            restored
-                .blend_edges_plain(spec)
-                .is_ok_and(|(again, _)| same_geometry(self, &again, tol::BLEND_VERIFY))
-        });
+        let verified = candidates
+            .into_iter()
+            .map(|spec| super::Sided {
+                sides: sides.clone(),
+                ..super::Sided::from(spec)
+            })
+            .find(|spec| {
+                restored
+                    .blend_edges_plain(spec)
+                    .is_ok_and(|(again, _)| same_geometry(self, &again, tol::BLEND_VERIFY))
+            });
         let Some(spec) = verified else {
             return Err(modified);
         };
@@ -654,13 +862,118 @@ impl Object {
         };
         let face_map: BTreeMap<FaceId, FaceId> = origin.iter().map(|(n, o)| (*o, *n)).collect();
         Ok(Restored {
+            id,
             spec: spec.clone(),
             face_map,
             object: restored,
             edges,
             size,
             dependents: Vec::new(),
+            segments: Vec::new(),
         })
+    }
+
+    /// The naming of a derived chamfer's sides, which must not follow edge
+    /// numbers: side A is the side whose measured setback equals the
+    /// record's first setback, where blend `id` has a record whose profile
+    /// the measurements match, else the side with the smaller setback.
+    /// Each run of `edges` is measured on its own and named the same way
+    /// along it. Returns the profile so named, and side A of every edge;
+    /// any other profile, an even chamfer, or a run that cannot be measured
+    /// leaves the profile as measured and names no side.
+    #[allow(clippy::too_many_arguments)]
+    fn derived_sides(
+        &self,
+        id: BlendId,
+        restored: &Object,
+        origin: &BTreeMap<FaceId, FaceId>,
+        region: &BTreeSet<FaceId>,
+        edges: &[EdgeId],
+        consumed: super::restore::Consumed,
+        profile: BlendProfile,
+    ) -> (BlendProfile, super::Sides) {
+        let none = |p: BlendProfile| (p, super::Sides::default());
+        let BlendProfile::Chamfer {
+            setback_a: a,
+            setback_b: b,
+        } = profile
+        else {
+            return none(profile);
+        };
+        if !super::record::has_sides(&profile) {
+            return none(profile);
+        }
+        let near = |x: f64, y: f64| (x - y).abs() <= tol::BLEND_VERIFY;
+        let first = match self.blend_records().get(&id).map(|r| &r.spec.profile) {
+            Some(&BlendProfile::Chamfer {
+                setback_a: ra,
+                setback_b: rb,
+            }) if (near(a, ra) && near(b, rb)) || (near(a, rb) && near(b, ra)) => ra,
+            _ => a.min(b),
+        };
+        let (first, second) = if near(a, first) { (a, b) } else { (b, a) };
+        let named = BlendProfile::Chamfer {
+            setback_a: first,
+            setback_b: second,
+        };
+        let mut out = Vec::new();
+        for run in super::record::edge_runs(restored, edges, &profile) {
+            // Measured on the run's edge first in x, then y, then z.
+            let Some(i) = run.iter().min_by_key(|i| {
+                restored
+                    .edge_endpoints(i.edge)
+                    .map(|(p, q)| super::chain::lex_key(p + (q - p) * 0.5))
+            }) else {
+                continue;
+            };
+            let Some((x, sx)) = self.measured_side_a(restored, origin, region, i.edge, consumed)
+            else {
+                return none(profile);
+            };
+            // `x` carries setback `sx`; side A is the face whose setback is
+            // the first one.
+            let side_a = if (sx - first).abs() <= (sx - second).abs() {
+                x
+            } else if x == i.a {
+                i.b
+            } else {
+                i.a
+            };
+            out.extend(super::record::run_sides(restored, &run, side_a == i.b));
+        }
+        let n = out.len();
+        (named, super::Sides::of_segments(&out, &vec![true; n]))
+    }
+
+    /// Face A of `edge` as [`Object::measured_profile`] measures a chamfer
+    /// on it alone, with the setback measured on that face.
+    fn measured_side_a(
+        &self,
+        restored: &Object,
+        origin: &BTreeMap<FaceId, FaceId>,
+        region: &BTreeSet<FaceId>,
+        edge: EdgeId,
+        consumed: super::restore::Consumed,
+    ) -> Option<(FaceId, f64)> {
+        let (fa, fb) = restored.edge_faces(edge)?;
+        let fa = match (origin.get(&fa), origin.get(&fb)) {
+            (None, Some(_)) => fb,
+            _ => fa,
+        };
+        match self
+            .measured_profile(
+                restored,
+                origin,
+                region,
+                BlendKind::Chamfer,
+                &[edge],
+                consumed,
+            )
+            .ok()?
+        {
+            BlendProfile::Chamfer { setback_a, .. } => Some((fa, setback_a)),
+            _ => None,
+        }
     }
 
     /// A stopped end's distance (WP07 §5.1) at chain end `a` (the other end
@@ -1010,13 +1323,31 @@ impl Object {
     /// into it are put back on the restored geometry.
     pub(crate) fn remove_blend(&self, id: BlendId) -> Result<(Object, Vec<EdgeId>), BlendError> {
         let r = self.restore_blend(id)?;
-        let object = r.object.rewind_blends(&r.dependents)?;
+        let object = r.rewind()?;
+        Ok(Self::restored_edges(r, object))
+    }
+
+    /// Removes blend `id` as the Remove command does: as
+    /// [`Object::remove_blend`], but a later blend that cannot be put back
+    /// is left off, removed ([`Restored::rewind_dropping`]), so the removal
+    /// refuses only where its own restoration does.
+    pub(crate) fn remove_blend_dropping(
+        &self,
+        id: BlendId,
+    ) -> Result<(Object, Vec<EdgeId>), BlendError> {
+        let r = self.restore_blend(id)?;
+        let object = r.rewind_dropping();
+        Ok(Self::restored_edges(r, object))
+    }
+
+    /// `r`'s restored edges that `object` still has, with `object`.
+    fn restored_edges(r: Restored, object: Object) -> (Object, Vec<EdgeId>) {
         let edges: Vec<EdgeId> = r
             .edges
             .into_iter()
             .filter(|e| object.edges().contains_key(*e))
             .collect();
-        Ok((object, edges))
+        (object, edges)
     }
 
     /// Test hook for [`Object::resize_blend`].
@@ -1042,6 +1373,18 @@ impl Object {
         r.reblend(id, &r.resized_spec(profile))
     }
 
+    /// Resizes blend `id` as the Resize command does: as
+    /// [`Object::resize_blend`], but a later blend that cannot be put back
+    /// is left off, removed ([`Restored::reblend_dropping`]).
+    pub(crate) fn resize_blend_dropping(
+        &self,
+        id: BlendId,
+        profile: &BlendProfile,
+    ) -> Result<(Object, BlendReport), BlendError> {
+        let r = self.restore_blend(id)?;
+        r.reblend_dropping(id, &r.resized_spec(profile))
+    }
+
     /// Puts `dependents` back on `self` and re-reads `report`'s new faces
     /// from the tags (a put-back blend may trim them).
     pub(crate) fn rewind_report(
@@ -1052,7 +1395,61 @@ impl Object {
         if dependents.is_empty() {
             return Ok((self.clone(), report));
         }
-        let object = self.rewind_blends(dependents)?;
+        let object = self.rewind_blends(dependents, &[])?;
+        report = self.report_after_rewind(&object, report, dependents);
+        Ok((object, report))
+    }
+
+    /// `report`, made on `self`, for `object`, `self` with `dependents` put
+    /// back. A put-back can merge a reported blend with its own into one
+    /// blend under a fresh id: the report then names the blend that
+    /// survives in its place (each fresh blend touching the gone one's
+    /// faces) and not the gone one. Its new faces are re-read from the
+    /// tags, as a put-back blend may trim them.
+    pub(crate) fn report_after_rewind(
+        &self,
+        object: &Object,
+        mut report: BlendReport,
+        dependents: &[super::record::Dependent],
+    ) -> BlendReport {
+        let ids = |o: &Object| -> BTreeSet<BlendId> {
+            o.faces()
+                .values()
+                .filter_map(|f| f.blend.map(|t| t.id))
+                .collect()
+        };
+        let (before, after) = (ids(self), ids(object));
+        let fresh: Vec<BlendId> = after
+            .iter()
+            .copied()
+            .filter(|b| !before.contains(b) && dependents.iter().all(|d| d.id != *b))
+            .collect();
+        let points = |o: &Object, b: BlendId| -> Vec<Point3> {
+            o.faces()
+                .values()
+                .filter(|f| f.blend.is_some_and(|t| t.id == b))
+                .flat_map(|f| o.loop_positions(f.outer_loop).collect::<Vec<_>>())
+                .collect()
+        };
+        let mut blends: Vec<BlendId> = Vec::new();
+        for &b in &report.blends {
+            if after.contains(&b) {
+                if !blends.contains(&b) {
+                    blends.push(b);
+                }
+                continue;
+            }
+            let gone = points(self, b);
+            for &f in &fresh {
+                let touches = points(object, f)
+                    .iter()
+                    .any(|p| gone.iter().any(|q| q.approx_eq(*p, tol::POINT_MERGE)));
+                if touches && !blends.contains(&f) {
+                    blends.push(f);
+                }
+            }
+        }
+        report.blends = blends;
         report.new_faces = object
             .faces()
             .iter()
@@ -1062,7 +1459,7 @@ impl Object {
         report
             .edge_map
             .retain(|_, e| object.edges().contains_key(*e));
-        Ok((object, report))
+        report
     }
 }
 
@@ -1129,15 +1526,99 @@ impl Object {
     /// left (its radius, a chamfer's shorter setback, a custom shape's
     /// width), it removes it.
     ///
+    /// Every other blend intact before that the resized blend would leave
+    /// not intact is carried: taken off before the push and made again on
+    /// the result; one that cannot go back, or does not read intact there,
+    /// is removed (its sharp edges stay), as a push beside blends removes
+    /// the blends it cannot put back. A carry that fails returns the push
+    /// of the blend alone, so the push refuses only where that one does.
+    ///
     /// # Errors
     /// `UnknownBlend` for an untagged face; `BlendModified`; a bullnose
     /// refuses `UnsupportedEdge` (its size is fixed by its face); then
-    /// whatever re-blending refuses.
+    /// whatever re-blending the pushed blend alone refuses.
     pub(crate) fn push_pull_blend(
         &self,
         face: FaceId,
         distance: f64,
     ) -> Result<Object, BlendError> {
+        let pushed = self.blend_of_face(face).ok_or(BlendError::UnknownBlend)?;
+        let first = self.push_pull_blend_alone(face, distance)?;
+        let mut lift: BTreeSet<BlendId> = self.blends_broken_by(&first);
+        lift.remove(&pushed);
+        if lift.is_empty() {
+            return Ok(first);
+        }
+        // A carry that fails anywhere falls back to the push alone: the
+        // blends it breaks are left for the commit to turn into ordinary
+        // geometry, and the push never refuses where the blend alone moves.
+        let mut carried = || -> Result<Object, BlendError> {
+            let seq_of = |id: BlendId| {
+                self.blend_records()
+                    .get(&id)
+                    .map(|r| (r.seq, r.spec.clone()))
+            };
+            // Each pass lifts more; there are no more passes than blends.
+            let blends = self.blend_records().len() + 1;
+            for _ in 0..blends {
+                // Taken off latest first, each with the later blends around it
+                // put back.
+                let mut order: Vec<(u32, BlendId, super::record::StoredSpec)> = lift
+                    .iter()
+                    .filter_map(|&id| seq_of(id).map(|(seq, spec)| (seq, id, spec)))
+                    .collect();
+                order.sort_by_key(|o| std::cmp::Reverse((o.0, o.1)));
+                let mut cur = self.clone();
+                for (_, id, _) in &order {
+                    cur = cur.remove_blend(*id)?.0;
+                }
+                // The pushed blend, wherever its faces now are.
+                let facet = cur
+                    .faces()
+                    .iter()
+                    .find(|(_, f)| f.blend.is_some_and(|t| t.id == pushed))
+                    .map(|(f, _)| f)
+                    .ok_or(BlendError::DependentBlend)?;
+                let mut res = cur.push_pull_blend_alone(facet, distance)?;
+                // Put back in the order they were made, each under its own id,
+                // and only where it reads intact.
+                order.reverse();
+                let _reserved = super::ReservedBlendIds::new(order.iter().map(|o| o.1));
+                for (_, id, spec) in &order {
+                    let Ok(located) = spec.locate(&res) else {
+                        continue;
+                    };
+                    let Ok((next, _)) =
+                        super::with_forced_blend_id(Some(*id), || res.blend_edges_sided(&located))
+                    else {
+                        continue;
+                    };
+                    if next.blend_feature(*id).is_some_and(|f| f.intact)
+                        && self
+                            .blends_broken_by(&next)
+                            .iter()
+                            .all(|b| lift.contains(b) || *b == pushed)
+                    {
+                        res = next;
+                    }
+                }
+                let mut grew = false;
+                for id in self.blends_broken_by(&res) {
+                    if id != pushed {
+                        grew |= lift.insert(id);
+                    }
+                }
+                if !grew {
+                    return Ok(res);
+                }
+            }
+            Err(BlendError::DependentBlend)
+        };
+        Ok(carried().unwrap_or(first))
+    }
+
+    /// [`Object::push_pull_blend`] without carrying the other blends.
+    fn push_pull_blend_alone(&self, face: FaceId, distance: f64) -> Result<Object, BlendError> {
         let id = self.blend_of_face(face).ok_or(BlendError::UnknownBlend)?;
         let r = self.restore_blend(id)?;
         let e0 = r.spec.edges[0];
@@ -1154,14 +1635,7 @@ impl Object {
         // degenerate corner) counts as nothing left.
         let gone = |size: f64| size.is_nan() || size < tol::BLEND_KEEP_MIN;
         let reblend = |profile: BlendProfile| -> Result<Object, BlendError> {
-            r.reblend(
-                id,
-                &BlendSpec {
-                    profile,
-                    ..r.spec.clone()
-                },
-            )
-            .map(|(o, _)| o)
+            r.reblend(id, &r.resized_spec(&profile)).map(|(o, _)| o)
         };
         let gap = 1.0 / trig::sin(theta / 2.0) - 1.0;
         match r.spec.profile.clone() {
@@ -1169,7 +1643,7 @@ impl Object {
                 let m = radius * gap + sigma * distance;
                 let size = m / gap;
                 if gone(size) {
-                    return r.object.rewind_blends(&r.dependents);
+                    return r.rewind();
                 }
                 reblend(BlendProfile::Round {
                     radius: size,
@@ -1179,7 +1653,7 @@ impl Object {
             BlendProfile::Cove { radius, segments } => {
                 let rr = radius - distance;
                 if gone(rr) {
-                    return r.object.rewind_blends(&r.dependents);
+                    return r.rewind();
                 }
                 reblend(BlendProfile::Cove {
                     radius: rr,
@@ -1197,7 +1671,7 @@ impl Object {
                 let h = setback_a * setback_b * trig::sin(theta) / chord;
                 let k = (h + sigma * distance) / h;
                 if gone(k * setback_a.min(setback_b)) {
-                    return r.object.rewind_blends(&r.dependents);
+                    return r.rewind();
                 }
                 reblend(BlendProfile::Chamfer {
                     setback_a: setback_a * k,
@@ -1221,7 +1695,7 @@ impl Object {
                     .fold(0.0, f64::max);
                 let k = (h + sigma * distance) / h;
                 if gone(k * width) {
-                    return r.object.rewind_blends(&r.dependents);
+                    return r.rewind();
                 }
                 reblend(BlendProfile::Custom {
                     shape,
@@ -1233,66 +1707,126 @@ impl Object {
         }
     }
 
-    /// Blend-aware Push/Pull of a face beside blends (WP08 §5.2): restore
-    /// those blends, push/pull the face, and re-apply each on the same face
-    /// pairs, extended across the walls the push raised where a blend ran
-    /// along a face the push stepped, at a corner the blend ran through
-    /// (never at an end of its chain). Any failure is an error and the
-    /// caller falls back to the ordinary Push/Pull.
+    /// The first step of a Push/Pull of `face` beside blends: every blend
+    /// resting on geometry the push moves taken off (one with a face
+    /// touching the pushed face, again after each one taken off, latest
+    /// first, with the later blends standing in their way), and the
+    /// dependents taken off on the way located on the sharp object. Returns
+    /// the sharp object, the pushed face on it, and each blend taken off as
+    /// its face pairs there, its spec, its id and its place in the order,
+    /// sorted by that place.
     ///
-    /// # Errors
-    /// `Push(UnknownFace)` for a stale `face`; `Blend(UnknownBlend)` when
-    /// no blend is beside `face`; `Push(..)` with the push's own refusal;
-    /// `Blend(..)` for any restoration or re-blend failure
-    /// (`BlendModified` when a blend cannot be put back on its faces).
-    pub(crate) fn push_pull_with_blends(
+    /// Also returns whether a blend was taken off only because the room the
+    /// push sweeps reaches it ([`Object::blends_in_sweep`]), not because it
+    /// touches the pushed face.
+    fn lift_blends_for_push(
         &self,
         face: FaceId,
         distance: f64,
-    ) -> Result<Object, NeighborPushError> {
+    ) -> Result<(Object, FaceId, Vec<Kept>, bool), NeighborPushError> {
+        self.lift_blends_for_push_with(face, distance, &BTreeSet::new())
+    }
+
+    /// [`Object::lift_blends_for_push`], taking off the blends in `also`
+    /// too (after the ones the push meets, in the same way): blends a carry
+    /// without them left not intact, which must go back fresh as well.
+    fn lift_blends_for_push_with(
+        &self,
+        face: FaceId,
+        distance: f64,
+        also: &BTreeSet<BlendId>,
+    ) -> Result<(Object, FaceId, Vec<Kept>, bool), NeighborPushError> {
         if self.faces().get(face).is_none() {
             return Err(NeighborPushError::Push(
                 crate::ops::PushPullError::UnknownFace,
             ));
         }
-        // Blends with a face across an edge of `face`.
-        let mut ids: BTreeSet<BlendId> = BTreeSet::new();
-        for l in self.face_loops(face) {
-            for h in self.loop_half_edges(l) {
-                if let Some(t) = self.half_edges()[h].twin {
-                    let g = self.loops()[self.half_edges()[t].loop_id].face;
-                    if let Some(id) = self.blend_of_face(g) {
-                        ids.insert(id);
-                    }
-                }
-            }
-        }
-        if ids.is_empty() || self.blend_of_face(face).is_some() {
+        if self.blend_of_face(face).is_some() {
             return Err(BlendError::UnknownBlend.into());
         }
-        // Restore each, keeping its edges as face pairs through every later
-        // restoration's re-added ids.
+        // Every blend resting on geometry the push moves or removes is taken
+        // off: one with a face touching the pushed face, again after each
+        // one taken off (an earlier blend under a later one then touches
+        // it), latest first, with the later blends standing in their way;
+        // then one the room the push sweeps reaches, in the same way. A
+        // blend left on there would keep faces and corners the push and the
+        // rebuilt blends replace, or be cut by the push.
+        let seq_of =
+            |o: &Object, id: BlendId| o.blend_records().get(&id).map_or(u32::MAX, |r| r.seq);
+        let touching = |o: &Object, f: FaceId| -> BTreeSet<BlendId> {
+            let verts: BTreeSet<_> = o
+                .face_loops(f)
+                .into_iter()
+                .flat_map(|l| {
+                    o.loop_half_edges(l)
+                        .map(|h| o.half_edges()[h].origin)
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            o.faces()
+                .iter()
+                .filter_map(|(g, fc)| {
+                    let t = fc.blend?;
+                    o.face_loops(g)
+                        .into_iter()
+                        .any(|l| {
+                            o.loop_half_edges(l)
+                                .any(|h| verts.contains(&o.half_edges()[h].origin))
+                        })
+                        .then_some(t.id)
+                })
+                .collect()
+        };
         let mut cur = self.clone();
         let mut target = face;
-        // (face pairs of its edges, spec, id) per blend taken off.
-        type Kept = (Vec<(FaceId, FaceId)>, BlendSpec, BlendId);
+        // (face pairs of its edges, spec, id, place in the order) per blend
+        // taken off.
         let mut kept: Vec<Kept> = Vec::new();
-        // Later blends taken off ahead of a restored one go back last, by
-        // their segments (a replayed record keeps face ids, so the pairs
-        // of the kept blends need no remapping for them).
         let mut dependents: Vec<super::record::Dependent> = Vec::new();
-        for id in ids {
-            if !cur
-                .faces()
-                .values()
-                .any(|f| f.blend.is_some_and(|t| t.id == id))
-            {
-                // Already off, ahead of an earlier blend of this face.
+        let mut reached = false;
+        let latest = |o: &Object, ids: BTreeSet<BlendId>| {
+            ids.into_iter().max_by_key(|&id| (seq_of(o, id), id))
+        };
+        // A blend already broken (ordinary geometry that no longer reads as
+        // the blend) cannot be taken off; the push treats it as the plain
+        // geometry it is, as a push of a solid without that blend would.
+        let mut broken: BTreeSet<BlendId> = BTreeSet::new();
+        loop {
+            let pick = |ids: BTreeSet<BlendId>| {
+                latest(
+                    &cur,
+                    ids.into_iter().filter(|id| !broken.contains(id)).collect(),
+                )
+            };
+            let id = match pick(touching(&cur, target)) {
+                Some(id) => id,
+                None => match pick(cur.blends_in_sweep(target, distance)) {
+                    Some(id) => {
+                        reached = true;
+                        id
+                    }
+                    None => {
+                        let present: BTreeSet<BlendId> = cur
+                            .faces()
+                            .iter()
+                            .filter_map(|(_, f)| f.blend.map(|t| t.id))
+                            .filter(|id| also.contains(id))
+                            .collect();
+                        match pick(present) {
+                            Some(id) => id,
+                            None => break,
+                        }
+                    }
+                },
+            };
+            let seq = seq_of(&cur, id);
+            // A blend that cannot be restored reads as not intact.
+            let Ok(r) = cur.restore_blend(id) else {
+                broken.insert(id);
                 continue;
-            }
-            let r = cur.restore_blend(id)?;
+            };
             let remap = |f: FaceId| r.face_map.get(&f).copied().unwrap_or(f);
-            for (pairs, _, _) in &mut kept {
+            for (pairs, _, _, _) in &mut kept {
                 for p in pairs.iter_mut() {
                     *p = (remap(p.0), remap(p.1));
                 }
@@ -1304,15 +1838,358 @@ impl Object {
                 .iter()
                 .filter_map(|&e| r.object.edge_faces(e))
                 .collect();
-            kept.push((pairs, r.spec.clone(), id));
+            kept.push((pairs, r.spec.clone(), id, seq));
             dependents.extend(r.dependents);
             cur = r.object;
         }
+        if kept.is_empty() {
+            // Only broken blends met: none can be taken off, and the push
+            // meets nothing but ordinary geometry.
+            return Err(if broken.is_empty() {
+                BlendError::UnknownBlend
+            } else {
+                BlendError::BlendModified
+            }
+            .into());
+        }
+        // The later blends taken off on the way go back the same way, their
+        // edges found on the sharp object as it now is. One whose edges are
+        // not found there cannot go back: it stays off, removed.
+        dependents.sort_by_key(|d| d.seq);
+        dependents.dedup_by_key(|d| d.id);
+        for d in dependents {
+            if kept.iter().any(|k| k.2 == d.id) {
+                continue;
+            }
+            let Ok(spec) = d.spec.locate(&cur) else {
+                continue;
+            };
+            let pairs: Vec<(FaceId, FaceId)> = spec
+                .edges
+                .iter()
+                .filter_map(|&e| cur.edge_faces(e))
+                .collect();
+            kept.push((pairs, spec, d.id, d.seq));
+        }
+        // An edge of a later blend's chain that ran along an earlier blend's
+        // faces (its run-out over that blend) is gone with the earlier blend
+        // taken off: the later blend, made again after the earlier one is
+        // back, runs out over it again as a fresh blend there does. Only
+        // the face pairs standing on the sharp object say where it goes.
+        for (pairs, _, _, _) in &mut kept {
+            pairs.retain(|&(a, b)| cur.faces().get(a).is_some() && cur.faces().get(b).is_some());
+        }
+        // All go back in the order they were made.
+        kept.sort_by_key(|k| (k.3, k.2));
+        Ok((cur, target, kept, reached))
+    }
+
+    /// Whether a Push/Pull of `face` by `distance` must carry blends: a
+    /// blend touches the face, or the room the push sweeps reaches one.
+    /// A blend the push reaches that cannot be taken off counts as met (the
+    /// push must not go on as if it were not there), except one already
+    /// broken, which is ordinary geometry.
+    pub(crate) fn push_meets_blend(&self, face: FaceId, distance: f64) -> bool {
+        self.faces().get(face).is_some()
+            && (self.face_borders_blend(face)
+                || match self.lift_blends_for_push(face, distance) {
+                    Ok(_) => true,
+                    Err(NeighborPushError::Blend(
+                        BlendError::UnknownBlend | BlendError::BlendModified,
+                    )) => false,
+                    Err(_) => true,
+                })
+    }
+
+    /// The blends intact here that `after`, the result of a push of this
+    /// object, still has but no longer reads intact. Only the blends not
+    /// intact afterwards are verified here.
+    fn blends_broken_by(&self, after: &Object) -> BTreeSet<BlendId> {
+        let mut ids: BTreeSet<BlendId> = BTreeSet::new();
+        for (_, f) in self.faces() {
+            if let Some(t) = f.blend {
+                ids.insert(t.id);
+            }
+        }
+        ids.into_iter()
+            .filter(|&id| {
+                let now = after.blend_feature(id).is_none_or(|f| f.intact);
+                !now && self.blend_feature(id).is_some_and(|f| f.intact)
+            })
+            .collect()
+    }
+
+    /// Turns every blend that does not read intact into ordinary geometry,
+    /// except those in `keep`: its faces lose their tag and its record goes;
+    /// soft edges stay soft. A record no face carries goes too. Whether
+    /// anything changed.
+    pub(crate) fn forget_broken_blends(&mut self, keep: &BTreeSet<BlendId>) -> bool {
+        let mut changed = false;
+        // Forgetting one blend can leave another that leaned on it not
+        // intact; repeat until every blend left reads intact.
+        loop {
+            let broken: BTreeSet<BlendId> = self
+                .blend_features()
+                .into_iter()
+                .filter(|f| !f.intact && !keep.contains(&f.id))
+                .map(|f| f.id)
+                .collect();
+            if broken.is_empty() {
+                break;
+            }
+            changed = true;
+            for (_, f) in self.faces.iter_mut() {
+                if f.blend.is_some_and(|t| broken.contains(&t.id)) {
+                    f.blend = None;
+                }
+            }
+            for id in broken {
+                self.blend_records.remove(&id);
+            }
+        }
+        let tagged: BTreeSet<BlendId> = self
+            .faces()
+            .iter()
+            .filter_map(|(_, f)| f.blend.map(|t| t.id))
+            .collect();
+        let orphans: Vec<BlendId> = self
+            .blend_records
+            .keys()
+            .filter(|id| !tagged.contains(id))
+            .copied()
+            .collect();
+        for id in orphans {
+            changed = true;
+            self.blend_records.remove(&id);
+        }
+        changed
+    }
+
+    /// The blends with a face meeting the room a Push/Pull of `face` by
+    /// `distance` sweeps: the prism of the face's outline from where it is
+    /// to where it goes, off the face's own plane (a blend only touching
+    /// the face's rim is not in it).
+    fn blends_in_sweep(&self, face: FaceId, distance: f64) -> BTreeSet<BlendId> {
+        let mut out = BTreeSet::new();
+        let Some(f) = self.faces().get(face) else {
+            return out;
+        };
+        if !distance.is_finite() || distance.abs() < tol::POINT_MERGE {
+            return out;
+        }
+        let eps = tol::POINT_MERGE;
+        let n = f.plane.normal();
+        let loops: Vec<Vec<Point3>> = self
+            .face_loops(face)
+            .into_iter()
+            .map(|l| self.loop_positions(l).collect())
+            .collect();
+        let Some(&origin) = loops.first().and_then(|l| l.first()) else {
+            return out;
+        };
+        let (lo, hi) = if distance < 0.0 {
+            (distance, 0.0)
+        } else {
+            (0.0, distance)
+        };
+        let height = |p: Point3| (p - origin).dot(n);
+        let in_range = |h: f64| h > lo - eps && h < hi + eps && h.abs() > eps;
+        let flat = |p: Point3| p - n * height(p);
+        // Whether `p`, dropped onto the face's plane, is in its outline.
+        let in_outline = |p: Point3| {
+            let q = flat(p);
+            let rim = loops.iter().any(|l| {
+                (0..l.len())
+                    .any(|i| crate::geom2d::point_near_segment(q, l[i], l[(i + 1) % l.len()], eps))
+            });
+            rim || (crate::geom2d::point_inside_polygon(q, &loops[0], n)
+                && !loops[1..]
+                    .iter()
+                    .any(|h| crate::geom2d::point_inside_polygon(q, h, n)))
+        };
+        // Whether segment `a`-`b`, cut to the swept heights, meets the
+        // outline dropped onto the plane.
+        let segment_meets = |a: Point3, b: Point3| {
+            let (ha, hb) = (height(a), height(b));
+            let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+            let (lo, hi) = (lo - eps, hi + eps);
+            if (hb - ha).abs() < 1e-15 {
+                if !in_range(ha) {
+                    return false;
+                }
+            } else {
+                let (s0, s1) = ((lo - ha) / (hb - ha), (hi - ha) / (hb - ha));
+                t0 = t0.max(s0.min(s1));
+                t1 = t1.min(s0.max(s1));
+                if t0 > t1 {
+                    return false;
+                }
+            }
+            let at = |t: f64| a + (b - a) * t;
+            // Off the face's own plane: the part on the side of the move.
+            let (p, q) = (at(t0), at(t1));
+            let (p, q) = match (height(p).abs() > eps, height(q).abs() > eps) {
+                (true, true) => (p, q),
+                (false, false) => return false,
+                (false, true) => {
+                    let s = (eps.copysign(height(q)) - height(p)) / (height(q) - height(p));
+                    (p + (q - p) * s, q)
+                }
+                (true, false) => {
+                    let s = (eps.copysign(height(p)) - height(q)) / (height(p) - height(q));
+                    (p, q + (p - q) * s)
+                }
+            };
+            if in_outline(p) || in_outline(q) {
+                return true;
+            }
+            let (fp, fq) = (flat(p), flat(q));
+            loops.iter().any(|l| {
+                (0..l.len())
+                    .any(|i| crate::geom2d::segments_intersect(fp, fq, l[i], l[(i + 1) % l.len()]))
+            })
+        };
+        for (g, gf) in self.faces().iter() {
+            let Some(tag) = gf.blend else {
+                continue;
+            };
+            if g == face || out.contains(&tag.id) {
+                continue;
+            }
+            let rings: Vec<Vec<Point3>> = self
+                .face_loops(g)
+                .into_iter()
+                .map(|l| self.loop_positions(l).collect())
+                .collect();
+            let edge_hit = rings
+                .iter()
+                .any(|r| (0..r.len()).any(|i| segment_meets(r[i], r[(i + 1) % r.len()])));
+            // An edge of the swept prism through the blend face.
+            let m = gf.plane.normal();
+            let pierced = || {
+                let Some(&q0) = rings.first().and_then(|r| r.first()) else {
+                    return false;
+                };
+                let d = n.dot(m);
+                if d.abs() < 1e-12 {
+                    return false;
+                }
+                loops.iter().flatten().any(|&v| {
+                    let t = (q0 - v).dot(m) / d;
+                    if !in_range(t) {
+                        return false;
+                    }
+                    let p = v + n * t;
+                    let rim = rings.iter().any(|r| {
+                        (0..r.len()).any(|i| {
+                            crate::geom2d::point_near_segment(p, r[i], r[(i + 1) % r.len()], eps)
+                        })
+                    });
+                    rim || (crate::geom2d::point_inside_polygon(p, &rings[0], m)
+                        && !rings[1..]
+                            .iter()
+                            .any(|h| crate::geom2d::point_inside_polygon(p, h, m)))
+                })
+            };
+            if edge_hit || pierced() {
+                out.insert(tag.id);
+            }
+        }
+        out
+    }
+
+    /// Blend-aware Push/Pull of a face beside blends (WP08 §5.2): take off
+    /// every blend resting on geometry the push moves, with the later blends
+    /// in their way; push/pull the face; and make each again, in the order
+    /// they were made, as a fresh blend on the pushed sharp object: on the
+    /// same face pairs, extended across the walls the push raised where a
+    /// blend ran along a face the push stepped, at a corner the blend ran
+    /// through (never at an end of its chain). A blend whose edges the push
+    /// took away, or that cannot be put back (its edges are not carried
+    /// whole, or the fresh blend there refuses or does not read intact), is
+    /// removed: its tags and record are gone, and its faces are the pushed
+    /// sharp object's. So the result is the push of the solid without the
+    /// blends, with every blend that can go back made fresh on it.
+    ///
+    /// # Errors
+    /// `Push(UnknownFace)` for a stale `face`; `Blend(UnknownBlend)` when
+    /// no blend is beside `face`; `Blend(BlendModified)` when every blend
+    /// met was already broken; `Push(..)` with the push's own refusal.
+    pub(crate) fn push_pull_with_blends(
+        &self,
+        face: FaceId,
+        distance: f64,
+    ) -> Result<Object, NeighborPushError> {
+        self.carry_until_intact(|also, drop| {
+            self.push_pull_with_blends_lifting(face, distance, also, drop)
+                .map(|(o, lifted)| Some((o, lifted, ())))
+        })
+        .map(|o| o.expect("a carry always gives an object").0)
+    }
+
+    /// Runs a carry until no blend intact before it comes out not intact.
+    /// `run` takes off the blends the push meets and those in `also`, puts
+    /// back every one it can except those in `drop`, and returns the result,
+    /// the blends it took off and anything else it reports (or `None` where
+    /// it does not apply). A blend left on that comes out not intact (its
+    /// record reads geometry the push changed) is taken off too, and one put
+    /// back that does not read intact is not put back; the carry then runs
+    /// again. A blend broken before the push stays the ordinary geometry it
+    /// is, with its tags and record as they were.
+    fn carry_until_intact<T>(
+        &self,
+        run: impl Fn(
+            &BTreeSet<BlendId>,
+            &BTreeSet<BlendId>,
+        ) -> Result<Option<(Object, BTreeSet<BlendId>, T)>, NeighborPushError>,
+    ) -> Result<Option<(Object, T)>, NeighborPushError> {
+        let mut also: BTreeSet<BlendId> = BTreeSet::new();
+        let mut drop: BTreeSet<BlendId> = BTreeSet::new();
+        loop {
+            let Some((mut cur, lifted, extra)) = run(&also, &drop)? else {
+                return Ok(None);
+            };
+            let mut grew = false;
+            for id in self.blends_broken_by(&cur) {
+                grew |= if lifted.contains(&id) {
+                    drop.insert(id)
+                } else {
+                    also.insert(id)
+                };
+            }
+            if !grew {
+                // Only blends this carry broke go; one broken before it is
+                // left as it was.
+                let before_broken: BTreeSet<BlendId> = cur
+                    .blend_features()
+                    .into_iter()
+                    .filter(|f| !f.intact && self.blend_feature(f.id).is_some_and(|b| !b.intact))
+                    .map(|f| f.id)
+                    .collect();
+                cur.forget_broken_blends(&before_broken);
+                return Ok(Some((cur, extra)));
+            }
+        }
+    }
+
+    /// One carry of [`Object::push_pull_with_blends`], taking off the blends
+    /// in `also` as well as those the push meets, and putting back none of
+    /// those in `drop`. Returns the result and the blends taken off.
+    fn push_pull_with_blends_lifting(
+        &self,
+        face: FaceId,
+        distance: f64,
+        also: &BTreeSet<BlendId>,
+        drop: &BTreeSet<BlendId>,
+    ) -> Result<(Object, BTreeSet<BlendId>), NeighborPushError> {
+        let (mut cur, target, mut kept, _) =
+            self.lift_blends_for_push_with(face, distance, also)?;
+        let lifted: BTreeSet<BlendId> = kept.iter().map(|k| k.2).collect();
         // The faces each blend runs along through a corner of its chain: a
         // face that two of its edges share (the cap a rim goes round).
         let runs: Vec<BTreeSet<FaceId>> = kept
             .iter()
-            .map(|(pairs, _, _)| {
+            .map(|(pairs, _, _, _)| {
                 let mut count: BTreeMap<FaceId, usize> = BTreeMap::new();
                 for &(a, b) in pairs {
                     *count.entry(a).or_default() += 1;
@@ -1329,7 +2206,7 @@ impl Object {
         // of its edges meet there: two where it ran through, one at an end.
         let corners: Vec<Vec<(Point3, usize)>> = kept
             .iter()
-            .map(|(pairs, _, _)| {
+            .map(|(pairs, _, _, _)| {
                 let mut count: Vec<(Point3, usize)> = Vec::new();
                 let chain = cur.edges().keys().filter(|&e| {
                     cur.edge_faces(e).is_some_and(|(x, y)| {
@@ -1390,7 +2267,7 @@ impl Object {
         // where it meets one of these.
         let pair_points: Vec<Vec<Vec<Point3>>> = kept
             .iter()
-            .map(|(pairs, _, _)| {
+            .map(|(pairs, _, _, _)| {
                 pairs
                     .iter()
                     .map(|&(a, b)| {
@@ -1421,7 +2298,7 @@ impl Object {
             .push_pull(target, distance)
             .map_err(NeighborPushError::Push)?;
         if report.face != target {
-            for (pairs, _, _) in &mut kept {
+            for (pairs, _, _, _) in &mut kept {
                 for p in pairs.iter_mut() {
                     for f in [&mut p.0, &mut p.1] {
                         if *f == target {
@@ -1432,15 +2309,27 @@ impl Object {
             }
         }
         let walls: BTreeSet<FaceId> = report.created_faces.iter().copied().collect();
-        // Every blend goes back under its own id.
-        let _reserved = super::ReservedBlendIds::new(
-            kept.iter()
-                .map(|(_, _, id)| *id)
-                .chain(dependents.iter().map(|d| d.id)),
-        );
-        for ((((pairs, spec, id), run), (through, moved_ends)), pair_points) in
+        let near = |p: Point3, q: Point3| p.approx_eq(q, tol::POINT_MERGE);
+        let seg_of = |o: &Object, e: EdgeId| o.edge_endpoints(e);
+        // What each blend goes back on, read off the pushed sharp object as
+        // a fresh blend there would pick it, and held as segments: every
+        // blend put back replaces faces and shortens edges, so the edges of
+        // those still waiting are found again along their segments.
+        struct Plan {
+            spec: super::Sided,
+            id: BlendId,
+            edges: Vec<Segment>,
+            end_steps: Vec<Segment>,
+            went_ends: Vec<Point3>,
+            candidates: Vec<Segment>,
+        }
+        let mut plans: Vec<Plan> = Vec::new();
+        for ((((pairs, spec, id, _), run), (through, moved_ends)), pair_points) in
             kept.into_iter().zip(runs).zip(corners).zip(pair_points)
         {
+            if drop.contains(&id) {
+                continue;
+            }
             let mut edges: Vec<EdgeId> = cur
                 .edges()
                 .keys()
@@ -1453,7 +2342,10 @@ impl Object {
                 })
                 .collect();
             if edges.is_empty() {
-                return Err(BlendError::BlendModified.into());
+                // The push took the blend's edges away (the faces either
+                // side now meet flush, or one of them is gone, or was
+                // replaced): the blend cannot go back, and is removed.
+                continue;
             }
             // The push raised walls where the face met slanted neighbors,
             // stepping the outline of a face the blend runs along: the
@@ -1513,10 +2405,9 @@ impl Object {
             }
             // An end of the chain on the pushed face went with it; the one
             // step from there straight back to where the end was is tried
-            // only when the blend cannot end where the end went (a wall
-            // stands across it there): with it, the blend ends where it
-            // ended before. Nothing past that step is ever taken.
-            let near = |p: Point3, q: Point3| p.approx_eq(q, tol::POINT_MERGE);
+            // when the blend cannot end where the end went without cutting
+            // into a wall standing across it there: with it, the blend ends
+            // where it ended before. Nothing past that step is ever taken.
             // Only an end the chain still has: a chain edge on the pushed
             // face ends where the end went.
             let chain_ends: Vec<Point3> = edges
@@ -1524,23 +2415,26 @@ impl Object {
                 .filter_map(|&e| cur.edge_endpoints(e))
                 .flat_map(|(p, q)| [p, q])
                 .collect();
-            let end_steps: Vec<EdgeId> = moved_ends
+            let (end_steps, went_ends): (Vec<EdgeId>, Vec<Point3>) = moved_ends
                 .iter()
                 .filter(|&&went| chain_ends.iter().any(|&p| near(p, went)))
                 .filter_map(|&went| {
                     let was = went - shift;
-                    step.iter().copied().find(|&e| {
-                        cur.edge_endpoints(e).is_some_and(|(p, q)| {
-                            (near(p, went) && near(q, was)) || (near(p, was) && near(q, went))
+                    step.iter()
+                        .copied()
+                        .find(|&e| {
+                            cur.edge_endpoints(e).is_some_and(|(p, q)| {
+                                (near(p, went) && near(q, was)) || (near(p, was) && near(q, went))
+                            })
                         })
-                    })
+                        .map(|e| (e, went))
                 })
-                .collect();
+                .unzip();
             // Nothing of the blend is dropped on the way: each of its edges
             // came through, or its edge is gone and a step taken on one of
             // its faces, at a corner of that edge (where it was or went),
             // carries the blend on in its place. Otherwise the carry would
-            // be a smaller blend, which is not this one.
+            // be a smaller blend, which is not this one: it is removed.
             let carried_on = |i: usize, edges: &[EdgeId]| {
                 let (a, b) = pairs[i];
                 edges.iter().any(|&e| {
@@ -1558,16 +2452,55 @@ impl Object {
                 })
             };
             if !(0..pairs.len()).all(|i| carried_on(i, &edges)) {
-                return Err(BlendError::BlendModified.into());
+                continue;
             }
-            // A step not asked for; what the built blend must leave sharp.
-            let candidates: Vec<EdgeId> = step;
-            let build = |edges: Vec<EdgeId>| -> Result<(Object, BlendReport), BlendError> {
+            let segs = |es: &[EdgeId]| es.iter().filter_map(|&e| seg_of(&cur, e)).collect();
+            plans.push(Plan {
+                spec,
+                id,
+                edges: segs(&edges),
+                end_steps: segs(&end_steps),
+                went_ends,
+                // A step not asked for; what the built blend must leave sharp.
+                candidates: segs(&step),
+            });
+        }
+        // Every blend goes back under its own id.
+        let _reserved = super::ReservedBlendIds::new(plans.iter().map(|p| p.id));
+        for plan in plans {
+            let Plan {
+                spec,
+                id,
+                edges: edge_segs,
+                end_steps,
+                went_ends,
+                candidates,
+            } = plan;
+            let find = |segs: &[Segment]| {
+                let mut out: Vec<EdgeId> = Vec::new();
+                for &s in segs {
+                    for e in edges_on(&cur, s) {
+                        if !out.contains(&e) {
+                            out.push(e);
+                        }
+                    }
+                }
+                out
+            };
+            let edges = find(&edge_segs);
+            if edges.is_empty() {
+                continue;
+            }
+            // Made as a fresh blend on these edges is made, the corner
+            // re-solved with the blends already back where they run in.
+            let build = |edges: Vec<EdgeId>,
+                         asked: &[Segment]|
+             -> Result<(Object, BlendReport), BlendError> {
                 let built = super::with_forced_blend_id(Some(id), || {
-                    cur.blend_edges_plain(&BlendSpec {
+                    cur.blend_edges_sided(&spec.with_spec(BlendSpec {
                         edges: edges.clone(),
-                        ..spec.clone()
-                    })
+                        ..spec.spec.clone()
+                    }))
                 })?;
                 // The built blend took exactly the edges asked: each of them
                 // is gone from the result, and every step not asked for is
@@ -1582,10 +2515,10 @@ impl Object {
                     })
                 };
                 let exact = edges.iter().all(|&e| !sharp(e))
-                    && candidates.iter().filter(|e| !edges.contains(e)).all(|&e| {
-                        cur.edge_endpoints(e)
-                            .is_some_and(|seg| !edges_on(&built.0, seg).is_empty())
-                    });
+                    && candidates
+                        .iter()
+                        .filter(|s| !asked.contains(s))
+                        .all(|&s| !edges_on(&built.0, s).is_empty());
                 if exact {
                     Ok(built)
                 } else {
@@ -1593,20 +2526,233 @@ impl Object {
                 }
             };
             let retry = (!end_steps.is_empty()).then_some(|| {
-                build(
-                    edges
-                        .iter()
-                        .copied()
-                        .chain(end_steps.iter().copied())
-                        .collect(),
-                )
+                let mut with = edges.clone();
+                for e in find(&end_steps) {
+                    if !with.contains(&e) {
+                        with.push(e);
+                    }
+                }
+                build(with, &end_steps)
             });
-            cur = first_or_retry(build(edges.clone()), retry)?.0;
+            // Whether `built` ends where an end went by growing the wall
+            // across it there: that wall's step then reaches past the end.
+            // A chamfer ending so is kept as it is.
+            let grew_wall = |built: &Object| {
+                !matches!(spec.profile, BlendProfile::Chamfer { .. })
+                    && end_steps.iter().zip(&went_ends).any(|(&seg, &went)| {
+                        let back = -shift;
+                        edges_on(built, seg).iter().any(|&f| {
+                            built.edge_endpoints(f).is_some_and(|(p, q)| {
+                                [p, q]
+                                    .iter()
+                                    .any(|&x| (x - went).dot(back) < -tol::POINT_MERGE)
+                            })
+                        })
+                    })
+            };
+            // A build that grows a wall is the last resort. A blend that
+            // builds no way cannot go back, and is removed.
+            let built = match (build(edges.clone(), &[]), retry) {
+                (Ok(t), Some(again)) if grew_wall(&t.0) => Ok(again().unwrap_or(t)),
+                (first, retry) => first_or_retry(first, retry),
+            };
+            if let Ok((next, _)) = built {
+                cur = next;
+            }
         }
-        dependents.sort_by_key(|d| d.seq);
-        dependents.dedup_by_key(|d| d.id);
-        Ok(cur.rewind_blends(&dependents)?)
+        Ok((cur, lifted))
     }
+
+    /// Push/Pull of a face beside blends as a cut or growth through the
+    /// solid, for when the plain push of the sharp object refused: the
+    /// blends resting on geometry the push moves are taken off as for
+    /// [`Object::push_pull_with_blends`], and when the sharp object's push
+    /// reaches past its other material ([`Object::push_pull_overshoots`] on
+    /// the sharp object), it is pushed through ([`Object::push_through`]).
+    /// Each blend taken off whose edges all still lie where they were, or
+    /// where the push carried them (an edge with an end on the pushed
+    /// face moves with it), is made again there, in the order the blends
+    /// were made, under its own id; one of constant size (no stops, no
+    /// radius handles) with only some of its edges left is made again on
+    /// what is left of them. Every other blend taken off is removed: one
+    /// whose edges are all gone, one with stops or radius handles that lost
+    /// part of its run, and one whose fresh blend refuses or does not read
+    /// intact. A blend left on that comes out of the cut not intact is
+    /// taken off too, as the carry does. The result is one object, possibly
+    /// of several shells. `Ok(None)` when the sharp object does not push
+    /// through. `tidy` gains what the boolean's tidy merged, on success
+    /// only.
+    ///
+    /// # Errors
+    /// `Push(..)` with the through push's own refusal; `Blend(..)` when the
+    /// blends cannot be taken off at all.
+    pub(crate) fn push_through_with_blends(
+        &self,
+        face: FaceId,
+        distance: f64,
+        tidy: &mut crate::BooleanTidy,
+    ) -> Result<Option<Object>, NeighborPushError> {
+        let Some((out, local)) = self.carry_until_intact(|also, drop| {
+            self.push_through_with_blends_lifting(face, distance, also, drop)
+        })?
+        else {
+            return Ok(None);
+        };
+        tidy.absorb(&local, &crate::Transform::IDENTITY);
+        Ok(Some(out))
+    }
+
+    /// One cut of [`Object::push_through_with_blends`], taking off the
+    /// blends in `also` as well as those the push meets, and putting back
+    /// none of those in `drop`. Returns the result, the blends taken off and
+    /// what the boolean's tidy merged.
+    fn push_through_with_blends_lifting(
+        &self,
+        face: FaceId,
+        distance: f64,
+        also: &BTreeSet<BlendId>,
+        drop: &BTreeSet<BlendId>,
+    ) -> Result<Option<(Object, BTreeSet<BlendId>, crate::BooleanTidy)>, NeighborPushError> {
+        let (cur, target, kept, _) = self.lift_blends_for_push_with(face, distance, also)?;
+        let lifted: BTreeSet<BlendId> = kept.iter().map(|k| k.2).collect();
+        if !cur.push_pull_overshoots(target, distance) {
+            return Ok(None);
+        }
+        // Each blend's edges as segments on the sharp object before the cut,
+        // each with where the push carries it: an edge of the pushed face's
+        // outer boundary moves with the face along its normal (where the
+        // face survives the cut, that edge stands there). Any other edge
+        // is carried nowhere: a neighbor's edge ending on the face is only
+        // shortened or lengthened where it was, and a hole's rim stands on
+        // what the face surrounds, which the push does not move.
+        let shift = cur.faces()[target].plane.normal() * distance;
+        let outer = cur.faces()[target].outer_loop;
+        let segments: Vec<Vec<(Segment, Segment)>> = kept
+            .iter()
+            .map(|(pairs, _, _, _)| {
+                cur.edges()
+                    .keys()
+                    .filter_map(|e| {
+                        let (x, y) = cur.edge_faces(e)?;
+                        if !pairs
+                            .iter()
+                            .any(|&(a, b)| (a == x && b == y) || (a == y && b == x))
+                        {
+                            return None;
+                        }
+                        let (p, q) = cur.edge_endpoints(e)?;
+                        let he = cur.edges()[e].half_edge;
+                        let on_outer = [Some(he), cur.half_edges()[he].twin]
+                            .into_iter()
+                            .flatten()
+                            .any(|h| cur.half_edges()[h].loop_id == outer);
+                        Some(if on_outer {
+                            ((p, q), (p + shift, q + shift))
+                        } else {
+                            ((p, q), (p, q))
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut local = crate::BooleanTidy::default();
+        let mut out = cur
+            .push_through_reported(target, distance, &mut local)
+            .map_err(NeighborPushError::Push)?;
+        // Which blends go back: all of whose edges still stand whole, where
+        // they were or where the push carried them (as creases), go back on
+        // them; none of whose edges stands anywhere there is dropped. One of
+        // constant size with only some of its edges left goes back on what
+        // is left of them (an edge the cut shortened at its new length), as
+        // a fresh blend there is made; one with stops or radius handles
+        // cannot be measured out on part of its run, and is removed.
+        let mut back: Vec<(super::Sided, BlendId, Vec<Segment>, bool)> = Vec::new();
+        for ((_, spec, id, _), pairs) in kept.into_iter().zip(segments) {
+            if drop.contains(&id) {
+                continue;
+            }
+            let whole: Vec<Segment> = pairs
+                .iter()
+                .filter_map(|&(was, went)| {
+                    [went, was].into_iter().find(|&s| crease_covers(&out, s))
+                })
+                .collect();
+            let mut segs: Vec<Segment> = Vec::new();
+            for &(was, went) in &pairs {
+                segs.push(was);
+                if went != was {
+                    segs.push(went);
+                }
+            }
+            if whole.len() == pairs.len() && !pairs.is_empty() {
+                back.push((spec, id, whole, true));
+            } else if segs
+                .iter()
+                .all(|&s| !edges_on(&out, s).into_iter().any(|e| is_crease(&out, e)))
+            {
+                continue;
+            } else if spec.stops.is_none() && spec.handles.is_empty() {
+                back.push((spec, id, segs, false));
+            }
+        }
+        let _reserved = super::ReservedBlendIds::new(back.iter().map(|b| b.1));
+        for (spec, id, segs, whole) in back {
+            let mut edges: Vec<EdgeId> = Vec::new();
+            for &s in &segs {
+                for e in edges_on(&out, s) {
+                    if !edges.contains(&e) && (whole || is_crease(&out, e)) {
+                        edges.push(e);
+                    }
+                }
+            }
+            // A fresh blend that refuses there cannot go back: removed.
+            if let Ok((next, _)) = super::with_forced_blend_id(Some(id), || {
+                out.blend_edges_sided(&spec.with_spec(BlendSpec {
+                    edges,
+                    ..spec.spec.clone()
+                }))
+            }) {
+                out = next;
+            }
+        }
+        Ok(Some((out, lifted, local)))
+    }
+}
+
+/// Whether edge `e` of `obj` is a crease: its two faces do not lie in one
+/// plane.
+fn is_crease(obj: &Object, e: EdgeId) -> bool {
+    obj.edge_faces(e).is_some_and(|(x, y)| {
+        let (n, m) = (obj.faces()[x].plane.normal(), obj.faces()[y].plane.normal());
+        n.dot(m) < 1.0 - tol::NORMAL_DIRECTION
+    })
+}
+
+/// Whether creases of `obj` along `seg` cover the whole of it.
+fn crease_covers(obj: &Object, seg: Segment) -> bool {
+    let (a, b) = seg;
+    let Ok(d) = (b - a).normalized() else {
+        return false;
+    };
+    let len = (b - a).length();
+    let mut spans: Vec<(f64, f64)> = edges_on(obj, seg)
+        .into_iter()
+        .filter(|&e| is_crease(obj, e))
+        .filter_map(|e| obj.edge_endpoints(e))
+        .map(|(p, q)| {
+            let (s, t) = ((p - a).dot(d), (q - a).dot(d));
+            (s.min(t).max(0.0), s.max(t).min(len))
+        })
+        .collect();
+    spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut reach = 0.0;
+    for (s, t) in spans {
+        if s > reach + tol::POINT_MERGE {
+            return false;
+        }
+        reach = f64::max(reach, t);
+    }
+    reach >= len - tol::POINT_MERGE
 }
 
 /// The first build's result, or, when it failed and there is a second
@@ -1622,6 +2768,10 @@ fn first_or_retry<T>(
         (Err(e), None) => Err(e),
     }
 }
+
+/// A blend taken off ahead of a Push/Pull beside it: the face pairs of its
+/// edges on the sharp object, its spec, its id and its place in the order.
+type Kept = (Vec<(FaceId, FaceId)>, super::Sided, BlendId, u32);
 
 /// Why a Push/Pull of a face beside blends failed: a blend that could not
 /// be restored or rebuilt, or the push of the face itself.
@@ -1642,6 +2792,17 @@ impl From<BlendError> for NeighborPushError {
 /// An edge as its two end positions, to follow it through restorations.
 pub(crate) type Segment = (Point3, Point3);
 
+/// The refusal of a put-back whose chain stops, beside another blend's
+/// edge, where that edge carries it on tangentially and stays sharp, and
+/// whose built end cuts into that edge: no other attempt may build it
+/// either.
+pub(crate) const RUNS_PAST_ITS_END: PlanFail = PlanFail::Hard(BlendError::DependentBlend);
+
+/// Whether `f` is [`RUNS_PAST_ITS_END`].
+pub(crate) fn runs_past_its_end(f: &PlanFail) -> bool {
+    matches!(f, PlanFail::Hard(BlendError::DependentBlend))
+}
+
 /// The edges of `obj` lying along `seg` and overlapping it.
 pub(crate) fn edges_on(obj: &Object, seg: Segment) -> Vec<EdgeId> {
     let Some(test) = SegmentTest::new(seg) else {
@@ -1652,6 +2813,12 @@ pub(crate) fn edges_on(obj: &Object, seg: Segment) -> Vec<EdgeId> {
         .keys()
         .filter(|&e| obj.edge_endpoints(e).is_some_and(|(p, q)| test.holds(p, q)))
         .collect()
+}
+
+/// Whether the edge from `p` to `q` lies along `seg` and overlaps it, as
+/// [`edges_on`] decides.
+pub(crate) fn segment_holds(seg: Segment, p: Point3, q: Point3) -> bool {
+    SegmentTest::new(seg).is_some_and(|t| t.holds(p, q))
 }
 
 /// Whether an edge lies along a segment and overlaps it: both ends within
@@ -1981,12 +3148,160 @@ pub fn locate_work_for_test() -> usize {
     LOCATE_WORK.with(std::cell::Cell::get)
 }
 
+/// Whether two blends of a corner re-solve have one profile, size and
+/// shape both: only those merge into one blend.
+fn same_profile(a: &BlendProfile, b: &BlendProfile) -> bool {
+    let near = |x: f64, y: f64| (x - y).abs() <= tol::POINT_MERGE;
+    match (a, b) {
+        (
+            BlendProfile::Round {
+                radius: r1,
+                segments: s1,
+            },
+            BlendProfile::Round {
+                radius: r2,
+                segments: s2,
+            },
+        )
+        | (
+            BlendProfile::Cove {
+                radius: r1,
+                segments: s1,
+            },
+            BlendProfile::Cove {
+                radius: r2,
+                segments: s2,
+            },
+        ) => near(*r1, *r2) && s1 == s2,
+        (
+            BlendProfile::Chamfer {
+                setback_a: a1,
+                setback_b: b1,
+            },
+            BlendProfile::Chamfer {
+                setback_a: a2,
+                setback_b: b2,
+            },
+        ) => near(*a1, *a2) && near(*b1, *b2),
+        (
+            BlendProfile::Custom {
+                shape: x,
+                width: w1,
+                arc_segments: s1,
+            },
+            BlendProfile::Custom {
+                shape: y,
+                width: w2,
+                arc_segments: s2,
+            },
+        ) => x == y && near(*w1, *w2) && s1 == s2,
+        (BlendProfile::Bullnose { segments: s1 }, BlendProfile::Bullnose { segments: s2 }) => {
+            s1 == s2
+        }
+        _ => false,
+    }
+}
+
+/// Where a chain over `edges` starts and which way it runs: from the origin
+/// of its first edge's side-A half-edge (side A the primary face where it
+/// borders that edge), to the farthest end the edges reach back along it.
+pub(crate) fn chain_start(
+    obj: &Object,
+    edges: &[EdgeId],
+    primary: Option<FaceId>,
+) -> Option<(Point3, Vec3)> {
+    let e0 = *edges.first()?;
+    let (fa, fb) = obj.edge_faces(e0)?;
+    let side = if primary == Some(fb) { fb } else { fa };
+    let mut h = obj.edges().get(e0)?.half_edge;
+    if obj.loops()[obj.half_edges()[h].loop_id].face != side {
+        h = obj.half_edges()[h].twin?;
+    }
+    let he = obj.half_edges()[h];
+    let pos = |v| obj.vertices()[v].position;
+    let u = (pos(obj.half_edges()[he.next].origin) - pos(he.origin))
+        .normalized()
+        .ok()?;
+    edges
+        .iter()
+        .filter_map(|&e| obj.edge_endpoints(e))
+        .flat_map(|(a, b)| [a, b])
+        .min_by(|a, b| a.to_vec().dot(u).total_cmp(&b.to_vec().dot(u)))
+        .map(|p| (p, u))
+}
+
+/// The length of the chain over `edges`.
+pub(crate) fn chain_length(obj: &Object, edges: &[EdgeId]) -> f64 {
+    edges
+        .iter()
+        .filter_map(|&e| obj.edge_endpoints(e))
+        .map(|(a, b)| (b - a).length())
+        .sum()
+}
+
+/// Radius handles measured along a chain that started at `from` (point and
+/// direction) and was `len0` long, carried onto the chain over `edges` in
+/// `cur`: each handle keeps its place in space. Where the chain grew or
+/// shrank, a straight two-handle law at the old chain's two ends (a taper)
+/// is carried on to the new chain's ends, so it keeps one linear law along
+/// the wall.
+pub(crate) fn carried_handles(
+    cur: &Object,
+    edges: &[EdgeId],
+    primary: Option<FaceId>,
+    (p0, u0, len0): (Point3, Vec3, f64),
+    handles: &[super::RadiusHandle],
+) -> Vec<super::RadiusHandle> {
+    let Some((p1, u1)) = chain_start(cur, edges, primary) else {
+        return handles.to_vec();
+    };
+    let moved: Vec<super::RadiusHandle> = handles
+        .iter()
+        .map(|h| super::RadiusHandle {
+            at: (p0 + u0 * h.at - p1).dot(u1),
+            radius: h.radius,
+        })
+        .collect();
+    let len = chain_length(cur, edges);
+    // Only handles standing at the old chain's two ends make a taper; points
+    // inside the chain keep their place, and the chain's ends keep the
+    // profile's radius as they would on a fresh build.
+    let at_end = |x: f64, end: f64| (x - end).abs() <= tol::FEATURE_MIN;
+    let taper = match handles {
+        [h0, h1] => {
+            (at_end(h0.at, 0.0) && at_end(h1.at, len0))
+                || (at_end(h1.at, 0.0) && at_end(h0.at, len0))
+        }
+        _ => false,
+    };
+    match moved.as_slice() {
+        [a, b]
+            if taper
+                && (len - len0).abs() > tol::POINT_MERGE
+                && (b.at - a.at).abs() > tol::POINT_MERGE =>
+        {
+            let r = |x: f64| a.radius + (b.radius - a.radius) * (x - a.at) / (b.at - a.at);
+            vec![
+                super::RadiusHandle {
+                    at: 0.0,
+                    radius: r(0.0),
+                },
+                super::RadiusHandle {
+                    at: len,
+                    radius: r(len),
+                },
+            ]
+        }
+        _ => moved,
+    }
+}
+
 /// (segments, spec, id, may merge): one blend of a corner re-solve, its
 /// edges as segments to follow them through the passes before it. The
 /// blends the new edges run into may merge with it at equal size (that is
 /// the corner); later blends taken off ahead of one of them do not run into
 /// the new edges and stay features of their own.
-type Group = (Vec<Segment>, BlendSpec, Option<BlendId>, bool);
+type Group = (Vec<Segment>, super::Sided, Option<BlendId>, bool);
 
 /// A corner re-solve (WP08 §4) made ready: the blends the spec's edges run
 /// into restored, and the blends to put back. The restorations do not
@@ -1997,12 +3312,53 @@ pub(crate) struct CornerResolve {
     restored: Object,
     /// The new blend first, then the restored blends.
     groups: Vec<Group>,
+    /// Whether the new blend is a convex chain riding on a restored concave
+    /// blend's geometry (a vertical edge picked with the outline of a base
+    /// round's flat end): some of its edges are not on the restored
+    /// object, so the blends it rides on are rebuilt first and it goes
+    /// last, never merged.
+    rides: bool,
+    /// Whether the new blend's edges are concave and stop short of the
+    /// tangent chain they lie on (picked without propagation where it
+    /// would carry on round a rounded corner). On the restored object such
+    /// an edge can stand for a longer one, so the new blend never merges
+    /// with a restored blend of its size.
+    stops_short: bool,
+    /// The plane of each group's primary face, by the group's segments: a
+    /// face id names a face of the object the spec was made on, and every
+    /// restoration and pass replaces the faces it touches.
+    primaries: Vec<(Vec<Segment>, Plane)>,
+    /// Where each group with radius handles has its chain start and which
+    /// way the chain runs and how long it is, by the group's segments, on
+    /// the object its handles are measured on.
+    starts: Vec<(Vec<Segment>, Point3, Vec3, f64)>,
 }
 
 impl CornerResolve {
     /// `None` when nothing needs re-solving or a restoration fails (the
-    /// caller then plans normally).
-    pub(crate) fn prepare(obj: &Object, spec: &BlendSpec) -> Option<CornerResolve> {
+    /// caller then plans normally). Nor is anything re-solved for a spec
+    /// naming an edge that is not sharp, which planning refuses: a rail of
+    /// an existing blend is gone once that blend is restored, so re-solving
+    /// would drop it and put the blend back unchanged.
+    pub(crate) fn prepare(obj: &Object, spec: &super::Sided) -> Option<CornerResolve> {
+        Self::prepare_with(obj, spec, &[])
+    }
+
+    /// [`CornerResolve::prepare`] with `later`, blends already taken off
+    /// `obj` that ran into the spec's edges, joining as groups of their own
+    /// (found again on the object with the neighbours restored).
+    pub(crate) fn prepare_with(
+        obj: &Object,
+        spec: &super::Sided,
+        later: &[super::record::Dependent],
+    ) -> Option<CornerResolve> {
+        if spec
+            .edges
+            .iter()
+            .any(|&e| obj.edge_smoothness(e) != EdgeSmoothness::Hard)
+        {
+            return None;
+        }
         let ve = obj.vertex_edges();
         let mut ids: BTreeSet<BlendId> = BTreeSet::new();
         for &e in &spec.edges {
@@ -2016,7 +3372,7 @@ impl CornerResolve {
                 }
             }
         }
-        if ids.is_empty() {
+        if ids.is_empty() && later.is_empty() {
             return None;
         }
         // The new edges as segments. Each group keeps the id its blend had
@@ -2029,8 +3385,25 @@ impl CornerResolve {
             super::forced_blend_id(),
             true,
         )];
+        let plane_of =
+            |o: &Object, f: Option<FaceId>| f.and_then(|f| o.faces().get(f)).map(|f| f.plane);
+        let mut primaries: Vec<(Vec<Segment>, Plane)> = Vec::new();
+        if let Some(p) = plane_of(obj, spec.primary) {
+            primaries.push((groups[0].0.clone(), p));
+        }
+        let mut starts: Vec<(Vec<Segment>, Point3, Vec3, f64)> = Vec::new();
+        let mut start_of = |o: &Object, segs: &[Segment], s: &BlendSpec| {
+            if !s.handles.is_empty()
+                && let Some((p, u)) = chain_start(o, &s.edges, s.primary)
+            {
+                starts.push((segs.to_vec(), p, u, chain_length(o, &s.edges)));
+            }
+        };
+        start_of(obj, &groups[0].0, spec);
         let mut cur = obj.clone();
-        for id in ids {
+        let mut concave_restored = false;
+        for id in &ids {
+            let id = *id;
             if !cur
                 .faces()
                 .values()
@@ -2040,26 +3413,207 @@ impl CornerResolve {
                 continue;
             }
             let r = cur.restore_blend(id).ok()?;
-            groups.push((
-                r.spec
-                    .edges
-                    .iter()
-                    .filter_map(|&e| seg(&r.object, e))
-                    .collect(),
-                r.spec.clone(),
-                Some(id),
-                true,
-            ));
+            concave_restored |= r
+                .spec
+                .edges
+                .iter()
+                .any(|&e| r.object.edge_convexity(e) == Some(super::Convexity::Concave));
+            let segs: Vec<Segment> = r
+                .spec
+                .edges
+                .iter()
+                .filter_map(|&e| seg(&r.object, e))
+                .collect();
+            if let Some(p) = plane_of(&r.object, r.spec.primary) {
+                primaries.push((segs.clone(), p));
+            }
+            start_of(&r.object, &segs, &r.spec);
+            groups.push((segs, r.spec.clone(), Some(id), true));
             for d in &r.dependents {
                 let located = d.spec.locate(&r.object).ok()?;
-                groups.push((d.spec.edges.clone(), located, Some(d.id), false));
+                if let Some(p) = plane_of(&r.object, located.primary) {
+                    primaries.push((d.spec.edges.clone(), p));
+                }
+                start_of(&r.object, &d.spec.edges, &located);
+                // A later blend taken off ahead of this one that also
+                // runs into the new edges (the blend at the new edge's
+                // other end) is one of the corner's blends: it may merge.
+                let merge = ids.contains(&d.id);
+                groups.push((d.spec.edges.clone(), located, Some(d.id), merge));
             }
             cur = r.object;
         }
+        for d in later {
+            let located = d.spec.locate(&cur).ok()?;
+            if let Some(p) = plane_of(&cur, located.primary) {
+                primaries.push((d.spec.edges.clone(), p));
+            }
+            start_of(&cur, &d.spec.edges, &located);
+            groups.push((d.spec.edges.clone(), located, Some(d.id), true));
+        }
+        // A convex pick also rides where it was made short of its tangent
+        // chain over that geometry: a vertical round put back alone after
+        // the round under it was rebuilt goes on over the new round's end.
+        // And where it was made on an edge a restored blend other than a
+        // round had shortened (an upright over a base chamfer's flat end):
+        // built first, its restored edge would carry that blend round its
+        // foot, so it goes last and ends on that blend's face again. A
+        // round under it keeps the order by size (the corner rolls), also
+        // where it runs through the foot beside such a blend.
+        let near = |p: Point3, q: Point3| p.approx_eq(q, tol::POINT_MERGE);
+        let longer = |sg: Segment| {
+            edges_on(&cur, sg).iter().any(|&e| {
+                cur.edge_endpoints(e).is_some_and(|(p, q)| {
+                    if (q - p).length() <= (sg.1 - sg.0).length() + tol::POINT_MERGE {
+                        return false;
+                    }
+                    let foot = [p, q]
+                        .into_iter()
+                        .filter(|&x| !near(x, sg.0) && !near(x, sg.1));
+                    foot.into_iter().any(|x| {
+                        // The restored groups whose edges pass through the
+                        // foot (a round's run may go on past it).
+                        let through = |segs: &[Segment]| {
+                            segs.iter().any(|&(a, b)| {
+                                let d = b - a;
+                                let t = ((x - a).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+                                near(a + d * t, x)
+                            })
+                        };
+                        let round = |s: &BlendSpec| matches!(s.profile, BlendProfile::Round { .. });
+                        let under = || groups[1..].iter().filter(|(segs, _, _, _)| through(segs));
+                        under().any(|(_, s, _, _)| !round(s))
+                            && !under().any(|(_, s, _, _)| round(s))
+                    })
+                })
+            })
+        };
+        let rides = concave_restored
+            && (groups[0]
+                .0
+                .iter()
+                .any(|&sg| edges_on(&cur, sg).is_empty() || longer(sg))
+                || spec.edges.iter().any(|&e| {
+                    obj.logical_edge(e, true)
+                        .iter()
+                        .any(|x| !spec.edges.contains(x))
+                }))
+            && spec
+                .edges
+                .iter()
+                .all(|&e| obj.edge_convexity(e) == Some(super::Convexity::Convex));
+        // A concave pick stops short where its tangent chain goes on, past
+        // a rounded corner, to an edge of plain faces it left out. (A blend
+        // put back from its segments leaves out only the edges along the
+        // corner, which follow it.)
+        let plain = |e: EdgeId| {
+            obj.edge_faces(e).is_some_and(|(f, g)| {
+                obj.blend_of_face(f).is_none() && obj.blend_of_face(g).is_none()
+            })
+        };
+        let stops_short = spec.edges.iter().any(|&e| {
+            obj.edge_convexity(e) == Some(super::Convexity::Concave)
+                && obj
+                    .logical_edge(e, true)
+                    .iter()
+                    .any(|&x| !spec.edges.contains(&x) && plain(x))
+        });
         Some(CornerResolve {
             restored: cur,
             groups,
+            rides,
+            stops_short,
+            primaries,
+            starts,
         })
+    }
+
+    /// The face of `cur` bordering the edges along `segs` in the plane of
+    /// their group's primary face.
+    fn primary_on(&self, cur: &Object, segs: &[Segment]) -> Option<FaceId> {
+        let (_, plane) = self
+            .primaries
+            .iter()
+            .find(|(g, _)| g.iter().any(|x| segs.contains(x)))?;
+        segs.iter()
+            .flat_map(|&sg| edges_on(cur, sg))
+            .filter_map(|e| cur.edge_faces(e))
+            .flat_map(|(a, b)| [a, b])
+            .find(|&f| {
+                let p = cur.faces()[f].plane;
+                p.normal().dot(plane.normal()) >= 1.0 - tol::NORMAL_DIRECTION
+                    && p.signed_distance(plane.point()).abs() <= tol::BLEND_VERIFY
+            })
+    }
+
+    /// Whether two groups with the same profile put its sides the same way
+    /// round, so they may merge into one blend: always for a profile alike
+    /// on both sides. For an uneven one put back from records, which name
+    /// side A of every edge, when side A of all their edges lies in one
+    /// plane; for a blend asked for afresh beside one put back, when every
+    /// side A of the put-back lies in the fresh one's primary plane; for two
+    /// fresh ones, when neither names a primary face or both name the same
+    /// plane. Merged, one group's sides would otherwise mirror the other's
+    /// blend.
+    fn same_side(&self, a: (&[Segment], &super::Sided), b: (&[Segment], &super::Sided)) -> bool {
+        let sided = match &a.1.profile {
+            BlendProfile::Chamfer {
+                setback_a,
+                setback_b,
+            } => (setback_a - setback_b).abs() > tol::POINT_MERGE,
+            BlendProfile::Custom { .. } => true,
+            _ => false,
+        };
+        if !sided {
+            return true;
+        }
+        let coplanar = |p: &Plane, q: &Plane| {
+            p.normal().dot(q.normal()) >= 1.0 - tol::NORMAL_DIRECTION
+                && p.signed_distance(q.point()).abs() <= tol::BLEND_VERIFY
+        };
+        // The planes of side A of a put-back group's edges.
+        let obj = &self.restored;
+        let side_planes = |(segs, s): (&[Segment], &super::Sided)| -> Option<Vec<Plane>> {
+            let mut out = Vec::new();
+            for &sg in segs {
+                for e in edges_on(obj, sg) {
+                    out.push(obj.faces().get(s.sides.face_a(obj, e)?)?.plane);
+                }
+            }
+            Some(out)
+        };
+        let plane = |(segs, s): (&[Segment], &super::Sided)| {
+            s.primary?;
+            self.primaries
+                .iter()
+                .find(|(g, _)| g.iter().any(|x| segs.contains(x)))
+                .map(|&(_, p)| p)
+        };
+        match (a.1.sides.is_empty(), b.1.sides.is_empty()) {
+            (false, false) => match (side_planes(a), side_planes(b)) {
+                (Some(x), Some(y)) => {
+                    let all: Vec<&Plane> = x.iter().chain(&y).collect();
+                    all.first()
+                        .is_some_and(|p0| all.iter().all(|p| coplanar(p0, p)))
+                }
+                _ => false,
+            },
+            (true, false) | (false, true) => {
+                let (fresh, back) = if a.1.sides.is_empty() { (a, b) } else { (b, a) };
+                match (plane(fresh), side_planes(back)) {
+                    (Some(p), Some(x)) => !x.is_empty() && x.iter().all(|q| coplanar(&p, q)),
+                    _ => false,
+                }
+            }
+            (true, true) => match (a.1.primary, b.1.primary) {
+                (None, None) => true,
+                (Some(_), Some(_)) => match (plane(a), plane(b)) {
+                    (Some(p), Some(q)) => coplanar(&p, &q),
+                    _ => false,
+                },
+                _ => false,
+            },
+        }
     }
 
     /// The sizes of the blends the re-solve puts back (the new blend's
@@ -2071,36 +3625,173 @@ impl CornerResolve {
             .collect()
     }
 
+    /// Moves ahead of the size order a convex blend that must be built
+    /// before its concave neighbours: at a vertex of the restored object
+    /// with three edges, all in groups of this re-solve, exactly one of
+    /// them convex and that one square to the face the two concave edges
+    /// share (a vertical boss edge over a base loop), the group holding the
+    /// convex edge goes ahead of the groups holding the concave ones,
+    /// whatever the sizes, when every edge of that group is convex. A
+    /// concave loop built first would leave the convex round nothing to
+    /// end on at its corner. The rest keep their order.
+    fn promote_square_convex(&self, groups: &mut Vec<Group>) {
+        let obj = &self.restored;
+        let mut group_of: BTreeMap<EdgeId, usize> = BTreeMap::new();
+        for (gi, (segs, _, _, _)) in groups.iter().enumerate() {
+            for &sg in segs {
+                for e in edges_on(obj, sg) {
+                    group_of.entry(e).or_insert(gi);
+                }
+            }
+        }
+        if group_of.is_empty() {
+            return;
+        }
+        let convex = |e: EdgeId| -> Option<bool> {
+            let (a, _) = obj.edge_faces(e)?;
+            let info = super::classify::info_for(obj, e, a).ok()?;
+            Some(info.convexity == super::Convexity::Convex)
+        };
+        let all_convex = |gi: usize| {
+            group_of
+                .iter()
+                .filter(|&(_, &g)| g == gi)
+                .all(|(&e, _)| convex(e) == Some(true))
+        };
+        // (convex group, the two concave groups) at each such vertex.
+        let mut ahead: Vec<(usize, [usize; 2])> = Vec::new();
+        for es in obj.vertex_edges().values() {
+            if es.len() != 3 || !es.iter().all(|e| group_of.contains_key(e)) {
+                continue;
+            }
+            let Some(cv) = es.iter().map(|&e| convex(e)).collect::<Option<Vec<bool>>>() else {
+                continue;
+            };
+            if cv.iter().filter(|&&c| c).count() != 1 {
+                continue;
+            }
+            let o = es[cv.iter().position(|&c| c).expect("one convex edge")];
+            let rest: Vec<EdgeId> = es.iter().copied().filter(|&e| e != o).collect();
+            let (Some((a1, b1)), Some((a2, b2))) =
+                (obj.edge_faces(rest[0]), obj.edge_faces(rest[1]))
+            else {
+                continue;
+            };
+            let Some(t) = [a1, b1].into_iter().find(|f| *f == a2 || *f == b2) else {
+                continue;
+            };
+            let Some(d) = obj
+                .edge_endpoints(o)
+                .and_then(|(p, q)| (q - p).normalized().ok())
+            else {
+                continue;
+            };
+            if d.dot(obj.faces()[t].plane.normal()).abs() < 1.0 - tol::NORMAL_DIRECTION {
+                continue;
+            }
+            let go = group_of[&o];
+            let concave = [group_of[&rest[0]], group_of[&rest[1]]];
+            if concave.contains(&go) || !all_convex(go) {
+                continue;
+            }
+            ahead.push((go, concave));
+        }
+        if ahead.is_empty() {
+            return;
+        }
+        // Each convex group moves to just ahead of the first of its concave
+        // groups, where it is not ahead of both already.
+        let mut order: Vec<usize> = (0..groups.len()).collect();
+        for (go, concave) in ahead {
+            let at =
+                |g: usize, order: &[usize]| order.iter().position(|&x| x == g).expect("a group");
+            let first = at(concave[0], &order).min(at(concave[1], &order));
+            let from = at(go, &order);
+            if from > first {
+                order.remove(from);
+                order.insert(first, go);
+            }
+        }
+        let mut taken: Vec<Option<Group>> = groups.drain(..).map(Some).collect();
+        groups.extend(
+            order
+                .into_iter()
+                .map(|i| taken[i].take().expect("each once")),
+        );
+    }
+
     /// Re-applies everything with the new blend as `spec` (the prepared
     /// spec, or the same edges at another size), each blend by `pass`, in
     /// passes of descending size. Fails with the first pass's failure; a
     /// pass whose edges a larger one took entirely fails as too large.
     pub(crate) fn run(
         &self,
-        spec: &BlendSpec,
-        mut pass: impl FnMut(&Object, &BlendSpec) -> Result<(Object, BlendReport), PlanFail>,
+        spec: &super::Sided,
+        mut pass: impl FnMut(&Object, &super::Sided) -> Result<(Object, BlendReport), PlanFail>,
     ) -> Result<(Object, BlendReport), PlanFail> {
         let mut groups = self.groups.clone();
         groups[0].1 = spec.clone();
+        if self.stops_short {
+            groups[0].3 = false;
+        }
+        // Every blend put back owns the edges it was made on: its edges
+        // spread over edges no blend holds (a neighbour's end arc) but not
+        // onto a segment of another group, nor of a blend that is off while
+        // it goes back. A blend asked for afresh spreads as a pick does.
+        let fresh: Vec<Segment> = if spec.keep_off.is_none() {
+            groups[0].0.clone()
+        } else {
+            Vec::new()
+        };
+        let mut held: Vec<Segment> = groups.iter().flat_map(|g| g.0.iter().copied()).collect();
+        held.extend(spec.keep_off.iter().flatten().copied());
+        // A new blend picked short of where its edges carry on smoothly
+        // keeps to its edges: they follow the edges earlier passes split
+        // but do not propagate past them (an edge picked alone beside a
+        // rounded corner stays alone). Every other group's edges propagate,
+        // so a loop follows a corner rounded first.
+        let picked_as_made: Vec<Segment> = if self.stops_short {
+            groups[0].0.clone()
+        } else {
+            Vec::new()
+        };
         // Passes by descending size; equal sizes of one profile kind merge
         // (into one blend under a fresh id).
         let size = |s: &BlendSpec| s.profile.size().unwrap_or(0.0);
+        // A concave pick stopped short beside a rounded corner also goes
+        // last: the corner is built first and the pick ends against it, as
+        // it was picked, rather than the corner being rebuilt over the
+        // pick's flat end.
+        let riding = (self.rides || self.stops_short).then(|| {
+            let mut g = groups.remove(0);
+            g.3 = false;
+            g
+        });
         groups.sort_by(|x, y| size(&y.1).total_cmp(&size(&x.1)));
+        self.promote_square_convex(&mut groups);
+        groups.extend(riding);
         let mut passes: Vec<Group> = Vec::new();
         for (segs, s, id, merge) in groups {
             match passes.last_mut() {
                 Some((psegs, ps, pid, pmerge))
                     if merge
                         && *pmerge
-                        && (size(ps) - size(&s)).abs() <= tol::POINT_MERGE
-                        && std::mem::discriminant(&ps.profile)
-                            == std::mem::discriminant(&s.profile)
+                        && same_profile(&ps.profile, &s.profile)
+                        && self.same_side((&psegs[..], &*ps), (&segs, &s))
                         && ps.stops.is_none()
                         && s.stops.is_none()
                         && ps.handles.is_empty()
                         && s.handles.is_empty() =>
                 {
                     psegs.extend(segs);
+                    ps.sides = ps.sides.joined(&s.sides);
+                    // A fresh blend merged with one put back: chains of
+                    // its edges, which no record names, follow its
+                    // primary face (the same plane as every side A of the
+                    // other, [`CornerResolve::same_side`]).
+                    if ps.primary.is_none() {
+                        ps.primary = s.primary;
+                    }
                     *pid = None;
                 }
                 _ => passes.push((segs, s, id, merge)),
@@ -2111,13 +3802,55 @@ impl CornerResolve {
         // puts back.
         let _reserved = super::ReservedBlendIds::new(passes.iter().filter_map(|(_, _, id, _)| *id));
         let mut cur = self.restored.clone();
-        for (segs, s, id, _) in passes {
+        // The segments blended after each pass: by a later pass, or by a
+        // blend the same rewind puts back after this one.
+        let blended_after: Vec<Vec<SegmentTest>> = (0..passes.len())
+            .map(|i| {
+                passes[i + 1..]
+                    .iter()
+                    .flat_map(|p| p.0.iter().copied())
+                    .chain(spec.put_back_later.iter().copied())
+                    .filter_map(SegmentTest::new)
+                    .collect()
+            })
+            .collect();
+        for (i, (segs, s, id, _)) in passes.into_iter().enumerate() {
             let mut edges: Vec<EdgeId> = Vec::new();
-            for sg in segs {
-                for e in edges_on(&cur, sg) {
-                    for x in cur.logical_edge(e, true) {
-                        if !edges.contains(&x) {
-                            edges.push(x);
+            let primary = s.primary.and_then(|_| self.primary_on(&cur, &segs));
+            let start = self
+                .starts
+                .iter()
+                .find(|(g, _, _, _)| g.iter().any(|x| segs.contains(x)))
+                .map(|&(_, p, u, len)| (p, u, len));
+            let fenced = !segs.iter().any(|x| fresh.contains(x));
+            let others: Vec<SegmentTest> = held
+                .iter()
+                .filter(|x| fenced && !segs.contains(x))
+                .filter_map(|&x| SegmentTest::new(x))
+                .collect();
+            let own: Vec<SegmentTest> = segs.iter().filter_map(|&x| SegmentTest::new(x)).collect();
+            // The edges a walk stopped short of: each carries the chain on
+            // past the vertex where it ends.
+            let stopped: std::cell::RefCell<Vec<Segment>> = std::cell::RefCell::new(Vec::new());
+            let stop = |x: EdgeId| {
+                let held_off = !others.is_empty()
+                    && cur.edge_endpoints(x).is_some_and(|(p, q)| {
+                        others.iter().any(|t| t.holds(p, q)) && !own.iter().any(|t| t.holds(p, q))
+                    });
+                if held_off && let Some(pq) = cur.edge_endpoints(x) {
+                    stopped.borrow_mut().push(pq);
+                }
+                held_off
+            };
+            {
+                let mut query = super::query::ChainQuery::new(&cur);
+                for sg in segs {
+                    let propagate = !picked_as_made.contains(&sg);
+                    for e in edges_on(&cur, sg) {
+                        for x in query.logical_edge_short_of(e, propagate, &stop) {
+                            if !edges.contains(&x) {
+                                edges.push(x);
+                            }
                         }
                     }
                 }
@@ -2125,8 +3858,62 @@ impl CornerResolve {
             if edges.is_empty() {
                 return Err(PlanFail::Size(super::LimitFeature::Unknown));
             }
-            let (next, report) =
-                super::with_forced_blend_id(id, || pass(&cur, &BlendSpec { edges, ..s }))?;
+            // Each edge a chain stopped short of that stays sharp (no later
+            // pass or put-back blends it), with the chain's end vertex on it.
+            let ends: Vec<(SegmentTest, Point3)> = stopped
+                .borrow()
+                .iter()
+                .filter(|&&(p, q)| !blended_after[i].iter().any(|t| t.holds(p, q)))
+                .filter_map(|&(p, q)| {
+                    let on_chain = |x: Point3| {
+                        edges.iter().any(|&e| {
+                            cur.edge_endpoints(e).is_some_and(|(a, b)| {
+                                a.approx_eq(x, tol::POINT_MERGE) || b.approx_eq(x, tol::POINT_MERGE)
+                            })
+                        })
+                    };
+                    let end = if on_chain(p) { p } else { q };
+                    Some((SegmentTest::new((p, q))?, end))
+                })
+                .collect();
+            let handles = match start {
+                Some(from) => carried_handles(&cur, &edges, primary, from, &s.handles),
+                None => s.handles.clone(),
+            };
+            let (next, report) = super::with_forced_blend_id(id, || {
+                pass(
+                    &cur,
+                    &super::Sided {
+                        spec: BlendSpec {
+                            edges,
+                            primary,
+                            handles,
+                            ..s.spec
+                        },
+                        sides: s.sides,
+                        keep_off: s.keep_off,
+                        put_back_later: s.put_back_later,
+                        ways: s.ways,
+                    },
+                )
+            })?;
+            // The planner has no end for a chain stopped where such an edge
+            // carries it on: where the end it builds does not land on the end
+            // vertex, the rail ran on and cut into the edge, which belongs to
+            // another blend. Such a put-back is refused rather than built
+            // wrong; one whose end lands on the vertex stands.
+            let intact_from_end = |(t, end): &(SegmentTest, Point3)| {
+                next.edges().keys().any(|e| {
+                    next.edge_endpoints(e).is_some_and(|(a, b)| {
+                        t.holds(a, b)
+                            && (a.approx_eq(*end, tol::POINT_MERGE)
+                                || b.approx_eq(*end, tol::POINT_MERGE))
+                    })
+                })
+            };
+            if !ends.iter().all(intact_from_end) {
+                return Err(RUNS_PAST_ITS_END);
+            }
             blends.extend(report.blends);
             cur = next;
         }
@@ -2143,6 +3930,8 @@ impl CornerResolve {
                 new_faces,
                 profile: spec.profile.clone(),
                 edge_map: BTreeMap::new(),
+                removed: Vec::new(),
+                converted: Vec::new(),
             },
         ))
     }

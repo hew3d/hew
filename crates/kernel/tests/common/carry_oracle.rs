@@ -67,6 +67,13 @@ pub const MASK: &[&str] = &[
     "format-probe-tied",
 ];
 
+/// The one feature in the harness's files that this build owns: it writes
+/// `objects[].blend_sides` from its own blend records, so the key is not
+/// carried data here (a copy has it, an edit rewrites it). A build that
+/// does not know it carries it, which [`check_sides_branch`] holds.
+const SIDES_FEATURE: &str = "blend-sides";
+const SIDES_KEY: &str = "blend_sides";
+
 const REF_FEATURE: &str = "format-probe-ref";
 const REF_KEY: &str = "probe_ref";
 
@@ -101,6 +108,13 @@ struct Spec {
 /// freezes only in the masked branch); on any other owner kind it must be
 /// applied as `tied` (D10).
 const SPECS: &[Spec] = &[
+    Spec {
+        name: SIDES_FEATURE,
+        since: "1.6.0",
+        rule: "tied",
+        approx: false,
+        claims: &["objects.blend_sides"],
+    },
     Spec {
         name: "format-probe-approx",
         since: "1.5.1",
@@ -557,7 +571,7 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
                 continue;
             }
             for key in e.keys() {
-                if !baseline.contains(&key) {
+                if !baseline.contains(&key) && !(*array == "objects" && key == SIDES_KEY) {
                     out.items.insert(
                         ItemId::Key {
                             array: array.to_string(),
@@ -657,7 +671,7 @@ fn render(bytes: &[u8], items: &Items, push: &[(String, String)]) -> Result<Vec<
                 continue;
             }
             for key in e.keys() {
-                if !baseline.contains(&key) {
+                if !baseline.contains(&key) && key != SIDES_KEY {
                     ranges.push(member_range(&text, e, key));
                 }
             }
@@ -702,7 +716,13 @@ fn render(bytes: &[u8], items: &Items, push: &[(String, String)]) -> Result<Vec<
         });
     }
 
-    let has_data = !items.is_empty();
+    let sides = root
+        .get("objects")
+        .is_some_and(|a| a.items().iter().any(|e| e.keys().contains(&SIDES_KEY)));
+    if sides {
+        used.insert(SIDES_FEATURE);
+    }
+    let has_data = !items.is_empty() || sides;
     let mut edits = vec![Edit::FormatVersion(if has_data { 34 } else { 33 })];
     if has_data {
         edits.push(Edit::TopKey {
@@ -997,7 +1017,17 @@ fn gate_dump(bytes: &[u8]) {
 /// model (D15), and the refused set on its read-only nodes. A document
 /// that was never given probe data passes.
 pub fn check_main(doc: &Document) -> Result<(), String> {
-    if !active() || !doc.session_stack().is_empty() {
+    if !doc.session_stack().is_empty() {
+        return Ok(());
+    }
+    if !active() {
+        // The previous-release gate also reads the files with blend sides.
+        if gate_dir().is_some() {
+            let bytes = doc.save();
+            if has_sides(&bytes)? {
+                gate_dump(&bytes);
+            }
+        }
         return Ok(());
     }
     let bytes = doc.save();
@@ -1014,7 +1044,11 @@ pub fn check_branch(
     doc: &Document,
     extra: &mut dyn FnMut(&mut Document) -> Result<(), String>,
 ) -> Result<(), String> {
-    if !active() || !doc.session_stack().is_empty() {
+    if !doc.session_stack().is_empty() {
+        return Ok(());
+    }
+    check_sides_branch(doc, extra)?;
+    if !active() {
         return Ok(());
     }
     let bytes = doc.save();
@@ -1049,6 +1083,63 @@ pub fn check_branch(
     check_leftovers(&unmasked, &after)?;
     gate_dump(&bytes);
     gate_dump(&after_bytes);
+    Ok(())
+}
+
+/// Whether any object entry of `bytes` has blend sides.
+fn has_sides(bytes: &[u8]) -> Result<bool, String> {
+    let zip = raw::read_zip(bytes)?;
+    let manifest = &zip
+        .iter()
+        .find(|(n, _)| n == "manifest.json")
+        .ok_or("no manifest")?
+        .1;
+    let text = std::str::from_utf8(manifest).map_err(|e| e.to_string())?;
+    let root = raw::parse_spans(text)?;
+    Ok(root
+        .get("objects")
+        .is_some_and(|a| a.items().iter().any(|e| e.keys().contains(&SIDES_KEY))))
+}
+
+/// A file with blend sides in the hands of a build that does not know
+/// them: untouched, its save is the same file; after `extra`'s edits the
+/// build that does know them loads that save with no leftover for them (an
+/// edited object has dropped the key, an untouched one's still fits).
+fn check_sides_branch(
+    doc: &Document,
+    extra: &mut dyn FnMut(&mut Document) -> Result<(), String>,
+) -> Result<(), String> {
+    let bytes = doc.save();
+    if !has_sides(&bytes)? {
+        return Ok(());
+    }
+    let mut masked = Document::load_masked(&bytes, &[SIDES_FEATURE])
+        .map_err(|e| format!("a load without blend sides was refused: {e}"))?;
+    if blank_app_version(&masked.save()) != blank_app_version(&bytes) {
+        return Err("an untouched round trip without blend sides changed the file".to_string());
+    }
+    masked.set_torture_mode(true);
+    extra(&mut masked)?;
+    if !masked.session_stack().is_empty() {
+        return Ok(());
+    }
+    let after = masked.save();
+    let back = Document::load(&after)
+        .map_err(|e| format!("the save of a build without blend sides was refused: {e}"))?;
+    if let Some(l) = back
+        .newer_data()
+        .leftovers
+        .iter()
+        .find(|l| l.feature == SIDES_FEATURE)
+    {
+        return Err(format!(
+            "blend sides saved by a build without them no longer fit object {:?}",
+            l.owner_sid
+        ));
+    }
+    if active() || gate_dir().is_some() {
+        gate_dump(&after);
+    }
     Ok(())
 }
 

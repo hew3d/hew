@@ -10,7 +10,7 @@ use super::chain::{Chain, build_chains, canonical_swept, coplanar};
 use super::classify::{EdgeKind, classify};
 use super::section::Section;
 use super::station::{axial, facet_faces, station_section};
-use super::{BlendError, BlendProfile, BlendSpec, Convexity, LimitFeature};
+use super::{BlendError, BlendProfile, Convexity, LimitFeature, Sided};
 use crate::ids::{EdgeId, FaceId, VertexId};
 use crate::math::{Plane, Point3, Vec3};
 use crate::patch::{EdgeMeta, PVert, PatchFace, PolyPatch};
@@ -211,6 +211,15 @@ pub(crate) struct Out {
     /// plane outside its original outline (the fill grows the face), so C2
     /// does not apply to them; C4 still checks their loop is simple.
     pub fill_points: BTreeSet<usize>,
+    /// Like `fill_points`, but admitted on one face only: a concave
+    /// run-out's rail end that lands behind the vertex, on the line of one
+    /// of the end face's edges there, grows that face; every other face it
+    /// sits in (the side face it rails on) still checks it.
+    pub face_fill_points: BTreeSet<(FaceId, usize)>,
+    /// Points a construction puts on a strip facet's plane inside its
+    /// surface (where another blend's rulings cross it), which the facet's
+    /// claim does not pass through.
+    pub claim_free_points: BTreeSet<usize>,
     /// Faces removed entirely (consumed facets, a hemisphere's cap).
     pub removed: BTreeSet<FaceId>,
     /// Faces made at vertex constructions (rolled corners, flat corners,
@@ -339,13 +348,20 @@ impl Ctx<'_> {
 impl Object {
     /// Pure: classify, chain, section, vertex constructions, assemble,
     /// checks C1–C5. The patch is not applied (C6 is the caller's).
-    pub(crate) fn plan_blend(&self, spec: &BlendSpec) -> Result<BlendPlan, PlanFail> {
+    pub(crate) fn plan_blend(&self, spec: &Sided) -> Result<BlendPlan, PlanFail> {
         let infos = classify(self, spec)?;
         if let BlendProfile::Bullnose { segments } = spec.profile {
             return plan_bullnose(self, &infos, segments as usize);
         }
         let vertex_edges = self.vertex_edges();
-        let chains = build_chains(self, &infos, &vertex_edges, &spec.profile)?;
+        let chains = build_chains(
+            self,
+            &infos,
+            &vertex_edges,
+            &spec.profile,
+            &spec.sides,
+            spec.primary,
+        )?;
         let picked: BTreeSet<EdgeId> = infos.iter().map(|i| i.edge).collect();
         let ctx = Ctx {
             obj: self,
@@ -360,8 +376,12 @@ impl Object {
         // Strips and their pass-through stations; swept chains apart.
         let mut strips: Vec<Strip> = Vec::with_capacity(chains.len());
         let mut swept: Vec<Chain> = Vec::new();
+        // Side A of each swept edge as its chain was built, before the
+        // chain is restarted by geometry.
+        let mut chained_a: BTreeMap<EdgeId, FaceId> = BTreeMap::new();
         for chain in chains {
             if chain.edges.iter().any(|e| e.kind == EdgeKind::Swept) {
+                chained_a.extend(chain.edges.iter().map(|e| (e.edge, e.a)));
                 swept.push(canonical_swept(self, chain)?);
                 continue;
             }
@@ -449,6 +469,16 @@ impl Object {
                 )?;
             }
             if let Some(stops) = spec.stops {
+                // Measured along the run's first recorded segment, where
+                // the blend was put back from its record.
+                let stops = if super::chain::stops_turned(self, &strip.chain, &spec.ways) {
+                    super::BlendStops {
+                        start: stops.end,
+                        end: stops.start,
+                    }
+                } else {
+                    stops
+                };
                 stop_ends(self, &mut strip, stops, &mut pts, &mut out)?;
             }
             let interior: Vec<usize> = if strip.chain.closed {
@@ -477,7 +507,22 @@ impl Object {
                 }
             }
         }
+        let mut plane_ends: Vec<super::plane_end::PlaneEnd> = Vec::new();
         for (&v, ends) in &at_vertex {
+            if let [(si, which)] = **ends
+                && let Some(pe) = super::plane_end::plane_end(
+                    &ctx,
+                    v,
+                    si,
+                    which,
+                    &mut strips,
+                    &mut pts,
+                    &mut out,
+                )?
+            {
+                plane_ends.push(pe);
+                continue;
+            }
             super::vertex::construct(&ctx, v, ends, &mut strips, &mut pts, &mut out)?;
         }
         for s in strips.iter().filter(|s| !s.chain.closed) {
@@ -501,7 +546,7 @@ impl Object {
             check_strip_lengths(self, s, &pts)?;
         }
         // C1: shortened edges stay ordered.
-        check_shortened(self, &out, &pts)?;
+        let merged = check_shortened(self, &out, &mut pts)?;
 
         // Modified faces.
         let mut modified: BTreeSet<FaceId> = BTreeSet::new();
@@ -519,9 +564,10 @@ impl Object {
         for &f in &modified {
             add.push(modified_face(self, f, &out, &mut pts));
         }
+        merge_points(&merged, &mut add, &mut out, &pts)?;
         // C2–C4 on the modified faces.
         for (pf, &f) in add.iter().zip(&modified) {
-            check_modified_face(self, f, pf, &out, &pts, &strips)?;
+            check_modified_face(self, f, pf, &out, &pts, &strips, &merged)?;
         }
         // Swept chains cut their side faces and add their strips, in the
         // order of their start points (D-228: by geometry, not edge ids).
@@ -529,10 +575,23 @@ impl Object {
         let mut swept_strips: Vec<PatchFace> = Vec::new();
         let mut fallback = None;
         for chain in &swept {
+            // A swept chain run the other way round has its sides swapped
+            // (side A's half-edge runs along it): an asymmetric profile
+            // swaps with them, so its side A stays on the side the chain
+            // was built with, the primary face where one was named.
+            let swapped = chain
+                .edges
+                .first()
+                .is_some_and(|e| chained_a.get(&e.edge).is_some_and(|&a| a != e.a));
+            let profile = if swapped {
+                sides_swapped(&spec.profile)
+            } else {
+                spec.profile.clone()
+            };
             let refused = super::swept::plan_swept(
                 self,
                 chain,
-                &spec.profile,
+                &profile,
                 blend,
                 kind,
                 &picked,
@@ -554,14 +613,20 @@ impl Object {
 
         // Strip facets.
         let first_new = add.len();
-        for s in &strips {
-            strip_faces(self, s, blend, kind, &mut pts, &mut out, &mut add)?;
+        for (si, s) in strips.iter().enumerate() {
+            let mut faces: Vec<PatchFace> = Vec::new();
+            strip_faces(self, s, blend, kind, &mut pts, &mut out, &mut faces)?;
+            for pe in plane_ends.iter_mut().filter(|pe| pe.strip == si) {
+                super::plane_end::clip_strip_faces(pe, &mut faces, &mut pts, &mut out)?;
+            }
+            add.extend(faces);
         }
         corner_faces(self, &strips, blend, kind, &mut pts, &mut out, &mut add)?;
         add.extend(swept_strips);
         let new_face_range = first_new..add.len();
         let replaced: Vec<FaceId> = modified.union(&out.removed).copied().collect();
         carry_shortened_meta(self, &mut out, &pts);
+        merge_points(&merged, &mut add, &mut out, &pts)?;
         Ok(BlendPlan {
             patch: PolyPatch {
                 verts: pts.verts,
@@ -804,7 +869,7 @@ fn line_distance(p: Point3, a: Point3, b: Point3) -> f64 {
 }
 
 /// The cut points of ruling `k` at chain vertex `i` of `s`.
-fn cut(s: &Strip, i: usize, k: usize) -> usize {
+pub(crate) fn cut(s: &Strip, i: usize, k: usize) -> usize {
     let last = s.chain.verts.len() - 1;
     if s.chain.closed {
         s.stations[i].as_ref().expect("closed station")[k]
@@ -882,7 +947,15 @@ fn carry_shortened_meta(obj: &Object, out: &mut Out, pts: &Pts) {
 }
 
 /// C1: every shortened unpicked edge keeps its far end ahead of its new end.
-fn check_shortened(obj: &Object, out: &Out, pts: &Pts) -> Result<(), PlanFail> {
+/// An edge cut back exactly to its far end (two blends of matching sizes
+/// meeting at one point, as equal setbacks miter) goes: its new end is the
+/// far end, returned as (point dropped, point kept) for [`merge_points`].
+fn check_shortened(
+    obj: &Object,
+    out: &Out,
+    pts: &mut Pts,
+) -> Result<Vec<(usize, usize)>, PlanFail> {
+    let mut merged = Vec::new();
     for (&e, ends) in &out.shortened {
         let Some((va, vb)) = obj.edge_vertex_ids(e) else {
             continue;
@@ -893,23 +966,156 @@ fn check_shortened(obj: &Object, out: &Out, pts: &Pts) -> Result<(), PlanFail> {
         // Parameter of each end after shortening (from pa).
         let mut ta = 0.0;
         let mut tb = len;
+        let (mut ia, mut ib) = (None, None);
         for &(v, p) in ends {
             let s = (pts.pos(p) - pa).dot(dir);
             if v == va {
                 ta = s;
+                ia = Some(p);
             } else if v == vb {
                 tb = s;
+                ib = Some(p);
             }
         }
-        if tb - ta < tol::POINT_MERGE {
+        if (tb - ta).abs() < tol::POINT_MERGE {
+            let (drop, keep) = match (ia, ib) {
+                (Some(a), Some(b)) => (b, a),
+                (Some(a), None) => (a, pts.existing(obj, vb)),
+                (None, Some(b)) => (b, pts.existing(obj, va)),
+                (None, None) => return Err(PlanFail::Size(LimitFeature::NeighborEdge)),
+            };
+            if !pts.pos(drop).approx_eq(pts.pos(keep), tol::POINT_MERGE) {
+                return Err(PlanFail::Size(LimitFeature::NeighborEdge));
+            }
+            merged.push((drop, keep));
+        } else if tb - ta < tol::POINT_MERGE {
             return Err(PlanFail::Size(LimitFeature::NeighborEdge));
         }
+    }
+    Ok(merged)
+}
+
+/// The point `merged` puts in place of point `i`: followed as far as the
+/// pairs go (a point kept by one pair can be dropped by another), and no
+/// further than there are pairs.
+fn merged_into(merged: &[(usize, usize)], mut i: usize) -> usize {
+    for _ in 0..merged.len() {
+        match merged.iter().find(|&&(d, _)| d == i) {
+            Some(&(_, k)) if k != i => i = k,
+            _ => break,
+        }
+    }
+    i
+}
+
+/// Points `merged` drops become the points they keep, in every loop and
+/// in the edge metadata; a loop that came to repeat a point in a row
+/// keeps it once. A face the merge left without area (the edge went with
+/// a whole side of it, or what is left of the loop lies on one line) is
+/// the neighbouring edge's limit, as before the merge.
+fn merge_points(
+    merged: &[(usize, usize)],
+    faces: &mut [PatchFace],
+    out: &mut Out,
+    pts: &Pts,
+) -> Result<(), PlanFail> {
+    if merged.is_empty() {
+        return Ok(());
+    }
+    let to = |i: usize| merged_into(merged, i);
+    // Whether the ring changed, and whether it has no area left.
+    let fix = |ring: &mut Vec<usize>| {
+        let mut changed = false;
+        for i in ring.iter_mut() {
+            let k = to(*i);
+            changed |= k != *i;
+            *i = k;
+        }
+        ring.dedup();
+        while ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+        changed && ring.len() >= 3 && !has_area(ring, pts)
+    };
+    let mut flat = false;
+    for f in faces.iter_mut() {
+        flat |= fix(&mut f.outer);
+        for h in &mut f.holes {
+            flat |= fix(h);
+        }
+    }
+    let meta = std::mem::take(&mut out.edge_meta);
+    for ((a, b), m) in meta {
+        let (a, b) = (to(a), to(b));
+        if a != b {
+            out.edge_meta.entry((a.min(b), a.max(b))).or_insert(m);
+        }
+    }
+    let flat = flat
+        || faces
+            .iter()
+            .any(|f| f.outer.len() < 3 || f.holes.iter().any(|h| h.len() < 3));
+    if flat {
+        return Err(PlanFail::Size(LimitFeature::NeighborEdge));
     }
     Ok(())
 }
 
 /// The re-added copy of a modified face: its loops with each replaced vertex
 /// swapped for its run, its attributes and plane kept.
+/// `profile` with its sides A and B swapped: a chamfer's setbacks trade
+/// places, and a custom shape is mirrored across u = v and rescaled so its
+/// new side A is one unit wide. Symmetric profiles come back unchanged.
+fn sides_swapped(profile: &BlendProfile) -> BlendProfile {
+    match profile.clone() {
+        BlendProfile::Chamfer {
+            setback_a,
+            setback_b,
+        } => BlendProfile::Chamfer {
+            setback_a: setback_b,
+            setback_b: setback_a,
+        },
+        BlendProfile::Custom {
+            shape,
+            width,
+            arc_segments,
+        } => {
+            let b = shape.b;
+            let m = |p: [f64; 2]| [p[1] / b, p[0] / b];
+            // The mirrored chain runs from the old end back to the old start:
+            // each segment ends where the one before it started. Swapping the
+            // axes and reversing the run both turn an arc the other way, so
+            // its sense is kept.
+            let mut starts: Vec<[f64; 2]> = vec![[1.0, 0.0]];
+            for s in &shape.segs {
+                starts.push(match *s {
+                    super::ProfileSeg::Line { to } | super::ProfileSeg::Arc { to, .. } => to,
+                });
+            }
+            let segs = shape
+                .segs
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, s)| match *s {
+                    super::ProfileSeg::Line { .. } => super::ProfileSeg::Line { to: m(starts[i]) },
+                    super::ProfileSeg::Arc { center, ccw, .. } => super::ProfileSeg::Arc {
+                        to: m(starts[i]),
+                        center: m(center),
+                        ccw,
+                    },
+                })
+                .collect();
+            BlendProfile::Custom {
+                shape: super::ProfileShape { b: 1.0 / b, segs },
+                width: width * b,
+                arc_segments,
+            }
+        }
+        other => other,
+    }
+}
+
 fn modified_face(obj: &Object, f: FaceId, out: &Out, pts: &mut Pts) -> PatchFace {
     let ring = |lid, pts: &mut Pts| -> Vec<usize> {
         let mut r: Vec<usize> = Vec::new();
@@ -939,11 +1145,26 @@ fn modified_face(obj: &Object, f: FaceId, out: &Out, pts: &mut Pts) -> PatchFace
     };
     let face = &obj.faces()[f];
     let outer = ring(face.outer_loop, pts);
-    let holes = face.inner_loops.iter().map(|&l| ring(l, pts)).collect();
+    let holes: Vec<Vec<usize>> = face.inner_loops.iter().map(|&l| ring(l, pts)).collect();
+    let mut attrs = face.attrs();
+    // A face grown past its claimed surface (a run-out's ear on a facet of
+    // a drawn circle) keeps the claim only while its new outline still
+    // satisfies it (map-or-drop): a kept, broken claim fails validation
+    // with no cause to report.
+    if let Some(claim) = attrs.surface {
+        let ps: Vec<Point3> = outer
+            .iter()
+            .chain(holes.iter().flatten())
+            .map(|&i| pts.pos(i))
+            .collect();
+        if !crate::surface::validate_face_claim(&claim, &face.plane, &ps, tol::PLANE_DIST) {
+            attrs.surface = None;
+        }
+    }
     PatchFace {
         outer,
         holes,
-        attrs: face.attrs(),
+        attrs,
         plane: Some(face.plane),
     }
 }
@@ -1002,7 +1223,29 @@ fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
         && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
 }
 
-/// C2–C4 on one modified face.
+/// Whether the ring of points encloses an area wider than the merge
+/// tolerance (twice its area over its perimeter, the width of a thin one).
+fn has_area(ring: &[usize], pts: &Pts) -> bool {
+    let n = ring.len();
+    let mut normal = crate::math::Vec3::new(0.0, 0.0, 0.0);
+    let mut perimeter = 0.0;
+    for i in 0..n {
+        let (a, b) = (pts.pos(ring[i]), pts.pos(ring[(i + 1) % n]));
+        normal = normal
+            + crate::math::Vec3::new(
+                (a.y - b.y) * (a.z + b.z),
+                (a.z - b.z) * (a.x + b.x),
+                (a.x - b.x) * (a.y + b.y),
+            );
+        perimeter += (b - a).length();
+    }
+    // |normal| is twice the area.
+    normal.length() > tol::POINT_MERGE * perimeter
+}
+
+/// C2–C4 on one modified face. `merged` are the points
+/// [`check_shortened`] merged: a point kept in place of a new one stands
+/// for it in C4.
 fn check_modified_face(
     obj: &Object,
     f: FaceId,
@@ -1010,6 +1253,7 @@ fn check_modified_face(
     out: &Out,
     pts: &Pts,
     strips: &[Strip],
+    merged: &[(usize, usize)],
 ) -> Result<(), PlanFail> {
     let face = &obj.faces()[f];
     let plane = face.plane;
@@ -1031,14 +1275,50 @@ fn check_modified_face(
         .flat_map(|(_, run)| run.iter().copied())
         .filter(|&i| matches!(pts.verts[i], PVert::New(_)))
         .collect();
-    // C2: new points inside the original face.
-    for &i in new_pts.iter().filter(|i| !out.fill_points.contains(i)) {
+    // The points kept in place of this face's new points.
+    let kept: BTreeSet<usize> = new_pts
+        .iter()
+        .map(|&i| merged_into(merged, i))
+        .filter(|k| !new_pts.contains(k))
+        .collect();
+    // The holes this run reshapes (a vertex of theirs replaced or flanked
+    // by new points): their modified rings stand in for the originals,
+    // since the run moves their boundary (a vertical round grows the plate
+    // into its footprint hole; a base round shrinks the plate around it).
+    let touched = |v: VertexId| {
+        out.face_runs.contains_key(&(f, v))
+            || out.before.contains_key(&(f, v))
+            || out.after.contains_key(&(f, v))
+    };
+    let modified_holes: Vec<Option<Vec<[f64; 2]>>> = face
+        .inner_loops
+        .iter()
+        .enumerate()
+        .map(|(hi, &l)| {
+            obj.loop_half_edges(l)
+                .any(|he| touched(obj.half_edges()[he].origin))
+                .then(|| {
+                    pf.holes[hi]
+                        .iter()
+                        .map(|&i| to2(&plane, pts.pos(i)))
+                        .collect()
+                })
+        })
+        .collect();
+    // C2: new points inside the original face (inside a reshaped hole as
+    // it now stands).
+    for &i in new_pts
+        .iter()
+        .filter(|&&i| !out.fill_points.contains(&i) && !out.face_fill_points.contains(&(f, i)))
+    {
         let p = to2(&plane, pts.pos(i));
         if !(inside_2d(p, &orig_outer) || on_boundary_2d(p, &orig_outer)) {
             return Err(PlanFail::Size(LimitFeature::AdjacentFace));
         }
         if orig_holes
             .iter()
+            .zip(&modified_holes)
+            .map(|(h, m)| m.as_ref().unwrap_or(h))
             .any(|h| inside_2d(p, h) && !on_boundary_2d(p, h))
         {
             return Err(PlanFail::Size(LimitFeature::Hole));
@@ -1052,7 +1332,16 @@ fn check_modified_face(
             let (a, b) = (h[i], h[(i + 1) % h.len()]);
             (0..outer.len()).any(|k| segments_cross(a, b, outer[k], outer[(k + 1) % outer.len()]))
         });
-        if crosses || h.iter().any(|&p| !inside_2d(p, &outer)) {
+        // An untouched hole must also stay clear of every reshaped hole:
+        // neither crossing its new ring nor inside it.
+        let under_reshaped = modified_holes[hi].is_none()
+            && modified_holes.iter().flatten().any(|m| {
+                (0..h.len()).any(|i| {
+                    let (a, b) = (h[i], h[(i + 1) % h.len()]);
+                    (0..m.len()).any(|k| segments_cross(a, b, m[k], m[(k + 1) % m.len()]))
+                }) || h.iter().any(|&p| inside_2d(p, m) && !on_boundary_2d(p, m))
+            });
+        if crosses || under_reshaped || h.iter().any(|&p| !inside_2d(p, &outer)) {
             // An imprint is a hole whose other side is a coplanar face.
             let imprint = obj.loop_half_edges(lid).next().is_some_and(|he| {
                 obj.half_edges()[he].twin.is_some_and(|t| {
@@ -1072,8 +1361,20 @@ fn check_modified_face(
     let n = pf.outer.len();
     for i in 0..n {
         let (ia, ib) = (pf.outer[i], pf.outer[(i + 1) % n]);
-        if !(new_pts.contains(&ia) || new_pts.contains(&ib)) {
+        let at_kept = kept.contains(&ia) || kept.contains(&ib);
+        if !(new_pts.contains(&ia) || new_pts.contains(&ib) || at_kept) {
             continue;
+        }
+        // A segment ending at a kept point that another corner of the loop
+        // touches pinches the face: the size reaches that corner.
+        if at_kept
+            && (0..n).any(|k| {
+                k != i
+                    && k != (i + 1) % n
+                    && seg_dist_2d(outer[k], outer[i], outer[(i + 1) % n]) <= tol::POINT_MERGE
+            })
+        {
+            return Err(PlanFail::Size(LimitFeature::AdjacentFace));
         }
         for k in 0..n {
             if k == i || (k + 1) % n == i || (i + 1) % n == k {
@@ -1212,11 +1513,47 @@ fn strip_faces(
                     second.extend(ins_k1.iter().copied());
                     second.push(c0[k + 1]);
                     vec![first, second]
+                } else if extra && !planar(&dedup) {
+                    // A facet a construction cut along a crease, between
+                    // stations of different radii: a fan of triangles from
+                    // its corner across from the cut.
+                    let apex = if i + 1 == last && j + 1 == nsub {
+                        c0[k]
+                    } else {
+                        c1[k]
+                    };
+                    let at = dedup.iter().position(|&x| x == apex).unwrap_or(0);
+                    let mut r = dedup.clone();
+                    r.rotate_left(at);
+                    for &x in &r[2..r.len() - 1] {
+                        out.meta(
+                            r[0],
+                            x,
+                            EdgeMeta {
+                                soft: true,
+                                ..EdgeMeta::default()
+                            },
+                        );
+                    }
+                    (1..r.len() - 1)
+                        .map(|q| vec![r[0], r[q], r[q + 1]])
+                        .collect()
                 } else {
                     vec![dedup]
                 };
                 for piece in pieces {
-                    let face = strip_face(obj, s, i, k, piece, (sec0, q0), (sec1, q1), t, pts)?;
+                    let face = strip_face(
+                        obj,
+                        s,
+                        i,
+                        k,
+                        piece,
+                        (sec0, q0),
+                        (sec1, q1),
+                        t,
+                        pts,
+                        &out.claim_free_points,
+                    )?;
                     add.push(PatchFace {
                         attrs: crate::topo::FaceAttrs {
                             attrs: crate::topo::AttrSlot::NONE,
@@ -1295,6 +1632,7 @@ fn strip_face(
     (sec1, q1): (&Section, Point3),
     t: Vec3,
     pts: &Pts,
+    claim_free: &BTreeSet<usize>,
 ) -> Result<PatchFace, PlanFail> {
     let positions: Vec<Point3> = ring.iter().map(|&x| pts.pos(x)).collect();
     let plane =
@@ -1339,10 +1677,17 @@ fn strip_face(
         (ring.into_iter().rev().collect::<Vec<_>>(), plane.flipped())
     };
     // The facet claims the strip's surface when every point is on it
-    // (map-or-drop).
+    // (map-or-drop), but for points a construction put inside the surface,
+    // which need only not stand outside it.
     let surface = segment_claim(obj, s, i, k).filter(|claim| {
-        let ps: Vec<Point3> = ring.iter().map(|&x| pts.pos(x)).collect();
-        claim.holds_on(&ps, &plane, tol::PLANE_DIST)
+        let on: Vec<Point3> = ring
+            .iter()
+            .filter(|x| !claim_free.contains(x))
+            .map(|&x| pts.pos(x))
+            .collect();
+        let all: Vec<Point3> = ring.iter().map(|&x| pts.pos(x)).collect();
+        claim.holds_on(&on, &plane, tol::PLANE_DIST)
+            && crate::surface::validate_face_claim(claim, &plane, &all, tol::PLANE_DIST)
     });
     Ok(PatchFace {
         outer: ring,
@@ -1818,7 +2163,9 @@ fn plan_bullnose(
         centers.push(c);
     }
     out.removed.insert(bn.f);
-    check_shortened(obj, &out, &pts)?;
+    if !check_shortened(obj, &out, &mut pts)?.is_empty() {
+        return Err(PlanFail::Size(LimitFeature::NeighborEdge));
+    }
     let mut modified: BTreeSet<FaceId> = BTreeSet::new();
     for &(f, _) in out.face_runs.keys() {
         if !out.removed.contains(&f) {
@@ -1830,7 +2177,7 @@ fn plan_bullnose(
         add.push(modified_face(obj, f, &out, &mut pts));
     }
     for (pf, &f) in add.iter().zip(&modified) {
-        check_modified_face(obj, f, pf, &out, &pts, &[])?;
+        check_modified_face(obj, f, pf, &out, &pts, &[], &[])?;
     }
     let blend = obj.new_blend_id();
     let first_new = add.len();
@@ -1948,7 +2295,7 @@ impl RadiusLaw {
 
 /// The spec's radius law over a chain of length `len`, or `None` without
 /// handles.
-fn radius_law(spec: &BlendSpec, chain: &Chain, len: f64) -> Result<Option<RadiusLaw>, PlanFail> {
+fn radius_law(spec: &Sided, chain: &Chain, len: f64) -> Result<Option<RadiusLaw>, PlanFail> {
     if spec.handles.is_empty() {
         return Ok(None);
     }

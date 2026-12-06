@@ -2388,6 +2388,8 @@ impl RegionOffsetJs {
 pub struct PushPullJs {
     inner: Option<kernel::PushPullReport>,
     through: Vec<u64>,
+    removed: Vec<u32>,
+    converted: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -2412,6 +2414,18 @@ impl PushPullJs {
     pub fn result_objects(&self) -> Vec<u64> {
         self.through.clone()
     }
+
+    // --- removed and converted blends (additive, awaiting approval) ---
+    /// Ids of the blends the push removed.
+    pub fn removed_blends(&self) -> Vec<u32> {
+        self.removed.clone()
+    }
+    /// Ids of the blends the push left as plain geometry (a pushed blend
+    /// that its own push left plain included).
+    pub fn converted_blends(&self) -> Vec<u32> {
+        self.converted.clone()
+    }
+    // --- end removed and converted blends ---
 }
 
 /// What `split_face` did (mirrors `kernel::FaceSplitReport`).
@@ -9707,17 +9721,18 @@ impl Scene {
         let oid = object_id(object);
         let face_id = FaceId::from(KeyData::from_ffi(face));
         // The blend routing runs first, as on a world object; a fallback
-        // continues through the steps below.
-        let fallback = match self
+        // (every blend the push meets already broken) continues through
+        // the steps below.
+        let (routed, effects) = self
             .doc
-            .push_pull_near_blend(
+            .push_pull_near_blend_reported(
                 kernel::PushSite::Definition { component },
                 oid,
                 face_id,
                 local_distance,
             )
-            .map_err(doc_err)?
-        {
+            .map_err(doc_err)?;
+        let fallback = match routed {
             kernel::BlendPush::Edited(change) | kernel::BlendPush::Carried(change) => {
                 self.reconcile(&change);
                 recording::record(recording::RecordedCall::PushPullInComponent {
@@ -9729,9 +9744,32 @@ impl Scene {
                 return Ok(PushPullJs {
                     inner: None,
                     through: Vec::new(),
+                    removed: effects.removed.iter().map(|b| b.0).collect(),
+                    converted: effects.converted.iter().map(|b| b.0).collect(),
+                });
+            }
+            kernel::BlendPush::Through(results, change) => {
+                self.reconcile(&change);
+                recording::record(recording::RecordedCall::PushPullInComponent {
+                    instance,
+                    object,
+                    face,
+                    distance,
+                });
+                return Ok(PushPullJs {
+                    inner: None,
+                    through: results.iter().map(|id| id.data().as_ffi()).collect(),
+                    removed: effects.removed.iter().map(|b| b.0).collect(),
+                    converted: effects.converted.iter().map(|b| b.0).collect(),
                 });
             }
             kernel::BlendPush::NoBlend => None,
+            // The solid without the blends refused the push: so does this,
+            // and the blended solid is not pushed (that would leave a slot
+            // as wide as the blend).
+            kernel::BlendPush::Fallback(cause) if cause.is_sharp_push_refusal() => {
+                return Err(doc_err(cause));
+            }
             kernel::BlendPush::Fallback(cause) => Some(cause),
         };
         if self
@@ -9753,6 +9791,8 @@ impl Scene {
             return Ok(PushPullJs {
                 inner: None,
                 through: results.iter().map(|id| id.data().as_ffi()).collect(),
+                removed: Vec::new(),
+                converted: Vec::new(),
             });
         }
         let is_sub = self
@@ -9786,6 +9826,8 @@ impl Scene {
                 Ok(PushPullJs {
                     inner: Some(inner),
                     through: Vec::new(),
+                    removed: Vec::new(),
+                    converted: Vec::new(),
                 })
             }
             other => Err(api_err(
@@ -10516,14 +10558,15 @@ impl Scene {
         let oid = object_id(object);
 
         // A blend face resizes its blend; a face beside blends moves with
-        // them re-applied. When they cannot be, the ordinary Push/Pull
-        // below runs, and a refusal there names the blend's cause when it
-        // is the more useful one. Replay routes the same way.
-        let fallback = match self
+        // them re-applied, and a blend that cannot go back is removed. When
+        // every blend the push meets was already broken, the ordinary
+        // Push/Pull below runs, and a refusal there names the blend's cause
+        // when it is the more useful one. Replay routes the same way.
+        let (routed, effects) = self
             .doc
-            .push_pull_near_blend(kernel::PushSite::World, oid, face_id, distance)
-            .map_err(doc_err)?
-        {
+            .push_pull_near_blend_reported(kernel::PushSite::World, oid, face_id, distance)
+            .map_err(doc_err)?;
+        let fallback = match routed {
             kernel::BlendPush::Edited(change) | kernel::BlendPush::Carried(change) => {
                 self.reconcile(&change);
                 recording::record(recording::RecordedCall::PushPull {
@@ -10534,9 +10577,31 @@ impl Scene {
                 return Ok(PushPullJs {
                     inner: None,
                     through: Vec::new(),
+                    removed: effects.removed.iter().map(|b| b.0).collect(),
+                    converted: effects.converted.iter().map(|b| b.0).collect(),
+                });
+            }
+            kernel::BlendPush::Through(results, change) => {
+                self.reconcile(&change);
+                recording::record(recording::RecordedCall::PushPull {
+                    object,
+                    face,
+                    distance,
+                });
+                return Ok(PushPullJs {
+                    inner: None,
+                    through: results.iter().map(|id| id.data().as_ffi()).collect(),
+                    removed: effects.removed.iter().map(|b| b.0).collect(),
+                    converted: effects.converted.iter().map(|b| b.0).collect(),
                 });
             }
             kernel::BlendPush::NoBlend => None,
+            // The solid without the blends refused the push: so does this,
+            // and the blended solid is not pushed (that would leave a slot
+            // as wide as the blend).
+            kernel::BlendPush::Fallback(cause) if cause.is_sharp_push_refusal() => {
+                return Err(doc_err(cause));
+            }
             kernel::BlendPush::Fallback(cause) => Some(cause),
         };
 
@@ -10561,6 +10626,8 @@ impl Scene {
             return Ok(PushPullJs {
                 inner: None,
                 through: results.iter().map(|id| id.data().as_ffi()).collect(),
+                removed: Vec::new(),
+                converted: Vec::new(),
             });
         }
 
@@ -10592,6 +10659,8 @@ impl Scene {
                 Ok(PushPullJs {
                     inner: Some(inner),
                     through: Vec::new(),
+                    removed: Vec::new(),
+                    converted: Vec::new(),
                 })
             }
             other => Err(api_err(&other, &"unexpected report kind for push_pull")),
@@ -26870,6 +26939,39 @@ mod tests {
         }
     }
 
+    /// Pushes `face` as ordinary geometry, past the push command, so a
+    /// round beside it keeps its tags but no longer reads intact.
+    fn break_round_in_world(scene: &mut Scene, object: u64, face: u64, distance: f64) {
+        let face = kernel::FaceId::from(KeyData::from_ffi(face));
+        scene
+            .doc
+            .apply_object_op(
+                object_id(object),
+                kernel::KernelOp::PushPull { face, distance },
+            )
+            .expect("the plain push works");
+    }
+
+    /// [`break_round_in_world`] for a member of the component `inst` places.
+    fn break_round_in_component(
+        scene: &mut Scene,
+        inst: u64,
+        member: u64,
+        face: u64,
+        distance: f64,
+    ) {
+        let component = component_id(scene.instance_def(inst).unwrap());
+        let face = kernel::FaceId::from(KeyData::from_ffi(face));
+        scene
+            .doc
+            .apply_def_op(
+                component,
+                object_id(member),
+                kernel::KernelOp::PushPull { face, distance },
+            )
+            .expect("the plain push works");
+    }
+
     fn assert_size(got: Option<(f64, bool)>, want: f64) {
         let (size, intact) = got.expect("the blend is still there");
         assert!(intact, "the blend reads not intact");
@@ -27154,7 +27256,7 @@ mod tests {
         // World object.
         let (mut scene, o) = rounded_world_cube();
         let top = wasm_face_matching(&scene, o, kernel::Vec3::new(0.0, 0.0, 1.0));
-        pp_world(&mut scene, o, top, -0.95).expect("the plain push works");
+        break_round_in_world(&mut scene, o, top, -0.95);
         assert!(!the_blend(&scene, o).is_some_and(|(_, intact)| intact));
         let side = one_side(&scene, o);
         let before = scene.state_hash();
@@ -27164,7 +27266,7 @@ mod tests {
         // Inside a component.
         let (mut scene, inst, member) = rounded_part(None);
         let top = wasm_face_matching(&scene, member, kernel::Vec3::new(0.0, 0.0, 1.0));
-        pp_in(&mut scene, inst, member, top, -0.95).expect("the plain push works");
+        break_round_in_component(&mut scene, inst, member, top, -0.95);
         assert!(!the_blend(&scene, member).is_some_and(|(_, intact)| intact));
         let side = one_side(&scene, member);
         let before = scene.state_hash();
@@ -27199,7 +27301,7 @@ mod tests {
     fn a_facet_pull_on_an_already_broken_round_refuses_blend_modified() {
         let (mut scene, o) = rounded_world_cube();
         let top = wasm_face_matching(&scene, o, kernel::Vec3::new(0.0, 0.0, 1.0));
-        pp_world(&mut scene, o, top, -0.95).expect("the plain push works");
+        break_round_in_world(&mut scene, o, top, -0.95);
         let facet = round_facet(&scene, o);
         let before = scene.state_hash();
         let err = pp_world(&mut scene, o, facet, 0.01).unwrap_err();

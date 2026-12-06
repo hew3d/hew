@@ -597,7 +597,9 @@ are back at identity and the writer omits `axes`, is dropped, and does not
 by itself make the file 34.
 
 Hew 1.5.1 defines no feature of its own, so it writes container 34 only
-when it saves a file that arrived with data from a newer Hew.
+when it saves a file that arrived with data from a newer Hew. The first
+defined feature is `blend-sides`, from Hew 1.6.0 (Defined features,
+below).
 
 #### The order of a reader's checks
 
@@ -746,6 +748,25 @@ file into another document build new entities without the kept data, and
 the copy of a read-only node is an ordinary editable one. A new placement
 of the same definition is not a copy of it, so the definition keeps its
 data. Saving to `.skp` and every export write none of it.
+
+#### Defined features
+
+| Name | `since` | `rule` | `approx` | Claims |
+|---|---|---|---|---|
+| `blend-sides` | `1.6.0` | `tied` | false | `objects.blend_sides` |
+
+`blend-sides` records which face each edge of an asymmetric chamfer or a
+custom profile treats as side A (§4.3, `blend_sides`). A file that holds
+it is container 34 with `needs_hew` `"1.5.1"` and this declaration:
+
+```json
+"features": { "blend-sides": { "since": "1.6.0", "rule": "tied",
+                               "claims": ["objects.blend_sides"] } }
+```
+
+Hew 1.5.1 keeps the key while the object is unchanged and drops it when
+the object is edited; the file then reads as one written without it. Hew
+1.5.0 and older refuse the container.
 
 #### Data no feature claims
 
@@ -1385,7 +1406,7 @@ geometry buffer (§3.1), what that blend replaced, ascending `id`:
     "profile": { "kind": "round", "radius": 0.1, "segments": 6 },
                                         // as hew.solid.fillet spells it:
                                         // round | chamfer | cove | bullnose | custom
-    "primary": { "normal": [0,0,1], "offset": 1.0 },    // asymmetric chamfer only
+    "primary": { "normal": [0,0,1], "offset": 1.0 },    // optional: the plane of side A
     "corners": "default",               // default | mitered | flat
     "stops": { "start": 0.0, "end": 0.2 },              // stopped blends only
     "handles": [ { "at": 0.3, "radius": 0.03 } ] },     // variable radius only
@@ -1407,6 +1428,26 @@ geometry buffer (§3.1), what that blend replaced, ascending `id`:
       "curve": { "center": [0,0,1], "radius": 0.5 }, "polygon": null } ] }
 ```
 
+`spec.primary` is optional: the plane of the face that takes side A (an
+asymmetric chamfer's `setback_a`, a custom profile's first side). It is
+written when the blend was asked to treat a face as side A, whatever the
+profile, and for an asymmetric chamfer or a custom profile also when it
+was not, naming the side A the blend was built with (the one exception:
+separate edges along faceted cylinders whose flat faces lie in different
+planes, left unnamed since each takes its own). How a reader turns the
+plane into a side for each edge is given under `blend_sides`, below.
+
+Each connected run of the record's edges is walked in the direction its
+first segment in `spec.edges` runs, from that segment's first point to its
+second. `start` is measured from the end of the run where the walk begins
+and `end` from the end where it finishes. A record over several edges
+written by an older Hew did not fix which end was which; a reader applies
+the same rule to it.
+
+A record with stops whose profile has two sides and which has no entry
+in `blend_sides` was written before stops had a direction. On a run of
+one edge, such a record is walked the way side A's face runs the edge.
+
 Lengths are meters and points `[x, y, z]` in the object's own frame, like
 its geometry buffer; a transform baked into the buffer is baked into the
 record too. Removing or resizing the blend removes its tagged faces and
@@ -1416,9 +1457,10 @@ that face since, a pocket say, survives), removes every face whose rings
 are exactly one entry of `pieces` (matched cyclically, winding kept, holes
 in any order, within 1e-9), adds the `consumed` faces back, and gives the
 edges it makes their `marks`. A face a blend trimmed into exactly one
-piece with as many loops is written as `trimmed` loops; any other face it
-replaced is written whole in `consumed`, its pieces in `pieces` (a swept
-blend cuts each facet it rolls across into pieces). `pieces` is
+piece with as many loops and the same attributes is written as `trimmed`
+loops; any other face it replaced (one that lost its surface claim, say)
+is written whole in `consumed`, its pieces in `pieces` (a swept blend
+cuts each facet it rolls across into pieces). `pieces` is
 optional and absent means empty: a record written without it names no
 piece. A piece that is
 no longer exactly a face of the object makes the record not fit, as a ring
@@ -1440,6 +1482,81 @@ MUST be at most 2^30, a `primary` normal MUST be unit length (within
 1e-9), and `kind`/`role` MUST be among the names above — a reader rejects
 anything else with a typed error (reject-not-repair). A record for an id
 no face carries is dropped on save, and one in a file is dropped on load.
+
+**`blend_sides`** (container 34, feature `blend-sides`, optional, omitted
+when empty) follows `blends` and says, for each blend whose profile is
+not its own mirror image, which face every picked edge treats as side A,
+ascending `id`:
+
+```jsonc
+"blend_sides": [ { "id": 3, "a": [1, 0, 1] } ]
+```
+
+An entry has exactly the members `id` and `a`. Only a record in `blends`
+whose profile is an asymmetric chamfer (its two setbacks differ) or a
+custom profile can have an entry: a round, an even chamfer, a cove and a
+bullnose have no side to name. Not every such record has one. A writer
+lists the records whose sides it holds, so a file that began without
+sides can list some of its asymmetric records and not others. A file
+with no entry to write has no `blend_sides`, declares no feature for it,
+and stays at the container it would have had.
+
+`a[i]` belongs to `spec.edges[i]` of that record. `1` means side A is the
+face whose boundary, counterclockwise seen from outside the solid, runs
+that edge from its first point to its second. `0` means the other face.
+The answer depends on the geometry alone, so it holds however a reader
+numbers or stores its edges. The value means the same on every edge,
+including one between a flat face and a faceted cylinder that runs along
+it: side A there is the flat face only when the blend was built that
+way.
+
+A reader decides side A from the record and the geometry alone, never
+from the numbers or the storage direction it gives its own edges, so two
+readers, or one reader before and after a reload, agree. It decides one
+connected run of the record's edges at a time, by the first of these
+that applies, and the rest of the run follows:
+
+1. The sides in `blend_sides` for the run's edges.
+2. The face on the `spec.primary` plane that borders an edge of the run.
+   Where several edges have such a face, the edge that comes first in
+   `spec.edges` decides.
+3. The face whose boundary runs the run's first segment in `spec.edges`,
+   passing over segments along a faceted cylinder. Where the record's
+   own profile has two sides, the segment is read from its first point
+   to its second. Where the record is a round, an even chamfer, a cove
+   or a bullnose that a resize is giving two sides, the segment's stored
+   direction means nothing, and it is read from whichever end comes
+   first in x, then y, then z.
+4. On a run of edges along a faceted cylinder only, the flat face.
+
+Rule 1 is the only one a file written with sides needs. Rules 2 to 4
+read a record that has no entry, which is every record of an older file
+and any record a resize turns from one side to two. Where the sides of
+one record disagree along a single run, the record does not fit, and
+the rule for a record that does not fit applies. The sides are not
+corrected.
+
+A record that does not fit is read from the blend's own faces, and that
+reading is fixed by content too: side A is the side whose measured
+setback equals the first setback of the record's profile, or, where the
+measurements match no record, the side with the smaller setback.
+
+Ids MUST ascend strictly, each MUST name a record of the same object
+that is present in `blends` and has such a profile, `a` MUST hold one
+value for each entry of that record's `spec.edges`, and each value MUST
+be `0` or `1`. A `blend_sides` that breaks any of these is not an error
+and is not partly used. The reader sets the whole key aside as data it
+could not use: it stays with the object whatever is edited, as under
+`keep`, the reader reports it, and it is written back until the user
+discards it. The object reads as one without sides. One thing replaces
+it sooner: when a blend of that object is rebuilt and the writer holds
+sides of its own for the object, the save writes that list under the key
+and the set-aside one is not written again.
+
+A writer captures the sides when it builds the blend and writes them
+again whenever it rebuilds the record. A record read from a file without
+sides gains them the next time it is rebuilt, by a resize or by a later
+blend that re-solves its corner, and not by opening and saving.
 
 An object needs no stored relationship to the sketch it was extruded from:
 extrusion deletes the profile's scaffolding from the sketch (the outline

@@ -3073,12 +3073,15 @@ fn d27_a_masked_load_has_no_leftover() {
 /// D28. Every claim form of D8, every rule of D10 on the owner kinds a
 /// registry entry may use, one `approx`, and the reference feature with
 /// its `validate` are in the registry. Under `format-probe` the registry
-/// is exactly the probes.
+/// is the probes and the released features.
 #[cfg(feature = "format-probe")]
 #[test]
 fn d28_the_probes_cover_the_claim_forms_and_rule_cells() {
-    let defs = kernel::carry::FEATURES;
-    assert!(defs.iter().all(|d| d.name.starts_with("format-probe")));
+    let (defs, released): (Vec<_>, Vec<_>) = kernel::carry::FEATURES
+        .iter()
+        .partition(|d| d.name.starts_with("format-probe"));
+    let released: Vec<_> = released.iter().map(|d| d.name).collect();
+    assert_eq!(released, ["blend-sides"]);
     let claims: Vec<&str> = defs.iter().flat_map(|d| d.claims.iter().copied()).collect();
     let any = |f: &dyn Fn(&str) -> bool| claims.iter().any(|c| f(c));
     assert!(any(&|c| c.starts_with("objects.")), "entry key");
@@ -3140,7 +3143,12 @@ fn d28_every_probe_claim_is_carried_under_its_rule_and_round_trips_masked() {
         "sketches",
         "tags",
     ];
-    for def in kernel::carry::FEATURES {
+    // The probes only: a released feature's `validate` does not accept the
+    // stand-in values written here.
+    for def in kernel::carry::FEATURES
+        .iter()
+        .filter(|d| d.name.starts_with("format-probe"))
+    {
         let mut kit = Kit::from_saved(&base);
         let mut feature = Feature::new(def.name, def.rule.token(), def.claims).since(def.since);
         if def.approx {

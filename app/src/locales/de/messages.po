@@ -819,9 +819,25 @@ msgstr ""
 msgid "{name} is working…"
 msgstr "{name} arbeitet …"
 
+#: src/tools/fillet/effectsText.ts
+msgid "{nc, plural, one {# fillet beside it becomes plain geometry} other {# fillets beside it become plain geometry}}"
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nc, plural, one {# fillet is now plain geometry and can't be edited as a fillet. Undo brings it back.} other {# fillets are now plain geometry and can't be edited as fillets. Undo brings them back.}}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{needing} mending: Mend can merge points, separate parts and fill gaps."
 msgstr "{needing} eine Reparatur: Reparieren kann Punkte zusammenführen, Teile trennen und Lücken füllen."
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nr, plural, one {Also removes # fillet beside it} other {Also removes # fillets beside it}}"
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nr, plural, one {Removed # fillet that no longer fits. Undo brings it back.} other {Removed # fillets that no longer fit. Undo brings them back.}}"
+msgstr ""
 
 #: src/log/reportBundle.ts
 msgid "{objectCount, plural, one {# object} other {# objects}}"
@@ -11839,9 +11855,17 @@ msgstr "Der Name dieser Datei enthält Zeichen, die sich nicht sicher in einen B
 msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
 msgstr "Der Name dieser Datei enthält Zeichen, die sich nicht sicher in einen Befehl einsetzen lassen. Benennen Sie die Datei in model.skp um, wechseln Sie dann in der Eingabeaufforderung in den Ordner, der sie enthält, und führen Sie den folgenden Befehl aus."
 
+#: src/tools/fillet/effectsText.ts
+msgid "This fillet becomes plain geometry at this size"
+msgstr ""
+
 #: src/kernelErrorCopy/blend.ts
 msgid "This fillet has been changed and can't be edited. It's ordinary geometry now."
 msgstr "Diese Abrundung wurde verändert und kann nicht mehr bearbeitet werden. Sie ist jetzt normale Geometrie."
+
+#: src/tools/fillet/effectsText.ts
+msgid "This fillet is now plain geometry and can't be resized again. Undo brings it back."
+msgstr ""
 
 #: src/kernelErrors.ts
 msgid "This gap is too small or thin to fill."

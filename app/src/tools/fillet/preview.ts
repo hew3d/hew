@@ -14,8 +14,21 @@ import type { SolidTarget, CornerArm, Sized, Resolved, ArmedStage, SizeLimit } f
 import { whenReady, type BlendPreviewResult, type Deferred } from './previewer'
 import { FACE_MASK_MAX_TRIANGLES, PATCH_COLOR, RAIL_COLOR, CLAMPED_RAIL_COLOR, HIGHLIGHT_STYLE, SLOW_PREVIEW_MS, SEARCHING_REFUSALS, SLOW_PREVIEW_HINT } from './constants'
 import { sizeOf, scaledSized } from './helpers'
-import { resolve, limitKey, specJson, currentAmount, cornerClamp, cornerLimitText } from './spec'
+import { resolve, limitKey, specJson, facetsOf, currentAmount, cornerClamp, cornerLimitText } from './spec'
+import { sizeWanted } from './chains'
+import { followGripChain, gripsAsSet } from './gripChain'
 import type { FilletContext } from './context'
+import { effectsOf } from './effectsText'
+
+/** What one solid target blends at the size being previewed. */
+interface TargetView {
+  view: SolidTarget
+  /** The largest size the pick takes, world meters (see `Plan.cap`). */
+  cap: number | null
+}
+
+/** Slack on comparing a size drawn with a limit found by search. */
+const DRAWN_REL = 1e-6
 
 /** How often a drag of one grip searches the limit again after its first
  *  search: each time it moves into a new `heldBucket`, up to this many. */
@@ -63,6 +76,9 @@ function gripSignature(g: GripState, held: GripId | null, length: number): strin
 }
 
 export class PreviewStage {
+  /** The size each object was last drawn at, world units. */
+  private drawnAt = new Map<bigint, number>()
+
   constructor(private readonly c: FilletContext) {}
 
   /** Redraws the armed preview. `typedRedraw`: the redraw answers typing
@@ -92,42 +108,95 @@ export class PreviewStage {
     this.clearPatch()
     this.c.statusLine = null
     this.c.lastLabel = resolved.label
+    // What each solid blends at this size.
+    const wanted = gripsAsSet(s).grips
+    const holding = s.grab !== null && s.grab.kind !== 'radius'
+    const views = s.targets.map((t, i) => {
+      if (t.kind !== 'solid') return null
+      const size = sizeWanted(resolved.sized, wanted, t.frame.scale)
+      const plan = this.c.plans.plan(t, resolved.sized, s.profile, size)
+      const view = i === 0 && holding && s.shownView !== null ? s.shownView : plan.view(size)
+      return { view, cap: plan.cap }
+    })
+    s.shownView = views[0]?.view ?? null
+    const moved = s.shownView !== null && followGripChain(s, s.shownView)
     if (s.typed === '') {
       this.c.measure(resolved.headline === null ? '' : formatLength(resolved.headline))
     } else {
       this.c.measure(typedReadout(s.typed))
     }
-    this.drawHighlightOnly(s)
+    this.drawHighlightOnly(s, views.map((v) => v?.view ?? null))
     let corners = 0
     this.c.slowSkipped = false
     this.c.clampedHeadline = null
     const exact = typedRedraw && amount.src === 'typed' && s.grab === null
+    this.drawnAt.clear()
     // A synchronous previewer answers each target inside the loop; an
     // asynchronous one answers later, and the round finishes once every
     // target has.
-    const pending: Array<Promise<number | 'cancelled'>> = []
-    for (const t of s.targets) {
+    const drawn: Array<Deferred<number>> = []
+    for (const [i, t] of s.targets.entries()) {
       if (t.kind === 'corner') {
         this.drawCornerPreview(t, resolved.sized)
+        drawn.push(0)
         continue
       }
-      const drawn = this.drawSolidPreview(t, resolved, s, exact, round)
-      if (typeof drawn === 'number') corners = Math.max(corners, drawn)
-      else pending.push(drawn)
+      const v = views[i] ?? { view: t, cap: null }
+      drawn.push(this.drawSolidPreview(t, v, resolved, s, exact, round))
     }
-    if (pending.length === 0) {
-      this.finishArmedRound(s, corners)
+    if (moved) this.c.size.refreshGripMarkers()
+    this.whenDrawn(drawn, round, (counts) => {
+      this.drawTogether(s, counts, resolved, views, exact, round, s.targets.length)
+    })
+  }
+
+  /** Runs `then` with every target's three-way corner count: at once where
+   *  all are drawn, else when the last answer comes, unless the round was
+   *  dropped meanwhile. */
+  private whenDrawn(drawn: Array<Deferred<number>>, round: number, then: (counts: number[]) => void): void {
+    if (drawn.every((d): d is number => typeof d === 'number')) {
+      then(drawn)
       return
     }
-    void Promise.all(pending).then((counts) => {
-      if (round !== this.c.epoch) return
-      let max = corners
-      for (const n of counts) {
-        if (n === 'cancelled') return
-        max = Math.max(max, n)
-      }
-      this.finishArmedRound(s, max)
+    void Promise.all(drawn).then((counts) => {
+      if (round !== this.c.epoch || !counts.every((n): n is number => typeof n === 'number')) return
+      then(counts)
       this.c.hooks.requestRender()
+    })
+  }
+
+  /** Several objects commit at one size, the tightest limit among them: any
+   *  drawn larger is drawn again at it (and again should that find a tighter
+   *  one, `passes` times at most), then the round finishes. */
+  private drawTogether(
+    s: ArmedStage,
+    counts: number[],
+    resolved: Resolved,
+    views: ReadonlyArray<TargetView | null>,
+    typed: boolean,
+    round: number,
+    passes: number,
+  ): void {
+    const held = this.c.clampedHeadline
+    const larger =
+      held === null || passes === 0
+        ? []
+        : s.targets.flatMap((t, i) =>
+            t.kind === 'solid' && (this.drawnAt.get(t.object) ?? 0) > held * (1 + DRAWN_REL) ? [{ t, i }] : [],
+          )
+    if (held === null || larger.length === 0) {
+      this.finishArmedRound(s, Math.max(0, ...counts))
+      return
+    }
+    const next = [...counts]
+    const drawn = larger.map(({ t, i }) => {
+      this.clearPatch(t.object)
+      const bound: SizeLimit = { key: '', max: held / t.frame.scale, limitedBy: 'unknown' }
+      return this.drawSolidPreview(t, views[i] ?? { view: t, cap: null }, resolved, s, typed, round, bound)
+    })
+    this.whenDrawn(drawn, round, (again) => {
+      larger.forEach(({ i }, k) => (next[i] = again[k]))
+      this.drawTogether(s, next, resolved, views, typed, round, passes - 1)
     })
   }
 
@@ -153,16 +222,26 @@ export class PreviewStage {
   }
 
   /** A target held at `max`: the tightest clamp among the targets is the
-   *  size the handle shows and the commit makes. */
-  noteClamp(max: number): void {
-    this.c.clampedHeadline = this.c.clampedHeadline === null ? max : Math.min(this.c.clampedHeadline, max)
+   *  size the handle shows and the commit makes. True where `max` is that
+   *  clamp so far, so its limit is the one to name. */
+  noteClamp(max: number, by = 'unknown'): boolean {
+    if (this.c.clampedHeadline !== null && !(max < this.c.clampedHeadline * (1 - DRAWN_REL))) {
+      this.c.clampedHeadline = Math.min(this.c.clampedHeadline, max)
+      return false
+    }
+    this.c.clampedHeadline = max
+    this.c.clampedBy = by
+    return true
   }
 
-  drawHighlightOnly(s: ArmedStage): void {
+  /** Highlights the edges each target blends: `views` at the present size,
+   *  or the targets as the profile takes them where there is no size. */
+  drawHighlightOnly(s: ArmedStage, views: ReadonlyArray<SolidTarget | null> = []): void {
     this.clearHighlight()
     const lines: number[] = []
-    for (const t of s.targets) {
-      if (t.kind !== 'solid') continue
+    for (const [i, target] of s.targets.entries()) {
+      if (target.kind !== 'solid') continue
+      const t = views[i] ?? this.c.plans.widen(target, s.profile)
       for (const c of t.chains) {
         for (let i = 0; i + 2 < c.segments.length; i += 3) {
           const p = toWorldPoint(t.frame, [c.segments[i], c.segments[i + 1], c.segments[i + 2]])
@@ -183,7 +262,15 @@ export class PreviewStage {
    *  which previews as its commit makes it (a swept
    *  edge takes the commit's rounds); any other redraw takes the quick
    *  preview, which is asked again on every move. */
-  drawSolidPreview(t: SolidTarget, resolved: Resolved, s: ArmedStage, typed: boolean, round: number): Deferred<number> {
+  drawSolidPreview(
+    t: SolidTarget,
+    v: TargetView,
+    resolved: Resolved,
+    s: ArmedStage,
+    typed: boolean,
+    round: number,
+    bound?: SizeLimit,
+  ): Deferred<number> {
     const k = 1 / t.frame.scale
     const asked = sizeOf(resolved.sized)
     // A limit found without grips still bounds the size with them (a stop or
@@ -193,7 +280,8 @@ export class PreviewStage {
     // A typed preview's limit is the commit's (its search takes the
     // commit's rounds); a quick one's may be lower. Neither stands in for
     // the other.
-    const key = `${limitKey(t, resolved.sized, s.profile)}|${typed ? 'typed' : 'quick'}`
+    // Nor does one chain's limit stand for another's.
+    const key = `${limitKey(t, resolved.sized, s.profile)}|${typed ? 'typed' : 'quick'}|${v.view.edges.join(',')}`
     // With grips set, the limit found with these grips (the held one left
     // out: a drag holds the limit it found and the kernel clamps further
     // where it must, rather than searching on every move); else the
@@ -218,7 +306,9 @@ export class PreviewStage {
     const plain = s.limits.get(t)
     const limit =
       withGrips !== undefined && withGrips.key === gripKey ? withGrips : plain !== undefined && plain.key === key ? plain : undefined
-    const heldLimit: SizeLimit | null = limit !== undefined && asked !== null && asked * k > limit.max ? limit : null
+    const own: SizeLimit | null = limit !== undefined && asked !== null && asked * k > limit.max ? limit : null
+    // `bound`: another object's limit, which this one is drawn within.
+    const heldLimit = bound !== undefined && (own === null || bound.max < own.max) ? bound : own
     const limitScale = heldLimit !== null && asked !== null ? heldLimit.max / (asked * k) : 1
     const sized = heldLimit !== null ? scaledSized(resolved.sized, limitScale) : resolved.sized
     if (this.c.slowObjects.has(t.object)) {
@@ -226,11 +316,11 @@ export class PreviewStage {
       this.c.slowSkipped = true
       return 0
     }
-    const json = specJson(t, sized, s.profile, k, s.grips, resolved.sized, limitScale)
+    const json = specJson(v.view, sized, s.profile, k, s.grips, resolved.sized, limitScale)
     return whenReady(
       this.c.previewer.request({ kind: 'create', object: t.object, spec: json, typed }),
       () => this.c.epoch === round,
-      (r) => this.applySolidPreview(t, resolved, s, typed, round, r, { key, gripKey, heldLimit }),
+      (r) => this.applySolidPreview(t, v, resolved, s, typed, round, r, { key, gripKey, heldLimit, bound, facets: facetsOf(json) }),
     )
   }
 
@@ -239,33 +329,49 @@ export class PreviewStage {
    *  three-way corner count. */
   private applySolidPreview(
     t: SolidTarget,
+    v: TargetView,
     resolved: Resolved,
     s: ArmedStage,
     typed: boolean,
     round: number,
     r: BlendPreviewResult,
-    held: { key: string; gripKey: string | null; heldLimit: SizeLimit | null },
+    held: { key: string; gripKey: string | null; heldLimit: SizeLimit | null; bound: SizeLimit | undefined; facets: number | '' },
   ): Deferred<number> {
-    const { key, gripKey, heldLimit } = held
+    const { key, gripKey, heldLimit, bound, facets } = held
+    // The largest size the picks' chains take, in the object's units, when
+    // the size asked is past it.
+    const asked = sizeOf(resolved.sized)
+    const past = v.cap !== null && asked !== null && asked > v.cap * (1 + 1e-9) ? v.cap / t.frame.scale : null
+    const capKey = `${gripKey ?? key}|${past}|${facets}`
     if (r.kind === 'refused') {
       // A refusal that searched for no limit takes as long as a preview
       // (a typed one's time says nothing about following the pointer).
       if (!typed && !SEARCHING_REFUSALS.has(r.code ?? '') && r.elapsedMs >= SLOW_PREVIEW_MS) {
         this.c.slowObjects.add(t.object)
       }
-      if (heldLimit !== null) {
+      if (heldLimit !== null && heldLimit !== bound) {
         // The size the limit was found at no longer previews (its facet
         // count differs): ask the kernel afresh.
         s.limits.delete(t)
         s.gripLimits.delete(t)
-        return this.drawSolidPreview(t, resolved, s, typed, round)
+        if (heldLimit.max === past) {
+          const failed = s.capFailed.get(t) ?? new Set<string>()
+          s.capFailed.set(t, failed.add(capKey))
+        }
+        return this.drawSolidPreview(t, v, resolved, s, typed, round, bound)
       }
+      if (heldLimit === null && past !== null && s.capFailed.get(t)?.has(capKey) !== true) {
+        // Past the largest size, the preview is the shape at that size.
+        s.limits.set(t, { key, max: past, limitedBy: 'unknown' })
+        return this.drawSolidPreview(t, v, resolved, s, typed, round, bound)
+      }
+      this.drawnAt.delete(t.object)
       // The quick preview cannot build every corner the commit can (a loop
       // that rolls a ball around a junction, a seam through a curve): its
       // "can't blend this corner" is not the commit's answer, so it is not
       // said. A typed preview or a commit that refuses still says it.
       const quickOnly = !typed && r.code === 'UnsupportedVertex'
-      if (!quickOnly) this.c.statusLine = this.refusalText(r.message)
+      if (!quickOnly) this.c.statusLine = this.refusalText(r.message, t.frame.scale)
       this.releaseMask(t.object)
       return 0
     }
@@ -279,14 +385,21 @@ export class PreviewStage {
       const max = r.clamped ? Math.min(heldLimit.max, r.maxSize) : heldLimit.max
       const by = r.clamped && r.maxSize < heldLimit.max ? r.limitedBy : heldLimit.limitedBy
       if (gripKey !== null && max < heldLimit.max) s.gripLimits.set(t, { key: gripKey, max, limitedBy: by })
-      this.noteClamp(max * t.frame.scale)
-      this.c.statusLine = limitedSentence(resolved.label, max * t.frame.scale, by, formatLengthLimit)
+      this.drawnAt.set(t.object, max * t.frame.scale)
+      if (this.noteClamp(max * t.frame.scale, by)) this.c.statusLine = limitedSentence(resolved.label, max * t.frame.scale, by, formatLengthLimit)
     } else if (clamped) {
-      const found = { max: r.maxSize, limitedBy: r.limitedBy }
+      // The preview's search and the pick's agree to within its precision:
+      // the drag then stops exactly at the pick's size.
+      const max = past !== null && (r.maxSize > past || past - r.maxSize <= 1e-3 * past) ? past : r.maxSize
+      const found = { max, limitedBy: r.limitedBy }
       if (gripKey === null) s.limits.set(t, { key, ...found })
       else s.gripLimits.set(t, { key: gripKey, ...found })
-      this.noteClamp(r.maxSize * t.frame.scale)
-      this.c.statusLine = limitedSentence(resolved.label, r.maxSize * t.frame.scale, r.limitedBy, formatLengthLimit)
+      this.drawnAt.set(t.object, max * t.frame.scale)
+      if (this.noteClamp(max * t.frame.scale, r.limitedBy)) {
+        this.c.statusLine = limitedSentence(resolved.label, max * t.frame.scale, r.limitedBy, formatLengthLimit)
+      }
+    } else if (asked !== null) {
+      this.drawnAt.set(t.object, asked)
     }
     this.drawResult(t.object, t.frame, r, clamped)
     return r.threeWayCorners
@@ -294,11 +407,21 @@ export class PreviewStage {
 
   /** Draws an answer's patch and rails, hiding the faces the patch replaces
    *  when the object is small enough to mask. */
-  drawResult(object: bigint, frame: Frame, r: Extract<BlendPreviewResult, { kind: 'ok' }>, clamped: boolean): void {
+  drawResult(
+    object: bigint,
+    frame: Frame,
+    r: Extract<BlendPreviewResult, { kind: 'ok' }>,
+    clamped: boolean,
+    own: number | null = null,
+  ): void {
+    this.c.effects.set(object, effectsOf(r.removedBlends, r.convertedBlends, own))
     const masked = frame.instance === null ? this.c.hooks.setFaceMask(object, r.replacedFaces, FACE_MASK_MAX_TRIANGLES) : false
     if (masked) this.c.maskedObjects.add(object)
     this.drawPatch(frame, r.positions, r.normals, r.indices, !masked)
     this.drawRails(frame, r.rails, clamped)
+    for (const child of this.c.root.children) {
+      if ((child.name === 'FilletPatch' || child.name === 'FilletRail') && child.userData.object === undefined) child.userData.object = object
+    }
   }
 
   drawPatch(frame: Frame, positions: Float32Array, normals: Float32Array, indices: Uint32Array, offset: boolean): void {
@@ -364,10 +487,14 @@ export class PreviewStage {
     this.c.root.add(line)
   }
 
-  /** Removes the preview patch and rails but keeps any face mask: the mask
-   *  is rebuilt only when the replaced set changes, not on every move. */
-  clearPatch(): void {
+  /** Removes the preview patch and rails, of one object or of all, but keeps
+   *  any face mask: the mask is rebuilt only when the replaced set changes,
+   *  not on every move. */
+  clearPatch(object?: bigint): void {
+    if (object === undefined) this.c.effects.clear()
+    else this.c.effects.delete(object)
     for (const child of [...this.c.root.children]) {
+      if (object !== undefined && child.userData.object !== object) continue
       if (child.name === 'FilletPatch') {
         const m = child as THREE.Mesh
         m.geometry.dispose()
@@ -391,14 +518,16 @@ export class PreviewStage {
     if (this.c.maskedObjects.delete(object)) this.c.hooks.clearFaceMask(object)
   }
 
-  /** The status text for a refused preview or commit. */
-  refusalText(err: unknown): string {
+  /** The status text for a refused preview or commit. The kernel gives the
+   *  sizes in a refusal in the object's own units: `scale` is the placement's,
+   *  for an object reached through an instance. */
+  refusalText(err: unknown, scale = 1): string {
     const raw = err instanceof Error ? err.message : String(err)
     const code = parseKernelErrorCode(err)
     const radius = parseRadiusLimit(raw)
-    if (radius !== null) return limitedSentence(this.c.lastLabel, radius.max, radius.limitedBy, formatLengthLimit)
+    if (radius !== null) return limitedSentence(this.c.lastLabel, radius.max * scale, radius.limitedBy, formatLengthLimit)
     const width = parseProfileWidth(raw)
-    if (width !== null) return profileTooWideSentence(width.needed, width.available, formatLength)
+    if (width !== null) return profileTooWideSentence(width.needed * scale, width.available * scale, formatLength)
     return kernelErrorMessage(code ?? 'Unknown', raw)
   }
 

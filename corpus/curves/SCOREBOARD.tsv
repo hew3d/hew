@@ -1,6 +1,6 @@
 # The curves scoreboard. Written by scripts/scoreboard.sh; do not edit.
-# 647 cases: 438 correct, 169 limit, 40 generic, 0 wrong.
-# Open: 8 refused or wrong at a size that must build; 123 limits where nothing larger can exist.
+# 666 cases: 456 correct, 170 limit, 40 generic, 0 wrong.
+# Open: 8 refused or wrong at a size that must build; 124 limits where nothing larger can exist.
 model	case	size	expect	class	detail
 box	one-edge-round	0.1mm	fits	correct	
 box	one-edge-round	1mm	fits	correct	
@@ -649,3 +649,22 @@ slotted-box	slot-and-outer-together-chamfer	11mm	fits	correct
 slotted-box	slot-and-outer-together-chamfer	12mm		limit	radius_too_large max=12mm by=neighbor_edge
 slotted-box	slot-and-outer-together-chamfer	13mm	over	limit	radius_too_large max=12mm by=other_geometry
 slotted-box	slot-and-outer-together-chamfer	20mm	over	limit	radius_too_large max=12mm by=other_geometry
+square-boss	base-edge-round	0.2mm	fits	correct	
+square-boss	base-edge-round	0.5mm	fits	correct	
+square-boss	base-edge-round	1mm	fits	correct	
+square-boss	base-edge-round	3mm	fits	correct	
+square-boss	base-edge-round	5.5mm	over	limit	radius_too_large max=5mm by=neighbor_edge
+square-boss	two-base-edges-round	0.5mm		correct	
+square-boss	two-base-edges-round	1mm		correct	
+square-boss	second-base-edge-after-1	0.2mm		correct	
+square-boss	second-base-edge-after-1	0.5mm		correct	
+square-boss	second-base-edge-after-1	1mm		correct	
+square-boss	second-base-edge-after-1	3mm		correct	
+square-boss	second-base-edge-after-05	0.2mm		correct	
+square-boss	second-base-edge-after-05	0.5mm		correct	
+square-boss	second-base-edge-after-05	1mm		correct	
+square-boss	second-base-edge-after-05	3mm		correct	
+square-boss	fourth-base-edge-after-three	0.5mm		correct	
+square-boss	fourth-base-edge-after-three	1mm		correct	
+square-boss	third-base-edge-between-two	0.5mm		correct	
+square-boss	third-base-edge-between-two	1mm		correct	

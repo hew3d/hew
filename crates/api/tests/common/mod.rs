@@ -4,6 +4,8 @@
 //! frames through the Hew API into a fresh document.
 #![allow(dead_code)]
 
+pub mod edge_reading;
+
 use api::{Connection, DispatchOutcome, Grant, NoHost, Request, RequestId, Response};
 use kernel::{Document, EntityRef, ObjectId};
 use serde_json::{Value, json};

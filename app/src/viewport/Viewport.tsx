@@ -358,6 +358,9 @@ export interface InferenceInfo {
    *  what is hovered (`Tool.hoverHint`) — Push/Pull over a component face
    *  outside its edit session. Shown as the chip's own line. */
   hint?: string
+  /** The chip holds only `hint`: no snap is under the cursor, so no snap
+   *  kind is named. */
+  bare?: boolean
   /** A draw tool's drawing plane (`Tool.drawPlaneState`, view-die design
    *  §4): the snap dot's ring and the chip's plane word. Absent for a tool
    *  that draws on no plane. */
@@ -10867,6 +10870,9 @@ export default function Viewport({
     /** True once the inference tip was hidden for a held button; the next
      *  publishSnapCues re-arms it. Keeps the hide to one publish per press. */
     let tipHiddenForButton = false
+    /** The snap the chip was last published for: a key that changes a tool's
+     *  own chip words (`Tool.hoverHint`) republishes at it. */
+    let lastPublishedSnap: Snap | null = null
     function hideTipForButton(): void {
       if (tipHiddenForButton) return
       tipHiddenForButton = true
@@ -11156,6 +11162,7 @@ export default function Viewport({
      * when given, lets the hover line name a component whose drawn line is
      * under the cursor: no snap names such a line. */
     function publishSnapCues(snap: Snap | null, activeTool: Tool, buttons = 0, ray?: Ray): void {
+      lastPublishedSnap = snap
       tipHiddenForButton = false
       onStatusChangeRef.current?.(toolController.activeToolName, snap !== null ? snap.kind : null)
 
@@ -11193,7 +11200,21 @@ export default function Viewport({
       const guideSnap = snap?.kind === 'on-guide'
       const placed = placedRaw !== null && guideSnap && placedRaw.via !== 'edge' ? null : placedRaw
       if (snap === null && placed === null) {
-        onInferenceChangeRef.current?.(null)
+        // A tool's own words beside the cursor (what a preview removes or
+        // converts) show where no snap is: the chip is then only the words.
+        const bareHint = activeTool.hoverHint?.() ?? null
+        if (bareHint === null) {
+          onInferenceChangeRef.current?.(null)
+        } else {
+          const box = renderer.domElement.getBoundingClientRect()
+          onInferenceChangeRef.current?.({
+            kind: 'on-face',
+            screenX: lastPointerClient.x - box.left,
+            screenY: lastPointerClient.y - box.top,
+            hint: bareHint,
+            bare: true,
+          })
+        }
       } else {
         const snapShown = snap !== null && !(guideSnap && placed !== null)
         const at = snapShown
@@ -12095,6 +12116,9 @@ export default function Viewport({
         // move. The render loop is on-demand, so a spurious schedule on an
         // ignored key just skips one idle frame — cheap.
         scheduleRender()
+        // What the tool says beside the cursor may have changed with the key
+        // (a commit ends the preview whose words were up).
+        if (pointerInsideCanvas && activeTool.hoverHint !== undefined) publishSnapCues(lastPublishedSnap, activeTool)
       }
     }
 

@@ -62,6 +62,8 @@ use kernel::{
 };
 use proptest::prelude::*;
 
+use crate::common::blend_ops;
+use crate::common::blend_twin;
 use crate::common::carry_oracle;
 use crate::face_arrangement_support;
 use crate::lock_oracle;
@@ -244,6 +246,22 @@ enum DocOp {
         pick: usize,
         radius_frac: f64,
         logical: bool,
+    },
+    /// Chamfer a sharp edge of the `obj_sel`-th visible object with
+    /// unequal setbacks, so its record keeps a side for every edge
+    /// (`blend_ops`).
+    ChamferUneven {
+        obj_sel: usize,
+        chamfer: blend_ops::UnevenChamfer,
+    },
+    /// Resize the `pick`-th blend to an uneven chamfer of `factor ×` its
+    /// size.
+    ResizeUneven {
+        obj_sel: usize,
+        pick: usize,
+        factor: f64,
+        ratio: f64,
+        flip: bool,
     },
     /// Remove the `pick`-th blend of the `obj_sel`-th visible object.
     RemoveBlend {
@@ -1202,6 +1220,14 @@ fn arb_doc_op() -> impl Strategy<Value = DocOp> {
         2 => (any::<usize>(), any::<usize>(), 0.05..1.0f64, any::<bool>()).prop_map(
             |(obj_sel, pick, radius_frac, logical)| DocOp::Blend { obj_sel, pick, radius_frac, logical }
         ),
+        2 => (any::<usize>(), blend_ops::arb_uneven_chamfer()).prop_map(
+            |(obj_sel, chamfer)| DocOp::ChamferUneven { obj_sel, chamfer }
+        ),
+        1 => (any::<usize>(), any::<usize>(), 0.3..1.5f64, 0.3..0.9f64, any::<bool>()).prop_map(
+            |(obj_sel, pick, factor, ratio, flip)| DocOp::ResizeUneven {
+                obj_sel, pick, factor, ratio, flip,
+            }
+        ),
         1 => (any::<usize>(), any::<usize>()).prop_map(
             |(obj_sel, pick)| DocOp::RemoveBlend { obj_sel, pick }
         ),
@@ -1995,6 +2021,30 @@ fn check_doc(doc: &Document, step: usize, what: &str) -> Result<(), TestCaseErro
         }
     }
     check_sketch_regions(doc, step, what)?;
+    Ok(())
+}
+
+/// After a blend edit, the edited object's blends answer the same from
+/// copies of the document that store it another way, the reopened one
+/// among them (`common/blend_twin.rs`).
+fn check_blend_twins(doc: &Document, step: usize, op: &DocOp) -> Result<(), TestCaseError> {
+    let obj_sel = match op {
+        DocOp::Blend { obj_sel, .. }
+        | DocOp::ChamferUneven { obj_sel, .. }
+        | DocOp::ResizeUneven { obj_sel, .. }
+        | DocOp::RemoveBlend { obj_sel, .. }
+        | DocOp::ResizeBlend { obj_sel, .. } => *obj_sel,
+        _ => return Ok(()),
+    };
+    let Some(object) = nth(&doc.visible_object_ids(), obj_sel) else {
+        return Ok(());
+    };
+    let faults = blend_twin::fuzz_faults(doc, object);
+    prop_assert!(
+        faults.is_empty(),
+        "step {step} ({op:?}): blend twins:\n{}",
+        faults.join("\n")
+    );
     Ok(())
 }
 
@@ -4632,6 +4682,29 @@ fn apply_doc_op(
                     !matches!(e, DocumentError::Blend(kernel::BlendError::BlendDegenerate)),
                     "step {step}: the blend built invalid topology: {e:?}"
                 );
+            }
+        }
+        DocOp::ChamferUneven { obj_sel, chamfer } => {
+            let Some(oid) = nth(&doc.visible_object_ids(), *obj_sel) else {
+                return Ok(true);
+            };
+            if let Err(e) = blend_ops::apply_uneven_chamfer(doc, oid, chamfer) {
+                panic!("step {step}: {e}");
+            }
+        }
+        DocOp::ResizeUneven {
+            obj_sel,
+            pick,
+            factor,
+            ratio,
+            flip,
+        } => {
+            let Some(oid) = nth(&doc.visible_object_ids(), *obj_sel) else {
+                return Ok(true);
+            };
+            if let Err(e) = blend_ops::apply_resize_uneven(doc, oid, *pick, *factor, *ratio, *flip)
+            {
+                panic!("step {step}: {e}");
             }
         }
         DocOp::RemoveBlend { obj_sel, pick } => {
@@ -7500,6 +7573,7 @@ fn run_doc_case(seeds: Vec<BoxSeed>, ops: Vec<DocOp>) -> Result<(), TestCaseErro
         }
         let gesture = take_gesture();
         check_doc(&doc, step, "apply")?;
+        check_blend_twins(&doc, step, op)?;
         check_detached_untouched(
             &doc,
             step,

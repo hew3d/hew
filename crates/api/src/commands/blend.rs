@@ -4,9 +4,12 @@
 //!
 //! Edges arrive as locators (01-conventions §7.1, `locate::resolve_edge_set`)
 //! because solid edges have no public ids. Each located edge is expanded
-//! with `Object::logical_edge` (tangent continuations unless
-//! `"propagate": "none"`) before the kernel call, exactly as the Fillet tool
-//! expands a click. Every length is meters and every angle radians.
+//! (tangent continuations unless `"propagate": "none"`) before the kernel
+//! call: to the whole chain where it blends at the size asked, else to the
+//! first chain of `Object::pick_candidates` that reaches it, else the last,
+//! whose refusal then names the largest size the edge takes. A command with
+//! stops or radius handles always takes the whole chain. Every length is
+//! meters and every angle radians.
 
 use super::{CmdError, Ctx, Handler};
 use crate::geom;
@@ -83,6 +86,19 @@ fn need(name: &str, v: Option<f64>) -> Result<f64, CmdError> {
     )
 }
 
+/// A blend size: finite and above the merge tolerance. At or below it there
+/// is no size to refuse as too large, so the parameter is what is wrong.
+fn size(name: &str, v: f64) -> Result<f64, CmdError> {
+    if finite(name, v)? > kernel::tol::POINT_MERGE {
+        Ok(v)
+    } else {
+        Err(CmdError::Params(format!(
+            "{name} must be more than {} m",
+            kernel::tol::POINT_MERGE
+        )))
+    }
+}
+
 fn propagate_flag(p: Option<&str>) -> Result<bool, CmdError> {
     match p {
         None | Some("tangent") => Ok(true),
@@ -93,14 +109,14 @@ fn propagate_flag(p: Option<&str>) -> Result<bool, CmdError> {
     }
 }
 
-/// The located edges expanded to logical edges (the chain a click on each
-/// would blend), deduplicated in order. An edge that is not sharp stays as
-/// given, so the kernel answers `edge_is_smooth` for it.
-fn expand_edges(
+/// The located edges each expanded by `chain`, deduplicated in order. An
+/// edge that is not sharp stays as given, so the kernel answers
+/// `edge_is_smooth` for it.
+fn expand_by(
     ctx: &Ctx,
     object: ObjectId,
     edges: &[EdgeId],
-    propagate: bool,
+    chain: impl Fn(&kernel::Object, EdgeId) -> Vec<EdgeId>,
 ) -> Result<Vec<EdgeId>, CmdError> {
     let obj = ctx
         .doc
@@ -108,7 +124,7 @@ fn expand_edges(
         .ok_or_else(|| unknown_entity("object"))?;
     let mut out: Vec<EdgeId> = Vec::new();
     for &e in edges {
-        let chain = obj.picked_edge(e, propagate);
+        let chain = chain(obj, e);
         let chain = if chain.is_empty() { vec![e] } else { chain };
         for x in chain {
             if !out.contains(&x) {
@@ -117,6 +133,72 @@ fn expand_edges(
         }
     }
     Ok(out)
+}
+
+/// The located edges expanded to the whole chain a click on each picks,
+/// before any size is known.
+fn expand_edges(
+    ctx: &Ctx,
+    object: ObjectId,
+    edges: &[EdgeId],
+    propagate: bool,
+) -> Result<Vec<EdgeId>, CmdError> {
+    expand_by(ctx, object, edges, |obj, e| obj.picked_edge(e, propagate))
+}
+
+/// The edges `spec` blends, where `spec.edges` already holds the whole chain
+/// of every located edge. Each located edge, resolved on the object as it is,
+/// keeps its whole chain where that blends at the spec's size; else it takes
+/// the first chain its click offers ([`kernel::Object::pick_candidates`])
+/// that reaches the size, else the last. A spec with stops or radius handles
+/// keeps the whole chains: both are measured from a chain's start, so on a
+/// shorter chain they would name other places.
+fn sized_edges(
+    ctx: &Ctx,
+    object: ObjectId,
+    located: &[EdgeId],
+    propagate: bool,
+    spec: &BlendSpec,
+) -> Result<Vec<EdgeId>, CmdError> {
+    if spec.stops.is_some() || !spec.handles.is_empty() {
+        return Ok(spec.edges.clone());
+    }
+    let size = spec.profile.size();
+    expand_by(ctx, object, located, |obj, e| {
+        let whole = obj.picked_edge(e, propagate);
+        // Shorter chains are offered only where one runs along a blend's
+        // end, and finding their limits costs far more than one blend.
+        if whole.iter().any(|&x| borders_blend(obj, x)) {
+            let mut asked = spec.clone();
+            asked.edges = whole;
+            if obj.blend_edges(&asked).is_ok() {
+                return asked.edges;
+            }
+        }
+        let mut offered = obj.pick_candidates(e, propagate, spec);
+        let reaches = offered.iter().position(|c| match (c.max, size) {
+            (Some(max), Some(size)) => max >= size,
+            _ => true,
+        });
+        match reaches {
+            Some(i) => offered.swap_remove(i).edges,
+            None => offered.pop().map(|c| c.edges).unwrap_or_default(),
+        }
+    })
+}
+
+/// Whether either face of `edge` is a blend's.
+fn borders_blend(obj: &kernel::Object, edge: EdgeId) -> bool {
+    let Some(e) = obj.edges().get(edge) else {
+        return false;
+    };
+    [Some(e.half_edge), e.twin_half_edge]
+        .into_iter()
+        .flatten()
+        .any(|h| {
+            let face = obj.loops()[obj.half_edges()[h].loop_id].face;
+            obj.blend_of_face(face).is_some()
+        })
 }
 
 fn stops_of(v: &Option<Value>) -> Result<Option<BlendStops>, CmdError> {
@@ -148,7 +230,7 @@ fn handles_of(v: &Option<Vec<Value>>) -> Result<Vec<RadiusHandle>, CmdError> {
         let h: H = parse_params(h)?;
         out.push(RadiusHandle {
             at: finite("handles.at", h.at)?,
-            radius: finite("handles.radius", h.radius)?,
+            radius: size("handles.radius", h.radius)?,
         });
     }
     Ok(out)
@@ -206,14 +288,14 @@ fn fillet_profile(
 ) -> Result<BlendProfile, CmdError> {
     match name.unwrap_or("round") {
         "round" => {
-            let radius = need("radius", radius)?;
+            let radius = size("radius", need("radius", radius)?)?;
             Ok(BlendProfile::Round {
                 radius,
                 segments: segments.unwrap_or_else(|| geom::arc_segments(radius, PI - theta)),
             })
         }
         "cove" => {
-            let radius = need("radius", radius)?;
+            let radius = size("radius", need("radius", radius)?)?;
             Ok(BlendProfile::Cove {
                 radius,
                 segments: segments.unwrap_or_else(|| geom::arc_segments(radius, PI - theta)),
@@ -228,7 +310,7 @@ fn fillet_profile(
         }),
         other => {
             let (shape, drawn) = profile_shape(ctx, other)?;
-            let width = need("width", width.or(radius).or(drawn))?;
+            let width = size("width", need("width", width.or(radius).or(drawn))?)?;
             Ok(BlendProfile::Custom {
                 arc_segments: segments.unwrap_or_else(|| custom_arc_segments(&shape, width)),
                 shape,
@@ -267,6 +349,8 @@ fn blend_result(ctx: &Ctx, object: ObjectId, report: &kernel::BlendReport) -> Va
     json!({
         "object_id": public_id_of(ctx, EntityRef::Object(object)),
         "blend_ids": report.blends.iter().map(|b| b.0).collect::<Vec<_>>(),
+        "removed_blends": report.removed.iter().map(|b| b.0).collect::<Vec<_>>(),
+        "converted_blends": report.converted.iter().map(|b| b.0).collect::<Vec<_>>(),
         "faces": report.new_faces.len(),
         "size": report.profile.size(),
     })
@@ -431,6 +515,7 @@ fn fillet(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         theta,
         |n| probe(ctx, &bullnose_spec).filter(|_| n > 0),
     )?;
+    spec.edges = sized_edges(ctx, object, &located, propagate, &spec)?;
     let (report, _change) = ctx.doc.blend_edges(object, &spec)?;
     Ok(blend_result(ctx, object, &report))
 }
@@ -501,17 +586,18 @@ fn chamfer(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let edges = expand_edges(ctx, object, &located, propagate)?;
     let theta = first_dihedral(ctx, object, &edges);
     let (setback_a, setback_b) = match (p.distance, p.distances, p.angle) {
-        (Some(d), None, None) => (finite("distance", d)?, finite("distance", d)?),
-        (None, Some([a, b]), None) => (finite("distances", a)?, finite("distances", b)?),
+        (Some(d), None, None) => (size("distance", d)?, size("distance", d)?),
+        (None, Some([a, b]), None) => (size("distances", a)?, size("distances", b)?),
         (Some(d), None, Some(alpha)) => {
-            let (d, alpha) = (finite("distance", d)?, finite("angle", alpha)?);
+            let (d, alpha) = (size("distance", d)?, finite("angle", alpha)?);
             if alpha <= 0.0 || alpha >= PI - theta {
                 return Err(CmdError::Refusal(
                     Refusal::api("angle_does_not_fit", "That angle doesn't fit this edge.")
                         .with_detail(json!({ "max": PI - theta })),
                 ));
             }
-            (d, d * trig::sin(alpha) / trig::sin(PI - theta - alpha))
+            let other = d * trig::sin(alpha) / trig::sin(PI - theta - alpha);
+            (d, size("the setback that distance and angle give", other)?)
         }
         _ => {
             return Err(CmdError::Params(
@@ -531,7 +617,7 @@ fn chamfer(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             Some(f.face)
         }
     };
-    let spec = BlendSpec {
+    let mut spec = BlendSpec {
         edges,
         profile: BlendProfile::Chamfer {
             setback_a,
@@ -542,6 +628,7 @@ fn chamfer(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         stops: stops_of(&p.stops)?,
         handles: Vec::new(),
     };
+    spec.edges = sized_edges(ctx, object, &located, propagate, &spec)?;
     let (report, _change) = ctx.doc.blend_edges(object, &spec)?;
     Ok(blend_result(ctx, object, &report))
 }
@@ -595,12 +682,12 @@ fn resize_blend(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let (object, blend, kind) = blend_of(ctx, &p.face)?;
     let profile = match (p.distance, p.distances) {
         (Some(d), None) => BlendProfile::Chamfer {
-            setback_a: finite("distance", d)?,
+            setback_a: size("distance", d)?,
             setback_b: d,
         },
         (None, Some([a, b])) => BlendProfile::Chamfer {
-            setback_a: finite("distances", a)?,
-            setback_b: finite("distances", b)?,
+            setback_a: size("distances", a)?,
+            setback_b: size("distances", b)?,
         },
         (Some(_), Some(_)) => {
             return Err(CmdError::Params(
@@ -643,6 +730,10 @@ fn remove_blend(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     }
     let p: P = parse_params(params)?;
     let (object, blend, _kind) = blend_of(ctx, &p.face)?;
-    ctx.doc.remove_blend(object, blend)?;
-    Ok(json!({ "object_id": public_id_of(ctx, EntityRef::Object(object)) }))
+    let (effects, _change) = ctx.doc.remove_blend_reported(object, blend)?;
+    Ok(json!({
+        "object_id": public_id_of(ctx, EntityRef::Object(object)),
+        "removed_blends": effects.removed.iter().map(|b| b.0).collect::<Vec<_>>(),
+        "converted_blends": effects.converted.iter().map(|b| b.0).collect::<Vec<_>>(),
+    }))
 }

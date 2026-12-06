@@ -593,7 +593,12 @@ nearest solid edge) each entry may be:
 
 Each located edge is then extended along the chain a click on it would
 take, unless the command says `"propagate": "none"` (the default is
-`"tangent"`).
+`"tangent"`). A tangent chain can run round the flat end an earlier
+fillet left on a face, which limits how large a blend rolls along it.
+`hew.solid.fillet` and `hew.solid.chamfer` then take, for each located
+edge on its own, the longest of the chain and the chain cut before such
+an end (on either side of the edge, or both) that fits the size asked.
+Where none fits, the refusal names the largest size the shortest takes.
 
 Additional predicate locators (e.g. "the face with normal +Z of greatest
 area") are *Reserved*: the shapes above are sufficient for the first
@@ -1627,20 +1632,19 @@ Semantics notes, normative:
   to a blend the command takes the blend off, moves the face and puts the
   blend back; drawings on the face move with it, and one undo restores
   all of it. A drawing on a blend face itself does not follow a resize
-  or a removal: it is left on the old plane, owned by no face. When the
-  blend cannot follow, the command continues on the ordinary route
-  (through-cut, sub-face extrude, plain push) and accepts its result;
-  the blend's faces are then ordinary geometry, and
-  `hew.solid.resize_blend` and `remove_blend` on them refuse
-  `blend_modified`. When the
-  ordinary route refuses too, nothing changes and its refusal is
-  returned (`would_vanish`, for example), unless the blend's own refusal
-  names what stood in the way, which is then returned in its place:
-  `radius_too_large`, `profile_too_wide`, `obstructed`,
-  `unsupported_vertex`, `blend_faces_flush`, `dependent_blend`,
-  `stop_out_of_range`, `profile_needs_convex_edge` or `edge_is_smooth`.
-  Any other blend refusal, `blend_modified`, `unknown_blend` and
-  `unsupported_edge` among them, is never returned this way. All
+  or a removal: it is left on the old plane, owned by no face. The
+  result is always the push of the solid without its blends (cut or
+  grown through where that solid's push reaches past its other
+  material), with every blend that fits put back; a blend that cannot
+  follow is removed, its faces left as plain faces and its record gone,
+  in the same undo step. The command refuses only when the solid
+  without its blends refuses the push: nothing changes and that refusal
+  is returned (`would_vanish`, for example). A blend that was already
+  ordinary geometry before the push (`hew.solid.resize_blend` and
+  `remove_blend` on its faces refuse `blend_modified`) is pushed as
+  plain faces on the ordinary route (through-cut, sub-face extrude,
+  plain push); when that route refuses, its own refusal is returned,
+  never `blend_modified`. All
   of this holds for a definition member reached through a path, and for
   `hew.solid.extrude` of a plane region that is a whole blend face.
   `distance` is in the object's own units, a definition's for its

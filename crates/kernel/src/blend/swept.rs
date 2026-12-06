@@ -388,6 +388,35 @@ fn around(obj: &Object, v: VertexId) -> Option<(Vec<EdgeId>, Vec<FaceId>)> {
     None
 }
 
+/// The facets round chain vertex `v` on each wall: the edges of `chain`
+/// at `v` part the fan into two arcs, each listed in the turning order
+/// from the chain edge it starts after, so neither the arcs nor their
+/// order depend on which half-edge the vertex lists. `None` unless
+/// exactly two chain edges meet at `v`.
+fn walls(obj: &Object, v: VertexId, chain: &BTreeSet<EdgeId>) -> Option<[Vec<FaceId>; 2]> {
+    let (edges, faces) = around(obj, v)?;
+    let bounds: Vec<usize> = (0..edges.len())
+        .filter(|&k| chain.contains(&edges[k]))
+        .collect();
+    let [b0, b1] = bounds[..] else {
+        return None;
+    };
+    // `faces[k]` and `faces[k + 1]` are the two faces of `edges[k]`.
+    let n = faces.len();
+    let arc = |from: usize, to: usize| -> Vec<FaceId> {
+        let mut out = Vec::new();
+        let mut k = (from + 1) % n;
+        loop {
+            out.push(faces[k]);
+            if k == to {
+                return out;
+            }
+            k = (k + 1) % n;
+        }
+    };
+    Some([arc(b0, b1), arc(b1, b0)])
+}
+
 /// Where an open chain ends (D-115): at each end, the face the chain runs
 /// into and the normal of that end's section plane, along the chain.
 struct Ends {
@@ -515,6 +544,9 @@ struct Solver<'a> {
     /// The chain's sides, for the facet walk to tell where a contact has
     /// left a side ([`geo::Surface::leaves_side`]).
     sides: Option<&'a geo::Surface>,
+    /// The chain's edges: round a chain vertex they part the facets of one
+    /// side's wall from the other's.
+    chain_edges: BTreeSet<EdgeId>,
 }
 
 fn unsupported(at: Point3) -> PlanFail {
@@ -1423,7 +1455,30 @@ impl Solver<'_> {
                         .find(|&v| obj.vertices()[v].position.approx_eq(q, tol::POINT_MERGE))
                 })
             });
-            if let Some((_, around_faces)) = at_vertex.and_then(|v| around(obj, v)) {
+            // Round a chain vertex the side starts on one wall, the same at
+            // every vertex of the chain: its own, the wall holding its
+            // starting foot.
+            // Which facet of the fan is tried first then follows the
+            // chain and the solid's turning order, not the half-edge the
+            // vertex happens to list.
+            let wall = at_vertex.and_then(|v| {
+                let [w0, w1] = walls(obj, v, &self.chain_edges)?;
+                let mine = start[x].faces(obj);
+                let (in0, in1) = (
+                    mine.iter().any(|f| w0.contains(f)),
+                    mine.iter().any(|f| w1.contains(f)),
+                );
+                match (in0, in1) {
+                    (true, false) => Some(w0),
+                    (false, true) => Some(w1),
+                    _ => None,
+                }
+            });
+            let around_faces = match wall {
+                Some(w) => Some(w),
+                None => at_vertex.and_then(|v| around(obj, v)).map(|(_, f)| f),
+            };
+            if let Some(around_faces) = around_faces {
                 for f in around_faces {
                     if usable(f, &own) && !across.contains(&f) && !fan.contains(&f) {
                         fan.push(f);
@@ -2670,6 +2725,42 @@ fn chain_stations(
     chain: &Chain,
     ends: Option<&Ends>,
 ) -> Result<Vec<Station>, PlanFail> {
+    match chain_stations_with(solver, chain, ends, true) {
+        // A round whose corners the stations cannot miter rolls its ball
+        // through them instead, as a ball rolls: it rests in a corner whose
+        // sides it touches together, and swings round one it rolls outside.
+        // Any other profile has no ball to roll, and its section square to
+        // the bisector would stand short of both edges: it is refused.
+        Err((_, true)) if matches!(solver.profile, BlendProfile::Round { .. }) => {
+            chain_stations_with(solver, chain, ends, false)
+                .map(|(st, _)| st)
+                .map_err(|(f, _)| f)
+        }
+        r => r.map(|(st, _)| st).map_err(|(f, _)| f),
+    }
+}
+
+/// [`chain_stations`], mitering the chain's drawn corners when `miters`,
+/// and whether the chain had one.
+fn chain_stations_with(
+    solver: &Solver,
+    chain: &Chain,
+    ends: Option<&Ends>,
+    miters: bool,
+) -> Result<(Vec<Station>, bool), (PlanFail, bool)> {
+    let mut had_miter = false;
+    chain_stations_body(solver, chain, ends, miters, &mut had_miter)
+        .map(|st| (st, had_miter))
+        .map_err(|f| (f, had_miter))
+}
+
+fn chain_stations_body(
+    solver: &Solver,
+    chain: &Chain,
+    ends: Option<&Ends>,
+    miters: bool,
+    had_miter: &mut bool,
+) -> Result<Vec<Station>, PlanFail> {
     let obj = solver.obj;
     let m = chain.edges.len();
     let closed = ends.is_none();
@@ -2700,6 +2791,33 @@ fn chain_stations(
         };
         bis.push(t);
     }
+    // Where the chain turns a drawn corner its station is a miter
+    // (`miter_station` below), not a section square to the bisector.
+    let vertex_edges = obj.vertex_edges();
+    let mut miter: Vec<bool> = (0..nv)
+        .map(|i| {
+            miters
+                && (closed || (i > 0 && i < m))
+                && vertex_edges.get(&chain.verts[i]).is_some_and(|inc| {
+                    super::chain::sharp_turn(
+                        obj,
+                        &chain.edges[(i + m - 1) % m],
+                        &chain.edges[i % m],
+                        inc,
+                    )
+                })
+        })
+        .collect();
+    *had_miter = miter.iter().any(|&x| x);
+    // The chain vertex each node stands at.
+    let mut orig: Vec<usize> = (0..nv).collect();
+    // The solve against the side surfaces samples the chain evenly and
+    // turns its planes smoothly: it has no miter, so it takes no corner.
+    if solver.geo.is_some()
+        && let Some(i) = miter.iter().position(|&x| x)
+    {
+        return Err(unsupported(pos(i)));
+    }
     // The chain points stations start from, the faces either side, and the
     // section planes' normals there: the chain's vertices for the walk.
     let mut nodes: Vec<(Point3, [FaceId; 2])> = (0..nv)
@@ -2716,6 +2834,8 @@ fn chain_stations(
         // chain either side, not with each short edge, so the centers they
         // sample still run forward.
         nodes = even_nodes(obj, chain, 0.25 * *r).ok_or_else(|| unsupported(pos(0)))?;
+        miter = vec![false; nodes.len()];
+        orig = (0..nodes.len()).collect();
         bis = smoothed_directions(&nodes.iter().map(|n| n.0).collect::<Vec<_>>(), *r)
             .ok_or_else(|| unsupported(pos(0)))?;
     }
@@ -2743,6 +2863,23 @@ fn chain_stations(
             .filter(|(_, k)| **k)
             .map(|(b, _)| *b)
             .collect();
+        // A corner this near an end would go with its station: no strip
+        // there turns it.
+        if let Some(i) = (0..keep.len()).find(|&i| !keep[i] && miter[i]) {
+            return Err(unsupported(pos(i)));
+        }
+        orig = orig
+            .iter()
+            .zip(&keep)
+            .filter(|(_, k)| **k)
+            .map(|(o, _)| *o)
+            .collect();
+        miter = miter
+            .iter()
+            .zip(&keep)
+            .filter(|(_, k)| **k)
+            .map(|(x, _)| *x)
+            .collect();
     }
     let nn = nodes.len();
     let station = |i: usize, t: Vec3| -> Result<Station, PlanFail> {
@@ -2750,6 +2887,88 @@ fn chain_stations(
         let start = [Foot::Face(fa), Foot::Face(fb)];
         let (sec, feet) = solver.solve(q, t, start, [None, None])?;
         Ok(Station { q, sec, feet })
+    };
+    // A drawn corner's station: the sections square to its two edges, each
+    // carried along its edge into the plane square to their bisector, where
+    // the two meet, as two prisms miter. The strip either side then keeps
+    // its section square to its edge up to the corner. Where the two carried
+    // sections differ (sides that do not stay one flat facet each up to the
+    // corner) no miter joins them (see `chain_stations` for what follows).
+    let miter_station = |k: usize| -> Result<Station, PlanFail> {
+        let (q, _) = nodes[k];
+        let i = orig[k];
+        let (e_in, e_out) = (&chain.edges[(i + m - 1) % m], &chain.edges[i % m]);
+        let (d_in, d_out) = (dir((i + m - 1) % m)?, dir(i % m)?);
+        let t = (d_in + d_out).normalized().map_err(|_| unsupported(q))?;
+        // Square to an edge, its two faces as planes (a ball solved at the
+        // corner itself would have its foot on the corner's edge, the side's
+        // boundary).
+        let square = |e: &super::classify::EdgeInfo| {
+            solve_section(solver.profile, &Trace::ray(e.t_a), &Trace::ray(e.t_b))
+                .map(|sec| (sec, [Foot::Face(e.a), Foot::Face(e.b)]))
+                .map_err(|_| unsupported(q))
+        };
+        let (s_in, f_in) = square(e_in)?;
+        let (s_out, f_out) = square(e_out)?;
+        if s_in.offsets.len() != s_out.offsets.len() {
+            return Err(unsupported(q));
+        }
+        let carry = |o: Vec3, d: Vec3| o - d * (o.dot(t) / d.dot(t));
+        // How far each edge runs from the corner: a rail carried farther
+        // along its edge than that has used the whole edge up, and the strip
+        // beside it would fold back over its neighbor's.
+        let prev = if closed { (i + m - 1) % m } else { i - 1 };
+        let (len_in, len_out) = ((q - pos(prev)).length(), (pos(i + 1) - q).length());
+        let mut offsets = Vec::with_capacity(s_in.offsets.len());
+        for (&a, &b) in s_in.offsets.iter().zip(&s_out.offsets) {
+            let (k_in, k_out) = (a.dot(t) / d_in.dot(t), -b.dot(t) / d_out.dot(t));
+            if k_in >= len_in - tol::POINT_MERGE || k_out >= len_out - tol::POINT_MERGE {
+                return Err(unsupported(q));
+            }
+            let (x, y) = (carry(a, d_in), carry(b, d_out));
+            if (x - y).length() > tol::SWEPT_SLACK {
+                return Err(unsupported(q));
+            }
+            offsets.push(x + (y - x) * 0.5);
+        }
+        let n = offsets.len() - 1;
+        let incident = vertex_edges
+            .get(&chain.verts[i])
+            .ok_or_else(|| unsupported(q))?;
+        let mut feet = f_in;
+        for x in 0..2 {
+            if f_in[x] == f_out[x] {
+                // The rail must land in that face, not past its far edge.
+                let Foot::Face(f) = f_in[x] else {
+                    return Err(unsupported(q));
+                };
+                if !in_face(obj, f, q + offsets[if x == 0 { 0 } else { n }]) {
+                    return Err(unsupported(q));
+                }
+                continue;
+            }
+            // The rail meets the corner's hard edge between the two feet.
+            let p = q + offsets[if x == 0 { 0 } else { n }];
+            let (fa, fb) = (f_in[x].faces(obj), f_out[x].faces(obj));
+            let seam = incident.iter().copied().find(|&e| {
+                obj.edge_faces(e).is_some_and(|(g, h)| {
+                    ((fa.contains(&g) && fb.contains(&h)) || (fa.contains(&h) && fb.contains(&g)))
+                        && obj.edge_endpoints(e).is_some_and(|(a, b)| {
+                            super::query::point_segment_distance(p, a, b) <= tol::SWEPT_SLACK
+                        })
+                })
+            });
+            feet[x] = Foot::Seam(seam.ok_or_else(|| unsupported(q))?);
+        }
+        Ok(Station {
+            q,
+            sec: Section {
+                offsets,
+                arc_center: s_in.arc_center.map(|c| carry(c, d_in)),
+                ..s_in
+            },
+            feet,
+        })
     };
     // A round's end section is its ball's, carried along the chain into
     // the end plane: the ball's tangent points sit off its section plane by
@@ -2767,8 +2986,40 @@ fn chain_stations(
         let (q, [fa, fb]) = nodes[i];
         let start = [Foot::Face(fa), Foot::Face(fb)];
         if !solver.rolls() {
-            // A traced section lies in the plane already.
-            let (sec, feet) = solver.solve(q, t, start, [None, None])?;
+            // A traced section lies in the plane already, and its setbacks
+            // are measured along the sides' lines in the end plane. An
+            // outside edge's blend ends so: its setback is laid along the
+            // end face's own edge. An inside edge's blend instead matches
+            // the section square to the chain, whose setback runs farther
+            // along that line where the end face meets the chain obliquely:
+            // where each side stays one flat facet, every point of the
+            // section, written in its two rails, has each rail stretched by
+            // that much (the section square to the chain carried along it
+            // into the end plane).
+            let (mut sec, feet) = solver.solve(q, t, start, [None, None])?;
+            let n = sec.offsets.len() - 1;
+            let concave = solver.sigma < 0.0;
+            if concave && sec.seg_a == 0 && sec.seg_b == 0 {
+                let (a, b) = (sec.offsets[0], sec.offsets[n]);
+                let stretch = |v: Vec3| -> Option<f64> {
+                    let s = v.normalized().ok()?.cross(d).length();
+                    (s > tol::NORMAL_DIRECTION).then(|| 1.0 / s)
+                };
+                // Coordinates in the rails' basis (they span the end plane).
+                let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
+                let det = aa * bb - ab * ab;
+                if let (Some(ka), Some(kb)) = (stretch(a), stretch(b))
+                    && det > 0.0
+                    && (ka - 1.0).abs().max((kb - 1.0).abs()) > 1e-12
+                {
+                    for o in sec.offsets.iter_mut() {
+                        let (oa, ob) = (o.dot(a), o.dot(b));
+                        let alpha = (oa * bb - ob * ab) / det;
+                        let beta = (ob * aa - oa * ab) / det;
+                        *o = a * (alpha * ka) + b * (beta * kb);
+                    }
+                }
+            }
             return Ok(vec![Station { q, sec, feet }]);
         }
         let end_face = ends.map(|e| e.faces[if i == 0 { 0 } else { 1 }]);
@@ -3022,6 +3273,7 @@ fn chain_stations(
         let sts = match (i, end_stations.len()) {
             (0, 2) => end_stations[0].clone(),
             (i, 2) if i == nn - 1 => end_stations[1].clone(),
+            _ if miter[i] => vec![miter_station(i)?],
             _ => vec![station(i, t)?],
         };
         vertex_stations.push(sts);
@@ -3034,7 +3286,14 @@ fn chain_stations(
     for i in 0..(if closed { nn } else { nn - 1 }) {
         let (a, [fa, fb]) = nodes[i];
         let b = nodes[(i + 1) % nn].0;
-        let (t0, t1) = (bis[i], bis[(i + 1) % nn]);
+        // Beside a miter the planes stay square to the edge.
+        let chord = (b - a).normalized().map_err(|_| unsupported(a))?;
+        let t0 = if miter[i] { chord } else { bis[i] };
+        let t1 = if miter[(i + 1) % nn] {
+            chord
+        } else {
+            bis[(i + 1) % nn]
+        };
         let at = |lam: f64,
                   start: Option<[Foot; 2]>,
                   pin: [Option<Foot>; 2]|
@@ -3185,6 +3444,7 @@ pub(crate) fn plan_swept(
         -1.0
     };
     let sides = geo::Surface::new(chain);
+    let chain_edges: BTreeSet<EdgeId> = chain.edges.iter().map(|e| e.edge).collect();
     let walk = Solver {
         obj,
         profile,
@@ -3193,6 +3453,7 @@ pub(crate) fn plan_swept(
         geo: None,
         extend_past: std::cell::Cell::new([None, None]),
         sides: Some(&sides),
+        chain_edges: chain_edges.clone(),
     };
     // The facet walk first; where it refuses, the ball against the side
     // surfaces themselves (D-72). A chain the walk takes keeps its result.
@@ -3204,45 +3465,70 @@ pub(crate) fn plan_swept(
         geo: Some(geo::Surface::new(chain)),
         extend_past: std::cell::Cell::new([None, None]),
         sides: None,
+        chain_edges,
     };
-    let refused = match chain_stations(&walk, chain, ends.as_ref()) {
-        Ok(stations) => {
-            // On a drawn or generated object a side ends at its hard edges:
-            // a ball whose rail reaches one rides it, the round too large for
-            // the side (as the solve against the side surfaces finds it). A
-            // traced profile's rail ends on a facet's edge by construction.
-            let import = obj.planarity_tol > tol::PLANE_DIST;
-            let surf = surface_solver.geo.as_ref().expect("a surface");
-            let end_faces: Vec<FaceId> = ends.as_ref().map_or(Vec::new(), |e| e.faces.to_vec());
-            if !import
-                && walk.rolls()
-                && stations.iter().any(|st| {
-                    (0..2).any(|x| {
-                        surf.rail_on_hard_edge(&walk, x, st.feet[x], rail_point(st, x), &end_faces)
-                    })
-                })
-            {
-                return Err(PlanFail::Size(super::LimitFeature::AdjacentFace));
+    // A round whose mitered corners do not build (the stations or the
+    // strip) rolls its ball through them instead, as `chain_stations` says.
+    let round = matches!(profile, BlendProfile::Round { .. });
+    let (out0, kept0, add0) = (out.clone(), kept.len(), add.len());
+    let mut miters = true;
+    let refused = loop {
+        let fall_back = |had_miter: bool| miters && round && had_miter;
+        match chain_stations_with(&walk, chain, ends.as_ref(), miters) {
+            Ok((stations, had_miter)) => {
+                // On a drawn or generated object a side ends at its hard
+                // edges: a ball whose rail reaches one rides it, the round too
+                // large for the side (as the solve against the side surfaces
+                // finds it). A traced profile's rail ends on a facet's edge by
+                // construction.
+                let import = obj.planarity_tol > tol::PLANE_DIST;
+                let surf = surface_solver.geo.as_ref().expect("a surface");
+                let end_faces: Vec<FaceId> = ends.as_ref().map_or(Vec::new(), |e| e.faces.to_vec());
+                let built = if !import
+                    && walk.rolls()
+                    && stations.iter().any(|st| {
+                        (0..2).any(|x| {
+                            surf.rail_on_hard_edge(
+                                &walk,
+                                x,
+                                st.feet[x],
+                                rail_point(st, x),
+                                &end_faces,
+                            )
+                        })
+                    }) {
+                    Err(PlanFail::Size(super::LimitFeature::AdjacentFace))
+                } else {
+                    build_swept(
+                        obj,
+                        chain,
+                        convexity,
+                        blend,
+                        kind,
+                        stations,
+                        false,
+                        ends.as_ref(),
+                        pts,
+                        out,
+                        kept,
+                        add,
+                    )
+                };
+                match built {
+                    Ok(()) => return Ok(None),
+                    Err(_) if fall_back(had_miter) => {
+                        *out = out0.clone();
+                        kept.truncate(kept0);
+                        add.truncate(add0);
+                        miters = false;
+                    }
+                    Err(e) => return Err(e),
+                }
             }
-            let built = build_swept(
-                obj,
-                chain,
-                convexity,
-                blend,
-                kind,
-                stations,
-                false,
-                ends.as_ref(),
-                pts,
-                out,
-                kept,
-                add,
-            );
-            built?;
-            return Ok(None);
+            Err((_, had_miter)) if fall_back(had_miter) => miters = false,
+            Err((e, _)) if !SURFACE_FALLBACK.with(std::cell::Cell::get) => return Err(e),
+            Err((e, _)) => break e,
         }
-        Err(e) if !SURFACE_FALLBACK.with(std::cell::Cell::get) => return Err(e),
-        Err(e) => e,
     };
     // The walk refused: the ball against the side surfaces (D-72). Where
     // the strip cannot be built at a point, the stations near it go and
@@ -3431,6 +3717,15 @@ fn build_swept_strip(
     // lies within the slack of the other's, the two stations are one: the
     // earlier goes, so no facet between them is left without area.
     let rail_k = |x: usize| if x == 0 { 0 } else { n };
+    // An open chain's first station is its end section, in the end face's
+    // plane: a fan run starting there keeps that point, not the run's last.
+    let first_rails = (!closed).then(|| {
+        let st = &stations[0];
+        (
+            [st.q + st.sec.offsets[0], st.q + st.sec.offsets[n]],
+            st.feet,
+        )
+    });
     let mut j = stations.len();
     while j > 1 {
         j -= 1;
@@ -3476,6 +3771,24 @@ fn build_swept_strip(
                 stations[j].sec.offsets[k] = p - q;
                 stations[j].feet[x] = stations[j - 1].feet[x];
             }
+        }
+    }
+    if let Some((rails, feet)) = first_rails {
+        for x in 0..2 {
+            let k = rail_k(x);
+            let moved = stations[0].q + stations[0].sec.offsets[k];
+            if moved.approx_eq(rails[x], 1e-12) {
+                continue;
+            }
+            // Every station of the run took the same point: they all take
+            // the end section's back.
+            for st in stations.iter_mut() {
+                if !(st.q + st.sec.offsets[k]).approx_eq(moved, 1e-12) {
+                    break;
+                }
+                st.sec.offsets[k] = rails[x] - st.q;
+            }
+            stations[0].feet[x] = feet[x];
         }
     }
     // Test support: the rails once the fans have moved them.
@@ -3648,6 +3961,19 @@ fn build_swept_strip(
         soft: true,
         ..EdgeMeta::default()
     };
+    // An open chain's two end sections are its end creases on the end faces,
+    // not rulings inside the strip. Several stations can rest on one end
+    // section's points, so its edges are known by those points rather than
+    // by a station's index.
+    let seg = |a: usize, b: usize| (a.min(b), a.max(b));
+    let end_segs: BTreeSet<(usize, usize)> = if closed {
+        BTreeSet::new()
+    } else {
+        [&cuts[0], &cuts[ns - 1]]
+            .iter()
+            .flat_map(|row| row.windows(2).map(|w| seg(w[0], w[1])))
+            .collect()
+    };
     let mut strip: Vec<(Vec<usize>, Plane)> = Vec::new();
     let mut vote = 0.0;
     for j in 0..nseg {
@@ -3718,10 +4044,8 @@ fn build_swept_strip(
                 out.meta(c0[k], c1[k], soft);
             }
         }
-        // An open chain's first section is its end crease on the start
-        // face, not a ruling inside the strip.
-        if closed || j > 0 {
-            for k in 0..n {
+        for k in 0..n {
+            if !end_segs.contains(&seg(c0[k], c0[k + 1])) {
                 out.meta(c0[k], c0[k + 1], soft);
             }
         }
@@ -3813,8 +4137,35 @@ fn build_swept_strip(
                 }
                 if concave {
                     let v = pts.existing(obj, chain.verts[if end == 0 { 0 } else { m }]);
-                    for r in [row[0], row[row.len() - 1]] {
+                    let info = &chain.edges[if end == 0 { 0 } else { m - 1 }];
+                    for (x, r) in [(0, row[0]), (1, row[row.len() - 1])] {
                         rail_segs.insert((v.min(r), v.max(r)));
+                        // A rail end off the end face's boundary (behind the
+                        // corner, on the line of one of its edges) lies in
+                        // its side face, which the segment from the corner
+                        // cuts too: the end face grows past the corner.
+                        let rp = pts.pos(r);
+                        if on_face_boundary(obj, e.faces[end], rp) {
+                            continue;
+                        }
+                        let vp = pts.pos(v);
+                        // Where the chain's two faces run flush at the corner
+                        // no section fits there: no run-out past it either.
+                        if obj.edge_faces_flush_at(info.edge, vp) {
+                            return Err(unsupported(vp));
+                        }
+                        let side = if x == 0 { info.a } else { info.b };
+                        let lies_in = |f: FaceId| {
+                            let pl = &obj.faces()[f].plane;
+                            pl.signed_distance(vp).abs() <= tol::SWEPT_SLACK
+                                && pl.signed_distance(rp).abs() <= tol::SWEPT_SLACK
+                        };
+                        let est = &stations[if end == 0 { 0 } else { ns - 1 }];
+                        let f = std::iter::once(side)
+                            .chain(est.feet[x].faces(obj))
+                            .find(|&f| lies_in(f))
+                            .ok_or_else(|| unsupported(rp))?;
+                        by_face.entry(f).or_default().push((v, r));
                     }
                     grow.push((e.faces[end], v, row));
                 } else {
@@ -4275,6 +4626,8 @@ fn cut_and_remove(
     // end section in place of its corner at the chain's end vertex (the
     // two edges from there to the rails become the section), and is not
     // flooded.
+    // The corners an end face grew past, which leave every ring.
+    let mut passed: Vec<usize> = Vec::new();
     for (f, v, row) in grow {
         let at = pts.pos(*v);
         let mut pieces: Vec<Piece> = match pieces_of.remove(f) {
@@ -4290,6 +4643,8 @@ fn cut_and_remove(
         };
         let (a0, an) = (row[0], row[row.len() - 1]);
         let mut spliced = false;
+        let both =
+            |prev: usize, next: usize| (prev == a0 && next == an) || (prev == an && next == a0);
         'pieces: for piece in pieces.iter_mut() {
             for ring in std::iter::once(&mut piece.outer).chain(piece.holes.iter_mut()) {
                 let Some(i) = ring.iter().position(|&p| p == *v) else {
@@ -4297,13 +4652,33 @@ fn cut_and_remove(
                 };
                 let k = ring.len();
                 let (prev, next) = (ring[(i + k - 1) % k], ring[(i + 1) % k]);
+                // With one rail end off the face, the corner's other
+                // neighbor lies beyond that rail end on the line of the
+                // face's edge: the corner goes and the section runs from the
+                // rail neighbor to the off-face rail end (no point is left on
+                // the straight edge).
+                let beyond = |far: usize, off: usize| {
+                    let (pf, po) = (pts.pos(far), pts.pos(off));
+                    super::query::point_segment_distance(at, pf, po) <= tol::SWEPT_SLACK
+                };
                 let inner: Vec<usize> = if prev == a0 && next == an {
                     row[1..row.len() - 1].to_vec()
                 } else if prev == an && next == a0 {
                     row[1..row.len() - 1].iter().rev().copied().collect()
+                } else if prev == a0 && beyond(next, an) {
+                    row[1..].to_vec()
+                } else if next == a0 && beyond(prev, an) {
+                    row[1..].iter().rev().copied().collect()
+                } else if next == an && beyond(prev, a0) {
+                    row[..row.len() - 1].to_vec()
+                } else if prev == an && beyond(next, a0) {
+                    row[..row.len() - 1].iter().rev().copied().collect()
                 } else {
                     return Err(unsupported(at));
                 };
+                if !both(prev, next) {
+                    passed.push(*v);
+                }
                 ring.splice(i..i + 1, inner);
                 spliced = true;
                 break 'pieces;
@@ -4447,6 +4822,25 @@ fn cut_and_remove(
             if removed_ids.contains(&(*f, pi)) {
                 continue;
             }
+            // A grown end's corner left on a straight run of a side face (its
+            // end face grew past it along that line) goes from that ring too.
+            let mut p = p.clone();
+            for ring in std::iter::once(&mut p.outer).chain(p.holes.iter_mut()) {
+                for &v in &passed {
+                    let k = ring.len();
+                    if k <= 3 {
+                        break;
+                    }
+                    let Some(i) = ring.iter().position(|&q| q == v) else {
+                        continue;
+                    };
+                    let (a, b) = (pts.pos(ring[(i + k - 1) % k]), pts.pos(ring[(i + 1) % k]));
+                    if super::query::point_segment_distance(pts.pos(v), a, b) <= tol::SWEPT_SLACK {
+                        ring.remove(i);
+                    }
+                }
+            }
+            let p = &p;
             // Orient as the parent face.
             let fix = |r: &Vec<usize>, hole: bool| {
                 let rp: Vec<Point3> = r.iter().map(|&i| pts.pos(i)).collect();
@@ -4460,10 +4854,27 @@ fn cut_and_remove(
                     r.iter().rev().copied().collect()
                 }
             };
+            let mut attrs = face.attrs();
+            // An end face grown by the section (an ear on a facet of a drawn
+            // circle) keeps its surface claim only while its new outline
+            // still satisfies it: a kept, broken claim fails validation with
+            // no cause to report.
+            if let Some(claim) = attrs.surface
+                && grow.iter().any(|(g, _, _)| g == f)
+            {
+                let ps: Vec<Point3> = std::iter::once(&p.outer)
+                    .chain(&p.holes)
+                    .flatten()
+                    .map(|&i| pts.pos(i))
+                    .collect();
+                if !crate::surface::validate_face_claim(&claim, &face.plane, &ps, tol::PLANE_DIST) {
+                    attrs.surface = None;
+                }
+            }
             let pf = PatchFace {
                 outer: fix(&p.outer, false),
                 holes: p.holes.iter().map(|h| fix(h, true)).collect(),
-                attrs: face.attrs(),
+                attrs,
                 plane: Some(face.plane),
             };
             let at = if filled < slots.len() {
@@ -4509,6 +4920,18 @@ fn cut_and_remove(
     }
     let _ = removed.len();
     Ok(touched)
+}
+
+/// Whether `p` lies on one of `f`'s boundary edges.
+fn on_face_boundary(obj: &Object, f: FaceId, p: Point3) -> bool {
+    obj.face_loops(f).into_iter().any(|l| {
+        obj.loop_half_edges(l).any(|h| {
+            obj.edge_endpoints(obj.half_edges()[h].edge)
+                .is_some_and(|(a, b)| {
+                    super::query::point_segment_distance(p, a, b) <= tol::SWEPT_SLACK
+                })
+        })
+    })
 }
 
 /// The boundary edge of `f` whose segment contains both `a` and `b`.
@@ -4643,7 +5066,8 @@ mod tests {
             stops: None,
             handles: Vec::new(),
         };
-        let (after, _, _) = classify::with_forced_swept(|| hull.blend_once(&spec)).unwrap();
+        let (after, _, _) =
+            classify::with_forced_swept(|| hull.blend_once(&spec.clone().into())).unwrap();
         after.validate().unwrap();
         // The closing quads keep real sides: no edge of the result is
         // shorter than the merge tolerance.
@@ -4750,7 +5174,7 @@ mod tests {
             stops: None,
             handles: Vec::new(),
         };
-        let (after, _, _) = classify::with_forced_swept(|| joined.blend_once(&spec))
+        let (after, _, _) = classify::with_forced_swept(|| joined.blend_once(&spec.clone().into()))
             .expect("the swept round closes the solid");
         after.validate().unwrap();
     }
@@ -4812,7 +5236,7 @@ mod tests {
         // hard top rim, tangent to nothing: it is too large for the side.
         let (obj, seam) = short_boss(0.001);
         let swept = |o: &Object, r: f64| {
-            classify::with_forced_swept(|| o.blend_once(&round(seam.clone(), r))).map(|_| ())
+            classify::with_forced_swept(|| o.blend_once(&round(seam.clone(), r).into())).map(|_| ())
         };
         assert!(swept(&obj, 0.0009).is_ok(), "a ball that fits rolls");
         for r in [0.0012, 0.002] {
@@ -4829,7 +5253,7 @@ mod tests {
     fn size_refusal(obj: &Object, spec: &BlendSpec) -> crate::BlendError {
         let at = obj.vertices().values().next().unwrap().position;
         obj.swept_size_refusal(
-            spec,
+            &spec.clone().into(),
             PlanFail::Size(LimitFeature::AdjacentFace),
             PlanFail::Hard(crate::BlendError::UnsupportedVertex { at }),
             false,
@@ -4881,7 +5305,8 @@ mod tests {
         obj.planarity_tol = crate::tol::IMPORT_PLANE_DIST;
         for r in [0.0012, 0.002] {
             let built =
-                classify::with_forced_swept(|| obj.blend_once(&round(seam.clone(), r))).map(|_| ());
+                classify::with_forced_swept(|| obj.blend_once(&round(seam.clone(), r).into()))
+                    .map(|_| ());
             assert!(built.is_ok(), "{r}: {:?}", built.err());
         }
     }
@@ -4995,7 +5420,7 @@ mod tests {
         let (obj, seam) = boss_on_plate(&NOTCH, 0.005);
         for r in [0.001, 0.0015] {
             let built = super::without_surface_fallback(|| {
-                classify::with_forced_swept(|| obj.blend_once(&round(seam.clone(), r)))
+                classify::with_forced_swept(|| obj.blend_once(&round(seam.clone(), r).into()))
             });
             let (after, _, _) = built.unwrap_or_else(|f| panic!("{r}: {f:?}"));
             after.validate().unwrap();

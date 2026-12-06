@@ -1,7 +1,7 @@
 //! Per-edge classification (WP05 §4): side A, the section frame, dihedral,
 //! convexity and the edge kind.
 
-use super::{BlendError, BlendProfile, BlendSpec, Convexity};
+use super::{BlendError, BlendProfile, Convexity, Sided};
 use crate::ids::{EdgeId, FaceId};
 use crate::math::{Point3, Vec3};
 use crate::surface::EdgeSmoothness;
@@ -147,7 +147,7 @@ fn edge_kind(obj: &Object, edge: EdgeId, a: FaceId, b: FaceId, d: Vec3) -> Optio
 
 /// Classifies every spec edge (deduplicated, ascending id) and checks the
 /// spec-level preconditions.
-pub(crate) fn classify(obj: &Object, spec: &BlendSpec) -> Result<Vec<EdgeInfo>, BlendError> {
+pub(crate) fn classify(obj: &Object, spec: &Sided) -> Result<Vec<EdgeInfo>, BlendError> {
     if spec.edges.is_empty() {
         return Err(BlendError::EmptySpec);
     }
@@ -222,15 +222,24 @@ pub(crate) fn classify(obj: &Object, spec: &BlendSpec) -> Result<Vec<EdgeInfo>, 
             return Err(BlendError::EdgeIsSmooth);
         }
         let (fa, fb) = obj.edge_faces(e).ok_or(BlendError::BlendNeedsSolid)?;
-        let a = match spec.primary {
-            Some(p) if p == fb => fb,
+        // A stored record's sides name side A on every edge they lie along;
+        // elsewhere the primary face where it borders the edge, else the
+        // face of the edge's half-edge.
+        let named = spec.sides.face_a(obj, e);
+        let a = match (named, spec.primary) {
+            (Some(f), _) => f,
+            (None, Some(p)) if p == fb => fb,
             _ => fa,
         };
         let mut info = info_for(obj, e, a)?;
-        // A faceted cylinder along the edge is side B unless the spec says
-        // which side is primary.
+        // A faceted cylinder along the edge is side B unless a recorded
+        // side names it (an uneven chamfer may have been made with the
+        // cylinder as side A) or the primary face borders this edge. A
+        // primary face elsewhere says nothing about this edge, so the
+        // default holds however the edge is stored.
         if info.kind == EdgeKind::AlongAxis
-            && spec.primary.is_none()
+            && named.is_none()
+            && spec.primary.is_none_or(|p| p != fa && p != fb)
             && obj.faces()[info.a].surface.is_some()
         {
             info = info_for(obj, e, info.b)?;

@@ -1,0 +1,128 @@
+{
+  "title": "A 20 mm square boss 5 mm tall in the middle of a 60 mm square plate 4 mm thick",
+  "from": "A boss on a plate, as drawn with Rectangle and Push/Pull: one base edge rounded on its own (a concave edge that ends at the next wall), two adjacent ones, and the four taken one at a time. The boss is drawn from 2 mm inside the plate and unioned onto it.",
+  "build": [
+    {
+      "method": "hew.sketch.draw_rect",
+      "as": "plate_r",
+      "params": {"plane": {"ground": true}, "corner_a": ["-30mm", "-30mm", 0], "corner_b": ["30mm", "30mm", 0]}
+    },
+    {
+      "method": "hew.solid.extrude",
+      "as": "plate",
+      "params": {"region": {"$ref": "plate_r#/region_id"}, "distance": "4mm"}
+    },
+    {
+      "method": "hew.sketch.draw_rect",
+      "as": "boss_r",
+      "params": {
+        "plane": {"origin": [0, 0, "2mm"], "normal": [0, 0, 1]},
+        "corner_a": ["-10mm", "-10mm", "2mm"],
+        "corner_b": ["10mm", "10mm", "2mm"]
+      }
+    },
+    {
+      "method": "hew.solid.extrude",
+      "as": "boss",
+      "params": {"region": {"$ref": "boss_r#/region_id"}, "distance": "7mm"}
+    },
+    {
+      "method": "hew.solid.union",
+      "as": "joined",
+      "params": {"a": {"$ref": "plate#/object_id"}, "b": {"$ref": "boss#/object_id"}}
+    }
+  ],
+  "cases": [
+    {
+      "id": "base-edge-round",
+      "note": "One base edge of the boss. The wall is 5 mm tall, so nothing past 5 mm can exist on it; up to 3 mm must fit.",
+      "method": "hew.solid.fillet",
+      "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": [0, "-10mm", "4mm"]}]},
+      "sizes": ["0.2mm", "0.5mm", "1mm", "3mm", "5.5mm"],
+      "fits_to": "3mm",
+      "never_above": "5mm",
+      "volume": "more"
+    },
+    {
+      "id": "two-base-edges-round",
+      "note": "Two adjacent base edges in one command.",
+      "method": "hew.solid.fillet",
+      "params": {
+        "edges": [
+          {"object": {"$ref": "joined#/result"}, "at": [0, "-10mm", "4mm"]},
+          {"object": {"$ref": "joined#/result"}, "at": ["10mm", 0, "4mm"]}
+        ]
+      },
+      "sizes": ["0.5mm", "1mm"],
+      "volume": "more"
+    },
+    {
+      "id": "second-base-edge-after-1",
+      "note": "One base edge rounded at 1 mm, then the edge beside it.",
+      "before": [
+        {
+          "method": "hew.solid.fillet",
+          "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": [0, "-10mm", "4mm"]}], "radius": "1mm"}
+        }
+      ],
+      "method": "hew.solid.fillet",
+      "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": ["10mm", 0, "4mm"]}]},
+      "sizes": ["0.2mm", "0.5mm", "1mm", "3mm"],
+      "volume": "more"
+    },
+    {
+      "id": "second-base-edge-after-05",
+      "note": "One base edge rounded at 0.5 mm, then the edge beside it.",
+      "before": [
+        {
+          "method": "hew.solid.fillet",
+          "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": [0, "-10mm", "4mm"]}], "radius": "0.5mm"}
+        }
+      ],
+      "method": "hew.solid.fillet",
+      "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": ["10mm", 0, "4mm"]}]},
+      "sizes": ["0.2mm", "0.5mm", "1mm", "3mm"],
+      "volume": "more"
+    },
+    {
+      "id": "fourth-base-edge-after-three",
+      "note": "Three base edges rounded at 1 mm one at a time, then the fourth.",
+      "before": [
+        {
+          "method": "hew.solid.fillet",
+          "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": [0, "-10mm", "4mm"]}], "radius": "1mm"}
+        },
+        {
+          "method": "hew.solid.fillet",
+          "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": ["10mm", 0, "4mm"]}], "radius": "1mm"}
+        },
+        {
+          "method": "hew.solid.fillet",
+          "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": [0, "10mm", "4mm"]}], "radius": "1mm"}
+        }
+      ],
+      "method": "hew.solid.fillet",
+      "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": ["-10mm", 0, "4mm"]}]},
+      "sizes": ["0.5mm", "1mm"],
+      "volume": "more"
+    },
+    {
+      "id": "third-base-edge-between-two",
+      "note": "Two opposite base edges rounded at 1 mm, then one of the edges that joins them.",
+      "before": [
+        {
+          "method": "hew.solid.fillet",
+          "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": [0, "-10mm", "4mm"]}], "radius": "1mm"}
+        },
+        {
+          "method": "hew.solid.fillet",
+          "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": [0, "10mm", "4mm"]}], "radius": "1mm"}
+        }
+      ],
+      "method": "hew.solid.fillet",
+      "params": {"edges": [{"object": {"$ref": "joined#/result"}, "at": ["10mm", 0, "4mm"]}]},
+      "sizes": ["0.5mm", "1mm"],
+      "volume": "more"
+    }
+  ]
+}

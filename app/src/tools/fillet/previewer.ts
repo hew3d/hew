@@ -49,6 +49,11 @@ export type BlendPreviewResult =
       maxSize: number
       limitedBy: string
       threeWayCorners: number
+      /** Ids of the other blends the edit removes, and of those it leaves
+       *  plain geometry (the edited blend's own id among them when its resize
+       *  leaves it plain). Absent: none. */
+      removedBlends?: number[]
+      convertedBlends?: number[]
       /** How long the kernel call took. */
       elapsedMs: number
     }
@@ -142,6 +147,8 @@ export class SyncBlendPreviewer implements BlendPreviewer {
         maxSize: clamped ? preview.max_size() : 0,
         limitedBy: clamped ? preview.limited_by() : '',
         threeWayCorners: preview.three_way_corners(),
+        removedBlends: Array.from(preview.removed_blends()),
+        convertedBlends: Array.from(preview.converted_blends()),
         elapsedMs,
       }
     } finally {

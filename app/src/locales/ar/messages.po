@@ -813,9 +813,25 @@ msgstr "تمت إضافة {name}"
 msgid "{name} is working…"
 msgstr "{name} قيد العمل…"
 
+#: src/tools/fillet/effectsText.ts
+msgid "{nc, plural, one {# fillet beside it becomes plain geometry} other {# fillets beside it become plain geometry}}"
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nc, plural, one {# fillet is now plain geometry and can't be edited as a fillet. Undo brings it back.} other {# fillets are now plain geometry and can't be edited as fillets. Undo brings them back.}}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{needing} mending: Mend can merge points, separate parts and fill gaps."
 msgstr "{needing} إلى ترميم: يستطيع «ترميم» دمج النقاط وفصل القطع وسدّ الفجوات."
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nr, plural, one {Also removes # fillet beside it} other {Also removes # fillets beside it}}"
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{nr, plural, one {Removed # fillet that no longer fits. Undo brings it back.} other {Removed # fillets that no longer fit. Undo brings them back.}}"
+msgstr ""
 
 #: src/log/reportBundle.ts
 msgid "{objectCount, plural, one {# object} other {# objects}}"
@@ -11879,9 +11895,17 @@ msgstr "يحتوي اسم هذا الملف على أحرف لا يمكن وضع
 msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
 msgstr "يحتوي اسم هذا الملف على أحرف لا يمكن وضعها بأمان في أمر. أعد تسمية الملف إلى model.skp، ثم انتقل في موجه الأوامر إلى المجلد الذي يحتوي عليه وشغّل الأمر أدناه."
 
+#: src/tools/fillet/effectsText.ts
+msgid "This fillet becomes plain geometry at this size"
+msgstr ""
+
 #: src/kernelErrorCopy/blend.ts
 msgid "This fillet has been changed and can't be edited. It's ordinary geometry now."
 msgstr "تغيّر هذا التقويس ولا يمكن تحريره. أصبح هندسة عادية الآن."
+
+#: src/tools/fillet/effectsText.ts
+msgid "This fillet is now plain geometry and can't be resized again. Undo brings it back."
+msgstr ""
 
 #: src/kernelErrors.ts
 msgid "This gap is too small or thin to fill."

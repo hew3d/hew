@@ -1,19 +1,22 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- True Curves strings are not yet wrapped for translation: this file is English-only until they are */
 /** Pick stage: hover, collecting, and arming a target. */
 
+import { draggedLength } from '../displayedValue'
 import { type Ray } from '../../viewport/math'
 import { kernelErrorMessage } from '../../kernelErrors'
 import { typedReadout } from '../../settings/units'
 import { makeFatSegments } from '../../viewport/fatLine'
 import { applyAffine3x4, applyAffine3x4Linear, normalizeV3, type Affine3x4 } from '../../viewport/geoHelpers'
 import { editCurveBuffer, isCurveInputKey } from '../curveInput'
-import { getFilletSettings, setFilletCornerOnly, setFilletProfile, subscribeFilletSettings } from '../filletSettings'
+import { getFilletSettings, setFilletCornerOnly, setFilletProfile, subscribeFilletSettings, type FilletProfile } from '../filletSettings'
 import { MIN_FILLET_SIZE, dihedralFromNormals, type PlaneSide, type V3 } from '../filletMath'
 import { cornerAngle, cornerDirections, cornerMaxSetback, roundedCornerPolyline } from '../filletCorner2d'
 import { chainPolyline, emptyGripState, polylineLength } from '../filletGrips'
-import { frameOf, resolveHover, toWorldPoint, type ChainInfo, type CornerTarget, type Frame, type Hover } from '../filletPick'
+import { seedsOfHover, standsFor } from './chains'
+import { gripChainFor } from './gripChain'
+import { frameOf, readChain, resolveHover, toWorldPoint, type ChainInfo, type CornerTarget, type Frame, type Hover } from '../filletPick'
 import type { HandleFrame, Anchor, SolidTarget, ArmTarget, Pick, ArmedStage } from './types'
-import { HIGHLIGHT_STYLE } from './constants'
+import { HIGHLIGHT_STYLE, HOVER_REST_MS } from './constants'
 import { seamHint, SMOOTH_HINT } from './hints'
 import { cornerGeomOf, nearestEdge } from './helpers'
 import { cornerSizeLimit } from './spec'
@@ -45,24 +48,74 @@ function handleOf(t: ArmTarget): HandleFrame | null {
   return { base: toWorldPoint(t.frame, baseLocal), axis }
 }
 
-function gripChainOf(t: SolidTarget): ArmedStage['gripChain'] {
-  const chain = t.chains[0]
-  if (chain.closed || chain.edges.length === 0) return null
-  const pts = chainPolyline(chain.segments)
-  if (pts.length < 2) return null
-  const length = polylineLength(pts)
-  const bis = (face: PlaneSide, other: PlaneSide): V3 => {
-    void face
-    const v: V3 = [face.normal[0] + other.normal[0], face.normal[1] + other.normal[1], face.normal[2] + other.normal[2]]
-    const l = Math.hypot(v[0], v[1], v[2])
-    return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 1]
-  }
-  const b = bis(t.anchor.a, t.anchor.b)
-  return { pts, length, bisectors: [b, b] }
-}
-
 export class PickStage {
+  /** Cancels the question waiting for the pointer to rest. */
+  private cancelRest: (() => void) | null = null
+  /** Watches the settings while what is lit idle follows the profile. */
+  private unwatch: (() => void) | null = null
+  private litProfile: FilletProfile | null = null
+  private drawing = false
+
   constructor(private readonly c: FilletContext) {}
+
+  /** Drops what an idle hover or the collected picks still wait on. */
+  quiet(): void {
+    this.cancelRest?.()
+    this.cancelRest = null
+    this.unwatch?.()
+    this.unwatch = null
+  }
+
+  redrawHover(): void {
+    this.cancelRest?.()
+    this.cancelRest = null
+    // Drawing can itself change the profile (a drawn corner takes Round).
+    this.drawing = true
+    try {
+      this.drawHover()
+    } finally {
+      this.drawing = false
+    }
+    this.watchProfile()
+  }
+
+  /** Redraws when the profile changes with no pointer move, while what a pick
+   *  takes depends on it. */
+  private watchProfile(): void {
+    if (this.c.collected.length === 0 && !(this.c.ctrlHeld && this.c.hover.kind === 'edge')) {
+      this.unwatch?.()
+      this.unwatch = null
+      return
+    }
+    this.litProfile = getFilletSettings().profile
+    this.unwatch ??= subscribeFilletSettings(() => {
+      if (this.drawing || this.c.stage.kind !== 'idle' || getFilletSettings().profile === this.litProfile) return
+      this.redrawHover()
+      this.c.hooks.requestRender()
+    })
+  }
+
+  /** What a hovered part of a smooth run lights: what a click would take.
+   *  Where finding that out would hold up the pointer, the part itself until
+   *  the pointer rests on it. A click does not wait: it asks at once. */
+  private litPart(h: Extract<Hover, { kind: 'edge' }>): Pick {
+    const pick = this.pickOf(h)
+    const { profile } = getFilletSettings()
+    const known = this.c.plans.knownWidening(pick, profile)
+    if (known !== null) return known
+    if (this.c.plans.sharpEdgeCount(pick.object) <= this.c.inlineProbeEdges) {
+      return this.c.plans.widenPicks([pick], profile)[0]
+    }
+    this.cancelRest = this.c.defer(() => {
+      this.cancelRest = null
+      this.c.dropStaleHover()
+      if (this.c.stage.kind !== 'idle' || !this.c.ctrlHeld || this.c.hover !== h) return
+      this.c.plans.widenPicks([pick], getFilletSettings().profile)
+      this.redrawHover()
+      this.c.hooks.requestRender()
+    }, HOVER_REST_MS)
+    return pick
+  }
 
   updateHover(ray: Ray): void {
     this.c.hover = resolveHover(this.c.wasmScene, ray, this.c.pickOptions())
@@ -81,7 +134,8 @@ export class PickStage {
     return true
   }
 
-  redrawHover(): void {
+  private drawHover(): void {
+    this.c.dropStaleHover()
     this.c.preview.clearHighlight()
     const lines: number[] = []
     const push = (frame: Frame, local: ArrayLike<number>): void => {
@@ -90,9 +144,12 @@ export class PickStage {
         lines.push(p[0], p[1], p[2])
       }
     }
-    for (const c of this.c.collected) push(c.frame, c.chain.segments)
+    // First: it may put a displaced profile back, which what is lit follows.
+    this.syncCornerProfile()
+    for (const c of this.shownCollected()) push(c.frame, c.chain.segments)
     const h = this.c.hover
-    if (h.kind === 'edge' || h.kind === 'face') push(h.frame, h.chain.segments)
+    if (h.kind === 'edge' && this.c.ctrlHeld) push(h.frame, this.litPart(h).chain.segments)
+    else if (h.kind === 'edge' || h.kind === 'face') push(h.frame, h.chain.segments)
     if (h.kind === 'blend') {
       for (const f of h.faces) {
         let ring: Float32Array
@@ -127,7 +184,15 @@ export class PickStage {
     }
     // The status line for hover refusals.
     this.c.statusLine = h.kind === 'seam' ? seamHint(h.names, h.group) : h.kind === 'smooth' ? SMOOTH_HINT : null
-    this.syncCornerProfile()
+  }
+
+  /** The collected picks as the present profile takes them: what is lit and
+   *  counted. */
+  shownCollected(): Pick[] {
+    const { profile } = getFilletSettings()
+    const groups = new Map<bigint, Pick[]>()
+    for (const p of this.c.collected) groups.set(p.object, [...(groups.get(p.object) ?? []), p])
+    return [...groups.values()].flatMap((g) => this.c.plans.widenPicks(g, profile))
   }
 
   /** A drawn corner takes only Round and Chamfer, so while the pointer is on
@@ -159,20 +224,24 @@ export class PickStage {
   toggleCollected(h: Hover): void {
     if (h.kind !== 'edge' && h.kind !== 'face') return
     if (this.refusesNonSolid(h.object, h.frame)) return
-    const mine = new Set(h.chain.edges.map(String))
-    const at = this.c.collected.findIndex(
-      (c) => c.object === h.object && c.frame.instance === h.frame.instance && c.chain.edges.some((e) => mine.has(String(e))),
-    )
+    const pick = this.pickOf(h)
+    const mine = standsFor(this.c.wasmScene, pick)
+    const { profile } = getFilletSettings()
+    // A pick clicked again where it is lit drops it, however far that is: one
+    // that stands for the edge clicked, else one that has taken its whole run
+    // and is lit there.
+    const same = (c: Pick): boolean => c.object === h.object && c.frame.instance === h.frame.instance
+    let at = this.c.collected.findIndex((c) => same(c) && [...standsFor(this.c.wasmScene, c)].some((e) => mine.has(e)))
+    if (at < 0) {
+      const group = this.c.collected.filter((c) => c.object === h.object)
+      const shown = this.c.plans.widenPicks(group, profile)
+      const lit = group.find((c, i) => same(c) && shown[i] !== c && shown[i].chain.edges.some((e) => mine.has(String(e))))
+      if (lit !== undefined) at = this.c.collected.indexOf(lit)
+    }
     if (at >= 0) {
       this.c.collected.splice(at, 1)
     } else {
-      this.c.collected.push({
-        object: h.object,
-        frame: h.frame,
-        chain: h.chain,
-        hitFace: h.kind === 'edge' ? h.hitFace : h.face,
-        point: h.point,
-      })
+      this.c.collected.push(pick)
     }
     this.redrawHover()
   }
@@ -204,18 +273,28 @@ export class PickStage {
     this.c.measure(this.c.retypeTyped === '' ? '' : typedReadout(this.c.retypeTyped))
   }
 
+  /** The smooth run an edge picked with propagation off is only part of. */
+  private runOf(h: Extract<Hover, { kind: 'edge' | 'face' }>): Pick['run'] {
+    if (h.kind !== 'edge' || !this.c.ctrlHeld) return undefined
+    const chain = readChain(this.c.wasmScene.picked_edge(h.object, h.edge, true))
+    return chain.edges.length > h.chain.edges.length ? { edge: h.edge, chain } : undefined
+  }
+
+  private pickOf(h: Extract<Hover, { kind: 'edge' | 'face' }>): Pick {
+    return {
+      run: this.runOf(h),
+      object: h.object,
+      frame: h.frame,
+      chain: h.chain,
+      seeds: seedsOfHover(this.c.wasmScene, h, this.c.ctrlHeld),
+      hitFace: h.kind === 'edge' ? h.hitFace : h.face,
+      point: h.point,
+    }
+  }
+
   armFromHover(h: Extract<Hover, { kind: 'edge' | 'face' }>, held = false): void {
     if (this.refusesNonSolid(h.object, h.frame)) return
-    const picks: Pick[] = [
-      ...this.c.collected,
-      {
-        object: h.object,
-        frame: h.frame,
-        chain: h.chain,
-        hitFace: h.kind === 'edge' ? h.hitFace : h.face,
-        point: h.point,
-      },
-    ]
+    const picks: Pick[] = [...this.c.collected, this.pickOf(h)]
     const anchorEdge = h.kind === 'edge' ? h.edge : undefined
     const targets = this.buildGroupTargets(picks, anchorEdge)
     if (targets === null) return
@@ -251,7 +330,7 @@ export class PickStage {
         }
       }
       const t = this.buildSolidTarget(
-        chains.map((chain) => ({ object, frame, chain, hitFace: null, point: [0, 0, 0] as V3 })),
+        chains.map((chain) => ({ object, frame, chain, seeds: [], hitFace: null, point: [0, 0, 0] as V3 })),
       )
       if (t !== null) targets.push(t)
     }
@@ -281,8 +360,9 @@ export class PickStage {
     const profile = getFilletSettings().profile
     let gripChain: ArmedStage['gripChain'] = null
     const first = targets[0]
-    if (targets.length === 1 && first.kind === 'solid' && first.frame.instance === null && first.chains.length === 1) {
-      gripChain = gripChainOf(first)
+    const shown = first.kind === 'solid' ? this.c.plans.widen(first, profile) : first
+    if (targets.length === 1 && first.kind === 'solid' && shown.kind === 'solid') {
+      gripChain = gripChainFor(first, shown)
     }
     this.c.unsubSettings?.()
     this.c.unsubSettings = subscribeFilletSettings(() => {
@@ -297,11 +377,12 @@ export class PickStage {
       kind: 'armed',
       targets,
       profile,
-      amount: handle === null ? null : { src: 'handle', size: this.initialSize(targets[0]) },
+      amount: handle === null ? null : { src: 'handle', size: this.initialSize(shown), repeat: this.c.lastToken ?? undefined },
       typed: '',
       armedScreen: this.c.screen,
       grips: emptyGripState(),
       gripChain,
+      gripHome: null,
       grab: null,
       grabScreen: null,
       grabRay: null,
@@ -311,6 +392,8 @@ export class PickStage {
       active: { kind: 'radius' },
       pressArm: false,
       limits: new Map(),
+      capFailed: new Map(),
+      shownView: null,
       gripLimits: new Map(),
       held: null,
     }
@@ -328,7 +411,8 @@ export class PickStage {
   }
 
   /** The size a fresh arm previews at: the last committed one, else a
-   *  tenth of the picked chain (a quarter of a corner's shorter leg). */
+   *  tenth of the picked chain (a quarter of a corner's shorter leg), as the
+   *  box shows it. */
   initialSize(t: ArmTarget): number {
     if (this.c.lastToken !== null) {
       if (this.c.lastToken.kind === 'length') return Math.max(MIN_FILLET_SIZE, this.c.lastToken.meters)
@@ -338,11 +422,11 @@ export class PickStage {
       const leg = cornerMaxSetback(t.geom)
       const profile = getFilletSettings().profile
       const limit = cornerSizeLimit(t, profile.kind === 'chamfer' ? 'chamfer' : 'round')
-      return Math.max(MIN_FILLET_SIZE, Math.min(leg / 4, 0.9 * limit))
+      return draggedLength(Math.max(MIN_FILLET_SIZE, Math.min(leg / 4, 0.9 * limit)))
     }
     const chain = t.chains[0]
     const length = chain === undefined ? 0 : polylineLength(chainPolyline(chain.segments)) * t.frame.scale
-    return Math.max(MIN_FILLET_SIZE, length > 0 ? length / 10 : 0.01)
+    return draggedLength(Math.max(MIN_FILLET_SIZE, length > 0 ? length / 10 : 0.01))
   }
 
   /** One solid target per object among `picks` (first-picked first; the
@@ -389,6 +473,7 @@ export class PickStage {
       frame,
       edges,
       chains: picks.map((p) => p.chain),
+      picks,
       anchorEdge,
       anchor,
       primaryFace: last.hitFace,

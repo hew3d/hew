@@ -13,16 +13,17 @@
 //! Entries are listed in ascending name order, and every claim list is in
 //! ascending order.
 
-use crate::carry::{CarriedData, CarriedItem, CarryRule, FeatureDef};
-use crate::document::{Document, EntityRef};
+use crate::carry::{CarriedData, CarriedItem, CarryRule, FeatureDef, SidObjects};
+use crate::document::Document;
 
 /// The reference probe: a `keep` key `probe_ref` on an object holding
 /// another object's `sid`. The reference is live when an object with that
 /// `sid` exists; a dangling one is a leftover at load (D27).
 pub const REF_FEATURE: &str = "format-probe-ref";
 
-/// The probe entries, in ascending name order.
+/// The released entries, then the probe entries, in ascending name order.
 pub static FEATURES: &[FeatureDef] = &[
+    crate::carry::BLEND_SIDES,
     // `approx` (D7): a `tied` feature that a build ignoring it draws
     // differently.
     FeatureDef {
@@ -117,14 +118,17 @@ pub static FEATURES: &[FeatureDef] = &[
 
 /// `format-probe-ref`'s `validate`: the item is a key whose value is the
 /// `sid` of a live object.
-fn validate_ref(doc: &Document, _owner: Option<u64>, item: &CarriedItem) -> bool {
+fn validate_ref(
+    doc: &Document,
+    objects: &SidObjects,
+    _owner: Option<u64>,
+    item: &CarriedItem,
+) -> bool {
     let CarriedData::Key { raw, .. } = &item.data else {
         return true;
     };
     let Ok(sid) = raw.trim().parse::<u64>() else {
         return false;
     };
-    doc.sids().any(|(entity, s)| {
-        s == sid && matches!(entity, EntityRef::Object(o) if doc.object(*o).is_some())
-    })
+    objects.id(sid).is_some_and(|o| doc.object(o).is_some())
 }

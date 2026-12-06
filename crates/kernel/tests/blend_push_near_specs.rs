@@ -1452,20 +1452,44 @@ fn an_asymmetric_chamfer_below_the_threshold_is_removed_at_both_scales() {
 }
 
 #[test]
-fn a_neighbor_push_that_leaves_no_room_for_the_round_falls_back_with_a_blend_cause() {
+fn a_neighbor_push_that_leaves_no_room_for_the_round_removes_it() {
     // Pushing the top down to 0.05 above the floor leaves less than the
-    // 0.1 round needs against the walls it meets.
+    // 0.1 round needs against the walls it meets. The plain push of the
+    // rounded cube would sink the top inside a standing rim; the push is the
+    // sharp cube's, a 0.05 slab, and the round is removed.
     let (mut doc, o, top) = rim_fixture(1.0);
+    let mut sharp = Document::new();
+    let s = build_box(&mut sharp, 1.0);
+    let sharp_top = face_with_normal(sharp.object(s).unwrap(), Vec3::new(0.0, 0.0, 1.0));
+    sharp
+        .apply_object_op(
+            s,
+            KernelOp::PushPull {
+                face: sharp_top,
+                distance: -0.95,
+            },
+        )
+        .unwrap();
     let before = doc.state_hash();
+    let depth = doc.undo_depth();
     let out = doc
         .push_pull_near_blend(PushSite::World, o, top, -0.95)
         .unwrap();
-    match out {
-        BlendPush::Fallback(DocumentError::Blend(kernel::BlendError::RadiusTooLarge {
-            ..
-        })) => {}
-        other => panic!("expected a fallback naming a re-blend failure, got {other:?}"),
-    }
+    assert!(matches!(out, BlendPush::Carried(_)), "{out:?}");
+    assert_eq!(doc.visible_object_ids().len(), 1);
+    let obj = doc.object(o).unwrap();
+    obj.validate().unwrap();
+    let volume = obj.volume().unwrap();
+    assert!((volume - 0.05).abs() < 1e-9, "volume {volume}");
+    assert!(kernel::same_geometry_for_test(
+        obj,
+        sharp.object(s).unwrap(),
+        1e-9
+    ));
+    assert!(obj.faces().values().all(|f| f.blend.is_none()));
+    assert!(doc.blend_features(o).unwrap().is_empty());
+    assert_eq!(doc.undo_depth(), depth + 1);
+    doc.undo().unwrap();
     assert_eq!(doc.state_hash(), before);
 }
 

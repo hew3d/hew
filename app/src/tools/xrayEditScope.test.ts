@@ -189,7 +189,7 @@ function pushPullScene() {
     face_boundary: vi.fn(() => new Float32Array([])),
     extrude_region: vi.fn(() => 55n),
     extrude_region_in_instance: vi.fn(() => 55n),
-    push_pull: vi.fn(() => ({ is_through: () => false, result_objects: () => new BigUint64Array([]), free: vi.fn() })),
+    push_pull: vi.fn(() => ({ is_through: () => false, removed_blends: () => [], converted_blends: () => [], result_objects: () => new BigUint64Array([]), free: vi.fn() })),
     extrude_face_as_new_object: vi.fn(() => 42n),
   } as unknown as WasmScene
 }

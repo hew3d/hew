@@ -136,7 +136,7 @@ export interface PickOptions {
   worldPerPixel: ((dist: number) => number) | null
 }
 
-function readChain(chain: {
+export function readChain(chain: {
   edges(): BigUint64Array
   segments(): Float32Array
   dihedral(): number

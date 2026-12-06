@@ -11,23 +11,41 @@ import { inHistoryBracket } from '../transformSelection'
 import { runDraft, refreshAfterDraft } from '../draftCommit'
 import { editCurveBuffer, isCurveInputKey, type CurveToken } from '../curveInput'
 import { getFilletSettings, setFilletThreeWayCorners, type FilletProfile } from '../filletSettings'
-import { MIN_FILLET_SIZE, clampCornerSegments } from '../filletMath'
+import { MIN_FILLET_SIZE, clampCornerSegments, parseRadiusLimit } from '../filletMath'
 import { cornerDefaultSegments } from '../filletCorner2d'
 import { emptyGripState, gripStateIsActive, type GripState } from '../filletGrips'
-import type { Amount, CornerArm, ArmTarget, Sized, Resolved, RetypeSpec } from './types'
+import type { Amount, CornerArm, ArmTarget, Sized, Resolved, RetypeSpec, GripChain, SolidTarget } from './types'
 import { tokenOf } from './helpers'
-import { resolve, specJson, cornerClamp } from './spec'
+import { resolve, specJson, cornerClamp, sizedAt, sizeToTry, fittedNote, type Fit } from './spec'
+import { sizeWanted } from './chains'
+import { gripsAsSet, gripsFor } from './gripChain'
+import type { BlendPreviewRequest } from './previewer'
 import type { FilletContext } from './context'
+import { effectsOf, effectsNoticeText, hasEffects, type BlendEffects } from './effectsText'
+
+/** What one target of a commit blends. */
+interface Work {
+  t: ArmTarget
+  /** The target as it blends at the size asked; null for a drawn corner. */
+  view: SolidTarget | null
+  grips: GripState
+  /** The largest size the pick's chains take, world meters (`Plan.cap`). */
+  cap: number | null
+}
 
 export class CommitStage {
   constructor(private readonly c: FilletContext) {}
+
+  /** What the blends of the commit under way removed or converted. */
+  private gathered: { removed: number[]; converted: number[] } = { removed: [], converted: [] }
 
   commitArmed(amount: Amount): void {
     const s = this.c.stage
     if (s.kind !== 'armed') return
     const finishedBefore = this.c.finishedAt
     this.c.finishedAt = this.c.screen
-    const commit = () => this.commitTargets(s.targets, s.profile, amount, s.grips)
+    const set = gripsAsSet(s)
+    const commit = () => this.commitTargets(s.targets, s.profile, amount, set.grips, set.chain)
     // An object too slow to preview takes seconds to commit: say so first.
     if (this.c.hooks.busy !== undefined && s.targets.some((t) => t.kind === 'solid' && this.c.slowObjects.has(t.object))) {
       const took = this.c.hooks.busy(s.profile.kind === 'chamfer' ? 'Chamfering…' : 'Rounding…', () => {
@@ -46,7 +64,7 @@ export class CommitStage {
     commit()
   }
 
-  commitTargets(targets: ArmTarget[], profile: FilletProfile, amount: Amount, grips?: GripState): void {
+  commitTargets(targets: ArmTarget[], profile: FilletProfile, amount: Amount, grips?: GripState, gripChain: GripChain | null = null): void {
     const resolved = resolve(targets[0], amount, profile)
     if ('error' in resolved) {
       this.c.hooks.onToast(resolved.error)
@@ -66,59 +84,164 @@ export class CommitStage {
       const asked = resolve(targets[0], amount.held.asked, profile)
       if (!('error' in asked)) facetsFor = asked.sized
     }
-    const ok = this.runCommit(targets, profile, resolved, gripState, facetsFor, handleScale)
-    if (!ok) return
+    const made = this.runCommit(targets, profile, resolved, { grips: gripState, chain: gripChain }, facetsFor, handleScale)
+    if (made === null) return
     this.c.lastLabel = resolved.label
-    const token = tokenOf(resolved)
-    if (token !== null) this.c.lastToken = token
+    // The repeat and the retype keep the size asked for, not the one a limit
+    // cut it to: the next edge gets all of it if it fits there. A pointer's
+    // size is only what was made. Repeating leaves the remembered size alone.
+    const asked = amount.src === 'handle' && amount.held !== undefined ? amount.held.asked : amount
+    const repeated = asked.src === 'handle' && asked.repeat !== undefined
+    const token = tokenOf(asked.src === 'typed' || repeated ? resolved : made.resolved)
+    if (token !== null && !repeated) this.c.lastToken = token
     this.c.lastVaried = gripStateIsActive(gripState)
     this.clearAfterCommit()
+    // A drag past the limit was held to it by the preview, so the kernel
+    // refused nothing; it says what limited it as a typed size does.
+    const heldBy = amount.src === 'handle' ? amount.held?.limitedBy ?? null : null
+    if (made.fit === null && heldBy !== null && made.resolved.headline !== null) {
+      this.sayFitted({ ...made, fit: { max: made.resolved.headline, limitedBy: heldBy } })
+    } else {
+      this.sayFitted(made)
+    }
     // Entries by undo depth: a bracketed multi-object commit moves the
     // generation by several but the depth by one.
     this.c.retype.arm(
-      { targets, profile, token, grips: gripState, size: resolved.headline },
+      { targets, profile, token, grips: gripState, gripChain, size: made.resolved.headline },
       Math.max(1, this.c.wasmScene.undo_depth() - depthBefore),
     )
   }
 
-  /** Runs the kernel commit for every target as ONE undo step. True when
-   *  accepted; a refusal is toasted and nothing changed. */
+  /** Runs the kernel commit for every target as ONE undo step. A size past
+   *  what a target takes is brought down to its limit and tried again, so
+   *  several targets end at the tightest one. Returns what was made, or null
+   *  for a refusal, which is toasted and changed nothing. */
   runCommit(
     targets: ArmTarget[],
     profile: FilletProfile,
-    resolved: Resolved,
-    grips: GripState,
+    asked: Resolved,
+    set: { grips: GripState; chain: GripChain | null },
     facetsFor: Sized,
-    handleScale: number,
-  ): boolean {
-    let refusing: ArmTarget | null = null
+    askedHandleScale: number,
+  ): { resolved: Resolved; fit: Fit | null } | null {
+    let resolved = asked
+    let handleScale = askedHandleScale
+    let fit: Fit | null = null
+    let refusing: Work | null = null
+    // What each solid blends at this size, all read before any is changed.
+    // The preview chose by the size asked, which a held commit keeps in
+    // `facetsFor`.
+    const works: Work[] = targets.map((t) => {
+      if (t.kind !== 'solid') return { t, view: null, grips: set.grips, cap: null }
+      const size = sizeWanted(facetsFor, set.grips, t.frame.scale)
+      const plan = this.c.plans.plan(t, facetsFor, profile, size)
+      const view = plan.view(size)
+      return { t, view, grips: gripsFor(t, view, set.chain, set.grips), cap: plan.cap }
+    })
     const step = (): void => {
-      for (const t of targets) {
-        refusing = t
-        this.commitOne(t, profile, resolved, grips, facetsFor, handleScale)
+      this.gathered = { removed: [], converted: [] }
+      for (const w of works) {
+        refusing = w
+        this.commitOne(w.view ?? w.t, profile, resolved, w.grips, facetsFor, handleScale)
       }
     }
-    try {
-      if (targets.length > 1) inHistoryBracket(this.c.wasmScene, 'Fillet', step)
-      else step()
-    } catch (err) {
-      const code = parseKernelErrorCode(err)
-      let text = this.c.preview.refusalText(err)
-      // Several objects commit as one step: one refusal leaves all of them
-      // as they were, and the toast says which one stopped it.
-      const who = refusing as ArmTarget | null
-      if (targets.length > 1 && who !== null && who.kind === 'solid') {
-        const name = this.objectLabel(who.object)
-        text = `Nothing changed. ${name} can't take this: ${text}`
+    // Each target lowers the size once at most, with a second try for a
+    // limit that is off in its last bits.
+    for (let tries = 2 * targets.length; ; tries--) {
+      try {
+        if (targets.length > 1) inHistoryBracket(this.c.wasmScene, 'Fillet', step)
+        else step()
+        break
+      } catch (err) {
+        const who = refusing as Work | null
+        const size = resolved.headline
+        if (tries > 0 && who !== null && who.t.kind === 'solid' && size !== null) {
+          const t = who.t
+          let found = this.fitAfter(err, t.frame.scale, () => ({
+            kind: 'create',
+            object: t.object,
+            spec: specJson(who.view ?? t, resolved.sized, profile, 1 / t.frame.scale, who.grips, facetsFor, handleScale),
+            typed: true,
+          }))
+          let next = found === null ? null : sizeToTry(size, found.max)
+          if (next === null) {
+            // Past the largest size the pick's chains take, that is the limit,
+            // whatever the kernel makes of the edges it was handed.
+            found = this.pastPick(who, resolved, set.grips, handleScale)
+            next = found === null ? null : sizeToTry(size, found.max)
+          }
+          if (found !== null && next !== null) {
+            fit = found
+            handleScale *= next / size
+            resolved = { ...resolved, sized: sizedAt(resolved.sized, next), headline: next }
+            continue
+          }
+        }
+        const code = parseKernelErrorCode(err)
+        this.c.lastLabel = resolved.label
+        let text = this.c.preview.refusalText(err, who !== null && who.t.kind === 'solid' ? who.t.frame.scale : 1)
+        // Several objects commit as one step: one refusal leaves all of them
+        // as they were, and the toast says which one stopped it.
+        if (targets.length > 1 && who !== null && who.t.kind === 'solid') {
+          const name = this.objectLabel(who.t.object)
+          text = `Nothing changed. ${name} can't take this: ${text}`
+        }
+        this.c.statusLine = null
+        this.c.hooks.onToast(text, code ?? undefined)
+        return null
       }
-      this.c.statusLine = null
-      this.c.hooks.onToast(text, code ?? undefined)
-      return false
     }
     const objects = targets.flatMap((t) => (t.kind === 'solid' ? [t.object] : []))
     if (objects.length > 0) this.c.hooks.onCommit(objects)
     if (targets.some((t) => t.kind === 'corner')) this.c.hooks.onSketchChange()
-    return true
+    this.tellEffects(effectsOf(this.gathered.removed, this.gathered.converted, null))
+    return { resolved, fit }
+  }
+
+  /** The limit of a pick whose chains stop below the size handed to the
+   *  kernel (`asked` with its radius points, which a held commit has already
+   *  cut down), as a primary size; null where the size is within the pick. */
+  private pastPick(w: Work, asked: Resolved, grips: GripState, handleScale: number): Fit | null {
+    if (w.t.kind !== 'solid' || w.cap === null || asked.headline === null) return null
+    const wanted = sizeWanted(asked.sized, grips, w.t.frame.scale * handleScale)
+    if (wanted === null || !(wanted > w.cap * (1 + 1e-9))) return null
+    return { max: asked.headline * (w.cap / wanted), limitedBy: 'unknown' }
+  }
+
+  /** The limit behind a commit refused for its size, in world units, or null
+   *  for any other refusal. `RadiusTooLarge` names it; `Obstructed` names
+   *  none, so the preview of the same ask (`asking`) is asked for it. Both
+   *  answer in the object's own units: `scale` is the placement's. */
+  fitAfter(err: unknown, scale: number, asking: () => BlendPreviewRequest): Fit | null {
+    const code = parseKernelErrorCode(err)
+    if (code === 'RadiusTooLarge') {
+      const found = parseRadiusLimit(err instanceof Error ? err.message : String(err))
+      return found === null ? null : { max: found.max * scale, limitedBy: found.limitedBy }
+    }
+    if (code !== 'Obstructed') return null
+    const r = this.c.previewer.request(asking())
+    if (r instanceof Promise || r.kind !== 'ok' || !r.clamped) return null
+    return { max: r.maxSize * scale, limitedBy: r.limitedBy }
+  }
+
+  /** Says in the status bar that a size was made at the limit. */
+  sayFitted(made: { resolved: Resolved; fit: Fit | null }): void {
+    if (made.fit !== null) this.say(fittedNote(made.fit, made.resolved.sized))
+  }
+
+  /** The notice after a commit that removed or converted blends beyond the
+   *  one asked for: a toast, one sentence per line. Nothing when it did
+   *  neither. */
+  tellEffects(effects: BlendEffects): void {
+    if (!hasEffects(effects)) return
+    const text = effectsNoticeText(effects)
+    if (text !== null) this.c.hooks.onToast(text)
+  }
+
+  /** A one-line confirmation in the status bar, until the pointer moves. */
+  say(note: string): void {
+    this.c.note = note
+    this.c.noteRay = this.c.pendingMove?.ray ?? this.c.lastRay
   }
 
   /** The Outliner's label for an object (same resolver and positional index). */
@@ -154,6 +277,8 @@ export class CommitStage {
       t.frame.instance === null
         ? this.c.wasmScene.blend_edges(t.object, json)
         : this.c.wasmScene.blend_edges_in_component(t.frame.instance, t.object, json)
+    this.gathered.removed.push(...report.removed_blends())
+    this.gathered.converted.push(...report.converted_blends())
     report.free()
   }
 
@@ -245,11 +370,15 @@ export class CommitStage {
       this.c.hooks.onToast(resolved.error)
       return false
     }
-    const ok = this.runCommit(hot.targets, hot.profile, resolved, hot.grips, resolved.sized, 1)
-    if (ok) {
-      this.c.lastToken = tokenOf(resolved) ?? this.c.lastToken
-      this.c.lastVaried = gripStateIsActive(hot.grips)
+    if (resolved.headline !== null && !(resolved.headline > MIN_FILLET_SIZE)) {
+      this.c.hooks.onToast('Type a size larger than zero.')
+      return false
     }
-    return ok
+    const made = this.runCommit(hot.targets, hot.profile, resolved, { grips: hot.grips, chain: hot.gripChain }, resolved.sized, 1)
+    if (made === null) return false
+    this.c.lastToken = tokenOf(resolved) ?? this.c.lastToken
+    this.c.lastVaried = gripStateIsActive(hot.grips)
+    this.sayFitted(made)
+    return true
   }
 }

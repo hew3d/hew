@@ -7431,11 +7431,44 @@ impl Document {
                 doc.carry = std::sync::Arc::new(table);
                 doc.take_load_fingerprints();
                 doc.validate_carried()?;
+                doc.adopt_blend_sides();
             }
         }
 
         // Undo/redo stacks are empty by construction (Document::new() gives empty).
         Ok(doc)
+    }
+
+    /// Moves the blend sides that passed their check out of the carried
+    /// data and into the records of the objects that own them: this build
+    /// reads the `blend-sides` feature, so the records own it and a save
+    /// writes it from them. The rows that are left are fingerprinted again.
+    fn adopt_blend_sides(&mut self) {
+        let taken = crate::carry::CarryTable::take_blend_sides(self.carry_mut());
+        if taken.is_empty() {
+            return;
+        }
+        let objects = crate::carry::SidObjects::of(self);
+        for (sid, list) in taken {
+            let Some(o) = objects.id(sid) else {
+                continue;
+            };
+            let Some(rec) = self.objects.get_mut(o) else {
+                continue;
+            };
+            let mut records = rec.object.blend_records().clone();
+            for (id, a) in list {
+                if let Some(r) = records.get_mut(&crate::topo::BlendId(id)) {
+                    r.spec.sides = Some(a);
+                }
+            }
+            rec.object.set_blend_records(records);
+        }
+        // An empty table keeps the file's declarations: a save that writes
+        // the sides again writes the declaration as the file had it.
+        if !self.carry.is_empty() {
+            self.take_load_fingerprints();
+        }
     }
 
     /// One imported scene (`ImportSceneRecipe`): a `Scene` whose captured
@@ -14501,6 +14534,28 @@ impl Document {
         }
     }
 
+    /// Test support only: stores one live object differently
+    /// ([`Object::renumbered_for_test`]), bypassing the undo history, which
+    /// finds faces and edges again by their geometry. Anything else holding
+    /// an id of the object's is the caller's to look up again. Never call
+    /// from product code.
+    #[doc(hidden)]
+    pub fn renumber_object_for_test(&mut self, object: ObjectId, seed: u64) {
+        if let Some(rec) = self.objects.get_mut(object) {
+            rec.object = rec.object.renumbered_for_test(seed);
+        }
+    }
+
+    /// Test support only: changes which half-edge each vertex of one live
+    /// object lists ([`Object::repointed_vertices_for_test`]), bypassing
+    /// the undo history. Never call from product code.
+    #[doc(hidden)]
+    pub fn repoint_vertices_for_test(&mut self, object: ObjectId, seed: u64) {
+        if let Some(rec) = self.objects.get_mut(object) {
+            rec.object = rec.object.repointed_vertices_for_test(seed);
+        }
+    }
+
     /// Test support only: overwrites one face's analytic surface claim on a
     /// live object, bypassing every invariant and the undo history (see
     /// [`Object::set_face_surface_for_test`]). Never call from product code.
@@ -18113,60 +18168,7 @@ impl Document {
             .object
             .push_through_reported(face, distance, &mut tidy)
             .map_err(|e| DocumentError::Op(KernelOpError::PushPull(e)))?;
-        // A world object's frame is the world's.
-        self.boolean_tidy.absorb(&tidy, &Transform::IDENTITY);
-        let pieces = result.split_connected_components();
-        // Every piece keeps the source's name and tags (wireframe faces
-        // §5.6): tags are membership, and names are not unique.
-        let (name, tags, imported) = (rec.name.clone(), rec.tags.clone(), rec.imported);
-
-        let mut results: Vec<ObjectId> = Vec::with_capacity(pieces.len());
-        for piece in pieces {
-            let id = self.insert_object_record(ObjectRecord {
-                object: piece,
-                history: History::new(),
-                hidden: false,
-                owner: ObjectOwner::World { parent: None },
-                name: name.clone(),
-                tags: tags.clone(),
-                imported,
-                locked: false,
-            });
-            results.push(id);
-        }
-        self.objects[object].hidden = true;
-        let reanchored = self.reevaluate_liveness_recorded(&[NodeId::Object(object)]);
-        let mut carried = self.carry_owned_sketches(&[object], &results);
-        // Every piece keeps the source's Smooth level (true-curves.md §6.2).
-        carried.extend(self.carry_smooth_level(&[object], &results));
-        let carried_sketches: Vec<SketchId> = carried
-            .iter()
-            .flat_map(DocAction::touched_sketches)
-            .collect();
-        self.push_with_followups(
-            DocAction::PushThrough {
-                source: object,
-                results: results.clone(),
-                reanchored,
-            },
-            carried,
-        );
-        self.commit_new_action();
-        self.debug_validate();
-
-        let mut objects_touched = results.clone();
-        objects_touched.push(object);
-        let mut change = DocChange {
-            objects_touched,
-            sketches_touched: Vec::new(),
-            groups_touched: Vec::new(),
-            instances_touched: Vec::new(),
-            components_touched: Vec::new(),
-            guides_touched: Vec::new(),
-            linked: Vec::new(),
-        };
-        merge_unique(&mut change.sketches_touched, carried_sketches);
-        Ok((results, change))
+        Ok(self.commit_push_through(object, None, result, &tidy))
     }
 
     /// [`Document::push_pull_through`] for a member of `component`.
@@ -18214,30 +18216,51 @@ impl Document {
             .object
             .push_through_reported(face, distance, &mut tidy)
             .map_err(|e| DocumentError::Op(KernelOpError::PushPull(e)))?;
-        // Sites in the definition's frame, as for every boolean between
-        // members of a definition edited directly.
-        self.boolean_tidy.absorb(&tidy, &Transform::IDENTITY);
-        let pieces = result.split_connected_components();
-        // As in `push_pull_through`: every piece keeps the source's name
-        // and tags (wireframe faces §5.6).
-        let (name, tags, imported) = (rec.name.clone(), rec.tags.clone(), rec.imported);
+        Ok(self.commit_push_through(object, Some(component), result, &tidy))
+    }
 
-        let mut results = Vec::with_capacity(pieces.len());
+    /// The commit of a through push of `object` (a world object, or a member
+    /// of `component`) whose boolean made `result`, with `tidy` what that
+    /// boolean merged: `result`'s connected pieces become objects of their
+    /// own beside the source, which is hidden, each keeping the source's
+    /// name, tags, owned drawings and Smooth level, as one
+    /// [`DocAction::PushThrough`] undo step. The caller has checked the
+    /// gates.
+    pub(crate) fn commit_push_through(
+        &mut self,
+        object: ObjectId,
+        component: Option<ComponentId>,
+        result: Object,
+        tidy: &BooleanTidy,
+    ) -> (Vec<ObjectId>, DocChange) {
+        // A world object's frame is the world's; a member's sites are in
+        // the definition's frame, as for every boolean between members of a
+        // definition edited directly.
+        self.boolean_tidy.absorb(tidy, &Transform::IDENTITY);
+        let pieces = result.split_connected_components();
+        // Every piece keeps the source's name and tags (wireframe faces
+        // §5.6): tags are membership, and names are not unique.
+        let rec = &self.objects[object];
+        let (name, tags, imported) = (rec.name.clone(), rec.tags.clone(), rec.imported);
+        let owner = match component {
+            Some(def) => ObjectOwner::Definition { def, parent: None },
+            None => ObjectOwner::World { parent: None },
+        };
+        let mut results: Vec<ObjectId> = Vec::with_capacity(pieces.len());
         for piece in pieces {
             let id = self.insert_object_record(ObjectRecord {
                 object: piece,
                 history: History::new(),
                 hidden: false,
-                owner: ObjectOwner::Definition {
-                    def: component,
-                    parent: None,
-                },
+                owner,
                 name: name.clone(),
                 tags: tags.clone(),
                 imported,
                 locked: false,
             });
-            self.components[component].members.push(NodeId::Object(id));
+            if let Some(c) = component {
+                self.components[c].members.push(NodeId::Object(id));
+            }
             results.push(id);
         }
         self.objects[object].hidden = true;
@@ -18262,16 +18285,16 @@ impl Document {
 
         let mut objects_touched = results.clone();
         objects_touched.push(object);
-        Ok((
-            results,
-            DocChange {
-                objects_touched,
-                sketches_touched: carried_sketches,
-                components_touched: vec![component],
-                instances_touched: self.placing_instances(component),
-                ..Default::default()
-            },
-        ))
+        let mut change = DocChange {
+            objects_touched,
+            ..Default::default()
+        };
+        if let Some(c) = component {
+            change.components_touched = vec![c];
+            change.instances_touched = self.placing_instances(c);
+        }
+        merge_unique(&mut change.sketches_touched, carried_sketches);
+        (results, change)
     }
 
     /// Close open rims of a visible open object with planar faces (Model
@@ -33348,8 +33371,12 @@ impl Document {
             } => {
                 // Re-run the recorded spec on the recorded snapshot: the
                 // kernel is deterministic, so this is the original result.
-                let out = spec
+                let mut out = spec
                     .run(before)
+                    .map_err(|_| DocumentError::ReshapeRedoDiverged)?;
+                // The commit's own step after the run, so a blend it turned
+                // into ordinary geometry is ordinary again.
+                self.keep_blends_intact(*object, before, spec, &mut out.after)
                     .map_err(|_| DocumentError::ReshapeRedoDiverged)?;
                 if out.pieces.len() != split_off.len() {
                     return Err(DocumentError::ReshapeRedoDiverged);

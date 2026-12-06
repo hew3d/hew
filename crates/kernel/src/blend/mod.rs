@@ -17,7 +17,9 @@ mod derive;
 mod edit;
 mod error;
 mod limit;
+mod pick;
 mod plan;
+mod plane_end;
 mod profile;
 mod query;
 mod record;
@@ -56,7 +58,7 @@ pub fn swept_balls_for_test<T>(f: impl FnOnce() -> T) -> (T, swept::StationRecor
     swept::with_station_record(f)
 }
 pub use profile::{ProfileSample, bundled};
-pub use query::{adjacency_builds_for_test, chain_query_work_for_test};
+pub use query::{PickCandidate, adjacency_builds_for_test, chain_query_work_for_test};
 pub use record::{BlendRecord, LoopEdit, StoredFace, StoredMark, StoredSpec};
 
 use crate::ids::{EdgeId, FaceId};
@@ -175,6 +177,17 @@ pub(crate) fn as_typed_preview<T>(f: impl FnOnce() -> T) -> T {
     as_preview_with_rounds(swept::AVOID_ROUNDS, f)
 }
 
+/// Runs `f` as a commit runs it, even inside a preview: blends recorded
+/// and the swept solve's full rounds. A preview that must show a commit's
+/// own judgment (which blends stay intact) makes it this way, so the two
+/// cannot disagree.
+pub(crate) fn as_commit<T>(f: impl FnOnce() -> T) -> T {
+    let before = PREVIEW.with(|p| p.replace(false));
+    let out = swept::with_avoid_rounds(swept::AVOID_ROUNDS, f);
+    PREVIEW.with(|p| p.set(before));
+    out
+}
+
 fn as_preview_with_rounds<T>(rounds: usize, f: impl FnOnce() -> T) -> T {
     let before = PREVIEW.with(|p| p.replace(true));
     let out = swept::with_avoid_rounds(rounds, f);
@@ -220,9 +233,15 @@ pub struct BlendSpec {
     pub edges: Vec<EdgeId>,
     /// The cross-section.
     pub profile: BlendProfile,
-    /// Asymmetric chamfer only: the face that receives `setback_a` on every
-    /// edge it borders. `None` → for each edge, side A is the face of the
-    /// edge's `half_edge`.
+    /// The face to take as side A (an asymmetric chamfer's `setback_a`, a
+    /// custom profile's first side; stops and radius handles are measured
+    /// along side A's winding). Where it borders any edge of a chain, it is
+    /// side A along that whole chain. A chain it does not reach, and every
+    /// chain with `None`, takes side A from its lowest-numbered edge: the
+    /// face of that edge's `half_edge`, or, for an edge along a faceted
+    /// cylinder, the flat face. A blend made again from its stored record
+    /// does not read this to choose sides: the record and the geometry name
+    /// side A of every edge.
     #[serde(default, with = "crate::ids::serde_ffi_opt")]
     pub primary: Option<FaceId>,
     /// How three-way corners are built.
@@ -251,6 +270,143 @@ impl BlendSpec {
             h.radius *= k;
         }
         out
+    }
+}
+
+/// Side A of a blend's edges by geometry, where a stored record names it:
+/// each segment runs the way side A's boundary runs along the edges lying
+/// on it, which holds however those edges are numbered or stored. Empty
+/// for a blend asked for afresh, whose sides follow
+/// [`BlendSpec::primary`]. The flag is set where a blend asked for afresh
+/// joined one put back from its record, so some of its edges no record
+/// names.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Sides(Vec<(crate::math::Point3, crate::math::Point3)>, bool);
+
+impl Sides {
+    /// The sides of segments `edges`, `a[i]` true where side A runs
+    /// `edges[i]` from its first point to its second.
+    pub(crate) fn of_segments(
+        edges: &[(crate::math::Point3, crate::math::Point3)],
+        a: &[bool],
+    ) -> Sides {
+        Sides(
+            edges
+                .iter()
+                .zip(a)
+                .map(|(&(p, q), &first)| if first { (p, q) } else { (q, p) })
+                .collect(),
+            false,
+        )
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The face of `edge` that takes side A, or `None` where no segment
+    /// lies along the edge.
+    pub(crate) fn face_a(&self, obj: &Object, edge: EdgeId) -> Option<FaceId> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let (fa, fb) = obj.edge_faces(edge)?;
+        // `edge_endpoints` runs along the first face's half-edge.
+        let (p, q) = obj.edge_endpoints(edge)?;
+        let &(a, b) = self.0.iter().find(|&&seg| edit::segment_holds(seg, p, q))?;
+        Some(if (q - p).dot(b - a) >= 0.0 { fa } else { fb })
+    }
+
+    /// Both lists, `self`'s first. Where only one of the two is empty (a
+    /// blend asked for afresh joining one put back), the result says that
+    /// some of its edges are fresh.
+    pub(crate) fn joined(&self, other: &Sides) -> Sides {
+        Sides(
+            self.0.iter().chain(&other.0).copied().collect(),
+            self.1 || other.1 || self.0.is_empty() != other.0.is_empty(),
+        )
+    }
+
+    /// Whether some edges of the blend were asked for afresh beside edges
+    /// put back from a record ([`Sides::joined`]).
+    pub(crate) fn has_fresh(&self) -> bool {
+        self.1
+    }
+}
+
+/// A [`BlendSpec`] with the sides its stored record names: what the
+/// pipeline from [`Object::blend_edges`] down to classification carries, so
+/// a blend made again from its record takes the sides it was made with.
+/// It reads as its spec.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sided {
+    pub spec: BlendSpec,
+    pub sides: Sides,
+    /// `None` for a blend asked for afresh. For a blend put back from its
+    /// record, which owns the edges it was made on and spreads onto no
+    /// other blend's: the segments of other blends that are off while it
+    /// goes back, beside those of the blends a corner re-solve puts back
+    /// with it.
+    pub keep_off: Option<Vec<edit::Segment>>,
+    /// Of `keep_off`, the segments of blends put back after this one in
+    /// the same rewind: their edges are blended again, so a chain may stop
+    /// against them. Against any other blend's edge, which stays sharp, a
+    /// chain cannot end.
+    pub put_back_later: Vec<edit::Segment>,
+    /// For a blend put back from its record, the record's segments: each
+    /// chain's stops are measured along the first of them that lies along
+    /// one of its edges ([`chain::stops_turned`]). Empty for a blend asked
+    /// for afresh, whose stops are measured from each chain's start as
+    /// built.
+    pub ways: Vec<edit::Segment>,
+}
+
+impl From<BlendSpec> for Sided {
+    fn from(spec: BlendSpec) -> Sided {
+        Sided {
+            spec,
+            sides: Sides::default(),
+            keep_off: None,
+            put_back_later: Vec::new(),
+            ways: Vec::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for Sided {
+    type Target = BlendSpec;
+    fn deref(&self) -> &BlendSpec {
+        &self.spec
+    }
+}
+
+impl std::ops::DerefMut for Sided {
+    fn deref_mut(&mut self) -> &mut BlendSpec {
+        &mut self.spec
+    }
+}
+
+impl Sided {
+    /// [`BlendSpec::at_size`], the sides kept.
+    pub(crate) fn at_size(&self, size: f64) -> Sided {
+        Sided {
+            spec: self.spec.at_size(size),
+            sides: self.sides.clone(),
+            keep_off: self.keep_off.clone(),
+            put_back_later: self.put_back_later.clone(),
+            ways: self.ways.clone(),
+        }
+    }
+
+    /// `spec` with these sides.
+    pub(crate) fn with_spec(&self, spec: BlendSpec) -> Sided {
+        Sided {
+            spec,
+            sides: self.sides.clone(),
+            keep_off: self.keep_off.clone(),
+            put_back_later: self.put_back_later.clone(),
+            ways: self.ways.clone(),
+        }
     }
 }
 
@@ -430,6 +586,24 @@ pub struct BlendReport {
     /// Picked edges that survived as different `EdgeId`s (two-pass corners,
     /// re-solve).
     pub edge_map: BTreeMap<EdgeId, EdgeId>,
+    /// Blends that were intact before the command and are gone after it:
+    /// their sharp edges are back. Never the blend the command was given.
+    pub removed: Vec<BlendId>,
+    /// Blends that were intact before the command and are plain geometry
+    /// after it: faces kept, tags and record gone. Includes the blend the
+    /// command resized when it was left plain by its own resize.
+    pub converted: Vec<BlendId>,
+}
+
+/// What a blend command did to the blends it did not make: the two lists
+/// every report and preview of Fillet, Resize, Remove and Push/Pull
+/// carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlendEffects {
+    /// As [`BlendReport::removed`].
+    pub removed: Vec<BlendId>,
+    /// As [`BlendReport::converted`].
+    pub converted: Vec<BlendId>,
 }
 
 /// The largest size that fits and what limits it.
@@ -464,6 +638,14 @@ impl Object {
     /// re-solve, WP08 §4), so the result does not depend on the order the
     /// blends were made in.
     pub fn blend_edges(&self, spec: &BlendSpec) -> Result<(Object, BlendReport), BlendError> {
+        self.blend_edges_sided(&Sided::from(spec.clone()))
+    }
+
+    /// [`Object::blend_edges`] with a stored record's sides.
+    pub(crate) fn blend_edges_sided(
+        &self,
+        spec: &Sided,
+    ) -> Result<(Object, BlendReport), BlendError> {
         self.blend_preview_resolved(spec)
             .map(|(after, report, _)| (after, report))
     }
@@ -479,7 +661,7 @@ impl Object {
     /// (the same re-solve), so a preview clamps there.
     pub(crate) fn blend_preview_resolved(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<(Object, BlendReport, Vec<FaceId>), BlendError> {
         let resolved = match edit::CornerResolve::prepare(self, spec) {
             None => None,
@@ -492,28 +674,50 @@ impl Object {
                         .collect();
                     return Ok((after, report, replaced));
                 }
+                // A put-back the re-solve finds would run on past its
+                // chain's end is not built another way either.
+                Err(f) if edit::runs_past_its_end(&f) => return Err(BlendError::DependentBlend),
                 Err(f) => Some(f),
             },
         };
         match self.blend_attempt(spec) {
-            Ok(parts) => Ok(self.recorded(parts, spec)),
+            Ok(built) => Ok(self.recorded(built, spec)),
             Err(plain) => Err(self.named_flush(
                 spec,
                 match (resolved, plain.0) {
                     (
                         Some(f @ (plan::PlanFail::Size(_) | plan::PlanFail::Obstructed(_))),
                         plan::PlanFail::Hard(BlendError::UnsupportedVertex { .. }),
-                    ) => match self.refusal(spec, f, true).unwrap_or_else(|e| e) {
-                        // No size builds the corner either way: the planner's
-                        // refusal is the truer answer.
-                        BlendError::RadiusTooLarge { max, .. } if max <= 0.0 => {
-                            self.refuse(spec, plain, true)
-                        }
-                        e => e,
-                    },
+                    ) => self.refusal(spec, f, true).unwrap_or_else(|e| e),
                     _ => self.refuse(spec, plain, true),
                 },
             )),
+        }
+    }
+
+    /// Whether `edge`'s two faces run flush at `at`: both carry a claimed
+    /// surface whose normal there is defined, and those normals, each turned
+    /// to its face's outward side, agree within [`tol::BLEND_FLUSH_SIN`] and
+    /// point the same way.
+    pub(crate) fn edge_faces_flush_at(&self, edge: EdgeId, at: crate::math::Point3) -> bool {
+        let claimed = |f: FaceId| {
+            self.faces()
+                .get(f)
+                .and_then(|face| face.surface)
+                .and_then(|s| s.normal_at(at))
+                .is_some()
+        };
+        let Some((a, b)) = self.edge_faces(edge) else {
+            return false;
+        };
+        if !(claimed(a) && claimed(b)) {
+            return false;
+        }
+        match (self.oriented_normal(a, at), self.oriented_normal(b, at)) {
+            (Some(na), Some(nb)) => {
+                na.dot(nb) > 0.0 && na.cross(nb).length() <= tol::BLEND_FLUSH_SIN
+            }
+            _ => false,
         }
     }
 
@@ -536,27 +740,7 @@ impl Object {
         let BlendError::UnsupportedVertex { at } = e else {
             return e;
         };
-        let claimed = |f: FaceId| {
-            self.faces()
-                .get(f)
-                .and_then(|face| face.surface)
-                .and_then(|s| s.normal_at(at))
-                .is_some()
-        };
-        let tangent = |edge: EdgeId| -> bool {
-            let Some((a, b)) = self.edge_faces(edge) else {
-                return false;
-            };
-            if !(claimed(a) && claimed(b)) {
-                return false;
-            }
-            match (self.oriented_normal(a, at), self.oriented_normal(b, at)) {
-                (Some(na), Some(nb)) => {
-                    na.dot(nb) > 0.0 && na.cross(nb).length() <= tol::BLEND_FLUSH_SIN
-                }
-                _ => false,
-            }
-        };
+        let tangent = |edge: EdgeId| self.edge_faces_flush_at(edge, at);
         let mut ending_here = spec
             .edges
             .iter()
@@ -576,7 +760,7 @@ impl Object {
     /// [`Object::blend_edges`] without the corner re-solve.
     pub(crate) fn blend_edges_plain(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<(Object, BlendReport), BlendError> {
         self.blend_preview_parts(spec)
             .map(|(after, report, _)| (after, report))
@@ -586,10 +770,10 @@ impl Object {
     /// replaces, for previews.
     pub(crate) fn blend_preview_parts(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<(Object, BlendReport, Vec<FaceId>), BlendError> {
         match self.blend_attempt(spec) {
-            Ok(parts) => Ok(self.recorded(parts, spec)),
+            Ok(built) => Ok(self.recorded(built, spec)),
             Err(fail) => Err(self.refuse(spec, fail, false)),
         }
     }
@@ -597,12 +781,9 @@ impl Object {
     /// One pass of a corner re-solve: [`Object::blend_edges_plain`] with the
     /// failure as it came (the re-solve gives up on any failure, so the
     /// refusal's limit search would be thrown away).
-    pub(crate) fn blend_pass(
-        &self,
-        spec: &BlendSpec,
-    ) -> Result<(Object, BlendReport), plan::PlanFail> {
+    pub(crate) fn blend_pass(&self, spec: &Sided) -> Result<(Object, BlendReport), plan::PlanFail> {
         self.blend_attempt(spec)
-            .map(|parts| self.recorded(parts, spec))
+            .map(|built| self.recorded(built, spec))
             .map(|(after, report, _)| (after, report))
             .map_err(|(f, _)| f)
     }
@@ -611,15 +792,24 @@ impl Object {
     /// and the commit builds its own).
     fn recorded(
         &self,
-        (after, report, replaced): (Object, BlendReport, Vec<FaceId>),
-        spec: &BlendSpec,
+        ((after, report, replaced), swept): Built,
+        spec: &Sided,
     ) -> (Object, BlendReport, Vec<FaceId>) {
         if is_preview() && !RECORD_IN_PREVIEW.with(std::cell::Cell::get) {
             return (after, report, replaced);
         }
         let mut after = after;
-        for &id in &report.blends {
-            self.record_blend(&mut after, id, spec);
+        // The record reads the spec's sides as the pass that built it did:
+        // the swept retry takes side A its own way.
+        let mut record = || {
+            for &id in &report.blends {
+                self.record_blend(&mut after, id, spec);
+            }
+        };
+        if swept {
+            classify::with_forced_swept(record);
+        } else {
+            record();
         }
         (after, report, replaced)
     }
@@ -629,7 +819,7 @@ impl Object {
     /// refusal of [`Object::blend_edges`]), else the plain blend's.
     fn refuse(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
         (f, tried): (plan::PlanFail, Tried),
         corners: bool,
     ) -> BlendError {
@@ -644,14 +834,12 @@ impl Object {
     /// The plain blend before the record is taken, failing with why and
     /// whether the swept blend was tried too (its refusal then names the
     /// size that rolls).
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn blend_attempt(
-        &self,
-        spec: &BlendSpec,
-    ) -> Result<(Object, BlendReport, Vec<FaceId>), (plan::PlanFail, Tried)> {
+    pub(crate) fn blend_attempt(&self, spec: &Sided) -> Result<Built, (plan::PlanFail, Tried)> {
         let catalog_only = CATALOG_ONLY.with(std::cell::Cell::get);
+        let swept =
+            || classify::with_forced_swept(|| self.blend_once(spec)).map(|parts| (parts, true));
         match self.blend_once(spec) {
-            Ok(r) => Ok(r),
+            Ok(r) => Ok((r, false)),
             Err(f) if catalog_only => Err((f, Tried::Plain)),
             // Faceted chains the catalogue planners cannot turn (imported or
             // unstamped facets) retry as one swept blend; when that fails
@@ -663,7 +851,7 @@ impl Object {
                 f @ plan::PlanFail::Hard(
                     BlendError::UnsupportedVertex { .. } | BlendError::UnsupportedEdge,
                 ),
-            ) => classify::with_forced_swept(|| self.blend_once(spec)).map_err(|g| match g {
+            ) => swept().map_err(|g| match g {
                 plan::PlanFail::Size(_) if matches!(spec.profile, BlendProfile::Round { .. }) => {
                     (g, Tried::SweptTooLarge(f))
                 }
@@ -676,7 +864,7 @@ impl Object {
             Err(f @ plan::PlanFail::Size(_))
                 if self.facets_roll(spec) && matches!(spec.profile, BlendProfile::Round { .. }) =>
             {
-                classify::with_forced_swept(|| self.blend_once(spec)).map_err(|_| (f, Tried::Swept))
+                swept().map_err(|_| (f, Tried::Swept))
             }
             Err(f) => Err((f, Tried::Plain)),
         }
@@ -695,7 +883,7 @@ impl Object {
     /// corner re-solve answers in [`Object::blend_edges`]).
     fn swept_size_refusal(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
         f: plan::PlanFail,
         catalog: plan::PlanFail,
         corners: bool,
@@ -706,12 +894,10 @@ impl Object {
         else {
             return self.swept_refusal(spec, catalog, corners);
         };
-        let limit = self.max_size_by(spec, None, true, |probe| {
+        let Ok(limit) = self.max_size_by(spec, None, true, |probe| {
             self.blend_attempt(probe).map(|_| ()).map_err(|(f, _)| f)
-        });
-        let limit = match limit {
-            Ok(l) if l.max > 0.0 => l,
-            _ => return self.swept_refusal(spec, catalog, corners),
+        }) else {
+            return self.swept_refusal(spec, catalog, corners);
         };
         // A largest size is a size limit only where the round just past it
         // is refused as too large, or runs into other geometry (the search
@@ -747,7 +933,7 @@ impl Object {
     /// D-47). A drawn solid has no such seam at its rims, and a fillet's
     /// strip or an extruded circle's wall claims its surface, so their
     /// exact planners' limits stand.
-    fn facets_roll(&self, spec: &BlendSpec) -> bool {
+    fn facets_roll(&self, spec: &Sided) -> bool {
         if self.planarity_tol > crate::tol::PLANE_DIST {
             return true;
         }
@@ -805,7 +991,8 @@ impl Object {
     /// One swept attempt, for a spec's diagnosis. Test support only.
     #[doc(hidden)]
     pub fn blend_swept_once_for_test(&self, spec: &BlendSpec) -> bool {
-        classify::with_forced_swept(|| self.blend_once(spec)).is_ok()
+        let spec = Sided::from(spec.clone());
+        classify::with_forced_swept(|| self.blend_once(&spec)).is_ok()
     }
 
     /// The deepest any point of `after`'s strip facets (their corners, edge
@@ -866,7 +1053,8 @@ impl Object {
     /// only.
     #[doc(hidden)]
     pub fn blend_swept_refusal_for_test(&self, spec: &BlendSpec) -> Option<BlendError> {
-        match classify::with_forced_swept(|| self.blend_once(spec)) {
+        let spec = Sided::from(spec.clone());
+        match classify::with_forced_swept(|| self.blend_once(&spec)) {
             Ok(_) => None,
             Err(plan::PlanFail::Hard(e)) => Some(e),
             Err(plan::PlanFail::Size(limited_by)) => Some(BlendError::RadiusTooLarge {
@@ -881,7 +1069,8 @@ impl Object {
     /// support only.
     #[doc(hidden)]
     pub fn blend_swept_result_for_test(&self, spec: &BlendSpec) -> Option<Object> {
-        classify::with_forced_swept(|| self.blend_once(spec))
+        let spec = Sided::from(spec.clone());
+        classify::with_forced_swept(|| self.blend_once(&spec))
             .ok()
             .map(|(o, _, _)| o)
     }
@@ -896,7 +1085,7 @@ impl Object {
     /// user reads a refusal with no size as the tool failing for no reason.
     fn swept_refusal(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
         f: plan::PlanFail,
         corners: bool,
     ) -> Result<BlendError, BlendError> {
@@ -938,7 +1127,7 @@ impl Object {
     /// `corners`, else the plain blend's).
     fn refusal(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
         f: plan::PlanFail,
         corners: bool,
     ) -> Result<BlendError, BlendError> {
@@ -1023,7 +1212,8 @@ impl Object {
         spec: &BlendSpec,
         attempt: usize,
     ) -> Result<(), BlendError> {
-        let (out, _) = chain::with_swept_attempt(attempt, || self.blend_single_way(spec));
+        let spec = Sided::from(spec.clone());
+        let (out, _) = chain::with_swept_attempt(attempt, || self.blend_single_way(&spec));
         match out {
             Ok(_) => Ok(()),
             Err(plan::PlanFail::Hard(e)) => Err(e),
@@ -1039,14 +1229,14 @@ impl Object {
     /// support only.
     #[doc(hidden)]
     pub fn blend_plans_for_test(&self, spec: &BlendSpec) -> bool {
-        self.plan_blend(spec).is_ok()
+        self.plan_blend(&Sided::from(spec.clone())).is_ok()
     }
 
     /// One attempt at `spec`'s exact size (see
     /// [`Object::blend_once_as_claimed`]).
     pub(crate) fn blend_once(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<(Object, BlendReport, Vec<FaceId>), plan::PlanFail> {
         // A rim beside an unclaimed faceted cone (a coaxial Loft's end) is
         // tried as the coaxial rim it is first (D-118); where that does not
@@ -1068,7 +1258,7 @@ impl Object {
     /// arcs pass one left.
     fn blend_once_as_claimed(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<(Object, BlendReport, Vec<FaceId>), plan::PlanFail> {
         let infos = classify::classify(self, spec)?;
         let Some((first, second)) = two_pass_split(self, &infos)? else {
@@ -1110,6 +1300,8 @@ impl Object {
                 new_faces,
                 profile: spec.profile.clone(),
                 edge_map,
+                removed: Vec::new(),
+                converted: Vec::new(),
             },
             replaced,
         ))
@@ -1129,7 +1321,7 @@ impl Object {
     /// four to the number of chains).
     pub(crate) fn blend_single(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<(Object, BlendReport, Vec<FaceId>), plan::PlanFail> {
         let (first, offered) = chain::with_swept_attempt(0, || self.blend_single_way(spec));
         let Err(refused) = first else {
@@ -1168,7 +1360,7 @@ impl Object {
     /// [`Object::blend_single`] with swept chains as one attempt takes them.
     fn blend_single_way(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<(Object, BlendReport, Vec<FaceId>), plan::PlanFail> {
         swept::avoid_clear();
         let mut rounds = 0;
@@ -1196,7 +1388,7 @@ impl Object {
     #[allow(clippy::type_complexity)]
     fn blend_single_once(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<
         Result<(Object, BlendReport, Vec<FaceId>), (plan::PlanFail, crate::math::Point3)>,
         plan::PlanFail,
@@ -1213,7 +1405,7 @@ impl Object {
     #[allow(clippy::type_complexity)]
     fn blend_single_try(
         &self,
-        spec: &BlendSpec,
+        spec: &Sided,
     ) -> Result<
         Result<(Object, BlendReport, Vec<FaceId>), (plan::PlanFail, crate::math::Point3)>,
         plan::PlanFail,
@@ -1266,6 +1458,8 @@ impl Object {
                 new_faces,
                 profile: spec.profile.clone(),
                 edge_map: BTreeMap::new(),
+                removed: Vec::new(),
+                converted: Vec::new(),
             },
             planned.replaced,
         )))
@@ -1371,6 +1565,10 @@ fn survivor(before: &Object, after: &Object, e: EdgeId) -> Option<EdgeId> {
         })
     })
 }
+
+/// What [`Object::blend_attempt`] built, and whether the swept retry built
+/// it.
+pub(crate) type Built = ((Object, BlendReport, Vec<FaceId>), bool);
 
 /// What [`Object::blend_attempt`] tried before it failed, which decides how
 /// its refusal is named.

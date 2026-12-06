@@ -7,7 +7,7 @@
 //! facet's own vertices, and the wall's faces keep no claim afterward.
 //! Metadata only: no vertex moves.
 
-use super::BlendSpec;
+use super::Sided;
 use crate::ids::FaceId;
 use crate::math::{Point3, Vec3};
 use crate::surface;
@@ -103,7 +103,7 @@ impl Object {
     /// here is an edge between an unclaimed flat cap whose loop is one
     /// attributed circle and an unclaimed facet of a cone or cylinder about
     /// it; the whole band along that circle is claimed where it holds.
-    pub(crate) fn with_rim_claims(&self, spec: &BlendSpec) -> Option<(Object, Vec<SurfaceRef>)> {
+    pub(crate) fn with_rim_claims(&self, spec: &Sided) -> Option<(Object, Vec<SurfaceRef>)> {
         let plain = |f: FaceId| {
             self.faces()
                 .get(f)

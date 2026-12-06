@@ -16,12 +16,16 @@ import { type ChainInfo, type CornerTarget, type Frame } from '../filletPick'
 export interface HeldAsk {
   asked: Amount
   handleScale: number
+  /** What limited the size, when the asked size was past the limit. */
+  limitedBy: string | null
 }
 
 export type Amount =
   | { src: 'pointer'; d: number; side: 'A' | 'B' }
-  /** The gizmo's radius handle: the headline size itself (world meters). */
-  | { src: 'handle'; size: number; held?: HeldAsk }
+  /** The gizmo's radius handle: the headline size itself (world meters).
+   *  `repeat`: the last committed size a fresh arm starts from, there until
+   *  the handle is moved; an uneven chamfer keeps both distances through it. */
+  | { src: 'handle'; size: number; held?: HeldAsk; repeat?: CurveToken }
   | { src: 'typed'; token: CurveToken }
 
 /** Where the radius handle leaves the edge and which way it points (world). */
@@ -46,6 +50,9 @@ export interface SolidTarget {
   frame: Frame
   edges: bigint[]
   chains: ChainInfo[]
+  /** What was picked: where a size takes shorter chains than these, each
+   *  pick's own seeds decide which (see `chains.ts`). */
+  picks: Pick[]
   anchorEdge: bigint
   anchor: Anchor
   /** The face the pick named (a face pick, or the face under an edge click). */
@@ -68,8 +75,35 @@ export interface Pick {
   object: bigint
   frame: Frame
   chain: ChainInfo
+  /** The edges whose own chains the pick offers at each size: the clicked
+   *  edge, or a face pick's loop edges. Empty for a pick that takes exactly
+   *  `chain`. */
+  seeds: bigint[]
+  /** For one edge picked with propagation off, the smooth run it is only
+   *  part of: the pick takes this where `chain` alone does not build (see
+   *  `ChainPlans.widenPicks`). */
+  run?: { edge: bigint; chain: ChainInfo }
   hitFace: bigint | null
   point: V3
+}
+
+/** The chain the grips sit on. */
+export interface GripChain {
+  /** Its edges, to tell one chain from another. */
+  key: string
+  pts: V3[]
+  length: number
+  bisectors: [V3, V3]
+}
+
+/** Grips as the user last set them, and the chain they were set on: carried
+ *  from there each time the size changes the chain, so a grip the shorter
+ *  chain has no room for comes back with the longer one. `shown` is what was
+ *  carried to the present chain; grips edited since are a new home. */
+export interface GripHome {
+  chain: GripChain
+  grips: GripState
+  shown: GripState
 }
 
 /** A size independent of which edge it is applied to. */
@@ -107,7 +141,8 @@ export type Stage =
       armedScreen: [number, number] | null
       grips: GripState
       /** The chain the grips sit on (world objects with one open chain). */
-      gripChain: { pts: V3[]; length: number; bisectors: [V3, V3] } | null
+      gripChain: GripChain | null
+      gripHome: GripHome | null
       grab: GripId | null
       /** Where the pointer was when the grip was picked up: a release this
        *  far from it places the grip (a drag), a release in place does not.
@@ -132,6 +167,14 @@ export type Stage =
        *  larger size previews at that size directly, without the kernel
        *  searching for the limit again on every pointer move. */
       limits: Map<SolidTarget, SizeLimit>
+      /** Per target, the previews at the largest size its picks' chains take
+       *  that were refused, so none is asked again: each keyed by what it
+       *  depends on (profile, chain, grips, that size and the facet count),
+       *  since another of those may well preview. */
+      capFailed: Map<SolidTarget, Set<string>>
+      /** What the first target blends in the preview now shown: a held grip
+       *  keeps it. */
+      shownView: SolidTarget | null
       /** Limits found with grips set, keyed by those grips (the held one
        *  by a coarse bucket of its value only, so a drag searches again
        *  when it has moved enough to change the limit, not on every move). */
@@ -147,6 +190,8 @@ export type Stage =
       blendId: number
       kindOfBlend: string
       size0: number
+      /** False for a blend whose kind has no size to name (a bullnose). */
+      hasSize: boolean
       typed: string
       amount: number | null
       anchorPoint: V3
@@ -171,6 +216,8 @@ export interface RetypeSpec {
   profile: FilletProfile
   token: CurveToken | null
   grips: GripState
+  /** The chain `grips` sit on, for a retype that takes another. */
+  gripChain: GripChain | null
   size: number | null
 }
 
@@ -201,4 +248,8 @@ export interface FilletOptions {
   now?: () => number
   /** Where preview answers come from (default: the kernel, on this thread). */
   previewer?: BlendPreviewer
+  /** Runs `cb` after `ms`; returns what cancels it (default: a timeout). */
+  defer?: (cb: () => void, ms: number) => () => void
+  /** See `INLINE_PROBE_EDGES`. */
+  inlineProbeEdges?: number
 }

@@ -99,12 +99,12 @@ function makeWasmScene(opts: {
     extrude_region: vi.fn(() => 55n),
     extrude_region_in_instance: vi.fn(() => 55n),
     push_pull: vi.fn(() => ({
-      is_through: () => false,
+      is_through: () => false, removed_blends: () => [], converted_blends: () => [],
       result_objects: () => new BigUint64Array([]),
       free: vi.fn(),
     })),
     push_pull_in_component: vi.fn(() => ({
-      is_through: () => opts.componentThroughResults !== undefined,
+      is_through: () => opts.componentThroughResults !== undefined, removed_blends: () => [], converted_blends: () => [],
       result_objects: () => new BigUint64Array(opts.componentThroughResults ?? []),
       free: vi.fn(),
     })),
@@ -1935,7 +1935,7 @@ describe('PushPullTool — the face cue names what the click commits to (OW-14)'
     const scene = {
       ...base,
       history_generation: vi.fn(() => gen),
-      push_pull: vi.fn(() => { gen += 1n; return { is_through: () => false, result_objects: () => new BigUint64Array([]), free: vi.fn() } }),
+      push_pull: vi.fn(() => { gen += 1n; return { is_through: () => false, removed_blends: () => [], converted_blends: () => [], result_objects: () => new BigUint64Array([]), free: vi.fn() } }),
       scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
     } as unknown as WasmScene
@@ -2071,5 +2071,100 @@ describe('PushPullTool — a fillet that cannot follow a push/pull move', () => 
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 2, kind: 'endpoint' }), RAY)
 
     expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/Change or remove that fillet first/), 'DependentBlend')
+  })
+})
+
+describe('PushPullTool — the words beside the cursor while a push is up', () => {
+  const ALSO_REMOVES = 'Also removes 1 fillet beside it'
+  const INSTANCE = 42n
+
+  /** A scene whose kernel preview of the push lists one removed fillet.
+   *  `blendOfFace` is what `blend_of_face` answers for the picked face:
+   *  undefined for a plain face, an id for a fillet's own facet. */
+  function sceneWithPreview(
+    pick: ReturnType<typeof makeFacePick>,
+    blendOfFace: bigint | undefined,
+    lists: { removed: number[]; converted: number[] } = { removed: [9], converted: [] },
+  ) {
+    const scene = makeWasmScene({ facePick: pick })
+    ;(scene as unknown as Record<string, unknown>).blend_of_face = vi.fn(() => blendOfFace)
+    ;(scene as unknown as Record<string, unknown>).push_pull_blend_preview = vi.fn(() => ({
+      removed_blends: () => lists.removed,
+      converted_blends: () => lists.converted,
+      free: vi.fn(),
+    }))
+    return scene
+  }
+
+  function drag(tool: PushPullTool, z: number): void {
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    tool.onPointerMove(makeSnap({ x: 0, y: 0, z, kind: 'endpoint' }), RAY)
+  }
+
+  it('a fillet\'s own facet shows the words while it is dragged (the case that already works)', () => {
+    const { tool } = makeTool(sceneWithPreview(makeFacePick(3n, 4n), 6n))
+    drag(tool, 1)
+    expect(tool.hoverHint()).toBe(ALSO_REMOVES)
+  })
+
+  it('a plain face beside fillets shows the words when its push removes one', () => {
+    const scene = sceneWithPreview(makeFacePick(3n, 4n), undefined)
+    const { tool } = makeTool(scene)
+    drag(tool, 1)
+    expect(scene.push_pull_blend_preview).toHaveBeenCalledWith(3n, 4n, expect.any(Number))
+    expect(tool.hoverHint()).toBe(ALSO_REMOVES)
+  })
+
+  it('a plain face whose push converts a neighbor shows the converted words', () => {
+    const { tool } = makeTool(sceneWithPreview(makeFacePick(3n, 4n), undefined, { removed: [], converted: [9, 10] }))
+    drag(tool, 1)
+    expect(tool.hoverHint()).toBe('2 fillets beside it become plain geometry')
+  })
+
+  it('a face picked through an instance shows the words when its push removes a fillet', () => {
+    const { tool } = makeTool(sceneWithPreview(makeFacePick(3n, 4n, INSTANCE), undefined))
+    tool.setEditContext({ kind: 'instance', id: INSTANCE, component: 5n })
+    tool.setFaceEligibility((_object, instance) => instance === INSTANCE)
+    drag(tool, 1)
+    expect(tool.hoverHint()).toBe(ALSO_REMOVES)
+  })
+
+  it('a push that removes and converts nothing shows no words', () => {
+    const { tool } = makeTool(sceneWithPreview(makeFacePick(3n, 4n), undefined, { removed: [], converted: [] }))
+    drag(tool, 1)
+    expect(tool.hoverHint()).toBeNull()
+  })
+})
+
+describe('PushPullTool — no words left over from the drag before', () => {
+  function scene() {
+    const s = makeWasmScene({ facePick: makeFacePick(3n, 4n) })
+    ;(s as unknown as Record<string, unknown>).blend_of_face = vi.fn(() => 6n)
+    ;(s as unknown as Record<string, unknown>).push_pull_blend_preview = vi.fn(() => ({
+      removed_blends: () => [9],
+      converted_blends: () => [],
+      free: vi.fn(),
+    }))
+    return s
+  }
+
+  it('a new drag starts with no words, before the pointer moves', () => {
+    const { tool } = makeTool(scene())
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    tool.onPointerMove(makeSnap({ x: 0, y: 0, z: 1, kind: 'endpoint' }), RAY)
+    expect(tool.hoverHint()).not.toBeNull()
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 1, kind: 'endpoint' }), RAY) // commits
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY) // next drag starts
+    expect(tool.hoverHint()).toBeNull()
+  })
+
+  it('a drag started after Escape starts with no words', () => {
+    const { tool } = makeTool(scene())
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    tool.onPointerMove(makeSnap({ x: 0, y: 0, z: 1, kind: 'endpoint' }), RAY)
+    expect(tool.hoverHint()).not.toBeNull()
+    tool.onKey({ key: 'Escape' } as KeyboardEvent)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    expect(tool.hoverHint()).toBeNull()
   })
 })

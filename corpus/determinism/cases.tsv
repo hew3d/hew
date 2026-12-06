@@ -74,3 +74,9 @@ slotted-box	slot-and-outer-together-round	11mm
 slotted-box	slot-floor-round	7mm
 slotted-box	slot-rim-chamfer	11mm
 slotted-box	slot-rim-round	11mm
+square-boss	base-edge-round	3mm
+square-boss	fourth-base-edge-after-three	1mm
+square-boss	second-base-edge-after-05	3mm
+square-boss	second-base-edge-after-1	3mm
+square-boss	third-base-edge-between-two	1mm
+square-boss	two-base-edges-round	1mm

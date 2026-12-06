@@ -8,7 +8,7 @@
 //! `DocAction::Reshaped` (decision I-6).
 
 use super::*;
-use crate::blend::{BlendError, BlendLimit, BlendProfile, BlendReport, BlendSpec};
+use crate::blend::{BlendError, BlendLimit, BlendProfile, BlendReport, BlendSpec, PickCandidate};
 use crate::geom2d;
 use crate::shape_error::ShapeError;
 use crate::sketch::Profile;
@@ -163,7 +163,9 @@ impl ReshapeSpec {
                 })
             }
             ReshapeSpec::RemoveBlend(id) => {
-                let (after, _) = obj.remove_blend(*id).map_err(DocumentError::Blend)?;
+                let (after, _) = obj
+                    .remove_blend_dropping(*id)
+                    .map_err(DocumentError::Blend)?;
                 Ok(ReshapeOutput {
                     after,
                     pieces: Vec::new(),
@@ -172,7 +174,7 @@ impl ReshapeSpec {
             }
             ReshapeSpec::ResizeBlend(id, profile) => {
                 let (after, report) = obj
-                    .resize_blend(*id, profile)
+                    .resize_blend_dropping(*id, profile)
                     .map_err(DocumentError::Blend)?;
                 Ok(ReshapeOutput {
                     after,
@@ -241,18 +243,40 @@ pub enum PushSite {
 pub enum BlendPush {
     /// The face is a blend facet: the blend was resized or removed.
     Edited(DocChange),
-    /// The face borders a blend: the push ran and the blends were rebuilt.
+    /// The face borders a blend (or its push reaches one): the solid without
+    /// the blends was pushed, and every blend that could go back was made
+    /// fresh on it; each one that could not was removed, tags and record.
     Carried(DocChange),
+    /// The face borders a blend, the plain push of the solid without the
+    /// blends refused, and that solid was pushed through instead (a cut or
+    /// a growth, as [`Document::push_pull_through`] makes): the blends whose
+    /// edges came through were made again, those whose edges the push took
+    /// away are gone. The source is hidden; these are the result objects.
+    Through(Vec<ObjectId>, DocChange),
     /// No blend at or beside the face. Nothing changed.
     NoBlend,
-    /// The face borders a blend and the blend-aware push failed. Nothing
-    /// changed; the caller runs the plain push, and if that refuses too,
-    /// reports this cause instead only when
-    /// [`DocumentError::replaces_plain_push_refusal`] says so.
+    /// The face borders a blend and no blend was carried. Nothing changed.
+    /// When [`DocumentError::is_sharp_push_refusal`] holds for the cause,
+    /// the solid without the blends refused the push itself (and its
+    /// through push too, where one applies): the caller returns this cause
+    /// and pushes nothing, since pushing the blended solid would leave a
+    /// slot as wide as the blend. Otherwise the cause is
+    /// `Blend(BlendModified)`: every blend the push meets was already
+    /// broken, so it meets only ordinary geometry, and the caller runs the
+    /// plain push (if that refuses too, it reports this cause instead only
+    /// when [`DocumentError::replaces_plain_push_refusal`] says so).
     Fallback(DocumentError),
 }
 
 impl DocumentError {
+    /// Whether this cause of a [`BlendPush::Fallback`] is the refusal of
+    /// the push of the solid without its blends: the caller returns it as
+    /// the push's answer and pushes nothing. Every caller of
+    /// [`Document::push_pull_near_blend`] follows this rule.
+    pub fn is_sharp_push_refusal(&self) -> bool {
+        matches!(self, DocumentError::Op(KernelOpError::PushPull(_)))
+    }
+
     /// Whether this cause of a [`BlendPush::Fallback`] replaces the plain
     /// push's refusal when the plain push then refuses too: only a blend
     /// refusal that names what stood in the way of this move (a size that
@@ -310,6 +334,11 @@ pub struct BlendPreview {
     pub applied: BlendProfile,
     /// The limit, when the spec's size did not fit.
     pub clamped: Option<BlendLimit>,
+    /// The blends the commit would remove (as [`BlendReport::removed`]).
+    pub removed: Vec<crate::topo::BlendId>,
+    /// The blends the commit would leave plain (as
+    /// [`BlendReport::converted`]).
+    pub converted: Vec<crate::topo::BlendId>,
 }
 
 /// What is remembered of one object's blends: the object, the stamp of its
@@ -391,6 +420,23 @@ impl BlendFeaturesMemo {
         let mut guard = self.lock();
         Self::current(&mut guard, object, obj).features = Some(features.clone());
         features
+    }
+
+    /// [`Self::features`] without remembering a list it had to compute:
+    /// a preview reads the memo but leaves it as it found it.
+    fn features_unremembered(
+        &self,
+        object: ObjectId,
+        obj: &Object,
+    ) -> Vec<crate::blend::BlendFeature> {
+        if let Some(e) = self.lock().as_ref()
+            && e.object == object
+            && obj.has_stamp(&e.stamp)
+            && let Some(features) = &e.features
+        {
+            return features.clone();
+        }
+        obj.blend_features()
     }
 
     fn feature(
@@ -509,19 +555,38 @@ impl Document {
         // The commit's own re-blend (the resized blend under its id, the
         // later blends put back under theirs), so the preview's blend ids
         // and new faces are the commit's.
-        let preview = |s: &BlendSpec, clamped: Option<BlendLimit>| {
-            restored.reblend(id, s).map(|(after, report)| BlendPreview {
-                after,
-                new_faces: report.new_faces,
-                replaced: obj
-                    .faces()
-                    .iter()
-                    .filter(|(_, f)| f.blend.is_some_and(|t| t.id == id))
-                    .map(|(fid, _)| fid)
-                    .collect(),
-                applied: s.profile.clone(),
-                clamped,
-            })
+        // The blends the commit converts are converted here too, so the
+        // preview lists the rows the commit does; that check reads the
+        // resized blend's record, so the preview records it as the commit
+        // does. The check itself runs as the commit runs it, and leaves the
+        // features memo as it was: a preview changes nothing observable.
+        let reshape = ReshapeSpec::ResizeBlend(id, profile.clone());
+        let preview = |s: &crate::blend::Sided, clamped: Option<BlendLimit>| {
+            crate::blend::with_records(|| restored.reblend_dropping(id, s))
+                .and_then(|(mut after, report)| {
+                    let effects = crate::blend::as_commit(|| {
+                        self.keep_blends_intact_as(object, obj, &reshape, &mut after, false)
+                    })
+                    .map_err(|e| match e {
+                        DocumentError::Blend(b) => b,
+                        _ => BlendError::DependentBlend,
+                    })?;
+                    Ok((after, report, effects))
+                })
+                .map(|(after, report, effects)| BlendPreview {
+                    after,
+                    new_faces: report.new_faces,
+                    replaced: obj
+                        .faces()
+                        .iter()
+                        .filter(|(_, f)| f.blend.is_some_and(|t| t.id == id))
+                        .map(|(fid, _)| fid)
+                        .collect(),
+                    applied: s.profile.clone(),
+                    clamped,
+                    removed: effects.removed,
+                    converted: effects.converted,
+                })
         };
         crate::blend::as_preview(|| match preview(&spec, None) {
             Ok(p) => Ok(p),
@@ -536,7 +601,9 @@ impl Document {
                     _ if at.planarity_tol > crate::tol::PLANE_DIST => {
                         return Err(DocumentError::Blend(e));
                     }
-                    _ => at.max_blend_size(&spec).map_err(DocumentError::Blend)?,
+                    _ => at
+                        .max_blend_size_sided(&spec)
+                        .map_err(DocumentError::Blend)?,
                 };
                 // The spec the commit makes at that size (handles scaled).
                 let size = spec.profile.size().unwrap_or(1.0);
@@ -545,6 +612,104 @@ impl Document {
             }
             Err(e) => Err(DocumentError::Blend(e)),
         })
+    }
+
+    /// [`Document::remove_blend`] with the blends it removed or left plain
+    /// besides the one named.
+    ///
+    /// # Errors
+    /// As `remove_blend`.
+    pub fn remove_blend_reported(
+        &mut self,
+        object: ObjectId,
+        id: crate::topo::BlendId,
+    ) -> Result<(crate::blend::BlendEffects, DocChange), DocumentError> {
+        self.reshape_effects(object, ReshapeSpec::RemoveBlend(id))
+            .map(|(_, c, e)| (e, c))
+    }
+
+    /// [`Document::push_pull_blend`] with the blends it removed or left
+    /// plain, the pushed blend itself in `converted` when its push left it
+    /// plain.
+    ///
+    /// # Errors
+    /// As `push_pull_blend`.
+    pub fn push_pull_blend_reported(
+        &mut self,
+        object: ObjectId,
+        face: FaceId,
+        distance: f64,
+    ) -> Result<(crate::blend::BlendEffects, DocChange), DocumentError> {
+        self.reshape_effects(object, ReshapeSpec::PushPullBlend(face, distance))
+            .map(|(_, c, e)| (e, c))
+    }
+
+    /// Pure: what [`Document::push_pull_blend_reported`] would produce.
+    /// `clamped` is `None` and `applied` is the blend's current profile.
+    ///
+    /// # Errors
+    /// As `push_pull_blend`.
+    pub fn push_pull_blend_preview(
+        &self,
+        object: ObjectId,
+        face: FaceId,
+        distance: f64,
+    ) -> Result<BlendPreview, DocumentError> {
+        self.reshape_target(object)?;
+        let obj = &self.objects[object].object;
+        let id = obj
+            .blend_of_face(face)
+            .ok_or(DocumentError::Blend(BlendError::UnknownBlend))?;
+        let applied = obj
+            .restore_blend(id)
+            .map_err(DocumentError::Blend)?
+            .spec
+            .profile
+            .clone();
+        let reshape = ReshapeSpec::PushPullBlend(face, distance);
+        let mut after =
+            crate::blend::as_preview(|| crate::blend::with_records(|| reshape.run(obj)))?.after;
+        let effects = crate::blend::as_commit(|| {
+            self.keep_blends_intact_as(object, obj, &reshape, &mut after, false)
+        })?;
+        let replaced = obj
+            .faces()
+            .iter()
+            .filter(|(_, f)| f.blend.is_some_and(|t| t.id == id))
+            .map(|(fid, _)| fid)
+            .collect();
+        let new_faces = after
+            .faces()
+            .iter()
+            .filter(|(_, f)| f.blend.is_some_and(|t| t.id == id))
+            .map(|(fid, _)| fid)
+            .collect();
+        Ok(BlendPreview {
+            after,
+            new_faces,
+            replaced,
+            applied,
+            clamped: None,
+            removed: effects.removed,
+            converted: effects.converted,
+        })
+    }
+
+    /// [`Document::push_pull_near_blend`] with the blends the push removed
+    /// or left plain: for a blend facet the lists of
+    /// [`Document::push_pull_blend_reported`]; for a face beside a blend,
+    /// the blends the carry could not put back.
+    ///
+    /// # Errors
+    /// As `push_pull_near_blend`.
+    pub fn push_pull_near_blend_reported(
+        &mut self,
+        site: PushSite,
+        object: ObjectId,
+        face: FaceId,
+        distance: f64,
+    ) -> Result<(BlendPush, crate::blend::BlendEffects), DocumentError> {
+        self.push_pull_near_blend_effects(site, object, face, distance)
     }
 
     /// Push/Pull on a blend face (WP08 §5.1): resizes the blend; pulled so
@@ -564,8 +729,8 @@ impl Document {
     }
 
     /// Blend-aware Push/Pull of a face beside blends (WP08 §5.2): the
-    /// blends are restored, the face pushed, the blends re-applied, as one
-    /// step. On `Err` callers fall back to the ordinary Push/Pull.
+    /// blends are restored, the face pushed, the blends that can go back
+    /// re-applied and the rest removed, as one step.
     ///
     /// # Errors
     /// The gate's errors; `Blend(UnknownBlend)` when no blend is beside the
@@ -597,7 +762,10 @@ impl Document {
     /// distance that is not finite or smaller than
     /// [`crate::tol::POINT_MERGE`] in size (the plain push's own line),
     /// then a group-session scope refusal and any failure of a blend
-    /// facet's own edit. Nothing changes on `Err`.
+    /// facet's own edit. Where the solid without the blends is pushed
+    /// through: a grouped world object (`GroupedOperand`) and a frozen
+    /// definition. A refusal of the drawings riding on the face.
+    /// Nothing changes on `Err`.
     pub fn push_pull_near_blend(
         &mut self,
         site: PushSite,
@@ -605,6 +773,20 @@ impl Document {
         face: FaceId,
         distance: f64,
     ) -> Result<BlendPush, DocumentError> {
+        self.push_pull_near_blend_effects(site, object, face, distance)
+            .map(|(p, _)| p)
+    }
+
+    /// The body of [`Document::push_pull_near_blend`], with the blends the
+    /// push removed or left plain.
+    fn push_pull_near_blend_effects(
+        &mut self,
+        site: PushSite,
+        object: ObjectId,
+        face: FaceId,
+        distance: f64,
+    ) -> Result<(BlendPush, crate::blend::BlendEffects), DocumentError> {
+        let none = crate::blend::BlendEffects::default;
         // 1. The gates of the plain push at the same site, and only those:
         //    a face with no blend must route exactly as before.
         if let PushSite::Definition { component } = site {
@@ -636,11 +818,19 @@ impl Document {
         //    then answers with its own refusals, in its own order.
         let obj = &self.objects[object].object;
         if obj.faces().get(face).is_none() {
-            return Ok(BlendPush::NoBlend);
+            return Ok((BlendPush::NoBlend, none()));
         }
         let facet = obj.blend_of_face(face).is_some();
-        if !facet && !obj.face_borders_blend(face) {
-            return Ok(BlendPush::NoBlend);
+        // A face beside no blend still carries the blends its push reaches
+        // (a blend touching one of its corners, or in the room the push
+        // sweeps): pushing the blended solid there would cut them. A drawn
+        // sub-face extrudes in place and is left to the plain push.
+        let beside = obj.face_borders_blend(face);
+        if !facet
+            && !beside
+            && (obj.is_flat_sub_face(face) || !obj.push_meets_blend(face, distance))
+        {
+            return Ok((BlendPush::NoBlend, none()));
         }
         // 3. A distance that is a real move, on the plain push's own line.
         if !distance.is_finite() || distance.abs() < crate::tol::POINT_MERGE {
@@ -655,23 +845,125 @@ impl Document {
         //    push of a facet is a sloped lump).
         if facet {
             return self
-                .reshape(object, ReshapeSpec::PushPullBlend(face, distance))
-                .map(|(_, c)| BlendPush::Edited(c));
+                .reshape_effects(object, ReshapeSpec::PushPullBlend(face, distance))
+                .map(|(_, c, e)| (BlendPush::Edited(c), e));
         }
-        // 5. A neighbor face: the blends are carried, and drawings on the
-        //    face ride with it as on the plain push. Any failure leaves the
-        //    document as it was and is the caller's cue to push plainly.
-        let ride = match self.plan_face_ride(object, &KernelOp::PushPull { face, distance }) {
-            Ok(r) => r,
-            Err(e) => return Ok(BlendPush::Fallback(e)),
-        };
+        // 5. A neighbor face: the solid without the blends is pushed, every
+        //    blend that can go back is made fresh on it and the rest are
+        //    removed, and drawings on the face ride with it as on the plain
+        //    push. Any failure leaves the document as it was.
+        let ride = self.plan_face_ride(object, &KernelOp::PushPull { face, distance })?;
+        // The blends intact now: those the carry could not put back are
+        // the ones that are not there after it.
+        let intact_before: BTreeSet<crate::topo::BlendId> = self
+            .blend_features_memo
+            .features(object, &self.objects[object].object)
+            .iter()
+            .filter(|f| f.intact)
+            .map(|f| f.id)
+            .collect();
         match self.reshape_riding(
             object,
             ReshapeSpec::PushPullWithBlends(face, distance),
             ride,
         ) {
-            Ok((_, c)) => Ok(BlendPush::Carried(c)),
-            Err(e) => Ok(BlendPush::Fallback(e)),
+            Ok((_, c)) => {
+                let effects = self.lost_effects(&intact_before, &[object]);
+                Ok((BlendPush::Carried(c), effects))
+            }
+            // The plain push of the solid without the blends refused: the
+            // blended solid is never pushed in its place.
+            Err(DocumentError::Op(KernelOpError::PushPull(plain))) => {
+                self.push_near_blend_through(site, object, face, distance, plain, &intact_before)
+            }
+            // Every blend the push meets was already broken: none is lifted,
+            // and the push meets only ordinary geometry. The caller's plain
+            // push is the push of the solid without the blends.
+            Err(e @ DocumentError::Blend(BlendError::BlendModified)) => {
+                Ok((BlendPush::Fallback(e), none()))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The rest of [`Document::push_pull_near_blend`] once the plain push
+    /// of the solid without the blends refused with `plain`: where that
+    /// solid's push reaches past its other material, it is pushed through
+    /// with the blends carried ([`BlendPush::Through`]); where it does not,
+    /// or the through push refuses, that refusal is the answer, as a
+    /// [`BlendPush::Fallback`] the callers return without pushing. A blend
+    /// that cannot be carried through the cut is removed. The through
+    /// push's own gates (a grouped world object, a frozen definition) are
+    /// an `Err`. Nothing changes unless the push commits.
+    fn push_near_blend_through(
+        &mut self,
+        site: PushSite,
+        object: ObjectId,
+        face: FaceId,
+        distance: f64,
+        plain: crate::ops::PushPullError,
+        intact_before: &BTreeSet<crate::topo::BlendId>,
+    ) -> Result<(BlendPush, crate::blend::BlendEffects), DocumentError> {
+        let refused = |e| {
+            Ok((
+                BlendPush::Fallback(DocumentError::Op(KernelOpError::PushPull(e))),
+                crate::blend::BlendEffects::default(),
+            ))
+        };
+        let mut tidy = crate::BooleanTidy::default();
+        let result = match self.objects[object]
+            .object
+            .push_through_with_blends(face, distance, &mut tidy)
+        {
+            Ok(Some(result)) => result,
+            Ok(None) => return refused(plain),
+            Err(crate::blend::NeighborPushError::Push(e)) => return refused(e),
+            Err(crate::blend::NeighborPushError::Blend(e)) => return Err(DocumentError::Blend(e)),
+        };
+        // The through push's own gates at the site.
+        let component = match site {
+            PushSite::World => {
+                // Replacing op: a grouped source would orphan its parent group.
+                if self.objects[object].group_parent().is_some() {
+                    return Err(DocumentError::GroupedOperand);
+                }
+                None
+            }
+            PushSite::Definition { component } => {
+                self.refuse_def_frozen(component)?;
+                Some(component)
+            }
+        };
+        let (results, change) = self.commit_push_through(object, component, result, &tidy);
+        let effects = self.lost_effects(intact_before, &results);
+        Ok((BlendPush::Through(results, change), effects))
+    }
+
+    /// The blends of `before` that no object of `after` carries a tag of:
+    /// removed by a push that carried them.
+    fn lost_effects(
+        &self,
+        before: &BTreeSet<crate::topo::BlendId>,
+        after: &[ObjectId],
+    ) -> crate::blend::BlendEffects {
+        let now: BTreeSet<crate::topo::BlendId> = after
+            .iter()
+            .filter_map(|o| self.objects.get(*o))
+            .flat_map(|r| {
+                r.object
+                    .faces()
+                    .values()
+                    .filter_map(|f| f.blend.map(|t| t.id))
+            })
+            .collect();
+        let removed: Vec<_> = before.difference(&now).copied().collect();
+        if !removed.is_empty() {
+            let ids: Vec<String> = removed.iter().map(|b| b.0.to_string()).collect();
+            info!(target: "kernel::op", op = "push_pull_near_blend", removed = %ids.join(","), converted = "");
+        }
+        crate::blend::BlendEffects {
+            removed,
+            converted: Vec::new(),
         }
     }
 
@@ -804,14 +1096,31 @@ impl Document {
         self.reshape_target(object)?;
         let obj = &self.objects[object].object;
         let preview = |s: &BlendSpec, clamped: Option<BlendLimit>| {
-            obj.blend_preview_resolved(s)
-                .map(|(after, report, replaced)| BlendPreview {
-                    after,
-                    new_faces: report.new_faces,
-                    replaced,
-                    applied: s.profile.clone(),
-                    clamped,
+            crate::blend::with_records(|| {
+                obj.blend_preview_resolved(&crate::blend::Sided::from(s.clone()))
+            })
+            .and_then(|(mut after, report, replaced)| {
+                // The commit's own judgment of which blends stay
+                // intact, so the preview lists what the commit lists.
+                let reshape = ReshapeSpec::Blend(s.clone());
+                let effects = crate::blend::as_commit(|| {
+                    self.keep_blends_intact_as(object, obj, &reshape, &mut after, false)
                 })
+                .map_err(|e| match e {
+                    DocumentError::Blend(b) => b,
+                    _ => BlendError::DependentBlend,
+                })?;
+                Ok((after, report, replaced, effects))
+            })
+            .map(|(after, report, replaced, effects)| BlendPreview {
+                after,
+                new_faces: report.new_faces,
+                replaced,
+                applied: s.profile.clone(),
+                clamped,
+                removed: effects.removed,
+                converted: effects.converted,
+            })
         };
         match preview(spec, None) {
             Ok(p) => Ok(p),
@@ -865,6 +1174,39 @@ impl Document {
         self.blend_edges(object, &spec_in_definition_units(spec, s))
     }
 
+    /// [`Object::pick_candidates`] on `object`, a member of `instance`'s
+    /// definition, with `like`'s lengths and the returned limits in world
+    /// units. The edges are definition-member ids. Read-only.
+    ///
+    /// # Errors
+    /// `UnknownInstance`; `UnknownObject` when `object` is not a member of
+    /// the instance's definition; `Blend(NonUniformInstance)` for a pose
+    /// that is not a similarity.
+    pub fn pick_candidates_in_instance(
+        &self,
+        instance: InstanceId,
+        object: ObjectId,
+        clicked: crate::ids::EdgeId,
+        propagate: bool,
+        like: &BlendSpec,
+    ) -> Result<Vec<PickCandidate>, DocumentError> {
+        let (def, pose) = self.instance_component(instance)?;
+        let obj = match self.objects.get(object) {
+            Some(r) if matches!(r.owner, ObjectOwner::Definition { def: d, .. } if d == def) => {
+                &r.object
+            }
+            _ => return Err(DocumentError::UnknownObject),
+        };
+        let s = pose
+            .similarity_scale()
+            .ok_or(DocumentError::Blend(BlendError::NonUniformInstance))?;
+        let mut out = obj.pick_candidates(clicked, propagate, &spec_in_definition_units(like, s));
+        for c in &mut out {
+            c.max = c.max.map(|m| m * s);
+        }
+        Ok(out)
+    }
+
     /// The gate every reshape passes, like `repair_target`: a visible world
     /// object (inside the current explode scope) or a member of a visible
     /// definition.
@@ -889,6 +1231,15 @@ impl Document {
         self.reshape_riding(object, spec, None)
     }
 
+    /// [`Document::reshape`] with what the command did to the other blends.
+    fn reshape_effects(
+        &mut self,
+        object: ObjectId,
+        spec: ReshapeSpec,
+    ) -> Result<(ReshapeReport, DocChange, crate::blend::BlendEffects), DocumentError> {
+        self.reshape_riding_effects(object, spec, None)
+    }
+
     /// [`Document::reshape`], with the owned drawing `ride` planned for a
     /// pushed face ([`Document::plan_face_ride`]) moved along in the same
     /// undo step once the reshape succeeded.
@@ -898,8 +1249,49 @@ impl Document {
         spec: ReshapeSpec,
         ride: Option<FaceRide>,
     ) -> Result<(ReshapeReport, DocChange), DocumentError> {
+        self.reshape_riding_effects(object, spec, ride)
+            .map(|(r, c, _)| (r, c))
+    }
+
+    /// [`Document::reshape_riding`] with what the command did to the other
+    /// blends, which it also logs when there is any.
+    fn reshape_riding_effects(
+        &mut self,
+        object: ObjectId,
+        spec: ReshapeSpec,
+        ride: Option<FaceRide>,
+    ) -> Result<(ReshapeReport, DocChange, crate::blend::BlendEffects), DocumentError> {
         self.reshape_target(object)?;
-        let out = spec.run(&self.objects[object].object)?;
+        let mut out = spec.run(&self.objects[object].object)?;
+        let effects =
+            self.keep_blends_intact(object, &self.objects[object].object, &spec, &mut out.after)?;
+        // A blend the command made or resized may itself have become plain:
+        // the report names only blends the result still has.
+        if let ReshapeReport::Blend(r) = &mut out.report {
+            let present: BTreeSet<crate::topo::BlendId> = out
+                .after
+                .faces()
+                .values()
+                .filter_map(|f| f.blend.map(|t| t.id))
+                .collect();
+            r.blends.retain(|b| present.contains(b));
+            r.removed.clone_from(&effects.removed);
+            r.converted.clone_from(&effects.converted);
+        }
+        if !effects.removed.is_empty() || !effects.converted.is_empty() {
+            let ids = |v: &[crate::topo::BlendId]| {
+                v.iter()
+                    .map(|b| b.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            info!(
+                target: "kernel::op",
+                op = spec.label(),
+                removed = %ids(&effects.removed),
+                converted = %ids(&effects.converted),
+            );
+        }
         let rec = &mut self.objects[object];
         let before = std::mem::replace(&mut rec.object, out.after);
         let (owner, name, tags) = (rec.owner, rec.name.clone(), rec.tags.clone());
@@ -945,7 +1337,130 @@ impl Document {
         self.debug_validate();
         let mut change = self.repair_change(object, &split_off, parent);
         change.sketches_touched = ridden;
-        Ok((out.report, change))
+        Ok((out.report, change, effects))
+    }
+
+    /// No blend command leaves a blend that could be edited before it
+    /// silently uneditable. A command whose result is a valid solid
+    /// stands: each blend on the result that does not verify becomes
+    /// ordinary geometry (its tags and record go, its shape stays), so no
+    /// face keeps the tag of a blend that cannot be taken back, and Undo
+    /// brings the blend back as it was. A Fillet or Chamfer, or a Push/Pull
+    /// of a blend facet, holds the blend it made or pushed to it too; a
+    /// Resize holds every blend that was intact before, the resized one
+    /// included, and a Remove every other one (a blend it could not put
+    /// back at all is already gone). Blends that
+    /// were not intact before, the removed blend, and blends merged away by
+    /// the corner re-solve are not held to it. The list before comes from
+    /// the features memo, which the interface has usually filled already;
+    /// the result is checked outside the memo, as it is not committed yet.
+    /// `obj` is the object before the reshape: the live one on commit, the
+    /// recorded snapshot on redo, which runs this again so that redo gives
+    /// what the commit gave.
+    pub(super) fn keep_blends_intact(
+        &self,
+        object: ObjectId,
+        obj: &Object,
+        spec: &ReshapeSpec,
+        after: &mut Object,
+    ) -> Result<crate::blend::BlendEffects, DocumentError> {
+        self.keep_blends_intact_as(object, obj, spec, after, true)
+    }
+
+    /// [`Document::keep_blends_intact`]; `remember` false leaves the
+    /// features memo untouched (a preview).
+    fn keep_blends_intact_as(
+        &self,
+        object: ObjectId,
+        obj: &Object,
+        spec: &ReshapeSpec,
+        after: &mut Object,
+        remember: bool,
+    ) -> Result<crate::blend::BlendEffects, DocumentError> {
+        // `every`: the command may also leave a blend it made or resized
+        // itself not intact (a new Fillet, the pushed facet's blend), so
+        // every blend on the result is held to it except those already
+        // broken before.
+        let (removed, convert, every) = match spec {
+            ReshapeSpec::Blend(_) | ReshapeSpec::PushPullBlend(..) => (None, true, true),
+            ReshapeSpec::ResizeBlend(..) => (None, true, false),
+            ReshapeSpec::RemoveBlend(id) => (Some(*id), true, false),
+            _ => return Ok(crate::blend::BlendEffects::default()),
+        };
+        // The blend the person named, which no list calls removed.
+        let target = match spec {
+            ReshapeSpec::RemoveBlend(id) | ReshapeSpec::ResizeBlend(id, _) => Some(*id),
+            ReshapeSpec::PushPullBlend(face, _) => obj.blend_of_face(*face),
+            _ => None,
+        };
+        let tagged = |o: &Object| -> BTreeSet<crate::topo::BlendId> {
+            o.faces()
+                .values()
+                .filter_map(|f| f.blend.map(|t| t.id))
+                .collect()
+        };
+        let had_blends = obj.faces().values().any(|f| f.blend.is_some());
+        if !had_blends && !(every && after.faces().values().any(|f| f.blend.is_some())) {
+            return Ok(crate::blend::BlendEffects::default());
+        }
+        let before = if had_blends && remember {
+            self.blend_features_memo.features(object, obj)
+        } else if had_blends {
+            self.blend_features_memo.features_unremembered(object, obj)
+        } else {
+            Vec::new()
+        };
+        let intact_before: BTreeSet<crate::topo::BlendId> =
+            before.iter().filter(|f| f.intact).map(|f| f.id).collect();
+        let mut kept: BTreeSet<crate::topo::BlendId> = if every {
+            let broken_before: BTreeSet<crate::topo::BlendId> =
+                before.iter().filter(|f| !f.intact).map(|f| f.id).collect();
+            tagged(after)
+                .into_iter()
+                .filter(|id| !broken_before.contains(id))
+                .collect()
+        } else {
+            before
+                .into_iter()
+                .filter(|f| f.intact && Some(f.id) != removed)
+                .map(|f| f.id)
+                .collect()
+        };
+        // Taking one blend's tags off can change how another verifies, so
+        // the check runs again until nothing more is converted.
+        let mut converted: BTreeSet<crate::topo::BlendId> = BTreeSet::new();
+        while !kept.is_empty() {
+            let broken: Vec<crate::topo::BlendId> = kept
+                .iter()
+                .copied()
+                .filter(|&id| after.blend_feature(id).is_some_and(|f| !f.intact))
+                .collect();
+            if broken.is_empty() {
+                break;
+            }
+            if !convert {
+                return Err(DocumentError::Blend(BlendError::DependentBlend));
+            }
+            for id in broken {
+                after.forget_blend(id);
+                kept.remove(&id);
+                converted.insert(id);
+            }
+        }
+        // What the person is told: the blends that were intact and are plain
+        // geometry now, and those that are gone. Blends that were not intact
+        // before had nothing to lose.
+        let now = tagged(after);
+        let removed = intact_before
+            .iter()
+            .copied()
+            .filter(|id| !now.contains(id) && !converted.contains(id) && Some(*id) != target)
+            .collect();
+        let converted = converted
+            .into_iter()
+            .filter(|id| intact_before.contains(id))
+            .collect();
+        Ok(crate::blend::BlendEffects { removed, converted })
     }
 
     /// [`Document::reshape`] with the test spec, for the executable specs.
