@@ -89,6 +89,7 @@ import { buildSelectionPath, frameClickAction, hoverLine, type HitLeaf } from '.
 import { tagPathKey } from './panels/tagModel'
 import { LogPanel } from './log/LogPanel'
 import * as LogStore from './log/LogStore'
+import { importReportLogNotes } from './log/importReportLog'
 import { installTestHarness, type PrintRecorder } from './test/harness'
 import {
   installLiveBridge,
@@ -4214,6 +4215,7 @@ export default function App() {
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- diagnostic log line, English for the maintainer
       pick.kind === 'gltf' ? 'glTF' : pick.kind === 'skp' ? 'SKP' : pick.kind === 'stl' ? 'STL' : 'DAE'
     LogStore.log.info('app', `Imported ${fmt}: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})`)
+    for (const note of importReportLogNotes(report)) LogStore.log.warn('app', `Imported ${fmt}: ${note}`)
     requestAnimationFrame(() => { viewportApi.current?.zoomExtents() })
   }, [handleToast, applyLoadedBytes, clearRecoverySnapshot, promptStlUnits, reseedHiddenStateFromScene, applyLoadedView])
 
@@ -4345,6 +4347,7 @@ export default function App() {
     if (opts?.silentReport !== true || inPart) setImportReport(report)
     const kernelMemory = kernelMemoryBytes()
     LogStore.log.info('app', `Opened SKP: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})${kernelMemory === null ? '' : `; kernel memory ${formatBytes(kernelMemory)}`}`)
+    for (const note of importReportLogNotes(report)) LogStore.log.warn('app', `Opened SKP: ${note}`)
     frameLoadedDocument(scene, keptCamera !== undefined)
     requestAnimationFrame(() => {
       // A document with Scenes opens on its first Scene — after the framing
