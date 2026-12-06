@@ -1,5 +1,5 @@
 # Nightly deep fuzz — the kernel's structure-and-session fuzz harness at a
-# case count too large for the per-commit gate.
+# case count too large for the gate that runs on every change.
 #
 # scripts/verify.sh and CI already run crates/kernel/tests/session_fuzz.rs at
 # proptest's default 256 cases on every change. That catches a regression the

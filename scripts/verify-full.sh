@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #
-# Comprehensive pre-PUSH gate. scripts/verify.sh is the fast, dependency-light
-# gate run before every commit; it deliberately omits the browser- and
+# The fullest local run of the gate. scripts/verify.sh is the fast, dependency-light
+# check; it deliberately omits the browser- and
 # runner-heavy checks so it stays quick and cross-platform. That leaves a class
 # of failures (Playwright E2E, the replay gate) that only surface in CI.
 #
 # This script closes most of that gap: it runs verify.sh AND the blocking lanes
 # of the CI lanes (.github/workflows/ci.yml) that CAN run off the runner,
-# in the same order. Run it before pushing. A green run here predicts a green CI
+# in the same order. It is not a required step before a push; the dependency
+# audit runs on the `ready` push. A green run here predicts a green CI
 # run with two exceptions: the browser specs outside the smoke set, and the
 # visual goldens. See below, and take the second seriously if you touched
 # the render path.
@@ -17,6 +18,8 @@
 #   replay gate          node-target wasm + golden state-hash fixtures, and
 #                        the wasm leg of the determinism golden, on the
 #                        production and the preview module
+#                        (a warm, unchanged-source Node build takes about 2 s per
+#                        flavor, so the replay loop rebuilds each time)
 #   web E2E (chromium)   Playwright, in the preview build (flag on) and in
 #                        the production-shape build (flag off). By default
 #                        the SMOKE SET: scripts/e2e-smoke-specs.txt, the
@@ -123,8 +126,8 @@ fi
 # Dependency advisories — mirrors audit.yml's cargo-deny matrix, advisories
 # section only (the job also runs bans, licenses and sources, which are not
 # gated here). Advisories include yanked crates, and a yank can land on a lock
-# that was green last week, so this must run before push, not only in the
-# daily Audit workflow.
+# that was green last week, so the audit runs on the `ready` push as well as in
+# the daily Audit workflow.
 #
 # cargo-deny reads yank status from cargo's sparse-index cache and never
 # revalidates it, so a cached entry from before a yank passes locally while

@@ -206,8 +206,8 @@
     // What is left is the honest limit of what this automation can promise:
     // an update that can break something no BLOCKING lane of the gate looks
     // at, so that a green CI run is not evidence the update is good.
-    // The Desktop E2E workflow runs only on push to `main`, never on a pull
-    // request, so a Tauri bump would automerge on a CI run that never
+    // The Desktop E2E workflow runs only on push to `main` or `ready`, never
+    // on a pull request, so a Tauri bump would automerge on a CI run that never
     // launched the desktop binary and only fail AFTER landing.
     //
     // `/^tauri/` is a prefix regex and is meant to be read as one: beyond the

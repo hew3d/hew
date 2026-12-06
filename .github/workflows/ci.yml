@@ -1,6 +1,11 @@
-# Hew CI — runs scripts/verify.sh (the canonical local gate: fmt +
-# clippy -D warnings + cargo test + wasm-pack + Vitest + app build + the
-# site build + the Tauri host crate's fmt/clippy) as parallel lanes, then
+# Hew CI — the pipeline is the full gate. It runs on a push to `ready`
+# (Kurt's `git push origin main:ready`), and the `land` job at the end
+# fast-forwards `main` to that commit only when every gate job passed. It
+# also runs on pull requests, on Renovate branches, and on direct pushes to
+# `main`. It runs scripts/verify.sh (the pipeline's checks, which can also
+# be run locally: fmt + clippy -D warnings + cargo test + wasm-pack +
+# Vitest + app build + the site build + the Tauri host crate's
+# fmt/clippy) as parallel lanes, then
 # adds the replay gate, the web-E2E smoke (sharded), and the visual goldens.
 # A separate job holds the "Open on Phone" relay to its contract
 # (scripts/relay-contract.sh) on both implementations.
@@ -26,23 +31,31 @@
 # Renovate proposes the bumps (.github/renovate.json5). Nothing in this file
 # should resolve to "whatever is newest" — that is how a clippy lint reached
 # main that no developer machine could reproduce.
+#
+# A ref update made by `land` with GITHUB_TOKEN starts no workflow run, so
+# everything that used to fire on a push to `main` fires from the `ready`
+# push instead (this file, desktop-e2e.yml, audit.yml).
 
 name: CI
 
 on:
   push:
+    # ready is where the full gate runs before main moves: a green run
+    # lets the `land` job fast-forward main to the pushed commit.
     # renovate/** is here because Renovate pushes a green routine update
     # straight to main without a pull request (automergeType: 'branch' in
     # .github/renovate.json5) and waits for the checks on the branch itself.
     # With no pull request, nothing else would run them. The jobs that
-    # publish or deploy are gated on refs/heads/main below, so this runs
-    # the gate and nothing more.
-    branches: [main, feature/plugin-system, 'renovate/**']
+    # publish, land or deploy are gated on refs/heads/main or
+    # refs/heads/ready below, so a Renovate branch runs the gate and
+    # nothing more.
+    branches: [main, ready, feature/plugin-system, 'renovate/**']
   pull_request:
 
-# A new push to a PR supersedes the old one. Pushes to main are never
-# cancelled (every commit keeps its own signal, and deploy-beta carries its
-# own group): their group key is the unique run id. Renovate branch pushes
+# A new push to a PR supersedes the old one. Pushes to main and to ready are
+# never cancelled (every commit keeps its own signal, deploy-beta carries its
+# own group, and `land` checks that its run is still the tip of ready): their
+# group key is the unique run id. Renovate branch pushes
 # are never cancelled either. Once such a branch has a pull request, a push
 # and a pull_request run cover the same commit, and a cancelled check left
 # on it would keep Renovate from ever seeing the commit as green.
@@ -120,13 +133,14 @@ jobs:
   # The determinism golden and the curves scoreboard on the other desktop
   # platforms. The `rust` job checks both on Linux through the gate and
   # `replay` checks the golden in the wasm build; this job is what notices
-  # geometry that comes out differently on macOS or Windows. Pushes to main
-  # and to Renovate branches only: it does not gate a pull request, but a
-  # dependency update that lands without one has to pass it first.
+  # geometry that comes out differently on macOS or Windows. Pushes to main,
+  # to ready and to Renovate branches only: it does not gate a pull request,
+  # but a push to ready must pass it before `land` moves main, and a
+  # dependency update that lands without a pull request has to pass it first.
   determinism-platforms:
     if: >-
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/renovate/'))
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ready' || startsWith(github.ref, 'refs/heads/renovate/'))
     strategy:
       fail-fast: false
       matrix:
@@ -469,7 +483,8 @@ jobs:
 
   # The size-optimized kernel that actually ships (wasm-opt on). Built on
   # every run, in parallel with the test lanes, so a wasm-opt or release-
-  # profile failure surfaces on the PR rather than after merge, and so
+  # profile failure surfaces on the PR or the ready push rather than after
+  # main moves, and so
   # deploy-beta finds it ready instead of spending ~7 minutes on it after
   # everything is green.
   wasm-release:
@@ -529,13 +544,113 @@ jobs:
       - name: Model viewer bundle fits its size budgets
         run: pnpm --dir app build:viewer
 
-  # beta.hew3d.com — the pre-release copy of main for testers. Every push to
-  # main that passes the WHOLE workflow is deployed here, so testers see
-  # fixes and features before the next tagged release reaches app.hew3d.com.
+  # Moves main to the commit of a green ready run. It needs every gate job
+  # (thirteen, determinism-platforms included) and has no status function in
+  # its `if`, so a failed, cancelled or skipped need skips it, and a skipped
+  # `land` means nothing landed. It runs only for a push to refs/heads/ready
+  # in hew3d/hew. It uses the run's GITHUB_TOKEN through `gh api` (no
+  # checkout: every checkout here is depth 1, which cannot answer an ancestry
+  # question, and the compare endpoint can), and it never forces the update.
+  # A ref update made with GITHUB_TOKEN starts no workflow run (that is
+  # relied on). A batch that edits .github/workflows/ is expected to be
+  # refused at step 3: push such a batch to main directly.
+  land:
+    needs:
+      - wasm
+      - rust
+      - release-gate
+      - determinism-platforms
+      - web
+      - tauri
+      - replay
+      - e2e-chromium
+      - e2e-wall
+      - e2e-visual
+      - relay-contract
+      - bug-intake-tests
+      - wasm-release
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/ready' &&
+      github.repository == 'hew3d/hew'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fast-forward main to this run's commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          set -u
+          summary() { printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          fail() { summary "$1"; echo "::error::$1"; exit 1; }
+
+          # 1. Is this run still the tip of ready? (A force-push after an
+          # amend, or a re-run of an old run, says no.)
+          # stdout only: a warning on stderr must not pollute the SHA.
+          if ! ready_sha="$(gh api "repos/$REPO/git/ref/heads/ready" --jq .object.sha 2>"$RUNNER_TEMP/gh-err")"; then
+            fail "Not landed: could not read ready (main is unchanged; re-run this job). Response: $(cat "$RUNNER_TEMP/gh-err")"
+          fi
+          if [ "$ready_sha" != "$RUN_SHA" ]; then
+            summary "Not landed: \`ready\` now points at $ready_sha; this run was superseded."
+            exit 0
+          fi
+
+          # 2. Where is main relative to this commit?
+          if ! main_sha="$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha 2>"$RUNNER_TEMP/gh-err")"; then
+            fail "Not landed: could not read main (main is unchanged; re-run this job). Response: $(cat "$RUNNER_TEMP/gh-err")"
+          fi
+          if ! status="$(gh api "repos/$REPO/compare/$main_sha...$RUN_SHA" --jq .status 2>"$RUNNER_TEMP/gh-err")"; then
+            fail "Not landed: could not compare main with this commit (main is unchanged; re-run this job). Response: $(cat "$RUNNER_TEMP/gh-err")"
+          fi
+          case "$status" in
+            identical|behind)
+              summary "Not landed: \`main\` already contains $RUN_SHA."
+              exit 0
+              ;;
+            ahead) ;;
+            diverged)
+              fail "Not landed: \`main\` has commits this push lacks. Fetch, rebase onto \`origin/main\`, and push \`ready\` again."
+              ;;
+            *)
+              fail "Not landed: unexpected compare status '$status' (main is unchanged; the job can be re-run)."
+              ;;
+          esac
+
+          # 3. Fast-forward main. force is never set.
+          if out="$(gh api -X PATCH "repos/$REPO/git/refs/heads/main" -f sha="$RUN_SHA" -F force=false 2>&1)"; then
+            summary "Landed $RUN_SHA on \`main\`."
+            exit 0
+          fi
+          if printf '%s' "$out" | grep -qi 'fast.forward'; then
+            fail "Not landed: \`main\` has commits this push lacks. Fetch, rebase onto \`origin/main\`, and push \`ready\` again."
+          fi
+          if printf '%s' "$out" | grep -qi 'workflow'; then
+            fail "Not landed: GitHub refuses to let the pipeline publish changes to workflow files. Push this batch to \`main\` directly."
+          fi
+          summary "Not landed: GitHub refused the update. \`main\` is unchanged and the job can be re-run. Response: $out"
+          echo "::error::Not landed: GitHub refused the update. main is unchanged and the job can be re-run. Response: $out"
+          exit 1
+
+  # beta.hew3d.com — the pre-release copy of main for testers. Every run
+  # that passes the WHOLE workflow and puts its commit on main is deployed
+  # here: a direct push to main, or a push to ready once `land` has moved
+  # main. Testers see fixes and features before the next tagged release
+  # reaches app.hew3d.com.
   #
-  # It needs all three gates (verify, relay-contract, bug-intake-tests):
-  # "main is green" means the entire workflow, not just the app lane, and a
-  # broken relay or intake service is not something to hand to testers.
+  # The `if` carries a status function because `land` is skipped on a main
+  # run, and a skipped need would otherwise skip this job. It then tests each
+  # of the twelve results by hand, one by one, so a red or skipped gate job
+  # never deploys on any ref. On a ready run, `land` must have succeeded; if
+  # it ended green without moving main (superseded, or already contained),
+  # the freshness checks below decide.
+  #
+  # It needs every gate job of the workflow (the twelve listed in `needs`)
+  # plus `land` on a ready run: "main is green" means the entire workflow,
+  # not just the app lane, and a broken relay or intake service is not
+  # something to hand to testers.
   #
   # `--branch=main` matters: the Pages project's production branch is main,
   # and the production deployment is what the custom domain serves. Any
@@ -551,11 +666,25 @@ jobs:
   # separate from the production deploy: release.yml's `web` job still
   # publishes app.hew3d.com at tag time and is unaffected.
   deploy-beta:
-    needs: [wasm, rust, release-gate, web, tauri, replay, e2e-chromium, e2e-wall, e2e-visual, relay-contract, bug-intake-tests, wasm-release]
+    needs: [wasm, rust, release-gate, web, tauri, replay, e2e-chromium, e2e-wall, e2e-visual, relay-contract, bug-intake-tests, wasm-release, land]
     if: >-
+      !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
-      github.repository == 'hew3d/hew'
+      github.repository == 'hew3d/hew' &&
+      needs.wasm.result == 'success' &&
+      needs.rust.result == 'success' &&
+      needs.release-gate.result == 'success' &&
+      needs.web.result == 'success' &&
+      needs.tauri.result == 'success' &&
+      needs.replay.result == 'success' &&
+      needs.e2e-chromium.result == 'success' &&
+      needs.e2e-wall.result == 'success' &&
+      needs.e2e-visual.result == 'success' &&
+      needs.relay-contract.result == 'success' &&
+      needs.bug-intake-tests.result == 'success' &&
+      needs.wasm-release.result == 'success' &&
+      (github.ref == 'refs/heads/main' ||
+       (github.ref == 'refs/heads/ready' && needs.land.result == 'success'))
     concurrency:
       group: deploy-beta
       cancel-in-progress: true

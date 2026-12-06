@@ -34,15 +34,14 @@ makes coordination before large changes essential.
    Never weaken or delete a failing test to get green.
 4. If you touch serialization, update
    [docs/dev/HEW_FILE_FORMAT.md](docs/dev/HEW_FILE_FORMAT.md) in the same commit.
-5. Run the verification gate and make sure it passes:
+5. Run the quick check and make sure it passes:
 
-   ```sh
-   scripts/verify.sh
+   ```
+   scripts/verify.sh --changed
    ```
 
-   It runs the workspace build, all tests, `clippy -D warnings`, and
-   formatting checks. CI runs the same gate; a PR that fails it will not
-   be reviewed.
+   The pipeline runs the rest on your pull request. A pull request that
+   fails it will not be reviewed until it is green.
 
 ## Pull requests
 

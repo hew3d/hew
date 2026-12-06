@@ -4,7 +4,7 @@
 # itself, sessions, dirty state. One path per line, relative to app/.
 #
 # Keep it small. The whole suite runs in CI on every pull request and every
-# push to main; this set is what is worth waiting for before that.
+# push to main or ready; this set is what is worth waiting for before that.
 e2e/smoke.spec.ts
 e2e/web-smoke.spec.ts
 e2e/harness.spec.ts

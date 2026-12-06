@@ -107,8 +107,8 @@ pnpm --dir app i18n:extract
 
 This rewrites `app/src/locales/<locale>/messages.po` for every locale,
 adding new entries and marking changed ones. Commit the catalogs with the
-code. `scripts/verify.sh` runs extract itself and fails if the committed
-catalogs are stale.
+code. `scripts/verify.sh` runs the extract itself and fails if it changes the
+catalogs.
 
 Changing the English wording of a message changes its key, so the entry
 loses its translations in every language and comes back as untranslated.
@@ -328,7 +328,7 @@ Recent menu and window titles are shown verbatim.
 
 ## Checks that run in `scripts/verify.sh`
 
-- `lingui extract` produces no diff against the committed catalogs.
+- `lingui extract` changes nothing in `app/src/locales`.
 - `i18n:check` reads every shipped catalog and prints its coverage. An
   untranslated entry does not fail the gate; a shipped locale whose
   catalog cannot be read or holds no messages does.

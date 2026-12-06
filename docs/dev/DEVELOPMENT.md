@@ -59,44 +59,37 @@ model viewer's read-only kernel (`crates/wasm-viewer`) into
 `cargo build --workspace` builds every crate natively and is not needed to
 run the app.
 
-Before every commit, run the fast verification script:
+While you work, run the tests for what you touched. One lane of
+`scripts/verify.sh` (`rust`, `web`, `tauri`, `wasm`, `gate`, `wall`)
+counts as such a test.
 
-```sh
-scripts/verify.sh
+Before a change merges, run the quick check once, on the change's branch:
+
+```
+scripts/verify.sh --changed
 ```
 
-It covers Rust formatting and Clippy (with warnings denied), the whole Rust
-test suite, a WASM build of the kernel (without `wasm-opt`; CI builds the
-size-optimized module that ships), the app's type-check/test/build steps, and
-the Tauri host crate's fmt/clippy. It also builds the model viewer's bundle
-for other websites and checks which files it holds, without judging their
-sizes: the kernel in that build is unoptimized. CI's `wasm-release` job and
-the release workflow run `pnpm --dir app build:viewer` on the optimized
-module, and that command fails when `hew-viewer.wasm` passes 750 KB gzipped
-or `hew-viewer.js` passes 450 KB. It is deliberately dependency-light and
-fast, so it does **not** run the browser- and runner-heavy CI lanes — the
-replay gate and the Playwright E2E suite. A green `verify.sh` is therefore
-necessary but not sufficient for a green CI run.
+It compares the branch with `main` and runs formatting, lints, the
+catalog check and the tests the change reaches. Run it from `main` and it
+finds nothing to check.
 
-While a change is still in progress, there is a quicker check that runs
-only what the change can reach:
+The pipeline is the full gate. It runs the checks in `scripts/verify.sh`,
+the replay corpus, the whole browser suite and the cross-platform
+determinism checks, in about half an hour. `scripts/verify.sh` with no
+lane and `scripts/verify-full.sh` run most of that locally in one
+sitting; `verify-full.sh` runs a smoke set of browser specs unless given
+`--full-e2e`. Nothing requires either. Run one when you want the whole
+answer before the pipeline gives it.
 
-```sh
-scripts/verify.sh --changed        # or: scripts/verify-changed.sh [base]
-```
+If a check fails, find out why before running it again. Rerun the one
+failing test once to tell a flake from a defect, and report a flake by
+name. Do not rerun the whole check hoping for green.
 
-It compares the working tree with the merge base on `main` (or the branch
-you name) and runs the checks for what differs: Clippy and tests for the
-changed crates and the crates that depend on them, the app's type-check,
-lint and the unit tests related to the changed files, a handful of smoke
-specs plus any spec you edited (the visual goldens aside), and so on. An edit to one small crate or
-one app file takes a minute or two; a kernel edit still rebuilds and
-tests every crate downstream of it. It skips whatever the change does not
-touch, so it does not replace `verify.sh`: run that before the change is
-done. The header of `scripts/verify-changed.sh` lists what each kind of
-change runs and what is left to the gate.
+With no lane, `scripts/verify.sh` covers Rust formatting and Clippy (with warnings denied), the whole Rust test suite, a WASM build of the kernel (without `wasm-opt`; CI builds the size-optimized module that ships), the app's type-check/test/build steps, and the Tauri host crate's fmt/clippy. It also builds the model viewer's bundle for other websites and checks which files it holds, without judging their sizes: the kernel in that build is unoptimized. CI's `wasm-release` job and the release workflow run `pnpm --dir app build:viewer` on the optimized module, and that command fails when `hew-viewer.wasm` passes 750 KB gzipped or `hew-viewer.js` passes 450 KB. It is deliberately dependency-light and fast, so it does **not** run the browser- and runner-heavy CI lanes — the replay gate and the Playwright E2E suite. A green `verify.sh` is therefore necessary but not sufficient for a green CI run.
 
-Before **pushing**, run the comprehensive gate:
+`scripts/verify.sh --changed` (or `scripts/verify-changed.sh [base]`) compares the working tree with the merge base on `main` (or the branch you name) and runs the checks for what differs: Clippy and tests for the changed crates and the crates that depend on them, the app's type-check, lint and the unit tests related to the changed files, a handful of smoke specs plus any spec you edited (the visual goldens aside), and so on. An edit to one small crate or one app file takes a minute or two; a kernel edit still rebuilds and tests every crate downstream of it. It skips whatever the change does not touch; the pipeline runs the rest. The header of `scripts/verify-changed.sh` lists what each kind of change runs and what is left to the gate.
+
+The fullest local run is `scripts/verify-full.sh`:
 
 ```sh
 scripts/verify-full.sh
@@ -109,9 +102,10 @@ spec, and every spec file the branch changed.
 
 The whole chromium suite is CI's job. It is serial by design and takes well
 over an hour on one machine; CI spreads it over eight runners and blocks the
-merge on it. Run it locally when a change is wide enough to earn the wait
-(the input pipeline, the tool state machines, the test harness, a Playwright
-bump):
+merge on it. The maintainer may run it locally when they want the whole
+answer before the pipeline gives it, which is worth the wait for a wide
+change (the input pipeline, the tool state machines, the test harness, a
+Playwright bump). Agents run it only when asked:
 
 ```sh
 scripts/verify-full.sh --full-e2e
@@ -184,10 +178,11 @@ corpus/determinism/   the determinism golden: hash table, case list, extra
                       models (section 7)
 site/                 the hew3d.com website (Astro)
 docs/                 architecture, file format spec, roadmap, this guide
-scripts/              verify.sh (per-commit gate), verify-changed.sh (quick
-                      check of a change in progress), verify-full.sh
-                      (pre-push), relay-contract.sh (relay conformance,
-                      both servers)
+scripts/              verify.sh (the pipeline's checks, runnable locally),
+                      verify-changed.sh (the check to run before a change
+                      merges), verify-full.sh (the fullest local run),
+                      check-catalogs.sh (message catalogs in sync),
+                      relay-contract.sh (relay conformance, both servers)
 brand/                logo, mark, and icon assets
 ```
 
@@ -227,6 +222,11 @@ back. Rule 8 in section 3 has the procedure, and `crates/release-gate`
 checks on every verify run that the previous release still reads what
 `main` writes.
 
+A release tagged on `main` is proven by a green pipeline run on the
+release commit: push it to `ready`, wait for it to land, then push the
+tag. A tag cut from a release or integration branch does not pass through
+`ready`; run `scripts/verify-full.sh` on that branch before tagging.
+
 **The website** (`site/`) is built by Cloudflare Pages from the `site-live`
 branch, not from `main`, so hew3d.com describes the release people can
 download while `main` carries the Learn pages for features that have not
@@ -242,7 +242,9 @@ patch tag cut from an older release branch moves the pointer only if that
 branch carries the job. With Pages' default preview setting, a push to `main`
 only produces a preview deployment at `https://main.<pages-project>.pages.dev`
 (the project name is in the Cloudflare dashboard), which is the user guide for
-the next release and the place to proofread it. A site fix that cannot wait
+the next release and the place to proofread it. A push to `ready` produces a
+preview deployment the same way unless preview branches are restricted in the
+Pages project. A site fix that cannot wait
 for the next release goes to `main` first, then onto the branch from a
 throwaway worktree based on the remote tip, never on a stale local branch:
 
@@ -256,11 +258,40 @@ The next release moves the pointer to its tag, so the fix must be in that
 tag's history: if the release is cut from a release branch rather than
 `main`, cherry-pick the fix there too.
 
+The maintainer lands work by pushing it to the `ready` branch:
+
+```
+git fetch origin
+git push origin main:ready
+```
+
+The pipeline runs on `ready`. When every gate job is green, its `land` job
+fast-forwards `main` to the same commit and `deploy-beta` publishes it. A
+red run leaves `main` where it was. Desktop E2E and the dependency audit
+run on the same push and report on the commit; they do not hold the
+landing.
+
+`land` only fast-forwards. If `main` has commits the push lacks, it fails
+and says so: fetch, rebase onto `origin/main`, and push `ready` again.
+After amending a pushed commit, force-push `ready`; a run for the replaced
+commit lands nothing. Only the maintainer moves `ready`.
+
+A push straight to `main` still runs the pipeline and the deploy, after
+the fact. A batch that edits files under `.github/workflows/` is expected
+to be refused at the landing step, because the pipeline's own token cannot
+publish workflow changes. When `land` reports that, push the batch to
+`main` directly.
+
+To see a landed commit's pipeline result, look it up by commit. Its run
+is on `ready`, so a list filtered to `main` does not show it.
+
 **The beta web app** (beta.hew3d.com) is a second Cloudflare Pages project,
 `hew-app-beta`, separate from the release app at app.hew3d.com. The
-`deploy-beta` job in `.github/workflows/ci.yml` deploys it on every push to
-`main`, once the gate jobs (`rust`, `web`, `tauri`, `replay`, `e2e-chromium`, `e2e-visual`, `relay-contract`, `bug-intake-tests`)
-are green. Builds that deploy there set `HEW_BETA_SHA`, which stamps the
+`deploy-beta` job in `.github/workflows/ci.yml` deploys it on a direct push
+to `main`, and on a push to `ready` once `land` has moved `main`, after the
+twelve gate jobs (`wasm`, `rust`, `release-gate`, `web`, `tauri`, `replay`,
+`e2e-chromium`, `e2e-wall`, `e2e-visual`, `relay-contract`,
+`bug-intake-tests`, `wasm-release`) are green. Builds that deploy there set `HEW_BETA_SHA`, which stamps the
 version as `<version>+beta.<sha>` and switches on the in-app beta cues and
 the "Hew Beta" PWA name. Releases, local builds, E2E builds and the
 self-hosting tarball never set it, so they are unchanged. The two Workers
@@ -696,8 +727,7 @@ immune to rendering flakiness. End-to-end tests stay few and high-value:
 smoke-level flows that validate real wiring (rendering, input, the desktop
 shell), not exhaustive feature coverage.
 
-**`scripts/verify.sh`** is the single gate a change must pass before it
-merges, and it's what CI runs:
+`scripts/verify.sh` is what the pipeline runs:
 
 ```
 cargo fmt --check
@@ -1192,7 +1222,7 @@ change that moves geometry on purpose), `--check` fails on a difference, and
 `--out <file>` writes this machine's table and exits 0, to diff against the
 checked-in one. The table is generated on Linux x86_64. The gate checks it
 on Linux, and CI checks it and the curves scoreboard on macOS and Windows
-on every push to main.
+on every push to `ready` and `main`.
 `node tools/replay-runner/determinism.mjs` runs the same rows through the
 WASM kernel (after `scripts/wasm-flavors.sh build preview nodejs` and
 `use-node preview`) and lists every row that differs; it exits 0 unless given
@@ -1288,7 +1318,7 @@ it rather than this section for the specifics. The shape:
   of the bundled fonts, until the upstream fix lands.
 - Two groups never automerge, because a green CI run is not evidence they are
   good: **Tauri** and **WebdriverIO**. Only Desktop E2E exercises them, and
-  it runs on push to `main`, never on a pull request. Run it by hand on the
+  it runs on pushes to `ready` and `main`, never on a pull request. Run it by hand on the
   update's branch before merging. A `windows-sys` minor also waits for a
   person, since no check on its branch compiles its users for Windows.
   Renovate does not propose the macOS `objc2` crates; like the other platform

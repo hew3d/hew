@@ -4,9 +4,12 @@
 #
 # A SEPARATE workflow from the per-push CI pipeline, because it's heavy (a
 # full desktop Rust build + the native WebKitWebDriver + Xvfb). It auto-runs
-# only as a POST-MERGE gate on `main` — not on every PR, which would tax each
-# push with a desktop build — plus manual workflow_dispatch (Actions tab ▸
-# Desktop E2E ▸ Run workflow) to exercise a branch when a change warrants it.
+# on pushes to `ready` (where the pipeline runs before `main` moves) and to
+# `main` — not on every PR, which would tax each push with a desktop build.
+# It is a separate workflow, so it reports on the same commit about when the
+# `land` job moves `main` but does not hold that landing. It also runs on
+# manual workflow_dispatch (Actions tab ▸ Desktop E2E ▸ Run workflow) to
+# exercise a branch when a change warrants it.
 #
 # Because it does not run on pull requests, a Tauri dependency bump would
 # otherwise automerge on a CI run that never launched the desktop
@@ -18,7 +21,7 @@ name: Desktop E2E
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/plugin-system]
+    branches: [main, ready, feature/plugin-system]
 
 env:
   # renovate: datasource=crate depName=tauri-driver

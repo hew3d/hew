@@ -37,9 +37,10 @@ preview_crates() {
     | sed -E 's/ v[0-9].*//' | sort -u | sed 's/^/-p /' | tr '\n' ' '
 }
 
-# Lanes. With no argument this runs the whole gate in order, as it always has.
-# CI runs the same lanes as separate parallel jobs (.github/workflows/ci.yml),
-# so each lane here is the single source of truth for what that job checks:
+# Lanes. The pipeline runs these checks as parallel jobs (.github/workflows/
+# ci.yml), and this script runs them locally. With no argument it runs every
+# lane in order; each lane here is the single source of truth for what that
+# job checks:
 #
 #   rust    packaging tests, cargo fmt, clippy, cargo test; the production
 #           build for the workspace, then the preview build for the crates
@@ -215,21 +216,12 @@ if lane web; then
   echo "=== pnpm --dir app lint ==="
   pnpm --dir app lint
 
-  # Localization (docs/LOCALIZATION.md): the committed catalogs must match the
-  # source — a wrapped string with no catalog entry, or a stale entry, fails
-  # here rather than reaching a translator. A SHIPPED locale may lag behind
+  # Localization (docs/LOCALIZATION.md): the catalogs must match the source,
+  # checked by scripts/check-catalogs.sh. A SHIPPED locale may lag behind
   # the source (untranslated entries show in English), so its coverage is
   # reported, not enforced.
   echo "=== pnpm --dir app i18n:extract (catalogs in sync) ==="
-  pnpm --dir app i18n:extract
-  # `git diff` sees modified tracked files; the second test catches a catalog
-  # extract just CREATED (a new locale's .po), which `git diff` never reports.
-  if ! git diff --quiet --exit-code -- app/src/locales || git status --porcelain --untracked-files=all -- app/src/locales | grep -q '^??'; then
-    echo "verify: FAILED — message catalogs are out of date. Commit the result of:"
-    echo "  pnpm --dir app i18n:extract"
-    git --no-pager diff --stat -- app/src/locales
-    exit 1
-  fi
+  scripts/check-catalogs.sh
 
   echo "=== pnpm --dir app i18n:check (shipped catalog coverage) ==="
   pnpm --dir app i18n:check

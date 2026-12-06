@@ -66,6 +66,7 @@ to build.
 
 Heavier than the web E2E (a full desktop Rust build + Xvfb + the native driver),
 and the roadmap scopes it "optional". It lives in its own workflow
-(`.GitHub/workflows/desktop-e2e.yml`, `workflow_dispatch` — manual) rather than
-the per-push pipeline, so it never slows or reds normal CI. The integrator wires
+(`.github/workflows/desktop-e2e.yml`). It runs on pushes to `ready` and `main`,
+and on a manual run; it does not run on pull requests, and it reports on the
+commit without holding the landing. The integrator wires
 it onto a runner once the desktop image carries the system deps above.

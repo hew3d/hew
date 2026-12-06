@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 #
-# The quick check for work in progress: run only what the current change can
-# reach. scripts/verify.sh is still the gate a change must pass before it
-# merges; this is the check to run after each fix, in a few minutes or less,
-# so the gate itself is saved for a finished batch.
+# The check to run once before a change merges: run only what the current
+# change can reach, in a few minutes or less. The pipeline is the full gate;
+# this is the quick check, run on the change's branch.
 #
 #   scripts/verify-changed.sh [base]      (also: scripts/verify.sh --changed)
 #
@@ -44,7 +43,7 @@
 #   workers/**, crates/hew-relay
 #   *.sh                            bash -n
 #
-# What it deliberately does NOT run, and the gate does: tests of crates the
+# What it deliberately does NOT run, and the pipeline does: tests of crates the
 # change does not reach, the production half of the unit suites, the unit
 # tests against a kernel rebuilt from a kernel-only change, the app and site
 # builds, and the rest of the E2E suite. A green run here is a good sign, not
@@ -218,26 +217,8 @@ if has '^app/' || [ "$SURFACE" = 1 ] || [ "$JS_DEPS" = 1 ]; then
   pnpm --dir app lint
 
   if has '^app/src/'; then
-    # The gate compares the catalogs with what is committed. Work in
-    # progress may carry catalog edits that are not committed yet, so here
-    # the test is that a fresh extract moves nothing further.
     step "message catalogs in sync"
-    # git hash-object rather than shasum, which not every Linux has.
-    locales_sum() {
-      find app/src/locales -type f | LC_ALL=C sort | {
-        files="$(cat)"
-        printf '%s\n' "$files" | git hash-object --stdin-paths
-        printf '%s\n' "$files"
-      } | git hash-object --stdin
-    }
-    LOCALES_BEFORE="$(locales_sum)"
-    pnpm --dir app i18n:extract
-    if [ "$(locales_sum)" != "$LOCALES_BEFORE" ]; then
-      echo "verify-changed: FAILED — message catalogs were out of date; the extract just updated them."
-      echo "Review and keep the result:"
-      git --no-pager diff --stat -- app/src/locales
-      exit 1
-    fi
+    scripts/check-catalogs.sh
     pnpm --dir app i18n:check
     pnpm --dir app i18n:menus --check
   fi
@@ -335,4 +316,4 @@ else
   echo "verify-changed: green in ${SECONDS}s. Ran:"
   for s in "${RAN[@]}"; do echo "  - $s"; done
 fi
-echo "This is the quick check, not the gate: run scripts/verify.sh before merging."
+echo "This is the check to run before a change merges. The pipeline is the full gate."

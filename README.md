@@ -106,8 +106,8 @@ Node.js with `pnpm`, and for the desktop shell the
 [Tauri platform prerequisites](https://tauri.app/start/prerequisites/).
 
 ```sh
-# Build and test everything the verification gate covers
-scripts/verify.sh
+# Check what your change reaches
+scripts/verify.sh --changed
 
 # Run the app in a browser
 pnpm --dir app dev

@@ -20,11 +20,23 @@ Start with these documents — they are the source of truth:
 ## Quick reference
 
 - Build all crates: `cargo build --workspace`
-- Quick check while working (only what the change reaches):
-  `scripts/verify.sh --changed`
-- Verify (run before every commit): `scripts/verify.sh`
-- Full pre-push gate (verify + replay + chromium E2E smoke set; CI runs
-  the whole E2E suite, `--full-e2e` runs it here): `scripts/verify-full.sh`
+- While working: the tests for what you touched. One lane of
+  `scripts/verify.sh` (`rust`, `web`, `tauri`, `wasm`, `gate`, `wall`)
+  counts.
+- Before a change merges, once, on the change's branch after its last
+  rebase: `scripts/verify.sh --changed`. Run on `main` it checks nothing.
+- Full gate: the pipeline, on the `ready` branch. The maintainer pushes
+  `main:ready`; a green run fast-forwards `main`. Agents never push, to
+  `ready` or anywhere.
+- `scripts/verify.sh` with no lane and `scripts/verify-full.sh` run the
+  pipeline's checks locally. Do not run either unless the maintainer
+  asks. This overrides any saved note that says to run one before a
+  commit, a merge or a push.
+- A failed check is not rerun until something has changed: a source edit,
+  or an environment fix the diagnosis names. One rerun of the single
+  failing test, to tell a flake from a defect, is the exception.
+- Look up a commit's pipeline result by commit, not with a list filtered
+  to `main`: a landed commit's run is on `ready`.
 - WASM build: `pnpm --dir app wasm` (the production kernel unless
   `HEW_PREVIEW=1`; the dev server builds the preview kernel it needs on its own)
 - UI dev server: `pnpm --dir app dev`
