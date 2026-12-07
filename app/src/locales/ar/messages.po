@@ -2426,8 +2426,8 @@ msgid "Click a colored plane to flip across it, or click a face to flip across t
 msgstr "انقر مستوىً ملوّنًا للقلب عبره، أو انقر وجهًا للقلب عبر ذلك الوجه. اضغط {COPY_MODIFIER_LABEL} لإنشاء نسخة معكوسة."
 
 #: src/tools/EraserTool.ts
-msgid "Click a drawn line to erase it. Drag across lines to erase several."
-msgstr "انقر خطًا مرسومًا لمسحه. اسحب عبر الخطوط لمسح عدة خطوط."
+#~ msgid "Click a drawn line to erase it. Drag across lines to erase several."
+#~ msgstr "انقر خطًا مرسومًا لمسحه. اسحب عبر الخطوط لمسح عدة خطوط."
 
 #: src/tools/OffsetTool.ts
 msgid "Click a face or a closed profile to offset its boundary."
@@ -2460,10 +2460,6 @@ msgstr "انقر وجها أو حافة أو نقطة لتثبيت نص الإش
 #: src/tools/TextPlaceTool.ts
 msgid "Click a face, the ground, or an arrow-locked plane to place the text."
 msgstr "انقر وجها أو الأرضية أو مستوى مثبتا بسهم لوضع النص."
-
-#: src/tools/EraserTool.ts
-msgid "Click a line to erase it, not the inside of a shape."
-msgstr "انقر خطًا لمسحه، وليس داخل الشكل."
 
 #: src/panels/PrintDialog.tsx
 msgid "Click a page to see it at 100 %"
@@ -2516,6 +2512,10 @@ msgstr "انقر نقطة بداية للزاوية. Shift أو → / ← / ↑ 
 #: src/tools/PositionTextureTool.ts
 msgid "Click a textured face to position its texture."
 msgstr "انقر وجها ذا خامة لتحديد موضع خامته."
+
+#: src/tools/EraserTool.ts
+msgid "Click an item to erase it. Drag across several to erase them all."
+msgstr ""
 
 #: src/tools/FlipTool.ts
 msgid "Click an object to flip it"
@@ -2634,8 +2634,12 @@ msgid "Click to drop an angular guide at the measured angle — or type exact de
 msgstr "انقر لإسقاط خط إرشادي زاوي عند الزاوية المقيسة — أو اكتب درجات دقيقة."
 
 #: src/tools/EraserTool.ts
-msgid "Click to erase this line."
-msgstr "انقر لمسح هذا الخط."
+msgid "Click to erase this item."
+msgstr ""
+
+#: src/tools/EraserTool.ts
+#~ msgid "Click to erase this line."
+#~ msgstr "انقر لمسح هذا الخط."
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Click to measure from the crossing."
@@ -4066,8 +4070,8 @@ msgid "Edge shape"
 msgstr "شكل الحافة"
 
 #: src/tools/EraserTool.ts
-msgid "Edges of a solid can't be erased."
-msgstr "لا يمكن مسح حواف المجسّم المصمت."
+#~ msgid "Edges of a solid can't be erased."
+#~ msgstr "لا يمكن مسح حواف المجسّم المصمت."
 
 #: src/palette/registry.ts
 msgid "edges only"
@@ -4190,13 +4194,16 @@ msgid "erase"
 msgstr "مسح"
 
 #: src/panels/dockLogic.ts
-#: src/tools/EraserTool.ts
 msgid "Erase"
 msgstr "مسح"
 
 #: src/palette/registry.ts
-msgid "Erase drawn lines. Click one, or drag across several."
-msgstr "امسح الخطوط المرسومة. انقر خطًا، أو اسحب عبر عدة خطوط."
+#~ msgid "Erase drawn lines. Click one, or drag across several."
+#~ msgstr "امسح الخطوط المرسومة. انقر خطًا، أو اسحب عبر عدة خطوط."
+
+#: src/palette/registry.ts
+msgid "Erase items. Click one, or drag across several."
+msgstr ""
 
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
@@ -7906,8 +7913,8 @@ msgid "Open the browser print dialog instead"
 msgstr "فتح مربع حوار الطباعة في المتصفح بدلًا من ذلك"
 
 #: src/tools/EraserTool.ts
-msgid "Open the component first to erase its edges."
-msgstr "افتح المكوّن أولاً لمسح حوافه."
+#~ msgid "Open the component first to erase its edges."
+#~ msgstr "افتح المكوّن أولاً لمسح حوافه."
 
 #: src/App.tsx
 msgid "Open the Library from an empty window to open this item as its own document."
@@ -10944,8 +10951,8 @@ msgid "That drawing can't belong to this object: it doesn't lie on any of the ob
 msgstr "لا يمكن لهذا الرسم أن ينتمي إلى هذا الكائن: فهو لا يقع على أي من أوجه الكائن."
 
 #: src/tools/EraserTool.ts
-msgid "That edge is a soft seam."
-msgstr "تلك الحافة درز ناعم."
+#~ msgid "That edge is a soft seam."
+#~ msgstr "تلك الحافة درز ناعم."
 
 #: src/kernelErrorCopy/blend.ts
 msgid "That edge is already smooth."

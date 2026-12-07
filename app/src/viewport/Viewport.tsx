@@ -58,7 +58,7 @@ import { isFovEntryKey, refusalFor } from '../tools/typedEntry'
 import { carriedGuides, soleGuideTarget } from '../tools/guideTarget'
 import { viewTurnEye, viewTurnRotation } from './viewTurn'
 import { PLANE_PIPS, cursorPlaneOf, pipClickAction, pipEnabledFor, pipWillReleaseFor, type PipContext } from './drawPlanePips'
-import { SnapService } from './snapService'
+import { SnapService, SNAP_RADIUS_PX } from './snapService'
 import { SceneRenderer, type AnnotationDrawing, type RefreshTouched, type RenderMode } from './SceneRenderer'
 import { appSceneEnv } from './appSceneEnv'
 import { buildAncestorChain, computeLitInstances, resolvePickToSelectable } from './pickResolve'
@@ -146,7 +146,7 @@ import {
 import { shouldSkipToolSwitch } from './toolSwitchGuard'
 import { effectiveHidden, isPickHidden, isolationBaseline, resolveIsolation, sameTargets, sameView, type IsolationBaseline, type IsolationScene, type IsolationTarget, type IsolationView } from './isolation'
 import { worldBoundsForSelection } from '../panels/objectBounds'
-import type { Snap, SnapConstraint, Tool, EditContext } from '../tools/types'
+import type { Snap, SnapConstraint, StrokeSample, StrokeSolid, Tool, EditContext } from '../tools/types'
 import { toolHasArmedGesture } from '../tools/types'
 import { rayPlaneIntersect, subV3, addV3, perpComponentV3, type V3 } from './geoHelpers'
 import { readAnnotation, commitAnnotationText, initialEditorText, type AnnotationSnapshot } from './annotationEdit'
@@ -1369,11 +1369,6 @@ export interface ViewportApi {
    *  (View ▸ Reset Drawing Axes) — same commit path as the Drawing Axes tool's own
    *  `set_axes`, one undo step. */
   resetAxes: () => void
-  /** Delete a single picked construction guide. */
-  runDeleteGuide: (id: bigint) => void
-  /** Delete a single picked annotation (dimension or leader text) —
-   * docs/design/dimensions-text.md. */
-  runDeleteAnnotation: (id: bigint) => void
   /**
    * Commit whatever the in-viewport annotation editor currently has pending
    * (`AnnotationEditor`'s Enter/blur) — either an edit to an existing
@@ -4070,6 +4065,32 @@ export default function Viewport({
       return instanceSketchUnderRay(ray, selectionDeps())?.via === 'edge'
     }
 
+    /** The snap a Select click resolves under `ray`: the one its
+     *  `resolveSelectableRef` reads. */
+    function selectClickSnap(ray: Ray): Snap | null {
+      const { snap: rawSnap } = snapService.resolve(
+        ray, el.clientHeight, apertureBasis(),
+        undefined, undefined, undefined, undefined, undefined,
+        readOnlyRef.current ? 1 : undefined,
+        undefined, true,
+      )
+      return excludeAxisSnapForSelect(rawSnap)
+    }
+
+    /** The guide a Select click at (`ndcX`, `ndcY`) takes, or null. A drawn
+     *  line under the cursor, on a face or on the ground, wins over a guide
+     *  lying along it: guides are often placed exactly on the edges a shape
+     *  was drawn to, and the line is what the click is for. The guide stays
+     *  selectable anywhere else along its length. */
+    function selectClickGuide(ndcX: number, ndcY: number, ray: Ray, snap: Snap | null): bigint | null {
+      const g = pickGuide(ndcX, ndcY)
+      if (g === null) return null
+      const under = resolveSelectableRef(snap, ray, selectionDeps())
+      const lineUnder = (under !== null && (under.kind === 'draft-edge' || under.kind === 'draft-curve')) ||
+        componentLineUnder(ray)
+      return lineUnder ? null : g
+    }
+
     function dispatchSelectPick(ndcX: number, ndcY: number, ray: Ray): void {
       // An annotation under a modified click joins or leaves the selection;
       // a plain press on one already selected it (and armed its drag) in
@@ -4082,27 +4103,214 @@ export default function Viewport({
           return
         }
       }
-      const { snap: rawSnap } = snapService.resolve(
-        ray, el.clientHeight, apertureBasis(),
-        undefined, undefined, undefined, undefined, undefined,
-        readOnlyRef.current ? 1 : undefined,
-        undefined, true,
-      )
-      const snap = excludeAxisSnapForSelect(rawSnap)
-      const g = pickGuide(ndcX, ndcY)
-      // A drawn line under the cursor, on a face or on the ground, wins over
-      // a guide lying along it: guides are often placed exactly on the edges
-      // a shape was drawn to, and the line is what the click is for. The
-      // guide stays selectable anywhere else along its length.
-      const under = g !== null ? resolveSelectableRef(snap, ray, selectionDeps()) : null
-      const lineUnder = (under !== null && (under.kind === 'draft-edge' || under.kind === 'draft-curve')) ||
-        (g !== null && componentLineUnder(ray))
-      if (g !== null && !lineUnder) {
+      const snap = selectClickSnap(ray)
+      const g = selectClickGuide(ndcX, ndcY, ray, snap)
+      if (g !== null) {
         onSelectGuideRef.current?.(g, selectModeRef.current)
         scheduleRender()
         return
       }
       toolController.activeTool.onPointerDown(snap, ray)
+    }
+
+    /**
+     * What a Select click at (`ndcX`, `ndcY`), along `ray`, takes, in the
+     * order `dispatchSelectPick` tries: an annotation, then a guide (unless
+     * a drawn line along it wins), then the selectable node under the snap.
+     * With `withEdge`, `viaEdge` says a solid was taken through one of its
+     * sharp edges rather than a face (`onSolidEdge`), as an Eraser stroke
+     * asks; it is false otherwise. The Eraser's click and its hover
+     * highlight (`ClickAcquire.select`) both run it, so the highlight never
+     * differs from what the click takes. Without `withEdge` the answer is
+     * kept until the current task ends (`clickPickMemo`).
+     */
+    function selectClickItem(ndcX: number, ndcY: number, ray: Ray, withEdge = false): { item: SelItem; viaEdge: boolean } | null {
+      if (withEdge) return selectClickItemNow(ndcX, ndcY, ray, true)
+      const memo = clickPickMemo
+      if (memo !== null && Math.abs(memo.ndcX - ndcX) < SAME_NDC && Math.abs(memo.ndcY - ndcY) < SAME_NDC) return memo.hit
+      const hit = selectClickItemNow(ndcX, ndcY, ray, false)
+      if (clickPickMemo === null) queueMicrotask(() => { clickPickMemo = null })
+      clickPickMemo = { ndcX, ndcY, hit }
+      return hit
+    }
+
+    /**
+     * The last `selectClickItem` answer without the edge test, kept until
+     * the current task ends. One pointer move asks it twice at the same
+     * pixel, for the hover highlight (`refreshAcquireHover`) and for the
+     * Eraser's own target (`selectClickAt`), and nothing in that one task
+     * changes the scene or the camera between the two.
+     */
+    let clickPickMemo: { ndcX: number; ndcY: number; hit: { item: SelItem; viaEdge: boolean } | null } | null = null
+    /** Two NDC this close are the same pixel, measured two ways. */
+    const SAME_NDC = 1e-6
+
+    /** `selectClickItem`, always picked afresh. */
+    function selectClickItemNow(ndcX: number, ndcY: number, ray: Ray, withEdge: boolean): { item: SelItem; viaEdge: boolean } | null {
+      if (!readOnlyRef.current) {
+        const annotation = pickAnnotation(ndcX, ndcY)
+        if (annotation !== null) return { item: { kind: 'annotation', id: annotation }, viaEdge: false }
+      }
+      // Each pick is a question of its own, with no hysteresis: a point held
+      // by an earlier query (the last stroke sample, or the per-move snap)
+      // must not answer for a pixel up to the release radius away from it.
+      // The Eraser shows no inference, so the hold costs it nothing.
+      snapService.clearHold()
+      const snap = selectClickSnap(ray)
+      const guide = selectClickGuide(ndcX, ndcY, ray, snap)
+      if (guide !== null) return { item: { kind: 'guide', id: guide }, viaEdge: false }
+      const ref = resolveSelectableRef(snap, ray, selectionDeps())
+      if (ref === null) return null
+      const solid = ref.kind === 'object' || ref.kind === 'group' || ref.kind === 'instance'
+      return { item: ref, viaEdge: withEdge && solid && onSolidEdge(snap, ray) }
+    }
+
+    /** How far beside a point snap `onSolidEdge` also aims, in CSS pixels. */
+    const POINT_AIM_NUDGE_PX = 2
+
+    /**
+     * Whether a pick along `ray`, resolved to `snap`, is on a sharp edge of
+     * a solid. The snap alone is not enough: a named point outranks the edge
+     * it lies on, and along a curved rim the vertices are a few pixels
+     * apart, so most of the rim snaps to a corner or a circle's quadrant.
+     * So the face under the cursor is asked for a sharp edge of its own
+     * within the snap radius; and a point snap that lies just off the
+     * solid, where the ray meets no face, is asked again along a ray aimed
+     * at the point. Lines drawn on a face are edges that bend nowhere, so
+     * neither question ever answers with one of them. A solid with no
+     * sharp edge at all (a sphere, a torus) is crossed along its outline
+     * instead, which the stroke finds itself (`solidUnderRay`).
+     */
+    function onSolidEdge(snap: Snap | null, ray: Ray): boolean {
+      if (snapOnSharpEdge(snap)) return true
+      if (sharpEdgeNear(ray, snap)) return true
+      if (snap === null || snap.object === undefined) return false
+      return snap.elementKind !== 'edge' && pointNearSharpEdge(snap, ray)
+    }
+
+    /** Whether a ray aimed at point `snap`, from `ray`'s origin, finds a
+     *  sharp edge (`sharpEdgeNear`). A point on the solid's outline is
+     *  grazed by a ray aimed right at it, so the ray is also aimed a couple
+     *  of pixels to each side. */
+    function pointNearSharpEdge(snap: Snap, ray: Ray): boolean {
+      const point = new THREE.Vector3(snap.x, snap.y, snap.z)
+      const nudge = POINT_AIM_NUDGE_PX * rig.worldPerPixel(camera.position.distanceTo(point), el.clientHeight)
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).multiplyScalar(nudge)
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).multiplyScalar(nudge)
+      const origin = new THREE.Vector3(...ray.origin)
+      const zero = new THREE.Vector3()
+      for (const [off, sign] of [[zero, 1], [right, 1], [right, -1], [up, 1], [up, -1]] as const) {
+        const d = point.clone().addScaledVector(off, sign).sub(origin)
+        const len = d.length()
+        if (len === 0) continue
+        if (sharpEdgeNear({ origin: ray.origin, direction: [d.x / len, d.y / len, d.z / len] }, snap)) return true
+      }
+      return false
+    }
+
+    /** Whether the face `ray` meets first has a sharp edge within the snap
+     *  radius of the hit, on the Object (and instance) `snap` names when it
+     *  names one (`pick_solid_edge`, the Fillet's edge pick). */
+    function sharpEdgeNear(ray: Ray, snap: Snap | null): boolean {
+      try {
+        const [ox, oy, oz] = ray.origin
+        const [dx, dy, dz] = ray.direction
+        const fp = wasmScene.pick_face(ox, oy, oz, dx, dy, dz)
+        if (fp === undefined) return false
+        let depth: number
+        try {
+          depth = fp.depth()
+        } finally {
+          fp.free()
+        }
+        const dl = Math.hypot(dx, dy, dz) || 1
+        const hit = new THREE.Vector3(ox + (dx / dl) * depth, oy + (dy / dl) * depth, oz + (dz / dl) * depth)
+        const aperture = SNAP_RADIUS_PX * rig.worldPerPixel(camera.position.distanceTo(hit), el.clientHeight)
+        const ep = wasmScene.pick_solid_edge(ox, oy, oz, dx, dy, dz, aperture)
+        if (ep === undefined) return false
+        try {
+          if (ep.smooth()) return false
+          if (snap === null || snap.object === undefined) return true
+          return ep.object() === snap.object && ep.instance() === snap.instance
+        } finally {
+          ep.free()
+        }
+      } catch {
+        return false
+      }
+    }
+
+    /** Whether `snap` lies on an edge where a solid's faces meet at an
+     *  angle: its logical edge is not empty. A line drawn on a face is an
+     *  edge of the solid too, but one that bends nowhere, and the snap can
+     *  catch it beside the line, where the pick takes the solid. */
+    function snapOnSharpEdge(snap: Snap | null): boolean {
+      if (snap === null || snap.elementKind !== 'edge' || snap.object === undefined || snap.element === undefined) return false
+      try {
+        const chain = wasmScene.logical_edge(snap.object, snap.element, false)
+        try {
+          return chain.edges().length > 0
+        } finally {
+          chain.free()
+        }
+      } catch {
+        return false
+      }
+    }
+
+    /** The NDC and world ray of canvas pixel (`xPx`, `yPx`), for the camera
+     *  as it is now; null while the canvas has no size. */
+    function canvasPixelRay(xPx: number, yPx: number): { ndcX: number; ndcY: number; ray: Ray } | null {
+      // The same box `canvasPoint` measured the pixel in, as `pointerToNDC`
+      // reads it, so a border or a CSS zoom moves neither.
+      const rect = renderer.domElement.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) return null
+      const ndcX = (xPx / rect.width) * 2 - 1
+      const ndcY = -((yPx / rect.height) * 2 - 1)
+      camera.updateMatrixWorld()
+      return { ndcX, ndcY, ray: makeWorldRay(ndcX, ndcY, camera) }
+    }
+
+    /** `selectClickItem` at canvas pixel (`xPx`, `yPx`): what a Select click there takes. */
+    function selectClickAt(xPx: number, yPx: number): SelItem | null {
+      const at = canvasPixelRay(xPx, yPx)
+      return at === null ? null : (selectClickItem(at.ndcX, at.ndcY, at.ray)?.item ?? null)
+    }
+
+    /** One sample of an Eraser stroke at canvas pixel (`xPx`, `yPx`): what a
+     *  Select click there takes, whether a solid was taken through an edge,
+     *  and the solid the ray meets first (`solidUnderRay`). */
+    function strokeSampleAt(xPx: number, yPx: number): StrokeSample {
+      const at = canvasPixelRay(xPx, yPx)
+      if (at === null) return { pick: null, solid: null }
+      return { pick: selectClickItem(at.ndcX, at.ndcY, at.ray, true), solid: solidUnderRay(at.ray) }
+    }
+
+    /** The solid face `ray` meets first: which Object (through which
+     *  instance) it belongs to, where along the ray, and the node a Select
+     *  click there takes (null outside the editing context). Lines drawn
+     *  on the face do not hide it, so two stroke samples on different
+     *  solids, or one on a solid and one off it, have crossed an outline. */
+    function solidUnderRay(ray: Ray): StrokeSolid | null {
+      try {
+        const [ox, oy, oz] = ray.origin
+        const [dx, dy, dz] = ray.direction
+        const fp = wasmScene.pick_face(ox, oy, oz, dx, dy, dz)
+        if (fp === undefined) return null
+        try {
+          const object = fp.object()
+          const instance = fp.instance()
+          return {
+            key: `${object}:${instance ?? ''}`,
+            depth: fp.depth(),
+            item: selectionDeps().resolveObject(object, instance),
+          }
+        } finally {
+          fp.free()
+        }
+      } catch {
+        return null
+      }
     }
 
     /**
@@ -4401,6 +4609,7 @@ export default function Viewport({
     function refreshAcquireHover(ray?: Ray, force = false): void {
       const spec = toolControllerRef.current?.activeTool.clickAcquire?.() ?? null
       let guide: bigint | null = null
+      let annotation: bigint | null = null
       let node: NodeRef | null = null
       // The held-pointer ray is built only once nothing rules the pick out:
       // it asks the document what is under the pointer (`elementFromPoint`),
@@ -4409,15 +4618,29 @@ export default function Viewport({
       if (spec !== null && pointerInsideCanvas && heldButtons === 0 && !cameraModeRef.current && !readOnlyRef.current) {
         const at = ray ?? heldPointerRay()
         if (at !== undefined) {
-          if (spec.guides) guide = pickGuideTarget(at)
-          if (guide === null && spec.nodes) node = pickTransformableUnderCursor(at)
+          if (spec.select === true) {
+            // `at` is cast from the pointer's last position, so its NDC are
+            // the ones the click would read.
+            const ndc = lastPointerNdcRef.current
+            const hit = ndc === null ? null : selectClickItem(ndc.ndcX, ndc.ndcY, at)
+            if (hit !== null) {
+              if (hit.item.kind === 'annotation') annotation = hit.item.id
+              else if (hit.item.kind === 'guide') guide = hit.item.id
+              else node = hit.item
+            }
+          } else {
+            if (spec.guides) guide = pickGuideTarget(at)
+            if (guide === null && spec.nodes) node = pickTransformableUnderCursor(at)
+          }
         }
       }
       acquireHoverLock = node !== null ? (lockHintFor(wasmScene, node)?.message ?? null) : null
       const activeInstance = activeInstanceOf(activeContextRef.current)
-      const key = guide !== null
-        ? `guide:${guide}`
-        : node !== null ? `${nodeKey(node)}@${activeInstance ?? ''}` : null
+      const key = annotation !== null
+        ? `annotation:${annotation}`
+        : guide !== null
+          ? `guide:${guide}`
+          : node !== null ? `${nodeKey(node)}@${activeInstance ?? ''}` : null
       if (key === acquireHoverKey && !force) return
       acquireHoverKey = key
       if (key === null) {
@@ -4434,6 +4657,7 @@ export default function Viewport({
           sketchInstance: activeInstance,
           draftSegments: sets.draftSegments,
           guide,
+          annotation,
         })
       }
       scheduleRender()
@@ -5966,6 +6190,19 @@ export default function Viewport({
 
     function runDelete(nodes: NodeRef[], guides: readonly bigint[] = [], annotations: readonly bigint[] = [], options?: { cut?: boolean }): void {
       if (nodes.length === 0 && guides.length === 0 && annotations.length === 0) return
+      // A lone guide or annotation deletes through its own call, whose Undo
+      // step is named by its kind ("Delete guide", "Delete dimension"),
+      // whichever command or tool sent it.
+      if (options?.cut !== true && nodes.length === 0) {
+        if (guides.length === 1 && annotations.length === 0) {
+          runDeleteGuide(guides[0])
+          return
+        }
+        if (guides.length === 0 && annotations.length === 1) {
+          runDeleteAnnotation(annotations[0])
+          return
+        }
+      }
       // A delete that touches more than one store (drafts per plane context,
       // an emptied sketch husk, the world node delete) records several
       // history entries; one bracket makes the whole delete — and so a Cut —
@@ -8180,6 +8417,9 @@ export default function Viewport({
     }
 
     function runDeleteAnnotation(id: bigint): void {
+      // As `runDeleteGuide`: no armed post-commit window may outlive what
+      // it points at.
+      disarmActivePostCommitWindow()
       try {
         wasmScene.delete_annotation(id)
       } catch (err) {
@@ -8459,7 +8699,7 @@ export default function Viewport({
       apiRefRef.current.current = { refreshSelectionColors: () => { sceneRenderer.refreshSelectionColors(); scheduleRender() }, runBoolean, operandTriangles, runGroup, runUngroup, runReparent, runDelete, runMakeComponent, runPlaceInstance, runExplodeInstance, runMakeUnique, runFlipAlong, runOpenExplodeSession, runOpenExplodeSessionOrFallback: openExplodeSessionOrFallback, runCloseExplodeSession, explodeSessionInstance: () => explodeSessionInstanceRef.current, runOpenGroupSession, runCloseGroupSession, runCloseInnermostSession, sessionStack: () => [...sessionStackRef.current], sessionMembers: () => (sessionDirectMembersRef.current === null ? null : [...sessionDirectMembersRef.current]), hasArmedGesture: () => toolHasArmedGesture(toolController.activeTool), confirmPendingRescale, cancelPendingRescale, notifyLoaded, refreshScene, refreshSketches, refreshSessionScope, syncMaterialOpacity, isCapturingInput, runUndo, runRedo, zoomExtents, zoomToWorldBounds, setHealthOverlay, setStandardView, setViewDirection, orbitDrag, endOrbitDrag, subscribeCameraOrientation, setCamera, captureFrame, renderPrintPages, getPrintView, computePrintExtent, getSelectedIds: () => sceneRenderer.getSelectedIds(), getHiddenIds: () => ({ objects: [...baseHidden.objects], instances: [...baseHidden.instances] }), getEffectiveHiddenIds, isolate, clearIsolation, setFramingInset: (rightPx: number, leftPx = 0) => { framingInset = { left: leftPx, right: rightPx } }, refreshIsolation, getIsolation: () => {
         const isolation = isolationCtl.state()
         return isolation === null ? null : [...isolation.targets]
-      }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), deleteAllGuides, resetAxes, runDeleteGuide, runDeleteAnnotation, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
+      }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
       apiRefRef.current.current.getCageOverlayInfo = () => sceneRenderer.getCageOverlayInfo()
     }
 
@@ -8511,7 +8751,17 @@ export default function Viewport({
       faceEligibility: faceDrawEligible,
       pushPullEligibility: pushPullEligible,
       resolveSelectable: (snap, ray) => resolveSelectableRef(snap, ray, selectionDeps()),
-      deleteNodes: runDelete,
+      selectClickAt,
+      strokeSampleAt,
+      addToSelection: (item) => {
+        onSelectManyRef.current?.([item], 'add')
+        scheduleRender()
+      },
+      clearSelection: () => {
+        onSelectManyRef.current?.([], 'replace')
+        scheduleRender()
+      },
+      deleteItems: (nodes, guides, annotations) => { runDelete(nodes, guides, annotations) },
       acquireTransformTargets,
       setToolCursor: (name, badge) => { renderer.domElement.style.cursor = cursorFor(name, badge) },
       isActiveTool: (tool) => toolController.activeTool === tool,
@@ -10318,6 +10568,10 @@ export default function Viewport({
         return
       }
       active?.reg.onKeyUp?.(active.tool, ev, toolContext)
+      // A held modifier let go can change what a click would take (the
+      // Eraser's crease modifier): the hover highlight asks again. A key
+      // going down re-polls it already (`onKeyDownTracked`).
+      if (isHeldModifierKey(ev.key)) refreshAcquireHover()
     }
     window.addEventListener('keydown', onRegisteredToolKeyDown)
     window.addEventListener('keyup', onRegisteredToolKeyUp)

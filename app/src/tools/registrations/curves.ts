@@ -168,16 +168,35 @@ export const eraserTool = defineTool({
       ctx.scene,
       ctx.previewGroup,
       {
+        clickAt: (xPx, yPx) => ctx.selectClickAt(xPx, yPx),
+        sampleAt: (xPx, yPx) => ctx.strokeSampleAt(xPx, yPx),
         resolveRef: (snap, ray) => ctx.resolveSelectable(snap, ray),
-        runDelete: (nodes) => { ctx.deleteNodes(nodes) },
+        select: (item) => { ctx.addToSelection(item) },
+        clearSelection: () => { ctx.clearSelection() },
+        runDelete: (nodes, guides, annotations) => { ctx.deleteItems(nodes, guides, annotations) },
         onCreaseCommit: ctx.refreshTouched,
       },
       ctx.toast,
     )
   },
-  // Ctrl/Cmd held means crease, read live off each event.
+  // Ctrl/Cmd held means crease, read live off each event: a pointer event,
+  // or the key itself going down or up under a still pointer.
   onPointer(tool, ev) {
     tool.setCreaseModifier(ev.metaKey || ev.ctrlKey)
+  },
+  onKeyDown(tool, ev, ctx) {
+    if (ev.key !== 'Control' && ev.key !== 'Meta') return
+    tool.setCreaseModifier(ev.metaKey || ev.ctrlKey)
+    ctx.reportToolHint()
+  },
+  onKeyUp(tool, ev, ctx) {
+    if (ev.key !== 'Control' && ev.key !== 'Meta') return
+    tool.setCreaseModifier(ev.metaKey || ev.ctrlKey)
+    ctx.reportToolHint()
+  },
+  // A blur swallows the keyup: forget the hold.
+  onWindowBlur(tool) {
+    tool.setCreaseModifier(false)
   },
 })
 

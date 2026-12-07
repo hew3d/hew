@@ -15,11 +15,11 @@
 
 import type * as THREE from 'three'
 import type { Scene as WasmScene } from '../wasm/loader'
-import type { NodeRef } from '../panels/treeModel'
+import type { NodeRef, SelItem } from '../panels/treeModel'
 import type { RefreshTouched } from '../viewport/SceneRenderer'
 import type { Ray } from '../viewport/math'
 import type { TouchedIds } from './offsetShared'
-import type { Snap, Tool } from './types'
+import type { Snap, StrokeSample, Tool } from './types'
 import type { ToolName } from './toolIcons'
 
 /** What a tool factory may use. Every member reads live viewport state at
@@ -75,8 +75,19 @@ export interface ToolContext {
 
   /** Hit-test the node a click would select (editing-context aware). */
   resolveSelectable(snap: Snap | null, ray: Ray): NodeRef | null
-  /** Delete nodes the way Edit ▸ Delete does (selection, undo step). */
-  deleteNodes(nodes: NodeRef[]): void
+  /** What a Select click at canvas pixel (`xPx`, `yPx`) would take: an
+   *  annotation, a guide, or the node `resolveSelectable` names. Null over
+   *  nothing. */
+  selectClickAt(xPx: number, yPx: number): SelItem | null
+  /** One sample of an Eraser stroke at canvas pixel (`xPx`, `yPx`). */
+  strokeSampleAt(xPx: number, yPx: number): StrokeSample
+  /** Add `item` to the selection, leaving the rest of it as it is. */
+  addToSelection(item: SelItem): void
+  /** Drop the whole selection: nodes, guides, and annotations. */
+  clearSelection(): void
+  /** Delete nodes, guides, and annotations the way Edit ▸ Delete does, in
+   *  one undo step. */
+  deleteItems(nodes: NodeRef[], guides: readonly bigint[], annotations: readonly bigint[]): void
   /** Select what is under the cursor so a gesture can start on it. */
   acquireTransformTargets(ray: Ray): NodeRef[] | null
 

@@ -119,17 +119,24 @@ function eraserOver(app: App) {
     history_bracket_open: vi.fn(),
     history_bracket_commit: vi.fn(),
     history_bracket_abort: vi.fn(),
+    node_locked: () => false,
+    node_frozen: () => undefined,
   }
   const toast = vi.fn()
-  const tool = new app.eraser.EraserTool(
-    scene as never,
-    new THREE.Group(),
-    { resolveRef: () => null, runDelete: vi.fn(), onCreaseCommit: vi.fn() },
-    toast,
-  )
+  const host = {
+    // A Select click takes Object 7, through the edge under the snap.
+    clickAt: () => ({ kind: 'object' as const, id: 7n }),
+    sampleAt: () => ({ pick: { item: { kind: 'object' as const, id: 7n }, viaEdge: true }, solid: null }),
+    resolveRef: () => null,
+    select: vi.fn(),
+    clearSelection: vi.fn(),
+    runDelete: vi.fn(),
+    onCreaseCommit: vi.fn(),
+  }
+  const tool = new app.eraser.EraserTool(scene as never, new THREE.Group(), host, toast)
   const ray = { origin: [0, 0, 5], direction: [0, 0, -1] } as never
   const snap = { x: 0, y: 0, z: 0, kind: 'edge', object: 7n, element: 5n, elementKind: 'edge' } as never
-  return { scene, toast, tool, ray, snap }
+  return { scene, toast, tool, ray, snap, host }
 }
 
 const CONTEXTS = ['empty', 'object', 'group', 'instance', 'multi', 'sketch'] as const
@@ -464,16 +471,18 @@ describe('flag OFF: a production build', () => {
       expect(app.nativeMenu.NATIVE_COMMANDS.has('tool-eraser')).toBe(true)
       for (const platform of PLATFORMS) expect(app.defaults.defaultBindings(platform)['tool-eraser']).toEqual(['E'])
     })
-    it('ignores the Eraser\'s crease modifier: a Ctrl-click on a solid edge changes nothing and says nothing of creasing', () => {
+    it('ignores the Eraser\'s crease modifier: a Ctrl-click on a solid edge erases the solid and says nothing of creasing', () => {
       expect(app.preview.behaviorEnabled('eraser-crease')).toBe(false)
-      const { scene, toast, tool, ray, snap } = eraserOver(app)
+      const { scene, toast, tool, ray, snap, host } = eraserOver(app)
       tool.setCreaseModifier(true)
       tool.onPointerMove(snap, ray)
-      expect(tool.statusHint()).toBe("Edges of a solid can't be erased.")
-      tool.onPointerRawDown(0, 0)
+      tool.onPointerScreenMove(0, 0)
+      expect(tool.statusHint()).toBe('Click to erase this item.')
       tool.onPointerDown(snap, ray)
+      tool.onPointerRawDown(0, 0)
       tool.onPointerUp(snap, ray)
       expect(scene.set_crease).not.toHaveBeenCalled()
+      expect(host.runDelete).toHaveBeenCalledWith([{ kind: 'object', id: 7n }], [], [])
       expect(toast).not.toHaveBeenCalled()
     })
     it('compiles the crease words out: the copy objects are empty, so no crease text is in the bundle', () => {

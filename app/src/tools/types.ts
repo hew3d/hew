@@ -5,7 +5,7 @@
 
 import type * as THREE from 'three'
 import type { Ray } from '../viewport/math'
-import type { NodeRef } from '../panels/treeModel'
+import type { NodeRef, SelItem } from '../panels/treeModel'
 
 /**
  * The single editing-context channel (component-edit-parity.md phase A1):
@@ -184,6 +184,29 @@ export interface SnapConstraint {
 export interface ClickAcquire {
   guides: boolean
   nodes: boolean
+  /** The click takes what a Select click takes instead (an annotation, a
+   *  guide, a drawn line, a shape, or a node), as the Eraser's does.
+   *  `guides` and `nodes` are then not read. */
+  select?: boolean
+}
+
+/** The solid an Eraser stroke sample's ray meets first: `key` names the
+ *  Object and the instance it is seen through, `depth` is along the ray,
+ *  and `item` is what a Select click there takes (null outside the editing
+ *  context). */
+export interface StrokeSolid {
+  key: string
+  depth: number
+  item: NodeRef | null
+}
+
+/** One sample of an Eraser stroke: what a Select click there takes, with
+ *  whether a solid was taken through one of its sharp edges, and the solid
+ *  under the sample, so two samples tell when the stroke crossed an
+ *  outline. */
+export interface StrokeSample {
+  pick: { item: SelItem; viaEdge: boolean } | null
+  solid: StrokeSolid | null
 }
 
 /** A face or sketch region a tool is about to act on, plus what the click
