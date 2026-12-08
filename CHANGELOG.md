@@ -11,6 +11,18 @@ you save. Hew 1.5.0 and earlier refuse a file that uses features newer
 than they are. A release that stops older versions from opening its
 files altogether says so under **Changed**.
 
+## [Unreleased]
+
+### Added
+
+- Save PDF writes Polish, Czech, Turkish, Greek, Cyrillic, and Arabic text as itself, and the text can be selected and searched. Every character outside Western European used to print as `?`. A fraction such as ⅜ prints as one character. Text the bundled fonts do not cover, such as Japanese, Hebrew, Chinese, Korean, and Thai, and some symbols, is drawn as a picture that matches the preview and cannot be selected.
+- API and `hew-cli`: `hew.print.pdf` embeds the same fonts. Text that no font covers prints as empty boxes, and the result names it in a new `warnings` field: `[{"code": "pdf_text_not_drawn", "strings": […]}]`. `hew-cli dispatch` also prints one line on stderr.
+
+### Changed
+
+- A saved PDF with any text outside Western European is set in Noto Sans instead of Helvetica, and its text runs 5 to 10% wider. A PDF with only Western European text is the same file as before. Print…, which goes through the system print dialog, is unchanged.
+- The date on a printed page follows Hew's language. English Hew on a Japanese system used to print a Japanese date. Your region's date format is kept when it shares Hew's language, so British English still prints the day first.
+
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 
 Every change in this release is a fix, and the largest group is about work that could be lost: a save that replaced a SketchUp file with the part of it Hew had managed to read, a recovery copy that was deleted before it had loaded, and several edits inside an open component or group that saved a file Hew could not open again. If you open SketchUp files in Hew or rely on crash recovery, update.

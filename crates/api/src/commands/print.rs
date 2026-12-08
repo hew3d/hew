@@ -313,22 +313,31 @@ fn print_pdf(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         path: raw.path,
     };
     let result = ctx.host.print_pdf(ctx.doc, &p).map_err(CmdError::Refusal)?;
-    match &p.path {
+    let mut out = match &p.path {
         Some(path) => {
             ctx.host
                 .write_snapshot(path, &result.pdf)
                 .map_err(CmdError::Refusal)?;
-            Ok(
-                serde_json::json!({ "path": path, "pages": result.pages, "cols": result.cols, "rows": result.rows }),
-            )
+            serde_json::json!({ "path": path, "pages": result.pages, "cols": result.cols, "rows": result.rows })
         }
-        None => Ok(serde_json::json!({
+        None => serde_json::json!({
             "pdf_base64": encode_base64(&result.pdf),
             "pages": result.pages,
             "cols": result.cols,
             "rows": result.rows,
-        })),
+        }),
+    };
+    // Absent when empty, in both shapes (pdf-fonts.md decision 25).
+    if !result.warnings.is_empty() {
+        out["warnings"] = Value::Array(
+            result
+                .warnings
+                .iter()
+                .map(|w| serde_json::json!({ "code": w.code, "strings": w.strings }))
+                .collect(),
+        );
     }
+    Ok(out)
 }
 
 /// "1:10" / "2:1" from a ratio.

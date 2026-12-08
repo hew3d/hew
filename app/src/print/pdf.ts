@@ -7,16 +7,29 @@
  * furniture goes in as paths/text/rects from the SAME item list the DOM page
  * draws, so the PDF and the print root agree by construction.
  */
-import { build_pdf } from '../wasm/pkg/wasm_api.js'
+import { build_pdf, pdf_text_plan } from '../wasm/pkg/wasm_api.js'
+import { assemblePdf, type AssembleSpec, type TextPlan } from './assemblePdf'
 import type { FurnitureItem } from './furniture'
 import type { PrintLayout, TileSpec } from './layout'
+import { createMaskMaker } from './pdfMask'
+import { loadPdfFonts } from './pdfFonts'
 import { LINE_ART_WEIGHTS_MM, type AnnotationOverlay, type LineDrawingData } from './lineArt'
+
+/**
+ * Test seam (e2e `print.lastPdfPlan`): called with every spec the font plan
+ * ran on and the plan it returned. Off unless the test harness installs it.
+ */
+let planTap: ((spec: AssembleSpec, plan: TextPlan) => void) | null = null
+export function setPdfPlanTap(tap: typeof planTap): void {
+  planTap = tap
+}
 
 /** Items in mm from the page's top-left (pdfwrite's contract). */
 export type PdfItem =
   | { kind: 'jpeg' | 'rgb'; data: number; w: number; h: number; rect: PdfRect }
   | { kind: 'path'; segs: number[][]; width_mm: number; dash?: number[]; gray: number; clip?: PdfRect }
-  | { kind: 'text'; x: number; y: number; size_mm: number; bold: boolean; text: string; gray: number; align: 'left' | 'center' | 'right'; rotate?: number }
+  | { kind: 'text'; x: number; y: number; size_mm: number; bold: boolean; text: string; gray: number; align: 'left' | 'center' | 'right'; rotate?: number; builtin?: boolean; origin?: 'annotation' }
+  | { kind: 'mask'; x: number; y: number; align: 'left' | 'center' | 'right'; rotate: number; w: number; ascent: number; descent: number; blob: number; px_w: number; px_h: number; gray: number }
   | { kind: 'rect'; rect: PdfRect; stroke_mm?: number; fill_gray?: number; gray: number }
 export interface PdfRect {
   x: number
@@ -41,7 +54,7 @@ export function furnitureToPdfItems(items: FurnitureItem[]): PdfItem[] {
     if (it.kind === 'line') {
       out.push({ kind: 'path', segs: [[it.x1, it.y1, it.x2, it.y2]], width_mm: it.widthMm, dash: it.dash, gray: it.gray })
     } else if (it.kind === 'text') {
-      out.push({ kind: 'text', x: it.x, y: it.y, size_mm: it.sizeMm, bold: it.bold === true, text: it.text, gray: it.gray, align: it.align, ...(it.rotate !== undefined && it.rotate !== 0 ? { rotate: it.rotate } : {}) })
+      out.push({ kind: 'text', x: it.x, y: it.y, size_mm: it.sizeMm, bold: it.bold === true, text: it.text, gray: it.gray, align: it.align, ...(it.rotate !== undefined && it.rotate !== 0 ? { rotate: it.rotate } : {}), ...(it.role === 'title-brand' ? { builtin: true } : {}) })
     } else {
       out.push({ kind: 'rect', rect: { x: it.x, y: it.y, w: it.w, h: it.h }, stroke_mm: it.strokeMm, fill_gray: it.fillGray, gray: it.gray ?? 0 })
     }
@@ -101,7 +114,7 @@ export function vectorTileToPdfItems(
       const p = toMm(l.x, l.y)
       if (p[0] < img.x || p[0] > img.x + img.w || p[1] < img.y || p[1] > img.y + img.h) continue
       // Baseline ≈ centre + 0.35 em for a 3 mm label.
-      out.push({ kind: 'text', x: p[0], y: p[1] + 1.05, size_mm: 3, bold: false, text: l.text, gray: l.detached ? 0.3 : 0, align: 'center' })
+      out.push({ kind: 'text', x: p[0], y: p[1] + 1.05, size_mm: 3, bold: false, text: l.text, gray: l.detached ? 0.3 : 0, align: 'center', origin: 'annotation' })
     }
   }
   return out
@@ -169,6 +182,23 @@ export async function buildPrintPdf(args: { pages: PdfPageInput[]; title: string
     items.push(...furnitureToPdfItems(p.furniture))
     pages.push({ w_mm: p.layout.page.paper.w, h_mm: p.layout.page.paper.h, items })
   }
-  const spec: PdfSpec = { title: args.title, pages }
-  return build_pdf(JSON.stringify(spec), blobs)
+  return buildPdfFromSpec({ title: args.title, pages }, blobs)
+}
+
+/** The writer's whole path for one spec: font plan, font loading, masks, `build_pdf`. */
+export async function buildPdfFromSpec(spec: PdfSpec, blobs: Uint8Array[]): Promise<Uint8Array> {
+  return assemblePdf(
+    {
+      plan: (s, b) => {
+        const plan = JSON.parse(pdf_text_plan(JSON.stringify(s), b)) as TextPlan
+        planTap?.(s, plan)
+        return plan
+      },
+      loadFonts: loadPdfFonts,
+      makeMask: createMaskMaker(),
+      buildPdf: (s, b) => build_pdf(JSON.stringify(s), b),
+    },
+    spec as AssembleSpec,
+    blobs,
+  )
 }

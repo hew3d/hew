@@ -567,6 +567,9 @@ pub enum Furniture {
         /// Clockwise rotation about the anchor, degrees (90 = reads top to
         /// bottom, glyph tops to the right); 0 for ordinary text.
         rotate_deg: f64,
+        /// Always drawn in the PDF's built-in Helvetica, also when the
+        /// document embeds fonts (the "HEW" mark; BRAND_EM measures it).
+        builtin: bool,
     },
     Rect {
         x: f64,
@@ -653,6 +656,7 @@ fn text(x: f64, y: f64, t: &str, size: f64, align: TextAlign, gray: f64) -> Furn
         bold: false,
         align,
         rotate_deg: 0.0,
+        builtin: false,
     }
 }
 
@@ -666,6 +670,23 @@ fn bold(x: f64, y: f64, t: &str, size: f64, align: TextAlign, gray: f64) -> Furn
         bold: true,
         align,
         rotate_deg: 0.0,
+        builtin: false,
+    }
+}
+
+/// The "HEW" mark: bold, and kept in Helvetica-Bold in every PDF so that
+/// `BRAND_EM` stays its true width (docs/design/pdf-fonts.md decision 11).
+fn brand(x: f64, y: f64, t: &str, size: f64, align: TextAlign, gray: f64) -> Furniture {
+    Furniture::Text {
+        x,
+        y,
+        size_mm: size,
+        text: t.to_string(),
+        gray,
+        bold: true,
+        align,
+        rotate_deg: 0.0,
+        builtin: true,
     }
 }
 
@@ -835,7 +856,7 @@ pub fn title_block_items(layout: &Layout, content: &TitleBlockContent<'_>) -> Ve
                 ink::TEXT,
             ));
             let line_base = baseline(top + TILE_ID_MM + 0.9, PAGE_LINE_MM);
-            items.push(bold(
+            items.push(brand(
                 right,
                 line_base,
                 "HEW",
@@ -867,7 +888,7 @@ pub fn title_block_items(layout: &Layout, content: &TitleBlockContent<'_>) -> Ve
                 ink::SECONDARY,
             ));
             let line_base = baseline(top + PAGE_LINE_SINGLE_MM * 1.2 + 0.8, PAGE_LINE_MM);
-            items.push(bold(
+            items.push(brand(
                 right,
                 line_base,
                 "HEW",
@@ -983,6 +1004,7 @@ pub fn page_furniture(layout: &Layout, tile: &Tile, ctx: &FurnitureContext) -> V
                 bold: false,
                 align: TextAlign::Left,
                 rotate_deg: 90.0,
+                builtin: false,
             });
         }
         if tile.down.is_some() {

@@ -1584,7 +1584,7 @@ export interface PluginReloadResult {
 }
 
 /**
- * `hew.print.pdf` (v1) — Print the document to a PDF the way File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across pages with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path.
+ * `hew.print.pdf` (v1) — Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across pages with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings.
  * Tier: Standard · Class: solitary · Served: host
  * Refusals: host_capability_missing, nothing_to_render, too_complex, save_failed, unknown_scene
  */
@@ -1632,6 +1632,8 @@ export interface PrintPdfResult {
   /** present only when path was not given */
   pdf_base64?: string
   rows: number
+  /** present only when the PDF does not say everything right. pdf_text_not_drawn: the strings have a character the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai text, and some symbols), so the PDF shows empty boxes for them. */
+  warnings?: { code: "pdf_text_not_drawn"; strings: string[] }[]
 }
 
 /**

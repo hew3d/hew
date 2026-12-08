@@ -1,0 +1,9 @@
+text	face	weight	direction	gids	advances	xoff	yoff	clusters	source	piece
+→	symbol	regular	ltr	-	-	-	-	-	→ B4	0
+ B4	sans	regular	ltr	3,37,23	260,650,572	0,0,0	0,0,0	0,1,2	→ B4	1
+→	symbol	bold	ltr	-	-	-	-	-	→ B4	0
+ B4	sans	bold	ltr	3,37,23	260,665,572	0,0,0	0,0,0	0,1,2	→ B4	1
+✂	dingbats	regular	ltr	-	-	-	-	-	✂ trim	0
+ trim	sans	regular	ltr	3,87,85,76,80	260,361,413,258,935	0,0,0,0,0	0,0,0,0,0	0,1,2,3,4	✂ trim	1
+✂	dingbats	bold	ltr	-	-	-	-	-	✂ trim	0
+ trim	sans	bold	ltr	3,87,85,76,80	260,434,447,299,975	0,0,0,0,0	0,0,0,0,0	0,1,2,3,4	✂ trim	1

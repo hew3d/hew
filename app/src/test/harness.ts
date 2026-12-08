@@ -30,6 +30,7 @@ import type { Scene } from '../wasm/loader'
 import type { PrintHost, PrintSetup } from '../print/printHost'
 import type { PrintPageModel } from '../print/PrintDocument'
 import type { PrintPlan } from '../print/printJob'
+import { buildPdfFromSpec, setPdfPlanTap, type PdfSpec } from '../print/pdf'
 import type { ViewportApi } from '../viewport/Viewport'
 import type { IsolationTarget } from '../viewport/isolation'
 import { nodeKindToNumber, type NodeKind, type NodeRef, type SelItem } from '../panels/treeModel'
@@ -471,6 +472,19 @@ export interface HewTestHarness {
     lastPdf(): { bytes: number; head: string; name: string; pages: number } | null
     /** The last Save PDF… bytes (for a spec that wants to write/validate the file). */
     lastPdfBytes(): number[] | null
+    /** What the PDF's font plan last ran on: the pages' items (text items
+     * with their `uncovered` flag, i.e. drawn as an image) and the faces the
+     * plan asked for. Null before a Save PDF… . Test-only (pdf-fonts e2e). */
+    /** The PDF writer's whole path (font plan, font loading, masks, build)
+     * for a hand-made spec, with no blobs: the bytes. Test-only; reaches a
+     * case the dialog cannot, such as a rotated mask item. */
+    buildPdfFromSpec(spec: PdfSpec): Promise<number[]>
+    lastPdfPlan(): {
+      pages: { w_mm: number; h_mm: number; items: unknown[] }[]
+      faces: { face: string; bold: boolean }[]
+      uncovered: { page: number; item: number; text: string }[]
+      withFonts: boolean
+    } | null
   }
   /** Import binary/ASCII STL bytes through the REAL `scene.import_stl`,
    * returning the ImportReport (object/watertight/leaky/skipped/warnings).
@@ -1530,6 +1544,7 @@ export function installTestHarness(deps: HarnessDeps): () => void {
   let lastPrintPlan: PrintPlan | null = null
   let lastPdf: { bytes: number; head: string; name: string; pages: number } | null = null
   let lastPdfBytes: Uint8Array | null = null
+  let lastPdfPlan: ReturnType<HewTestHarness['print']['lastPdfPlan']> = null
   const printRecorder: PrintRecorder = {
     savePdf: async (bytes, name) => {
       lastPdfBytes = bytes
@@ -2125,8 +2140,16 @@ export function installTestHarness(deps: HarnessDeps): () => void {
     },
 
     print: {
-      arm: () => deps.setPrintRecorder?.(printRecorder),
-      disarm: () => deps.setPrintRecorder?.(null),
+      arm: () => {
+        setPdfPlanTap((spec, plan) => {
+          lastPdfPlan = { pages: spec.pages, faces: plan.faces, uncovered: plan.uncovered, withFonts: (spec.fonts?.length ?? 0) > 0 }
+        })
+        deps.setPrintRecorder?.(printRecorder)
+      },
+      disarm: () => {
+        setPdfPlanTap(null)
+        deps.setPrintRecorder?.(null)
+      },
       jobs: () => printJobs.map((j) => ({ ...j })),
       rowDarkSpan: async (index, threshold, rowFrac) => {
         const page = lastPrintPages[index]
@@ -2190,6 +2213,8 @@ export function installTestHarness(deps: HarnessDeps): () => void {
       printRootPages: () => document.querySelectorAll('#hew-print-root .hew-print-page').length,
       lastPdf: () => lastPdf,
       lastPdfBytes: () => (lastPdfBytes === null ? null : Array.from(lastPdfBytes)),
+      lastPdfPlan: () => lastPdfPlan,
+      buildPdfFromSpec: async (spec) => Array.from(await buildPdfFromSpec(spec, [])),
     },
 
     startRecording: () => {

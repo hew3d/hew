@@ -65,7 +65,7 @@ modes:
 | `image-import` | A PNG/JPEG placed as a picture: one painted face in a component (the `.skp` image shape) |
 | `softrender` | Headless software rasterizer (`hew.view.snapshot`) |
 | `hlr` | Hidden-line removal + SVG, for vector printing and export |
-| `pdfwrite` | Minimal PDF writer for Save PDF and headless printing |
+| `pdfwrite` | Minimal PDF writer for Save PDF and headless printing; embeds subset Noto fonts when text goes beyond Western European |
 | `api` | The Hew API registry, commands, and codegen |
 | `hew-cli` | Command-line API host: script runner, one-shot dispatch, MCP, `--live` |
 | `wasm-api` | The app's WASM boundary — everything above, exposed to the UI |

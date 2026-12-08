@@ -2393,6 +2393,22 @@ style. Bytes return base64 inline by default, or write to `path` on a
 filesystem-capable host — the same split `hew.view.snapshot` and
 `hew.doc.export` use, for the same reason.
 
+Text in the PDF is Helvetica when every string is Western European. A
+string with a character Helvetica cannot write (Arabic, Cyrillic, Polish
+letters, a fraction such as ⅜) sets the whole PDF in the Noto fonts
+that `hew-cli` carries, and the text stays selectable. Those fonts have
+no Japanese, Hebrew, Chinese, Korean or Thai, and they lack some
+symbols, such as ✓: the headless writer draws text they do not cover as
+empty boxes, where the app draws an image. The result then
+carries `warnings`, `[{"code": "pdf_text_not_drawn", "strings":
+["…"]}]`, in both the inline and the `path` shape; the field is absent
+when there is nothing to report. The one-shot `hew-cli dispatch` also
+prints one line on stderr, with or without `--live`; MCP and `hew-cli
+run` return the field only. Only text drawn in the title block can warn
+(the document name or `title`, and `scale_label`), so only with
+`title_block` on; the PDF's `/Title` metadata never does. The same holds under `--live`: the client
+renders the copy it fetched.
+
 Both commands are `Host`-implemented and headless-renderable, so — like
 `hew.view.snapshot` — the `core` profile grants them even though they
 sit outside `hew.view.*`'s usual app-only rule: `hew.view.line_drawing`

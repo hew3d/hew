@@ -460,6 +460,7 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         };
     }
     print(format_args!("{value}\n"));
+    note_pdf_warnings(&value);
 
     if !read_only && let Err(refusal) = host.save_document(&doc, None, None, None, false) {
         // This command has no save path to pass, so the host's remedy for
@@ -652,6 +653,7 @@ pub fn dispatch_live(
             } else {
                 print(format_args!("{value}\n"));
             }
+            note_pdf_warnings(&value);
             DispatchResult {
                 exit_code: 0,
                 response: Some(value),
@@ -670,6 +672,36 @@ pub fn dispatch_live(
             }
         }
     }
+}
+
+/// The one-shot commands' stderr line for a `hew.print.pdf` reply that
+/// carries `warnings` (docs/design/pdf-fonts.md decision 25), so a person at
+/// a terminal learns that some text is drawn as boxes. One line per reply,
+/// whatever the number of strings; nothing for a reply without warnings.
+/// The reply on stdout is untouched.
+fn note_pdf_warnings(reply: &serde_json::Value) {
+    let Some(warnings) = reply
+        .get("result")
+        .and_then(|r| r.get("warnings"))
+        .and_then(|w| w.as_array())
+    else {
+        return;
+    };
+    let strings: Vec<&str> = warnings
+        .iter()
+        .filter(|w| w.get("code").and_then(|c| c.as_str()) == Some("pdf_text_not_drawn"))
+        .filter_map(|w| w.get("strings").and_then(|s| s.as_array()))
+        .flatten()
+        .filter_map(|s| s.as_str())
+        .collect();
+    if strings.is_empty() {
+        return;
+    }
+    let quoted: Vec<String> = strings.iter().map(|s| format!("{s:?}")).collect();
+    eprintln!(
+        "hew-cli: pdf_text_not_drawn: the PDF has no font for {}, so it shows empty boxes",
+        quoted.join(", ")
+    );
 }
 
 /// Splits a live `hew.doc.save`/`hew.doc.export` envelope into the params

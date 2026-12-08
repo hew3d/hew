@@ -1013,7 +1013,7 @@ agent never sees a tool it cannot call:
 | `hew_query` | Any read-only command and its params. |
 | `hew_describe_scene` | The document tree as a summary tuned for reasoning over. |
 | `hew_snapshot` | Render to PNG, so the agent sees what it built. |
-| `hew_print_pdf` | Print the document to a PDF at an exact scale, tiled and titled like File ▸ Print…. |
+| `hew_print_pdf` | Print the document to a PDF at an exact scale, tiled and titled like Save PDF in File ▸ Print…. |
 | `hew_line_drawing` | A hidden-line SVG, or raw 2D segments, for a camera, a standard view, or a Scene. |
 | `hew_capabilities` | The schema and refusal inventory of every command these tools accept, at run time. |
 

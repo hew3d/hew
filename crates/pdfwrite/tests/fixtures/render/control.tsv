@@ -1,0 +1,22 @@
+# F6's render threshold (docs/design/pdf-fonts.md section 6). Changing the
+# threshold needs the design session.
+#
+# Control: the string below, Noto Sans Regular 20 css px, direction ltr, on a
+# 768 x 96 css px page (8 x 1 in). Chromium prints it to PDF (its own PDF
+# writer, font embedded); `pdftoppm -r 150` rasterizes page 1 to 1200 x 150.
+# Chromium also screenshots the same page at 1200 x 150 (lengths scaled by
+# 150/96, text-rendering: geometricPrecision in both).
+#
+# metric: mean absolute luma difference per pixel (0..255) between the two
+# images, as support::raster::mean_abs_error computes it. Residual error is
+# poppler's antialiasing and a one to two pixel vertical baseline offset;
+# ink extents match horizontally to the pixel.
+#
+# measured: the value on the machine that wrote this file (Chromium
+# headless shell 159 from Playwright 1255, poppler 26.08, Linux). The value
+# was identical on three runs. threshold = 2 * measured.
+string	AVATAR To Wa fi ffi 12:30 Müller Zażółć ⅜ ½ İstanbul Ελληνικά Привет
+dpi	150
+page_css_px	768x96
+measured	4.0476
+threshold	8.0952

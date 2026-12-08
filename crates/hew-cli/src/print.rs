@@ -7,12 +7,12 @@
 use api::print_layout::{
     self as pl, Furniture, FurnitureContext, LayoutInput, Orientation, Paper, RectM,
 };
-use api::{PrintPdfParams, PrintPdfResult, Refusal};
+use api::{PrintPdfParams, PrintPdfResult, PrintPdfWarning, Refusal};
 use headless_render::{
     basis, hlr_error, hlr_section, projected_extent, resolve_view, scene_and_hidden,
 };
 use kernel::{Document, Point3};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Print stroke weights (mm) — the app's `LINE_ART_WEIGHTS_MM`.
 const HARD_MM: f64 = 0.35;
@@ -49,6 +49,7 @@ fn furniture_to_pdf(items: &[Furniture]) -> Vec<pdfwrite::Item> {
                 bold,
                 align,
                 rotate_deg,
+                builtin,
             } => pdfwrite::Item::Text {
                 x: *x,
                 y: *y,
@@ -62,6 +63,7 @@ fn furniture_to_pdf(items: &[Furniture]) -> Vec<pdfwrite::Item> {
                     pl::TextAlign::Right => pdfwrite::Align::Right,
                 },
                 rotate_deg: *rotate_deg,
+                builtin: *builtin,
             },
             Furniture::Rect {
                 x,
@@ -332,15 +334,121 @@ pub fn print_pdf(
             items: items_pdf,
         });
     }
+    let (fonts, warnings) = plan_fonts(&title, &pages, &mut blobs);
     let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
-    let pdf = pdfwrite::build(&pdfwrite::PdfSpec { title, pages }, &refs)
-        .map_err(|e| Refusal::api("save_failed", &e.to_string()))?;
+    let pdf = pdfwrite::build(
+        &pdfwrite::PdfSpec {
+            title,
+            pages,
+            fonts,
+        },
+        &refs,
+    )
+    .map_err(|e| Refusal::api("save_failed", &e.to_string()))?;
     Ok(PrintPdfResult {
         pdf,
         pages: layout.tiles.len(),
         cols: layout.cols,
         rows: layout.rows,
+        warnings,
     })
+}
+
+/// The four Noto files (docs/design/pdf-fonts.md decision 23), embedded by a
+/// path into the app's asset folder. `pdfwrite` carries no fonts of its own.
+const SANS_REGULAR: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../app/src/assets/pdf-fonts/noto-sans/NotoSans-Regular.ttf"
+));
+const SANS_BOLD: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../app/src/assets/pdf-fonts/noto-sans/NotoSans-Bold.ttf"
+));
+const ARABIC_REGULAR: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../app/src/assets/pdf-fonts/noto-sans-arabic/NotoSansArabic-Regular.ttf"
+));
+const ARABIC_BOLD: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../app/src/assets/pdf-fonts/noto-sans-arabic/NotoSansArabic-Bold.ttf"
+));
+
+fn font_file(face: pdfwrite::Face, bold: bool) -> &'static [u8] {
+    match (face, bold) {
+        (pdfwrite::Face::Sans, false) => SANS_REGULAR,
+        (pdfwrite::Face::Sans, true) => SANS_BOLD,
+        (pdfwrite::Face::Arabic, false) => ARABIC_REGULAR,
+        (pdfwrite::Face::Arabic, true) => ARABIC_BOLD,
+    }
+}
+
+/// Decision 24, the headless order of work: plan with no fonts. When no
+/// string needs a font and none is uncovered, the document is built as it
+/// always was (no fonts, byte for byte). Otherwise pass `sans` in the
+/// weights the text items use plus every planned face, plan again, and
+/// report the second plan's uncovered strings as warnings (decision 25).
+/// The font files are appended to `blobs`, which the returned `FontRef`s
+/// index.
+fn plan_fonts(
+    title: &str,
+    pages: &[pdfwrite::PageSpec],
+    blobs: &mut Vec<Vec<u8>>,
+) -> (Vec<pdfwrite::FontRef>, Vec<PrintPdfWarning>) {
+    let mut spec = pdfwrite::PdfSpec {
+        title: title.to_string(),
+        pages: pages.to_vec(),
+        fonts: Vec::new(),
+    };
+    let first = {
+        let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
+        pdfwrite::plan(&spec, &refs)
+    };
+    if first.faces.is_empty() && first.uncovered.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let mut needs: BTreeSet<(pdfwrite::Face, bool)> =
+        first.faces.iter().map(|n| (n.face, n.bold)).collect();
+    for item in pages.iter().flat_map(|p| &p.items) {
+        if let pdfwrite::Item::Text {
+            bold,
+            builtin: false,
+            ..
+        } = item
+        {
+            needs.insert((pdfwrite::Face::Sans, *bold));
+        }
+    }
+    let fonts: Vec<pdfwrite::FontRef> = needs
+        .into_iter()
+        .map(|(face, bold)| {
+            blobs.push(font_file(face, bold).to_vec());
+            pdfwrite::FontRef {
+                face,
+                bold,
+                blob: blobs.len() - 1,
+            }
+        })
+        .collect();
+    spec.fonts = fonts.clone();
+    let second = {
+        let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
+        pdfwrite::plan(&spec, &refs)
+    };
+    let mut strings: Vec<String> = Vec::new();
+    for u in second.uncovered {
+        if !strings.contains(&u.text) {
+            strings.push(u.text);
+        }
+    }
+    let warnings = if strings.is_empty() {
+        Vec::new()
+    } else {
+        vec![PrintPdfWarning {
+            code: "pdf_text_not_drawn".to_string(),
+            strings,
+        }]
+    };
+    (fonts, warnings)
 }
 
 fn push_vector(

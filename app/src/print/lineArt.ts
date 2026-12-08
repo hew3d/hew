@@ -160,7 +160,7 @@ function esc(t: string): string {
 }
 
 // oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS font stack
-const ANNOTATION_FONT_BASE = "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
+export const ANNOTATION_FONT_BASE = "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
 
 /**
  * The SVG for one tile: an image-rect-sized document (mm) whose viewBox is

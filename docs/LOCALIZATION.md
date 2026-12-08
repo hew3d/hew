@@ -231,6 +231,11 @@ replaced.
 Relative times ("2 minutes ago") and absolute dates use the active
 locale's `Intl` formats.
 
+The date on a printed page uses the UI language. The system's region
+sets the format only when its language is the UI language: an English UI
+on a British system prints the day first, and an English UI on a
+Japanese system prints an English date.
+
 ### Keyboard and input methods
 
 Tool shortcuts are letters, as in SketchUp: the letter the keystroke
@@ -303,6 +308,22 @@ Arabic keeps Western digits. No Arabic font is bundled: the interface
 uses the first of IBM Plex Sans Arabic, Cairo, Noto Sans Arabic, and Noto
 Naskh Arabic that is installed, then the system font. The pseudo-locale
 has no right-to-left variant.
+
+## PDF text by script
+
+Save PDF and headless `hew.print.pdf` embed a font only when a document
+has text that the built-in PDF fonts cannot write and a bundled font
+can. All of the document's text then moves from Helvetica to the bundled
+fonts. The font files are in `app/src/assets/pdf-fonts`.
+
+| Script | In a PDF | Font |
+|---|---|---|
+| Latin, Greek, Cyrillic | Selectable text | Helvetica when every string is Western European; otherwise Noto Sans |
+| Arabic | Selectable text | Noto Sans Arabic |
+| Japanese, Hebrew, Chinese, Korean, Thai, and symbols the fonts lack (such as ✓) | Image in the app; empty boxes headless, with a `warnings` entry | None bundled |
+
+Adding a script takes two font files and one row in the face table in
+`crates/pdfwrite`. The Japanese font is chosen when Japanese ships.
 
 ## Native menus
 

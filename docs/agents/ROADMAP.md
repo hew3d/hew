@@ -1731,6 +1731,12 @@ below.
   system's own print dialog (the macOS sheet, the Windows system dialog
   including Microsoft Print to PDF, the Linux GTK dialog, or the
   browser's print dialog)
+- **PDF fonts** (done): when a document has text beyond Western European,
+  `crates/pdfwrite` embeds subset Noto Sans (Noto Sans Arabic for Arabic),
+  so Latin, Greek, Cyrillic and Arabic text prints as written and can be
+  selected and searched. The app draws other scripts, and symbols the
+  fonts lack, as images; headless they print as empty boxes, and `hew.print.pdf` names them in
+  `warnings`. Japanese and Hebrew fonts are not bundled.
 - Pages: Each Scene prints one page or tile set per Scene, from that
   Scene's own camera, hidden set, and section plane, with page numbers
   running across the whole job; a Cut list page appends every part once

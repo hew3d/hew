@@ -66,6 +66,14 @@ Standard mode defaults to As shown; Scaled defaults to Line art — switch eithe
 
 **Save PDF…** skips the OS print system entirely: Hew writes the PDF itself, with the identical pages — vector Line art pages stay vector in the file, not rasterized — and asks where to put it with the ordinary save dialog. It's the surest route to a PDF that measures exactly right, and it's the same code path on desktop, web, and phone. The file is named after the job — "Café table — 1:10.pdf".
 
+Text in a saved PDF is real text in Latin, Greek, Cyrillic, and Arabic: you can select it, search it, and copy it. A part named `Zażółć` or `Привет` prints as written, an Arabic cut list prints joined and right to left, and a fraction such as ⅜ in a scale prints as one character. Any other text — Japanese, Hebrew, Chinese, Korean, Thai, and some symbols, such as ✓ — is drawn into the PDF as a picture that matches the preview. It prints the same; it can't be selected or searched.
+
+A PDF with only Western European text is set in Helvetica. One string beyond that — a Polish name, a ⅜, anything in Greek, Cyrillic, or Arabic — sets the whole document in Noto Sans instead, so the letters match from line to line. Noto Sans is a little wider, and text runs 5 to 10 % longer.
+
+The date on the page follows the language Hew is set to, not the operating system's: English Hew on a Japanese system prints an English date. Your region still sets the format when it shares Hew's language, so British English prints the day first.
+
+None of this changes **Print…**. There the OS draws the text with its own fonts, and every script stays selectable.
+
 If the system print dialog can't be opened for some reason, the dialog says so and offers the browser's print dialog instead.
 
 ## Each Scene and the cut list
@@ -95,5 +103,7 @@ For a laser cutter, a CNC workflow, or any vector tool, **File ▸ Export…** h
 ```
 hew-cli dispatch hew.print.pdf '{"view":"top","scale":1,"paper":"letter","path":"out.pdf"}' --file model.hew
 ```
+
+`hew-cli` has no picture fallback for text. A string its fonts don't cover — Japanese, Hebrew, Chinese, Korean, Thai, and some symbols — prints as empty boxes, and the result lists it under `warnings` with the code `pdf_text_not_drawn`.
 
 See the [Hew API reference](https://github.com/hew3d/hew/blob/main/docs/API_REFERENCE.gen.md) for the full parameter list.

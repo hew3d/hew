@@ -8,9 +8,15 @@
 //!
 //! Scope is exactly what a Hew page needs: images (JPEG passthrough, raw
 //! RGB Flate), stroked line paths with optional dashes and a clip rectangle,
-//! filled/stroked rectangles, and text in Helvetica / Helvetica-Bold
-//! (standard-14 fonts, WinAnsi — no embedding; characters outside WinAnsi
-//! print as `?`). Coordinates in the spec are **millimetres from the page's
+//! filled/stroked rectangles, and text. Text is written in one of two modes
+//! per document (docs/design/pdf-fonts.md). With no fonts in the spec, it is
+//! Helvetica / Helvetica-Bold (standard-14, WinAnsi, no embedding), with
+//! Symbol and ZapfDingbats for arrows and scissors and `?` for anything
+//! else. With fonts in the spec (embedded mode), every text item except a
+//! `builtin` one is shaped from the bundled faces handed in as blobs and
+//! written as subset Type0 fonts, left to right on the page with bidi
+//! resolved under a left-to-right base. Coordinates in the spec are
+//! **millimetres from the page's
 //! top-left corner** — the print layout's own frame — and are converted to
 //! PDF points (bottom-left origin) here, so callers never think about PDF.
 //!
@@ -19,6 +25,41 @@
 //! or ids are written.
 
 use std::fmt::Write as _;
+
+mod embed;
+mod fonts;
+mod outline;
+mod plan;
+
+pub use fonts::{
+    Face, FontRef, Step, builtin_encodable, resolve_context_faces, step_for, string_needs_font,
+};
+
+pub use plan::{FaceNeed, TextPlan, Uncovered, plan};
+
+#[doc(hidden)]
+pub use embed::ShapedPiece;
+
+/// Embedded-mode layout of one string, in visual order, before subsetting
+/// (for tests against the shaping fixtures).
+#[doc(hidden)]
+pub fn shape_pieces(
+    text: &str,
+    bold: bool,
+    fonts: &[FontRef],
+    blobs: &[&[u8]],
+) -> Result<Vec<ShapedPiece>, PdfError> {
+    Ok(embed::Embedder::new(fonts, blobs)?.shaped_pieces(text, bold))
+}
+
+/// While `true`, every mark (a shaped glyph that carries no text) is
+/// written as a text glyph, as when its outline cannot be read, instead of a
+/// filled path (docs/design/pdf-fonts.md decision 14). Process-global; for
+/// the raster oracle that compares the two.
+#[doc(hidden)]
+pub fn set_force_mark_text_fallback(on: bool) {
+    embed::set_force_mark_text(on);
+}
 
 pub const PT_PER_MM: f64 = 72.0 / 25.4;
 
@@ -66,6 +107,8 @@ pub enum Item {
     /// Text at (x, baseline y) mm. `rotate_deg` turns the run clockwise on
     /// the page about the anchor (90 = reads top-to-bottom, glyph tops to
     /// the right — CSS `writing-mode: vertical-rl`); 0 for ordinary text.
+    /// A `builtin` item is always written in the standard-14 fonts, also in
+    /// embedded mode (the "HEW" mark).
     Text {
         x: f64,
         y: f64,
@@ -75,6 +118,26 @@ pub enum Item {
         gray: f64,
         align: Align,
         rotate_deg: f64,
+        builtin: bool,
+    },
+    /// A string drawn as an image (decision 20): a box `w_mm` wide that runs
+    /// `ascent_mm` above the baseline to `descent_mm` below it, anchored on
+    /// the baseline at (`x_mm`, `y_mm`) per `align` and turned clockwise
+    /// about the anchor by `rotate_deg`, exactly as `Text` is. It is filled
+    /// with `gray` under an 8-bit alpha `/SMask` made from blob `blob`, which
+    /// is `px_w * px_h` bytes, top row first. Empty alpha draws nothing.
+    Mask {
+        x_mm: f64,
+        y_mm: f64,
+        align: Align,
+        rotate_deg: f64,
+        w_mm: f64,
+        ascent_mm: f64,
+        descent_mm: f64,
+        blob: usize,
+        px_w: u32,
+        px_h: u32,
+        gray: f64,
     },
     /// A rectangle: stroked (`stroke_mm`), filled (`fill_gray`), or both.
     Rect {
@@ -96,6 +159,9 @@ pub struct PageSpec {
 pub struct PdfSpec {
     pub title: String,
     pub pages: Vec<PageSpec>,
+    /// Embedded font files, indexing `build`'s `blobs`. Empty: today's
+    /// standard-14 output, byte for byte. Not empty: embedded mode.
+    pub fonts: Vec<FontRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +174,15 @@ pub enum PdfError {
         expected: usize,
         actual: usize,
     },
+    /// A mask whose blob length is not `px_w*px_h`.
+    BadMaskLength {
+        index: usize,
+        expected: usize,
+        actual: usize,
+    },
     NoPages,
+    /// A font blob that is not a usable TrueType font.
+    BadFont(usize),
 }
 
 impl std::fmt::Display for PdfError {
@@ -123,7 +197,16 @@ impl std::fmt::Display for PdfError {
                 f,
                 "pdf: rgb blob {index} has {actual} bytes, expected {expected}"
             ),
+            PdfError::BadMaskLength {
+                index,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "pdf: mask blob {index} has {actual} bytes, expected {expected}"
+            ),
             PdfError::NoPages => write!(f, "pdf: no pages"),
+            PdfError::BadFont(i) => write!(f, "pdf: font blob {i} is not a usable TrueType font"),
         }
     }
 }
@@ -140,6 +223,18 @@ fn fmt(v: f64) -> String {
         "0".to_string()
     } else {
         s
+    }
+}
+
+/// A number with up to nine decimals, for a `cm` in font units, where a
+/// unit is a small fraction of a point.
+fn fine(v: f64) -> String {
+    let s = format!("{v:.9}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" || s.is_empty() {
+        "0".to_string()
+    } else {
+        s.to_string()
     }
 }
 
@@ -210,7 +305,8 @@ fn substitute(c: char) -> Option<&'static str> {
 /// (Used for the document title, where only one font applies.)
 fn encode_text(text: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
-    for c in text.chars() {
+    // Default-ignorable characters draw nothing and take no width.
+    for c in text.chars().filter(|&c| !fonts::is_ignorable(c)) {
         if let Some(b) = winansi(c) {
             out.push(b);
         } else if let Some(s) = substitute(c) {
@@ -218,6 +314,19 @@ fn encode_text(text: &str) -> Vec<u8> {
         } else {
             out.push(b'?');
         }
+    }
+    out
+}
+
+/// Decision 17: an info string as today's WinAnsi bytes when every
+/// character has a WinAnsi code, else UTF-16BE with a byte-order mark.
+fn encode_info(text: &str) -> Vec<u8> {
+    if text.chars().all(|c| winansi(c).is_some()) {
+        return encode_text(text);
+    }
+    let mut out = vec![0xFE, 0xFF];
+    for u in text.encode_utf16() {
+        out.extend_from_slice(&u.to_be_bytes());
     }
     out
 }
@@ -280,7 +389,7 @@ struct Run {
 
 /// Split text into font runs: WinAnsi in Helvetica(-Bold), arrows/primes in
 /// Symbol, scissors in ZapfDingbats, readable ASCII stand-ins for anything
-/// else those three lack, `?` last.
+/// else those three lack, `?` last. Default-ignorable characters are dropped.
 fn encode_runs(text: &str, bold: bool) -> Vec<Run> {
     let base = if bold { Font::Bold } else { Font::Regular };
     let table = if bold {
@@ -308,7 +417,8 @@ fn encode_runs(text: &str, bold: bool) -> Vec<Run> {
             width_units: width,
         });
     };
-    for c in text.chars() {
+    // Default-ignorable characters draw nothing and take no width.
+    for c in text.chars().filter(|&c| !fonts::is_ignorable(c)) {
         if let Some(b) = winansi(c) {
             push(base, &[b], base_width(b));
         } else if let Some((code, w)) = symbol_glyph(c) {
@@ -352,6 +462,23 @@ pub fn text_width_mm(text: &str, size_mm: f64, bold: bool) -> f64 {
         * size_mm
 }
 
+/// A text item's string as both writers and `plan` read it: U+0009 to
+/// U+000D, U+0085, U+2028 and U+2029 become a space, and every other
+/// control character (Cc) is removed. Runs of spaces stay.
+pub(crate) fn clean_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.chars().any(char::is_control) && !text.contains(['\u{2028}', '\u{2029}']) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    text.chars()
+        .filter_map(|c| match c {
+            '\u{9}'..='\u{D}' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect::<String>()
+        .into()
+}
+
 fn pdf_string(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() + 2);
     s.push('(');
@@ -388,6 +515,7 @@ fn build_page(
     blobs: &[&[u8]],
     image_objects: &mut Vec<(usize, Vec<u8>, String)>,
     next_obj: &mut usize,
+    mut emb: Option<&mut embed::Embedder<'_>>,
 ) -> Result<PageBuild, PdfError> {
     let h = page.h_mm * PT_PER_MM;
     let pt = |mm: f64| mm * PT_PER_MM;
@@ -449,6 +577,77 @@ fn build_page(
                     fmt(pt(rect.h)),
                     fmt(px(rect.x)),
                     fmt(py(rect.y + rect.h)),
+                    name
+                );
+            }
+            Item::Mask {
+                x_mm,
+                y_mm,
+                align,
+                rotate_deg,
+                w_mm,
+                ascent_mm,
+                descent_mm,
+                blob,
+                px_w,
+                px_h,
+                gray,
+            } => {
+                let alpha = *blobs.get(*blob).ok_or(PdfError::MissingBlob(*blob))?;
+                let expected = (*px_w as u64)
+                    .checked_mul(*px_h as u64)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(usize::MAX);
+                if alpha.len() != expected {
+                    return Err(PdfError::BadMaskLength {
+                        index: *blob,
+                        expected,
+                        actual: alpha.len(),
+                    });
+                }
+                if expected == 0 {
+                    continue;
+                }
+                // Object numbers: the gray image, then its alpha image.
+                let img_obj = *next_obj;
+                let mask_obj = img_obj + 1;
+                *next_obj += 2;
+                let name = format!("Im{img_obj}");
+                let level = (gray.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let fill = vec![level; expected];
+                let dict = |extra: &str| {
+                    format!(
+                        "/Type /XObject /Subtype /Image /Width {px_w} /Height {px_h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode{extra}"
+                    )
+                };
+                image_objects.push((
+                    img_obj,
+                    deflate(&fill),
+                    dict(&format!(" /SMask {mask_obj} 0 R")),
+                ));
+                image_objects.push((mask_obj, deflate(alpha), dict("")));
+                xobjects.push((name.clone(), img_obj));
+                let shift = match align {
+                    Align::Left => 0.0,
+                    Align::Center => w_mm / 2.0,
+                    Align::Right => *w_mm,
+                };
+                // Same screen-space rotation as Text: baseline direction
+                // (cos r, -sin r) in PDF space, glyph-up (sin r, cos r).
+                let (sr, cr) = rotate_deg.to_radians().sin_cos();
+                let x0 = x_mm - shift * cr;
+                let y0 = y_mm - shift * sr;
+                let (w_pt, h_pt) = (pt(*w_mm), pt(ascent_mm + descent_mm));
+                let d_pt = pt(*descent_mm);
+                let _ = writeln!(
+                    c,
+                    "q {} {} {} {} {} {} cm /{} Do Q",
+                    fmt(w_pt * cr),
+                    fmt(-w_pt * sr),
+                    fmt(h_pt * sr),
+                    fmt(h_pt * cr),
+                    fmt(px(x0) - d_pt * sr),
+                    fmt(py(y0) - d_pt * cr),
                     name
                 );
             }
@@ -542,37 +741,50 @@ fn build_page(
                 gray,
                 align,
                 rotate_deg,
+                builtin,
             } => {
-                let runs = encode_runs(text, *bold);
-                if runs.iter().all(|r| r.bytes.is_empty()) {
-                    continue;
-                }
-                let width_mm = runs.iter().map(|r| r.width_units).sum::<f64>() / 1000.0 * size_mm;
+                let text = &*clean_text(text);
+                let embedded = emb.as_deref_mut().filter(|_| !*builtin);
+                // Decision 14: marks drawn as paths, and their font units.
+                let mut marks = (String::new(), 1000.0);
+                let (shown, width_mm) = if let Some(e) = embedded {
+                    // Decision 12: shaped, in visual order, advances summed.
+                    let Some(laid) = e.layout(text, pt(*size_mm), *bold) else {
+                        continue;
+                    };
+                    marks = (laid.marks, laid.units_per_em);
+                    (laid.shown, laid.width_mm)
+                } else {
+                    let runs = encode_runs(text, *bold);
+                    if runs.iter().all(|r| r.bytes.is_empty()) {
+                        continue;
+                    }
+                    let width_mm =
+                        runs.iter().map(|r| r.width_units).sum::<f64>() / 1000.0 * size_mm;
+                    let size_pt = fmt(pt(*size_mm));
+                    let mut shown = String::new();
+                    for r in &runs {
+                        let _ = write!(
+                            shown,
+                            " /{} {} Tf {} Tj",
+                            r.font.resource(),
+                            size_pt,
+                            pdf_string(&r.bytes)
+                        );
+                    }
+                    (shown, width_mm)
+                };
                 let shift = match align {
                     Align::Left => 0.0,
                     Align::Center => width_mm / 2.0,
                     Align::Right => width_mm,
                 };
-                let size_pt = fmt(pt(*size_mm));
-                let mut shown = String::new();
-                for r in &runs {
-                    let _ = write!(
-                        shown,
-                        " /{} {} Tf {} Tj",
-                        r.font.resource(),
-                        size_pt,
-                        pdf_string(&r.bytes)
-                    );
-                }
-                if rotate_deg.abs() < 1e-9 {
-                    let _ = writeln!(
-                        c,
-                        "BT {} g {} {} Td{} ET",
-                        gray_str(*gray),
-                        fmt(px(x - shift)),
-                        fmt(py(*y)),
-                        shown
-                    );
+                // The text matrix's linear part and origin, for the marks.
+                let k = pt(*size_mm) / marks.1;
+                let (linear, origin) = if rotate_deg.abs() < 1e-9 {
+                    let origin = format!("{} {}", fmt(px(x - shift)), fmt(py(*y)));
+                    let _ = writeln!(c, "BT {} g {origin} Td{} ET", gray_str(*gray), shown);
+                    ([1.0, 0.0, 0.0, 1.0], origin)
                 } else {
                     // Screen-space rotation (y down, clockwise positive) →
                     // PDF text matrix (y up): baseline direction (cos r,
@@ -582,18 +794,26 @@ fn build_page(
                     let (sr, cr) = r.sin_cos();
                     let x0 = x - shift * cr;
                     let y0 = y - shift * sr;
+                    let origin = format!("{} {}", fmt(px(x0)), fmt(py(y0)));
                     let _ = writeln!(
                         c,
-                        "BT {} g {} {} {} {} {} {} Tm{} ET",
+                        "BT {} g {} {} {} {} {origin} Tm{} ET",
                         gray_str(*gray),
                         fmt(cr),
                         fmt(-sr),
                         fmt(sr),
                         fmt(cr),
-                        fmt(px(x0)),
-                        fmt(py(y0)),
                         shown
                     );
+                    ([cr, -sr, sr, cr], origin)
+                };
+                if !marks.0.is_empty() {
+                    // After the item's `ET`: one block in font units.
+                    let _ = write!(c, "q {} g", gray_str(*gray));
+                    for v in linear {
+                        let _ = write!(c, " {}", fine(v * k));
+                    }
+                    let _ = write!(c, " {origin} cm\n{}Q\n", marks.0);
                 }
             }
         }
@@ -605,26 +825,42 @@ fn build_page(
 }
 
 /// Build the PDF bytes. `blobs[i]` backs `Item::Jpeg`/`Item::Rgb` with
-/// `data == i`.
+/// `data == i`, and the font files `spec.fonts` names.
 pub fn build(spec: &PdfSpec, blobs: &[&[u8]]) -> Result<Vec<u8>, PdfError> {
     if spec.pages.is_empty() {
         return Err(PdfError::NoPages);
     }
     // Object numbering: 1 catalog, 2 pages, 3 info, 4 Helvetica, 5 Helvetica-Bold,
     // 6 Symbol, 7 ZapfDingbats, then per page: page object, content stream,
-    // then image objects.
+    // then image objects; in embedded mode, the font objects last.
     let mut objects: Vec<(usize, Vec<u8>)> = Vec::new(); // (obj number, full body incl. "N 0 obj ... endobj")
     let mut next_obj = 8usize;
     let mut page_obj_numbers: Vec<usize> = Vec::new();
 
-    let mut page_bodies: Vec<(usize, Vec<u8>)> = Vec::new();
+    // Embedded mode (decision 15) lays out every page first, so the fonts
+    // can be subset and numbered before any page dictionary is written.
+    let mut emb = if spec.fonts.is_empty() {
+        None
+    } else {
+        Some(embed::Embedder::new(&spec.fonts, blobs)?)
+    };
+    let mut built_pages = Vec::with_capacity(spec.pages.len());
     for page in &spec.pages {
         let page_obj = next_obj;
         next_obj += 1;
         let content_obj = next_obj;
         next_obj += 1;
         let mut image_objects: Vec<(usize, Vec<u8>, String)> = Vec::new();
-        let built = build_page(page, blobs, &mut image_objects, &mut next_obj)?;
+        let built = build_page(page, blobs, &mut image_objects, &mut next_obj, emb.as_mut())?;
+        built_pages.push((page, page_obj, content_obj, built, image_objects));
+    }
+    let (embedded_fonts, font_bodies) = match emb {
+        Some(e) => e.finish(&mut next_obj)?,
+        None => (String::new(), Vec::new()),
+    };
+
+    let mut page_bodies: Vec<(usize, Vec<u8>)> = Vec::new();
+    for (page, page_obj, content_obj, built, image_objects) in built_pages {
         let compressed = deflate(built.content.as_bytes());
         let mut xo = String::new();
         for (name, num) in &built.xobjects {
@@ -633,7 +869,7 @@ pub fn build(spec: &PdfSpec, blobs: &[&[u8]]) -> Result<Vec<u8>, PdfError> {
         let w_pt = fmt(page.w_mm * PT_PER_MM);
         let h_pt = fmt(page.h_mm * PT_PER_MM);
         let page_dict = format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w_pt} {h_pt}] /Contents {content_obj} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R >> /XObject << {xo}>> /ProcSet [/PDF /Text /ImageC] >> >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w_pt} {h_pt}] /Contents {content_obj} 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R{embedded_fonts} >> /XObject << {xo}>> /ProcSet [/PDF /Text /ImageC] >> >>"
         );
         page_bodies.push((page_obj, obj_body(page_obj, page_dict.as_bytes(), None)));
         page_bodies.push((
@@ -656,6 +892,7 @@ pub fn build(spec: &PdfSpec, blobs: &[&[u8]]) -> Result<Vec<u8>, PdfError> {
         }
         page_obj_numbers.push(page_obj);
     }
+    page_bodies.extend(font_bodies);
 
     let kids: Vec<String> = page_obj_numbers
         .iter()
@@ -675,7 +912,7 @@ pub fn build(spec: &PdfSpec, blobs: &[&[u8]]) -> Result<Vec<u8>, PdfError> {
             None,
         ),
     ));
-    let title = pdf_string(&encode_text(&spec.title));
+    let title = pdf_string(&encode_info(&spec.title));
     objects.push((
         3,
         obj_body(
@@ -762,6 +999,7 @@ mod tests {
                 h_mm: 279.4,
                 items,
             }],
+            fonts: Vec::new(),
         }
     }
 
@@ -800,6 +1038,7 @@ mod tests {
                 gray: 0.0,
                 align: Align::Center,
                 rotate_deg: 0.0,
+                builtin: false,
             },
         ]);
         let a = build(&spec, &[]).unwrap();
@@ -810,6 +1049,9 @@ mod tests {
         assert!(text.contains("/Type /Catalog"));
         assert!(text.contains("/MediaBox [0 0 612 792]"));
         assert!(text.contains("/Count 1"));
+        // The title holds → , so it is UTF-16BE with a byte-order mark
+        // (decision 17), escaped as octal by `pdf_string`.
+        assert!(text.contains("/Title (\\376\\377\\000T\\000e"), "title");
         assert!(text.ends_with("%%EOF\n"));
         // xref offsets are BYTE offsets that land on "N 0 obj" (the lossy
         // string above is only for the ASCII checks — streams are binary).
@@ -875,8 +1117,17 @@ mod tests {
     #[test]
     fn text_encodes_winansi_with_substitutions() {
         assert_eq!(encode_text("½ × é"), vec![0xBD, b' ', 0xD7, b' ', 0xE9]);
-        assert_eq!(encode_text("→ B3"), b"-> B3".to_vec());
-        assert_eq!(encode_text("日本"), b"??".to_vec());
+        // Decision 17: an info string with a character WinAnsi lacks is
+        // UTF-16BE with a byte-order mark; an all-WinAnsi one is as before.
+        assert_eq!(
+            encode_info("→ B3"),
+            vec![0xFE, 0xFF, 0x21, 0x92, 0, b' ', 0, b'B', 0, b'3']
+        );
+        assert_eq!(
+            encode_info("日本"),
+            vec![0xFE, 0xFF, 0x65, 0xE5, 0x67, 0x2C]
+        );
+        assert_eq!(encode_info("½ × é"), encode_text("½ × é"));
         // Furniture runs: arrows go to Symbol, scissors to ZapfDingbats,
         // the rest stays Helvetica; adjacent same-font chars merge.
         let runs = encode_runs("→ B3", false);
@@ -972,6 +1223,7 @@ mod tests {
                             gray: 0.0,
                             align: Align::Center,
                             rotate_deg: 0.0,
+                            builtin: false,
                         },
                         Item::Text {
                             x: 12.7,
@@ -982,6 +1234,7 @@ mod tests {
                             gray: 0.35,
                             align: Align::Left,
                             rotate_deg: 0.0,
+                            builtin: false,
                         },
                     ],
                 },
@@ -997,9 +1250,11 @@ mod tests {
                         gray: 0.0,
                         align: Align::Center,
                         rotate_deg: 0.0,
+                        builtin: false,
                     }],
                 },
             ],
+            fonts: Vec::new(),
         };
         std::fs::write(path, build(&spec, &[&rgb]).unwrap()).unwrap();
     }

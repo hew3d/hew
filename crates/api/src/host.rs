@@ -263,6 +263,19 @@ pub struct PrintPdfResult {
     pub pages: usize,
     pub cols: usize,
     pub rows: usize,
+    /// Things the PDF does not say right (docs/design/pdf-fonts.md
+    /// decision 25). Empty for a clean print; the command's JSON result
+    /// leaves the field out then.
+    pub warnings: Vec<PrintPdfWarning>,
+}
+
+/// One kind of trouble in a printed PDF, with the strings it concerns.
+/// `code` today is `pdf_text_not_drawn`: the strings have a character no
+/// embedded font draws, so the PDF shows empty boxes for them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrintPdfWarning {
+    pub code: String,
+    pub strings: Vec<String>,
 }
 
 /// The camera `hew.view.camera` sets — the SAME vocabulary

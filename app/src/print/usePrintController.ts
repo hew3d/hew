@@ -24,6 +24,8 @@ import type { PrintHost } from './printHost'
 import { getPrintPrefs, setPrintPrefs, type PrintPrefs } from '../settings/print'
 import { getLengthUnit, type LengthFormat } from '../settings/units'
 import { regionFromLocale } from '../shop/localeUnits'
+import { intlLocale } from '../i18n/format'
+import { todayText } from './todayText'
 import { defaultPaperForRegion } from './paper'
 
 export interface PrintControllerProps {
@@ -219,14 +221,6 @@ function seededPrefs(): PrintPrefs {
   return next
 }
 
-function todayText(): string {
-  try {
-    return new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-  } catch {
-    return new Date().toISOString().slice(0, 10)
-  }
-}
-
 function switchModeOpts(o: PrintOptions, mode: PrintOptions['mode']): PrintOptions {
   if (o.mode === mode) return o
   const prefs = getPrintPrefs()
@@ -288,6 +282,30 @@ function selectionName(scene: WasmScene | null, sel: { objects: bigint[]; instan
 export function modeForcesBitmap(api: { getRenderMode?: () => RenderMode }): boolean {
   const mode = api.getRenderMode?.()
   return mode !== undefined && mode !== 'shaded'
+}
+
+/**
+ * The plan context. The date is read afresh each time the context
+ * recomputes, as it always was, and the UI language is one of the
+ * dependencies (docs/design/pdf-fonts.md decision 26).
+ */
+export function usePlanContext({
+  documentName,
+  sceneName,
+  unitFormat,
+  selectionName,
+  uiLocale,
+}: Omit<PrintPlanContext, 'dateText' | 'selectionName'> & { selectionName: string | null; uiLocale: string }): PrintPlanContext {
+  return useMemo<PrintPlanContext>(
+    () => ({
+      documentName,
+      sceneName,
+      unitFormat,
+      dateText: todayText(new Date(), uiLocale, typeof navigator === 'undefined' ? [] : navigator.languages),
+      selectionName,
+    }),
+    [documentName, sceneName, unitFormat, selectionName, uiLocale],
+  )
 }
 
 export function usePrintController({ getViewportApi, getScene, getScenes, documentName, sceneName, printHost, savePdf, onPagesReady, compact = false }: PrintControllerProps): PrintController {
@@ -352,10 +370,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   }, [api])
   const selName = useMemo(() => selectionName(getScene(), selection), [getScene, selection])
 
-  const ctx = useMemo<PrintPlanContext>(
-    () => ({ documentName, sceneName, unitFormat: format, dateText: todayText(), selectionName: selName }),
-    [documentName, sceneName, format, selName],
-  )
+  const ctx = usePlanContext({ documentName, sceneName, unitFormat: format, selectionName: selName, uiLocale: intlLocale() })
 
   const setOpts = useCallback((update: (o: PrintOptions) => PrintOptions) => {
     // While pages are rendering the job is frozen: an option change would

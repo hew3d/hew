@@ -1611,23 +1611,85 @@ impl GhostMeshJs {
 /// Save PDF…). `spec_json` is `{title, pages: [{w_mm, h_mm, items: [...]}]}`
 /// with items `{kind: "jpeg"|"rgb", data: <blob index>, w, h, rect: {x,y,w,h}}`,
 /// `{kind: "path", segs: [[ax,ay,bx,by],…], width_mm, dash?: [..], gray, clip?: rect}`,
-/// `{kind: "text", x, y, size_mm, bold, text, gray, align: "left"|"center"|"right"}`,
+/// `{kind: "text", x, y, size_mm, bold, text, gray, align: "left"|"center"|"right",
+/// rotate?: degrees, builtin?: bool}` (a `builtin` item stays in the
+/// standard-14 fonts in embedded mode),
+/// `{kind: "mask", x, y, align, rotate, w, ascent, descent, blob, px_w, px_h, gray}`
+/// (a string drawn as an 8-bit alpha image: `blob` is `px_w * px_h` bytes),
 /// `{kind: "rect", rect, stroke_mm?, fill_gray?, gray}` — every length in
 /// millimetres from the page's top-left. `blobs` is an array of Uint8Array
-/// (JPEG bytes or raw RGB rows) indexed by `data`. Returns the PDF bytes.
+/// (JPEG bytes or raw RGB rows) indexed by `data`. A top-level
+/// `fonts: [{face: "sans"|"arabic", bold, blob: <blob index>}]` (font files
+/// in `blobs`) switches the document to embedded fonts
+/// (docs/design/pdf-fonts.md). Returns the PDF bytes.
 #[wasm_bindgen]
 pub fn build_pdf(spec_json: &str, blobs: js_sys::Array) -> Result<Vec<u8>, JsError> {
     let v: serde_json::Value =
         serde_json::from_str(spec_json).map_err(|e| JsError::new(&format!("BadPdfSpec: {e}")))?;
     let spec = parse_pdf_spec(&v).map_err(|m| JsError::new(&format!("BadPdfSpec: {m}")))?;
-    let mut owned: Vec<Vec<u8>> = Vec::with_capacity(blobs.length() as usize);
-    for i in 0..blobs.length() {
-        let item = blobs.get(i);
-        let arr = Uint8Array::new(&item);
-        owned.push(arr.to_vec());
-    }
+    let owned = pdf_blobs(&blobs);
     let refs: Vec<&[u8]> = owned.iter().map(|b| b.as_slice()).collect();
     pdfwrite::build(&spec, &refs).map_err(|e| JsError::new(&format!("BadPdfSpec: {e}")))
+}
+
+fn pdf_blobs(blobs: &js_sys::Array) -> Vec<Vec<u8>> {
+    (0..blobs.length())
+        .map(|i| Uint8Array::new(&blobs.get(i)).to_vec())
+        .collect()
+}
+
+/// Plan the text of a PDF spec (docs/design/pdf-fonts.md decision 18): the
+/// font faces it needs and the text items no font can draw. Takes the same
+/// `spec_json` and `blobs` as `build_pdf`. Returns
+/// `{"faces":[{"face":"sans","bold":false}],"uncovered":[{"page":0,"item":3,"text":"…"}]}`.
+#[wasm_bindgen]
+pub fn pdf_text_plan(spec_json: &str, blobs: js_sys::Array) -> Result<String, JsError> {
+    let v: serde_json::Value =
+        serde_json::from_str(spec_json).map_err(|e| JsError::new(&format!("BadPdfSpec: {e}")))?;
+    let spec = parse_pdf_spec(&v).map_err(|m| JsError::new(&format!("BadPdfSpec: {m}")))?;
+    let owned = pdf_blobs(&blobs);
+    let refs: Vec<&[u8]> = owned.iter().map(|b| b.as_slice()).collect();
+    Ok(text_plan_json(&pdfwrite::plan(&spec, &refs)))
+}
+
+fn text_plan_json(p: &pdfwrite::TextPlan) -> String {
+    serde_json::json!({
+        "faces": p.faces.iter()
+            .map(|n| serde_json::json!({"face": n.face.name(), "bold": n.bold}))
+            .collect::<Vec<_>>(),
+        "uncovered": p.uncovered.iter()
+            .map(|u| serde_json::json!({"page": u.page, "item": u.item, "text": u.text}))
+            .collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+fn parse_pdf_fonts(v: &serde_json::Value) -> Result<Vec<pdfwrite::FontRef>, String> {
+    let Some(arr) = v.as_array() else {
+        return if v.is_null() {
+            Ok(Vec::new())
+        } else {
+            Err("fonts must be an array".to_string())
+        };
+    };
+    arr.iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let face = f["face"]
+                .as_str()
+                .and_then(pdfwrite::Face::from_name)
+                .ok_or_else(|| format!("fonts[{i}]: face must be \"sans\" or \"arabic\""))?;
+            let blob = f["blob"]
+                .as_u64()
+                .ok_or_else(|| format!("fonts[{i}]: blob must be a blob index"))?
+                as usize;
+            Ok(pdfwrite::FontRef {
+                face,
+                bold: f["bold"].as_bool().unwrap_or(false),
+                blob,
+            })
+        })
+        .collect()
 }
 
 fn parse_pdf_rect(v: &serde_json::Value) -> Result<pdfwrite::Rect, String> {
@@ -1729,6 +1791,24 @@ fn parse_pdf_spec(v: &serde_json::Value) -> Result<pdfwrite::PdfSpec, String> {
                         _ => pdfwrite::Align::Left,
                     },
                     rotate_deg: it["rotate"].as_f64().unwrap_or(0.0),
+                    builtin: it["builtin"].as_bool().unwrap_or(false),
+                },
+                Some("mask") => pdfwrite::Item::Mask {
+                    x_mm: num("x")?,
+                    y_mm: num("y")?,
+                    align: match it["align"].as_str() {
+                        Some("center") => pdfwrite::Align::Center,
+                        Some("right") => pdfwrite::Align::Right,
+                        _ => pdfwrite::Align::Left,
+                    },
+                    rotate_deg: it["rotate"].as_f64().unwrap_or(0.0),
+                    w_mm: num("w")?,
+                    ascent_mm: num("ascent")?,
+                    descent_mm: num("descent")?,
+                    blob: it["blob"].as_u64().ok_or_else(|| format!("{ctx}: blob"))? as usize,
+                    px_w: it["px_w"].as_u64().ok_or_else(|| format!("{ctx}: px_w"))? as u32,
+                    px_h: it["px_h"].as_u64().ok_or_else(|| format!("{ctx}: px_h"))? as u32,
+                    gray: it["gray"].as_f64().unwrap_or(0.0),
                 },
                 Some("rect") => pdfwrite::Item::Rect {
                     rect: parse_pdf_rect(&it["rect"])?,
@@ -1742,7 +1822,11 @@ fn parse_pdf_spec(v: &serde_json::Value) -> Result<pdfwrite::PdfSpec, String> {
         }
         pages.push(pdfwrite::PageSpec { w_mm, h_mm, items });
     }
-    Ok(pdfwrite::PdfSpec { title, pages })
+    Ok(pdfwrite::PdfSpec {
+        title,
+        pages,
+        fonts: parse_pdf_fonts(&v["fonts"])?,
+    })
 }
 
 /// A hidden-line drawing of the live document (docs/design/printing.md §7b):
@@ -32541,5 +32625,60 @@ mod imported_mark_tests {
             let reloaded = kernel::Document::load(&out).unwrap();
             assert_eq!(note_in(&reloaded), Some(remote_note_json(edited)));
         }
+    }
+}
+
+#[cfg(test)]
+mod pdf_plan_tests {
+    use super::{parse_pdf_spec, text_plan_json};
+
+    fn spec(json: &str) -> pdfwrite::PdfSpec {
+        parse_pdf_spec(&serde_json::from_str(json).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn fonts_and_builtin_keys_parse() {
+        let s = spec(
+            r#"{"pages":[{"w_mm":10,"h_mm":10,"items":[
+                {"kind":"text","x":1,"y":2,"size_mm":3,"text":"HEW","builtin":true},
+                {"kind":"text","x":1,"y":2,"size_mm":3,"text":"Leg"}]}],
+               "fonts":[{"face":"sans","bold":true,"blob":2},{"face":"arabic","blob":0}]}"#,
+        );
+        assert_eq!(s.fonts.len(), 2);
+        assert_eq!(s.fonts[0].face, pdfwrite::Face::Sans);
+        assert!(s.fonts[0].bold);
+        assert_eq!(s.fonts[0].blob, 2);
+        assert!(!s.fonts[1].bold);
+        let builtin = |i: usize| match &s.pages[0].items[i] {
+            pdfwrite::Item::Text { builtin, .. } => *builtin,
+            _ => unreachable!(),
+        };
+        assert!(builtin(0));
+        assert!(!builtin(1));
+    }
+
+    #[test]
+    fn bad_fonts_are_errors() {
+        let bad = |fonts: &str| {
+            let v: serde_json::Value =
+                serde_json::from_str(&format!(r#"{{"pages":[],"fonts":{fonts}}}"#)).unwrap();
+            parse_pdf_spec(&v).is_err()
+        };
+        assert!(bad(r#"[{"face":"serif","blob":0}]"#));
+        assert!(bad(r#"[{"face":"sans"}]"#));
+        assert!(bad(r#"{"face":"sans"}"#));
+    }
+
+    #[test]
+    fn plan_serializes_as_documented() {
+        let s = spec(
+            r#"{"pages":[{"w_mm":10,"h_mm":10,"items":[
+                {"kind":"text","x":1,"y":2,"size_mm":3,"text":"a"},
+                {"kind":"text","x":1,"y":2,"size_mm":3,"text":"日本語"}]}]}"#,
+        );
+        assert_eq!(
+            text_plan_json(&pdfwrite::plan(&s, &[])),
+            r#"{"faces":[],"uncovered":[{"item":1,"page":0,"text":"日本語"}]}"#
+        );
     }
 }

@@ -6,8 +6,16 @@ license.workspace = true
 
 # A small PDF 1.4 writer for Hew's own "Save PDF…" and the headless
 # `hew.print.pdf` (docs/design/printing.md §9b): pages of JPEG/RGB images,
-# stroked paths, and Helvetica text. Bytes in, bytes out; no I/O. The one
-# dependency is a pure-Rust DEFLATE (content streams and raw RGB images are
-# Flate-encoded); JPEG passes through as DCTDecode.
+# stroked paths, and text in the standard-14 fonts or in embedded, subset
+# TrueType faces handed in by the caller (docs/design/pdf-fonts.md). Bytes
+# in, bytes out; no I/O. miniz_oxide is a pure-Rust DEFLATE (content
+# streams, raw RGB images and font files are Flate-encoded); JPEG passes
+# through as DCTDecode. harfrust shapes, subsetter subsets, unicode-bidi
+# and unicode-script split text into runs. The pre-1.0 crates are pinned
+# exactly.
 [dependencies]
 miniz_oxide = "0.9"
+harfrust = { version = "=0.16.2", default-features = false, features = ["std"] }
+subsetter = { version = "=0.2.6", default-features = false }
+unicode-bidi = "=0.3.18"
+unicode-script = "=0.5.9"

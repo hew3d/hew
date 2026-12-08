@@ -1,0 +1,18 @@
+# The raster oracle for marks drawn as paths (decision 14 of
+# docs/design/pdf-fonts.md, design answers 4), tests/mark_raster.rs.
+#
+# Every Arabic fixture string in both weights, the leading-mark string and
+# one item rotated 90 degrees are built twice: marks as filled paths (the
+# real output) and with the writer forced to emit every mark as a text glyph
+# (`pdfwrite::set_force_mark_text_fallback(true)`, a #[doc(hidden)] switch).
+# `pdftoppm -gray -r 600` rasterizes page 1 of each. Every pixel of one
+# image must lie within the min-to-max range of the (2n+1) x (2n+1)
+# neighborhood of the same pixel in the other, tested both ways round.
+#
+# neighborhood is n: 2 means 5 x 5. A 3 x 3 window is too narrow because
+# path fills and glyph rendering differ by small amounts at the edges of the
+# same mark. That rasterization difference does not grow with dpi; it was
+# checked up to 2400 dpi, so the window is not widened to hide a resolution
+# problem.
+dpi	600
+neighborhood	2
