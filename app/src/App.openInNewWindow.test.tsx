@@ -908,3 +908,76 @@ describe('App — native drag-drop of a model applies the File > Import gates (f
     fireEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
   })
 })
+
+// ---------------------------------------------------------------------------
+// A document that cannot be READ (the file read rejects: permission or I/O
+// error — not a kernel refusal) must say so, in the window that tried, on
+// every route that opens a path. A window made only for that file hands the
+// failure back to its opener (window_open_refused) like a kernel refusal.
+// ---------------------------------------------------------------------------
+
+describe('App — an unreadable document says so (Tauri)', () => {
+  const unreadable = (extra: Record<string, () => unknown> = {}) =>
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd in extra) return extra[cmd]()
+      switch (cmd) {
+        case 'read_file':
+          throw new Error('permission denied reading the file')
+        case 'get_recents':
+        case 'list_windows':
+          return []
+        case 'take_pending_recovery':
+        case 'take_pending_window_open':
+        case 'take_pending_open':
+        case 'updater_available':
+          return null
+        default:
+          return undefined
+      }
+    })
+  const openFailed = () => screen.findByText(/Open failed/)
+
+  it('live menu-open-path: shows a persistent "Open failed" toast', async () => {
+    unreadable()
+    await renderAndLoad()
+    await waitFor(() =>
+      expect(webviewListenMock.mock.calls.some(([e]) => e === 'menu-open-path')).toBe(true),
+    )
+    const handler = webviewListenMock.mock.calls.find(([e]) => e === 'menu-open-path')![1]
+    await act(async () => {
+      handler({ payload: '/tmp/locked.hew' })
+    })
+    expect(await openFailed()).toBeInTheDocument()
+    expect(screen.getByText(/permission denied reading the file/)).toBeInTheDocument()
+  })
+
+  it('startup take_pending_open: shows the "Open failed" toast', async () => {
+    unreadable({ take_pending_open: () => '/tmp/locked.hew' })
+    await renderAndLoad()
+    expect(await openFailed()).toBeInTheDocument()
+  })
+
+  it('window opened only for the file: hands the failure to the opener, no toast here', async () => {
+    unreadable({
+      take_pending_window_open: () => ({ path: '/tmp/locked.hew', as_copy: false, name: null }),
+      window_open_refused: () => true,
+    })
+    await renderAndLoad()
+    await waitFor(() =>
+      expect(invokeMock.mock.calls.some(([c]) => c === 'window_open_refused')).toBe(true),
+    )
+    const call = invokeMock.mock.calls.find(([c]) => c === 'window_open_refused') as unknown[]
+    expect((call[1] as { message: string }).message).toMatch(/Open failed/)
+    await act(async () => {})
+    expect(screen.queryByText(/Open failed/)).not.toBeInTheDocument()
+  })
+
+  it('window opened only for the file, opener gone: shows the toast here', async () => {
+    unreadable({
+      take_pending_window_open: () => ({ path: '/tmp/locked.hew', as_copy: false, name: null }),
+      window_open_refused: () => false,
+    })
+    await renderAndLoad()
+    expect(await openFailed()).toBeInTheDocument()
+  })
+})

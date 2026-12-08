@@ -136,6 +136,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
+tauri = { version = "2.11.2", features = ["test"] }
 # Test-only: mints the throwaway CA and the 30-day loopback leaf for the
 # https tests in src/remote_fetch.rs, so no openssl binary is needed. `ring`
 # is the provider rustls already uses here; never a runtime dependency.

@@ -220,12 +220,15 @@ struct RecentState {
     submenu: tauri::menu::Submenu<tauri::Wry>,
 }
 
-/// Pending path to open on app startup (cold-start file association). Only
-/// populated while no webview has signaled readiness (`frontend_ready`) —
-/// once one has, opens are delivered live via `menu-open-path` instead, so a
+/// Paths to open on app startup, in arrival order (cold-start file
+/// association, the first launch's argv file, and every second launch that
+/// lands before `setup` finishes). Only populated while no webview has
+/// signaled readiness (`frontend_ready`) or `setup` is still running — once
+/// it is done, opens are delivered live via `menu-open-path` instead, so a
 /// consumed-once buffer can never go stale and leak into a later File ▸ New
-/// window's mount-time poll.
-struct PendingOpen(Option<String>);
+/// window's mount-time poll. The first window's poll takes the front path;
+/// the rest are opened in new windows right after (see `take_pending_open`).
+struct PendingOpen(Vec<String>);
 
 /// Labels of webviews that have registered their `menu-open-path` listener
 /// (via the `frontend_ready` command). Gates live delivery vs. buffering for
@@ -439,7 +442,10 @@ fn canonical_document_path(path: &str) -> String {
 /// open of the same file racing the first one's load focuses the window
 /// already on its way instead of minting another. `as_copy` entries are a
 /// fresh untitled document and never claim the file.
-fn window_label_for_path(app: &tauri::AppHandle, path: &str) -> Option<String> {
+fn window_label_for_path<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    path: &str,
+) -> Option<String> {
     let wanted = canonical_document_path(path);
     {
         let state = app.state::<Mutex<DocumentPaths>>();
@@ -1231,7 +1237,10 @@ fn order_window_behind(app: &tauri::AppHandle, label: &str, anchor: &str) {
 /// Raise and focus the document window with the given label. Shared by the
 /// `focus_window` command (the in-app React Window-menu tail) and the native
 /// macOS Window-menu tail's own `win-focus:<label>` dispatch.
-fn focus_window_by_label(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
+fn focus_window_by_label<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    label: &str,
+) -> Result<(), String> {
     if let Some(w) = app.get_webview_window(label) {
         let _ = w.unminimize();
         w.set_focus().map_err(|e| e.to_string())?;
@@ -1378,15 +1387,29 @@ async fn open_in_new_window(
     as_copy: Option<bool>,
     name: Option<String>,
 ) -> Result<(), String> {
+    open_path_in_new_window(&app, &window, &path, as_copy.unwrap_or(false), name).await
+}
+
+/// The body of `open_in_new_window`, shared with the startup queue drain in
+/// `take_pending_open`.
+async fn open_path_in_new_window(
+    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+    path: &str,
+    as_copy: bool,
+    name: Option<String>,
+) -> Result<(), String> {
+    let path = path.to_string();
+    let app = app.clone();
     // Already open somewhere (and not a Library "open as copy", which is a
     // fresh untitled document that merely STARTS from that file)? Focus that
     // window instead of opening the same file twice — see `DocumentPaths`.
-    if !as_copy.unwrap_or(false) {
+    if !as_copy {
         if let Some(label) = window_label_for_path(&app, &path) {
             return focus_window_by_label(&app, &label);
         }
     }
-    let label = create_document_window(&app, Some(&window), None, true).await?;
+    let label = create_document_window(&app, Some(window), None, true).await?;
     // Propagate a lock failure (matches the sibling recover_slot insert in
     // create_document_window) rather than swallowing it: on a poisoned
     // mutex, silently returning Ok would leave the freshly opened window
@@ -1401,7 +1424,7 @@ async fn open_in_new_window(
         label,
         PendingWindowOpenEntry {
             path,
-            as_copy: as_copy.unwrap_or(false),
+            as_copy,
             name,
         },
     );
@@ -2661,7 +2684,7 @@ fn canonical_or_synthesized(path: &Path) -> Option<PathBuf> {
 }
 
 /// Record read (and optionally write) approval for a user-designated file.
-fn approve_file(app: &tauri::AppHandle, path: &Path, write: bool) {
+fn approve_file<R: tauri::Runtime>(app: &tauri::AppHandle<R>, path: &Path, write: bool) {
     let Some(canon) = canonical_or_synthesized(path) else {
         return;
     };
@@ -2968,11 +2991,44 @@ async fn pick_save_target(
     Ok(picked)
 }
 
-/// Take the pending-open path (cold-start file association) — returns Some once,
-/// then None on subsequent calls.
+/// Record `path` as the document of window `label`, so a later open of the
+/// same file focuses that window instead of minting another.
+fn claim_pending_first<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &str, path: &str) {
+    if let Ok(mut paths) = app.state::<Mutex<DocumentPaths>>().lock() {
+        paths
+            .0
+            .insert(label.to_string(), canonical_document_path(path));
+    }
+}
+
+/// Take the first pending-open path (cold-start file association) — returns
+/// Some once, then None on subsequent calls. The calling window claims the
+/// path (see `DocumentPaths`) before anything else is done, and only then
+/// are the remaining queued paths opened, in order, each in its own new
+/// window (or by focusing the window that already holds it). Because the
+/// claim precedes the opens and the opens run one after another, no second
+/// open can land on the still-pristine first window.
 #[tauri::command]
-fn take_pending_open(app: tauri::AppHandle) -> Option<String> {
-    app.state::<Mutex<PendingOpen>>().lock().ok()?.0.take()
+fn take_pending_open(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Option<String> {
+    let (first, rest) = {
+        let state = app.state::<Mutex<PendingOpen>>();
+        let mut guard = state.lock().ok()?;
+        let first = take_pending_open_inner(&mut guard)?;
+        (first, take_pending_rest(&mut guard))
+    };
+    claim_pending_first(&app, window.label(), &first);
+    if !rest.is_empty() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            for path in rest {
+                // Errors (e.g. window creation failing) skip that file only.
+                if let Err(e) = open_path_in_new_window(&app, &window, &path, false, None).await {
+                    eprintln!("pending open of {path} failed: {e}");
+                }
+            }
+        });
+    }
+    Some(first)
 }
 
 /// Mark the calling webview as ready to receive `menu-open-path` events.
@@ -3000,7 +3056,9 @@ fn is_document_window_label(label: &str) -> bool {
 /// The document window menu/open events should land in: the focused
 /// non-settings window, else the most recently focused one that still
 /// exists, else `main`, else any document window.
-fn active_document_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+fn active_document_window<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Option<tauri::WebviewWindow<R>> {
     let windows = app.webview_windows();
     if let Some(w) = windows
         .values()
@@ -3008,10 +3066,14 @@ fn active_document_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow
     {
         return Some(w.clone());
     }
-    if let Ok(active) = app.state::<Mutex<ActiveWindow>>().lock() {
-        if let Some(label) = active.0.as_deref() {
-            if let Some(w) = windows.get(label) {
-                return Some(w.clone());
+    // `ActiveWindow` is managed in `setup`, so a caller that runs before
+    // setup (a second launch, see `handle_second_launch`) must not panic.
+    if let Some(state) = app.try_state::<Mutex<ActiveWindow>>() {
+        if let Ok(active) = state.lock() {
+            if let Some(label) = active.0.as_deref() {
+                if let Some(w) = windows.get(label) {
+                    return Some(w.clone());
+                }
             }
         }
     }
@@ -3028,7 +3090,7 @@ fn active_document_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow
 /// window-scoped listener, so a broadcast Undo/Delete/Open would mutate
 /// every open document at once. With no document window alive the event is
 /// dropped — there is nothing meaningful to apply it to.
-fn emit_to_active(app: &tauri::AppHandle, event: &str, payload: &str) {
+fn emit_to_active<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: &str, payload: &str) {
     if let Some(w) = active_document_window(app) {
         let _ = app.emit_to(w.label(), event, payload);
     }
@@ -3040,9 +3102,12 @@ fn emit_to_active(app: &tauri::AppHandle, event: &str, payload: &str) {
 /// poll. The readiness check is on the TARGET window, not "any window" — a
 /// freshly created File ▸ New window can be focused before its listener
 /// exists, and an event emitted at it would vanish. The buffer is only ever
-/// written pre-readiness, so it cannot go stale and leak into a later
-/// File ▸ New window.
-fn deliver_open(app: &tauri::AppHandle, path: &str) {
+/// written before setup has finished (always) or while the target window
+/// has no listener yet; every path is kept, in order, and the first
+/// window's poll takes the front one and opens the rest (see
+/// `take_pending_open`). Once the target is ready the buffer is no longer
+/// touched, so it cannot go stale and leak into a later File ▸ New window.
+fn deliver_open<R: tauri::Runtime>(app: &tauri::AppHandle<R>, path: &str) {
     // Cold start: the macOS "open document" Apple event (or a racing
     // second-instance open) can arrive BEFORE `setup` has managed the rest
     // of the app state, so none of it can be consulted yet. Buffer the path
@@ -3055,7 +3120,9 @@ fn deliver_open(app: &tauri::AppHandle, path: &str) {
             return;
         };
         if app.try_state::<Mutex<WindowMenuState>>().is_none() {
-            pending.0 = Some(path.to_string());
+            if !pending.0.iter().any(|p| p == path) {
+                pending.0.push(path.to_string());
+            }
             return;
         }
     }
@@ -3075,7 +3142,159 @@ fn deliver_open(app: &tauri::AppHandle, path: &str) {
     if target_ready {
         emit_to_active(app, "menu-open-path", path);
     } else if let Ok(mut guard) = app.state::<Mutex<PendingOpen>>().lock() {
-        guard.0 = Some(path.to_string());
+        if !guard.0.iter().any(|p| p == path) {
+            guard.0.push(path.to_string());
+        }
+    }
+}
+
+/// Pop the front (first-arrived) pending path; the rest stay queued.
+fn take_pending_open_inner(pending: &mut PendingOpen) -> Option<String> {
+    if pending.0.is_empty() {
+        None
+    } else {
+        Some(pending.0.remove(0))
+    }
+}
+
+/// Drain whatever is still queued, in order.
+fn take_pending_rest(pending: &mut PendingOpen) -> Vec<String> {
+    std::mem::take(&mut pending.0)
+}
+
+/// Seed the cold-start argv files at the front of the queue, in order,
+/// skipping any exact path already queued or repeated.
+fn seed_pending_open(pending: &mut PendingOpen, argv_paths: Vec<String>) {
+    let mut fresh: Vec<String> = Vec::new();
+    for p in argv_paths {
+        if !pending.0.contains(&p) && !fresh.contains(&p) {
+            fresh.push(p);
+        }
+    }
+    pending.0.splice(0..0, fresh);
+}
+
+/// A relative path from a launch is relative to THAT launch's working
+/// directory. Join only: no canonicalize, no filesystem access.
+fn resolve_launch_path(path: &str, cwd: &Path) -> String {
+    let p = Path::new(path);
+    if p.is_absolute() {
+        path.to_string()
+    } else {
+        cwd.join(p).to_string_lossy().into_owned()
+    }
+}
+
+/// Every document argument after argv[0], in order, each resolved
+/// against `cwd`.
+fn launch_document_paths(args: &[String], cwd: &Path) -> Vec<String> {
+    args.iter()
+        .skip(1)
+        .filter(|a| is_document_name(a))
+        .map(|p| resolve_launch_path(p, cwd))
+        .collect()
+}
+
+/// Decide how one launch's document paths are routed. Before setup every
+/// path goes through `deliver` (it buffers them all) and `open_rest` is not
+/// called. After setup only the first goes through `deliver`, and the
+/// remaining paths, in order, go to `open_rest` exactly once (not at all
+/// when there are none): one window per file.
+fn route_launch_paths(
+    setup_done: bool,
+    paths: Vec<String>,
+    mut deliver: impl FnMut(&str),
+    open_rest: impl FnOnce(Vec<String>),
+) {
+    if !setup_done {
+        for p in &paths {
+            deliver(p);
+        }
+        return;
+    }
+    let mut iter = paths.into_iter();
+    if let Some(first) = iter.next() {
+        deliver(&first);
+    }
+    let rest: Vec<String> = iter.collect();
+    if !rest.is_empty() {
+        open_rest(rest);
+    }
+}
+
+/// Atomically decide whether a second launch's paths are buffered because
+/// setup is still pending: read the setup flag UNDER the pending lock and
+/// enqueue under the same lock. Returns true when every path was buffered.
+fn buffer_if_setup_pending(
+    pending: &Mutex<PendingOpen>,
+    setup_done: impl Fn() -> bool,
+    paths: &[String],
+) -> bool {
+    let Ok(mut guard) = pending.lock() else {
+        return false;
+    };
+    if setup_done() {
+        return false;
+    }
+    for p in paths {
+        if !guard.0.iter().any(|q| q == p) {
+            guard.0.push(p.clone());
+        }
+    }
+    true
+}
+
+/// Open each path in its own new window, anchored on the active document
+/// window (each path approved first). With no document window to anchor on,
+/// fall back to `deliver_open` for each.
+fn open_launch_rest(app: &tauri::AppHandle, rest: Vec<String>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for path in rest {
+            match active_document_window(&app) {
+                Some(window) => {
+                    approve_file(&app, Path::new(&path), true);
+                    if let Err(e) = open_path_in_new_window(&app, &window, &path, false, None).await
+                    {
+                        eprintln!("second-launch open of {path} failed: {e}");
+                    }
+                }
+                None => deliver_open(&app, &path),
+            }
+        }
+    });
+}
+
+/// A second launch joined this running instance: route its file argument
+/// (resolved against that launch's cwd), then raise the active document
+/// window.
+fn handle_second_launch<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: &[String],
+    cwd: &Path,
+    open_rest: impl FnOnce(Vec<String>),
+) {
+    let paths = launch_document_paths(args, cwd);
+    let buffered = buffer_if_setup_pending(
+        &app.state::<Mutex<PendingOpen>>(),
+        || app.try_state::<Mutex<WindowMenuState>>().is_some(),
+        &paths,
+    );
+    // Buffered: the first window's poll opens them and setup approves them.
+    // Otherwise setup is done for good (the flag never un-sets).
+    if !buffered {
+        route_launch_paths(true, paths, |p| deliver_open(app, p), open_rest);
+    }
+    // This callback can run while `setup` is still going (the plugin's
+    // listener is up from plugin init). Until `WindowMenuState` exists there
+    // is no window to raise: the first window shows itself at setup, and
+    // the buffered path is picked up by its mount-time poll.
+    if app.try_state::<Mutex<WindowMenuState>>().is_none() {
+        return;
+    }
+    if let Some(w) = active_document_window(app) {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
     }
 }
 
@@ -3920,14 +4139,17 @@ fn main() {
 
     // Check argv for a .hew or .skp path on Windows/Linux (best-effort, first launch).
     // macOS uses RunEvent::Opened (Apple event), so we skip argv there.
-    let argv_path: Option<String> = {
+    let argv_path: Vec<String> = {
         #[cfg(not(target_os = "macos"))]
         {
-            std::env::args().skip(1).find(|a| is_document_name(a))
+            std::env::args()
+                .skip(1)
+                .filter(|a| is_document_name(a))
+                .collect()
         }
         #[cfg(target_os = "macos")]
         {
-            None
+            Vec::new()
         }
     };
 
@@ -3935,21 +4157,17 @@ fn main() {
         // Managed here, not in `setup`: a macOS cold-start open event can
         // fire before `setup` runs and needs somewhere to land (see
         // `deliver_open`). `setup` seeds it from argv on Windows/Linux.
-        .manage(Mutex::new(PendingOpen(None)))
+        .manage(Mutex::new(PendingOpen(Vec::new())))
         .manage(LibraryEditRegistry::default())
         // Single-instance guard, registered first (its docs require it): a
         // second launch — a Windows/Linux file-association double-click —
         // joins the running instance instead of spawning a second process
         // whose "main" window would fight this one over recovery-main.hew
         // and window-state.json.
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if let Some(path) = args.iter().skip(1).find(|a| is_document_name(a)) {
-                deliver_open(app, path);
-            }
-            if let Some(w) = active_document_window(app) {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            handle_second_launch(app, &args, Path::new(&cwd), |rest| {
+                open_launch_rest(app, rest)
+            });
         }))
         // Register the dialog plugin (open/save native dialogs).
         .plugin(tauri_plugin_dialog::init())
@@ -6127,10 +6345,8 @@ fn main() {
                 // cold-start open event may already be sitting in it. Either
                 // way the path came from the OS on the user's behalf, so
                 // approve it like any other file-association open.
-                if pending.0.is_none() {
-                    pending.0 = argv_path.clone();
-                }
-                if let Some(path) = &pending.0 {
+                seed_pending_open(&mut pending, argv_path.clone());
+                for path in &pending.0 {
                     approve_file(handle, Path::new(path), true);
                 }
                 app.manage(Mutex::new(WindowMenuState {
@@ -6501,6 +6717,403 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A second launch that arrives before `setup` has managed
+    /// `ActiveWindow`/`WindowMenuState` must not panic, and its .hew
+    /// argument must be buffered in `PendingOpen`.
+    #[test]
+    fn second_launch_before_setup_buffers_open_and_does_not_panic() {
+        let app = tauri::test::mock_builder()
+            .manage(Mutex::new(PendingOpen(Vec::new())))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let handle = app.handle().clone();
+        let args = vec!["hew".to_string(), "/tmp/second-launch.hew".to_string()];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle_second_launch(&handle, &args, Path::new("/tmp"), |_| {});
+        }));
+        let pending = handle
+            .state::<Mutex<PendingOpen>>()
+            .lock()
+            .unwrap()
+            .0
+            .first()
+            .cloned();
+        assert_eq!(
+            pending.as_deref(),
+            Some("/tmp/second-launch.hew"),
+            "the .hew argument must be buffered in PendingOpen"
+        );
+        if let Err(e) = result {
+            std::panic::resume_unwind(e);
+        }
+    }
+
+    fn pending_after_launches(launches: &[(Vec<String>, &str)]) -> Vec<String> {
+        let app = tauri::test::mock_builder()
+            .manage(Mutex::new(PendingOpen(Vec::new())))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let handle = app.handle().clone();
+        for (args, cwd) in launches {
+            handle_second_launch(&handle, args, Path::new(cwd), |_| {});
+        }
+        let v = handle
+            .state::<Mutex<PendingOpen>>()
+            .lock()
+            .unwrap()
+            .0
+            .clone();
+        v
+    }
+
+    fn sv(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Two second launches before setup must both be buffered, in order.
+    #[test]
+    fn two_second_launches_before_setup_buffer_both_in_order() {
+        let got = pending_after_launches(&[
+            (sv(&["hew", "/tmp/b.hew"]), "/tmp"),
+            (sv(&["hew", "/tmp/c.hew"]), "/tmp"),
+        ]);
+        assert_eq!(got, sv(&["/tmp/b.hew", "/tmp/c.hew"]));
+    }
+
+    /// The cold-start argv file goes first, ahead of anything buffered early.
+    #[test]
+    fn seed_pending_open_puts_argv_first_and_dedups() {
+        let mut p = PendingOpen(sv(&["/tmp/b.hew"]));
+        seed_pending_open(&mut p, vec!["/tmp/a.hew".into()]);
+        assert_eq!(p.0, sv(&["/tmp/a.hew", "/tmp/b.hew"]));
+
+        let mut p = PendingOpen(sv(&["/tmp/b.hew", "/tmp/a.hew"]));
+        seed_pending_open(&mut p, vec!["/tmp/a.hew".into()]);
+        assert_eq!(p.0, sv(&["/tmp/b.hew", "/tmp/a.hew"]), "no duplicate");
+
+        let mut p = PendingOpen(sv(&["/tmp/b.hew"]));
+        seed_pending_open(&mut p, Vec::new());
+        assert_eq!(p.0, sv(&["/tmp/b.hew"]));
+
+        let mut p = PendingOpen(Vec::new());
+        seed_pending_open(&mut p, vec!["/tmp/a.hew".into()]);
+        assert_eq!(p.0, sv(&["/tmp/a.hew"]));
+    }
+
+    /// Every document argument of one second launch is routed, in order.
+    #[test]
+    fn launch_document_paths_returns_all_documents_in_order() {
+        let cwd = std::env::temp_dir().join("launch-cwd");
+        let abs = std::env::temp_dir().join("abs").join("a.hew");
+        let abs_s = abs.to_string_lossy().into_owned();
+        let args = sv(&["hew", &abs_s, "--flag", "b.skp", "c.txt", "D.HEW"]);
+        let want = vec![
+            abs_s.clone(),
+            cwd.join("b.skp").to_string_lossy().into_owned(),
+            cwd.join("D.HEW").to_string_lossy().into_owned(),
+        ];
+        assert_eq!(launch_document_paths(&args, &cwd), want);
+        // argv[0] is skipped even when it looks like a document.
+        assert_eq!(
+            launch_document_paths(&sv(&["x.hew", "y.hew"]), &cwd),
+            vec![cwd.join("y.hew").to_string_lossy().into_owned()]
+        );
+        assert!(launch_document_paths(&sv(&["hew", "--f", "c.txt"]), &cwd).is_empty());
+    }
+
+    /// One second launch carrying three documents buffers all three.
+    #[test]
+    fn one_second_launch_with_three_documents_buffers_all_in_order() {
+        let d = std::env::temp_dir();
+        let p = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let args = vec!["hew".to_string(), p("a.hew"), p("b.skp"), p("c.hew")];
+        let got = pending_after_launches(&[(args, &d.to_string_lossy())]);
+        assert_eq!(got, vec![p("a.hew"), p("b.skp"), p("c.hew")]);
+    }
+
+    /// Overlapping paths across launches are de-duplicated, first wins.
+    #[test]
+    fn overlapping_second_launches_dedup_paths() {
+        let d = std::env::temp_dir();
+        let p = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let l1 = vec!["hew".to_string(), p("a.hew"), p("b.hew")];
+        let l2 = vec!["hew".to_string(), p("b.hew"), p("c.hew"), p("a.hew")];
+        let cwd = d.to_string_lossy().into_owned();
+        let got = pending_after_launches(&[(l1, &cwd), (l2, &cwd)]);
+        assert_eq!(got, vec![p("a.hew"), p("b.hew"), p("c.hew")]);
+    }
+
+    /// Several cold-start paths go first, in order; existing entries keep
+    /// their relative order; duplicates are not re-added.
+    #[test]
+    fn seed_pending_open_seeds_several_paths_first() {
+        let mut p = PendingOpen(sv(&["C"]));
+        seed_pending_open(&mut p, sv(&["A", "B"]));
+        assert_eq!(p.0, sv(&["A", "B", "C"]));
+
+        let mut p = PendingOpen(sv(&["B", "C"]));
+        seed_pending_open(&mut p, sv(&["B"]));
+        assert_eq!(p.0, sv(&["B", "C"]));
+
+        let mut p = PendingOpen(sv(&["B", "C"]));
+        seed_pending_open(&mut p, Vec::new());
+        assert_eq!(p.0, sv(&["B", "C"]));
+    }
+
+    /// Pre-setup, three documents all go to the queue in order and the
+    /// one-window-per-file opener is never called.
+    #[test]
+    fn second_launch_before_setup_queues_all_and_skips_open_rest() {
+        let app = tauri::test::mock_builder()
+            .manage(Mutex::new(PendingOpen(Vec::new())))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let handle = app.handle().clone();
+        let calls = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+        handle_second_launch(
+            &handle,
+            &sv(&["hew", "/tmp/a.hew", "/tmp/b.hew", "/tmp/c.hew"]),
+            Path::new("/tmp"),
+            |rest| calls.borrow_mut().push(rest),
+        );
+        let queue = handle
+            .state::<Mutex<PendingOpen>>()
+            .lock()
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(queue, sv(&["/tmp/a.hew", "/tmp/b.hew", "/tmp/c.hew"]));
+        assert!(
+            calls.borrow().is_empty(),
+            "open_rest must not run pre-setup"
+        );
+    }
+
+    /// Post-setup, three documents: only the first goes through
+    /// `deliver_open`; the other two reach the opener once, in order.
+    #[test]
+    fn route_launch_paths_post_setup_delivers_first_and_opens_rest_once() {
+        let mut delivered: Vec<String> = Vec::new();
+        let mut rest_calls: Vec<Vec<String>> = Vec::new();
+        route_launch_paths(
+            true,
+            sv(&["/tmp/a.hew", "/tmp/b.hew", "/tmp/c.hew"]),
+            |p| delivered.push(p.to_string()),
+            |r| rest_calls.push(r),
+        );
+        assert_eq!(delivered, sv(&["/tmp/a.hew"]));
+        assert_eq!(rest_calls, vec![sv(&["/tmp/b.hew", "/tmp/c.hew"])]);
+    }
+
+    /// Post-setup, one document: delivered, opener not called.
+    #[test]
+    fn route_launch_paths_post_setup_single_path_skips_open_rest() {
+        let mut delivered: Vec<String> = Vec::new();
+        let mut rest_calls: Vec<Vec<String>> = Vec::new();
+        route_launch_paths(
+            true,
+            sv(&["/tmp/a.hew"]),
+            |p| delivered.push(p.to_string()),
+            |r| rest_calls.push(r),
+        );
+        assert_eq!(delivered, sv(&["/tmp/a.hew"]));
+        assert!(rest_calls.is_empty());
+    }
+
+    /// Pre-setup: every path goes through `deliver`, opener never called.
+    #[test]
+    fn route_launch_paths_pre_setup_delivers_all_and_skips_open_rest() {
+        let mut delivered: Vec<String> = Vec::new();
+        let mut rest_calls: Vec<Vec<String>> = Vec::new();
+        route_launch_paths(
+            false,
+            sv(&["/tmp/a.hew", "/tmp/b.hew", "/tmp/c.hew"]),
+            |p| delivered.push(p.to_string()),
+            |r| rest_calls.push(r),
+        );
+        assert_eq!(delivered, sv(&["/tmp/a.hew", "/tmp/b.hew", "/tmp/c.hew"]));
+        assert!(rest_calls.is_empty());
+    }
+
+    /// Setup pending: every path is buffered, in order, de-duplicated.
+    #[test]
+    fn buffer_if_setup_pending_buffers_all_when_setup_pending() {
+        let pending = Mutex::new(PendingOpen(Vec::new()));
+        let got = buffer_if_setup_pending(&pending, || false, &sv(&["a", "b", "a"]));
+        assert!(got, "all paths buffered while setup is pending");
+        assert_eq!(pending.lock().unwrap().0, sv(&["a", "b"]));
+    }
+
+    /// Setup done: nothing is enqueued and the caller must deliver live.
+    #[test]
+    fn buffer_if_setup_pending_leaves_queue_alone_when_setup_done() {
+        let pending = Mutex::new(PendingOpen(sv(&["x"])));
+        let got = buffer_if_setup_pending(&pending, || true, &sv(&["a", "b"]));
+        assert!(!got);
+        assert_eq!(pending.lock().unwrap().0, sv(&["x"]));
+    }
+
+    /// Existing entries are kept and new ones de-duplicated against them.
+    #[test]
+    fn buffer_if_setup_pending_preserves_and_dedups_existing_entries() {
+        let pending = Mutex::new(PendingOpen(sv(&["x", "a"])));
+        let got = buffer_if_setup_pending(&pending, || false, &sv(&["a", "b", "x"]));
+        assert!(got);
+        assert_eq!(pending.lock().unwrap().0, sv(&["x", "a", "b"]));
+    }
+
+    /// Deterministic race pin: the setup flag must be evaluated while the
+    /// pending lock is HELD by the caller (that is what pairs the read with
+    /// `setup`, which holds the same lock while managing its state). The
+    /// racy order (read, then lock) observes the lock free and fails here
+    /// every time.
+    #[test]
+    fn buffer_if_setup_pending_reads_flag_under_the_pending_lock() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let pending = Mutex::new(PendingOpen(Vec::new()));
+        let called = AtomicBool::new(false);
+        let held = AtomicBool::new(false);
+        buffer_if_setup_pending(
+            &pending,
+            || {
+                called.store(true, Ordering::SeqCst);
+                held.store(pending.try_lock().is_err(), Ordering::SeqCst);
+                false
+            },
+            &sv(&["a"]),
+        );
+        assert!(called.load(Ordering::SeqCst), "predicate must be evaluated");
+        assert!(
+            held.load(Ordering::SeqCst),
+            "setup_done() was evaluated without the pending lock held"
+        );
+    }
+
+    /// Interleave: setup finishes while another thread holds the pending
+    /// lock (as `setup` does). A launch that evaluates the flag only after
+    /// acquiring the lock sees done and enqueues nothing. The racy order
+    /// may pass this by scheduling (it can read the flag before the test
+    /// flips it); the lock-held test above is the deterministic pin.
+    #[test]
+    fn buffer_if_setup_pending_sees_setup_finish_while_lock_held() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let pending = Mutex::new(PendingOpen(Vec::new()));
+        let done = AtomicBool::new(false);
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let guard = pending.lock().unwrap();
+        let result = std::thread::scope(|s| {
+            let h = s.spawn(|| {
+                tx.send(()).unwrap();
+                buffer_if_setup_pending(&pending, || done.load(Ordering::SeqCst), &sv(&["a", "b"]))
+            });
+            rx.recv().unwrap();
+            done.store(true, Ordering::SeqCst);
+            drop(guard);
+            h.join().unwrap()
+        });
+        assert!(!result, "setup finished before the lock was released");
+        assert!(pending.lock().unwrap().0.is_empty());
+    }
+
+    /// Take pops the first path and leaves the rest in order.
+    #[test]
+    fn take_pending_open_pops_first_and_rest_drains_in_order() {
+        let mut p = PendingOpen(sv(&["A", "B", "C"]));
+        assert_eq!(take_pending_open_inner(&mut p), Some("A".to_string()));
+        assert_eq!(p.0, sv(&["B", "C"]), "rest stays queued in order");
+        assert_eq!(take_pending_rest(&mut p), sv(&["B", "C"]));
+        assert!(p.0.is_empty());
+        assert_eq!(take_pending_open_inner(&mut p), None);
+        assert!(take_pending_rest(&mut p).is_empty());
+    }
+
+    /// A relative path in a second launch resolves against ITS cwd.
+    #[test]
+    fn second_launch_resolves_relative_path_against_its_cwd() {
+        let cwd = std::env::temp_dir().join("other-dir");
+        let cwd_s = cwd.to_string_lossy().into_owned();
+        let got = pending_after_launches(&[(sv(&["hew", "rel/x.hew"]), &cwd_s)]);
+        let want = cwd.join("rel/x.hew").to_string_lossy().into_owned();
+        assert_eq!(got, vec![want]);
+    }
+
+    #[test]
+    fn second_launch_leaves_absolute_path_untouched() {
+        let abs = std::env::temp_dir()
+            .join("abs")
+            .join("y.hew")
+            .to_string_lossy()
+            .into_owned();
+        let cwd = std::env::temp_dir().join("other-dir");
+        let got = pending_after_launches(&[(sv(&["hew", &abs]), &cwd.to_string_lossy())]);
+        assert_eq!(got, vec![abs]);
+    }
+
+    #[test]
+    fn resolve_launch_path_unit() {
+        let cwd_buf = std::env::temp_dir().join("other-dir");
+        let cwd = cwd_buf.as_path();
+        let abs = std::env::temp_dir()
+            .join("abs")
+            .join("y.hew")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(resolve_launch_path(&abs, cwd), abs);
+        assert_eq!(
+            resolve_launch_path("rel/x.hew", cwd),
+            cwd.join("rel/x.hew").to_string_lossy()
+        );
+        assert_eq!(
+            resolve_launch_path("x.hew", cwd),
+            cwd.join("x.hew").to_string_lossy()
+        );
+    }
+
+    /// The claim step records the canonical path under the window's label,
+    /// and `window_label_for_path` then finds that window for the same path.
+    #[test]
+    fn claim_pending_first_registers_label_for_path_lookup() {
+        let app = tauri::test::mock_builder()
+            .manage(Mutex::new(DocumentPaths(HashMap::new())))
+            .manage(Mutex::new(PendingWindowOpen(HashMap::new())))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let handle = app.handle().clone();
+        tauri::WebviewWindowBuilder::new(
+            &handle,
+            "main-2",
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .build()
+        .expect("mock window");
+        let path = std::env::temp_dir().join("claim-first.hew");
+        let path = path.to_string_lossy().into_owned();
+        claim_pending_first(&handle, "main-2", &path);
+        assert_eq!(
+            handle
+                .state::<Mutex<DocumentPaths>>()
+                .lock()
+                .unwrap()
+                .0
+                .get("main-2"),
+            Some(&canonical_document_path(&path))
+        );
+        assert_eq!(
+            window_label_for_path(&handle, &path).as_deref(),
+            Some("main-2")
+        );
+    }
+
+    /// `active_document_window` is reachable before `setup` has managed
+    /// `ActiveWindow`; it must answer `None`, not panic.
+    #[test]
+    fn active_document_window_before_setup_does_not_panic() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        assert!(active_document_window(app.handle()).is_none());
+    }
 
     #[test]
     fn a_new_library_window_carries_its_side_in_the_hash() {

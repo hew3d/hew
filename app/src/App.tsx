@@ -5291,9 +5291,16 @@ export default function App() {
       invoke('set_document_path', { path: claim.replaced }).catch(() => { /* ignore */ })
     }
     // A pending save may be writing this very file: read what it leaves.
-    const readFile = async (): Promise<ArrayBuffer> => {
+    // An unreadable file says so through the open-failure path (a window
+    // opened only for it hands the failure to its opener) and yields null.
+    const readFile = async (): Promise<ArrayBuffer | null> => {
       if (documentWritesPendingRef.current > 0) await documentWritesSettled()
-      return invoke<ArrayBuffer>('read_file', { path })
+      try {
+        return await invoke<ArrayBuffer>('read_file', { path })
+      } catch (err) {
+        toastOpenFailure(t`Open failed: ${ph({ reason: friendlyErrorText(err) })}`, true, parseKernelErrorCode(err))
+        return null
+      }
     }
     if (/\.hew$/i.test(path)) {
       // Claim the path in the shell BEFORE the read/apply, so a second open
@@ -5305,6 +5312,7 @@ export default function App() {
       let landed = false
       try {
         const buf = await readFile()
+        if (buf === null) return false
         const bytes = new Uint8Array(buf)
         const discardsUnsaved = docSessionRef.current.dirty
         // A Library item opened as a document gives up its remote note (design 7.2).
@@ -5334,6 +5342,7 @@ export default function App() {
       let landed = false
       try {
         const buf = await readFile()
+        if (buf === null) return false
         if (pulseIfHeld()) return false
         landed = await runOpenSkp(scene, { name: basenameOf(path), bytes: new Uint8Array(buf), handle: path })
       } finally {
@@ -5343,6 +5352,7 @@ export default function App() {
       return landed
     }
     const buf = await readFile()
+    if (buf === null) return false
     if (pulseIfHeld()) return false
     const bytes = new Uint8Array(buf)
     const { resolveImportPickFromPath } = await import('./io/tauriFileHost')
