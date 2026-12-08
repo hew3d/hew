@@ -9,7 +9,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { describedErrorCodes, WRAPPER_CODES } from './kernelErrors'
 import {
   AREAS,
@@ -45,6 +45,11 @@ import {
   type Violation,
   type ViolationRule,
 } from './test/refusalLedger'
+
+// The repository half reads many source files; on a loaded machine (a full
+// verify run next to a cargo build, a busy CI runner) the 5 s default timed
+// out otherwise-passing tests. Same allowance as the jsdom suites.
+vi.setConfig({ testTimeout: 20_000 })
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (path: string): string => readFileSync(resolve(REPO_ROOT, path), 'utf8')

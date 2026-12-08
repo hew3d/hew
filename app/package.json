@@ -24,7 +24,7 @@
   "dependencies": {
     "@lingui/core": "6.12.0",
     "@lingui/react": "6.12.0",
-    "@material-symbols/svg-400": "^0.49.0",
+    "@material-symbols/svg-400": "^0.50.0",
     "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-clipboard-manager": "~2.5.0",
     "@tauri-apps/plugin-dialog": "~2.8.4",

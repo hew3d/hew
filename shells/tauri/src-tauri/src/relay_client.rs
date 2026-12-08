@@ -339,6 +339,9 @@ impl RelayState {
         // before any of that. Installing here is idempotent: `install_default`
         // errs if a provider is already in place, which is fine either way
         // (it is the same `ring` provider), hence the ignored result.
+        // rustls 0.23.48 deprecates the ring provider for lacking post-quantum
+        // key exchange; the PQ-capable one needs aws-lc-rs, a dependency change.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)

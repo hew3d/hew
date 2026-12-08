@@ -125,6 +125,9 @@ impl HttpFetcher {
     pub fn new(policy: &FetchPolicy, github_token: Option<String>) -> HttpFetcher {
         // reqwest is built with `rustls-no-provider`; a second install
         // returns Err, which is exactly the harmless case.
+        // rustls 0.23.48 deprecates the ring provider for lacking post-quantum
+        // key exchange; the PQ-capable one needs aws-lc-rs, a dependency change.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         HttpFetcher {
             policy: policy.clone(),
