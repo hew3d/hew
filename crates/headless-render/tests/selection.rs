@@ -345,3 +345,105 @@ fn a_line_drawing_of_a_selection_ignores_the_saved_camera() {
     let explicit = headless_render::line_drawing(&doc, &p).unwrap();
     assert_eq!(implied.segments, explicit.segments);
 }
+
+// ------------------------------------------- Smooth surfaces in a selection
+
+/// A unit box at Smooth level 2: the screen and the whole-document render
+/// draw its Catmull-Clark surface, which sits strictly inside the cage.
+fn smooth_box(doc: &mut Document) -> ObjectId {
+    let a = extrude_box(doc, 0.0);
+    doc.set_smooth_level(a, 2).unwrap();
+    a
+}
+
+#[test]
+fn a_selected_smooth_object_lists_its_smooth_surface() {
+    let mut doc = Document::new();
+    let a = smooth_box(&mut doc);
+    let whole = softrender::document_items(&doc);
+    let sel = items(&doc, &[occurrence(&doc, a)]);
+    assert_eq!(whole.len(), 1);
+    assert_eq!(sel.len(), 1);
+    assert_eq!(
+        sel[0].mesh.positions.len(),
+        whole[0].mesh.positions.len(),
+        "the selection draws the same surface as the whole document: bounds {:?} vs {:?}",
+        softrender::items_bbox(&sel),
+        softrender::items_bbox(&whole)
+    );
+    assert!(
+        sel[0].mesh.positions == whole[0].mesh.positions,
+        "the selection draws the same surface as the whole document"
+    );
+}
+
+#[test]
+fn a_definition_root_lists_a_smooth_members_smooth_surface() {
+    let mut doc = Document::new();
+    let a = smooth_box(&mut doc);
+    let (def, _, _) = doc.make_component(&[NodeId::Object(a)]).unwrap();
+    let whole = softrender::document_items(&doc);
+    let sel = items(&doc, &[RenderRoot::Definition(def)]);
+    assert_eq!(whole.len(), 1);
+    assert_eq!(sel.len(), 1);
+    assert_eq!(
+        sel[0].mesh.positions.len(),
+        whole[0].mesh.positions.len(),
+        "the definition preview draws the member's Smooth surface: bounds {:?} vs {:?}",
+        softrender::items_bbox(&sel),
+        softrender::items_bbox(&whole)
+    );
+    assert!(
+        sel[0].mesh.positions == whole[0].mesh.positions,
+        "the definition preview draws the member's Smooth surface"
+    );
+}
+
+#[test]
+fn a_selection_snapshot_of_a_smooth_object_covers_what_the_whole_render_does() {
+    let mut doc = Document::new();
+    let a = smooth_box(&mut doc);
+    let mut p = params(None);
+    p.camera = Some(api::SnapshotCamera {
+        eye: [3.5, -2.5, 3.0],
+        target: [0.5, 0.5, 0.5],
+        up: None,
+        projection: Some(api::SnapshotProjection::Perspective),
+        fov_deg: Some(35.0),
+        parallel_height: None,
+    });
+    let whole = ids(&headless_render::snapshot(&doc, &p).unwrap());
+    p.selection = Some(vec![occurrence(&doc, a)]);
+    let sel = ids(&headless_render::snapshot(&doc, &p).unwrap());
+    let covered = |v: &[u16]| v.iter().filter(|i| **i != 0).count();
+    assert_eq!(
+        covered(&sel),
+        covered(&whole),
+        "same camera, same single object: the same pixels"
+    );
+    assert_eq!(sel, whole);
+}
+
+#[test]
+fn a_selection_line_drawing_of_a_smooth_object_draws_its_smooth_surface() {
+    let mut doc = Document::new();
+    let a = smooth_box(&mut doc);
+    let mut p = LineDrawingParams {
+        camera: None,
+        view: Some(StandardView::Iso),
+        scene: None,
+        include_hidden: false,
+        include_soft: false,
+        format: LineDrawingFormat::Segments,
+        scale: 1.0,
+        path: None,
+        selection: None,
+    };
+    let whole = headless_render::line_drawing(&doc, &p).unwrap();
+    p.selection = Some(vec![occurrence(&doc, a)]);
+    let sel = headless_render::line_drawing(&doc, &p).unwrap();
+    assert_eq!(
+        sel.count, whole.count,
+        "the selection draws what the whole-document drawing draws, not the cage"
+    );
+}

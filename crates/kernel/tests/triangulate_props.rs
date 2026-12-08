@@ -284,3 +284,96 @@ fn arb_face_case() -> impl Strategy<Value = FaceCase> {
             FaceCase { outer, holes }
         })
 }
+
+/// Three holes of one face meeting at one vertex (three triangles, or
+/// three squares, drawn on a face corner to corner around one point: the
+/// loop rule lets holes share isolated vertices). The triangulation must
+/// cover the face's region exactly once, with every triangle facing the
+/// normal, in every orientation and at every scale: it once overlapped
+/// itself by 3 to 14 % of the region (triangles over the holes), the
+/// amount depending on how the face was turned. Two holes at one point
+/// were always right.
+#[test]
+fn holes_meeting_at_one_vertex_triangulate_exactly_once_in_every_orientation() {
+    let p = |x: f64, y: f64| (x, y);
+    let outer = vec![p(0., 0.), p(10., 0.), p(10., 10.), p(0., 10.)];
+    type Ring = Vec<(f64, f64)>;
+    let cases: Vec<(&str, Vec<Ring>)> = vec![
+        (
+            "three triangles",
+            vec![
+                vec![p(5., 5.), p(2., 5.), p(2., 8.)],
+                vec![p(5., 5.), p(8., 8.), p(8., 5.)],
+                vec![p(5., 5.), p(6., 2.), p(4., 2.)],
+            ],
+        ),
+        (
+            "three squares",
+            vec![
+                vec![p(5., 5.), p(5., 8.), p(8., 8.), p(8., 5.)],
+                vec![p(5., 5.), p(2., 5.), p(2., 8.), p(5., 8.)],
+                vec![p(5., 5.), p(5., 2.), p(2., 2.), p(2., 5.)],
+            ],
+        ),
+    ];
+    let shoelace = |r: &[(f64, f64)]| {
+        let n = r.len();
+        (0..n)
+            .map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1)
+            .sum::<f64>()
+            * 0.5
+    };
+    let normals = [
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(0.3, -0.5, 0.81),
+    ];
+    let mut wrong = Vec::new();
+    for (name, holes) in &cases {
+        let want = shoelace(&outer) + holes.iter().map(|h| shoelace(h)).sum::<f64>();
+        for normal in normals {
+            let normal = normal.normalized().unwrap();
+            let (u, v) = kernel::triangulate::plane_basis(normal);
+            for turn in 0..8 {
+                for scale in [1.0, 13.0] {
+                    let a = f64::from(turn) * std::f64::consts::FRAC_PI_4 + 0.1;
+                    let (c, s) = (trig::cos(a), trig::sin(a));
+                    let place = |r: &[(f64, f64)]| -> Vec<Point3> {
+                        r.iter()
+                            .map(|&(x, y)| {
+                                Point3::ORIGIN
+                                    + u * ((x * c - y * s) * scale)
+                                    + v * ((x * s + y * c) * scale)
+                            })
+                            .collect()
+                    };
+                    let o3 = place(&outer);
+                    let h3: Vec<Vec<Point3>> = holes.iter().map(|h| place(h)).collect();
+                    let all: Vec<Point3> = o3.iter().chain(h3.iter().flatten()).copied().collect();
+                    let tris = triangulate_face(&o3, &h3, normal).expect("bridgeable");
+                    let mut sum = 0.0;
+                    let mut facing = true;
+                    for &[i, j, k] in &tris {
+                        let t = (all[j] - all[i]).cross(all[k] - all[i]).dot(normal) * 0.5;
+                        facing &= t > -1e-9 * scale * scale;
+                        sum += t;
+                    }
+                    let want = want * scale * scale;
+                    if (sum - want).abs() > 1e-9 * want || !facing {
+                        wrong.push(format!(
+                            "{name} n={normal:?} turn={turn} scale={scale}: area {sum} of {want}, all facing {facing}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}

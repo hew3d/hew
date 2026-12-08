@@ -132,6 +132,16 @@ describe('PrintSheet', () => {
     expect(screen.getByRole('button', { name: 'Scale' }).textContent).not.toBe(before)
   })
 
+  it('says why Print is disabled when a scaled print needs more pages than the ceiling', async () => {
+    const api = createFakeApi()
+    api.computePrintExtent.mockReturnValue({ center: [0, 0, 0], rect: { x: -500, y: -500, w: 1000, h: 1000 }, depth: { min: -0.5, max: 0.5 }, empty: false })
+    renderSheet({}, api)
+    fireEvent.click(screen.getByRole('button', { name: 'Scaled' }))
+    const line = await screen.findByTestId('print-sheet-over-ceiling')
+    expect(line).toHaveTextContent(/This needs [\d,]+ pages\. The most Hew can print at once is 1,000\. Pick a smaller scale\./)
+    expect(screen.getByRole('button', { name: 'Print…' })).toBeDisabled()
+  })
+
   it('opening the Paper list and picking A4 updates the row', () => {
     renderSheet()
     fireEvent.click(screen.getByRole('button', { name: 'Paper' }))

@@ -1437,3 +1437,67 @@ fn creases_inside_one_fillet_draw_as_hard_edges() {
         assert!(!tangent.contains(&key(p, q)), "it is not a structure line");
     }
 }
+
+/// A pie of `n` analytic arc chords about the origin, radius 1, from angle
+/// `a0` through `sweep`, closed by a straight chord, extruded `h`. With
+/// `chord_first` the chord is drawn before the arc, which leaves the caps'
+/// loops starting at a vertex in the middle of the arc.
+fn pie_solid(chord_first: bool, n: usize, sweep: f64, a0: f64, h: f64) -> Object {
+    let mut s = Sketch::on_plane(ground());
+    let p = |i: usize| {
+        let a = a0 + sweep * (i as f64) / (n as f64);
+        Point3::new(trig::cos(a), trig::sin(a), 0.0)
+    };
+    if chord_first {
+        s.add_segment(p(n), p(0)).unwrap();
+    }
+    s.begin_curve_with(CurveGeom {
+        center: Point3::new(0.0, 0.0, 0.0),
+        radius: 1.0,
+    })
+    .unwrap();
+    for i in 0..n {
+        s.add_segment(p(i), p(i + 1)).unwrap();
+    }
+    s.end_curve();
+    if !chord_first {
+        s.add_segment(p(n), p(0)).unwrap();
+    }
+    extrude(&s, h)
+}
+
+/// Export re-faceting does not depend on where a cap loop happens to start:
+/// a run of rim chords that wraps past the loop's first half-edge is one
+/// run between the arc's two anchors. Drawing the chord before the arc
+/// must refine the curved wall exactly as drawing the arc first does.
+#[test]
+fn arc_band_refacets_whatever_vertex_its_cap_loops_start_at() {
+    use std::f64::consts::PI;
+    let mut failed = Vec::new();
+    for &(sweep, a0) in &[(PI, 0.0), (PI, 1.0), (1.5 * PI, 0.3), (0.5 * PI, 2.0)] {
+        for &h in &[0.5, -0.5] {
+            let reference = export_triangles(&pie_solid(false, 12, sweep, a0, h), 96).unwrap();
+            let obj = pie_solid(true, 12, sweep, a0, h);
+            let stored = export_triangles(&obj, 0).unwrap();
+            let fine = export_triangles(&obj, 96).unwrap();
+            assert_manifold(&fine);
+            let refined = fine.len() > stored.len()
+                && fine.len() == reference.len()
+                && (soup_volume(&fine) - soup_volume(&reference)).abs() < 1e-12;
+            if !refined {
+                failed.push((
+                    sweep,
+                    a0,
+                    h,
+                    stored.len() / 9,
+                    fine.len() / 9,
+                    reference.len() / 9,
+                ));
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "curve resolution ignored, (sweep, a0, h, stored tris, @96 tris, arc-first @96 tris): {failed:?}"
+    );
+}

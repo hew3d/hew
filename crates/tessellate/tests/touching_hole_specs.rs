@@ -285,3 +285,239 @@ proptest! {
         assert_tessellates_exactly(obj);
     }
 }
+
+// ------------------------------------------- several holes at one point
+
+/// Draws the closed triangle `t` (x, y on the top, z = 1) through one draft.
+fn draw_triangle(doc: &mut Document, id: ObjectId, top: Plane, t: [(f64, f64); 3]) {
+    let q: Vec<Point3> = t.iter().map(|&(x, y)| Point3::new(x, y, 1.0)).collect();
+    doc.draft(top, None, &[id], "Triangle", |sk| {
+        for i in 0..3 {
+            sk.add_segment(q[i], q[(i + 1) % 3])?;
+        }
+        Ok(())
+    })
+    .expect("the triangle draws");
+}
+
+/// A 12 × 12 box with the triangles `tris` drawn on its top in order.
+fn box_with_triangles(tris: &[[(f64, f64); 3]]) -> (Document, ObjectId) {
+    let (mut doc, id, top) = boxed(12.0, 12.0);
+    for &t in tris {
+        draw_triangle(&mut doc, id, top, t);
+    }
+    (doc, id)
+}
+
+/// Triangulates `outer` with `holes` (each re-wound clockwise about +Z, the
+/// kernel's inner-loop winding) directly through `triangulate_face`, and
+/// checks that every triangle winds counterclockwise, none is degenerate,
+/// and their areas sum to the net area.
+fn assert_triangulates_exactly(label: &str, outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>]) {
+    let to3 = |r: &[(f64, f64)]| -> Vec<Point3> {
+        r.iter().map(|&(x, y)| Point3::new(x, y, 0.0)).collect()
+    };
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    let outer = to3(outer);
+    let holes: Vec<Vec<Point3>> = holes
+        .iter()
+        .map(|h| {
+            let mut h = to3(h);
+            if signed_area(&h, z) > 0.0 {
+                h.reverse();
+            }
+            h
+        })
+        .collect();
+    let net = signed_area(&outer, z) + holes.iter().map(|h| signed_area(h, z)).sum::<f64>();
+    let all: Vec<Point3> = outer
+        .iter()
+        .chain(holes.iter().flatten())
+        .copied()
+        .collect();
+    let tris = kernel::triangulate::triangulate_face(&outer, &holes, z)
+        .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+    let mut sum = 0.0;
+    for t in &tris {
+        let (a, b, c) = (all[t[0]], all[t[1]], all[t[2]]);
+        let area = 0.5 * (b - a).cross(c - a).dot(z);
+        assert!(
+            area > DEGENERATE_AREA,
+            "{label}: a degenerate or flipped triangle {area} at {a:?} {b:?} {c:?}"
+        );
+        sum += area;
+    }
+    assert!(
+        (sum - net).abs() <= 1e-9 * net.abs(),
+        "{label}: triangles cover {sum}, the face is {net}"
+    );
+}
+
+const SQUARE_12: [(f64, f64); 4] = [(0.0, 0.0), (12.0, 0.0), (12.0, 12.0), (0.0, 12.0)];
+
+/// Two triangles drawn from one point on the top's edge leave two holes
+/// that share that point with the outer loop and with each other. The
+/// second hole spliced in at that point must go into the ring occurrence
+/// whose wedge holds it, not the first occurrence found, whatever order
+/// the triangles were drawn in.
+#[test]
+fn two_triangles_from_one_edge_point_tessellate_with_no_gap_or_overlap() {
+    let a = [(6.0, 0.0), (11.0, 1.0), (10.0, 2.0)];
+    let b = [(6.0, 0.0), (9.0, 3.0), (8.0, 4.0)];
+    for order in [[a, b], [b, a]] {
+        let (doc, id) = box_with_triangles(&order);
+        let obj = doc.object(id).expect("box");
+        obj.validate().expect("valid");
+        assert!(has_touching_loops(obj));
+        assert_tessellates_exactly(obj);
+    }
+}
+
+/// Three triangles drawn from one interior point leave three holes meeting
+/// at that point. Every drawing order tessellates exactly.
+#[test]
+fn three_triangles_from_one_interior_point_tessellate_with_no_gap_or_overlap() {
+    let a = [(6.0, 6.0), (10.0, 6.0), (10.0, 8.0)];
+    let b = [(6.0, 6.0), (2.0, 6.0), (2.0, 4.0)];
+    let c = [(6.0, 6.0), (3.0, 3.0), (4.0, 2.0)];
+    for order in [
+        [a, b, c],
+        [a, c, b],
+        [b, a, c],
+        [b, c, a],
+        [c, a, b],
+        [c, b, a],
+    ] {
+        let (doc, id) = box_with_triangles(&order);
+        let obj = doc.object(id).expect("box");
+        obj.validate().expect("valid");
+        assert!(has_touching_loops(obj));
+        assert_tessellates_exactly(obj);
+    }
+}
+
+/// Hole loops of one face, each a ring of plane points.
+type Holes = Vec<Vec<(f64, f64)>>;
+
+/// The same configurations straight through `triangulate_face`, in every
+/// hole order, plus holes meeting at an outer corner and a fan of five
+/// holes on one edge point: wherever several holes share a point, each is
+/// spliced into the ring occurrence whose wedge contains it.
+#[test]
+fn holes_sharing_one_point_triangulate_exactly_in_any_order() {
+    let edge_a = vec![(6.0, 0.0), (11.0, 1.0), (10.0, 2.0)];
+    let edge_b = vec![(6.0, 0.0), (9.0, 3.0), (8.0, 4.0)];
+    let corner_a = vec![(0.0, 0.0), (6.0, 2.0), (5.0, 3.0)];
+    let corner_b = vec![(0.0, 0.0), (3.0, 5.0), (2.0, 6.0)];
+    let hub_a = vec![(6.0, 6.0), (10.0, 6.0), (10.0, 8.0)];
+    let hub_b = vec![(6.0, 6.0), (2.0, 6.0), (2.0, 4.0)];
+    let hub_c = vec![(6.0, 6.0), (3.0, 3.0), (4.0, 2.0)];
+    // Five thin 10° triangles fanned about (6, 0), 30° apart.
+    let fan: Holes = (0..5)
+        .map(|k| {
+            let a0 = (20.0 + 30.0 * k as f64).to_radians();
+            let a1 = a0 + 10.0_f64.to_radians();
+            vec![
+                (6.0, 0.0),
+                (6.0 + 4.0 * trig::cos(a0), 4.0 * trig::sin(a0)),
+                (6.0 + 4.0 * trig::cos(a1), 4.0 * trig::sin(a1)),
+            ]
+        })
+        .collect();
+    let cases: Vec<(&str, Holes)> = vec![
+        ("edge ab", vec![edge_a.clone(), edge_b.clone()]),
+        ("edge ba", vec![edge_b, edge_a]),
+        ("corner ab", vec![corner_a.clone(), corner_b.clone()]),
+        ("corner ba", vec![corner_b, corner_a]),
+        ("hub abc", vec![hub_a.clone(), hub_b.clone(), hub_c.clone()]),
+        ("hub acb", vec![hub_a.clone(), hub_c.clone(), hub_b.clone()]),
+        ("hub bac", vec![hub_b.clone(), hub_a.clone(), hub_c.clone()]),
+        ("hub bca", vec![hub_b.clone(), hub_c.clone(), hub_a.clone()]),
+        ("hub cab", vec![hub_c.clone(), hub_a.clone(), hub_b.clone()]),
+        ("hub cba", vec![hub_c, hub_b, hub_a]),
+        ("fan", fan.clone()),
+        ("fan reversed", fan.into_iter().rev().collect()),
+    ];
+    let mut failed = Vec::new();
+    for (label, holes) in &cases {
+        let r = std::panic::catch_unwind(|| assert_triangulates_exactly(label, &SQUARE_12, holes));
+        if r.is_err() {
+            failed.push(*label);
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "cases that do not triangulate exactly: {failed:?}"
+    );
+}
+
+// ------------------------------------------- a hole touching mid-edge
+
+/// Builds one imported planar face: the outer loop `outer` (CCW about +Z)
+/// with the one hole `hole` (CW), through `Document::ingest`.
+fn import_face_with_hole(outer: &[(f64, f64)], hole: &[(f64, f64)]) -> Document {
+    use kernel::import::{ImportNode, ImportScene, ImportSceneExtra, MeshExtra, MeshRecipe};
+    let positions: Vec<Point3> = outer
+        .iter()
+        .chain(hole)
+        .map(|&(x, y)| Point3::new(x, y, 0.0))
+        .collect();
+    let no = outer.len();
+    let mesh = MeshRecipe {
+        name: "sheet".into(),
+        positions,
+        faces: vec![(0..no).collect()],
+        face_materials: vec![kernel::NO_MATERIAL],
+        face_uv_frames: vec![None],
+        face_holes: vec![vec![(no..no + hole.len()).collect()]],
+        base_material: kernel::NO_MATERIAL,
+        tags: Vec::new(),
+        extra: MeshExtra::default(),
+    };
+    let scene = ImportScene {
+        materials: Vec::new(),
+        defs: Vec::new(),
+        roots: vec![ImportNode::Mesh(mesh)],
+        guides: Vec::new(),
+        tags: Vec::new(),
+        camera: None,
+        scenes: Vec::new(),
+        section: None,
+        view_style: None,
+        geo: None,
+        extra: ImportSceneExtra::default(),
+    };
+    let mut doc = Document::new();
+    let (report, _) = doc.ingest(scene, Vec::new()).expect("ingest");
+    assert_eq!(report.objects_created, 1, "the kernel accepts the face");
+    doc
+}
+
+/// A triangular hole whose apex touches the middle of an outer edge, its
+/// base aligned so that every bridge from the hole's rightmost vertex to an
+/// outer corner either runs along the outer edge or passes through another
+/// hole vertex. The face is kernel-valid; another hole vertex has a clear
+/// bridge, so the face must triangulate.
+#[test]
+fn a_hole_touching_mid_edge_with_blocked_corner_bridges_triangulates() {
+    let outer = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+    let hole = [(2.0, 0.0), (1.0, 2.0), (3.0, 2.0)];
+    assert_triangulates_exactly("mid-edge apex", &outer, &[hole.to_vec()]);
+
+    let doc = import_face_with_hole(&outer, &hole);
+    let id = doc.visible_object_ids()[0];
+    let obj = doc.object(id).expect("object");
+    obj.validate().expect("valid");
+    assert_tessellates_exactly(obj);
+}
+
+/// Control: the same hole with its base moved off the corner lines.
+#[test]
+fn a_hole_touching_mid_edge_with_a_clear_corner_bridge_triangulates() {
+    let outer = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+    let hole = [(2.0, 0.0), (1.2, 2.0), (2.8, 2.0)];
+    assert_triangulates_exactly("mid-edge apex, clear", &outer, &[hole.to_vec()]);
+    let doc = import_face_with_hole(&outer, &hole);
+    let id = doc.visible_object_ids()[0];
+    assert_tessellates_exactly(doc.object(id).expect("object"));
+}

@@ -1509,14 +1509,15 @@ impl Scene {
                     hidden.instances.insert(id);
                 }
             }
-        } else {
-            hidden
-                .objects
-                .extend(hidden_objects.iter().map(|&h| object_id(h)));
-            hidden
-                .instances
-                .extend(hidden_instances.iter().map(|&h| instance_id(h)));
         }
+        // The given hidden leaves apply in both extents: a Selection extent
+        // draws the named leaves minus what the caller (a Scene) hides.
+        hidden
+            .objects
+            .extend(hidden_objects.iter().map(|&h| object_id(h)));
+        hidden
+            .instances
+            .extend(hidden_instances.iter().map(|&h| instance_id(h)));
         let doc_items = softrender::document_items_hiding(&self.doc, &hidden);
         let items: Vec<hlr::Item> = doc_items
             .iter()
@@ -1526,7 +1527,18 @@ impl Scene {
                 sid: it.sid,
             })
             .collect();
-        let d = hlr::line_drawing(&items, &camera, &opts).map_err(|e| match e {
+        // A perspective camera is framed by its lens (`fov_deg`, default
+        // 35, and `aspect`, default `hlr::UNKNOWN_ASPECT` (4), in the camera
+        // JSON); parallel cameras draw unframed.
+        let drawn = if matches!(camera.projection, hlr::Projection::Perspective) {
+            let fov = cam["fov_deg"].as_f64().unwrap_or(35.0);
+            let aspect = cam["aspect"].as_f64().unwrap_or(hlr::UNKNOWN_ASPECT);
+            let w = hlr::lens_window(camera.eye, camera.target, fov, aspect);
+            hlr::line_drawing_in_window(&items, &camera, &opts, w)
+        } else {
+            hlr::line_drawing(&items, &camera, &opts)
+        };
+        let d = drawn.map_err(|e| match e {
             hlr::HlrError::TooComplex { pairs, budget } => JsError::new(&format!(
                 "TooComplex: {pairs} candidate/occluder pairs (budget {budget})"
             )),
@@ -10489,17 +10501,17 @@ impl Scene {
     /// Render buffers for a definition member drawn through placements
     /// whose inherited material is `inherited` (`u64::MAX` = none): faces
     /// with neither their own paint nor an Object base take it
-    /// (`tessellate::tessellate_with`). [`Scene::object_mesh`] is this with
-    /// no inherited material, which is what a world Object always draws.
+    /// (`tessellate::render_mesh_with`), on the Smooth surface where the
+    /// member has a Smooth level. [`Scene::object_mesh`] is this with no
+    /// inherited material, which is what a world Object always draws.
     pub fn member_mesh(&mut self, object: u64, inherited: u64) -> Result<MeshJs, ApiError> {
         let id = object_id(object);
         let object = self
             .doc
             .object(id)
             .ok_or_else(|| stale("UnknownObject", "object"))?;
-        let mesh =
-            tessellate::tessellate_with(object, self.doc.materials(), material_id_opt(inherited))
-                .map_err(|e| api_err(&e, &e))?;
+        let mesh = tessellate::render_mesh_with(&self.doc, id, object, material_id_opt(inherited))
+            .map_err(|e| api_err(&e, &e))?;
         self.face_range_cache.insert(id, mesh.face_ranges.clone());
         let watertight = object.watertight() == WatertightState::Watertight;
         Ok(MeshJs { mesh, watertight })

@@ -10,9 +10,7 @@ use api::print_layout::{
     self as pl, Furniture, FurnitureContext, LayoutInput, Orientation, Paper, RectM,
 };
 use api::{PrintPdfParams, PrintPdfResult, PrintPdfWarning, Refusal};
-use headless_render::{
-    basis, hlr_error, hlr_section, projected_extent, resolve_view, scene_and_hidden,
-};
+use headless_render::{basis, eval_scene, hlr_error, hlr_section, projected_extent, resolve_view};
 use kernel::{Document, Point3};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,15 +93,19 @@ pub fn print_pdf(
     params: &PrintPdfParams,
     document_name: &str,
 ) -> Result<PrintPdfResult, Refusal> {
-    let (scene, hidden) = scene_and_hidden(doc, params.scene)?;
-    let items = softrender::document_items_hiding(doc, &hidden);
+    // Geometry and member visibility come from the Scene (applied to a
+    // clone only when it hides members); camera and section read `doc`.
+    let eval = eval_scene(doc, params.scene)?;
+    let (scene, hidden) = (eval.scene, eval.hidden);
+    let sdoc: &Document = &eval.doc;
+    let items = softrender::document_items_hiding(sdoc, &hidden);
     if items.is_empty() {
         return Err(Refusal::api(
             "nothing_to_render",
             "This document has no visible solids to print. Check that something is unhidden and un-tagged-away.",
         ));
     }
-    let bbox = softrender::document_bbox_hiding(doc, &hidden);
+    let bbox = softrender::document_bbox_hiding(sdoc, &hidden);
     let view = resolve_view(doc, &params.camera, params.view, scene.as_ref(), bbox)?;
     let (right, upv) = basis(view.dir, view.up);
     let bbox_center = Point3::new(
@@ -155,7 +157,7 @@ pub fn print_pdf(
             None
         },
     };
-    let layout = pl::layout(&input);
+    let layout = pl::layout_checked(&input).map_err(|e| Refusal::api(e.name(), &e.to_string()))?;
     let title = params
         .title
         .clone()
@@ -201,6 +203,21 @@ pub fn print_pdf(
     let pad = (range * 0.1).max(0.05);
     let eye = center + view.dir * (depth.0 - pad);
 
+    // A Standard perspective page shows what the camera's lens covers, as
+    // the shaded page does: the view-plane window at the target, half height
+    // `dist · tan(fov / 2)`, its width by the image's aspect.
+    let lens_window: Option<hlr::Window> = match layout.tiles.first() {
+        Some(tile) if params.line_art && !params.scaled && view.perspective => {
+            let img = tile.image_rect_mm;
+            let fov = kernel::CameraState::usable_fov(view.fov_deg);
+            let half_h =
+                (view.target - view.eye).length() * kernel::trig::tan(fov.to_radians() / 2.0);
+            let half_w = half_h * img.w / img.h.max(1e-9);
+            Some(([-half_w, -half_h], [half_w, half_h]))
+        }
+        _ => None,
+    };
+
     // One drawing for every tile (Scaled), or the single Standard page.
     let drawing = if params.line_art {
         let camera = if params.scaled {
@@ -222,17 +239,17 @@ pub fn print_pdf(
                 },
             }
         };
+        let opts = hlr::Options {
+            section,
+            include_hidden: params.include_hidden,
+            include_soft: false,
+            budget: hlr::DEFAULT_BUDGET,
+        };
         Some(
-            hlr::line_drawing(
-                &hlr_items,
-                &camera,
-                &hlr::Options {
-                    section,
-                    include_hidden: params.include_hidden,
-                    include_soft: false,
-                    budget: hlr::DEFAULT_BUDGET,
-                },
-            )
+            match lens_window {
+                Some(w) => hlr::line_drawing_in_window(&hlr_items, &camera, &opts, w),
+                None => hlr::line_drawing(&hlr_items, &camera, &opts),
+            }
             .map_err(hlr_error)?,
         )
     } else {
@@ -259,8 +276,9 @@ pub fn print_pdf(
                 });
             }
             (Some(d), None) => {
-                // Standard vector: fit the drawing's bounds into the image rect.
-                if let Some((mn, mx)) = d.bounds {
+                // Standard vector: fit the lens window (perspective) or the
+                // drawing's bounds (parallel) into the image rect.
+                if let Some((mn, mx)) = lens_window.or(d.bounds) {
                     let w = (mx[0] - mn[0]).max(1e-9);
                     let h = (mx[1] - mn[1]).max(1e-9);
                     let k = (img.w / w).min(img.h / h);
@@ -294,7 +312,7 @@ pub fn print_pdf(
                                 target: view.target,
                                 up: view.up,
                                 projection: softrender::Projection::Perspective {
-                                    fov_y_deg: view.fov_deg,
+                                    fov_y_deg: kernel::CameraState::usable_fov(view.fov_deg),
                                 },
                             }
                         } else {
@@ -309,19 +327,19 @@ pub fn print_pdf(
                         }
                     }
                 };
-                let rendered = softrender::render(&render_items, &camera, w_px.max(1), h_px.max(1))
-                    .map_err(|e| Refusal::api("too_many_objects", &e.to_string()))?;
+                let rendered = softrender::render_section(
+                    &render_items,
+                    &camera,
+                    w_px.max(1),
+                    h_px.max(1),
+                    softrender::BACKGROUND_RGBA,
+                    section.map(|s| (s.origin, s.normal)),
+                )
+                .map_err(|e| Refusal::api("too_many_objects", &e.to_string()))?;
                 // Paper is white: softrender's own background tint becomes white.
-                let mut rgb = Vec::with_capacity((rendered.width * rendered.height * 3) as usize);
-                for px in rendered.rgba.as_chunks::<4>().0 {
-                    if px[..4] == softrender::BACKGROUND_RGBA {
-                        rgb.extend_from_slice(&[255, 255, 255]);
-                    } else {
-                        rgb.extend_from_slice(&px[..3]);
-                    }
-                }
-                blobs.push(rgb);
-                items_pdf.push(pdfwrite::Item::Rgb {
+                // Held compressed: a 300 dpi A4 tile is ~26 MB raw.
+                blobs.push(paper_rgb_flate(&rendered.rgba));
+                items_pdf.push(pdfwrite::Item::RgbFlate {
                     data: blobs.len() - 1,
                     w: rendered.width,
                     h: rendered.height,
@@ -453,6 +471,20 @@ fn plan_fonts(
     (fonts, warnings)
 }
 
+/// A rendered tile as paper RGB (softrender's background tint becomes
+/// white), Flate-compressed for `pdfwrite::Item::RgbFlate`.
+fn paper_rgb_flate(rgba: &[u8]) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
+    for px in rgba.as_chunks::<4>().0 {
+        if px[..4] == softrender::BACKGROUND_RGBA {
+            rgb.extend_from_slice(&[255, 255, 255]);
+        } else {
+            rgb.extend_from_slice(&px[..3]);
+        }
+    }
+    pdfwrite::compress_rgb(&rgb)
+}
+
 fn push_vector(
     out: &mut Vec<pdfwrite::Item>,
     d: &hlr::LineDrawing,
@@ -499,6 +531,38 @@ fn push_vector(
                 gray: 0.0,
                 clip: Some(clip),
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shaded tile is held as its Flate stream, not as raw pixels: a
+    /// mostly white A4 tile at 300 dpi compresses to a few KB, and the
+    /// stream decodes to the same paper-white RGB the raw path produced.
+    #[test]
+    fn a_shaded_tile_is_retained_compressed_and_decodes_to_the_same_pixels() {
+        let (w, h) = (2480usize, 3508usize);
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for i in 0..w * h {
+            let ink = i % w < 40 && i / w < 40;
+            if ink {
+                rgba.extend_from_slice(&[10, 120, 200, 255]);
+            } else {
+                rgba.extend_from_slice(&softrender::BACKGROUND_RGBA);
+            }
+        }
+        let blob = paper_rgb_flate(&rgba);
+        let raw = w * h * 3;
+        assert!(blob.len() < raw / 100, "{} of {raw}", blob.len());
+        let rgb = miniz_oxide::inflate::decompress_to_vec_zlib(&blob).unwrap();
+        assert_eq!(rgb.len(), raw);
+        for (i, px) in rgb.as_chunks::<3>().0.iter().enumerate() {
+            let ink = i % w < 40 && i / w < 40;
+            let want: [u8; 3] = if ink { [10, 120, 200] } else { [255, 255, 255] };
+            assert_eq!(*px, want, "pixel {i}");
         }
     }
 }

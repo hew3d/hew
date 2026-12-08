@@ -252,10 +252,20 @@ const EDGE_COLOR: [u8; 4] = [40, 44, 52, 255];
 /// Depth bias pulling edges toward the viewer so they win the z-test
 /// against their own faces.
 const EDGE_DEPTH_BIAS: f32 = 2e-3;
+/// How far in front of its stored depth a painted back is tested, relative as
+/// [`EDGE_DEPTH_BIAS`] is and well under it: enough to beat the face it lies
+/// on through interpolation round-off, not enough to hide that face's edges.
+const BACK_DEPTH_BIAS: f32 = 1e-5;
 
 /// Perspective near plane, metres from the eye: geometry nearer than this is
 /// cut away (and a triangle straddling it is clipped to it).
 const NEAR_PLANE: f64 = 0.01;
+
+/// A vertex lies ON the section plane when its distance from it is within
+/// this fraction of the scene's largest absolute coordinate. Copied from
+/// `hlr::SECTION_TOL_REL` (softrender does not depend on hlr); a spec in
+/// headless-render asserts the two agree.
+pub const SECTION_TOL_REL: f64 = 16.0 * f32::EPSILON as f64;
 
 struct Frame {
     view: [[f64; 4]; 3], // world → camera (rotation+translation rows)
@@ -263,6 +273,12 @@ struct Frame {
     width: u32,
     height: u32,
     focal: f64, // pixels per unit at z=1 (perspective) or per world unit (parallel)
+    /// The section cut in camera space as `(normal, offset)`: a camera-space
+    /// point `c` is removed when `normal . c - offset > 0`.
+    section: Option<([f64; 3], f64)>,
+    /// A point within this distance of the section plane counts as on it
+    /// (kept); see [`SECTION_TOL_REL`].
+    section_tol: f64,
 }
 
 impl Frame {
@@ -283,7 +299,15 @@ impl Frame {
             [u.x, u.y, u.z, -u.dot(e)],
             [f.x, f.y, f.z, -f.dot(e)],
         ];
-        let focal = match camera.projection {
+        // Last line of defense: a field of view a view cannot span (0°, a
+        // negative one, 180° or more) is clamped here as well.
+        let projection = match camera.projection {
+            Projection::Perspective { fov_y_deg } => Projection::Perspective {
+                fov_y_deg: kernel::CameraState::usable_fov(fov_y_deg),
+            },
+            parallel => parallel,
+        };
+        let focal = match projection {
             Projection::Perspective { fov_y_deg } => {
                 (height as f64 * 0.5) / (fov_y_deg.to_radians() * 0.5).tan()
             }
@@ -291,10 +315,105 @@ impl Frame {
         };
         Frame {
             view,
-            proj: camera.projection,
+            proj: projection,
             width,
             height,
             focal,
+            section: None,
+            section_tol: 0.0,
+        }
+    }
+
+    /// Installs a section cut given in world space; the side `normal`
+    /// points toward is removed (the convention of `hlr::Section`).
+    fn with_section(mut self, section: Option<(Point3, Vec3)>, scale: f64) -> Frame {
+        if let Some((o, _)) = section {
+            let scale = scale.max(o.x.abs()).max(o.y.abs()).max(o.z.abs());
+            self.section_tol = scale * SECTION_TOL_REL;
+        }
+        self.section = section.and_then(|(origin, normal)| {
+            let n = normal.normalized().ok()?;
+            let nc = [
+                self.view[0][0] * n.x + self.view[0][1] * n.y + self.view[0][2] * n.z,
+                self.view[1][0] * n.x + self.view[1][1] * n.y + self.view[1][2] * n.z,
+                self.view[2][0] * n.x + self.view[2][1] * n.y + self.view[2][2] * n.z,
+            ];
+            let oc = self.camera(origin);
+            Some((nc, nc[0] * oc[0] + nc[1] * oc[1] + nc[2] * oc[2]))
+        });
+        self
+    }
+
+    /// Signed distance of a camera-space point past the section plane
+    /// (positive = removed side).
+    fn section_dist(&self, c: [f64; 3]) -> f64 {
+        match self.section {
+            Some((n, k)) => {
+                let d = n[0] * c[0] + n[1] * c[1] + n[2] * c[2] - k;
+                // On the plane counts as kept, as in hlr: tessellate's f32
+                // positions scatter a face placed on the plane about it.
+                if d.abs() <= self.section_tol { 0.0 } else { d }
+            }
+            None => -1.0,
+        }
+    }
+
+    /// Cuts the triangles at the section plane (Sutherland-Hodgman, then a
+    /// fan); every extra component is interpolated with the position.
+    fn clip_section(&self, tris: Vec<[[f64; 5]; 3]>) -> Vec<[[f64; 5]; 3]> {
+        if self.section.is_none() {
+            return tris;
+        }
+        let mut out = Vec::with_capacity(tris.len());
+        for tri in tris {
+            let d: Vec<f64> = tri
+                .iter()
+                .map(|v| self.section_dist([v[0], v[1], v[2]]))
+                .collect();
+            if d.iter().all(|&x| x <= 0.0) {
+                out.push(tri);
+                continue;
+            }
+            let mut poly: Vec<[f64; 5]> = Vec::with_capacity(4);
+            for i in 0..3 {
+                let j = (i + 1) % 3;
+                let (cur_in, next_in) = (d[i] <= 0.0, d[j] <= 0.0);
+                if cur_in {
+                    poly.push(tri[i]);
+                }
+                if cur_in != next_in {
+                    let t = d[i] / (d[i] - d[j]);
+                    let mut v = tri[i];
+                    for (k, slot) in v.iter_mut().enumerate() {
+                        *slot = tri[i][k] + (tri[j][k] - tri[i][k]) * t;
+                    }
+                    poly.push(v);
+                }
+            }
+            match poly.len() {
+                3 => out.push([poly[0], poly[1], poly[2]]),
+                4 => {
+                    out.push([poly[0], poly[1], poly[2]]);
+                    out.push([poly[0], poly[2], poly[3]]);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The part of a camera-space segment on the kept side of the section.
+    fn clip_segment_section(&self, a: [f64; 3], b: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
+        if self.section.is_none() {
+            return Some((a, b));
+        }
+        let (da, db) = (self.section_dist(a), self.section_dist(b));
+        let lerp = |t: f64| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
+        match (da <= 0.0, db <= 0.0) {
+            (true, true) => Some((a, b)),
+            (true, false) => Some((a, lerp(da / (da - db)))),
+            (false, true) => Some((lerp(da / (da - db)), b)),
+            (false, false) => None,
         }
     }
 
@@ -407,6 +526,23 @@ pub fn render_with_background(
     height: u32,
     background: [u8; 4],
 ) -> Result<Rendered, RenderError> {
+    render_section(items, camera, width, height, background, None)
+}
+
+/// [`render_with_background`] with an optional section cut `(origin,
+/// normal)`: geometry on the side `normal` points toward is removed, and a
+/// triangle the plane crosses is cut at it before rasterizing (the side
+/// convention of `hlr::Section`: points with `(p - origin) . normal <= 0`
+/// are kept). No cap face is drawn. `None` renders exactly as
+/// [`render_with_background`].
+pub fn render_section(
+    items: &[RenderItem],
+    camera: &Camera,
+    width: u32,
+    height: u32,
+    background: [u8; 4],
+    section: Option<(Point3, Vec3)>,
+) -> Result<Rendered, RenderError> {
     if items.len() > u16::MAX as usize {
         // One past this and `palette.len() as u16` would wrap to the
         // background sentinel — refuse typed instead.
@@ -422,7 +558,21 @@ pub fn render_with_background(
     let mut normals: Vec<u8> = [128u8, 128, 255].repeat(n);
     let mut ids = vec![0u16; n];
     let mut palette: Vec<u64> = Vec::with_capacity(items.len());
-    let frame = Frame::new(camera, width, height);
+    let scene_scale = if section.is_some() {
+        let mut m = 0.0f64;
+        for item in items {
+            for c in item.mesh.positions.as_chunks::<3>().0 {
+                let q = item
+                    .pose
+                    .apply_point(Point3::new(c[0] as f64, c[1] as f64, c[2] as f64));
+                m = m.max(q.x.abs()).max(q.y.abs()).max(q.z.abs());
+            }
+        }
+        m
+    } else {
+        0.0
+    };
+    let frame = Frame::new(camera, width, height).with_section(section, scene_scale);
 
     for item in items {
         palette.push(item.sid);
@@ -455,7 +605,13 @@ pub fn render_with_background(
             .unwrap_or(Vec3::new(0.0, -1.0, 0.0));
         let perspective = matches!(frame.proj, Projection::Perspective { .. });
 
-        for group in mesh.groups.iter().filter(|g| !g.back) {
+        // A Smooth surface (the only mesh with a cage wire) is made of child
+        // quads that are not flat, each fanned from its first corner.
+        let smoothed = !mesh.cage_edge_positions.is_empty();
+
+        // Painted backs follow the faces they lie on (tessellate orders the
+        // groups so), and win the depth tie with them where they are seen.
+        for group in &mesh.groups {
             // A textured material's decoded image, sampled by UV below.
             let texture = group
                 .material
@@ -476,12 +632,42 @@ pub fn render_with_background(
                     let uv = uv_of(i);
                     [cams[i][0], cams[i][1], cams[i][2], uv[0], uv[1]]
                 };
-                let clipped = frame.clip_triangle([with_uv(a), with_uv(b), with_uv(c)]);
+                let clipped =
+                    frame.clip_section(frame.clip_triangle([with_uv(a), with_uv(b), with_uv(c)]));
                 if clipped.is_empty() {
                     continue; // wholly behind the near plane
                 }
+                // The triangle's own normal, so the triangles of one flat
+                // facet shade alike whatever their corners' vertex normals.
+                // A Smooth surface's quad takes its first corner's normal
+                // instead, which both its triangles share; so does a
+                // triangle too thin to have a normal of its own.
+                let local = |i: usize| {
+                    Point3::new(
+                        mesh.positions[i * 3] as f64,
+                        mesh.positions[i * 3 + 1] as f64,
+                        mesh.positions[i * 3 + 2] as f64,
+                    )
+                };
+                let own = || {
+                    let u = (local(b) - local(a)).normalized().ok()?;
+                    let v = (local(c) - local(a)).normalized().ok()?;
+                    item.pose.apply_normal(u.cross(v)).normalized().ok()
+                };
+                let nrm = (!smoothed).then(own).flatten().unwrap_or(world_normals[a]);
+                // A painted back draws one-sided: only where its own winding
+                // faces the viewer. Faces themselves are two-sided.
+                if group.back {
+                    let toward = if perspective {
+                        item.pose.apply_point(local(a)) - camera.eye
+                    } else {
+                        view_dir
+                    };
+                    if nrm.dot(toward) >= 0.0 {
+                        continue;
+                    }
+                }
                 // Two-sided flat shade from the face normal (headlight).
-                let nrm = world_normals[a];
                 let lambert = nrm.dot(view_dir).abs() as f32;
                 let shade = AMBIENT + (1.0 - AMBIENT) * lambert.clamp(0.0, 1.0);
                 let color = [
@@ -541,6 +727,7 @@ pub fn render_with_background(
                         &mut surface_depth,
                         &mut normals,
                         normal_rgb,
+                        if group.back { BACK_DEPTH_BIAS } else { 0.0 },
                     );
                 }
             }
@@ -551,7 +738,10 @@ pub fn render_with_background(
             let (p0, p1) = seg;
             let c0 = frame.camera(item.pose.apply_point(p0));
             let c1 = frame.camera(item.pose.apply_point(p1));
-            if let Some((c0, c1)) = frame.clip_segment(c0, c1) {
+            let cut = frame
+                .clip_segment(c0, c1)
+                .and_then(|(a, b)| frame.clip_segment_section(a, b));
+            if let Some((c0, c1)) = cut {
                 draw_line(
                     frame.screen(c0),
                     frame.screen(c1),
@@ -611,6 +801,7 @@ fn fill_triangle(
     surface_depth: &mut [f32],
     normals: &mut [u8],
     normal_rgb: [u8; 3],
+    depth_bias: f32,
 ) {
     let min_x = a.0.min(b.0).min(c.0).floor().max(0.0) as i64;
     let max_x = (a.0.max(b.0).max(c.0).ceil() as i64).min(width as i64 - 1);
@@ -641,7 +832,7 @@ fn fill_triangle(
                 w0 * a.2 + w1 * b.2 + w2 * c.2
             };
             let idx = (y as usize) * (width as usize) + (x as usize);
-            if z < depth[idx] {
+            if z - depth_bias * (1.0 + z.abs()) < depth[idx] {
                 depth[idx] = z;
                 ids[idx] = id_index;
                 match texture {
@@ -857,36 +1048,19 @@ pub fn document_items(doc: &kernel::Document) -> Vec<DocumentItem> {
     document_items_hiding(doc, &HiddenLeaves::of_document(doc))
 }
 
-/// What the viewport shows for an object: its Smooth surface when it has a
-/// Smooth level (falling back to the cage if the surface cannot be built),
-/// else its faces — so a snapshot or print matches the screen.
-fn display_mesh(
-    doc: &kernel::Document,
-    id: kernel::ObjectId,
-    obj: &kernel::Object,
-    inherited: Option<kernel::MaterialId>,
-) -> Result<tessellate::RenderMesh, tessellate::TessellateError> {
-    let level = doc.smooth_level(id);
-    if level > 0
-        && let Ok(mesh) =
-            tessellate::tessellate_smoothed_with(obj, doc.materials(), level, inherited)
-    {
-        return Ok(mesh);
-    }
-    tessellate::tessellate_with(obj, doc.materials(), inherited)
-}
-
 /// [`document_items`] with an explicit hidden set — a Scene's resolved
 /// leaf sets (docs/design/scenes.md §7) instead of the document's own.
+/// `hidden` is authoritative: the document's live user-hidden flags are
+/// not applied on top (build it with [`HiddenLeaves::of_document`] for the
+/// live view).
 pub fn document_items_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> Vec<DocumentItem> {
     let mut items: Vec<DocumentItem> = Vec::new();
     for id in doc.visible_object_ids() {
-        if hidden.objects.contains(&id) || node_or_ancestor_hidden(doc, kernel::NodeId::Object(id))
-        {
+        if hidden.objects.contains(&id) {
             continue;
         }
         let Some(obj) = doc.object(id) else { continue };
-        let Ok(mesh) = display_mesh(doc, id, obj, None) else {
+        let Ok(mesh) = tessellate::render_mesh(doc, id, obj) else {
             continue;
         };
         let Some(sid) = doc.sid_of(&kernel::EntityRef::Object(id)) else {
@@ -900,9 +1074,7 @@ pub fn document_items_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> V
         });
     }
     for instance in doc.instance_ids() {
-        if hidden.instances.contains(&instance)
-            || node_or_ancestor_hidden(doc, kernel::NodeId::Instance(instance))
-        {
+        if hidden.instances.contains(&instance) {
             continue;
         }
         let (Some(def), Some(pose)) = (doc.instance_def(instance), doc.instance_pose(instance))
@@ -934,7 +1106,7 @@ pub fn document_items_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> V
             let Some(obj) = doc.object(member) else {
                 continue;
             };
-            let Ok(mesh) = display_mesh(doc, member, obj, inherited) else {
+            let Ok(mesh) = tessellate::render_mesh_with(doc, member, obj, inherited) else {
                 continue;
             };
             items.push(DocumentItem {
@@ -1022,7 +1194,7 @@ pub fn selection_items_hiding(
                 continue;
             };
             let inherited = doc.inherited_material(&path);
-            let Ok(mesh) = tessellate::tessellate_with(obj, doc.materials(), inherited) else {
+            let Ok(mesh) = tessellate::render_mesh_with(doc, object, obj, inherited) else {
                 continue;
             };
             items.push(DocumentItem {
@@ -1080,8 +1252,7 @@ pub fn document_bbox_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> (P
         });
     };
     for id in doc.visible_object_ids() {
-        if hidden.objects.contains(&id) || node_or_ancestor_hidden(doc, kernel::NodeId::Object(id))
-        {
+        if hidden.objects.contains(&id) {
             continue;
         }
         if let Some(obj) = doc.object(id) {
@@ -1091,9 +1262,7 @@ pub fn document_bbox_hiding(doc: &kernel::Document, hidden: &HiddenLeaves) -> (P
         }
     }
     for instance in doc.instance_ids() {
-        if hidden.instances.contains(&instance)
-            || node_or_ancestor_hidden(doc, kernel::NodeId::Instance(instance))
-        {
+        if hidden.instances.contains(&instance) {
             continue;
         }
         let (Some(def), Some(pose)) = (doc.instance_def(instance), doc.instance_pose(instance))

@@ -26,6 +26,7 @@ import { useLingui } from '@lingui/react/macro'
 import { PrintPage, PrintRoot } from '../print/PrintDocument'
 import { ExtraPageRows } from '../print/ExtraPageRows'
 import { mmToPx } from '../print/layout'
+import { overCeilingText } from '../print/overCeilingText'
 import { PAPER_LABEL, PAPER_NAMES, paperLabel, type PaperName } from '../print/paper'
 import { scaleDisplay, scaleHint } from '../print/scale'
 import { keepFieldFocus, usePrintController, type PrintControllerProps } from '../print/usePrintController'
@@ -291,10 +292,11 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
         ? t`Couldn't print: ${errorText}`
         : ''
 
-  const summaryText = c.nothingVisible ? t`Nothing visible to print.` : statusText
+  const overCeiling = c.overCeiling
+  const summaryText = c.nothingVisible ? t`Nothing visible to print.` : overCeiling !== null ? overCeilingText(overCeiling.pagesNeeded) : statusText
   const summaryBlock =
     summaryText === '' ? null : (
-      <div data-testid="print-sheet-summary" style={{ fontSize: isLandscape ? '12px' : '13px', color: status === 'error' ? 'var(--danger-base, #e5484d)' : 'var(--shop-text-faint)', marginTop: isLandscape ? '4px' : '6px', fontFamily: FONT }}>
+      <div data-testid={overCeiling !== null ? 'print-sheet-over-ceiling' : 'print-sheet-summary'} role={overCeiling !== null ? 'alert' : undefined} style={{ fontSize: isLandscape ? '12px' : '13px', color: status === 'error' || overCeiling !== null ? 'var(--danger-base, #e5484d)' : 'var(--shop-text-faint)', marginTop: isLandscape ? '4px' : '6px', fontFamily: FONT }}>
         {summaryText}
       </div>
     )

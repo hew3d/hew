@@ -19,6 +19,6 @@ mod view;
 pub use line_drawing::line_drawing;
 pub use snapshot::snapshot;
 pub use view::{
-    View, basis, cross, dot, hlr_error, hlr_section, kind_name, projected_extent, resolve_view,
-    scene_and_hidden,
+    SceneEval, View, basis, cross, dot, eval_scene, hlr_error, hlr_section, kind_name,
+    projected_extent, resolve_view,
 };

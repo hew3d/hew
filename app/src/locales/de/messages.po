@@ -12013,6 +12013,10 @@ msgstr "Dieses Modell ist zu groß, um es in Hew zu öffnen"
 msgid "This model is too large for Hew to work on"
 msgstr "Dieses Modell ist zu groß, um in Hew daran zu arbeiten"
 
+#: src/print/overCeilingText.ts
+msgid "This needs {needed} pages. The most Hew can print at once is {most}. Pick a smaller scale."
+msgstr ""
+
 #: src/kernelErrors.ts
 #: src/lock/lockModel.ts
 msgid "This needs a newer Hew to change. Update Hew to edit it."

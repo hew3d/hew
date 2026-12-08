@@ -242,15 +242,68 @@ fn page_geometry(
     }
 }
 
-/// Hard ceiling on tiles per axis: past this the request is nonsense (a zero
-/// drawing area, a scale off by orders of magnitude) and must not allocate.
-pub const MAX_TILES_PER_AXIS: usize = 500;
+/// Ceiling on the TOTAL page count of one print (columns x rows).
+///
+/// A Scaled print always covers the whole drawing, however many pages that
+/// takes, up to this ceiling; above it there is no valid result and the
+/// layout returns [`LayoutError::TooManyPages`] instead of cropping.
+///
+/// Why 1000: a vector page is a handful of clipped segments, so page count
+/// costs almost nothing there; a shaded page is the memory-bound case. One
+/// A4 tile at 300 dpi is 2480 x 3508 x 3, about 26 MB raw (about 17 MB RSS
+/// per page measured while tiles are kept raw), so the raw figure for the
+/// ceiling is far past any machine, but a tile deflated as it is produced
+/// is a few KB when mostly white and at most a few hundred KB when full,
+/// which keeps 1000 pages in the low hundreds of MB. 1000 pages is also
+/// about 190 m of drawing on one axis at 1:1 on A4, the largest drawing a
+/// person would put on paper. `app/src/print/layout.ts` carries the same
+/// number (`MAX_PRINT_PAGES`); the two are held equal by a shared vector.
+pub const MAX_PRINT_PAGES: usize = 1000;
+
+/// A print that cannot be laid out.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutError {
+    /// The drawing at this scale needs more pages than [`MAX_PRINT_PAGES`].
+    /// `pages` saturates at `usize::MAX` for absurd requests.
+    TooManyPages {
+        pages: usize,
+        cols: usize,
+        rows: usize,
+        ceiling: usize,
+    },
+}
+
+impl LayoutError {
+    /// The typed refusal name (ledger row `print_too_many_pages`).
+    pub fn name(&self) -> &'static str {
+        match self {
+            LayoutError::TooManyPages { .. } => "print_too_many_pages",
+        }
+    }
+}
+
+impl std::fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LayoutError::TooManyPages {
+                pages,
+                cols,
+                rows,
+                ceiling,
+            } => write!(
+                f,
+                "This print needs {pages} pages ({cols} x {rows}), more than the {ceiling}-page limit. Pick a smaller scale or a larger sheet."
+            ),
+        }
+    }
+}
 
 fn tile_count(extent_mm: f64, step_mm: f64) -> usize {
     if step_mm <= 0.0 || step_mm.is_nan() || !extent_mm.is_finite() {
         return 1;
     }
-    (((extent_mm / step_mm - 1e-9).ceil().max(1.0)) as usize).min(MAX_TILES_PER_AXIS)
+    // A saturating cast: an absurd request counts as huge, not as 1.
+    ((extent_mm / step_mm - 1e-9).ceil().max(1.0)) as usize
 }
 
 fn trim_num(v: f64, decimals: usize) -> String {
@@ -355,7 +408,7 @@ pub fn pick_scale_bar(drawing_w_mm: f64, ratio: f64, metric: bool) -> ScaleBar {
     }
 }
 
-fn layout_for(input: &LayoutInput, landscape: bool) -> Layout {
+fn layout_for(input: &LayoutInput, landscape: bool) -> Result<Layout, LayoutError> {
     let mut page = page_geometry(
         &input.paper,
         landscape,
@@ -399,7 +452,7 @@ fn layout_for(input: &LayoutInput, landscape: bool) -> Layout {
             up: None,
             down: None,
         };
-        return Layout {
+        return Ok(Layout {
             scaled: false,
             page,
             dpi,
@@ -408,7 +461,7 @@ fn layout_for(input: &LayoutInput, landscape: bool) -> Layout {
             cols: 1,
             scale_bar: None,
             overlap_mm: 0.0,
-        };
+        });
     }
     let ratio = input.ratio;
     let extent = input.extent;
@@ -434,6 +487,14 @@ fn layout_for(input: &LayoutInput, landscape: bool) -> Layout {
         );
         cols = tile_count(ext_w, page.drawing.w);
         rows = tile_count(ext_h, page.drawing.h);
+    }
+    if cols.saturating_mul(rows) > MAX_PRINT_PAGES {
+        return Err(LayoutError::TooManyPages {
+            pages: cols.saturating_mul(rows),
+            cols,
+            rows,
+            ceiling: MAX_PRINT_PAGES,
+        });
     }
     let d = page.drawing;
     let start_x = (cols as f64 * d.w - ext_w) / 2.0;
@@ -495,7 +556,7 @@ fn layout_for(input: &LayoutInput, landscape: bool) -> Layout {
     let scale_bar = input
         .scale_bar_metric
         .map(|metric| pick_scale_bar(d.w, ratio, metric));
-    Layout {
+    Ok(Layout {
         scaled: true,
         page,
         dpi,
@@ -504,12 +565,14 @@ fn layout_for(input: &LayoutInput, landscape: bool) -> Layout {
         cols,
         scale_bar,
         overlap_mm: overlap,
-    }
+    })
 }
 
 /// Lay out a print. `Auto` orientation: Standard follows the viewport
 /// aspect; Scaled takes whichever needs fewer tiles (ties → portrait).
-pub fn layout(input: &LayoutInput) -> Layout {
+/// A Scaled print covers the whole extent; one needing more than
+/// [`MAX_PRINT_PAGES`] pages is an error, never a cropped grid.
+pub fn layout_checked(input: &LayoutInput) -> Result<Layout, LayoutError> {
     match input.orientation {
         Orientation::Portrait => layout_for(input, false),
         Orientation::Landscape => layout_for(input, true),
@@ -517,11 +580,58 @@ pub fn layout(input: &LayoutInput) -> Layout {
             if !input.scaled {
                 return layout_for(input, input.viewport_aspect > 1.0);
             }
-            let p = layout_for(input, false);
-            let l = layout_for(input, true);
-            if l.tiles.len() < p.tiles.len() { l } else { p }
+            match (layout_for(input, false), layout_for(input, true)) {
+                (Ok(p), Ok(l)) => Ok(if l.tiles.len() < p.tiles.len() { l } else { p }),
+                (Ok(p), Err(_)) => Ok(p),
+                (Err(_), Ok(l)) => Ok(l),
+                (Err(p), Err(l)) => {
+                    let pages = |e: &LayoutError| match e {
+                        LayoutError::TooManyPages { pages, .. } => *pages,
+                    };
+                    Err(if pages(&l) < pages(&p) { l } else { p })
+                }
+            }
         }
     }
+}
+
+/// [`layout_checked`] for callers that cannot yet carry the error: a print
+/// over the page ceiling comes back with NO tiles (rows and cols still
+/// state the grid it needs), never with a cropped grid. New callers use
+/// [`layout_checked`].
+pub fn layout(input: &LayoutInput) -> Layout {
+    layout_checked(input).unwrap_or_else(|e| {
+        let LayoutError::TooManyPages { cols, rows, .. } = e;
+        // The orientation `layout_checked` picked (the error is the
+        // fewer-pages one under Auto), so the page matches rows and cols.
+        let landscape = match input.orientation {
+            Orientation::Portrait => false,
+            Orientation::Landscape => true,
+            Orientation::Auto if !input.scaled => input.viewport_aspect > 1.0,
+            Orientation::Auto => matches!(
+                (layout_for(input, false), layout_for(input, true)),
+                (Err(LayoutError::TooManyPages { pages: p, .. }),
+                 Err(LayoutError::TooManyPages { pages: l, .. })) if l < p
+            ),
+        };
+        let page = page_geometry(
+            &input.paper,
+            landscape,
+            input.margin_mm,
+            input.title_block_mm,
+            0.0,
+        );
+        Layout {
+            scaled: input.scaled,
+            page,
+            dpi: input.dpi,
+            tiles: Vec::new(),
+            rows,
+            cols,
+            scale_bar: None,
+            overlap_mm: 0.0,
+        }
+    })
 }
 
 /// The ratio at which `extent` fills one page in the best orientation.
@@ -1366,5 +1476,77 @@ mod tests {
                 .any(|i| matches!(i, Furniture::Line { dash: Some(_), .. }))
         );
         assert_eq!(row_letter(26), "AA");
+    }
+    /// Hand-copied into `layout.test.ts` ("page ceiling vectors"); the two
+    /// tables must be kept equal. The same inputs must give the same grid,
+    /// or the same over-ceiling verdict, in
+    /// both engines. (extent w m, extent h m, ratio) on A4 portrait, 10 mm
+    /// margins, no title block, no overlap.
+    /// -> Some((cols, rows)) when covered, None when over the ceiling.
+    type CeilingVector = (f64, f64, f64, Option<(usize, usize)>);
+    const CEILING_VECTORS: &[CeilingVector] = &[
+        (100.0, 0.1, 1.0, Some((527, 1))),
+        (190.0, 0.1, 1.0, Some((1000, 1))),
+        (190.2, 0.1, 1.0, None),
+        (10.0, 10.0, 1.0, None),
+        (0.19, 0.277, 1.0, Some((1, 1))),
+        (1.9, 0.554, 1.0, Some((10, 2))),
+    ];
+
+    fn a4(w: f64, h: f64, ratio: f64) -> LayoutInput {
+        LayoutInput {
+            scaled: true,
+            paper: Paper { w: 210.0, h: 297.0 },
+            orientation: Orientation::Portrait,
+            margin_mm: 10.0,
+            title_block_mm: 0.0,
+            overlap_mm: 0.0,
+            dpi: 72,
+            viewport_aspect: 1.0,
+            ratio,
+            extent: RectM {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            },
+            scale_bar_metric: None,
+        }
+    }
+
+    #[test]
+    fn page_ceiling_vectors_cover_or_refuse() {
+        for (w, h, ratio, want) in CEILING_VECTORS {
+            let r = layout_checked(&a4(*w, *h, *ratio));
+            match (want, r) {
+                (Some((c, rw)), Ok(l)) => {
+                    assert_eq!((l.cols, l.rows), (*c, *rw), "{w} x {h} at {ratio}");
+                    assert_eq!(l.tiles.len(), c * rw);
+                }
+                (None, Err(e)) => assert_eq!(e.name(), "print_too_many_pages"),
+                (want, got) => panic!("{w} x {h}: wanted {want:?}, got ok={}", got.is_ok()),
+            }
+        }
+    }
+
+    #[test]
+    fn a_covered_print_is_not_centred_on_a_truncated_grid() {
+        // 527 columns: the first and last tile reach the extent's ends.
+        let l = layout_checked(&a4(100.0, 0.1, 1.0)).unwrap();
+        let first = l.tiles.first().unwrap().model_rect.unwrap();
+        let last = l.tiles.last().unwrap().model_rect.unwrap();
+        assert!(first.x <= 1e-9, "first tile starts at {}", first.x);
+        assert!(last.x + last.w >= 100.0 - 1e-9);
+    }
+
+    #[test]
+    fn the_error_names_the_page_count_and_the_ceiling() {
+        let e = layout_checked(&a4(10.0, 10.0, 1.0)).unwrap_err();
+        let m = e.to_string();
+        assert!(m.contains("1961") && m.contains("1000"), "{m}");
+        // The infallible wrapper never crops: no tiles, the true grid.
+        let l = layout(&a4(10.0, 10.0, 1.0));
+        assert!(l.tiles.is_empty());
+        assert_eq!((l.cols, l.rows), (53, 37));
     }
 }

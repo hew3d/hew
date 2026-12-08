@@ -12,8 +12,10 @@
 //! Triangulation supports non-convex faces and faces with holes via ear
 //! clipping with hole bridging (Eberly "Triangulation by Ear Clipping").
 
+use std::collections::BTreeMap;
+
 use kernel::triangulate::{UnbridgeableHole, bridge_holes, ear_clip};
-use kernel::{Document, FaceId, MaterialId, MaterialPalette, Object, ObjectId, Rgba8};
+use kernel::{Document, FaceId, HalfEdgeId, MaterialId, MaterialPalette, Object, ObjectId, Rgba8};
 
 mod refacet;
 
@@ -40,6 +42,8 @@ pub const DEFAULT_MATERIAL_RGBA: Rgba8 = Rgba8::rgb(0xcc, 0xcc, 0xcc);
 /// level since (the surface refuses and the cage shows). `object` is the
 /// document's object `id`.
 ///
+/// [`render_mesh_with`] with no inherited material.
+///
 /// # Errors
 /// [`TessellateError`] when the cage itself cannot be tessellated.
 pub fn render_mesh(
@@ -47,14 +51,29 @@ pub fn render_mesh(
     id: ObjectId,
     object: &Object,
 ) -> Result<RenderMesh, TessellateError> {
+    render_mesh_with(doc, id, object, None)
+}
+
+/// [`render_mesh`] for an Object drawn through a placement whose material is
+/// `inherited` (see [`tessellate_with`]). The inherited material decides
+/// colors only: a smoothed Object draws its Smooth surface either way.
+///
+/// # Errors
+/// As [`render_mesh`].
+pub fn render_mesh_with(
+    doc: &Document,
+    id: ObjectId,
+    object: &Object,
+    inherited: Option<MaterialId>,
+) -> Result<RenderMesh, TessellateError> {
     let palette = doc.materials();
     let level = doc.smooth_level(id);
     if level > 0
-        && let Ok(mesh) = tessellate_smoothed(object, palette, level)
+        && let Ok(mesh) = tessellate_smoothed_with(object, palette, level, inherited)
     {
         return Ok(mesh);
     }
-    tessellate(object, palette)
+    tessellate_with(object, palette, inherited)
 }
 
 /// Tessellation failed; the Object uses topology this version cannot
@@ -268,6 +287,10 @@ fn tessellate_filtered(
         face_data.reserve(object.faces().len());
     }
 
+    // SOFT-edge smoothing (design §7b), grouped once for the whole object so
+    // that a face subset shades exactly as the full mesh does.
+    let soft_sums = soft_corner_normals(object);
+
     for (face_id, face) in object.faces() {
         if only.is_some_and(|keep| !keep.contains(&face_id)) {
             continue;
@@ -308,14 +331,11 @@ fn tessellate_filtered(
             .surface
             .filter(|sr| !matches!(sr, kernel::SurfaceRef::Cylinder { .. }));
 
-        // SOFT-edge smoothing (design §7b): a vertex on a marked soft
-        // edge shades with the average of the incident faces' plane
-        // normals, so both walls of a smooth sweep joint agree at their
-        // shared vertices and the facet crease disappears. Accumulated by
-        // exact endpoint position; the analytic cylinder path above takes
-        // precedence where it applies.
+        // A corner on a soft edge shades with its smoothing group's normal
+        // (see `soft_corner_normals`), looked up below by exact position;
+        // the analytic paths above take precedence where they apply.
         // One walk per loop gathers the corners (in loop order, as
-        // `loop_positions` lists them) and the soft-edge normals.
+        // `loop_positions` lists them) and those group normals.
         let mut soft_at: Vec<(kernel::Point3, kernel::Vec3)> = Vec::new();
         let mut outer_3d: Vec<[f64; 3]> = Vec::new();
         let mut holes_3d: Vec<Vec<[f64; 3]>> = Vec::with_capacity(face.inner_loops.len());
@@ -329,22 +349,8 @@ fn tessellate_filtered(
                     let he = &half_edges[h];
                     let a = vertices[he.origin].position;
                     corners.push([a.x, a.y, a.z]);
-                    let edge = &object.edges()[he.edge];
-                    if edge.soft
-                        && let Some(twin_h) = edge.twin_half_edge
-                    {
-                        let other = if twin_h == h { edge.half_edge } else { twin_h };
-                        let nb_loop = half_edges[other].loop_id;
-                        let nb_face = &object.faces()[object.loops()[nb_loop].face];
-                        let nb_n = nb_face.plane.normal();
-                        let b = vertices[half_edges[he.next].origin].position;
-                        for p in [a, b] {
-                            if let Some(entry) = soft_at.iter_mut().find(|(q, _)| *q == p) {
-                                entry.1 = entry.1 + nb_n;
-                            } else {
-                                soft_at.push((p, nb_n));
-                            }
-                        }
+                    if let Some(&sum) = soft_sums.get(&h) {
+                        soft_at.push((a, sum));
                     }
                     h = he.next;
                     if h == first {
@@ -448,7 +454,7 @@ fn tessellate_filtered(
                 None => {
                     let p = kernel::Point3::new(x, y, z);
                     match soft_at.iter().find(|(q, _)| *q == p) {
-                        Some((_, acc)) => match (normal + *acc).normalized() {
+                        Some((_, sum)) => match sum.normalized() {
                             Ok(avg) => [avg.x as f32, avg.y as f32, avg.z as f32],
                             Err(_) => n, // opposed normals: honest flat
                         },
@@ -598,6 +604,58 @@ fn tessellate_filtered(
     }
 
     Ok(mesh)
+}
+
+/// The smoothing groups of the corners on soft edges: for each such corner
+/// (named by the half-edge leaving it), the sum of the plane normals of every
+/// face in its group. A group is the run of faces around one vertex joined
+/// edge to edge across soft edges; a hard edge or a boundary ends it. All the
+/// corners of a group carry the same sum, so the faces on both sides of a soft
+/// edge shade alike at its ends however many faces meet there. A corner on no
+/// soft edge is absent: it shades flat.
+fn soft_corner_normals(object: &Object) -> BTreeMap<HalfEdgeId, kernel::Vec3> {
+    fn root(parent: &mut BTreeMap<HalfEdgeId, HalfEdgeId>, mut h: HalfEdgeId) -> HalfEdgeId {
+        loop {
+            let up = *parent.entry(h).or_insert(h);
+            if up == h {
+                return h;
+            }
+            let above = parent[&up];
+            parent.insert(h, above);
+            h = above;
+        }
+    }
+
+    let half_edges = object.half_edges();
+    let mut parent = BTreeMap::new();
+    for (_, edge) in object.edges() {
+        let (true, Some(t)) = (edge.soft, edge.twin_half_edge) else {
+            continue;
+        };
+        let h = edge.half_edge;
+        // The twin runs the other way, so each end of the edge pairs one
+        // side's half-edge with the other side's successor.
+        for (a, b) in [(h, half_edges[t].next), (half_edges[h].next, t)] {
+            let (a, b) = (root(&mut parent, a), root(&mut parent, b));
+            parent.insert(a, b);
+        }
+    }
+
+    let corners: Vec<HalfEdgeId> = parent.keys().copied().collect();
+    let mut sums: BTreeMap<HalfEdgeId, kernel::Vec3> = BTreeMap::new();
+    for &h in &corners {
+        let r = root(&mut parent, h);
+        let normal = object.faces()[object.loops()[half_edges[h].loop_id].face]
+            .plane
+            .normal();
+        sums.entry(r)
+            .and_modify(|sum| *sum = *sum + normal)
+            .or_insert(normal);
+    }
+    corners
+        .into_iter()
+        .map(|h| (h, sums[&root(&mut parent, h)]))
+        .collect()
 }
 
 /// True if triangle `tri` of `poly` still winds with `normal` once its

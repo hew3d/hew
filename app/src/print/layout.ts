@@ -93,6 +93,15 @@ export interface PrintLayout {
   /** The overlap band actually reserved (mm): the requested band on a
    * tiled layout, 0 on a single page (nothing to glue). */
   overlapMm: number
+  /** The drawing needs more than `MAX_PRINT_PAGES` pages at this scale.
+   * `tiles` is then empty (nothing is cropped to fit); `rows` and `cols`
+   * still state the grid it would need and `pagesNeeded` its page count.
+   * The dialog disables Print on this; the API refuses the same request
+   * with `print_too_many_pages`. */
+  overCeiling: boolean
+  /** `cols * rows`: the page count the layout needs (equals
+   * `tiles.length` unless `overCeiling`). */
+  pagesNeeded: number
 }
 
 export interface LayoutInput {
@@ -199,16 +208,17 @@ function pageGeometry(
   return { orientation, paper: o, marginMm, drawing, titleBlock }
 }
 
-/** Number of tiles along one axis for an extent of `extentMm` on a drawing
- * step of `stepMm`; at least 1. */
-/** Hard ceiling on tiles per axis: past this the request is nonsense (a
- * zero drawing area, a scale off by orders of magnitude) and must not
- * allocate. */
-export const MAX_TILES_PER_AXIS = 500
+/** Ceiling on the TOTAL page count of one Scaled print. The drawing is
+ * always covered, however many pages, up to this; above it the layout is
+ * `overCeiling` and holds no tiles, so nothing is ever silently cropped.
+ * The same number, for the same reason, as `MAX_PRINT_PAGES` in
+ * `crates/api/src/print_layout.rs` (vector pages are cheap, shaded pages
+ * are memory-bound); `layout.test.ts` holds the two to shared vectors. */
+export const MAX_PRINT_PAGES = 1000
 
 function tileCount(extentMm: number, stepMm: number): number {
   if (!(stepMm > 0) || !isFinite(extentMm)) return 1
-  return Math.min(MAX_TILES_PER_AXIS, Math.max(1, Math.ceil(extentMm / stepMm - 1e-9)))
+  return Math.max(1, Math.ceil(extentMm / stepMm - 1e-9))
 }
 
 interface AxisGrid {
@@ -319,7 +329,7 @@ function layoutFor(input: LayoutInput, orientation: 'portrait' | 'landscape'): P
       overlapBottom: false,
       neighbors: {},
     }
-    return { mode: 'standard', page, dpi, tiles: [tile], rows: 1, cols: 1, extentM: null, scaleBar: null, nudgeMm: { dx: 0, dy: 0 }, overlapMm: 0 }
+    return { mode: 'standard', page, dpi, tiles: [tile], rows: 1, cols: 1, extentM: null, scaleBar: null, nudgeMm: { dx: 0, dy: 0 }, overlapMm: 0, overCeiling: false, pagesNeeded: 1 }
   }
 
   const ratio = input.ratio ?? 1
@@ -341,6 +351,23 @@ function layoutFor(input: LayoutInput, orientation: 'portrait' | 'landscape'): P
     gy = axisGrid(extentMm.h, page.drawing.h, input.nudgeMm?.dy ?? 0)
   }
   const d = page.drawing
+  const pagesNeeded = gx.count * gy.count
+  if (pagesNeeded > MAX_PRINT_PAGES) {
+    return {
+      mode: 'scaled',
+      page,
+      dpi,
+      tiles: [],
+      rows: gy.count,
+      cols: gx.count,
+      extentM: extent,
+      scaleBar: null,
+      nudgeMm: { dx: gx.nudge, dy: gy.nudge },
+      overlapMm: overlap,
+      overCeiling: true,
+      pagesNeeded,
+    }
+  }
 
   const tiles: TileSpec[] = []
   let pageIdx = 0
@@ -396,6 +423,8 @@ function layoutFor(input: LayoutInput, orientation: 'portrait' | 'landscape'): P
     scaleBar,
     nudgeMm: { dx: gx.nudge, dy: gy.nudge },
     overlapMm: overlap,
+    overCeiling: false,
+    pagesNeeded,
   }
 }
 
@@ -412,7 +441,7 @@ export function layoutPrint(input: LayoutInput): PrintLayout {
   }
   const p = layoutFor(input, 'portrait')
   const l = layoutFor(input, 'landscape')
-  return l.tiles.length < p.tiles.length ? l : p
+  return l.pagesNeeded < p.pagesNeeded ? l : p
 }
 
 /**
@@ -434,7 +463,7 @@ export function fitRatioFor(input: Omit<LayoutInput, 'ratio' | 'mode' | 'nudgeMm
 
 /** Page count summary text used by the dialog and tests: "6 pages (3 × 2)". */
 export function pageCountText(layout: PrintLayout): string {
-  const n = layout.tiles.length
+  const n = layout.pagesNeeded
   const { cols, rows } = layout
   return plural(n, { one: '# page', other: `# pages (${cols} × ${rows})` })
 }

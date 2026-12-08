@@ -10013,7 +10013,7 @@ Ask every window running plugins to reload a plugin loaded from a developer fold
 - **Served:** host
 - **Permission:** model.read
 
-Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across pages with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings.
+Print the document to a PDF the way Save PDF in File ▸ Print… does: standard (one page, the view as-is) or scaled (parallel projection at an exact drawing scale, tiled across as many pages as the drawing needs (up to 1000; beyond that print_too_many_pages) with overlap bands, crop/trim marks, a scale bar, and a title block). Line art is vector (hidden lines removed); shaded is a software-rasterized bitmap per page. Bytes base64 inline, or written to path. Text the bundled fonts do not cover (Japanese, Hebrew, Chinese, Korean or Thai, and some symbols) is drawn as empty boxes and named under warnings.
 
 **Params schema:**
 
@@ -10202,6 +10202,7 @@ Print the document to a PDF the way Save PDF in File ▸ Print… does: standard
 - `host_capability_missing`
 - `nothing_to_render`
 - `too_complex`
+- `print_too_many_pages`
 - `save_failed`
 - `unknown_scene` — That Scene no longer exists — it may have been deleted.
 

@@ -144,18 +144,34 @@ impl CameraState {
         self
     }
 
-    /// This camera with a parallel height a view can span (see
-    /// [`CameraState::usable_height`]); every path that stores a camera
-    /// goes through it, after [`CameraState::is_storable`] (or
-    /// [`CameraState::hold_last_good`]), so a saved
+    /// `fov_deg` when it is a field of view a perspective view can use: a
+    /// non-finite value takes 35°, and anything else is clamped to
+    /// [1°, 179°]. Every value a view renders today, 150° included, comes
+    /// through unchanged; 0°, a negative field of view and 180° or more
+    /// (which render blank or mirrored) are pulled into the range.
+    pub fn usable_fov(fov_deg: f64) -> f64 {
+        if fov_deg.is_finite() {
+            fov_deg.clamp(1.0, 179.0)
+        } else {
+            35.0
+        }
+    }
+
+    /// This camera with a field of view ([`CameraState::usable_fov`]) and a
+    /// parallel height ([`CameraState::usable_height`]) a view can use;
+    /// every path that stores a camera goes through it, after
+    /// [`CameraState::is_storable`] (or [`CameraState::hold_last_good`]),
+    /// so a saved
     /// document always loads.
     pub fn usable(mut self) -> CameraState {
+        self.fov_deg = CameraState::usable_fov(self.fov_deg);
         self.parallel_height = CameraState::usable_height(self.parallel_height);
         self
     }
 
     /// A camera from eye, target, up, projection and fov, with the parallel
-    /// height the perspective view spans at the target.
+    /// height the perspective view spans at the target. The field of view
+    /// is clamped as [`CameraState::usable_fov`] does.
     pub fn framed(
         projection: CameraProjection,
         fov_deg: f64,
@@ -163,6 +179,7 @@ impl CameraState {
         target: Point3,
         up: Vec3,
     ) -> CameraState {
+        let fov_deg = CameraState::usable_fov(fov_deg);
         CameraState {
             projection,
             fov_deg,

@@ -449,6 +449,9 @@ export interface PrintJob {
   pages: { plan: number; page: PlannedPage }[]
   totalPages: number
   empty: boolean
+  /** A plan needs more pages than `MAX_PRINT_PAGES`: it has no pages, and
+   * the dialog blocks Print. `pagesNeeded` is the largest such plan's. */
+  overCeiling: { pagesNeeded: number } | null
   warnings: string[]
   projectionNote: boolean
   jobTitle: string
@@ -501,6 +504,9 @@ export function planPrintJob(opts: PrintOptions, source: ViewportPrintSource, ct
     /** Drawing pages only; appended pages are the caller's. */
     totalPages: drawingPages,
     empty: plans.every((p) => p.empty),
+    overCeiling: plans.some((p) => p.layout.overCeiling)
+      ? { pagesNeeded: Math.max(...plans.filter((p) => p.layout.overCeiling).map((p) => p.layout.pagesNeeded)) }
+      : null,
     warnings,
     projectionNote: plans.some((p) => p.projectionNote),
     jobTitle: plans[0]?.jobTitle ?? jobTitleFor(ctx, opts, VIEW_LABEL.current),

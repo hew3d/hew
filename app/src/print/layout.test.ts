@@ -4,6 +4,7 @@ import {
   clampDpi,
   fitRatioFor,
   layoutPrint,
+  MAX_PRINT_PAGES,
   mmToPx,
   pageCountText,
   pickScaleBar,
@@ -258,8 +259,9 @@ describe('degenerate inputs stay bounded', () => {
     expect(l.cols).toBe(1)
     expect(l.tiles.length).toBeLessThanOrEqual(500)
     const l2 = layoutPrint({ ...base, ratio: 20, extent: { x: 0, y: 0, w: 100, h: 100 } })
-    expect(l2.cols).toBeLessThanOrEqual(500)
-    expect(l2.rows).toBeLessThanOrEqual(500)
+    // No runaway allocation: over the page ceiling the layout holds no tiles.
+    expect(l2.overCeiling).toBe(true)
+    expect(l2.tiles).toEqual([])
   })
   it('a band bigger than a tiny sheet can hold is capped at half the drawing area', () => {
     const l = layoutPrint({ ...base, paper: { w: 60, h: 80 }, marginMm: 6, titleBlockMm: 0, overlapMm: 40, extent: { x: 0, y: 0, w: 0.5, h: 0.45 } })
@@ -268,5 +270,52 @@ describe('degenerate inputs stay bounded', () => {
     expect(l.tiles.length).toBeLessThanOrEqual(500)
     const n = layoutPrint({ ...base, extent: { x: 0, y: 0, w: 0.5, h: 0.45 } })
     expect(n.overlapMm).toBe(10)
+  })
+})
+
+// A hand-copied table: it must stay equal to `CEILING_VECTORS` in
+// crates/api/src/print_layout.rs (no shared fixture); the dialog and the API
+// must agree on the grid and on the verdict.
+describe('page ceiling vectors (shared with print_layout.rs)', () => {
+  const vectors: [number, number, number, [number, number] | null][] = [
+    [100, 0.1, 1, [527, 1]],
+    [190, 0.1, 1, [1000, 1]],
+    [190.2, 0.1, 1, null],
+    [10, 10, 1, null],
+    [0.19, 0.277, 1, [1, 1]],
+    [1.9, 0.554, 1, [10, 2]],
+  ]
+  it.each(vectors)('%s x %s m at %s', (w, h, ratio, want) => {
+    const l = layoutPrint({
+      mode: 'scaled',
+      paper: PAPER_SIZES.a4,
+      orientation: 'portrait',
+      marginMm: 10,
+      titleBlockMm: 0,
+      overlapMm: 0,
+      dpi: 72,
+      ratio,
+      extent: { x: 0, y: 0, w, h },
+    })
+    if (want === null) {
+      expect(l.overCeiling).toBe(true)
+      expect(l.tiles).toEqual([])
+      expect(l.pagesNeeded).toBeGreaterThan(MAX_PRINT_PAGES)
+    } else {
+      expect(l.overCeiling).toBe(false)
+      expect([l.cols, l.rows]).toEqual(want)
+      expect(l.tiles.length).toBe(want[0] * want[1])
+      expect(l.pagesNeeded).toBe(l.tiles.length)
+    }
+  })
+  it('the whole extent is covered, not centred on a truncated grid', () => {
+    const l = layoutPrint({
+      mode: 'scaled', paper: PAPER_SIZES.a4, orientation: 'portrait', marginMm: 10, titleBlockMm: 0,
+      overlapMm: 0, dpi: 72, ratio: 1, extent: { x: 0, y: 0, w: 100, h: 0.1 },
+    })
+    const first = l.tiles[0].modelRect!
+    const last = l.tiles[l.tiles.length - 1].modelRect!
+    expect(first.x).toBeLessThanOrEqual(1e-9)
+    expect(last.x + last.w).toBeGreaterThanOrEqual(100 - 1e-9)
   })
 })

@@ -1125,9 +1125,9 @@ fn rewrite_caps(
         let mut touched: BTreeSet<usize> = BTreeSet::new();
 
         for &lid in &loop_ids {
-            let hes: Vec<_> = object.loop_half_edges(lid).collect();
+            let mut hes: Vec<_> = object.loop_half_edges(lid).collect();
             // Mark each half-edge with the refined chord it traverses.
-            let marks: Vec<Option<(usize, RimLevel, usize)>> = hes
+            let mut marks: Vec<Option<(usize, RimLevel, usize)>> = hes
                 .iter()
                 .map(|&h| chord_lookup.get(&object.half_edges()[h].edge).copied())
                 .collect();
@@ -1140,6 +1140,18 @@ fn rewrite_caps(
             }
 
             let m = hes.len();
+            let run_key = |mk: &Option<(usize, RimLevel, usize)>| mk.map(|(b, l, _)| (b, l));
+            // A mixed loop (not one band rim end to end) may start in the
+            // middle of a rim run, which would split that run across the
+            // loop's wrap point into pieces whose ends are not anchors.
+            // Start it instead where the run key changes, so every run is
+            // scanned whole between its two anchors.
+            if let Some(start) =
+                (0..m).find(|&i| run_key(&marks[i]) != run_key(&marks[(i + m - 1) % m]))
+            {
+                hes.rotate_left(start);
+                marks.rotate_left(start);
+            }
             let origin = |i: usize| object.half_edges()[hes[i]].origin;
             let pos = |w: VertexId| object.vertices()[w].position;
 

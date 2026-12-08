@@ -39,12 +39,26 @@ struct FakeHost {
     units_set: Vec<String>,
     /// If set, `set_camera` returns this instead of `Ok(())`.
     set_camera_result: Option<Result<(), Refusal>>,
+    /// If set, `print_pdf` returns this refusal.
+    print_pdf_refusal: Option<Refusal>,
 }
 
 impl Host for FakeHost {
     fn set_camera(&mut self, spec: &api::ViewCameraSpec) -> Result<(), Refusal> {
         self.cameras_set.push(spec.clone());
         self.set_camera_result.take().unwrap_or(Ok(()))
+    }
+
+    fn print_pdf(
+        &mut self,
+        _: &Document,
+        _: &api::PrintPdfParams,
+    ) -> Result<api::PrintPdfResult, Refusal> {
+        // With no refusal configured this host renders nothing, like the
+        // `Host` default: the print is unsupported.
+        Err(self.print_pdf_refusal.take().unwrap_or_else(|| {
+            Refusal::api("host_capability_missing", "this host cannot print to PDF")
+        }))
     }
 
     fn zoom_extents(&mut self) -> Result<(), Refusal> {
@@ -344,6 +358,100 @@ fn camera_rejects_an_unknown_projection() {
     assert_eq!(r.error.unwrap().code, codes::INVALID_PARAMS);
 }
 
+/// A perspective field of view spans something only strictly between 0°
+/// and 180°: at 0 the focal length is infinite, a negative one mirrors the
+/// image, and at 180° or more nothing is in view. The one camera vocabulary
+/// refuses such a camera as a params error before any host sees it, as it
+/// does a non-positive `parallel_height`, on every command that takes it.
+#[test]
+fn every_camera_command_clamps_an_impossible_field_of_view() {
+    // An impossible field of view is not refused: the commands succeed and
+    // the field of view a view or a Scene takes is clamped to 1..179 degrees.
+    let camera = |fov: f64| {
+        json!({ "eye": [0.0, -5.0, 0.25], "target": [0.0, 0.0, 0.25],
+                "projection": "perspective", "fov_deg": fov })
+    };
+    for fov in [0.0, -35.0, 180.0, 360.0, 1e9] {
+        for method in [
+            "hew.view.camera",
+            "hew.view.snapshot",
+            "hew.view.line_drawing",
+            "hew.print.pdf",
+            "hew.scenes.add",
+        ] {
+            let mut conn = new_app_conn();
+            let mut doc = Document::new();
+            let mut host = FakeHost::default();
+            hello_attach(&mut conn, &mut doc, &mut host);
+            let r = call(
+                &mut conn,
+                &mut doc,
+                &mut host,
+                2,
+                method,
+                json!({ "camera": camera(fov) }),
+            );
+            // The FakeHost renders nothing, so a render command may refuse
+            // host_capability_missing; an impossible field of view must not
+            // be a params error.
+            assert_ne!(
+                r.error.as_ref().map(|e| e.code),
+                Some(codes::INVALID_PARAMS),
+                "{method} with fov_deg {fov} must clamp, not refuse: {r:?}"
+            );
+            if method == "hew.scenes.add" {
+                assert!(
+                    r.error.is_none(),
+                    "hew.scenes.add with fov_deg {fov}: {r:?}"
+                );
+                let stored = doc
+                    .scenes()
+                    .first()
+                    .and_then(|sc| sc.camera.as_ref())
+                    .expect("the Scene stores the camera");
+                assert!(
+                    (1.0..=179.0).contains(&stored.fov_deg),
+                    "hew.scenes.add stores fov {} for requested {fov}",
+                    stored.fov_deg
+                );
+            }
+            if method == "hew.view.camera" {
+                assert_eq!(host.cameras_set.len(), 1, "{method} reaches the host");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_camera_command_accepts_a_field_of_view_inside_the_open_range() {
+    let camera = |fov: f64| {
+        json!({ "eye": [0.0, -5.0, 0.25], "target": [0.0, 0.0, 0.25],
+                "projection": "perspective", "fov_deg": fov })
+    };
+    for fov in [0.5, 35.0, 179.0] {
+        for (method, params) in [
+            ("hew.view.camera", json!({ "camera": camera(fov) })),
+            ("hew.view.snapshot", json!({ "camera": camera(fov) })),
+            ("hew.view.line_drawing", json!({ "camera": camera(fov) })),
+            ("hew.print.pdf", json!({ "camera": camera(fov) })),
+            ("hew.scenes.add", json!({ "camera": camera(fov) })),
+        ] {
+            let mut conn = new_app_conn();
+            let mut doc = Document::new();
+            let mut host = FakeHost::default();
+            hello_attach(&mut conn, &mut doc, &mut host);
+            let r = call(&mut conn, &mut doc, &mut host, 2, method, params);
+            // The FakeHost renders nothing, so a render command may refuse
+            // host_capability_missing; it must not be a params error.
+            assert_ne!(
+                r.error.as_ref().map(|e| e.code),
+                Some(codes::INVALID_PARAMS),
+                "{method} with fov_deg {fov}: {r:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn camera_surfaces_the_hosts_refusal() {
     // Not strict: the host's refusal here is a made-up name, which no
@@ -364,6 +472,29 @@ fn camera_surfaces_the_hosts_refusal() {
         json!({ "view": "iso" }),
     );
     assert_eq!(data["refusal"], "nothing_to_view");
+}
+
+#[test]
+fn print_pdf_surfaces_the_typed_page_ceiling_refusal() {
+    let mut conn = Connection::new(Grant::app(), "test");
+    let mut doc = Document::new();
+    let mut host = FakeHost {
+        print_pdf_refusal: Some(Refusal::api(
+            "print_too_many_pages",
+            "this print needs 1961 pages; the most is 1000",
+        )),
+        ..Default::default()
+    };
+    hello_attach(&mut conn, &mut doc, &mut host);
+    let data = call_err(
+        &mut conn,
+        &mut doc,
+        &mut host,
+        2,
+        "hew.print.pdf",
+        json!({ "mode": "scaled", "scale": 1.0 }),
+    );
+    assert_eq!(data["refusal"], "print_too_many_pages");
 }
 
 // --------------------------------------------------------- hew.view.zoom_extents

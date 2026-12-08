@@ -309,19 +309,72 @@ function norm(a: [number, number, number]): [number, number, number] {
 }
 
 /**
+ * The paper-millimetre box (y down, as the SVG document) that the annotation
+ * overlay covers: segment ends, arrowhead tips and wings, and label boxes.
+ * Labels have no text metrics here, so their box uses `labelWidthMm`.
+ */
+function annotationExtentsMm(a: AnnotationOverlay, k: number): { minX: number; maxX: number; minY: number; maxY: number } | null {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  const add = (x: number, y: number): void => {
+    // A non-finite coordinate would turn the whole viewBox into NaN.
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    minX = Math.min(minX, x)
+    maxX = Math.max(maxX, x)
+    minY = Math.min(minY, -y)
+    maxY = Math.max(maxY, -y)
+  }
+  // Model units are metres in the view plane (y up); paper y is -y * k.
+  for (let i = 0; i + 3 < a.segments.length; i += 4) {
+    add(a.segments[i] * k, a.segments[i + 1] * k)
+    add(a.segments[i + 2] * k, a.segments[i + 3] * k)
+  }
+  for (const r of a.arrows ?? []) {
+    add(r.x * k, r.y * k)
+    add((r.x - r.dx * r.maxLen) * k, (r.y - r.dy * r.maxLen) * k)
+  }
+  const halfH = LABEL_MM / 2
+  for (const l of a.labels) {
+    const at = labelAnchor(l, 1 / k)
+    const halfW = labelWidthMm(l.text) / 2
+    add(at.x * k - halfW, at.y * k - halfH)
+    add(at.x * k + halfW, at.y * k + halfH)
+  }
+  return minX === Infinity ? null : { minX, maxX, minY, maxY }
+}
+
+/**
  * A standalone SVG document of the whole drawing at scale `ratio`
  * (paper/model), true size in millimetres, y down, with a margin — the
  * `File ▸ Export… ▸ SVG` payload (docs/design/printing.md §7b). Same stroke
- * weights and classes as the print page.
+ * weights and classes as the print page. The page grows to include the
+ * annotation overlay, so dimensions and labels outside the model are kept.
  */
 export function lineArtSvgDocument(drawing: LineDrawingData, ratio: number, opts: { hiddenDashed: boolean; marginMm?: number; annotations?: AnnotationOverlay | null }): string {
   const k = ratio * 1000
   const margin = opts.marginMm ?? 5
   const b = drawing.bounds ?? [0, 0, 0, 0]
-  const x0 = b[0] * k - margin
-  const y0 = -b[3] * k - margin
-  const w = (b[2] - b[0]) * k + 2 * margin
-  const h = (b[3] - b[1]) * k + 2 * margin
+  // Document frame in paper millimetres, y down: the model bounds, grown to
+  // take in any annotation drawn outside them.
+  let minX = b[0] * k
+  let maxX = b[2] * k
+  let minY = -b[3] * k
+  let maxY = -b[1] * k
+  if (opts.annotations) {
+    const ext = annotationExtentsMm(opts.annotations, k)
+    if (ext !== null) {
+      minX = Math.min(minX, ext.minX)
+      maxX = Math.max(maxX, ext.maxX)
+      minY = Math.min(minY, ext.minY)
+      maxY = Math.max(maxY, ext.maxY)
+    }
+  }
+  const x0 = minX - margin
+  const y0 = minY - margin
+  const w = maxX - minX + 2 * margin
+  const h = maxY - minY + 2 * margin
   const parts: string[] = []
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${num(w)}mm" height="${num(h)}mm" viewBox="${num(x0)} ${num(y0)} ${num(w)} ${num(h)}">`)
   parts.push(`<g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">`)

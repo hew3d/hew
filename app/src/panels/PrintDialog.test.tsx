@@ -520,6 +520,47 @@ describe('PrintDialog', () => {
     await waitFor(() => expect(screen.queryByTestId('print-nudge-readout')).not.toBeInTheDocument())
   })
 
+  it('disables Print and Save PDF with a red line when a scaled print needs more pages than the ceiling', async () => {
+    const api = createFakeApi()
+    // 10 m x 10 m at 1:1 is well past the 1,000-page ceiling.
+    api.computePrintExtent.mockReturnValue({ center: [0, 0, 0], rect: { x: -5, y: -5, w: 10, h: 10 }, depth: { min: -0.5, max: 0.5 }, empty: false })
+    renderDialog({}, api)
+    clickChip('print-mode', 'Scaled')
+    const scaleSelect = screen.getByLabelText('Scale') as HTMLSelectElement
+    const oneToOne = Array.from(scaleSelect.options).findIndex((o) => o.textContent?.startsWith('1:1 ') || o.textContent === '1:1')
+    fireEvent.change(scaleSelect, { target: { value: String(oneToOne) } })
+    const line = await screen.findByTestId('print-over-ceiling')
+    expect(line).toHaveTextContent(/This needs [\d,]+ pages\. The most Hew can print at once is 1,000\. Pick a smaller scale\./)
+    expect(screen.getByTestId('print-confirm')).toBeDisabled()
+    expect(screen.getByTestId('print-save-pdf')).toBeDisabled()
+    expect(screen.queryAllByTestId('print-preview-page')).toHaveLength(0)
+  })
+
+  it('does nothing when Enter is pressed over the page ceiling', async () => {
+    const api = createFakeApi()
+    api.computePrintExtent.mockReturnValue({ center: [0, 0, 0], rect: { x: -5, y: -5, w: 10, h: 10 }, depth: { min: -0.5, max: 0.5 }, empty: false })
+    const { printPrint, savePdf } = renderDialog({}, api)
+    clickChip('print-mode', 'Scaled')
+    const scaleSelect = screen.getByLabelText('Scale') as HTMLSelectElement
+    const oneToOne = Array.from(scaleSelect.options).findIndex((o) => o.textContent?.startsWith('1:1 ') || o.textContent === '1:1')
+    fireEvent.change(scaleSelect, { target: { value: String(oneToOne) } })
+    await screen.findByTestId('print-over-ceiling')
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    await new Promise<void>((r) => setTimeout(r, 20))
+    expect(printPrint).not.toHaveBeenCalled()
+    expect(savePdf).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('print-over-ceiling')).toBeInTheDocument()
+  })
+
+  it('leaves Print enabled and shows no red line under the page ceiling', async () => {
+    const api = createFakeApi()
+    api.computePrintExtent.mockReturnValue({ center: [0, 0, 0], rect: { x: -0.25, y: -0.15, w: 0.5, h: 0.3 }, depth: { min: -0.02, max: 0.02 }, empty: false })
+    renderDialog({}, api)
+    clickChip('print-mode', 'Scaled')
+    await waitFor(() => expect(screen.getByTestId('print-confirm')).not.toBeDisabled())
+    expect(screen.queryByTestId('print-over-ceiling')).not.toBeInTheDocument()
+  })
+
   it('nudges the tile grid 1 mm per arrow key, 10 mm with Shift', async () => {
     const api = createFakeApi()
     api.computePrintExtent.mockReturnValue({ center: [0, 0, 0], rect: { x: -0.25, y: -0.15, w: 0.5, h: 0.3 }, depth: { min: -0.02, max: 0.02 }, empty: false })

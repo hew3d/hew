@@ -12,6 +12,7 @@ import { useLingui } from '@lingui/react/macro'
 import { PrintPage, PrintRoot } from '../print/PrintDocument'
 import { ExtraPageRows } from '../print/ExtraPageRows'
 import { mmToPx } from '../print/layout'
+import { overCeilingText } from '../print/overCeilingText'
 import { PAPER_LABEL, PAPER_NAMES, paperSize, type PaperName, type PaperSpec } from '../print/paper'
 import { VIEW_LABEL, type PrintOptions, type PrintViewKind } from '../print/printJob'
 import { ratioText, scaleHint, type PrintScale } from '../print/scale'
@@ -54,7 +55,10 @@ function usePrintDialogKeys(onClose: () => void, doPrint: () => void): void {
 export function PrintDialog({ onClose, ...controllerProps }: PrintDialogProps) {
   const c = usePrintController(controllerProps)
   const doPrint = c.doPrint
-  usePrintDialogKeys(onClose, () => void doPrint())
+  const canPrint = c.canPrint
+  usePrintDialogKeys(onClose, () => {
+    if (canPrint) void doPrint()
+  })
   return <DesktopPrintDialog c={c} onClose={onClose} />
 }
 
@@ -782,6 +786,11 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
             <div data-testid="print-summary" className={`hwprint__summary${isWarning ? ' hwprint__summary--warning' : ''}${isError ? ' hwprint__summary--danger' : ''}`}>
               {summaryLine !== '' ? summaryLine : isWarning ? summary : ''}
             </div>
+            {c.overCeiling !== null && (
+              <div className="hwprint__blocked" role="alert" data-testid="print-over-ceiling">
+                {overCeilingText(c.overCeiling.pagesNeeded)}
+              </div>
+            )}
             {job !== null && (job.warnings.length > 0 || vectorNote !== null) && status === 'idle' && (
               <div className="hwprint__warnings" data-testid="print-warnings">{[...job.warnings, ...(vectorNote !== null ? [vectorNote] : [])].join(' · ')}</div>
             )}
@@ -1206,6 +1215,12 @@ const PRINT_CSS = `
   font-weight: 600;
 }
 .hwprint__summary--danger {
+  color: var(--danger-base);
+  font-weight: 600;
+  white-space: normal;
+}
+.hwprint__blocked {
+  font-size: 12px;
   color: var(--danger-base);
   font-weight: 600;
   white-space: normal;

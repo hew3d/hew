@@ -543,16 +543,17 @@ impl Scene {
     }
 
     /// Render buffers for a definition member drawn through placements whose
-    /// inherited material is `inherited` (`u64::MAX` = none). No smoothing.
+    /// inherited material is `inherited` (`u64::MAX` = none): the mesh
+    /// [`Scene::object_mesh`] draws, Smooth surface included, with that
+    /// material filling what neither a face nor the Object's base paints.
     pub fn member_mesh(&mut self, object: u64, inherited: u64) -> Result<MeshJs, ApiError> {
         let id = object_id(object);
         let object = self
             .doc
             .object(id)
             .ok_or_else(|| stale("UnknownObject", "object"))?;
-        let mesh =
-            tessellate::tessellate_with(object, self.doc.materials(), material_id_opt(inherited))
-                .map_err(|e| api_err(&e, &e))?;
+        let mesh = tessellate::render_mesh_with(&self.doc, id, object, material_id_opt(inherited))
+            .map_err(|e| api_err(&e, &e))?;
         let watertight = object.watertight() == WatertightState::Watertight;
         Ok(MeshJs { mesh, watertight })
     }

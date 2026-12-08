@@ -2311,10 +2311,10 @@ document's saved working camera, else a fitted isometric view, fitted to
 what the SCENE leaves visible, not the whole document), and its resolved
 hidden object/instance sets in place of the document's own live hidden
 state. Mutually exclusive with `camera` and `view`. The Scene's section
-plane, if any, is NOT rendered headlessly at 1.0 — clipping is a
-viewport-renderer feature `crates/softrender`'s software rasterizer does
-not implement yet; a snapshot through a Scene with an active section
-plane still renders, unclipped.
+plane, if any (else the document's own active one), is honored by headless
+snapshots and shaded prints: geometry on the side the plane's normal points
+toward is cut away, and triangles the plane crosses are cut at it. No cap
+face is drawn on the cut.
 
 Refusals: `unknown_scene` (a malformed or since-deleted Scene id, on any
 command that takes one, including `hew.view.snapshot`'s `scene`),

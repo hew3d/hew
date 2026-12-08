@@ -1,6 +1,6 @@
 //! `hew.view.line_drawing` through `crates/hlr`.
 
-use crate::view::{hlr_error, hlr_section, kind_name, resolve_view, scene_and_hidden};
+use crate::view::{eval_scene, hlr_error, hlr_section, kind_name, resolve_view};
 use api::{LineDrawingFormat, LineDrawingParams, LineDrawingResult, Refusal};
 use kernel::{Document, EntityRef};
 use std::collections::BTreeMap;
@@ -9,11 +9,15 @@ pub fn line_drawing(
     doc: &Document,
     params: &LineDrawingParams,
 ) -> Result<LineDrawingResult, Refusal> {
-    let (scene, hidden) = scene_and_hidden(doc, params.scene)?;
+    // Geometry and member visibility come from the Scene applied to a
+    // clone; camera, section and ids still read the real document.
+    let eval = eval_scene(doc, params.scene)?;
+    let (scene, hidden) = (eval.scene, eval.hidden);
+    let sdoc: &Document = &eval.doc;
     let items = match &params.selection {
-        Some(roots) => softrender::selection_items_hiding(doc, roots, &hidden)
+        Some(roots) => softrender::selection_items_hiding(sdoc, roots, &hidden)
             .map_err(|e| Refusal::from_document_error(&e))?,
-        None => softrender::document_items_hiding(doc, &hidden),
+        None => softrender::document_items_hiding(sdoc, &hidden),
     };
     if items.is_empty() {
         return Err(Refusal::api(
@@ -23,8 +27,8 @@ pub fn line_drawing(
     }
     let bbox = match &params.selection {
         Some(_) => softrender::items_bbox(&items)
-            .unwrap_or_else(|| softrender::document_bbox_hiding(doc, &hidden)),
-        None => softrender::document_bbox_hiding(doc, &hidden),
+            .unwrap_or_else(|| softrender::document_bbox_hiding(sdoc, &hidden)),
+        None => softrender::document_bbox_hiding(sdoc, &hidden),
     };
     // A selection never takes the saved working camera (it frames the whole
     // model, not the part): without a camera or view it gets the fitted
@@ -58,7 +62,16 @@ pub fn line_drawing(
         include_soft: params.include_soft,
         budget: hlr::DEFAULT_BUDGET,
     };
-    let d = hlr::line_drawing(&hlr_items, &camera, &opts).map_err(hlr_error)?;
+    // A perspective drawing is framed by what the lens covers; this path has
+    // no image shape, so the window is generous along the width and trims
+    // nothing a real view shows. A parallel drawing is unchanged.
+    let d = if view.perspective {
+        let w = hlr::lens_window(view.eye, view.target, view.fov_deg, hlr::UNKNOWN_ASPECT);
+        hlr::line_drawing_in_window(&hlr_items, &camera, &opts, w)
+    } else {
+        hlr::line_drawing(&hlr_items, &camera, &opts)
+    }
+    .map_err(hlr_error)?;
     let by_sid: BTreeMap<u64, EntityRef> = doc.sids().map(|(e, s)| (s, e.clone())).collect();
     let ids: Vec<String> = d
         .segs

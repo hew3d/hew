@@ -95,6 +95,16 @@ pub enum Item {
         h: u32,
         rect: Rect,
     },
+    /// Raw 8-bit RGB rows exactly as for [`Item::Rgb`], but the blob is
+    /// already the output of [`compress_rgb`], so a caller can hold the
+    /// compressed bytes instead of the raw pixels until `build`. The PDF
+    /// bytes equal those of the same pixels given as `Item::Rgb`.
+    RgbFlate {
+        data: usize,
+        w: u32,
+        h: u32,
+        rect: Rect,
+    },
     /// Stroked line segments `[ax, ay, bx, by]` (mm), optional dash pattern
     /// (mm), optional clip rectangle.
     Path {
@@ -545,6 +555,13 @@ fn deflate(data: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(data, 6)
 }
 
+/// The Flate (zlib) encoding `build` applies to an [`Item::Rgb`] blob. Give
+/// the result to [`Item::RgbFlate`] to keep a large image compressed until
+/// the PDF is built.
+pub fn compress_rgb(rgb: &[u8]) -> Vec<u8> {
+    deflate(rgb)
+}
+
 // -------------------------------------------------------- content stream
 
 struct PageBuild {
@@ -580,10 +597,17 @@ fn build_page(
                 w,
                 h: ih,
                 rect,
+            }
+            | Item::RgbFlate {
+                data,
+                w,
+                h: ih,
+                rect,
             } => {
                 let bytes = *blobs.get(*data).ok_or(PdfError::MissingBlob(*data))?;
                 let is_jpeg = matches!(item, Item::Jpeg { .. });
-                if !is_jpeg {
+                let precompressed = matches!(item, Item::RgbFlate { .. });
+                if !is_jpeg && !precompressed {
                     let expected = (*w as usize) * (*ih as usize) * 3;
                     if bytes.len() != expected {
                         return Err(PdfError::BadRgbLength {
@@ -605,7 +629,11 @@ fn build_page(
                     )
                 } else {
                     (
-                        deflate(bytes),
+                        if precompressed {
+                            bytes.to_vec()
+                        } else {
+                            deflate(bytes)
+                        },
                         format!(
                             "/Type /XObject /Subtype /Image /Width {w} /Height {ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode"
                         ),
@@ -1177,6 +1205,37 @@ mod tests {
             let head = format!("{i} 0 obj");
             assert!(a[off..].starts_with(head.as_bytes()), "object {i} at {off}");
         }
+    }
+
+    #[test]
+    fn a_precompressed_image_builds_the_same_pdf_as_raw_pixels() {
+        let (w, h) = (4u32, 3u32);
+        let px: Vec<u8> = (0..w * h * 3).map(|i| (i * 7 % 251) as u8).collect();
+        let rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 10.0,
+            h: 10.0,
+        };
+        let raw = one_page(vec![Item::Rgb {
+            data: 0,
+            w,
+            h,
+            rect,
+        }]);
+        let flat = one_page(vec![Item::RgbFlate {
+            data: 0,
+            w,
+            h,
+            rect,
+        }]);
+        let z = compress_rgb(&px);
+        assert_eq!(build(&raw, &[&px]).unwrap(), build(&flat, &[&z]).unwrap());
+        assert_eq!(
+            miniz_oxide::inflate::decompress_to_vec_zlib(&z).unwrap(),
+            px
+        );
+        assert_eq!(build(&flat, &[]).unwrap_err(), PdfError::MissingBlob(0));
     }
 
     #[test]

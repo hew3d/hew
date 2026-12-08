@@ -7,7 +7,7 @@ use api::{
 use kernel::{Document, EntityRef, Point3};
 use std::collections::BTreeMap;
 
-use crate::view::scene_and_hidden;
+use crate::view::eval_scene;
 
 /// Renders `doc` through [`softrender`]: the shared
 /// [`softrender::document_items_hiding`] traversal builds the scene (world
@@ -18,18 +18,24 @@ use crate::view::scene_and_hidden;
 /// leaves render ([`softrender::selection_items_hiding`]; a definition root
 /// at the identity pose, tagged with the definition's id) and a camera the
 /// caller did not give is fitted to them. If nothing renders at all, refuses
-/// typed rather than returning a background-only image.
+/// typed rather than returning a background-only image. That check is on the
+/// model before any section cut: a section whose kept side holds no model
+/// yields a blank (background-only) image with status ok.
 pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResult, Refusal> {
     // `scene` renders through the Scene's OWN resolved hidden set (the
     // Scenes section of HEW_API.md) instead of the document's live one;
     // a Scene that captures neither hidden property renders with the
     // DOCUMENT's own hidden state, exactly as activating it in the app
     // would show.
-    let (scene, hidden) = scene_and_hidden(doc, params.scene)?;
+    // Geometry and member visibility come from the Scene applied to a
+    // clone; ids and the camera still read the real document.
+    let eval = eval_scene(doc, params.scene)?;
+    let (scene, hidden) = (eval.scene, eval.hidden);
+    let sdoc: &Document = &eval.doc;
     let items = match &params.selection {
-        Some(roots) => softrender::selection_items_hiding(doc, roots, &hidden)
+        Some(roots) => softrender::selection_items_hiding(sdoc, roots, &hidden)
             .map_err(|e| Refusal::from_document_error(&e))?,
-        None => softrender::document_items_hiding(doc, &hidden),
+        None => softrender::document_items_hiding(sdoc, &hidden),
     };
 
     if items.is_empty() {
@@ -44,13 +50,15 @@ pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResul
         .map(softrender::DocumentItem::as_render_item)
         .collect();
 
-    let camera = resolve_camera(doc, params, scene.as_ref(), &hidden, &items);
-    let rendered = softrender::render_with_background(
+    let camera = resolve_camera(doc, sdoc, params, scene.as_ref(), &hidden, &items);
+    let section = crate::view::hlr_section(doc, scene.as_ref()).map(|s| (s.origin, s.normal));
+    let rendered = softrender::render_section(
         &render_items,
         &camera,
         params.width,
         params.height,
         params.background,
+        section,
     )
     .map_err(|e| {
         Refusal::api("too_many_objects", &e.to_string())
@@ -117,6 +125,7 @@ pub fn snapshot(doc: &Document, params: &SnapshotParams) -> Result<SnapshotResul
 /// selection, else the visible document under `hidden`.
 fn resolve_camera(
     doc: &Document,
+    sdoc: &Document,
     params: &SnapshotParams,
     scene: Option<&kernel::ResolvedScene>,
     hidden: &softrender::HiddenLeaves,
@@ -124,8 +133,8 @@ fn resolve_camera(
 ) -> softrender::Camera {
     let fitted = || match &params.selection {
         Some(_) => softrender::items_bbox(items)
-            .unwrap_or_else(|| softrender::document_bbox_hiding(doc, hidden)),
-        None => softrender::document_bbox_hiding(doc, hidden),
+            .unwrap_or_else(|| softrender::document_bbox_hiding(sdoc, hidden)),
+        None => softrender::document_bbox_hiding(sdoc, hidden),
     };
     if let Some(cam) = &params.camera {
         return build_camera(cam);
@@ -157,7 +166,7 @@ fn build_camera(cam: &SnapshotCamera) -> softrender::Camera {
     let eye = Point3::new(cam.eye[0], cam.eye[1], cam.eye[2]);
     let target = Point3::new(cam.target[0], cam.target[1], cam.target[2]);
     let up = cam.up.unwrap_or([0.0, 0.0, 1.0]);
-    let fov_deg = cam.fov_deg.unwrap_or(35.0);
+    let fov_deg = kernel::CameraState::usable_fov(cam.fov_deg.unwrap_or(35.0));
     let projection = match cam.projection.unwrap_or(SnapshotProjection::Perspective) {
         SnapshotProjection::Perspective => {
             softrender::Projection::Perspective { fov_y_deg: fov_deg }

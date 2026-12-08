@@ -74,7 +74,7 @@ pub fn resolve_view(
             perspective,
             eye,
             target,
-            fov_deg: fov,
+            fov_deg: kernel::CameraState::usable_fov(fov),
         })
     };
     if let Some(cam) = camera {
@@ -142,29 +142,56 @@ pub fn resolve_view(
     }
 }
 
-/// Scene resolution shared with `snapshot`: the Scene's hidden sets
-/// (when it captures them) else the document's own.
-pub fn scene_and_hidden(
-    doc: &Document,
-    scene: Option<u64>,
-) -> Result<(Option<kernel::ResolvedScene>, softrender::HiddenLeaves), Refusal> {
-    let scene = match scene {
-        Some(sid) => Some(
-            doc.resolve_scene(sid)
-                .map_err(|e| Refusal::from_document_error(&e))?,
-        ),
-        None => None,
+/// What a headless render of an optional Scene draws from: the Scene
+/// evaluated the way activating it in the app would show it.
+pub struct SceneEval<'a> {
+    /// The document to read geometry and member visibility from: `doc`
+    /// itself with no Scene, else a clone with the Scene applied (its
+    /// hidden tags and nodes written into the live flags, which is the
+    /// only place a definition member's visibility is read from).
+    pub doc: std::borrow::Cow<'a, Document>,
+    pub scene: Option<kernel::ResolvedScene>,
+    /// The hidden leaves of `doc`: authoritative for the render.
+    pub hidden: softrender::HiddenLeaves,
+}
+
+/// Scene resolution shared with `snapshot`, `line_drawing` and print. A
+/// Scene that captures neither hidden property leaves the document's own
+/// hidden state in place, exactly as activating it would.
+///
+/// The document is cloned only when the Scene captures hidden nodes or
+/// hidden tags: those are the only captured state the render reads from
+/// the document's flags (member visibility inside definitions). Camera,
+/// section and display come back in the resolution and are read from
+/// there, so any other Scene renders from `doc` itself and skips the
+/// clone, which carries the whole undo history.
+pub fn eval_scene(doc: &Document, scene: Option<u64>) -> Result<SceneEval<'_>, Refusal> {
+    let Some(sid) = scene else {
+        return Ok(SceneEval {
+            hidden: softrender::HiddenLeaves::of_document(doc),
+            doc: std::borrow::Cow::Borrowed(doc),
+            scene: None,
+        });
     };
-    let hidden = match &scene {
-        Some(resolved) => match (&resolved.hidden_object_ids, &resolved.hidden_instance_ids) {
-            (Some(objects), Some(instances)) => {
-                softrender::HiddenLeaves::from_lists(objects, instances)
-            }
-            _ => softrender::HiddenLeaves::of_document(doc),
-        },
-        None => softrender::HiddenLeaves::of_document(doc),
-    };
-    Ok((scene, hidden))
+    let resolved = doc
+        .resolve_scene(sid)
+        .map_err(|e| Refusal::from_document_error(&e))?;
+    if resolved.hidden_nodes.is_none() && resolved.hidden_tag_paths.is_none() {
+        return Ok(SceneEval {
+            hidden: softrender::HiddenLeaves::of_document(doc),
+            doc: std::borrow::Cow::Borrowed(doc),
+            scene: Some(resolved),
+        });
+    }
+    let mut applied = doc.clone();
+    let resolved = applied
+        .apply_scene(sid)
+        .map_err(|e| Refusal::from_document_error(&e))?;
+    Ok(SceneEval {
+        hidden: softrender::HiddenLeaves::of_document(&applied),
+        doc: std::borrow::Cow::Owned(applied),
+        scene: Some(resolved),
+    })
 }
 
 pub fn hlr_section(doc: &Document, scene: Option<&kernel::ResolvedScene>) -> Option<hlr::Section> {

@@ -117,6 +117,13 @@ pub const MIN_PIECE_REL: f64 = 5e-5;
 pub const MIN_AREA_REL: f64 = 1e-6;
 /// Perspective near plane, as a fraction of the eye–target distance.
 pub const NEAR_REL: f64 = 1e-3;
+/// A vertex lies ON the section plane when its distance from it is within
+/// this fraction of the scene's largest absolute coordinate. `tessellate`
+/// positions are `f32` while the plane is `f64`, so a face the plane was
+/// placed on scatters about it by f32 rounding (≈6e-8 relative per
+/// coordinate); sixteen f32 epsilons cover that with margin and are far
+/// below any step a printer could show.
+pub const SECTION_TOL_REL: f64 = 16.0 * f32::EPSILON as f64;
 
 /// What kind of line a segment is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -408,64 +415,88 @@ fn clip_params_to_window(
     Some((t0, t1))
 }
 
-/// Clip a triangle to the kept half-space of a section (`(p - o)·n <= 0`).
-/// Returns 0, 1, or 2 triangles plus the cut segment (if the plane crosses
-/// the triangle's interior).
-fn clip_tri(t: &Tri, sec: &Section) -> (Vec<Tri>, Option<(Point3, Point3)>) {
-    let d = |p: Point3| dot(p - sec.origin, sec.normal);
-    let pts = [t.a, t.b, t.c];
-    let ds = [d(t.a), d(t.b), d(t.c)];
-    let inside: Vec<usize> = (0..3).filter(|&i| ds[i] <= 0.0).collect();
-    match inside.len() {
-        3 => (vec![*t], None),
-        0 => (Vec::new(), None),
-        _ => {
-            // Walk the polygon, emitting kept vertices and edge crossings.
-            let mut poly: Vec<Point3> = Vec::with_capacity(4);
-            let mut cut: Vec<Point3> = Vec::with_capacity(2);
-            for i in 0..3 {
-                let j = (i + 1) % 3;
-                let (pi, pj) = (pts[i], pts[j]);
-                let (di, dj) = (ds[i], ds[j]);
-                if di <= 0.0 {
-                    poly.push(pi);
-                }
-                if (di <= 0.0) != (dj <= 0.0) {
-                    let t = di / (di - dj);
-                    let x = pi + (pj - pi) * t;
-                    poly.push(x);
-                    cut.push(x);
-                }
-            }
-            let mut out = Vec::with_capacity(2);
-            if poly.len() >= 3 {
-                out.push(Tri {
-                    a: poly[0],
-                    b: poly[1],
-                    c: poly[2],
-                });
-                if poly.len() == 4 {
-                    out.push(Tri {
-                        a: poly[0],
-                        b: poly[2],
-                        c: poly[3],
-                    });
-                }
-            }
-            let seg = if cut.len() == 2 {
-                Some((cut[0], cut[1]))
-            } else {
-                None
-            };
-            (out, seg)
-        }
-    }
+/// Signed distance of `p` from the section plane, snapped to exactly zero
+/// within `tol` (see `SECTION_TOL_REL`).
+fn section_dist(p: Point3, sec: &Section, tol: f64) -> f64 {
+    let d = dot(p - sec.origin, sec.normal);
+    if d.abs() <= tol { 0.0 } else { d }
 }
 
-/// Clip a candidate segment to the kept half-space.
-fn clip_seg(a: Point3, b: Point3, sec: &Section) -> Option<(Point3, Point3)> {
-    let da = dot(a - sec.origin, sec.normal);
-    let db = dot(b - sec.origin, sec.normal);
+/// The on-plane tolerance of a section for a scene whose largest absolute
+/// coordinate is `scale`.
+fn section_tol(sec: &Section, scale: f64) -> f64 {
+    let o = sec.origin;
+    let scale = scale.max(o.x.abs()).max(o.y.abs()).max(o.z.abs());
+    scale * SECTION_TOL_REL * sec.normal.length()
+}
+
+/// Clip a triangle to the kept half-space of a section (`(p - o)·n <= 0`,
+/// with vertices within `tol` of the plane counted as on it). Returns 0, 1,
+/// or 2 triangles plus the cut segment (where the plane crosses the
+/// triangle, or runs along its edge with the rest removed). A triangle with
+/// no vertex beyond the plane is kept whole and cuts nothing.
+fn clip_tri(t: &Tri, sec: &Section, tol: f64) -> (Vec<Tri>, Option<(Point3, Point3)>) {
+    let pts = [t.a, t.b, t.c];
+    let ds = [
+        section_dist(t.a, sec, tol),
+        section_dist(t.b, sec, tol),
+        section_dist(t.c, sec, tol),
+    ];
+    if ds.iter().all(|&d| d <= 0.0) {
+        return (vec![*t], None);
+    }
+    if ds.iter().all(|&d| d > 0.0) {
+        return (Vec::new(), None);
+    }
+    // Walk the polygon, emitting kept vertices and strict edge crossings;
+    // the cut runs through the crossings and the vertices on the plane.
+    let mut poly: Vec<Point3> = Vec::with_capacity(4);
+    let mut cut: Vec<Point3> = Vec::with_capacity(2);
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        let (pi, pj) = (pts[i], pts[j]);
+        let (di, dj) = (ds[i], ds[j]);
+        if di <= 0.0 {
+            poly.push(pi);
+        }
+        if di == 0.0 {
+            cut.push(pi);
+        }
+        if (di < 0.0 && dj > 0.0) || (di > 0.0 && dj < 0.0) {
+            let t = di / (di - dj);
+            let x = pi + (pj - pi) * t;
+            poly.push(x);
+            cut.push(x);
+        }
+    }
+    let mut out = Vec::with_capacity(2);
+    if poly.len() >= 3 {
+        out.push(Tri {
+            a: poly[0],
+            b: poly[1],
+            c: poly[2],
+        });
+        if poly.len() == 4 {
+            out.push(Tri {
+                a: poly[0],
+                b: poly[2],
+                c: poly[3],
+            });
+        }
+    }
+    let seg = if cut.len() == 2 {
+        Some((cut[0], cut[1]))
+    } else {
+        None
+    };
+    (out, seg)
+}
+
+/// Clip a candidate segment to the kept half-space (same on-plane rule as
+/// `clip_tri`).
+fn clip_seg(a: Point3, b: Point3, sec: &Section, tol: f64) -> Option<(Point3, Point3)> {
+    let da = section_dist(a, sec, tol);
+    let db = section_dist(b, sec, tol);
     match (da <= 0.0, db <= 0.0) {
         (true, true) => Some((a, b)),
         (false, false) => None,
@@ -591,7 +622,85 @@ pub fn line_drawing(
     camera: &Camera,
     opts: &Options,
 ) -> Result<LineDrawing, HlrError> {
+    line_drawing_impl(items, camera, opts, None)
+}
+
+/// A view-plane window: `(min, max)` corners in view-plane metres about the
+/// target, y up (the coordinates of [`Seg`]).
+pub type Window = ([f64; 2], [f64; 2]);
+
+/// The aspect a window assumes when the caller has no image shape: wide
+/// enough that no real view is trimmed along its long axis, while the window
+/// still bounds the geometry beside the eye that projects far off the page.
+pub const UNKNOWN_ASPECT: f64 = 4.0;
+
+/// The window a perspective lens covers at the target: half height
+/// `dist · tan(fov / 2)` (`dist` the eye-target distance, `fov_deg` taken
+/// through `CameraState::usable_fov`), half width that times `aspect`
+/// (width over height; a non-finite or non-positive aspect is 1).
+pub fn lens_window(eye: Point3, target: Point3, fov_deg: f64, aspect: f64) -> Window {
+    let fov = kernel::CameraState::usable_fov(fov_deg);
+    let half_h = (target - eye).length() * kernel::trig::tan(fov.to_radians() / 2.0);
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        1.0
+    };
+    let half_w = half_h * aspect;
+    ([-half_w, -half_h], [half_w, half_h])
+}
+
+/// Compute the line drawing of what the camera shows inside `window`: the
+/// page a caller frames, for a perspective camera the view-plane rectangle
+/// its lens covers (half height `dist · tan(fov / 2)` at the target, where
+/// `dist` is the eye–target distance; the width by the page's aspect).
+///
+/// Lines are trimmed to the window, so `bounds` never exceed it, and the
+/// scale every tolerance derives from is the drawing's extent inside it:
+/// geometry beside the eye, which projects far off the page, neither shows
+/// nor coarsens the tolerances for what is in view. When everything lies
+/// inside the window the result is the same as [`line_drawing`]'s. The
+/// corners may be given in either order; a window with a non-finite corner
+/// is no window, and the whole drawing is returned.
+pub fn line_drawing_in_window(
+    items: &[Item<'_>],
+    camera: &Camera,
+    opts: &Options,
+    window: Window,
+) -> Result<LineDrawing, HlrError> {
+    let (a, b) = window;
+    let window = if a.iter().chain(b.iter()).all(|v| v.is_finite()) {
+        Some((
+            [a[0].min(b[0]), a[1].min(b[1])],
+            [a[0].max(b[0]), a[1].max(b[1])],
+        ))
+    } else {
+        None
+    };
+    line_drawing_impl(items, camera, opts, window)
+}
+
+fn line_drawing_impl(
+    items: &[Item<'_>],
+    camera: &Camera,
+    opts: &Options,
+    window: Option<Window>,
+) -> Result<LineDrawing, HlrError> {
     let frame = Frame::new(camera)?;
+
+    // The section's on-plane tolerance, from the largest posed coordinate.
+    let section_tol = opts.section.as_ref().map(|sec| {
+        let mut scale = 0.0f64;
+        for item in items {
+            for p in item.mesh.positions.as_chunks::<3>().0 {
+                let q = item
+                    .pose
+                    .apply_point(Point3::new(p[0] as f64, p[1] as f64, p[2] as f64));
+                scale = scale.max(q.x.abs()).max(q.y.abs()).max(q.z.abs());
+            }
+        }
+        section_tol(sec, scale)
+    });
 
     // ---- 1. world-space triangles + candidates, per item
     let mut tris: Vec<Tri> = Vec::new();
@@ -620,11 +729,15 @@ pub fn line_drawing(
         // key = exact f32 endpoint bits (shared vertices come from the same
         // kernel point, so they match bit-for-bit) in DEFINITION space,
         // before posing.
-        // BTreeMap, not HashMap: only looked up, never iterated — but the
-        // kernel-class determinism lint holds here too.
+        // A smoothed (subdivided) mesh carries its cage wire and lists no
+        // soft seams: every facet edge that is not a crease is a seam of
+        // its curved surface, and is drawn where it is a silhouette.
+        // BTreeMap, not HashMap: iterated for a smoothed mesh, so its order
+        // must be deterministic.
+        let smoothed = !m.cage_edge_positions.is_empty();
         let mut adjacency: std::collections::BTreeMap<[u32; 6], Vec<(usize, bool)>> =
             std::collections::BTreeMap::new();
-        if !m.soft_edge_positions.is_empty() || !m.tangent_edge_positions.is_empty() {
+        if smoothed || !m.soft_edge_positions.is_empty() || !m.tangent_edge_positions.is_empty() {
             let raw = |i: usize| -> [u32; 3] {
                 [
                     m.positions[i * 3].to_bits(),
@@ -699,10 +812,43 @@ pub fn line_drawing(
                 sid: item.sid,
             });
         }
+        if smoothed {
+            let creases: std::collections::BTreeSet<[u32; 6]> = m
+                .edge_positions
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .map(|seg| {
+                    edge_key(
+                        [seg[0].to_bits(), seg[1].to_bits(), seg[2].to_bits()],
+                        [seg[3].to_bits(), seg[4].to_bits(), seg[5].to_bits()],
+                    )
+                })
+                .collect();
+            for (key, list) in &adjacency {
+                let flips = list.iter().any(|(_, f)| *f) && list.iter().any(|(_, f)| !*f);
+                if !flips || creases.contains(key) {
+                    continue;
+                }
+                let at = |k: usize| {
+                    item.pose.apply_point(Point3::new(
+                        f32::from_bits(key[k]) as f64,
+                        f32::from_bits(key[k + 1]) as f64,
+                        f32::from_bits(key[k + 2]) as f64,
+                    ))
+                };
+                cands.push(Cand {
+                    a: at(0),
+                    b: at(3),
+                    kind: Kind::Silhouette,
+                    sid: item.sid,
+                });
+            }
+        }
         // Section clipping.
-        if let Some(sec) = &opts.section {
+        if let (Some(sec), Some(tol)) = (&opts.section, section_tol) {
             for t in &item_tris {
-                let (kept, cut) = clip_tri(t, sec);
+                let (kept, cut) = clip_tri(t, sec, tol);
                 tris.extend(kept);
                 if let Some((a, b)) = cut {
                     cands.push(Cand {
@@ -717,14 +863,14 @@ pub fn line_drawing(
             tris.extend(item_tris);
         }
     }
-    if let Some(sec) = &opts.section {
+    if let (Some(sec), Some(tol)) = (&opts.section, section_tol) {
         cands = cands
             .into_iter()
             .filter_map(|c| {
                 if c.kind == Kind::Section {
                     return Some(c);
                 }
-                clip_seg(c.a, c.b, sec).map(|(a, b)| Cand { a, b, ..c })
+                clip_seg(c.a, c.b, sec, tol).map(|(a, b)| Cand { a, b, ..c })
             })
             .collect();
     }
@@ -741,7 +887,14 @@ pub fn line_drawing(
         if frame.perspective && v.z <= near {
             return;
         }
-        let q = frame.proj(&v);
+        let mut q = frame.proj(&v);
+        // A caller's window bounds the extent: what projects past it is off
+        // the page and must not set the scale of anything on it.
+        if let Some((wmin, wmax)) = window {
+            for k in 0..2 {
+                q[k] = q[k].clamp(wmin[k], wmax[k]);
+            }
+        }
         for k in 0..2 {
             all_min[k] = all_min[k].min(q[k]);
             all_max[k] = all_max[k].max(q[k]);
@@ -778,6 +931,8 @@ pub fn line_drawing(
     // the page by) and its footprint is clamped for the acceleration grid.
     let (win_min, win_max) = if all_min[0].is_finite() {
         (all_min, all_max)
+    } else if let Some(w) = window {
+        w
     } else {
         (
             [-2.0 * frame.dist, -2.0 * frame.dist],
@@ -810,9 +965,16 @@ pub fn line_drawing(
                 }
                 clip_seg_near(c.a, c.b, za, zb, clip_z).map(|(a, b)| Cand { a, b, ..c })
             })
-            // Trim what the cut left running far off the page to the window
-            // BEFORE the occlusion test: an unbounded footprint would query
-            // the whole grid and spend the pair budget on invisible work.
+            .collect();
+    }
+    // Trim what runs off the page to the window BEFORE the occlusion test:
+    // in perspective the near-plane cut leaves pieces running far off the
+    // page, and an unbounded footprint would query the whole grid and spend
+    // the pair budget on invisible work; with a caller's window, what lies
+    // outside it is out of view.
+    if frame.perspective || window.is_some() {
+        cands = cands
+            .into_iter()
             .filter_map(|c| {
                 let eps = diag * 1e-9;
                 let (va, vb) = (frame.view(c.a), frame.view(c.b));
@@ -825,8 +987,12 @@ pub fn line_drawing(
                 }
                 let (s0, s1) = clip_params_to_window(pa, pb, win_min, win_max)?;
                 // Projected parameter → world parameter: depth z is linear
-                // in the world parameter, 1/z in the projected one.
+                // in the world parameter, 1/z in the projected one (parallel
+                // projection is linear in both).
                 let world_t = |s: f64| {
+                    if !frame.perspective {
+                        return s;
+                    }
                     let z = 1.0 / ((1.0 - s) / va.z + s / vb.z);
                     if (vb.z - va.z).abs() < 1e-12 {
                         s
@@ -954,8 +1120,14 @@ pub fn line_drawing(
                 let ey = q[1] - p[1];
                 let fa = o.sign * (ex * (pa[1] - p[1]) - ey * (pa[0] - p[0]));
                 let fb = o.sign * (ex * (pb[1] - p[1]) - ey * (pb[0] - p[0]));
-                // f(s) = fa + (fb - fa) s >= 0
-                if fa >= 0.0 && fb >= 0.0 {
+                // f(s) = fa + (fb - fa) s >= 0. A segment with both ends
+                // within the depth tolerance (as a distance) of the edge
+                // line, or inside it, satisfies the edge whole: a line
+                // projecting onto the edge two coplanar occluders share is
+                // then covered by both despite rounding, while a segment
+                // crossing the edge is still cut at the exact crossing.
+                let slack = -depth_tol * (ex * ex + ey * ey).sqrt();
+                if fa >= slack && fb >= slack {
                     continue;
                 }
                 if fa < 0.0 && fb < 0.0 {

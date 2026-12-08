@@ -102,6 +102,8 @@ export interface PrintController {
   blockedReason: string | null
   /** The job has nothing visible and the drawing pages are in it. */
   nothingVisible: boolean
+  /** Set when the drawing needs more pages than one job can print (idle only). */
+  overCeiling: { pagesNeeded: number } | null
   /** Pages that will print: drawing, cut list and extra pages (undefined before the job exists). */
   pageCount: number | undefined
   /** Whole-job vector Line art (else raster). */
@@ -790,9 +792,11 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   const leftOut = !drawingOn
   const pageCount = job === null ? undefined : (leftOut ? 0 : job.totalPages) + cutPages.length + extraModels.length
   const nothingVisible = drawingOn && job !== null && job.empty
+  // The drawing needs more pages than one job can print: nothing is printed or saved until the scale or paper changes.
+  const overCeiling = drawingOn && job !== null && status === 'idle' ? job.overCeiling : null
   // The reason under the buttons: a set still being asked, or no page left (D15, D24).
   const blockedReason: string | null = view.blocking ?? (leftOut && pageCount === 0 ? t`Nothing to print` : null)
-  const canPrint = job !== null && !nothingVisible && !busy && blockedReason === null
+  const canPrint = job !== null && !nothingVisible && !(drawingOn && job.overCeiling !== null) && !busy && blockedReason === null
 
   /** Render every drawing page of the job at print resolution (per segment,
    * with that Scene's hidden/section), returning blobs in job page order. */
@@ -1018,6 +1022,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     extras,
     blockedReason,
     nothingVisible,
+    overCeiling,
     pageCount,
     vectorPages,
     vectorNote,

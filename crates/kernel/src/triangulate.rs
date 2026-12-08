@@ -165,12 +165,11 @@ fn bridge_is_valid(
     let mq = p2h(m);
     if p == mq {
         // Zero-length bridge: the hole touches the ring at exactly this
-        // vertex (imported geometry pinches annuli like this). The glue
-        // crosses nothing, and at a pinch point of a valid face the hole's
-        // wedge nests inside the ring's wedge by the validity of the input
-        // itself, so the splice is accepted as-is — every direction-based
-        // test below would degenerate to zero-area sign noise here.
-        return true;
+        // vertex. The glue crosses nothing, but the ring may visit this
+        // point several times (several holes already spliced there), and
+        // only the occurrence whose wedge holds the hole keeps the merged
+        // ring weakly simple.
+        return zero_length_splice_fits(ring, k, hole, m);
     }
     // Local interiority at the ring endpoint and at the hole endpoint. The
     // hole is traversed in its stored (clockwise-in-uv) order inside the
@@ -222,6 +221,79 @@ fn bridge_is_valid(
     true
 }
 
+/// True if splicing `hole` into `ring` with a zero-length bridge from
+/// `ring[k]` to the coincident `hole[m]` keeps the merged ring weakly
+/// simple: the hole's two neighbours at the shared point start into the
+/// ring's wedge there, and the ring's two neighbours start into the
+/// region outside the hole. When several holes meet at one point the ring
+/// visits it once per wedge between them, and this test picks the
+/// occurrence whose wedge contains the hole. Earlier zero-length splices
+/// leave runs of coincident copies of the point in the ring, so each
+/// wedge is bounded by the nearest neighbours at a different position.
+fn zero_length_splice_fits(ring: &[[f64; 5]], k: usize, hole: &[[f64; 5]], m: usize) -> bool {
+    let n = ring.len();
+    let h = hole.len();
+    let p2r = |i: usize| [ring[i][3], ring[i][4]];
+    let p2h = |i: usize| [hole[i][3], hole[i][4]];
+    let apex = p2r(k);
+    let Some(rp) = (1..n).map(|d| p2r((k + n - d) % n)).find(|&q| q != apex) else {
+        return false;
+    };
+    let Some(rn) = (1..n).map(|d| p2r((k + d) % n)).find(|&q| q != apex) else {
+        return false;
+    };
+    let (hp, hn) = (p2h((m + h - 1) % h), p2h((m + 1) % h));
+    in_cone_2d(rp, apex, rn, hp)
+        && in_cone_2d(rp, apex, rn, hn)
+        && in_cone_2d(hp, apex, hn, rp)
+        && in_cone_2d(hp, apex, hn, rn)
+}
+
+/// The non-strict form of [`zero_length_splice_fits`]: the hole's wedge at
+/// the shared point lies inside the ring occurrence's wedge, boundaries
+/// included. Holes that share an edge as well as the point (squares
+/// drawn corner to corner around it) put a hole edge exactly along a ring
+/// edge, where every strict test fails for every occurrence, yet only one
+/// occurrence's wedge holds the hole: the others are the zero-width wedges
+/// earlier splices left between neighbouring holes. Directions are ordered
+/// counterclockwise from the occurrence's outgoing edge with exact sign
+/// tests (no angles), and the hole, clockwise, has its interior
+/// counterclockwise from its incoming neighbour to its outgoing one.
+fn zero_length_splice_touches(ring: &[[f64; 5]], k: usize, hole: &[[f64; 5]], m: usize) -> bool {
+    use std::cmp::Ordering;
+    let n = ring.len();
+    let h = hole.len();
+    let p2r = |i: usize| [ring[i][3], ring[i][4]];
+    let p2h = |i: usize| [hole[i][3], hole[i][4]];
+    let apex = p2r(k);
+    let dir = |q: [f64; 2]| [q[0] - apex[0], q[1] - apex[1]];
+    let Some(rp) = (1..n).map(|d| p2r((k + n - d) % n)).find(|&q| q != apex) else {
+        return false;
+    };
+    let Some(rn) = (1..n).map(|d| p2r((k + d) % n)).find(|&q| q != apex) else {
+        return false;
+    };
+    let (hp, hn) = (p2h((m + h - 1) % h), p2h((m + 1) % h));
+    if hp == apex || hn == apex {
+        return false;
+    }
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    let from = dir(rn);
+    // 0 for counterclockwise angles from `from` in [0, π), 1 for [π, 2π).
+    let half = |q: [f64; 2]| {
+        let c = cross(from, q);
+        let ahead = from[0] * q[0] + from[1] * q[1] > 0.0;
+        u8::from(!(c > 0.0 || (c == 0.0 && ahead)))
+    };
+    let order = |a: [f64; 2], b: [f64; 2]| {
+        half(a)
+            .cmp(&half(b))
+            .then_with(|| 0.0.partial_cmp(&cross(a, b)).unwrap_or(Ordering::Equal))
+    };
+    let (a, b) = (dir(hp), dir(hn));
+    order(a, b) != Ordering::Greater && order(b, dir(rp)) != Ordering::Greater
+}
+
 /// Bridge one hole (already projected to `[x, y, z, u2d, v2d]`) into
 /// `outer`, returning the merged weakly simple polygon.
 ///
@@ -232,10 +304,9 @@ fn bridge_is_valid(
 /// the bridge, pinching the ring into a self-crossing — the fallback
 /// scans every ring position nearest-first for a valid target (Held's
 /// FIST refinement: nearest visible vertex, with the in-cone tests
-/// enforcing the cone restriction). For a kernel-valid face a visible
-/// target always exists: the region between the hole and the ring is
-/// connected, and remaining holes sit in the u ≤ M half-plane while the
-/// Eberly triangle sits strictly right of M.
+/// enforcing the cone restriction). When no ring position validates from
+/// M, the other hole vertices are tried the same way before the hole is
+/// reported unbridgeable.
 fn bridge_hole_into_polygon(
     outer: Vec<[f64; 5]>,
     hole_verts: &[[f64; 5]],
@@ -251,10 +322,34 @@ fn bridge_hole_into_polygon(
     // the outer ring like this — a sliver triangle whose hole touches it
     // at an apex has no valid bridge from the hole's rightmost vertex at
     // all (every candidate runs along a ring edge).
-    for (h, hv) in hole_verts.iter().enumerate() {
-        if let Some(k) = (0..n_outer).find(|&k| outer[k][3] == hv[3] && outer[k][4] == hv[4]) {
+    // Where several holes meet at one point the ring visits it more than
+    // once; the occurrence whose wedge holds the hole is taken. The wedge
+    // tests are strict first; when no occurrence passes them (a hole edge
+    // lying along a ring edge direction, as where holes share an edge) the
+    // same wedge test with boundaries included picks it, and only when
+    // that fails too is the first shared occurrence spliced, as for a
+    // single touching hole.
+    let ring = &outer;
+    let shared: Vec<(usize, usize)> = hole_verts
+        .iter()
+        .enumerate()
+        .flat_map(|(h, hv)| {
+            (0..n_outer)
+                .filter(move |&k| ring[k][3] == hv[3] && ring[k][4] == hv[4])
+                .map(move |k| (k, h))
+        })
+        .collect();
+    for fits in [zero_length_splice_fits, zero_length_splice_touches] {
+        if let Some(&(k, h)) = shared
+            .iter()
+            .find(|&&(k, h)| fits(&outer, k, hole_verts, h))
+        {
             return Ok(bridge_at_vertices(&outer, hole_verts, k, h));
         }
+    }
+    let first_shared = shared.first().copied();
+    if let Some((k, h)) = first_shared {
+        return Ok(bridge_at_vertices(&outer, hole_verts, k, h));
     }
     // Find hole vertex M with maximum u-coordinate (rightmost in 2D).
     let m_idx = (0..n_hole)
@@ -378,6 +473,28 @@ fn bridge_hole_into_polygon(
     for p_idx in order {
         if bridge_is_valid(&outer, p_idx, hole_verts, m_idx, remaining) {
             return Ok(bridge_at_vertices(&outer, hole_verts, p_idx, m_idx));
+        }
+    }
+    // Every bridge from M can be blocked while another hole vertex still
+    // sees the ring: a hole touching an outer edge at M has its corner
+    // bridges either running along that edge or through its own other
+    // vertices. Try the remaining hole vertices the same way, each
+    // nearest-first; `bridge_is_valid` checks the not-yet-bridged holes
+    // explicitly, so the half-plane argument for M is not needed.
+    for h_idx in (0..n_hole).filter(|&h| h != m_idx) {
+        let hu = hole_verts[h_idx][3];
+        let hv = hole_verts[h_idx][4];
+        let dist2 = |i: usize| {
+            let du = outer[i][3] - hu;
+            let dv = outer[i][4] - hv;
+            du * du + dv * dv
+        };
+        let mut order: Vec<usize> = (0..n_outer).collect();
+        order.sort_by(|&i, &j| dist2(i).partial_cmp(&dist2(j)).unwrap());
+        for p_idx in order {
+            if bridge_is_valid(&outer, p_idx, hole_verts, h_idx, remaining) {
+                return Ok(bridge_at_vertices(&outer, hole_verts, p_idx, h_idx));
+            }
         }
     }
     Err(UnbridgeableHole)
