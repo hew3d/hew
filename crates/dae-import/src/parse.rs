@@ -1019,6 +1019,7 @@ fn convert_node(
                 tags: inst_tags.clone(),
                 hidden: false,
                 key: None,
+                material: None,
             });
         }
     }

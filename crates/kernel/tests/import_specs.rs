@@ -313,6 +313,7 @@ fn ingest_instance_shares_one_def() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             },
             ImportNode::Instance {
                 def: 0,
@@ -321,6 +322,7 @@ fn ingest_instance_shares_one_def() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             },
         ],
         guides: Vec::new(),
@@ -388,6 +390,7 @@ fn ingest_then_save_load_preserves_names() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             },
         ],
         guides: Vec::new(),
@@ -523,6 +526,7 @@ fn ingest_instance_own_name_wins_over_def_name() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             },
             ImportNode::Instance {
                 def: 0,
@@ -531,6 +535,7 @@ fn ingest_instance_own_name_wins_over_def_name() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             },
         ],
         guides: Vec::new(),
@@ -583,6 +588,7 @@ fn ingest_builds_nested_definitions() {
                         tags: Vec::new(),
                         hidden: false,
                         key: None,
+                        material: None,
                     },
                 ],
                 locked: false,
@@ -596,6 +602,7 @@ fn ingest_builds_nested_definitions() {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         }],
         guides: Vec::new(),
         tags: Vec::new(),
@@ -643,6 +650,7 @@ fn ingest_refuses_cyclic_definition_recipes() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut doc = Document::new();
     let scene = ImportScene {
@@ -698,6 +706,7 @@ fn ingest_skips_nested_instances_of_failed_defs() {
                         tags: Vec::new(),
                         hidden: false,
                         key: None,
+                        material: None,
                     },
                 ],
                 locked: false,
@@ -711,6 +720,7 @@ fn ingest_skips_nested_instances_of_failed_defs() {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         }],
         guides: Vec::new(),
         tags: Vec::new(),
@@ -741,6 +751,7 @@ fn ingest_refuses_over_wide_definition_recipes() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     // defs[0] is the leaf; defs[k] holds two instances of defs[k-1].
     let mut defs = vec![DefRecipe::from_meshes(None, vec![box_recipe("leaf")])];
@@ -949,6 +960,7 @@ fn ingest_puts_a_file_cameras_target_on_the_model() {
                 tags: vec![vec!["Hidden".into()]],
                 hidden: false,
                 key: None,
+                material: None,
             },
         ],
         guides: vec![],
@@ -1059,6 +1071,7 @@ fn an_import_built_in_steps_is_the_import_built_at_once() {
                         tags: Vec::new(),
                         hidden: false,
                         key: None,
+                        material: None,
                     },
                 ],
                 locked: false,
@@ -1086,6 +1099,7 @@ fn an_import_built_in_steps_is_the_import_built_at_once() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             },
         ],
         guides: Vec::new(),
@@ -1192,6 +1206,7 @@ fn ingest_builds_locked_objects_groups_and_definitions() {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         },
         ImportNode::Instance {
             def: 0,
@@ -1200,6 +1215,7 @@ fn ingest_builds_locked_objects_groups_and_definitions() {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         },
     ]);
     scene.defs = vec![DefRecipe {
@@ -1274,6 +1290,7 @@ fn ingest_hoists_a_linked_sets_root_member_lock_onto_the_set() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut scene = empty_scene(vec![place(0.0), place(2.0)]);
     scene.defs = vec![DefRecipe {

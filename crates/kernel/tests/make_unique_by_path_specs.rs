@@ -841,6 +841,7 @@ fn copied_definition_sketches_and_their_tags_follow_the_forked_definition() {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         }],
         guides: Vec::new(),
         tags: vec![ImportTag {

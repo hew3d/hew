@@ -601,6 +601,7 @@ fn leaky_instance_doc() -> Document {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         }],
         guides: Vec::new(),
         tags: Vec::new(),
@@ -1309,6 +1310,7 @@ fn a_tag_hidden_definition_sketch_leaves_the_instance_bbox() {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         }],
         guides: Vec::new(),
         tags: vec![kernel::ImportTag {

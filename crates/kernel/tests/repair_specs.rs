@@ -355,6 +355,7 @@ fn capping_a_definition_member_reaches_every_instance() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut doc = Document::new();
     doc.ingest(
@@ -508,6 +509,7 @@ fn a_marked_surface_survives_save_and_load_on_a_definition_member() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             }],
             vec![DefRecipe {
                 name: Some("Sign".into()),
@@ -771,6 +773,7 @@ fn thickening_a_definition_member_reaches_every_instance() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut doc = Document::new();
     doc.ingest(
@@ -966,6 +969,7 @@ fn removing_every_face_of_a_member_in_a_nested_group_deletes_it() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             }],
             vec![DefRecipe {
                 name: Some("Sign".into()),

@@ -6,10 +6,16 @@
 //!   - `Some(false)` (a `CComponentInstance`) OR `None` (the legacy
 //!     byte-scan path, which cannot tell them apart — treated as a
 //!     component for backward compatibility): each **definition geometry
-//!     run** becomes a [`DefRecipe`] (one variant per inherited material,
-//!     since SketchUp's default-material faces render with the placing
-//!     instance's paint — Hew expresses that as the def mesh's
-//!     `base_material`), and the placement becomes an [`ImportNode::Instance`]
+//!     run** becomes one [`DefRecipe`], and the placement becomes an
+//!     [`ImportNode::Instance`] carrying the placement's own paint as its
+//!     material (SketchUp's default-material faces render with the placing
+//!     instance's paint, as Hew's members resolve to their instance's
+//!     material), so differently painted copies stay copies of one
+//!     definition. The exception is a definition placed with textured paints
+//!     of different tile sizes: it is split, one definition per paint, with
+//!     the texture frame baked in. With one tile size it stays shared, and
+//!     SketchUp's default frame is written on the faces that have no paint
+//!     or texture frame of their own
 //!     — a definition's in-definition child placements are NESTED member
 //!     instances of its `DefRecipe` (poses rebased to the definition's
 //!     local frame), so a SketchUp assembly's sharing survives: N
@@ -47,9 +53,9 @@
 //!   hidden layers becoming hidden-by-default tags;
 //! - hidden-layer CONTENT imports (tagged with its hidden tag, hidden by
 //!   default in the UI, never dropped — a layer is visibility state, not
-//!   existence); hidden *instances* (per-entity hide) still drop, matching
-//!   SketchUp's own exports, and faces always import — hidden faces are
-//!   display state, and dropping them would open solids;
+//!   existence); hidden *instances* (per-entity hide) import too, as hidden
+//!   nodes, and faces always import — hidden faces are display state, and
+//!   dropping them would open solids;
 //! - guides map to [`ImportGuide`]s: a guide among the model's own
 //!   entities as it is, a guide inside a definition once per placement of
 //!   that definition, carried through the placement's world pose (that is
@@ -269,12 +275,22 @@ impl ConvertJob {
             }
         }
 
-        let cv = Converter {
+        let mut cv = Converter {
             model: model.clone(),
             mats,
             scene_hidden,
             def_variants: BTreeMap::new(),
             degraded_variants: BTreeMap::new(),
+            placed_slot: 0,
+            explicit_paint: model
+                .geometry
+                .iter()
+                .flat_map(|r| r.placed.iter())
+                .filter(|p| p.pid != 0)
+                .map(|p| (p.pid, p.material))
+                .collect(),
+            frame_slot: 0,
+            run_paint: BTreeMap::new(),
             image_defs: BTreeMap::new(),
             def_sketch_frames: Vec::new(),
             hidden_lines_left: BTreeSet::new(),
@@ -330,6 +346,7 @@ impl ConvertJob {
             .collect();
         let tree = shape.scene(&model);
         debug_assert_eq!(tree.len(), top_level.len());
+        cv.run_paint = cv.scan_run_paint(&tree);
         let loose: Vec<usize> = (0..model.geometry.len())
         .filter(|&ri| !matches!(model.geometry[ri].def_index, Some(di) if def_indexes.contains(&di)))
         .collect();
@@ -926,9 +943,28 @@ struct Converter {
     mats: MatTable,
     /// Persistent ids named by any scene's hidden-entity list.
     scene_hidden: BTreeSet<u32>,
-    /// (geometry-run index, inherited material slot) -> def index in `defs`
-    /// (`None` = the run has no importable faces at that variant).
+    /// (geometry-run index, baked paint slot) -> def index in `defs` (`None` =
+    /// the run has no importable faces). The slot is 0 except for a run whose
+    /// placements carry textured paints of different tile sizes
+    /// ([`RunPaint::Split`]), which has one definition per paint.
     def_variants: BTreeMap<(usize, u16), Option<usize>>,
+    /// Per definition run, how its placements' textured paints compare
+    /// (see [`RunPaint`]); a run with no textured paint is absent.
+    run_paint: BTreeMap<usize, RunPaint>,
+    /// The textured paint whose tile size frames the unpainted faces of the
+    /// definition being built (0 = none): SketchUp draws a face that
+    /// inherits a textured paint in its default frame at that size.
+    frame_slot: u16,
+    /// The effective paint of the component placement whose definition is
+    /// being built (0 at world level): a node below it whose effective
+    /// paint is this one inherits it through the instance's material, so
+    /// it is not its own paint.
+    placed_slot: u16,
+    /// Each nested placement's own explicit paint (its drawbase matref, 0
+    /// = none), by persistent id: the composed node carries only the
+    /// effective paint, which cannot tell a placement painted the same as
+    /// its parent from one that inherits.
+    explicit_paint: BTreeMap<u32, u16>,
     /// Variants whose nested children were DROPPED because the first
     /// placement's world matrix was singular (uninvertible — the def-local
     /// rebase is impossible from that placement). A later placement with an
@@ -1037,6 +1073,16 @@ enum Pending<'n> {
         locked: bool,
         pid: u32,
     },
+}
+
+/// How the textured paints of one definition run's placements compare.
+#[derive(Clone, Copy)]
+enum RunPaint {
+    /// One tile size throughout: a paint of it and that size. The
+    /// definition stays shared; unpainted faces get SketchUp's frame at it.
+    One(u16, (f64, f64)),
+    /// Several tile sizes: one definition per paint, the paint baked in.
+    Split,
 }
 
 struct Frame<'n> {
@@ -1253,9 +1299,18 @@ impl Converter {
             // byte-scan path, which cannot tell components and groups
             // apart — kept on this path for backward compatibility).
             Some(ri) => {
-                let Some(def) = self.assembly_variant(ri, node.material, node) else {
+                let Some(def) = self.assembly_variant(ri, node) else {
                     return Step::Done(None);
                 };
+                // A split run's paint is baked into its copy's faces.
+                let own = if self.is_split(ri) {
+                    0
+                } else {
+                    self.own_placement_slot(node, pid)
+                };
+                let material = (own != 0)
+                    .then(|| self.mats.dense(own))
+                    .filter(|&m| m != kernel::NO_MATERIAL);
                 self.defs[def].locked |= locked;
                 self.copy_locks.entry(def).or_default()[usize::from(locked)] = true;
                 self.origin(pid, |pid| Origin::Instance { pid });
@@ -1266,6 +1321,7 @@ impl Converter {
                     tags,
                     hidden,
                     key: key_of(pid),
+                    material,
                 }))
             }
             // A pure container with no geometry run of its own: a world
@@ -1398,7 +1454,13 @@ impl Converter {
         let mut own_meshes = if self.list_is_sketches(run_idx) {
             Vec::new()
         } else {
-            self.mesh_recipes(run_idx, name.clone(), node.material, &bake, own_key)
+            self.mesh_recipes(
+                run_idx,
+                name.clone(),
+                self.own_slot(node.material),
+                &bake,
+                own_key,
+            )
         };
 
         // The "simple solid" special case: SketchUp needs a wrapper group to
@@ -1669,7 +1731,79 @@ impl Converter {
             })
     }
 
-    /// Def index for `(run, inherited material)`, building the `DefRecipe`
+    /// A node's own paint: its effective paint unless that is only what
+    /// the enclosing component placement passes down (which the instance's
+    /// material carries instead).
+    fn own_slot(&self, effective: u16) -> u16 {
+        if effective == self.placed_slot {
+            0
+        } else {
+            effective
+        }
+    }
+
+    /// A placement's own paint: its own matref where a nested placement
+    /// has one (even when it equals the enclosing placement's), none where
+    /// it has none; otherwise as [`Converter::own_slot`].
+    fn own_placement_slot(&self, node: &skpwright::Node, pid: u32) -> u16 {
+        match self.explicit_paint.get(&pid) {
+            Some(&0) => 0,
+            Some(_) => node.material,
+            None => self.own_slot(node.material),
+        }
+    }
+
+    /// [`Converter::convert_definition_children`] with `node`'s paint as
+    /// the one its definition's contents inherit.
+    fn convert_placed_children(
+        &mut self,
+        node: &skpwright::Node,
+        placed: u16,
+        frame: u16,
+    ) -> Vec<ImportNode> {
+        let outer = std::mem::replace(&mut self.placed_slot, placed);
+        let outer_frame = std::mem::replace(&mut self.frame_slot, frame);
+        let out = self.convert_definition_children(node);
+        self.placed_slot = outer;
+        self.frame_slot = outer_frame;
+        out
+    }
+
+    /// Whether a run's placements carry textured paints of different tile
+    /// sizes, so one frame cannot serve every copy.
+    fn is_split(&self, run_idx: usize) -> bool {
+        matches!(self.run_paint.get(&run_idx), Some(RunPaint::Split))
+    }
+
+    /// How the textured paints of every placement of each definition run
+    /// compare (effective paint, nested placements included): one tile size
+    /// among them keeps the definition shared; solid paints do not count.
+    fn scan_run_paint(&self, tree: &[skpwright::Node]) -> BTreeMap<usize, RunPaint> {
+        let mut out: BTreeMap<usize, RunPaint> = BTreeMap::new();
+        let mut stack: Vec<&skpwright::Node> = tree.iter().collect();
+        while let Some(n) = stack.pop() {
+            if let Some(ri) = n.run
+                && !matches!(n.is_group, Some(true))
+                && n.material != 0
+                && self.mats.is_textured(n.material)
+            {
+                let size = self.mats.applied_size_in(n.material).unwrap_or((1.0, 1.0));
+                match out.get(&ri) {
+                    None => {
+                        out.insert(ri, RunPaint::One(n.material, size));
+                    }
+                    Some(&RunPaint::One(_, first)) if first != size => {
+                        out.insert(ri, RunPaint::Split);
+                    }
+                    _ => {}
+                }
+            }
+            stack.extend(n.children.iter());
+        }
+        out
+    }
+
+    /// Def index for a run, building the `DefRecipe`
     /// on first use — its own (possibly split non-manifold) meshes PLUS its
     /// in-definition child placements as nested member instances, rebased
     /// from the composed tree's absolute poses into the definition's local
@@ -1679,22 +1813,24 @@ impl Converter {
     /// impossible-in-SketchUp) self-referential subtree drops the cyclic
     /// child instead of recursing forever; `ingest` would refuse the cycle
     /// typed anyway.
-    fn assembly_variant(
-        &mut self,
-        run_idx: usize,
-        eff_slot: u16,
-        node: &skpwright::Node,
-    ) -> Option<usize> {
-        if let Some(&cached) = self.def_variants.get(&(run_idx, eff_slot)) {
+    fn assembly_variant(&mut self, run_idx: usize, node: &skpwright::Node) -> Option<usize> {
+        let (bake_slot, frame) = match self.run_paint.get(&run_idx) {
+            Some(RunPaint::Split) => (node.material, 0),
+            Some(&RunPaint::One(slot, _)) => (0, slot),
+            None => (0, 0),
+        };
+        let vkey = (run_idx, bake_slot);
+        if let Some(&cached) = self.def_variants.get(&vkey) {
             // A degraded recipe (children dropped — singular first
             // placement) upgrades from the first placement that CAN rebase.
-            if let Some(&di) = self.degraded_variants.get(&(run_idx, eff_slot))
+            if let Some(&di) = self.degraded_variants.get(&vkey)
                 && !node.children.is_empty()
                 && let Ok(inv) = pose_of(&node.world).inverse()
             {
                 self.def_frames.push(inv);
                 self.def_sketch_frames.push(Vec::new());
-                let converted = self.convert_definition_children(node);
+                let placed = if bake_slot != 0 { 0 } else { node.material };
+                let converted = self.convert_placed_children(node, placed, frame);
                 let mut drawing = self.def_sketch_frames.pop().unwrap_or_default();
                 self.def_frames.pop();
                 let children: Vec<ImportNode> = converted
@@ -1710,12 +1846,13 @@ impl Converter {
                         s.def = Some(di);
                     }
                     self.sketches.extend(drawing);
-                    self.degraded_variants.remove(&(run_idx, eff_slot));
+                    self.degraded_variants.remove(&vkey);
                 }
             }
             return cached;
         }
-        self.def_variants.insert((run_idx, eff_slot), None);
+        self.def_variants.insert(vkey, None);
+        let outer_frame = std::mem::replace(&mut self.frame_slot, frame);
         self.def_sketch_frames.push(Vec::new());
         let name = self.def_name(run_idx);
         // A Hew-written definition says what its own loose geometry is: a
@@ -1736,7 +1873,7 @@ impl Converter {
                 key,
                 Origin::DefinitionGeometry {
                     definition,
-                    slot: eff_slot,
+                    slot: bake_slot,
                 },
             ));
         }
@@ -1746,7 +1883,7 @@ impl Converter {
             self.mesh_recipes(
                 run_idx,
                 mesh_name,
-                eff_slot,
+                bake_slot,
                 &Transform::IDENTITY,
                 Some(key),
             )
@@ -1768,7 +1905,8 @@ impl Converter {
         match pose_of(&node.world).inverse() {
             Ok(inv) => {
                 self.def_frames.push(inv);
-                let converted = self.convert_definition_children(node);
+                let placed = if bake_slot != 0 { 0 } else { node.material };
+                let converted = self.convert_placed_children(node, placed, frame);
                 self.def_frames.pop();
                 for mut n in converted {
                     rebase_to_local(&mut n, &inv);
@@ -1812,7 +1950,7 @@ impl Converter {
                     .iter()
                     .filter(|d| d.kind == skpwright::DefinitionKind::Component && d.name == name)
                     .count();
-                self.provenance.defs.push((di, name, nth, eff_slot));
+                self.provenance.defs.push((di, name, nth, bake_slot));
             }
             if !planes.is_empty() {
                 let (sketches, _) = self.run_sketches(run_idx, &planes, Some(di));
@@ -1825,10 +1963,11 @@ impl Converter {
             self.run_variants.entry(run_idx).or_default().push(di);
             Some(di)
         };
-        self.def_variants.insert((run_idx, eff_slot), built);
+        self.def_variants.insert(vkey, built);
         if degraded && let Some(di) = built {
-            self.degraded_variants.insert((run_idx, eff_slot), di);
+            self.degraded_variants.insert(vkey, di);
         }
+        self.frame_slot = outer_frame;
         built
     }
 
@@ -2294,7 +2433,11 @@ impl Converter {
             });
             // Corner UVs whenever the face's front shows a texture: its own
             // placement on that side, or SketchUp's identity placement.
-            let tex_slot = front.unwrap_or(eff_slot);
+            let tex_slot = front.unwrap_or(if eff_slot != 0 {
+                eff_slot
+            } else {
+                self.frame_slot
+            });
             let uvs = match local {
                 Some(local) if self.mats.is_textured(tex_slot) => {
                     let size = self.mats.applied_size_in(tex_slot).unwrap_or((1.0, 1.0));
@@ -2551,6 +2694,7 @@ impl Converter {
                 tags: self.layer_tags(im.layer),
                 hidden: im.hidden,
                 key: key_of(im.pid),
+                material: None,
             });
         }
         out

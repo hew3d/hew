@@ -113,6 +113,7 @@ fn shown_def_rendered_sketches_leaves_out_one_a_hidden_tag_hides() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     }];
     scene.extra.sketches = vec![line(0.0, Vec::new()), line(1.0, vec![vec!["Notes".into()]])];
     doc.ingest(scene, Vec::new()).expect("ingest");

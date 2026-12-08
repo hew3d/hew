@@ -146,6 +146,7 @@ mod health_specs;
 mod hew_file_cost_specs;
 mod history_budget_specs;
 mod import_extra_specs;
+mod import_instance_material;
 mod import_specs;
 mod imported_mark_specs;
 mod imprint_edit_specs;

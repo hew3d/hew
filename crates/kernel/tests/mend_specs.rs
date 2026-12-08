@@ -983,6 +983,7 @@ fn mend_inside_a_definition_reaches_every_instance() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut doc = import_doc(
         Vec::new(),

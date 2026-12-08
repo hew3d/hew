@@ -338,6 +338,7 @@ mod tests {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         };
         let doc = doc_with(
             vec![place(0.0), place(10.0)],
@@ -369,6 +370,7 @@ mod tests {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         };
         let doc = doc_with(
             vec![place(0.0), place(10.0)],
@@ -392,6 +394,7 @@ mod tests {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         };
         let doc = doc_with(
             vec![place(0.0), place(10.0)],

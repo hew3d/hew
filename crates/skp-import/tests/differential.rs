@@ -211,7 +211,7 @@ fn theater(file: &str) {
     let out = skp_import::import(&bytes).expect("theater parses");
     // A clean production file produces NO parser-recovery warnings. It DOES
     // produce non-manifold split notices (rule 4: decomposition is loud):
-    // theater carries 32 non-manifold source meshes (ceiling speakers,
+    // theater carries 31 non-manifold source meshes (ceiling speakers,
     // La-Z-Boy chair sides, the projector body, PVC fittings).
     assert!(
         !out.warnings
@@ -227,8 +227,9 @@ fn theater(file: &str) {
             .count(),
         // Four more than when coplanar faces merged on import: merging
         // removed the edges that made them non-manifold, but none of the
-        // four was a closed solid either way.
-        32
+        // four was a closed solid either way. One fewer since differently
+        // painted copies share a definition.
+        31
     );
 
     // Nothing missing: theater's shared-texture records (four, across three
@@ -270,14 +271,18 @@ fn theater(file: &str) {
     // Edges bounding no face are drafting now, held by their group: 12
     // world groups of lines alone arrive that used to be dropped
     // (33 -> 45).
-    assert_eq!(report.objects_created, 994);
-    assert_eq!(report.watertight, 840);
-    assert_eq!(report.leaky, 154);
+    // A placement's paint is the instance's own material, so three
+    // La-Z-Boy chair parts that were repeated once per paint are one
+    // definition each (definitions 151 -> 148, objects 994 -> 990,
+    // watertight 840 -> 837, leaky 154 -> 153); every face draws as before.
+    assert_eq!(report.objects_created, 990);
+    assert_eq!(report.watertight, 837);
+    assert_eq!(report.leaky, 153);
     assert_eq!(report.skipped.len(), 0);
     assert_eq!(doc.instance_ids().len(), 295);
     assert_eq!(doc.group_ids().len(), 45);
     assert_eq!(doc.user_hidden_nodes().len(), 13);
-    assert_eq!(doc.component_ids().len(), 151);
+    assert_eq!(doc.component_ids().len(), 148);
     assert_eq!(doc.expanded_placements().len(), 696);
     assert_eq!(
         doc.component_ids()

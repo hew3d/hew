@@ -1709,8 +1709,10 @@ impl<'d> Author<'d> {
         let ds = r.source.defs.get(&sid)?;
         let di = r.file_def(ds)?;
         // A file definition several Hew definitions stand for (one per
-        // paint its placements pass down) stays as it is for the unchanged
-        // ones: an edited one gets a definition of its own.
+        // paint its placements passed down, as an import recorded before
+        // a placement's paint became its instance's material) stays as it
+        // is for the unchanged ones: an edited one gets a definition of its
+        // own.
         let variants = r
             .source
             .defs

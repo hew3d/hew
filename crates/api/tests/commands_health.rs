@@ -154,6 +154,7 @@ fn health_lists_a_shared_definitions_open_member_once_and_adds_no_undo_entry() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut doc = doc_with(
         vec![place(0.0), place(5.0)],
@@ -542,6 +543,7 @@ fn deleting_a_member_inside_a_group_within_its_definition_works() {
             tags: Vec::new(),
             hidden: false,
             key: None,
+            material: None,
         }],
         vec![DefRecipe {
             name: Some("Sign".into()),

@@ -177,6 +177,7 @@ impl Ctx<'_> {
                     tags: Vec::new(),
                     hidden: false,
                     key: None,
+                    material: None,
                 })
             } else {
                 let raw = extract_raw_mesh(&mesh, self.buffers, self.mat_remap);

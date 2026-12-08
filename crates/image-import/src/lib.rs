@@ -558,6 +558,7 @@ pub fn import(
             tags: Vec::new(),
             hidden: false,
             key: Some(INSTANCE_KEY),
+            material: None,
         }],
         guides: Vec::new(),
         tags: Vec::new(),

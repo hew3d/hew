@@ -115,6 +115,7 @@ fn edited_foreign_doc() -> Document {
                     tags: Vec::new(),
                     hidden: false,
                     key: None,
+                    material: None,
                 },
             ],
             guides: Vec::new(),

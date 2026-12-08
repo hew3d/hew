@@ -256,6 +256,7 @@ fn seed() -> Document {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut doc = Document::new();
     doc.set_torture_mode(true);

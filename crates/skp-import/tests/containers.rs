@@ -214,6 +214,7 @@ fn nodes(scene: &ImportScene, list: &[ImportNode]) -> Vec<NodeDigest> {
                 tags,
                 hidden,
                 key,
+                material: _,
             } => NodeDigest::Instance {
                 def: Box::new(def(scene, *di)),
                 pose: pose.to_affine().map(q),

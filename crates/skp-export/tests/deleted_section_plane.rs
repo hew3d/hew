@@ -80,6 +80,7 @@ fn tagged_doc_with_scene() -> Document {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut s = scene(
         Vec::new(),

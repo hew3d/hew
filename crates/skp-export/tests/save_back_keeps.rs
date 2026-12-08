@@ -134,6 +134,7 @@ fn roof_and_parts() -> Document {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut s = import_scene(vec![
         ImportNode::Mesh(box_at("A", 0., vec![roof.clone()])),

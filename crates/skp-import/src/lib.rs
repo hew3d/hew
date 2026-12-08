@@ -179,9 +179,12 @@ pub struct Provenance {
     /// and the group both; the node's kind tells which origin is its own.
     pub nodes: Vec<(u64, Origin)>,
     /// Definition recipe index -> (the file definition's name, its place
-    /// among the file's component definitions of that name, the paint its
-    /// placements passed down): each Hew definition is one material variant
-    /// of a file definition. SketchUp keeps component names unique, so the
+    /// among the file's component definitions of that name, the paint baked
+    /// into it, 0 for none): each Hew definition is one file definition,
+    /// whatever paint its placements carry (that is each instance's own
+    /// material), except one whose placements carry textured paints of
+    /// different tile sizes, which is one definition per paint with the
+    /// paint baked in. SketchUp keeps component names unique, so the
     /// name alone names one, and survives a rewrite of the file where list
     /// positions do not; the place tells apart namesakes another writer
     /// left.

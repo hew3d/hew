@@ -158,8 +158,8 @@ pub(crate) fn placement_path<'a>(
     path
 }
 
-/// Where one definition came from (a material variant of a file
-/// definition), and its content then.
+/// Where one definition came from (a file definition), and its content
+/// then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefSource {
     /// The file definition's name (unique among SketchUp components).
@@ -169,7 +169,10 @@ pub struct DefSource {
     /// when not known (an older blob): then only a name no other component
     /// definition has identifies the definition.
     pub nth: Option<usize>,
-    /// The paint its placements passed down.
+    /// The paint its placements passed down, when the definition was one
+    /// paint variant of a file definition: only in a blob written when an
+    /// import split a definition per paint its placements carried. 0 (an
+    /// import now keeps a placement's paint as the instance's material).
     pub slot: u16,
     /// [`def_hash`].
     pub hash: u64,
@@ -445,7 +448,12 @@ impl SkpSource {
                 num(d.first()?)?,
                 DefSource {
                     name: d.get(1)?.as_str()?.to_string(),
-                    slot: u16::try_from(num(d.get(2)?)?).ok()?,
+                    // Absent (or null) in a blob written without paint
+                    // variants; a variant's slot is still honored.
+                    slot: match d.get(2) {
+                        None | Some(serde_json::Value::Null) => 0,
+                        Some(n) => u16::try_from(num(n)?).ok()?,
+                    },
                     hash: num(d.get(3)?)?,
                     // Absent (or null) in a blob written before namesakes
                     // were told apart.

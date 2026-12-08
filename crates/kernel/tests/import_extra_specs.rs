@@ -184,6 +184,7 @@ fn the_report_maps_every_key_and_definition() {
             tags: Vec::new(),
             hidden: false,
             key: Some(2),
+            material: None,
         },
     ]);
     s.defs.push(DefRecipe::from_meshes(
@@ -627,6 +628,7 @@ fn a_hidden_member_is_hidden_in_every_placement() {
                     tags: Vec::new(),
                     hidden: true,
                     key: None,
+                    material: None,
                 },
                 mesh("plain", Vec::new()),
             ],
@@ -640,6 +642,7 @@ fn a_hidden_member_is_hidden_in_every_placement() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     s.roots = vec![place(0.0), place(5.0)];
     let mut doc = Document::new();
@@ -1086,6 +1089,7 @@ fn a_definition_of_drawing_alone_is_placed_with_its_sketches() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     }]);
     s.defs = vec![DefRecipe {
         name: Some("Bare Wire Component".into()),

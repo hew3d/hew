@@ -336,6 +336,12 @@ pub enum ImportNode {
         /// The importer's own identity for this node (see
         /// [`ImportNode::Group::key`]).
         key: Option<u64>,
+        /// The placement's own paint: a dense index into
+        /// [`ImportScene::materials`], or `None` when unpainted. It becomes
+        /// the instance's material, which the definition's members resolve
+        /// to where neither their face nor their Object's base is painted,
+        /// so differently painted copies share one definition.
+        material: Option<u32>,
     },
 }
 

@@ -59,6 +59,7 @@ fn framed_quad_scene(pose: Transform) -> ImportScene {
             tags: vec![],
             hidden: false,
             key: None,
+            material: None,
         }],
         guides: vec![],
         tags: vec![],

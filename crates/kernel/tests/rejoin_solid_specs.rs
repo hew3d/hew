@@ -528,6 +528,7 @@ fn a_definitions_split_shape_rejoins_inside_the_definition() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let mut s = scene(vec![instance(0.0), instance(10.0)]);
     let mut big = half("Big", 0.0, 1.5, &[3]);
@@ -673,6 +674,7 @@ fn instance_at_origin() -> ImportNode {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     }
 }
 

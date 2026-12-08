@@ -35956,6 +35956,7 @@ fn ingest_build_node(
             tags,
             hidden,
             key,
+            material,
         } => {
             let cid = def_cid.get(def).copied().flatten()?;
             let iid = doc.insert_instance_record(InstanceRecord {
@@ -35968,7 +35969,7 @@ fn ingest_build_node(
                 // None resolves to the def's name (set on ComponentDef).
                 name,
                 tags,
-                material: None,
+                material: material.and_then(dense_to_mat),
             });
             if hidden {
                 doc.user_hidden_instances.insert(iid);

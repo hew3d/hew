@@ -1260,6 +1260,7 @@ fn hidden_document() -> Vec<u8> {
         tags,
         hidden,
         key: None,
+        material: None,
     };
     let group = |key: u64, x: f64, hidden: bool, tags: Vec<Vec<String>>| ImportNode::Group {
         name: format!("group {key}"),
@@ -1301,6 +1302,7 @@ fn hidden_document() -> Vec<u8> {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             },
             group(1, 0.0, true, Vec::new()),
             group(2, 2.0, false, secret()),

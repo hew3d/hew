@@ -187,6 +187,7 @@ fn rims_in_different_coordinate_spaces_never_join_a_family() {
                 tags: Vec::new(),
                 hidden: false,
                 key: None,
+                material: None,
             },
         ],
         vec![DefRecipe {
@@ -208,6 +209,7 @@ fn a_definition_member_is_one_row_however_often_it_is_placed() {
         tags: Vec::new(),
         hidden: false,
         key: None,
+        material: None,
     };
     let s = scene(
         vec![place(0.0), place(5.0), place(10.0)],
