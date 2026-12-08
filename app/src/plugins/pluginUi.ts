@@ -54,10 +54,9 @@ export function createPluginUi({
       }
       return revision
     },
-    view({ app, locale, theme }) {
+    view({ app, theme }) {
       return viewContributions(store.snapshot(), {
         when: whenContextFrom(app),
-        locale,
         theme,
         toolbarShown: (key) => toolbarShown(...splitKey(key)),
         ...(noWindows?.now() === true ? { noWindows: true } : {}),
@@ -71,8 +70,8 @@ export function createPluginUi({
     setToolbarShown(key, shown) {
       setToolbarShown(...splitKey(key), shown)
     },
-    originBadge(connection, locale) {
-      return pluginBadge(store.snapshot(), connection, locale)
+    originBadge(connection) {
+      return pluginBadge(store.snapshot(), connection)
     },
   }
 }

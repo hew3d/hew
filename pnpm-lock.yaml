@@ -113,6 +113,12 @@ importers:
 
   sdk/plugin:
     devDependencies:
+      '@lingui/core':
+        specifier: 6.12.0
+        version: 6.12.0(@babel/core@7.29.16(supports-color@8.1.1))
+      '@lingui/message-utils':
+        specifier: 6.12.0
+        version: 6.12.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2

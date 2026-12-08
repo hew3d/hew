@@ -13,6 +13,7 @@
 import { HewRefusal } from './refusal'
 import { createRealmState, type ThemeName } from './realmState'
 import { createUnits, type HewUnits } from './units'
+import { createI18n, type I18n } from './i18n'
 import { NAME, REFUSAL_NAME, RUNTIME_LIMITS, type HostToSurface, type PageToBackground } from './protocol'
 
 export interface PageHew {
@@ -27,6 +28,10 @@ export interface PageHew {
     on(event: string, fn: (data: any) => void): () => void
   }
   readonly units: HewUnits
+  /** The plugin's languages, as in the background. `setLocale` goes to the
+   *  background, which asks the host. */
+  readonly i18n: I18n
+  readonly t: I18n['t']
   readonly theme: ThemeName
   onThemeChange(fn: (theme: ThemeName) => void): () => void
 }
@@ -42,7 +47,7 @@ export interface SurfaceRuntimeEnv {
 
 export interface SurfaceRuntime {
   hew: PageHew
-  /** A `units`, `theme`, `params` or `stopped` message from the host. */
+  /** A `units`, `theme`, `locale`, `params` or `stopped` message from the host. */
   receive(message: HostToSurface): void
   /** Lets what the background sent through. */
   start(): void
@@ -175,6 +180,11 @@ export function createSurfaceRuntime(env: SurfaceRuntimeEnv): SurfaceRuntime {
     }
   }
 
+  const i18n = createI18n({
+    setLocale: (tag) => call('hew.i18n.set_locale', { locale: tag }),
+    report,
+  })
+
   const hew: PageHew = {
     plugin: { id: env.plugin.id, version: env.plugin.version },
     window: {
@@ -197,6 +207,8 @@ export function createSurfaceRuntime(env: SurfaceRuntimeEnv): SurfaceRuntime {
       },
     },
     units: createUnits(state),
+    i18n: i18n.api,
+    t: i18n.api.t,
     get theme() {
       return state.theme() ?? 'dark'
     },
@@ -213,6 +225,9 @@ export function createSurfaceRuntime(env: SurfaceRuntimeEnv): SurfaceRuntime {
           return
         case 'theme':
           state.receiveTheme(message)
+          return
+        case 'locale':
+          i18n.receive(message)
           return
         case 'params': {
           if (typeof message.params !== 'string') return

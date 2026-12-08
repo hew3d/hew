@@ -59,6 +59,7 @@ import { worldBoundsForSelection } from '../panels/objectBounds'
 import { resolveInspect, type InspectResult } from './inspect'
 import { InspectCard } from './InspectCard'
 import { PartsSheet } from './PartsSheet'
+import { ListSheet } from './ListSheet'
 import { PEEK_HEIGHT_PX, type SheetDetent } from './sheetDetents'
 import { isolateHiddenFor } from './isolate'
 import { uiContextJson } from '../api/viewMirror'
@@ -74,9 +75,9 @@ import { isBetaBuild } from '../buildInfo'
 import { buildPartsSheetSections, totalPartCount } from './partsSheetModel'
 import { DocumentMenu } from './DocumentMenu'
 import { behaviorEnabled } from '../preview'
-import type { PluginToastLook, PluginUi, WhenAppState } from '../preview/loaderRoots'
+import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, WhenAppState } from '../preview/loaderRoots'
 import { ACTION_TOAST_MS } from '../toastActions'
-import { extraMenuFrom, flattenExtra } from '../panels/extraItems'
+import { extraMenuFrom, flattenExtra, type ExtraItem } from '../panels/extraItems'
 import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from '../settings/theme'
 import { SettingsMenu } from './SettingsMenu'
 import { UnitPicker } from './UnitPicker'
@@ -804,6 +805,43 @@ export function ShopApp() {
   // renders (PartsSheet.tsx's module doc).
   const [sheetHeightPx, setSheetHeightPx] = useState(PEEK_HEIGHT_PX)
 
+  // ---------------------------------------------------------------- plugin lists (M5 D44 to D47)
+  // A plugin's list (Shop Mode "sheet") replaces the Parts sheet while it is
+  // open. The host hands over the store of lists; its id of the open one is
+  // kept here, so it survives the remount between portrait and landscape,
+  // and its detent is its own (half on each open), leaving the Parts
+  // sheet's `detent` as the person left it. A change the store reports
+  // draws again through a revision, as the plugin menus do.
+  const [pluginSheets, setPluginSheets] = useState<PluginSheetStore | null>(null)
+  const pluginSheetsRef = useRef<PluginSheetStore | null>(null)
+  pluginSheetsRef.current = pluginSheets
+  const [, setPluginSheetsRevision] = useState(0)
+  useEffect(() => pluginSheets?.subscribe(() => setPluginSheetsRevision((r) => r + 1)), [pluginSheets])
+  const [openSheetId, setOpenSheetId] = useState<string | null>(null)
+  const openSheetIdRef = useRef<string | null>(null)
+  openSheetIdRef.current = openSheetId
+  const [pluginDetent, setPluginDetent] = useState<SheetDetent>('half')
+  const closePluginSheet = useCallback(() => {
+    if (openSheetIdRef.current === null) return
+    pluginSheetsRef.current?.close()
+    setOpenSheetId(null)
+  }, [])
+  const openPluginSheet = useCallback((id: string) => {
+    if (openSheetIdRef.current === id) return
+    const store = pluginSheetsRef.current
+    if (store === null) return
+    store.open(id)
+    setOpenSheetId(id)
+    setPluginDetent('half')
+  }, [])
+  const pluginSheet = pluginSheets?.current() ?? null
+  const shownPluginSheet = openSheetId !== null && pluginSheet !== null && pluginSheet.id === openSheetId ? pluginSheet : null
+  // The store let go of its list (its plugin went, or it failed to open):
+  // the Parts sheet is back.
+  useEffect(() => {
+    if (openSheetId !== null && shownPluginSheet === null) setOpenSheetId(null)
+  }, [openSheetId, shownPluginSheet])
+
   // ---------------------------------------------------------------- gesture-discoverability hints (Wave 5)
   // `hints.ts`'s module doc for the full state machine — one `HintEngine`
   // for the session's lifetime (a ref, not state, same "stateful tracker
@@ -983,6 +1021,8 @@ export function ShopApp() {
     const openedScenes = parseScenesJson(liveScene.scenes_json())
     setSceneEntries(openedScenes)
     setDocName(name)
+    // Another document: a plugin's list of the last one is over.
+    closePluginSheet()
     lastBytesRef.current = bytes
     // Push the seeded hides now that the scene is tessellated (notifyLoaded
     // above), so hidden-by-default tags/nodes take effect on first render
@@ -1113,7 +1153,7 @@ export function ShopApp() {
         activateSceneRef.current?.(firstSid, { instant: true })
       })
     }
-  }, [pushHidden, dismissInspectInstant, syncActiveHint])
+  }, [pushHidden, dismissInspectInstant, syncActiveHint, closePluginSheet])
 
   // ---------------------------------------------------------------- QR handoff receive path
   // "Open on Phone" (workers/share-relay/README.md, shareCrypto.ts's module
@@ -1292,6 +1332,8 @@ export function ShopApp() {
   // and a revision bumped on each change to what it would draw.
   const [pluginUi, setPluginUi] = useState<PluginUi | null>(null)
   const [, setPluginUiRevision] = useState(0)
+  // The store of extra print pages (null while none runs or none is given).
+  const [pluginPrint, setPluginPrint] = useState<ExtraPagesStore | null>(null)
   useEffect(() => pluginUi?.subscribe(() => setPluginUiRevision((r) => r + 1)), [pluginUi])
   const pluginHost = useShopPluginHost({
     scene,
@@ -1302,6 +1344,9 @@ export function ShopApp() {
     // Shop takes the contributions only while the behavior is on; asked here,
     // when the window starts, not once at import.
     onPluginUi: behaviorEnabled('plugin-contributions') ? setPluginUi : undefined,
+    onPluginPrint: behaviorEnabled('plugin-contributions') ? setPluginPrint : undefined,
+    onPluginSheets: behaviorEnabled('plugin-contributions') ? setPluginSheets : undefined,
+    hasDocument: () => docNameRef.current !== null,
   })
   const pluginHostRef = useRef(pluginHost)
   pluginHostRef.current = pluginHost
@@ -1313,14 +1358,24 @@ export function ShopApp() {
     const app = shopPluginApp(activeTool, activeContext)
     return flattenExtra(extraMenuFrom(pluginUi.view({ app, locale: i18n.locale, theme: resolvedTheme }).roots[root]))
   }
+  // One row per plugin list, ahead of the plugins' own document items; only
+  // with a document open, as the Print row.
+  const pluginSheetRows = (): ExtraItem[] =>
+    hasDocument && pluginSheets !== null
+      ? pluginSheets.menuRows().map((r) => ({ id: r.id, label: r.text, note: '', icon: null, enabled: !r.disabled, title: r.title }))
+      : []
   const runShopPluginItem = useCallback(
     (id: string) => {
       setDocumentMenuOpen(false)
       setSettingsMenuOpen(false)
+      if (id.startsWith('sheet:')) {
+        openPluginSheet(id)
+        return
+      }
       if (pluginUi === null) return
       void pluginUi.run(id, shopPluginApp(activeTool, activeContext))
     },
-    [pluginUi, activeTool, activeContext],
+    [pluginUi, activeTool, activeContext, openPluginSheet],
   )
 
   // Open a `.skp` read-only: load the blank document, `open_skp` into it,
@@ -1905,6 +1960,25 @@ export function ShopApp() {
   }, [viewInAr])
 
   const hasDocument = docName !== null
+  // The plugin's list, drawn where the Parts sheet is while one is open, in
+  // both orientations; its rows act on the part as the Parts sheet's do.
+  const pluginListSheet =
+    shownPluginSheet === null ? null : (
+      <ListSheet
+        sheet={shownPluginSheet}
+        hiddenKeys={hiddenKeys}
+        orientation={orientation}
+        containerRef={sheetAreaRef}
+        detent={pluginDetent}
+        onDetentChange={setPluginDetent}
+        onHeightChange={setSheetHeightPx}
+        onSelectRow={handleSheetSelectRow}
+        onLongPressRow={isolateNode}
+        onToggleNode={toggleHiddenNode}
+        onPlainRow={(rowId) => pluginSheets?.rowTapped(rowId)}
+        onClose={closePluginSheet}
+      />
+    )
 
   // Isolate banner (design §4 "Isolate state"): the fused dock's toolbar
   // row (below) has no slot for the old floating "Show all" HUD chip it
@@ -2386,7 +2460,7 @@ export function ShopApp() {
           showViewInAr={hasDocument && isArQuickLookCandidate()}
           arBusy={arBusy}
           onViewInAr={viewInArFromDocumentMenu}
-          extraRows={shopPluginExtras('shop.document')}
+          extraRows={[...pluginSheetRows(), ...shopPluginExtras('shop.document')]}
           onRunExtra={runShopPluginItem}
         />
 
@@ -2404,6 +2478,7 @@ export function ShopApp() {
           sceneName={activeSceneEntry !== null && !activeSceneDrifted ? activeSceneEntry.name : null}
           printHost={printHostRef.current}
           savePdf={savePdfBytes}
+          pluginPrint={pluginPrint}
           onClose={() => setPrintOpen(false)}
         />
 
@@ -2564,23 +2639,25 @@ export function ShopApp() {
               </button>
             </div>
 
-            <PartsSheet
-              scene={scene}
-              orientation={orientation}
-              hiddenKeys={hiddenKeys}
-              hiddenTagPaths={hiddenTagPaths}
-              isolatedNode={isolatedNode}
-              selectedNode={selectedIds[0] ?? null}
-              containerRef={sheetAreaRef}
-              detent={detent}
-              onDetentChange={setDetent}
-              onToggleNode={toggleHiddenNode}
-              onToggleTagPath={toggleHiddenTagPath}
-              onSelectRow={handleSheetSelectRow}
-              onLongPressRow={isolateNode}
-              onOpenUnitPicker={openUnitPicker}
-              onHeightChange={setSheetHeightPx}
-            />
+            {pluginListSheet ?? (
+              <PartsSheet
+                scene={scene}
+                orientation={orientation}
+                hiddenKeys={hiddenKeys}
+                hiddenTagPaths={hiddenTagPaths}
+                isolatedNode={isolatedNode}
+                selectedNode={selectedIds[0] ?? null}
+                containerRef={sheetAreaRef}
+                detent={detent}
+                onDetentChange={setDetent}
+                onToggleNode={toggleHiddenNode}
+                onToggleTagPath={toggleHiddenTagPath}
+                onSelectRow={handleSheetSelectRow}
+                onLongPressRow={isolateNode}
+                onOpenUnitPicker={openUnitPicker}
+                onHeightChange={setSheetHeightPx}
+              />
+            )}
           </div>
         )}
 
@@ -2647,23 +2724,25 @@ export function ShopApp() {
             Dockless: unlike portrait, there is no toolbar row fused above
             it (the rail above already carries every tool). */}
         {isLandscape && hasDocument && scene !== null && (
-          <PartsSheet
-            scene={scene}
-            orientation={orientation}
-            hiddenKeys={hiddenKeys}
-            hiddenTagPaths={hiddenTagPaths}
-            isolatedNode={isolatedNode}
-            selectedNode={selectedIds[0] ?? null}
-            containerRef={sheetAreaRef}
-            detent={detent}
-            onDetentChange={setDetent}
-            onToggleNode={toggleHiddenNode}
-            onToggleTagPath={toggleHiddenTagPath}
-            onSelectRow={handleSheetSelectRow}
-            onLongPressRow={isolateNode}
-            onOpenUnitPicker={openUnitPicker}
-            onHeightChange={setSheetHeightPx}
-          />
+          pluginListSheet ?? (
+            <PartsSheet
+              scene={scene}
+              orientation={orientation}
+              hiddenKeys={hiddenKeys}
+              hiddenTagPaths={hiddenTagPaths}
+              isolatedNode={isolatedNode}
+              selectedNode={selectedIds[0] ?? null}
+              containerRef={sheetAreaRef}
+              detent={detent}
+              onDetentChange={setDetent}
+              onToggleNode={toggleHiddenNode}
+              onToggleTagPath={toggleHiddenTagPath}
+              onSelectRow={handleSheetSelectRow}
+              onLongPressRow={isolateNode}
+              onOpenUnitPicker={openUnitPicker}
+              onHeightChange={setSheetHeightPx}
+            />
+          )
         )}
 
         {/* Toast (design §9): single slot. Portrait: bottom-center above

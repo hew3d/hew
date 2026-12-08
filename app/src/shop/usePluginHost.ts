@@ -21,7 +21,7 @@ import type { LiveBridgeDeps } from '../api/liveBridge'
 import * as LogStore from '../log/LogStore'
 import { loaderEnabled } from '../preview'
 import { loadPluginHost } from '../preview/loaderRoots'
-import type { PluginToastLook, PluginUi } from '../preview/loaderRoots'
+import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi } from '../preview/loaderRoots'
 import type { Scene } from '../wasm/loader'
 
 export interface ShopPluginHostOptions {
@@ -38,6 +38,14 @@ export interface ShopPluginHostOptions {
   /** Given the host's way to plugin menus when it starts, and null when it
    *  stops. Absent when the window does not take the contributions. */
   onPluginUi?: (ui: PluginUi | null) => void
+  /** Given the store of extra print pages when the host starts, and null
+   *  when it stops. Absent when the window does not take them. */
+  onPluginPrint?: (store: ExtraPagesStore | null) => void
+  /** Given the store of plugin lists when it starts, and null when it
+   *  stops. Absent when the window does not take them. */
+  onPluginSheets?: (store: PluginSheetStore | null) => void
+  /** Whether a document is open. */
+  hasDocument?: () => boolean
 }
 
 export interface ShopPluginHost {
@@ -62,7 +70,7 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
       .then((start) => {
         if (cancelled) return
         const o = optsRef.current
-        stop = start({ bridge: o.bridge, toast: o.toast, platform: 'shop', harness: o.harness(), onPluginUi: o.onPluginUi })
+        stop = start({ bridge: o.bridge, toast: o.toast, platform: 'shop', harness: o.harness(), onPluginUi: o.onPluginUi, onPluginPrint: o.onPluginPrint, onPluginSheets: o.onPluginSheets, hasDocument: o.hasDocument })
         running.current = true
       })
       .catch((err: unknown) => LogStore.log.error('plugins', `The plugin host did not start: ${String(err)}`))

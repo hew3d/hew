@@ -4050,6 +4050,8 @@ fn main() {
             preview_only::plugin_files::plugin_clipboard_read,
             #[cfg(hew_preview)]
             preview_only::plugin_files::plugin_clipboard_write,
+            #[cfg(hew_preview)]
+            preview_only::plugin_pdf::plugin_view_pdf,
         ])
         // Build and attach the native menu bar; wire menu-item clicks to
         // `menu-action` events emitted to the webview.

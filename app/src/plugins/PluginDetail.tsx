@@ -27,6 +27,7 @@ import { PathText } from './pathText'
 import { activityText, visibleActivity, runLines, type ActivityEntry, type ConsoleLine, type PaneData, type RunView } from './paneData'
 import { errorText, PluginError, toPluginError } from './pluginError'
 import { permissionText } from './permissionCopy'
+import type { PluginLang } from './contributionView'
 import { displayName } from './pluginText'
 import { buttonStyle } from './styles'
 import type { InstallSource, Listed, PluginInstaller } from './types'
@@ -89,14 +90,16 @@ export interface PluginDetailProps {
   /** Why the optional-permission switches are locked (the plugin waits for
    *  review, needs developer mode, or is held back), or null when they work. */
   lockReason?: string | null
+  /** The plugin's language, which names it. */
+  lang?: PluginLang
   onClose: () => void
   /** Asks the pane to list again after this page changed something. */
   onChanged: () => Promise<void>
 }
 
-export function PluginDetail({ row, installer, data, run, lockReason = null, onClose, onChanged }: PluginDetailProps) {
+export function PluginDetail({ row, installer, lang, data, run, lockReason = null, onClose, onChanged }: PluginDetailProps) {
   const id = row.installed.id
-  const name = displayName(row.manifest)
+  const name = displayName(row.manifest, lang)
   const [tab, setTab] = useState<Tab>('overview')
   const [asking, setAsking] = useState(false)
   // "Clear view" lasts as long as this page is open, across tab switches.
@@ -174,7 +177,7 @@ export function PluginDetail({ row, installer, data, run, lockReason = null, onC
         ))}
       </div>
       <div role="tabpanel" id={`plugin-panel-${tab}`} aria-labelledby={`plugin-tab-${tab}`}>
-        {tab === 'overview' && <Overview row={row} installer={installer} run={run} lockReason={lockReason} onChanged={onChanged} setAsking={setAsking} />}
+        {tab === 'overview' && <Overview row={row} installer={installer} lang={lang} run={run} lockReason={lockReason} onChanged={onChanged} setAsking={setAsking} />}
         {tab === 'console' && <ConsoleTab id={id} data={data} cleared={cleared} setCleared={setCleared} />}
         {tab === 'activity' && <ActivityTab id={id} data={data} />}
       </div>
@@ -185,6 +188,7 @@ export function PluginDetail({ row, installer, data, run, lockReason = null, onC
 function Overview({
   row,
   installer,
+  lang,
   run,
   lockReason,
   onChanged,
@@ -192,6 +196,7 @@ function Overview({
 }: {
   row: InstalledRow
   installer: PluginInstaller
+  lang?: PluginLang
   run: RunView | null
   lockReason: string | null
   onChanged: () => Promise<void>
@@ -215,7 +220,7 @@ function Overview({
           setAsking(true)
           try {
             // Asks: the shell's confirmation on the desktop, a sheet on the web.
-            await requestGrant(installer, id, [name])
+            await requestGrant(installer, id, [name], undefined, lang)
           } finally {
             setAsking(false)
           }

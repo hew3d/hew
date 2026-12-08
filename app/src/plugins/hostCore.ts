@@ -95,6 +95,7 @@ import type {
   ActivationReason,
   HostToRealm,
   HostToSurface,
+  LocaleMessage,
   RealmToHost,
   SurfaceCloseReason,
   SurfaceToHost,
@@ -104,10 +105,12 @@ import type {
 } from '../../../sdk/plugin/src/protocol'
 import type { ActionOutcome, PluginToastOptions } from '../preview/pluginUiTypes'
 import type { ContributionStore } from './contributionStore'
-import { formatForName, isExecutableName, sanitizeSuggestedName } from './fileRules'
-import { MAX_OPEN_FILE_BYTES, MAX_OPEN_FILES, MAX_OPEN_PICK_BYTES, type OpenFilesAnswer, type PluginClipboard, type PluginFiles, type SaveTargetAnswer } from './fileTypes'
-import { findAction, hiddenInShop, iconDataUrl, isToolCommand, isWindowCommand, localText, MAX_ICON_BYTES, pluginName, whenHolds } from './contributionView'
+import { formatForName, isExecutableName, sanitizeSuggestedName, withPdfExtension } from './fileRules'
+import { MAX_OPEN_FILE_BYTES, MAX_OPEN_FILES, MAX_OPEN_PICK_BYTES, type OpenFilesAnswer, type PluginClipboard, type PluginFiles, type SaveTargetAnswer, type ViewPdfAnswer } from './fileTypes'
+import { findAction, hiddenInShop, iconDataUrl, isToolCommand, isWindowCommand, localText, MAX_ICON_BYTES, NO_LANG, pluginName, whenHolds, type PluginLang } from './contributionView'
 import { toPluginError } from './pluginError'
+import { loadPluginLang } from './pluginLangLoad'
+import { isLocaleTag, MAX_CATALOG_BYTES, type LocalesDecl, type Messages } from './pluginLocale'
 import { cleanText, compareCodePoints, displayName } from './pluginText'
 import { checkBootMessage, checkRealmMessage, checkSurfaceMessage, LIMITS, RateMeter, SURFACE_LIMITS, wellFormed } from './realm/validate'
 import type { PluginStorageBackend } from './storageBackend'
@@ -294,6 +297,22 @@ export interface ConsoleLine {
   at: number
 }
 
+/** Why `PluginHost.callCommand` could not give a result. */
+export type CallFailure =
+  | 'unavailable' // crashed, blocked, not installed, or not enabled
+  | 'busy' // the document is held
+  | 'not_read_only' // the command's class is not read_only
+  | 'failed' // the command threw, timed out, was refused, or returned a bad result
+
+/** What `PluginHost.callCommand` answers. */
+export type CallResult<T> = { ok: true; value: T } | { ok: false; why: CallFailure }
+
+/** The least time between two host console lines for one plugin, command
+ *  and reason. */
+const HOST_CONSOLE_GAP_MS = 10_000
+/** The most `hostConsoleAt` keys kept per plugin; the oldest go first. */
+const HOST_CONSOLE_KEYS = 500
+
 /** Console lines handed on in one call, at most. */
 export const CONSOLE_LINES_PER_CALL = 64
 
@@ -423,6 +442,11 @@ export interface HostEnv {
    *  this key. Absent where there is no keymap: such keys are dropped. */
   forwardKey?(key: ForwardedKey, options: { allowHistory: boolean }): void
   toast(message: string, options?: ToastOptions): void
+  /** A plugin called `hew.ui.sheet.refresh` for one of the sheets its
+   *  manifest declares (`sheet` is the manifest's own id): Shop Mode's list
+   *  store asks that list's rows again. Absent where nothing draws lists
+   *  (the editor): the call still answers `{}`. */
+  onSheetRefresh?(plugin: string, sheet: string): void
   /** The form and web page sheets. Absent where there are none: `hew.ui.ask`
    *  and `hew.ui.open_url` then keep the kernel's refusal. */
   sheets?: PluginSheets
@@ -455,7 +479,11 @@ export interface HostEnv {
   /** A plugin's console lines since the last call, at most one call a
    *  second per plugin and 64 lines a call. Fire and forget, as `report`. */
   console?(id: string, lines: ConsoleLine[]): void
+  /** Hew's language: the app's active locale. */
   locale(): string
+  /** Calls `listener` each time `locale` answers something else; returns
+   *  the way to stop. */
+  onLocaleChange?(listener: () => void): () => void
   theme(): 'light' | 'dark'
   /** Where the host publishes what a window draws of the plugins: on each
    *  sync, state change and icon read, and empty when it is disposed. */
@@ -507,6 +535,10 @@ const UI_METHODS: ReadonlySet<string> = new Set([
   'hew.ui.window.focus',
   'hew.ui.ask',
   'hew.ui.open_url',
+  // A host call that is not a `hew.ui` one, answered the same way (D40).
+  'hew.i18n.set_locale',
+  // Shop Mode's lists (D48): answered here, in every window.
+  'hew.ui.sheet.refresh',
 ])
 
 const UI_NOT_IN_SHOP: Readonly<Record<string, string>> = {
@@ -572,6 +604,9 @@ const URL_REFUSALS = {
  *  bus frames. The other two carry bytes (`BYTES_COMMANDS`). */
 const IO_METHODS: ReadonlySet<string> = new Set(['hew.files.save_target', 'hew.files.open', 'hew.clipboard.read_text'])
 
+/** What a PDF starts with. */
+const PDF_MAGIC: readonly number[] = [0x25, 0x50, 0x44, 0x46, 0x2d]
+
 /** How long a save token is good for. */
 export const SAVE_TOKEN_MS = 5 * 60_000
 
@@ -601,6 +636,9 @@ function newToken(): string {
 const baseName = (path: string): string => path.split(/[/\\]/).pop() ?? ''
 
 const NO_ACTIVATION_FILES = 'A plugin can open a file dialog only right after you act in it, for example by choosing one of its menu items.'
+/** `hew.files.view_pdf` on the desktop when the file was saved but no
+ *  program could open it. */
+const PDF_UNOPENED = 'The PDF was saved, but no program could open it.'
 const NO_ACTIVATION_BROWSER = 'The browser shows a file dialog only right after a click, and that click was too long ago. Ask again after the person acts in the plugin.'
 const NO_ACTIVATION_CLIPBOARD = 'A plugin can read the clipboard only right after you act in it, for example by choosing one of its menu items.'
 
@@ -730,6 +768,7 @@ export const FORWARD_ENDED = 'forward_ended'
  *  the most each may carry: a write's content, clipboard text as UTF-8. */
 export const BYTES_COMMANDS: Readonly<Record<string, { maxBytes: number; refusal: string; explanation: string }>> = {
   'hew.files.write': { maxBytes: 64 << 20, refusal: 'files_too_large', explanation: 'A plugin may write at most 64 MiB to a file at once.' },
+  'hew.files.view_pdf': { maxBytes: 64 << 20, refusal: 'files_too_large', explanation: 'A plugin may hand over a PDF of at most 64 MiB.' },
   'hew.clipboard.write_text': { maxBytes: 1 << 20, refusal: 'clipboard_too_large', explanation: 'A plugin may put at most 1 MiB of text on the clipboard.' },
 }
 
@@ -1133,6 +1172,9 @@ interface Tracked {
   /** Console lines not yet handed on, and the timer that hands them on. */
   consoleOut: ConsoleLine[]
   consoleTimer: ReturnType<typeof setTimeout> | null
+  /** When the host last wrote a line about a command call, by command and
+   *  reason: one line each per `HOST_CONSOLE_GAP_MS`. */
+  hostConsoleAt: Map<string, number>
 }
 
 /** A write not yet handed to the store. `doc` is the document id for
@@ -1199,6 +1241,15 @@ export interface PluginHost extends ForwardRouter {
    *  `when`. Runs it unless it may not run now, and says how a failure
    *  went in a toast. Never rejects. */
   runAction(plugin: string, action: string, when: WhenContext): Promise<ActionOutcome>
+  /** Runs plugin `plugin`'s read-only command `command` (a local id) with
+   *  `params` for the host's own use and answers its parsed result. Never
+   *  rejects, shows no toast, and does not start a plugin that stopped.
+   *  A plugin that is idle, unloaded or starting is started or waited for. */
+  callCommand(plugin: string, command: string, params: unknown): Promise<CallResult<unknown>>
+  /** Writes one line the host itself has to say to plugin `plugin`'s console
+   *  (cleaned, and limited to one line per `key` every few seconds). Does
+   *  nothing for a plugin the host does not track. */
+  hostConsole(plugin: string, text: string, key?: string): void
   /** The plugins a listener connection listens for (open and
    *  subscribed), sorted. */
   listening(): string[]
@@ -1484,13 +1535,170 @@ export function createPluginHost(
   /** The name of every installed plugin in the last listing read. */
   let installedNames: ReadonlyMap<string, LocalizableString> = new Map()
 
+  // ------------------------------------------------------------ languages
+  /** What the host keeps of one installed plugin's languages (M5 D31 to
+   *  D39): its override, the catalogs read so far by tag (null: none, or
+   *  ignored), and the chain they make. */
+  interface LangState {
+    /** Which install and manifest `locales` this was read for. */
+    key: string
+    locales: LocalesDecl | undefined
+    override: string | null
+    catalogs: Map<string, Messages | null>
+    chain: string[]
+    messages: Messages
+    /** The `en` catalog over the default one, whatever Hew's language and
+     *  the override are: the labels of commands are resolved from it at
+     *  registration (M5 D36). Not in `chain`. */
+    english: Messages
+    lang: PluginLang
+  }
+  const langs = new Map<string, LangState>()
+  /** Console lines about catalogs, kept until the plugin is tracked. */
+  const langNotes = new Map<string, string[]>()
+  const LANG_KEY = 'hew.i18n.locale'
+
+  const langOf = (id: string): PluginLang => langs.get(id)?.lang ?? NO_LANG
+
+  const localesOf = (manifest: PluginManifest): LocalesDecl | undefined => {
+    const l = manifest.locales
+    return typeof l === 'object' && l !== null && typeof l.default === 'string' && typeof l.catalogs === 'string' ? l : undefined
+  }
+
+  /** Reads the catalogs `st` lacks for Hew's language `hew` and makes its
+   *  chain and language from them (`loadPluginLang`). Answers whether the
+   *  chain changed. */
+  async function buildChain(id: string, st: LangState, hew: string): Promise<boolean> {
+    const io = {
+      readFile: (path: string) => env.store.readFile(id, path, MAX_CATALOG_BYTES),
+      cache: st.catalogs,
+      note: (line: string) => langNotes.set(id, [...(langNotes.get(id) ?? []), line]),
+    }
+    const loaded = await loadPluginLang({ locales: st.locales, override: st.override, hew, ...io, hewLocale: () => env.locale() })
+    // The fixed chain for labels: `en`, then the default. Read through the
+    // same cache, so no catalog is read twice; not the person's chain.
+    const english = await loadPluginLang({ locales: st.locales, override: 'en', hew: 'en', ...io })
+    const changed = loaded.chain.join('\0') !== st.chain.join('\0')
+    st.chain = loaded.chain
+    st.messages = loaded.messages
+    st.english = english.messages
+    st.lang = loaded.lang
+    return changed
+  }
+
+  /** Reads `id`'s override and catalogs when it is new, or its install or
+   *  `locales` changed, or a reload was asked for (D37). */
+  async function loadLang(id: string, installed: Installed, manifest: PluginManifest, force: boolean): Promise<void> {
+    const key = JSON.stringify([installed.version, installed.installed_at_ms, manifest.locales ?? null])
+    const old = langs.get(id)
+    if (old !== undefined && old.key === key && !force) return
+    let override: string | null = null
+    try {
+      const stored = await env.storage.get(id, LANG_KEY)
+      override = isLocaleTag(stored) ? stored : null
+    } catch {
+      /* no override */
+    }
+    const st: LangState = {
+      key,
+      locales: localesOf(manifest),
+      override,
+      catalogs: new Map(),
+      chain: [],
+      messages: Object.create(null) as Messages,
+      english: Object.create(null) as Messages,
+      lang: NO_LANG,
+    }
+    // Hew's language may change while the catalogs are read, and a plugin
+    // not yet in `langs` hears no change: read again for the new language
+    // before keeping the state (until the language holds still, a few
+    // passes at most; a later change is heard as usual).
+    let hew = env.locale()
+    await buildChain(id, st, hew)
+    for (let pass = 1; pass < 5 && !disposed && env.locale() !== hew; pass++) {
+      hew = env.locale()
+      await buildChain(id, st, hew)
+    }
+    if (!disposed) langs.set(id, st)
+  }
+
+  /** Writes the lines kept about catalogs to the console of each tracked
+   *  plugin. */
+  function flushLangNotes(): void {
+    for (const [id, lines] of [...langNotes]) {
+      const p = plugins.get(id)
+      if (p === undefined) {
+        langNotes.delete(id)
+        continue
+      }
+      langNotes.delete(id)
+      for (const line of lines) hostConsole(p, 'warn', line)
+      // At once: a plugin's author is looking for this line as the plugin loads.
+      flushConsole(p)
+    }
+  }
+
+  /** What the plugin and its windows are told of its language. */
+  const localeMessage = (id: string): LocaleMessage => {
+    const st = langs.get(id)
+    return { t: 'locale', chain: st === undefined ? [] : [...st.chain], messages: st === undefined ? ({} as Messages) : st.messages }
+  }
+
+  function tellLanguage(p: Tracked): void {
+    if (p.realm !== null && p.realm.unloading === null) post(p, localeMessage(p.id))
+    for (const entry of windows.get(p.id)?.values() ?? []) {
+      const s = entry.surface
+      if (s !== null && !s.closed && !s.stopped) postSurface(s, localeMessage(p.id))
+    }
+  }
+
+  /** The chain of every plugin read again for Hew's language, then told and
+   *  published: a plugin is told only when its chain changed. */
+  let languageQueue: Promise<void> = Promise.resolve()
+  const onLanguage = (): void => {
+    languageQueue = languageQueue
+      .then(async () => {
+        if (disposed) return
+        const hew = env.locale()
+        const changed: string[] = []
+        for (const [id, st] of [...langs]) if (await buildChain(id, st, hew)) changed.push(id)
+        if (disposed) return
+        flushLangNotes()
+        for (const id of changed) {
+          const p = plugins.get(id)
+          if (p !== undefined) tellLanguage(p)
+        }
+        // Even with every chain as it was: a by-locale text follows Hew's
+        // language, and the native menu is pushed from this.
+        publish()
+      })
+      .catch((e: unknown) => log('warn', `a change of language could not be applied: ${String(e)}`))
+  }
+  const unlistenLocale = env.onLocaleChange?.(onLanguage) ?? (() => {})
+
+  /** `hew.i18n.set_locale` (D40): `tag` is the plugin's override, or null
+   *  to clear it. */
+  async function setLanguage(p: Tracked, tag: string | null): Promise<void> {
+    p.writes.delete(slotOf('plugin', null, LANG_KEY))
+    await (tag === null ? env.storage.delete(p.id, LANG_KEY) : env.storage.set(p.id, LANG_KEY, tag))
+    const st = langs.get(p.id)
+    if (st === undefined || disposed) return
+    st.override = tag
+    const changed = await buildChain(p.id, st, env.locale())
+    if (disposed) return
+    flushLangNotes()
+    if (changed) tellLanguage(p)
+    publish()
+  }
+
   const publish = (): void => {
     if (disposed) return
     showWindows()
     guardedHost(() =>
       env.contributions?.publish({
-        plugins: [...plugins.values()].map(({ id, manifest, state, blocked, icons }) => ({ id, manifest, state, blocked, icons })),
+        plugins: [...plugins.values()].map(({ id, manifest, state, blocked, icons }) => ({ id, manifest, state, blocked, icons, lang: langOf(id) })),
         names: installedNames,
+        langs: new Map([...langs].map(([id, st]) => [id, st.lang])),
       }),
     )
   }
@@ -2179,6 +2387,7 @@ export function createPluginHost(
       })
       // In the same step, so nothing the realm is sent comes between: its
       // `hew.ready` waits for both.
+      post(p, localeMessage(p.id))
       post(p, unitsMessage())
       post(p, themeMessage())
     })
@@ -2454,7 +2663,7 @@ export function createPluginHost(
     return actedAt !== undefined && sched.now() - actedAt <= timings.activationMs
   }
 
-  const shownName = (p: Tracked): string => pluginName(p.id, p.manifest.name, env.locale())
+  const shownName = (p: Tracked): string => pluginName(p.id, p.manifest.name, langOf(p.id))
 
   /** Shows `text` for plugin `p` unless it showed it already, or showed
    *  `TOASTS_PER_WINDOW` toasts, in the last `TOAST_WINDOW_MS`. */
@@ -2563,6 +2772,25 @@ export function createPluginHost(
     const { method } = call
     const { send, ok, refuse } = answers(p, gen, realm, call)
     const invalid = (message: string): void => send(JSON.stringify({ jsonrpc: '2.0', id: call.id, error: { code: -32602, message } }))
+    if (method === 'hew.i18n.set_locale') {
+      const tag = ((JSON.parse(call.frame) as { params?: { locale?: unknown } }).params ?? {}).locale
+      if (tag !== null && !isLocaleTag(tag)) return invalid('`locale` must be a language tag of at most 35 characters, or null')
+      setLanguage(p, tag).then(
+        () => ok({}),
+        (e: unknown) => {
+          log('warn', `Plugin ${p.id}: its language could not be saved: ${String(e)}`)
+          send(JSON.stringify({ jsonrpc: '2.0', id: call.id, error: { code: -32603, message: 'The language could not be saved.' } }))
+        },
+      )
+      return
+    }
+    if (method === 'hew.ui.sheet.refresh') {
+      const sheet = ((JSON.parse(call.frame) as { params?: { sheet?: unknown } }).params ?? {}).sheet
+      const declared = (p.manifest.contributes?.sheets ?? []).some((s) => s.id === sheet)
+      if (!declared) return refuse('unknown_sheet', "The plugin's manifest declares no such sheet.")
+      env.onSheetRefresh?.(p.id, sheet as string)
+      return ok({})
+    }
     const notInShop = UI_NOT_IN_SHOP[method]
     if (viewer && notInShop !== undefined) {
       if (method === 'hew.ui.open') limitedToast(p, `${shownName(p)} cannot open a window in Shop Mode.`)
@@ -2704,7 +2932,7 @@ export function createPluginHost(
     }
     dispatch(realm.conn, m.frame, named.stamp).then(
       (reply) => {
-        const performs = method === 'hew.files.write' ? env.files !== undefined : env.clipboard !== undefined
+        const performs = method === 'hew.files.write' || method === 'hew.files.view_pdf' ? env.files !== undefined : env.clipboard !== undefined
         const wanted = performs && reply !== undefined && p.gen === gen && p.realm === realm ? wantsHost(reply) : null
         if (wanted === null) {
           done()
@@ -2712,7 +2940,7 @@ export function createPluginHost(
           return
         }
         // The bytes stay outstanding until the effect's answer is posted.
-        void bytesEffect(p, gen, realm, { method, frame: m.frame, id: wanted.id }, m.bytes).then(done, (e: unknown) => {
+        void bytesEffect(p, gen, realm, { method, frame: m.frame, id: wanted.id, forward: named.open }, m.bytes).then(done, (e: unknown) => {
           done()
           log('error', `a call from ${p.id} failed in the host: ${String(e)}`)
         })
@@ -2741,7 +2969,7 @@ export function createPluginHost(
       const extensions = kind === 'exportFormats' ? [format.extension ?? ''] : (format.extensions ?? [])
       // The manifest parser refuses these too.
       if (extensions.some((e) => isExecutableName(`x.${e}`))) return 'files_extension_refused'
-      out.push({ id: format.id, label: cleanText(localText(format.label, env.locale()), MAX_FORMAT_LABEL_CHARS) || format.id, extensions })
+      out.push({ id: format.id, label: cleanText(localText(format.label, langOf(p.id), format.id), MAX_FORMAT_LABEL_CHARS) || format.id, extensions })
     }
     return out
   }
@@ -2916,8 +3144,9 @@ export function createPluginHost(
 
   /** `hew.files.write` and `hew.clipboard.write_text`, with their bytes.
    *  Resolves once the answer is posted. */
-  async function bytesEffect(p: Tracked, gen: number, realm: LiveRealm, call: { method: string; frame: string; id: unknown }, bytes: ArrayBuffer): Promise<void> {
+  async function bytesEffect(p: Tracked, gen: number, realm: LiveRealm, call: { method: string; frame: string; id: unknown; forward?: OpenForward }, bytes: ArrayBuffer): Promise<void> {
     const reply = answers(p, gen, realm, call)
+    if (call.method === 'hew.files.view_pdf') return viewPdf(p, realm, call, bytes, reply)
     const invalid = (message: string): void => reply.send(JSON.stringify({ jsonrpc: '2.0', id: call.id, error: { code: -32602, message } }))
     if (call.method === 'hew.clipboard.write_text') {
       let text: string
@@ -2947,6 +3176,45 @@ export function createPluginHost(
       return reply.refuse('save_failed')
     }
     reply.ok({ saved: true })
+  }
+
+  /** `hew.files.view_pdf` (D50): the bytes are judged first, then the
+   *  person's act, then the host shows the PDF. Answers once. */
+  function viewPdf(
+    p: Tracked,
+    realm: LiveRealm,
+    call: { frame: string; forward?: OpenForward },
+    bytes: ArrayBuffer,
+    reply: ReturnType<typeof answers>,
+  ): void {
+    const files = env.files as PluginFiles
+    // "%PDF-", which a viewer wants at the very start.
+    const head = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, PDF_MAGIC.length))
+    if (head.length < PDF_MAGIC.length || PDF_MAGIC.some((b, i) => head[i] !== b)) {
+      return reply.refuse('not_a_pdf', 'The bytes are not a PDF: a PDF starts with %PDF-.')
+    }
+    if (openPanels.has(p.id)) return reply.refuse('request_pending')
+    // One act shows one PDF, as one act saves one file with no dialog
+    // (R44): the desktop opens a viewer with no dialog in front of it.
+    if (!takeActivationOnce(p, realm, call.forward, 'download')) return reply.refuse('no_user_activation', NO_ACTIVATION_FILES)
+    const params = (JSON.parse(call.frame) as { params?: { name?: unknown } }).params ?? {}
+    const request = { plugin: p.id, title: `${shownName(p)}: show a PDF`, name: withPdfExtension(String(params.name)), bytes }
+    showPanel<ViewPdfAnswer>(p, realm, call.forward, (signal) => files.viewPdf(request, signal), (outcome) => {
+      if ('gaveUp' in outcome) return reply.ok({ cancelled: true })
+      if ('error' in outcome) {
+        const name = toPluginError(outcome.error).refusal
+        if (name === 'no_user_activation') return reply.refuse(name, NO_ACTIVATION_BROWSER)
+        return reply.refuse('save_failed')
+      }
+      const unopened = outcome.answer.unopened
+      if (unopened !== undefined) {
+        // Saved, but no program could open it: the person is told where it
+        // is; the plugin only that it was saved and not shown.
+        guardedHost(() => env.toast(`${PDF_UNOPENED} It is at ${unopened}`, { from: shownName(p), kind: 'warning' }))
+        return reply.refuse('save_failed', PDF_UNOPENED)
+      }
+      reply.ok(outcome.answer.cancelled ? { cancelled: true } : {})
+    })
   }
 
   // ------------------------------------------------------------- storage
@@ -3340,7 +3608,7 @@ export function createPluginHost(
   const windowTitle = (p: Tracked, entry: OpenWindow): string => {
     if (entry.title !== null) return entry.title
     const declared = declaredWindow(p.manifest, entry.id)
-    return (declared === null ? '' : cleanText(localText(declared.title, env.locale()), MAX_WINDOW_TITLE_CHARS)) || entry.id
+    return (declared === null ? '' : cleanText(localText(declared.title, langOf(p.id), entry.id), MAX_WINDOW_TITLE_CHARS)) || entry.id
   }
 
   /** The rows the layer was last told, as JSON. */
@@ -3582,6 +3850,7 @@ export function createPluginHost(
       },
       [html, direct.port2],
     )
+    postSurface(s, localeMessage(p.id))
     postSurface(s, unitsMessage())
     postSurface(s, themeMessage())
     s.timers.push(
@@ -4010,8 +4279,8 @@ export function createPluginHost(
       // where the plugin is no longer stopped.
       const message =
         env.platform === 'shop'
-          ? `${p.name} stopped working. Reload the page to start it again.`
-          : `${p.name} stopped working. To start it again, turn it off and on in Settings > Plugins.`
+          ? `${shownName(p)} stopped working. Reload the page to start it again.`
+          : `${shownName(p)} stopped working. To start it again, turn it off and on in Settings > Plugins.`
       // With a window open, the toast offers the Reload its window does.
       if ((windows.get(p.id)?.size ?? 0) === 0) env.toast(message)
       else env.toast(message, { kind: 'error', action: { label: 'Reload', run: () => void restartPlugin(p.id) } })
@@ -4557,7 +4826,7 @@ export function createPluginHost(
   const documentHeld = (scene: Scene): boolean => scene.busy() || waiting.length > 0
 
   const actionToast = (p: Tracked, text: string): void => {
-    guardedHost(() => env.toast(cleanText(`${pluginName(p.id, p.manifest.name, env.locale())}: ${text}`, 400)))
+    guardedHost(() => env.toast(cleanText(`${shownName(p)}: ${text}`, 400)))
   }
 
   /** Reads an action's reply, and tells the person about a failure that
@@ -4628,14 +4897,92 @@ export function createPluginHost(
     }
   }
 
+  /** Writes one line the host itself has to say to `p`'s console, which
+   *  needs no realm. The limit is its own: one line per command and reason
+   *  (the `key`) every `HOST_CONSOLE_GAP_MS`. */
+  function hostConsole(p: Tracked, level: ConsoleLine['level'], text: string, key: string = text): void {
+    const now = sched.now()
+    const last = p.hostConsoleAt.get(key)
+    if (last !== undefined && now - last < HOST_CONSOLE_GAP_MS) return
+    // Kept in time order (oldest first): drop keys past the gap, and the
+    // oldest past the cap, so the map stays bounded.
+    p.hostConsoleAt.delete(key)
+    p.hostConsoleAt.set(key, now)
+    for (const [k, at] of p.hostConsoleAt) {
+      if (now - at < HOST_CONSOLE_GAP_MS && p.hostConsoleAt.size <= HOST_CONSOLE_KEYS) break
+      p.hostConsoleAt.delete(k)
+    }
+    const line = cleanText(text, 2_000)
+    log(level === 'log' ? 'info' : level, `[${p.id}] ${line}`)
+    if (env.console !== undefined) {
+      p.consoleOut.push({ level, text: line, at: Date.now() })
+      p.consoleTimer ??= setTimeout(() => guardedHost(() => flushConsole(p)), 1_000)
+    }
+  }
+
+  let hostCalls = 0
+  async function callCommand(pluginId: string, command: string, params: unknown): Promise<CallResult<unknown>> {
+    const p = plugins.get(pluginId)
+    const endCall = (why: CallFailure, detail = ''): CallResult<unknown> => {
+      if (p !== undefined && !disposed) {
+        const name = cleanText(command, 64)
+        const text = `The host could not run the command ${name}: ${why.replace('_', ' ')}.${detail === '' ? '' : ` ${detail}`}`
+        hostConsole(p, 'warn', cleanText(text, 600).replace(/[^\x20-\x7e]/g, '?'), `${name}\0${why}`)
+      }
+      return { ok: false, why }
+    }
+    try {
+      if (disposed || p === undefined || p.state === 'crashed' || p.state === 'blocked') return endCall('unavailable')
+      const declared = ((p.manifest as Manifest).contributes?.commands as { id?: unknown; class?: unknown }[] | undefined)?.find((c) => c.id === command)
+      if (declared === undefined) return endCall('failed', 'The plugin does not declare it.')
+      if (declared.class !== 'read_only') return endCall('not_read_only')
+      const scene = env.scene()
+      if (scene === null) return endCall('unavailable')
+      if (documentHeld(scene)) return endCall('busy')
+      const body = JSON.stringify({ jsonrpc: '2.0', id: `host-call-${++hostCalls}`, method: `${pluginId}.${command}`, params: params ?? {} })
+      const conn = await openActionConnection(scene)
+      if (env.scene() !== scene || plugins.get(pluginId) !== p) return endCall('unavailable')
+      if (documentHeld(scene)) return endCall('busy')
+      const reply = await dispatch(conn, body)
+      if (reply === undefined) return endCall('failed')
+      const parsed = JSON.parse(reply) as { result?: unknown; error?: { code?: unknown; message?: unknown; data?: { refusal?: unknown; why?: unknown } } }
+      if (parsed.error === undefined) return { ok: true, value: parsed.result }
+      const e = parsed.error
+      if (plugins.get(pluginId) !== p || (p.state as RealmState) === 'crashed') return endCall('failed', 'The plugin stopped.')
+      const why = e.data?.refusal === 'plugin_bad_result' && typeof e.data.why === 'string' ? e.data.why : e.code === -32602 ? String(e.message) : typeof e.message === 'string' ? e.message : ''
+      return endCall('failed', cleanText(why, 400))
+    } catch (e) {
+      log('warn', `a call of ${pluginId}.${command} failed in the host: ${String(e)}`)
+      return endCall('failed')
+    }
+  }
+
   // ---------------------------------------------------------------- sync
+  /** A copy of `commands` whose `{ $t: key }` labels are the plain string of
+   *  `english` (M5 D36): the registry keeps the label it is given, in the
+   *  undo stack and in recordings, so it is resolved here, once. A key
+   *  `english` lacks stays the `$t` object. The manifest is not changed. */
+  const resolveLabels = (commands: unknown[], english: Messages): unknown[] =>
+    commands.map((c) => {
+      if (typeof c !== 'object' || c === null) return c
+      const label = (c as { label?: unknown }).label
+      if (typeof label !== 'object' || label === null) return c
+      const key = (label as { $t?: unknown }).$t
+      if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(english, key) || typeof english[key] !== 'string') return c
+      // Cleaned and capped like a manifest label; empty once cleaned stays
+      // the `$t` object, so the registry falls back to the command's name.
+      const text = cleanText(english[key], MAX_LABEL_CHARS)
+      return text === '' ? c : { ...c, label: text }
+    })
+
   const register = (p: Tracked): boolean => {
     const scene = env.scene()
     if (scene === null) return false
     const commands = (p.manifest as Manifest).contributes?.commands
     try {
       scene.unregister_plugin_commands(p.id)
-      scene.register_plugin_commands(p.id, JSON.stringify(Array.isArray(commands) ? commands : []))
+      const list = Array.isArray(commands) ? commands : []
+      scene.register_plugin_commands(p.id, JSON.stringify(resolveLabels(list, langs.get(p.id)?.english ?? {})))
       return true
     } catch (e) {
       log('error', `Plugin ${p.id} ${p.version}: its commands could not be registered: ${String(e)}`)
@@ -4758,6 +5105,13 @@ export function createPluginHost(
       present.add(l.kind === 'installed' ? l.installed.id : l.id)
       if (l.kind === 'installed') names.set(l.installed.id, l.manifest.name)
     }
+    // Before anything is published: the plugins' own languages (D37).
+    await Promise.all(
+      listed.flatMap((l) => (l.kind === 'installed' ? [loadLang(l.installed.id, l.installed, l.manifest, force.has(l.installed.id))] : [])),
+    )
+    if (disposed) return false
+    for (const id of [...langs.keys()]) if (!names.has(id)) langs.delete(id)
+    for (const id of [...langNotes.keys()]) if (!names.has(id)) langNotes.delete(id)
     installedNames = names
     guardedHost(() => env.sweepUiState?.(present))
     const devMode = await devModeNow()
@@ -4897,6 +5251,7 @@ export function createPluginHost(
         iconRead: 0,
         consoleOut: [],
         consoleTimer: null,
+        hostConsoleAt: new Map(),
       }
       plugins.set(id, p)
       setState(p, 'enabled')
@@ -4920,6 +5275,7 @@ export function createPluginHost(
     }
     // Every plugin that should listen for its events and does not yet.
     for (const p of plugins.values()) ensureListener(p)
+    flushLangNotes()
     publish()
     return true
   }
@@ -4979,6 +5335,12 @@ export function createPluginHost(
       if (!disposed && plugins.has(id)) activations.set(id, sched.now())
     },
     runAction,
+    callCommand,
+    hostConsole(plugin, text, key) {
+      const p = plugins.get(plugin)
+      // Never keyed on the text, which may be the plugin's: a caller with no key shares one.
+      if (p !== undefined && !disposed) hostConsole(p, 'warn', cleanText(text, 600).replace(/[^\x20-\x7e]/g, '?'), key ?? 'host')
+    },
     restartPlugin,
     openWindow,
     closeWindow(id, window, reason) {
@@ -5000,6 +5362,7 @@ export function createPluginHost(
       unlistenStore()
       unlistenUnits()
       unlistenTheme()
+      unlistenLocale()
       unlistenDev()
       unlistenStorage()
       unregisterSink()

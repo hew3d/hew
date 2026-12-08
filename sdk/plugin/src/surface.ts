@@ -730,6 +730,8 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
       locale: field(data, 'locale'),
       theme: field(data, 'theme'),
       tokens: field(data, 'tokens'),
+      chain: field(data, 'chain'),
+      messages: field(data, 'messages'),
       id: field(data, 'id'),
       entries: field(data, 'entries'),
       missing: field(data, 'missing'),
@@ -784,6 +786,9 @@ export function bootSurface(nonce: string, refused: string | null = null, focusG
         runtime?.receive(data as unknown as HostToSurface)
         haveTheme = true
         if (haveUnits) waiting?.()
+        return
+      case 'locale':
+        if (Array.isArray(m.chain) && typeof m.messages === 'object' && m.messages !== null) runtime?.receive(data as unknown as HostToSurface)
         return
       case 'params':
       case 'stopped':

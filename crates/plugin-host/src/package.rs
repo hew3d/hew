@@ -30,10 +30,71 @@ pub const MAX_PERMISSIONS: usize = 64;
 pub const MANIFEST_FILE: &str = "hew-plugin.json";
 
 /// An in-memory package: the parsed manifest and every file by served path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Package {
     pub manifest: Manifest,
     pub files: BTreeMap<String, Vec<u8>>,
+}
+
+/// Largest catalog file, in bytes, as the runtime reads them (M5 D31).
+pub const MAX_CATALOG_BYTES: usize = 2 << 20;
+/// Most messages in one catalog.
+pub const MAX_CATALOG_MESSAGES: usize = 5_000;
+/// Longest catalog key, in characters.
+pub const MAX_CATALOG_KEY_CHARS: usize = 128;
+/// Longest catalog message, in characters.
+pub const MAX_CATALOG_MESSAGE_CHARS: usize = 4_000;
+
+/// One catalog file's messages under the runtime's rules (`readCatalog` in
+/// the app): a flat object of strings, at most [`MAX_CATALOG_BYTES`] and
+/// [`MAX_CATALOG_MESSAGES`], keys of 1 to [`MAX_CATALOG_KEY_CHARS`]
+/// characters and messages of at most [`MAX_CATALOG_MESSAGE_CHARS`]. None
+/// when it breaks one: the whole catalog is left out, as the runtime does.
+fn read_catalog(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
+    if bytes.len() > MAX_CATALOG_BYTES {
+        return None;
+    }
+    let messages: BTreeMap<String, String> = serde_json::from_slice(bytes).ok()?;
+    let fits = messages.len() <= MAX_CATALOG_MESSAGES
+        && messages.iter().all(|(key, message)| {
+            let key_chars = key.chars().count();
+            (1..=MAX_CATALOG_KEY_CHARS).contains(&key_chars)
+                && message.chars().count() <= MAX_CATALOG_MESSAGE_CHARS
+        });
+    fits.then_some(messages)
+}
+
+/// The package's catalogs for the consent sheet, in the order `["en",
+/// default]` (one when the default is `en`): each a flat object of
+/// strings read from `<locales.catalogs>/<tag>.json`. A catalog that is
+/// missing, is not valid JSON, is not a flat string object or breaks a
+/// limit the runtime keeps ([`read_catalog`]) holds nothing; it never fails
+/// the install. Empty without `locales`.
+pub fn english_catalogs(package: &Package) -> Vec<BTreeMap<String, String>> {
+    let Some(locales) = &package.manifest.locales else {
+        return Vec::new();
+    };
+    let folder = locales
+        .catalogs
+        .strip_suffix('/')
+        .unwrap_or(&locales.catalogs);
+    let Ok(folder) = normalize_path(folder) else {
+        return Vec::new();
+    };
+    let mut tags = vec!["en"];
+    if locales.default != "en" {
+        tags.push(locales.default.as_str());
+    }
+    tags.into_iter()
+        .map(|tag| {
+            package
+                .files
+                .get(&format!("{folder}/{tag}.json"))
+                .map(Vec::as_slice)
+                .and_then(read_catalog)
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
 /// Names Windows reserves for devices, in any case and with any

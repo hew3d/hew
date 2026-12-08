@@ -7215,7 +7215,6 @@ describe('App — the plugin host’s windows and toasts', () => {
         frames.push(node)
         return { port: {} as never, focused: () => false, blur: () => {}, remove: () => {} }
       },
-      locale: () => 'en',
       log: () => {},
     })
     act(() => host.onPluginWindows!(store.windows))

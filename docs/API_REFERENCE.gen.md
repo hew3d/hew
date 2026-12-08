@@ -6765,6 +6765,78 @@ Ask the person where to save a file this plugin makes, in one of the named forma
 - `save_failed`
 - `dry_run_host_command`
 
+### `hew.files.view_pdf`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** files
+
+Hand a PDF this plugin made to the person: on the desktop Hew saves it to a private temporary file and opens it in the person's own PDF viewer; on the web Hew shows a save panel with the PDF format and the name filled in, and opens no tab. The bytes travel beside the call, never in its params, so use the SDK's hew.files.viewPdf({ bytes, name }). At most 64 MiB, and at most 256 MiB of one plugin's file and clipboard data in flight; bytes that do not start with %PDF- are refused. The name is cleaned and given the .pdf extension. Only right after the person acted in this plugin's menu item, button or window. The click counts for a few seconds, not the 5 minutes a hew.files.save_target token lasts. One save or PDF panel at a time per plugin. Any caller but a running plugin is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "the file name for the PDF; Hew removes anything that is not a plain file name and adds .pdf",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "type": "object"
+    }
+  ]
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `no_user_activation`
+- `request_pending`
+- `files_too_large`
+- `files_quota_exceeded`
+- `not_a_pdf`
+- `save_failed`
+- `dry_run_host_command`
+
 ### `hew.files.write`
 
 - **Version:** 1
@@ -7590,6 +7662,57 @@ Undo the top history entry (optionally guarded by expected_label).
 - `nothing_to_undo` — Nothing to undo.
 - `inverse_failed` — This step couldn't be undone or redone safely, so the model was left unchanged. If this keeps happening, use Report Bug to capture the session.
 - `inverse_diverged` — Undo or redo produced a different result than expected, so the model was left unchanged. If this keeps happening, use Report Bug to capture the session.
+
+## hew.i18n
+
+### `hew.i18n.set_locale`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Choose this plugin's own language, a well-formed language tag of at most 35 characters, or null to follow Hew's language again. Stored in the plugin's own storage and kept across restarts. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "locale": {
+      "description": "a language tag such as de or pt-BR, or null",
+      "maxLength": 35,
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "locale"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `dry_run_host_command`
 
 ## hew.library
 
@@ -19454,6 +19577,54 @@ Ask the person to open a web page in their browser. Hew shows the whole address 
 - `url_too_long`
 - `no_user_activation`
 - `request_pending`
+- `dry_run_host_command`
+
+### `hew.ui.sheet.refresh`
+
+- **Version:** 1
+- **Tier:** Standard
+- **Class:** solitary
+- **Served:** host
+- **Permission:** always
+
+Ask Hew to read one of this plugin's Shop Mode lists (contributes.sheets) again. The list's rows command is asked after a short pause, and only when that list is open; several calls close together make one ask. Answers {} for a sheet the manifest declares, whether or not it is open, and in the editor, which draws no sheets. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.
+
+> **Preview.** Part of the preview feature Plugins (`plugins`). Only a preview build serves it; a production build leaves it out of every listing and refuses it with `preview_only`.
+
+**Params schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "sheet": {
+      "description": "a sheet id from the manifest's contributes.sheets",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "sheet"
+  ],
+  "type": "object"
+}
+```
+
+**Result schema:**
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "type": "object"
+}
+```
+
+**Refusals:**
+
+- `host_capability_missing`
+- `unknown_sheet`
 - `dry_run_host_command`
 
 ### `hew.ui.toast`

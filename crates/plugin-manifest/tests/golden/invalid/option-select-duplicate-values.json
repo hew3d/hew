@@ -1,0 +1,57 @@
+{
+  "manifest": 1,
+  "id": "com.example.shapes",
+  "name": "Shapes",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "contributes": {
+    "commands": [
+      {
+        "id": "print.count",
+        "class": "read_only",
+        "summary": "Counts the pages this plugin prints."
+      },
+      {
+        "id": "print.page",
+        "class": "read_only",
+        "summary": "Draws one page this plugin prints."
+      },
+      {
+        "id": "sheet.rows",
+        "class": "read_only",
+        "summary": "Lists the rows of the sheet."
+      },
+      {
+        "id": "sheet.tap",
+        "class": "read_only",
+        "summary": "Handles a tap on a sheet row."
+      }
+    ],
+    "printPages": [
+      {
+        "id": "labels",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page",
+        "options": [
+          {
+            "id": "paper",
+            "kind": "select",
+            "label": "Paper",
+            "choices": [
+              {
+                "value": "a4",
+                "label": "A4"
+              },
+              {
+                "value": "a4",
+                "label": "Again"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -7,7 +7,8 @@
  * PDF). Pure state and effects — no markup — so the two surfaces can look
  * entirely different and behave identically.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { plural, t } from '@lingui/core/macro'
 import type { ViewportApi } from '../viewport/Viewport'
 import type { RenderMode } from '../viewport/SceneRenderer'
@@ -15,6 +16,8 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { lineArtSvgForTile, projectAnnotationOverlay, requestLineDrawing, type AnnotationOverlay, type LineDrawingData } from './lineArt'
 import { buildPrintPdf } from './pdf'
 import { blankTile, cutListPageFurniture, cutListRows, cutListRowsPerPage } from './cutList'
+import { titleBlockItems } from './furniture'
+import type { ExtraPage, ExtraPagesStore, ExtraPagesView, PrintRow } from './extraRows'
 import { waitForPrintImages, type PrintPageModel } from './PrintDocument'
 import { MANY_PAGES_WARNING, PREVIEW_DPI, pageCountText, type PrintLayout } from './layout'
 import { matchNamedPaper, paperLabel, paperSize, orient, type PaperSpec } from './paper'
@@ -47,6 +50,18 @@ export interface PrintControllerProps {
   /** Phone: no Selection extent (the phone is read-only; isolate is what's
    * visible), no Each Scene, no custom paper. */
   compact?: boolean
+  /** Extra page sets and their rows (M5 D29): given only where the preview
+   * build wires one; null or absent draws and changes nothing. */
+  pluginPrint?: ExtraPagesStore | null
+}
+
+/** What the dialogs draw for the extra page sets, in neutral words. */
+export interface ExtraPages {
+  rows: PrintRow[]
+  drawingPagesBox: ExtraPagesView['drawingPagesBox']
+  setChecked: (key: string, on: boolean) => void
+  setOption: (key: string, field: string, value: boolean | string | number) => void
+  setDrawingPages: (on: boolean) => void
 }
 
 export type PrintStatus = 'idle' | 'rendering' | 'sent' | 'saved' | 'error'
@@ -81,6 +96,14 @@ export interface PrintController {
   previewPages: PreviewPage[]
   /** Number of appended cut-list pages. */
   cutPageCount: number
+  /** Rows, options and the "Drawing pages" box; null when nothing supplies them. */
+  extras: ExtraPages | null
+  /** Why Print and Save PDF wait or have nothing to print, else null. */
+  blockedReason: string | null
+  /** The job has nothing visible and the drawing pages are in it. */
+  nothingVisible: boolean
+  /** Pages that will print: drawing, cut list and extra pages (undefined before the job exists). */
+  pageCount: number | undefined
   /** Whole-job vector Line art (else raster). */
   vectorPages: boolean
   /** Why a Line-art job fell back to raster, if it did. */
@@ -244,9 +267,15 @@ function renderOptions(opts: PrintOptions, plan: PrintPlan, dpi: number, format:
 }
 
 /** "6 pages (3 × 2) · Letter portrait · 1:1 (1 cm = 1 cm) · print at 100 %". */
-export function summaryText(job: PrintJob, plan: PrintPlan, opts: PrintOptions, extraPages = 0): string {
+export function summaryText(job: PrintJob, plan: PrintPlan, opts: PrintOptions, extraPages = 0, remainingPages?: number): string {
   const pageTotal = job.totalPages
   const sceneCount = job.plans.length
+  // Drawing pages left out: the line names what remains, with no scale.
+  if (remainingPages !== undefined) {
+    const paper = paperLabel(opts.paper)
+    const sheet = plan.layout.page.orientation === 'portrait' ? t`${paper} portrait` : t`${paper} landscape`
+    return [plural(remainingPages, { one: '# page', other: '# pages' }), sheet].join(' · ')
+  }
   const count =
     job.plans.length === 1
       ? pageCountText(plan.layout)
@@ -308,8 +337,24 @@ export function usePlanContext({
   )
 }
 
-export function usePrintController({ getViewportApi, getScene, getScenes, documentName, sceneName, printHost, savePdf, onPagesReady, compact = false }: PrintControllerProps): PrintController {
+const NO_VIEW: ExtraPagesView = { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden' }
+const noSubscribe = (): (() => void) => () => undefined
+const noSnapshot = (): ExtraPagesView => NO_VIEW
+
+export function usePrintController({ getViewportApi, getScene, getScenes, documentName, sceneName, printHost, savePdf, onPagesReady, compact = false, pluginPrint = null }: PrintControllerProps): PrintController {
   const format = getLengthUnit()
+  const store = pluginPrint
+  // The store's own changes reach the view at once (an answer, a click), but
+  // not while this hook is itself inside `configure`, which runs in an effect
+  // where React cannot flush on demand.
+  const configuring = useRef(false)
+  const subscribe = useCallback(
+    (onChange: () => void) => (store === null ? noSubscribe() : store.subscribe(() => (configuring.current ? onChange() : flushSync(onChange)))),
+    [store],
+  )
+  const view = useSyncExternalStore(subscribe, store === null ? noSnapshot : store.snapshot)
+  const drawingOn = view.drawingPagesBox !== 'off'
+  const extraPageCount = view.pages.length
   const [opts, setOptsState] = useState<PrintOptions>(() => {
     const o = prefsToOptions(seededPrefs(), format)
     // The phone has no Selection extent (read-only; isolate is what is
@@ -411,6 +456,8 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   // own pass may be mid-flight at that instant (passes are exclusive). Such
   // a failure is retried shortly, not left as a dead dialog.
   const planFailedRef = useRef(false)
+  // "Drawing pages" off: an automatic orientation is portrait, not the model's shape (D24).
+  const planOpts = useMemo<PrintOptions>(() => (drawingOn || opts.orientation !== 'auto' ? opts : { ...opts, orientation: 'portrait' }), [opts, drawingOn])
   const job = useMemo<PrintJob | null>(() => {
     if (api === null) return null
     try {
@@ -419,18 +466,18 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       // THAT layout, then re-plan with the appended pages counted into
       // "Page x of y" — so the reservation and the rendered cut-list pages
       // agree by construction.
-      const first = planPrintJob(opts, api, ctx, scenes, undefined, 0)
+      const first = planPrintJob(planOpts, api, ctx, scenes, undefined, 0)
       planFailedRef.current = false
-      if (cutRows.length === 0 || first.plans.length === 0) return first
-      const n = Math.ceil(cutRows.length / cutListRowsPerPage(first.plans[0].layout))
-      return planPrintJob(opts, api, ctx, scenes, undefined, n)
+      if ((cutRows.length === 0 && extraPageCount === 0) || first.plans.length === 0) return first
+      const n = cutRows.length === 0 ? 0 : Math.ceil(cutRows.length / cutListRowsPerPage(first.plans[0].layout))
+      return planPrintJob(planOpts, api, ctx, scenes, undefined, n + extraPageCount)
     } catch {
       planFailedRef.current = true
       return null
     }
     // `revision` forces a re-plan when the viewport moved without an option change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, opts, ctx, scenes, cutRows, revision])
+  }, [api, planOpts, ctx, scenes, cutRows, extraPageCount, revision])
   useEffect(() => {
     if (job !== null || api === null || !planFailedRef.current) return
     const t = setTimeout(() => setRevision((r) => r + 1), 150)
@@ -443,7 +490,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   // raster (with a note) when the kernel refuses the model as too complex.
   type VectorSeg = { svgs: (string | null)[]; drawing: LineDrawingData | null; annotations: AnnotationOverlay | null; fallbackNote: string | null }
   const vectors = useMemo<(VectorSeg | null)[]>(() => {
-    if (job === null || api === null || opts.mode !== 'scaled' || opts.style !== 'lineart' || job.empty) return []
+    if (job === null || api === null || opts.mode !== 'scaled' || opts.style !== 'lineart' || job.empty || !drawingOn) return []
     const scene = getScene()
     if (scene === null) return []
     return job.plans.map((plan): VectorSeg | null => {
@@ -477,7 +524,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       return { svgs, drawing: res.drawing, annotations, fallbackNote: null }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job, api, opts.mode, opts.style, opts.hiddenDashed, opts.includeDimensions, revision])
+  }, [job, api, opts.mode, opts.style, opts.hiddenDashed, opts.includeDimensions, revision, drawingOn])
   /** True when every segment rendered vector (else the whole job is raster). */
   const vectorPages = vectors.length > 0 && vectors.every((v) => v !== null && v.drawing !== null)
   const vectorNote = vectors.find((v) => v !== null && v.fallbackNote !== null)?.fallbackNote ?? null
@@ -501,9 +548,11 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     if (job === null || plan === null || cutRows.length === 0) return []
     const per = cutListRowsPerPage(plan.layout)
     const n = Math.ceil(cutRows.length / per)
-    const total = job.totalPages + n
+    // With the drawing pages left out the rest are numbered from 1.
+    const lead = drawingOn ? job.totalPages : 0
+    const total = lead + n + extraPageCount
     return Array.from({ length: n }, (_, i) => {
-      const pageIndex = job.totalPages + i
+      const pageIndex = lead + i
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- cut-list page id, not shown as copy
       const tile = blankTile(plan.layout, pageIndex, `CL${i + 1}`)
       const furniture = cutListPageFurniture(plan.layout, cutRows, i, {
@@ -515,7 +564,38 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       })
       return { tile, furniture, imageUrl: null, blank: true }
     })
-  }, [job, plan, cutRows, documentName, ctx.dateText, format, opts.titleBlock])
+  }, [job, plan, cutRows, documentName, ctx.dateText, format, opts.titleBlock, drawingOn, extraPageCount])
+
+  // Extra pages (M5 D14): furniture-only pages after the cut list. A page for
+  // the drawing area carries Hew's title block and page line; a whole-paper
+  // page carries only its own items.
+  const extraModels = useMemo<PrintPageModel[]>(() => {
+    if (job === null || plan === null || view.pages.length === 0) return []
+    const lead = (drawingOn ? job.totalPages : 0) + cutPages.length
+    const total = lead + view.pages.length
+    return view.pages.map((page: ExtraPage, k): PrintPageModel => {
+      const pageIndex = lead + k
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- extra page id, not shown as copy
+      const tile = blankTile(plan.layout, pageIndex, `X${k + 1}`)
+      const furniture = [...page.items]
+      if (page.area === 'drawing' && opts.titleBlock) {
+        const pageNumber = pageIndex + 1
+        furniture.push(
+          ...titleBlockItems(plan.layout, {
+            documentName: printDocName(documentName),
+            subtitle: '',
+            centerMain: null,
+            centerSub: null,
+            showScaleBar: false,
+            tileId: null,
+            pageText: t`Page ${pageNumber} of ${total}`,
+            dateText: ctx.dateText,
+          }).filter((it) => !(it.kind === 'text' && it.role === 'title-view' && it.text === '')),
+        )
+      }
+      return { tile, furniture, imageUrl: null, blank: true, images: page.images }
+    })
+  }, [job, plan, view.pages, cutPages.length, documentName, ctx.dateText, opts.titleBlock, drawingOn])
 
   // ---- preview: debounced re-render at `previewDpi` (the view sets it from
   // how large the pages are on screen — a big dialog or the 100 % view
@@ -527,7 +607,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     setPreviewDpiState((cur) => (cur === d ? cur : d))
   }, [])
   useEffect(() => {
-    if (api === null || job === null || job.empty || status === 'rendering') return
+    if (api === null || job === null || job.empty || status === 'rendering' || !drawingOn) return
     if (vectorPages) {
       setPreviewUrls([])
       return
@@ -567,7 +647,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       clearTimeout(t)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, job, status, vectorPages, previewDpi])
+  }, [api, job, status, vectorPages, previewDpi, drawingOn])
 
   // ---- inspect: one page at a sharper dpi, rendered on its own.
   const [inspectReq, setInspectReqState] = useState<{ index: number; dpi: number } | null>(null)
@@ -581,8 +661,8 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   const [inspectImage, setInspectImage] = useState<{ index: number; url: string } | null>(null)
   const inspectUrlRef = useRef<string | null>(null)
   useEffect(() => {
-    if (api === null || job === null || job.empty || status === 'rendering' || inspectReq === null || vectorPages) {
-      if (inspectReq === null || vectorPages) {
+    if (api === null || job === null || job.empty || status === 'rendering' || inspectReq === null || vectorPages || !drawingOn) {
+      if (inspectReq === null || vectorPages || !drawingOn) {
         if (inspectUrlRef.current !== null) URL.revokeObjectURL(inspectUrlRef.current)
         inspectUrlRef.current = null
         setInspectImage(null)
@@ -614,7 +694,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       clearTimeout(t)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, job, status, vectorPages, inspectReq])
+  }, [api, job, status, vectorPages, inspectReq, drawingOn])
   useEffect(
     () => () => {
       if (inspectUrlRef.current !== null) URL.revokeObjectURL(inspectUrlRef.current)
@@ -661,8 +741,58 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     }
   }, [])
 
+  const extras = useMemo<ExtraPages | null>(
+    () =>
+      store === null
+        ? null
+        : {
+            rows: view.rows,
+            drawingPagesBox: view.drawingPagesBox,
+            setChecked: (key, on) => store.setChecked(key, on),
+            setOption: (key, field, value) => store.setOption(key, field, value),
+            setDrawingPages: (on) => store.setDrawingPages(on),
+          },
+    [store, view.rows, view.drawingPagesBox],
+  )
+  // Tell the store what the pages are made for: the paper as oriented, the
+  // drawing rectangle and the title block. Closed again when the dialog goes.
+  const configured = useRef<Parameters<ExtraPagesStore['configure']>[0] | null>(null)
+  const paperNow = plan === null ? null : orient(paperSize(opts.paper), plan.layout.page.orientation)
+  const drawingRect = plan?.layout.page.drawing ?? null
+  useEffect(() => {
+    if (store === null || paperNow === null || drawingRect === null) return
+    const input = { open: true, paper: { w: paperNow.w, h: paperNow.h }, drawing: { x: drawingRect.x, y: drawingRect.y, w: drawingRect.w, h: drawingRect.h }, titleBlock: opts.titleBlock }
+    configured.current = input
+    configuring.current = true
+    try {
+      store.configure(input)
+    } finally {
+      configuring.current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, paperNow?.w, paperNow?.h, drawingRect?.x, drawingRect?.y, drawingRect?.w, drawingRect?.h, opts.titleBlock])
+  useEffect(
+    () => () => {
+      if (store !== null && configured.current !== null) {
+        configuring.current = true
+        try {
+          store.configure({ ...configured.current, open: false })
+        } finally {
+          configuring.current = false
+        }
+      }
+      configured.current = null
+    },
+    [store],
+  )
+
   const busy = status === 'rendering'
-  const canPrint = job !== null && !job.empty && !busy
+  const leftOut = !drawingOn
+  const pageCount = job === null ? undefined : (leftOut ? 0 : job.totalPages) + cutPages.length + extraModels.length
+  const nothingVisible = drawingOn && job !== null && job.empty
+  // The reason under the buttons: a set still being asked, or no page left (D15, D24).
+  const blockedReason: string | null = view.blocking ?? (leftOut && pageCount === 0 ? t`Nothing to print` : null)
+  const canPrint = job !== null && !nothingVisible && !busy && blockedReason === null
 
   /** Render every drawing page of the job at print resolution (per segment,
    * with that Scene's hidden/section), returning blobs in job page order. */
@@ -670,6 +800,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     async (j: PrintJob, onProgress: (done: number, total: number) => void): Promise<Blob[]> => {
       if (api === null) throw new Error('viewport not ready')
       const out: Blob[] = []
+      if (!drawingOn) return out
       let done = 0
       for (const plan of j.plans) {
         const blobs = await api.renderPrintPages(
@@ -682,18 +813,24 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
       }
       return out
     },
-    [api, opts],
+    [api, opts, drawingOn],
   )
 
   const printWith = useCallback(
     async (host: PrintHost) => {
-      if (api === null || job === null || job.empty || busy) return
+      if (api === null || job === null || !canPrint) return
+      // The extra pages' object URLs stay alive until the print job is done,
+      // even if the store drops their set meanwhile (review M25).
+      const release = store?.hold?.() ?? null
       setStatus('rendering')
       setError(null)
-      setProgress({ done: 0, total: job.totalPages })
+      const drawingTotal = drawingOn ? job.totalPages : 0
+      setProgress({ done: 0, total: drawingTotal })
       try {
-        let models: PrintPageModel[]
-        if (vectorPages) {
+        let models: PrintPageModel[] = []
+        if (!drawingOn) {
+          // The drawing pages are left out: nothing is rendered.
+        } else if (vectorPages) {
           models = job.pages.map((jp, i) => ({ tile: jp.page.tile, furniture: jp.page.furniture, imageUrl: null, vectorSvg: vectorSvgAt(i) }))
         } else {
           const blobs = await renderJobRasters(job, (done, total) => setProgress({ done, total }))
@@ -702,7 +839,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
           printUrlsRef.current = urls
           models = job.pages.map((jp, i) => ({ tile: jp.page.tile, furniture: jp.page.furniture, imageUrl: urls[i] ?? null }))
         }
-        models = [...models, ...cutPages]
+        models = [...models, ...cutPages, ...extraModels]
         if (!mountedRef.current) {
           // Closed mid-render: nothing goes to the OS dialog (it would print
           // the live DOM, not the pages), and the bitmaps are released.
@@ -727,28 +864,29 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
           setError(err instanceof Error ? err.message : String(err))
         }
       } finally {
+        release?.()
         if (mountedRef.current) setProgress(null)
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [api, job, busy, opts, onPagesReady, vectors, vectorPages, cutPages, renderJobRasters, vectorSvgAt],
+    [api, job, canPrint, drawingOn, opts, onPagesReady, vectors, vectorPages, cutPages, extraModels, renderJobRasters, vectorSvgAt, store],
   )
-  const doPrint = useCallback(() => printWith(printHost), [printWith, printHost])
-  const doPrintFallback = useCallback(async () => {
+  const printNow = useCallback(() => printWith(printHost), [printWith, printHost])
+  const printFallbackNow = useCallback(async () => {
     if (printHost.fallback !== undefined) await printWith(printHost.fallback)
   }, [printWith, printHost])
 
-  const doSavePdf = useCallback(async () => {
-    if (api === null || job === null || job.empty || busy) return
+  const saveNow = useCallback(async () => {
+    if (api === null || job === null || !canPrint) return
     setStatus('rendering')
     setError(null)
-    setProgress({ done: 0, total: job.totalPages })
+    setProgress({ done: 0, total: drawingOn ? job.totalPages : 0 })
     try {
-      const rasters: (Blob | null)[] = vectorPages ? job.pages.map(() => null) : await renderJobRasters(job, (done, total) => setProgress({ done, total }))
+      const rasters: (Blob | null)[] = !drawingOn || vectorPages ? job.pages.map(() => null) : await renderJobRasters(job, (done, total) => setProgress({ done, total }))
       const ratio = scaleRatio(opts.scale)
       const bytes = await buildPrintPdf({
         pages: [
-          ...job.pages.map((jp, i) => {
+          ...(drawingOn ? job.pages : []).map((jp, i) => {
             const v = vectorPages ? vectors[jp.plan] : null
             return {
               tile: jp.page.tile,
@@ -759,6 +897,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
             }
           }),
           ...cutPages.map((p) => ({ tile: p.tile, furniture: p.furniture, layout: job.plans[0].layout, raster: null, vector: null, blank: true })),
+          ...extraModels.map((p, k) => ({ tile: p.tile, furniture: p.furniture, layout: job.plans[0].layout, raster: null, vector: null, blank: true, images: view.pages[k].rgb })),
         ],
         title: job.jobTitle,
       })
@@ -778,7 +917,33 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     } finally {
       if (mountedRef.current) setProgress(null)
     }
-  }, [api, job, busy, opts, savePdf, vectors, vectorPages, cutPages, renderJobRasters])
+  }, [api, job, canPrint, drawingOn, opts, savePdf, vectors, vectorPages, cutPages, extraModels, view.pages, renderJobRasters])
+
+  // A click on Print or Save PDF while a field still has focus (review M12):
+  // the buttons keep the focus on mousedown, so the click lands; the click
+  // then commits the field by blurring it. That may make a set pending, so
+  // the action waits for the next render and goes ahead once nothing waits;
+  // it is dropped if Print is then blocked for another reason.
+  const [queued, setQueued] = useState<'print' | 'fallback' | 'pdf' | null>(null)
+  const commitThen = useCallback((action: 'print' | 'fallback' | 'pdf', now: () => Promise<void>): Promise<void> => {
+    const el = typeof document === 'undefined' ? null : document.activeElement
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+      el.blur()
+      setQueued(action)
+      return Promise.resolve()
+    }
+    return now()
+  }, [])
+  const doPrint = useCallback(() => commitThen('print', printNow), [commitThen, printNow])
+  const doPrintFallback = useCallback(() => commitThen('fallback', printFallbackNow), [commitThen, printFallbackNow])
+  const doSavePdf = useCallback(() => commitThen('pdf', saveNow), [commitThen, saveNow])
+  useEffect(() => {
+    if (queued === null) return
+    if (canPrint) {
+      setQueued(null)
+      void (queued === 'print' ? printNow() : queued === 'fallback' ? printFallbackNow() : saveNow())
+    } else if (view.blocking === null) setQueued(null)
+  }, [queued, canPrint, view.blocking, printNow, printFallbackNow, saveNow])
 
   const presets = useMemo(() => scalePresetsFor(format), [format])
   const presetIndex = presets.findIndex((p) => sameScale(p, opts.scale))
@@ -818,18 +983,20 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   const switchMode = useCallback((mode: PrintOptions['mode']) => setOpts((o) => switchModeOpts(o, mode)), [setOpts])
 
   const previewPages = useMemo<PreviewPage[]>(() => {
-    if (job === null || plan === null || job.empty) return []
-    const out: PreviewPage[] = job.pages.map((jp, i) => ({
+    if (job === null || plan === null || nothingVisible) return []
+    const drawn = drawingOn ? job.pages : []
+    const out: PreviewPage[] = drawn.map((jp, i) => ({
       index: i,
       layout: job.plans[jp.plan].layout,
       group: job.plans[jp.plan].scene?.name ?? null,
       page: { tile: jp.page.tile, furniture: jp.page.furniture, imageUrl: previewUrls[i] ?? null, vectorSvg: vectorSvgAt(i) },
     }))
-    cutPages.forEach((page, k) => out.push({ index: job.pages.length + k, layout: plan.layout, group: null, page }))
+    cutPages.forEach((page, k) => out.push({ index: drawn.length + k, layout: plan.layout, group: null, page }))
+    extraModels.forEach((page, k) => out.push({ index: drawn.length + cutPages.length + k, layout: plan.layout, group: null, page }))
     return out
-  }, [job, plan, previewUrls, vectorSvgAt, cutPages])
+  }, [job, plan, previewUrls, vectorSvgAt, cutPages, extraModels, drawingOn, nothingVisible])
 
-  const summary = job === null || plan === null ? '' : summaryText(job, plan, opts, cutPages.length)
+  const summary = job === null || plan === null ? '' : summaryText(job, plan, opts, cutPages.length, drawingOn ? undefined : pageCount)
   const isNudged = plan !== null && (plan.layout.nudgeMm.dx !== 0 || plan.layout.nudgeMm.dy !== 0)
 
   return {
@@ -848,6 +1015,10 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     canPrint,
     previewPages,
     cutPageCount: cutPages.length,
+    extras,
+    blockedReason,
+    nothingVisible,
+    pageCount,
     vectorPages,
     vectorNote,
     summary,
@@ -872,6 +1043,13 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     setInspect,
     inspectImage,
   }
+}
+
+/** For Print and Save PDF: pressing the button leaves the focus where it
+ *  is, so a field being edited is committed by the click, not by a blur
+ *  that could disable the button under the pointer (review M12). */
+export function keepFieldFocus(e: { preventDefault(): void }): void {
+  e.preventDefault()
 }
 
 export { MANY_PAGES_WARNING, scaleDisplay }

@@ -532,7 +532,6 @@ describe('the layer over the real window store, with changes that reach one rend
       createFrame: async () => {
         throw new Error('no frames here')
       },
-      locale: () => 'en',
       log: () => {},
     })
 

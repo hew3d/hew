@@ -1,0 +1,181 @@
+{
+  "activation": [
+    "on_command",
+    "on_tool",
+    "on_surface_open",
+    "on_event",
+    "on_document_has_namespace"
+  ],
+  "activationReason": null,
+  "agent": null,
+  "api": 1,
+  "author": null,
+  "contributes": {
+    "actions": [],
+    "commands": [
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.count",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Counts the pages this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.page",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Draws one page this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.rows",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Lists the rows of the sheet.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.tap",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Handles a tap on a sheet row.",
+        "timeout_ms": 50000
+      }
+    ],
+    "dialogSlots": null,
+    "events": null,
+    "exportFormats": [],
+    "hud": null,
+    "importFormats": [],
+    "menus": {},
+    "panels": null,
+    "presave": false,
+    "printPages": [],
+    "settings": null,
+    "sheets": [
+      {
+        "id": "sheet-1",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Sheet 1"
+      },
+      {
+        "id": "sheet-2",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Sheet 2"
+      },
+      {
+        "id": "sheet-3",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Sheet 3"
+      },
+      {
+        "id": "sheet-4",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Sheet 4"
+      },
+      {
+        "id": "sheet-5",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Sheet 5"
+      },
+      {
+        "id": "sheet-6",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Sheet 6"
+      },
+      {
+        "id": "sheet-7",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Sheet 7"
+      },
+      {
+        "id": "sheet-8",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Sheet 8"
+      }
+    ],
+    "toolbars": [],
+    "tools": null,
+    "viewportSurfaces": null,
+    "windows": []
+  },
+  "data": {
+    "migrate": null,
+    "version": 1
+  },
+  "description": null,
+  "hew": null,
+  "homepage": null,
+  "icon": null,
+  "id": "com.example.shapes",
+  "license": null,
+  "locales": null,
+  "main": "main.js",
+  "manifest": 1,
+  "name": "Shapes",
+  "optionalPermissions": [],
+  "permissions": [],
+  "requires": [],
+  "source": null,
+  "version": "1.0.0"
+}

@@ -1709,6 +1709,25 @@ impl Registry {
         ] {
             add(name, S, Host, Std, summary);
         }
+        // hew.i18n.set_locale (M5): a plugin choosing its own language, which
+        // the page's plugin host performs and stores in the plugin's own
+        // storage.
+        add(
+            "hew.i18n.set_locale",
+            S,
+            Host,
+            Std,
+            "Choose this plugin's language, or null to follow Hew's.",
+        );
+        // hew.ui.sheet.refresh (M5): a plugin asking Shop Mode to read one of
+        // its lists again, which the page's plugin host performs.
+        add(
+            "hew.ui.sheet.refresh",
+            S,
+            Host,
+            Std,
+            "Ask Hew to read one of this plugin's Shop Mode lists again.",
+        );
         // hew.files.* and hew.clipboard.* (docs/agents/PLUGINS.md "Files",
         // "Clipboard"): Preview commands the page's plugin host performs for
         // a running plugin. Solitary: each is an effect outside the
@@ -1725,6 +1744,10 @@ impl Registry {
             (
                 "hew.files.open",
                 "Ask the person to choose files for this plugin to read.",
+            ),
+            (
+                "hew.files.view_pdf",
+                "Hand a PDF this plugin made to the person's own viewer or a save panel.",
             ),
             ("hew.clipboard.read_text", "Read the clipboard's text."),
             ("hew.clipboard.write_text", "Replace the clipboard's text."),
@@ -4535,6 +4558,30 @@ impl Registry {
             );
             for (name, summary, params, result, extra) in [
                 (
+                    "hew.i18n.set_locale",
+                    "Choose this plugin's own language, a well-formed language tag of at most 35 characters, or null to follow Hew's language again. Stored in the plugin's own storage and kept across restarts. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "locale": { "type": ["string", "null"], "maxLength": 35, "description": "a language tag such as de or pt-BR, or null" }
+                        }),
+                        &["locale"],
+                    ),
+                    none(),
+                    &[][..],
+                ),
+                (
+                    "hew.ui.sheet.refresh",
+                    "Ask Hew to read one of this plugin's Shop Mode lists (contributes.sheets) again. The list's rows command is asked after a short pause, and only when that list is open; several calls close together make one ask. Answers {} for a sheet the manifest declares, whether or not it is open, and in the editor, which draws no sheets. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "sheet": { "type": "string", "minLength": 1, "maxLength": 64, "description": "a sheet id from the manifest's contributes.sheets" }
+                        }),
+                        &["sheet"],
+                    ),
+                    none(),
+                    &["unknown_sheet"][..],
+                ),
+                (
                     "hew.ui.toast",
                     "Show a short message from this plugin, under the plugin's name. Needs no permission. A plugin may show at most 5 in 10 seconds; repeats are combined. Any other caller is refused host_capability_missing.",
                     object(
@@ -4798,6 +4845,30 @@ impl Registry {
                         "files_too_large",
                         "files_quota_exceeded",
                         "files_read_failed",
+                    ][..],
+                ),
+                (
+                    "hew.files.view_pdf",
+                    "Hand a PDF this plugin made to the person: on the desktop Hew saves it to a private temporary file and opens it in the person's own PDF viewer; on the web Hew shows a save panel with the PDF format and the name filled in, and opens no tab. The bytes travel beside the call, never in its params, so use the SDK's hew.files.viewPdf({ bytes, name }). At most 64 MiB, and at most 256 MiB of one plugin's file and clipboard data in flight; bytes that do not start with %PDF- are refused. The name is cleaned and given the .pdf extension. Only right after the person acted in this plugin's menu item, button or window. The click counts for a few seconds, not the 5 minutes a hew.files.save_target token lasts. One save or PDF panel at a time per plugin. Any caller but a running plugin is refused host_capability_missing.",
+                    object(
+                        serde_json::json!({
+                            "name": { "type": "string", "minLength": 1, "description": "the file name for the PDF; Hew removes anything that is not a plain file name and adds .pdf" }
+                        }),
+                        &["name"],
+                    ),
+                    serde_json::json!({
+                        "oneOf": [
+                            none(),
+                            cancelled()
+                        ]
+                    }),
+                    &[
+                        "no_user_activation",
+                        "request_pending",
+                        "files_too_large",
+                        "files_quota_exceeded",
+                        "not_a_pdf",
+                        "save_failed",
                     ][..],
                 ),
                 (
@@ -8762,6 +8833,11 @@ impl Registry {
                 }
                 Some(_) => Permission::FirstParty,
             };
+            // The registry has no catalogs. The host resolves a `$t` label
+            // to its English string before registration (M5 D36); a key it
+            // could not resolve reaches here as an object, which answers
+            // the command's full name.
+            let label = decl.label.as_ref().map(|l| english(l, &[], &name));
             staged.insert(
                 name.clone(),
                 CommandDecl {
@@ -8777,7 +8853,7 @@ impl Registry {
                     permission,
                     provider: Provider::Plugin(id.to_string()),
                     summary: decl.summary.clone(),
-                    label: decl.label.as_ref().map(english),
+                    label,
                     timeout_ms: decl.timeout_ms.min(MAX_PLUGIN_TIMEOUT_MS),
                     concurrency: decl.concurrency,
                     deprecated: None,
@@ -8834,16 +8910,27 @@ impl Registry {
 }
 
 /// The English form of a manifest string: the plain text, the `en` text
-/// (else the first locale's), or the catalog key.
-fn english(text: &plugin_manifest::LocalizableString) -> String {
+/// (else the first locale's), or, for a catalog key, the first message the
+/// package's `["en", default]` catalogs hold for it; `fallback` when there
+/// is none.
+#[doc(hidden)]
+pub fn english(
+    text: &plugin_manifest::LocalizableString,
+    catalogs: &[std::collections::BTreeMap<String, String>],
+    fallback: &str,
+) -> String {
     match text {
         plugin_manifest::LocalizableString::Plain(s) => s.clone(),
         plugin_manifest::LocalizableString::ByLocale(map) => map
             .get("en")
             .or_else(|| map.values().next())
             .cloned()
-            .unwrap_or_default(),
-        plugin_manifest::LocalizableString::Key { key } => key.clone(),
+            .unwrap_or_else(|| fallback.to_string()),
+        plugin_manifest::LocalizableString::Key { key } => catalogs
+            .iter()
+            .find_map(|c| c.get(key))
+            .cloned()
+            .unwrap_or_else(|| fallback.to_string()),
     }
 }
 
@@ -8959,6 +9046,8 @@ pub fn permission_table() -> Vec<(&'static str, Permission)> {
                 "hew.ui.window.focus",
                 "hew.ui.ask",
                 "hew.ui.open_url",
+                "hew.i18n.set_locale",
+                "hew.ui.sheet.refresh",
             ],
         ),
         (
@@ -9124,7 +9213,12 @@ pub fn permission_table() -> Vec<(&'static str, Permission)> {
         ),
         (
             Files,
-            &["hew.files.save_target", "hew.files.write", "hew.files.open"],
+            &[
+                "hew.files.save_target",
+                "hew.files.write",
+                "hew.files.open",
+                "hew.files.view_pdf",
+            ],
         ),
         (
             Clipboard,
@@ -9236,19 +9330,22 @@ mod tests {
                 );
             } else {
                 // `hew.<namespace>.<command>`, and for a plugin's own
-                // windows one level more (`hew.ui.window.set`).
+                // windows one level more (`hew.ui.window.set`), and for a
+                // plugin's Shop Mode lists (`hew.ui.sheet.refresh`).
                 let segments = cmd.name.split('.').count();
                 assert!(
                     cmd.name.starts_with("hew.")
                         && (segments == 3
-                            || (segments == 4 && cmd.name.starts_with("hew.ui.window."))),
+                            || (segments == 4
+                                && (cmd.name.starts_with("hew.ui.window.")
+                                    || cmd.name.starts_with("hew.ui.sheet.")))),
                     "malformed name {}",
                     cmd.name
                 );
                 assert!(
-                    cmd.name
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c == '.' || c == '_'),
+                    cmd.name.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_'
+                    }),
                     "name not lower snake_case: {}",
                     cmd.name
                 );
@@ -9579,6 +9676,8 @@ mod tests {
                 "hew.ui.window.focus",
                 "hew.ui.ask",
                 "hew.ui.open_url",
+                "hew.i18n.set_locale",
+                "hew.ui.sheet.refresh",
             ]
             .into_iter()
             .collect()
@@ -9610,6 +9709,8 @@ mod tests {
                     "hew.ui.window.focus",
                     "hew.ui.ask",
                     "hew.ui.open_url",
+                    "hew.i18n.set_locale",
+                    "hew.ui.sheet.refresh",
                 ]
                 .into_iter()
                 .map(String::from),

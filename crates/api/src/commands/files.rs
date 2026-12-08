@@ -1,5 +1,6 @@
 //! `hew.files.*` (docs/agents/PLUGINS.md "Files"): a plugin asking the
-//! person where to save a file or which files to open. All three are
+//! person where to save a file, which files to open, or to see a PDF it
+//! made. All four are
 //! Preview commands (`preview-features.json`) that the page's plugin host
 //! performs for a running plugin's own connection: it sends the frame here
 //! first and acts only when the answer is `host_capability_missing`. So
@@ -30,6 +31,7 @@ pub(crate) fn handler(name: &str) -> Option<Handler> {
         "hew.files.save_target" => Some(save_target),
         "hew.files.write" => Some(write),
         "hew.files.open" => Some(open),
+        "hew.files.view_pdf" => Some(view_pdf),
         _ => None,
     }
 }
@@ -53,6 +55,13 @@ fn open(_: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         return Err(CmdError::Params("`multiple` must be true or false".into()));
     }
     Err(CmdError::Refusal(unsupported("open a file for a plugin")))
+}
+
+fn view_pdf(_: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    nonempty_text(object(params, &["name"])?, "name")?;
+    Err(CmdError::Refusal(unsupported(
+        "hand a PDF to the person for a plugin",
+    )))
 }
 
 /// `params` as an object holding no key outside `allowed`.

@@ -1,0 +1,259 @@
+{
+ "_about": "The shared cases of M5 D36. Each case resolves `text` (a LocalizableString: a plain string, a { \"$t\": key } or a by-locale map) against the chain [\"en\", default]: the catalogs named `en` and `default` in `catalogs` (a missing one is an empty catalog; when default is \"en\" the chain is that one catalog), the first holding the key wins and a value of \"\" counts as held. `fallback` is the text when no catalog holds a key. `expected` is the text. Read by crates/plugin-manifest/tests/locale_cases.rs, crates/plugin-host/tests/locale_cases.rs, crates/api/tests/locale_cases.rs and app/src/plugins/localeCases.test.ts.",
+ "cases": [
+  {
+   "name": "a plain string is itself",
+   "text": "Hello",
+   "catalogs": {
+    "en": {},
+    "de": {}
+   },
+   "default": "de",
+   "fallback": "cmd",
+   "expected": "Hello"
+  },
+  {
+   "name": "an empty plain string is empty, not the fallback",
+   "text": "",
+   "catalogs": {
+    "en": {
+     "k": "x"
+    }
+   },
+   "default": "en",
+   "fallback": "cmd",
+   "expected": ""
+  },
+  {
+   "name": "a key found in en wins over the default catalog",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "en": {
+     "k": "English"
+    },
+    "de": {
+     "k": "Deutsch"
+    }
+   },
+   "default": "de",
+   "fallback": "cmd",
+   "expected": "English"
+  },
+  {
+   "name": "a key found only in the default catalog",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "en": {
+     "other": "x"
+    },
+    "de": {
+     "k": "Deutsch"
+    }
+   },
+   "default": "de",
+   "fallback": "cmd",
+   "expected": "Deutsch"
+  },
+  {
+   "name": "a key found in neither catalog is the fallback",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "en": {
+     "a": "x"
+    },
+    "de": {
+     "b": "y"
+    }
+   },
+   "default": "de",
+   "fallback": "my.id",
+   "expected": "my.id"
+  },
+  {
+   "name": "a key found in neither catalog with an empty fallback is empty",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "en": {},
+    "de": {}
+   },
+   "default": "de",
+   "fallback": "",
+   "expected": ""
+  },
+  {
+   "name": "a default of en makes the chain one catalog",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "en": {
+     "k": "English"
+    }
+   },
+   "default": "en",
+   "fallback": "cmd",
+   "expected": "English"
+  },
+  {
+   "name": "a package with no en catalog uses the default catalog",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "de": {
+     "k": "Deutsch"
+    }
+   },
+   "default": "de",
+   "fallback": "cmd",
+   "expected": "Deutsch"
+  },
+  {
+   "name": "a package with no catalogs at all gives the fallback",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {},
+   "default": "en",
+   "fallback": "cmd",
+   "expected": "cmd"
+  },
+  {
+   "name": "an empty message is a found message, not a gap in the chain",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "en": {
+     "k": ""
+    },
+    "de": {
+     "k": "Deutsch"
+    }
+   },
+   "default": "de",
+   "fallback": "cmd",
+   "expected": ""
+  },
+  {
+   "name": "a catalog message is used as written, not run through MessageFormat",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "en": {
+     "k": "{count, plural, one {# item} other {# items}}"
+    }
+   },
+   "default": "en",
+   "fallback": "cmd",
+   "expected": "{count, plural, one {# item} other {# items}}"
+  },
+  {
+   "name": "a key named like an object member is not found by inheritance",
+   "text": {
+    "$t": "constructor"
+   },
+   "catalogs": {
+    "en": {
+     "k": "x"
+    }
+   },
+   "default": "en",
+   "fallback": "cmd",
+   "expected": "cmd"
+  },
+  {
+   "name": "a key named toString is found when the catalog has it",
+   "text": {
+    "$t": "toString"
+   },
+   "catalogs": {
+    "en": {
+     "toString": "Own"
+    }
+   },
+   "default": "en",
+   "fallback": "cmd",
+   "expected": "Own"
+  },
+  {
+   "name": "a key named __proto__ is found when the catalog has it",
+   "text": {
+    "$t": "__proto__"
+   },
+   "catalogs": {
+    "en": {
+     "__proto__": "Own"
+    }
+   },
+   "default": "en",
+   "fallback": "cmd",
+   "expected": "Own"
+  },
+  {
+   "name": "a by-locale map picks en",
+   "text": {
+    "de": "Hallo",
+    "en": "Hello"
+   },
+   "catalogs": {
+    "en": {},
+    "de": {}
+   },
+   "default": "de",
+   "fallback": "cmd",
+   "expected": "Hello"
+  },
+  {
+   "name": "a by-locale map with no en picks the first key by code point",
+   "text": {
+    "fr": "Bonjour",
+    "de": "Hallo"
+   },
+   "catalogs": {
+    "en": {},
+    "de": {}
+   },
+   "default": "de",
+   "fallback": "cmd",
+   "expected": "Hallo"
+  },
+  {
+   "name": "a by-locale map holding an empty en text is empty",
+   "text": {
+    "en": "",
+    "de": "Hallo"
+   },
+   "catalogs": {
+    "en": {},
+    "de": {}
+   },
+   "default": "de",
+   "fallback": "cmd",
+   "expected": ""
+  },
+  {
+   "name": "non-ASCII text passes through",
+   "text": {
+    "$t": "k"
+   },
+   "catalogs": {
+    "en": {
+     "k": "Übergröße 📐"
+    }
+   },
+   "default": "en",
+   "fallback": "cmd",
+   "expected": "Übergröße 📐"
+  }
+ ]
+}

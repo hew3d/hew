@@ -24,10 +24,11 @@ import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useLingui } from '@lingui/react/macro'
 import { PrintPage, PrintRoot } from '../print/PrintDocument'
+import { ExtraPageRows } from '../print/ExtraPageRows'
 import { mmToPx } from '../print/layout'
 import { PAPER_LABEL, PAPER_NAMES, paperLabel, type PaperName } from '../print/paper'
 import { scaleDisplay, scaleHint } from '../print/scale'
-import { usePrintController, type PrintControllerProps } from '../print/usePrintController'
+import { keepFieldFocus, usePrintController, type PrintControllerProps } from '../print/usePrintController'
 import type { ShopOrientation } from './orientation'
 import { isComposingKey } from '../input/keyboard'
 
@@ -290,7 +291,7 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
         ? t`Couldn't print: ${errorText}`
         : ''
 
-  const summaryText = job !== null && job.empty ? t`Nothing visible to print.` : statusText
+  const summaryText = c.nothingVisible ? t`Nothing visible to print.` : statusText
   const summaryBlock =
     summaryText === '' ? null : (
       <div data-testid="print-sheet-summary" style={{ fontSize: isLandscape ? '12px' : '13px', color: status === 'error' ? 'var(--danger-base, #e5484d)' : 'var(--shop-text-faint)', marginTop: isLandscape ? '4px' : '6px', fontFamily: FONT }}>
@@ -298,10 +299,17 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
       </div>
     )
 
+  const blockedBlock =
+    c.blockedReason === null ? null : (
+      <div data-testid="print-blocked" style={{ fontSize: isLandscape ? '12px' : '13px', color: 'var(--shop-text-faint)', marginTop: isLandscape ? '4px' : '6px', fontFamily: FONT }}>
+        {c.blockedReason}
+      </div>
+    )
+
   const buttons = (
     <>
-      <button type="button" disabled={!canPrint} onClick={() => void c.doSavePdf()} style={saveButtonStyle(canPrint)}>{t`Save PDF…`}</button>
-      <button type="button" disabled={!canPrint} onClick={() => void c.doPrint()} style={printButtonStyle(canPrint)}>{t`Print…`}</button>
+      <button type="button" disabled={!canPrint} onMouseDown={keepFieldFocus} onClick={() => void c.doSavePdf()} style={saveButtonStyle(canPrint)}>{t`Save PDF…`}</button>
+      <button type="button" disabled={!canPrint} onMouseDown={keepFieldFocus} onClick={() => void c.doPrint()} style={printButtonStyle(canPrint)}>{t`Print…`}</button>
     </>
   )
 
@@ -316,6 +324,11 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
         {paperRow}
         {scaleRow}
         {styleRow}
+        {c.extras !== null && (
+          <div style={{ padding: '6px 2px', fontFamily: FONT, fontSize: '16px', color: 'var(--shop-text)' }}>
+            <ExtraPageRows rows={c.extras.rows} drawingPagesBox={c.extras.drawingPagesBox} disabled={busy} touch onChecked={c.extras.setChecked} onOption={c.extras.setOption} onDrawingPages={c.extras.setDrawingPages} />
+          </div>
+        )}
       </div>
     </div>
   )
@@ -347,6 +360,7 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
               {strip}
               {summaryBlock}
+              {blockedBlock}
               <div style={{ flex: 1 }} />
               {buttons}
             </div>
@@ -372,6 +386,7 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
             {controlsBody}
             {strip}
             {summaryBlock}
+            {blockedBlock}
             {buttons}
           </div>
           <div style={{ height: '22px' }} />

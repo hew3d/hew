@@ -1153,6 +1153,48 @@ fn component_id(handle: u64) -> ComponentId {
     ComponentId::from(KeyData::from_ffi(handle))
 }
 
+#[cfg(hew_preview)]
+impl Scene {
+    /// The node a public entity id names, as its kind (`"object"`,
+    /// `"group"` or `"instance"`) and handle, or `None` when the id names no
+    /// live world object, group or instance in this document: a malformed
+    /// id, an id no entity carries, one whose prefix does not match its
+    /// entity's kind, a component definition's member, a sketch, a
+    /// component or any other kind of entity. The
+    /// handle is the one [`Scene::top_level_nodes`] gives. Reads only.
+    pub(crate) fn node_for_public_id_parts(&self, public_id: &str) -> Option<(&'static str, u64)> {
+        // The table is rebuilt when the document moves: every object, group
+        // and instance is made by a recorded write, which moves the document
+        // epoch, and a load moves `doc_epoch`. An entry for a part since
+        // removed is caught by the live checks below.
+        let key = (self.doc_epoch, self.doc.document_epoch());
+        let entity = {
+            let mut cache = self.public_ids.borrow_mut();
+            if cache.as_ref().is_none_or(|(at, _)| *at != key) {
+                *cache = Some((key, api::IdResolver::new(&self.doc)));
+            }
+            cache.as_ref().and_then(|(_, ids)| ids.resolve(public_id))?
+        };
+        match entity {
+            // World nodes only: a component definition's members (objects,
+            // groups, nested instances) are drawn only through instances.
+            kernel::EntityRef::Object(id) => self
+                .doc
+                .is_world_object(id)
+                .then(|| ("object", id.data().as_ffi())),
+            kernel::EntityRef::Group(id) => self
+                .doc
+                .group_ids()
+                .contains(&id)
+                .then(|| ("group", id.data().as_ffi())),
+            kernel::EntityRef::Instance(id) => (self.doc.instance_def(id).is_some()
+                && self.doc.owner_definition(NodeId::Instance(id)).is_none())
+            .then(|| ("instance", id.data().as_ffi())),
+            _ => None,
+        }
+    }
+}
+
 fn guide_id(handle: u64) -> GuideId {
     GuideId::from(KeyData::from_ffi(handle))
 }
@@ -1616,6 +1658,8 @@ impl GhostMeshJs {
 /// standard-14 fonts in embedded mode),
 /// `{kind: "mask", x, y, align, rotate, w, ascent, descent, blob, px_w, px_h, gray}`
 /// (a string drawn as an 8-bit alpha image: `blob` is `px_w * px_h` bytes),
+/// `{kind: "shape", ops: [["M",x,y],["L",x,y],["C",x1,y1,x2,y2,x,y],["Z"]],
+/// fill?, stroke?, width_mm}` (gray levels; a missing paint is off),
 /// `{kind: "rect", rect, stroke_mm?, fill_gray?, gray}` — every length in
 /// millimetres from the page's top-left. `blobs` is an array of Uint8Array
 /// (JPEG bytes or raw RGB rows) indexed by `data`. A top-level
@@ -1703,6 +1747,41 @@ fn parse_pdf_rect(v: &serde_json::Value) -> Result<pdfwrite::Rect, String> {
         y: n("y")?,
         w: n("w")?,
         h: n("h")?,
+    })
+}
+
+/// One `shape` op: `["M",x,y]`, `["L",x,y]`, `["C",x1,y1,x2,y2,x,y]` or
+/// `["Z"]`, each number finite.
+fn parse_pdf_shape_op(op: &serde_json::Value) -> Result<pdfwrite::ShapeOp, String> {
+    let a = op.as_array().ok_or("an op must be an array")?;
+    let name = a
+        .first()
+        .and_then(|n| n.as_str())
+        .ok_or("an op must start with its letter")?;
+    let want = match name {
+        "M" | "L" => 2,
+        "C" => 6,
+        "Z" => 0,
+        other => return Err(format!("unknown op {other:?}")),
+    };
+    if a.len() != want + 1 {
+        return Err(format!(
+            "op {name} takes {want} numbers, got {}",
+            a.len() - 1
+        ));
+    }
+    let mut q = [0.0f64; 6];
+    for (k, x) in a[1..].iter().enumerate() {
+        q[k] = x
+            .as_f64()
+            .filter(|f| f.is_finite())
+            .ok_or_else(|| format!("op {name}: number {k} must be finite"))?;
+    }
+    Ok(match name {
+        "M" => pdfwrite::ShapeOp::Move(q[0], q[1]),
+        "L" => pdfwrite::ShapeOp::Line(q[0], q[1]),
+        "C" => pdfwrite::ShapeOp::Cubic(q[0], q[1], q[2], q[3], q[4], q[5]),
+        _ => pdfwrite::ShapeOp::Close,
     })
 }
 
@@ -1816,6 +1895,31 @@ fn parse_pdf_spec(v: &serde_json::Value) -> Result<pdfwrite::PdfSpec, String> {
                     fill_gray: it["fill_gray"].as_f64(),
                     gray: it["gray"].as_f64().unwrap_or(0.0),
                 },
+                Some("shape") => {
+                    let ops_v = it["ops"]
+                        .as_array()
+                        .ok_or_else(|| format!("{ctx}: ops must be an array"))?;
+                    let mut ops = Vec::with_capacity(ops_v.len());
+                    for op in ops_v {
+                        ops.push(parse_pdf_shape_op(op).map_err(|m| format!("{ctx}: {m}"))?);
+                    }
+                    let opt_num = |k: &str| -> Result<Option<f64>, String> {
+                        match &it[k] {
+                            serde_json::Value::Null => Ok(None),
+                            v => v
+                                .as_f64()
+                                .filter(|f| f.is_finite())
+                                .map(Some)
+                                .ok_or_else(|| format!("{ctx}: {k} must be a finite number")),
+                        }
+                    };
+                    pdfwrite::Item::Shape {
+                        ops,
+                        fill: opt_num("fill")?,
+                        stroke: opt_num("stroke")?,
+                        width_mm: num("width_mm")?,
+                    }
+                }
                 other => return Err(format!("{ctx}: unknown kind {other:?}")),
             };
             items.push(item);
@@ -3325,6 +3429,10 @@ pub struct Scene {
     /// The host's id for this window's document, as events name it
     /// ([`Scene::set_host_document_id`]).
     host_document_id: String,
+    /// The name and file path the app last reported through
+    /// [`Scene::note_document_event`], answered by `hew.meta.documents`.
+    host_document_title: String,
+    host_document_path: Option<String>,
     /// The document epoch [`Scene::drain_events`] last drained up to.
     last_drained_epoch: u64,
     /// What the last drain saw, to emit a change once: the session stack,
@@ -3347,6 +3455,12 @@ pub struct Scene {
     /// one.
     #[cfg(hew_preview)]
     pending_ui_events: Vec<(String, &'static str, serde_json::Value)>,
+    /// The public-id table [`Scene::node_for_public_id_parts`] resolves
+    /// against, kept with the (`doc_epoch`, `Document::document_epoch`) it
+    /// was built at: a Shop Mode list resolves one id per row, and building
+    /// the table per call made a long list cost rows times entities.
+    #[cfg(hew_preview)]
+    public_ids: std::cell::RefCell<Option<((u64, u64), api::IdResolver)>>,
     /// How many times [`Scene::load`] has replaced the document — the
     /// scene-side half of the clipboard origin ([`Scene::clipboard_origin`]).
     /// The kernel's stable ids are per-document counters, so an origin that
@@ -3749,6 +3863,8 @@ impl Scene {
             open_compounds: Vec::new(),
             replay_compounds: 0,
             host_document_id: "doc_1".to_string(),
+            host_document_title: String::new(),
+            host_document_path: None,
             last_drained_epoch: 0,
             last_context: Vec::new(),
             last_drained_fallback: Vec::new(),
@@ -3759,6 +3875,8 @@ impl Scene {
             pending_host_events: Vec::new(),
             #[cfg(hew_preview)]
             pending_ui_events: Vec::new(),
+            #[cfg(hew_preview)]
+            public_ids: std::cell::RefCell::new(None),
             doc_epoch: 0,
         }
     }
@@ -4273,6 +4391,9 @@ impl Scene {
                 .collect(),
             gesture_armed: self.ui_gesture_armed,
             at_top_level: self.doc.session_stack().is_empty() && self.ui_context.is_empty(),
+            document_id: self.host_document_id.clone(),
+            title: self.host_document_title.clone(),
+            path: self.host_document_path.clone(),
             ..live::LiveHost::default()
         };
         let outcome = match scope {
@@ -4687,6 +4808,10 @@ impl Scene {
             "closed" => "document_closed",
             _ => return,
         };
+        if matches!(kind, "opened" | "saved") {
+            self.host_document_title = title.to_string();
+            self.host_document_path = path.clone();
+        }
         let document_id = self.doc.document_id();
         let params = api::events::document_lifecycle(
             kind,
@@ -9383,6 +9508,28 @@ impl Scene {
                     .unwrap_or_default()
             })
             .collect()
+    }
+
+    /// The node a public entity id (`obj_…`, `grp_…`, `ins_…`) names, as
+    /// `{ kind, id }` with `kind` one of `"object"`, `"group"`, `"instance"`
+    /// and `id` the node's handle as a decimal string (JavaScript keeps all
+    /// 64 bits that way), or `null` when the id names no object, group or
+    /// instance in this document. Shop Mode's plugin lists use it to turn a
+    /// row's `entity` into a part the viewport can select. Preview only.
+    #[cfg(hew_preview)]
+    pub fn node_for_public_id(&self, public_id: &str) -> JsValue {
+        let Some((kind, id)) = self.node_for_public_id_parts(public_id) else {
+            return JsValue::NULL;
+        };
+        let o = JsObject::new();
+        Reflect::set(&o, &JsValue::from_str("kind"), &JsValue::from_str(kind)).unwrap();
+        Reflect::set(
+            &o,
+            &JsValue::from_str("id"),
+            &JsValue::from_str(&id.to_string()),
+        )
+        .unwrap();
+        o.into()
     }
 
     /// Close open rims of an object — a world object or a definition
@@ -16956,6 +17103,9 @@ pub fn demo_mesh() -> DemoMesh {
 
 #[cfg(test)]
 mod newer_tests;
+
+#[cfg(all(test, hew_preview))]
+mod node_for_public_id_tests;
 
 #[cfg(test)]
 mod tests {
@@ -30673,6 +30823,79 @@ mod tests {
         assert_eq!(scene.drain_events(), "[]");
     }
 
+    /// D58: a plugin-bound connection's `hew.meta.documents` and
+    /// `hello.documents` answer exactly one entry, the bound document, whose
+    /// `title` is the string `document_opened` carries (the document's name,
+    /// `documentName` in `app/src/io/documentSession.ts`, not the window
+    /// title). `path` shows only with `documents.save`.
+    #[test]
+    fn a_plugin_bound_connection_sees_its_one_document_with_the_name() {
+        let mut scene = Scene::new();
+        scene.note_document_event("opened", "Box.hew", Some("/tmp/box.hew".into()), None);
+        let reader = scene
+            .api_plugin_connection_open(
+                r#"{"ceiling":"core","permissions":["model.read"],"plugin":"com.example.r","document":"doc_1"}"#,
+            )
+            .unwrap();
+        let saver = scene
+            .api_plugin_connection_open(
+                r#"{"ceiling":"core","permissions":["model.read","documents.save"],"plugin":"com.example.s","document":"doc_1"}"#,
+            )
+            .unwrap();
+        let documents_of = |scene: &mut Scene, conn: u32, method: &str| -> Vec<serde_json::Value> {
+            let hello = scene
+                .api_dispatch_reply(
+                    conn,
+                    r#"{"jsonrpc":"2.0","id":0,"method":"hew.meta.hello","params":{"protocol":1}}"#,
+                )
+                .unwrap();
+            let hello: serde_json::Value = serde_json::from_str(&hello).unwrap();
+            let from_hello = hello["result"]["documents"].as_array().unwrap().clone();
+            if method == "hello" {
+                return from_hello;
+            }
+            let reply = scene
+                .api_dispatch_reply(
+                    conn,
+                    r#"{"jsonrpc":"2.0","id":1,"method":"hew.meta.documents"}"#,
+                )
+                .unwrap();
+            let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            assert!(reply.get("error").is_none(), "{reply}");
+            let list = &reply["result"];
+            list.get("documents")
+                .unwrap_or(list)
+                .as_array()
+                .unwrap_or_else(|| panic!("a document list: {reply}"))
+                .clone()
+        };
+        for method in ["hello", "hew.meta.documents"] {
+            let docs = documents_of(&mut scene, reader, method);
+            assert_eq!(
+                docs.len(),
+                1,
+                "{method} answers the bound document: {docs:?}"
+            );
+            assert_eq!(docs[0]["id"], "doc_1", "{method}");
+            assert_eq!(docs[0]["title"], "Box.hew", "{method}");
+            assert!(docs[0]["dirty"].is_boolean(), "{method}: {:?}", docs[0]);
+            assert!(
+                docs[0].get("document_id").is_some(),
+                "{method}: {:?}",
+                docs[0]
+            );
+            assert!(
+                docs[0].get("path").is_none(),
+                "{method}: no path without documents.save: {:?}",
+                docs[0]
+            );
+            let docs = documents_of(&mut scene, saver, method);
+            assert_eq!(docs.len(), 1, "{method}: {docs:?}");
+            assert_eq!(docs[0]["title"], "Box.hew", "{method}");
+            assert_eq!(docs[0]["path"], "/tmp/box.hew", "{method}");
+        }
+    }
+
     #[test]
     fn drain_filters_by_grant_and_subscription() {
         let mut scene = Scene::new();
@@ -32667,6 +32890,74 @@ mod pdf_plan_tests {
         assert!(bad(r#"[{"face":"serif","blob":0}]"#));
         assert!(bad(r#"[{"face":"sans"}]"#));
         assert!(bad(r#"{"face":"sans"}"#));
+    }
+
+    #[test]
+    fn shape_items_parse() {
+        let s = spec(
+            r#"{"pages":[{"w_mm":10,"h_mm":10,"items":[
+                {"kind":"shape","ops":[["M",1,2],["L",3,4],["C",1,2,3,4,5,6],["Z"]],
+                 "fill":0.5,"stroke":0,"width_mm":0.4},
+                {"kind":"shape","ops":[],"width_mm":0.2}]}]}"#,
+        );
+        match &s.pages[0].items[0] {
+            pdfwrite::Item::Shape {
+                ops,
+                fill,
+                stroke,
+                width_mm,
+            } => {
+                assert_eq!(
+                    ops,
+                    &[
+                        pdfwrite::ShapeOp::Move(1.0, 2.0),
+                        pdfwrite::ShapeOp::Line(3.0, 4.0),
+                        pdfwrite::ShapeOp::Cubic(1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
+                        pdfwrite::ShapeOp::Close,
+                    ]
+                );
+                assert_eq!((*fill, *stroke, *width_mm), (Some(0.5), Some(0.0), 0.4));
+            }
+            other => panic!("not a shape: {other:?}"),
+        }
+        match &s.pages[0].items[1] {
+            pdfwrite::Item::Shape {
+                ops, fill, stroke, ..
+            } => assert!(ops.is_empty() && fill.is_none() && stroke.is_none()),
+            other => panic!("not a shape: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bad_shape_items_are_errors() {
+        let bad = |item: &str| {
+            let v: serde_json::Value = serde_json::from_str(&format!(
+                r#"{{"pages":[{{"w_mm":10,"h_mm":10,"items":[{item}]}}]}}"#
+            ))
+            .unwrap();
+            parse_pdf_spec(&v).is_err()
+        };
+        // Control: a good item parses, so the refusals below are about their own fault.
+        assert!(!bad(
+            r#"{"kind":"shape","ops":[["M",1,2],["Z"]],"width_mm":0.2}"#
+        ));
+        assert!(bad(r#"{"kind":"shape","width_mm":0.2}"#)); // no ops
+        assert!(bad(r#"{"kind":"shape","ops":[["M",1,2]]}"#)); // no width
+        assert!(bad(r#"{"kind":"shape","ops":[["A",1,2]],"width_mm":0.2}"#)); // unknown op
+        assert!(bad(r#"{"kind":"shape","ops":[["L",1]],"width_mm":0.2}"#)); // short
+        assert!(bad(
+            r#"{"kind":"shape","ops":[["C",1,2,3,4,5]],"width_mm":0.2}"#
+        ));
+        assert!(bad(
+            r#"{"kind":"shape","ops":[["M",1,"x"]],"width_mm":0.2}"#
+        )); // not a number
+        assert!(bad(
+            r#"{"kind":"shape","ops":[["M",1,2,3]],"width_mm":0.2}"#
+        )); // too long
+        assert!(bad(r#"{"kind":"shape","ops":"M 1 2","width_mm":0.2}"#));
+        assert!(bad(
+            r#"{"kind":"shape","ops":[["M",1,2]],"fill":"red","width_mm":0.2}"#
+        ));
     }
 
     #[test]

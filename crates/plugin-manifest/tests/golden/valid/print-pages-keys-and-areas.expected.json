@@ -1,0 +1,179 @@
+{
+  "activation": [
+    "on_command",
+    "on_tool",
+    "on_surface_open",
+    "on_event",
+    "on_document_has_namespace"
+  ],
+  "activationReason": null,
+  "agent": null,
+  "api": 1,
+  "author": null,
+  "contributes": {
+    "actions": [],
+    "commands": [
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.count",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Counts the pages this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.page",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Draws one page this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.rows",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Lists the rows of the sheet.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.tap",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Handles a tap on a sheet row.",
+        "timeout_ms": 50000
+      }
+    ],
+    "dialogSlots": null,
+    "events": null,
+    "exportFormats": [],
+    "hud": null,
+    "importFormats": [],
+    "menus": {},
+    "panels": null,
+    "presave": false,
+    "printPages": [
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "cover",
+        "label": {
+          "$t": "print.cover"
+        },
+        "options": [],
+        "page": "print.page"
+      },
+      {
+        "area": "paper",
+        "count": "print.count",
+        "id": "sheet-labels",
+        "label": {
+          "$t": "print.labels"
+        },
+        "options": [
+          {
+            "choices": [],
+            "default": 1,
+            "id": "count",
+            "kind": "number",
+            "label": "Count",
+            "max": 50.0,
+            "min": 1.0,
+            "step": 1.0
+          }
+        ],
+        "page": "print.page"
+      }
+    ],
+    "settings": null,
+    "sheets": [
+      {
+        "id": "parts",
+        "onRow": "sheet.tap",
+        "rows": "sheet.rows",
+        "title": {
+          "$t": "sheet.parts"
+        }
+      },
+      {
+        "id": "notes",
+        "onRow": null,
+        "rows": "sheet.rows",
+        "title": "Notes"
+      }
+    ],
+    "toolbars": [],
+    "tools": null,
+    "viewportSurfaces": null,
+    "windows": []
+  },
+  "data": {
+    "migrate": null,
+    "version": 1
+  },
+  "description": null,
+  "hew": null,
+  "homepage": null,
+  "icon": null,
+  "id": "com.example.shapes",
+  "license": null,
+  "locales": null,
+  "main": "main.js",
+  "manifest": 1,
+  "name": "Shapes",
+  "optionalPermissions": [],
+  "permissions": [],
+  "requires": [],
+  "source": null,
+  "version": "1.0.0"
+}

@@ -88,8 +88,12 @@ const common = {
   logLevel: 'silent',
 }
 
+// `@lingui/core` branches on this and reads `process`, which a Worker does
+// not have; fixed here, the development-only branches are dropped.
+const DEFINES = { 'process.env.NODE_ENV': JSON.stringify('production') }
+
 async function text(options) {
-  const result = await build({ ...common, ...options })
+  const result = await build({ ...common, ...options, define: { ...DEFINES, ...options.define } })
   if (result.errors.length > 0) throw new Error(result.errors.map((e) => e.text).join('\n'))
   return result.outputFiles[0].text
 }

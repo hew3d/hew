@@ -213,7 +213,7 @@ pub struct Pending {
 /// One row of [`list`]. Rows are few and short-lived, so the size gap
 /// between the two variants costs nothing worth a box.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Listed {
     Installed {
@@ -712,12 +712,13 @@ pub fn stage(
     check_command_names(dir, manifest)?;
     let previous = replaceable(dir, &manifest.id)?;
     clear_staging(dir, &manifest.id, true)?;
-    let consent = crate::consent(
+    let consent = crate::consent::consent_in(
         manifest,
         &source,
         previous.as_ref().map(|(i, _)| i),
         previous.as_ref().and_then(|(_, m)| m.as_ref()),
         None,
+        &crate::package::english_catalogs(&package),
     );
     Ok(Pending {
         token: new_token(),

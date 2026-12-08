@@ -1,8 +1,10 @@
 //! Headless printing for `CliHost` (docs/design/printing.md §9b):
 //! `hew.view.line_drawing` through `crates/hlr`, and `hew.print.pdf` through
 //! `api::print_layout` + `hlr` (line art) / `softrender` (shaded) +
-//! `pdfwrite`. Mirrors the app's print pipeline page for page: the same
-//! layout numbers, the same furniture, the same stroke weights.
+//! `pdfwrite`. Follows the app's print pipeline for the pages it makes: the
+//! same layout numbers, the same furniture, the same stroke weights. It does
+//! not make every page the app can: pages a plugin adds in the Print dialog
+//! are left out, as is the dialog's "Drawing pages" choice.
 
 use api::print_layout::{
     self as pl, Furniture, FurnitureContext, LayoutInput, Orientation, Paper, RectM,

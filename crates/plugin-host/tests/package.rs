@@ -699,3 +699,79 @@ proptest! {
         assert_paths_sound(&bytes[..at]);
     }
 }
+
+// ------------------------------------- catalogs for the consent sheet (M18)
+
+/// A package with `locales` (default `de`) and the given catalog files,
+/// read through `english_catalogs`: `[en, de]`.
+fn consent_catalogs(en: &[u8], de: &[u8]) -> Vec<std::collections::BTreeMap<String, String>> {
+    let manifest = manifest_naming(serde_json::json!({
+        "locales": { "default": "de", "catalogs": "locales" }
+    }));
+    let bytes = stored_zip(&[
+        ("hew-plugin.json", manifest.as_bytes()),
+        ("dist/background.js", b"x".as_slice()),
+        ("locales/en.json", en),
+        ("locales/de.json", de),
+    ]);
+    let package = read_package_zip(&bytes).expect("a catalog over a limit never fails the install");
+    plugin_host::package::english_catalogs(&package)
+}
+
+fn json_of(pairs: impl IntoIterator<Item = (String, String)>) -> Vec<u8> {
+    let map: serde_json::Map<String, serde_json::Value> = pairs
+        .into_iter()
+        .map(|(k, v)| (k, serde_json::Value::String(v)))
+        .collect();
+    serde_json::to_vec(&map).unwrap()
+}
+
+fn messages(n: usize, chars: usize) -> Vec<u8> {
+    json_of((0..n).map(|i| (format!("k{i}"), "x".repeat(chars))))
+}
+
+/// The runtime's catalog limits (`pluginLocale.ts` `readCatalog`, D31): at
+/// most 2 MiB, 5,000 messages, keys of 1 to 128 characters and messages of
+/// at most 4,000, counted in characters. A catalog over one is left out
+/// whole, as the runtime leaves it out, and the other still speaks.
+#[test]
+fn a_consent_catalog_over_a_runtime_limit_is_left_out() {
+    let de = br#"{"name":"Name"}"#;
+    let kept = |en: Vec<u8>| consent_catalogs(&en, de);
+    let ok = |c: &Vec<std::collections::BTreeMap<String, String>>| {
+        assert_eq!(c[1].get("name").map(String::as_str), Some("Name"));
+    };
+
+    // 5,000 messages is a catalog; 5,001 is not.
+    let c = kept(messages(5_000, 1));
+    assert_eq!(c[0].len(), 5_000);
+    ok(&c);
+    let c = kept(messages(5_001, 1));
+    assert!(c[0].is_empty());
+    ok(&c);
+
+    // Characters, not bytes: 128 astral characters is a key, 129 is not.
+    let c = kept(json_of([("😀".repeat(128), "v".to_string())]));
+    assert_eq!(c[0].len(), 1);
+    let c = kept(json_of([("k".repeat(129), "v".to_string())]));
+    assert!(c[0].is_empty());
+    let c = kept(json_of([(String::new(), "v".to_string())]));
+    assert!(c[0].is_empty(), "an empty key");
+
+    // 4,000 astral characters is a message, 4,001 characters is not.
+    let c = kept(json_of([("k".to_string(), "😀".repeat(4_000))]));
+    assert_eq!(c[0].len(), 1);
+    let c = kept(json_of([("k".to_string(), "x".repeat(4_001))]));
+    assert!(c[0].is_empty());
+
+    // More than 2 MiB, every message within its limits.
+    let big = messages(600, 4_000);
+    assert!(big.len() > 2 << 20);
+    let c = kept(big);
+    assert!(c[0].is_empty());
+    ok(&c);
+
+    // Not a flat object of strings.
+    let c = kept(br#"{"a":{"b":"c"}}"#.to_vec());
+    assert!(c[0].is_empty());
+}

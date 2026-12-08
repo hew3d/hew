@@ -19,6 +19,7 @@
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConsentSheet } from './ConsentSheet'
+import type { PluginLang } from './contributionView'
 import { grantCapable, pluginInstaller } from './installer'
 import { PluginError } from './pluginError'
 import { displayName } from './pluginText'
@@ -63,9 +64,10 @@ function askOnSheet(consent: ConsentPayload, grant: { added: PermissionLine[]; w
  * was deciding, or where there is nobody to ask. Once `signal` aborts (a
  * plugin's question that timed out or whose plugin went), the sheet leaves
  * the page, nothing is written and the answer is `declined`. The desktop
- * branch is the Settings switch's and takes no signal.
+ * branch is the Settings switch's and takes no signal. `lang` is the
+ * plugin's language, which names it on the sheet.
  */
-export async function requestGrant(inst: PluginInstaller, id: string, add: string[], signal?: AbortSignal): Promise<GrantOutcome> {
+export async function requestGrant(inst: PluginInstaller, id: string, add: string[], signal?: AbortSignal, lang?: PluginLang): Promise<GrantOutcome> {
   const cap = grantCapable(inst)
   if (cap === null) throw new PluginError('unsupported', 'Permissions cannot be changed here.')
   const row = (await inst.list()).find((l) => l.kind === 'installed' && l.installed.id === id)
@@ -92,7 +94,7 @@ export async function requestGrant(inst: PluginInstaller, id: string, add: strin
   const lines = await cap.grantLines(id, grant, optional)
   const consent: ConsentPayload = {
     id,
-    name: displayName(row.manifest),
+    name: displayName(row.manifest, lang),
     version: row.installed.version,
     permissions: [],
     optional: [],

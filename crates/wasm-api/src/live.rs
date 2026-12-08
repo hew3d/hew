@@ -470,6 +470,13 @@ pub struct LiveHost {
     /// Whether the user's window is at the top level (no session frame, no
     /// fallback entry): `hew.view.exit` has nothing to pop then.
     pub at_top_level: bool,
+    /// The host-lifetime id (`doc_N`) of the document this window shows.
+    pub document_id: String,
+    /// The name the app last reported for the document (`document_opened`'s
+    /// `title`: the file name with extension, or "Untitled").
+    pub title: String,
+    /// The file the document was last opened from or saved to.
+    pub path: Option<String>,
 }
 
 /// Builds the `host_capability_missing` refusal every method below
@@ -497,6 +504,19 @@ fn export_refusal(e: mesh_export::ExportError) -> Refusal {
 }
 
 impl Host for LiveHost {
+    /// The one document this window shows. A plugin-bound grant keeps only
+    /// the entry whose `id` is its bound document and drops `path` without
+    /// `documents.save` (`Grant::filter_documents`).
+    fn documents(&self, doc: &kernel::Document) -> Vec<serde_json::Value> {
+        vec![serde_json::json!({
+            "id": self.document_id,
+            "title": self.title,
+            "path": self.path,
+            "dirty": !doc.at_saved_mark(),
+            "document_id": doc.document_id(),
+        })]
+    }
+
     fn new_document(&mut self, _doc: &mut kernel::Document) -> Result<(), Refusal> {
         Err(refuse(
             "create a new document",

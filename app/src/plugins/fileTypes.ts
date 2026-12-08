@@ -32,6 +32,25 @@ export interface OpenFilesRequest {
 
 export type OpenFilesAnswer = { cancelled: true } | { cancelled: false; files: { name: string; bytes: ArrayBuffer }[] }
 
+/** A PDF a plugin made, for the person to see. */
+export interface ViewPdfRequest {
+  plugin: string
+  /** The panel's title, which names the plugin. */
+  title: string
+  /** Cleaned and ending in `.pdf` (`fileRules.withPdfExtension`). */
+  name: string
+  /** Checked by the host to start with `%PDF-` and to be at most 64 MiB. */
+  bytes: ArrayBuffer
+}
+
+/** `cancelled` is true only when the person dismissed a save panel. */
+export interface ViewPdfAnswer {
+  cancelled: boolean
+  /** Desktop: the PDF was saved here, but no program could open it. The
+   *  host tells the person; the plugin is never given it. */
+  unopened?: string
+}
+
 export interface PluginFiles {
   /** Asks the person where to save. `signal` aborts when the host stops
    *  waiting for the answer. */
@@ -45,6 +64,11 @@ export interface PluginFiles {
    *  named `files_too_many`, `files_too_large` or
    *  `files_extension_refused` for those. */
   open(request: OpenFilesRequest, signal: AbortSignal): Promise<OpenFilesAnswer>
+  /** Hands the PDF to the person: the desktop opens it in their viewer, the
+   *  web shows a save panel (never a tab). Rejects with a `PluginError`
+   *  named `no_user_activation` when the browser wants a fresher click,
+   *  and with `not_a_pdf`, `files_too_large` or `save_failed` otherwise. */
+  viewPdf(request: ViewPdfRequest, signal: AbortSignal): Promise<ViewPdfAnswer>
 }
 
 export interface PluginClipboard {

@@ -1084,6 +1084,10 @@ msgstr ""
 msgid "{rejectedCap} runs along this edge — lock {first} or {second} instead."
 msgstr ""
 
+#: src/print/usePrintController.ts
+msgid "{remainingPages, plural, one {# page} other {# pages}}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{removed, plural, one {Removed # zero-area face.} other {Removed # zero-area faces.}}"
 msgstr ""
@@ -2794,6 +2798,10 @@ msgstr ""
 msgid "Close every opening with a flat face"
 msgstr ""
 
+#: src/shop/ListSheet.tsx
+msgid "Close list"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "close openings"
 msgstr ""
@@ -4092,6 +4100,10 @@ msgstr ""
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
 msgid "Drawing Axes"
+msgstr ""
+
+#: src/print/ExtraPageRows.tsx
+msgid "Drawing pages"
 msgstr ""
 
 #: src/panels/DocumentTree.tsx
@@ -5533,6 +5545,7 @@ msgstr ""
 msgid "Hide"
 msgstr ""
 
+#: src/shop/ListSheet.tsx
 #: src/shop/PartsSheet.tsx
 msgid "Hide {rowLabel}"
 msgstr ""
@@ -6957,6 +6970,10 @@ msgstr ""
 msgid "molding"
 msgstr ""
 
+#: src/panels/PrintDialog.tsx
+msgid "More pages"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "more room"
 msgstr ""
@@ -7506,6 +7523,10 @@ msgstr ""
 #: src/App.tsx
 #: src/tools/TextPlaceTool.ts
 msgid "Nothing to place — the text has no visible strokes at this size."
+msgstr ""
+
+#: src/print/usePrintController.ts
+msgid "Nothing to print"
 msgstr ""
 
 #: src/App.tsx
@@ -8153,6 +8174,7 @@ msgid "Page"
 msgstr ""
 
 #: src/print/furniture.ts
+#: src/print/usePrintController.ts
 msgid "Page {pageNumber} of {total}"
 msgstr ""
 
@@ -10230,6 +10252,7 @@ msgstr ""
 msgid "Show"
 msgstr ""
 
+#: src/shop/ListSheet.tsx
 #: src/shop/PartsSheet.tsx
 msgid "Show {rowLabel}"
 msgstr ""

@@ -1,0 +1,98 @@
+{
+  "manifest": 1,
+  "id": "com.example.shapes",
+  "name": "Shapes",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "contributes": {
+    "commands": [
+      {
+        "id": "print.count",
+        "class": "read_only",
+        "summary": "Counts the pages this plugin prints."
+      },
+      {
+        "id": "print.page",
+        "class": "read_only",
+        "summary": "Draws one page this plugin prints."
+      },
+      {
+        "id": "sheet.rows",
+        "class": "read_only",
+        "summary": "Lists the rows of the sheet."
+      },
+      {
+        "id": "sheet.tap",
+        "class": "read_only",
+        "summary": "Handles a tap on a sheet row."
+      }
+    ],
+    "printPages": [
+      {
+        "id": "labels",
+        "label": {
+          "en": "Labels",
+          "fr": "Étiquettes"
+        },
+        "count": "print.count",
+        "page": "print.page",
+        "area": "paper",
+        "options": [
+          {
+            "id": "show-grid",
+            "kind": "check",
+            "label": "Show grid",
+            "default": true
+          },
+          {
+            "id": "prefix",
+            "kind": "text",
+            "label": "Prefix",
+            "default": "SKU-"
+          },
+          {
+            "id": "copies",
+            "kind": "number",
+            "label": {
+              "en": "Copies",
+              "fr": "Copies"
+            },
+            "default": 2,
+            "min": 1,
+            "max": 10,
+            "step": 1
+          },
+          {
+            "id": "gap",
+            "kind": "length",
+            "label": "Gap",
+            "default": 0.005,
+            "min": 0,
+            "max": 0.1,
+            "step": 0.001
+          },
+          {
+            "id": "paper-size",
+            "kind": "select",
+            "label": "Paper",
+            "default": "a4",
+            "choices": [
+              {
+                "value": "a4",
+                "label": "A4"
+              },
+              {
+                "value": "letter",
+                "label": {
+                  "en": "Letter",
+                  "fr": "Lettre"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

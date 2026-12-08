@@ -1,0 +1,88 @@
+{
+  "manifest": 1,
+  "id": "com.example.shapes",
+  "name": "Shapes",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "contributes": {
+    "commands": [
+      {
+        "id": "print.count",
+        "class": "read_only",
+        "summary": "Counts the pages this plugin prints."
+      },
+      {
+        "id": "print.page",
+        "class": "read_only",
+        "summary": "Draws one page this plugin prints."
+      },
+      {
+        "id": "sheet.rows",
+        "class": "read_only",
+        "summary": "Lists the rows of the sheet."
+      },
+      {
+        "id": "sheet.tap",
+        "class": "read_only",
+        "summary": "Handles a tap on a sheet row."
+      }
+    ],
+    "printPages": [
+      {
+        "id": "Bad_ID",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      },
+      {
+        "id": "page-2",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      },
+      {
+        "id": "page-3",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      },
+      {
+        "id": "page-4",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      },
+      {
+        "id": "page-5",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      },
+      {
+        "id": "page-6",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      },
+      {
+        "id": "page-7",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      },
+      {
+        "id": "page-8",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      },
+      {
+        "id": "page-9",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      }
+    ]
+  }
+}

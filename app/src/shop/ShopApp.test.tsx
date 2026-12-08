@@ -2405,3 +2405,409 @@ describe('ShopApp — a plugin’s toasts', () => {
   })
 })
 
+
+// ---------------------------------------------------------------------------
+// Plugin lists (M5 D44 to D47; work package W7). The host hands Shop a
+// `PluginSheetStore` through `onPluginSheets` (like `onPluginUi`; `null` on
+// teardown). `ShopApp` puts the store's `menuRows()` into the document menu's
+// `extraRows` before the plugin `shop.document` items, sends a `sheet:` id to
+// `store.open`, keeps the open sheet's id in its own state, and draws
+// `PluginListSheet` (`plugins/PluginListSheet.test.tsx`) where it draws
+// `PartsSheet`, in both orientations. The store itself is the fake below.
+// ---------------------------------------------------------------------------
+describe('ShopApp — plugin lists', () => {
+  const SHEET_ID = 'sheet:com.example.parts:list'
+  const OTHER_SHEET_ID = 'sheet:com.example.parts:plain'
+  const sheet = (over: Record<string, unknown> = {}) => ({
+    id: SHEET_ID,
+    title: 'Label list',
+    pluginName: 'Part Labels',
+    peek: '2 rows',
+    state: 'ready' as const,
+    message: null,
+    sections: [
+      {
+        id: 's1',
+        title: 'Parts',
+        rows: [
+          { id: 'r1', label: 'Left side', detail: '400 mm', qty: null, node: { kind: 'object' as const, id: 7n } },
+          { id: 'r2', label: 'Tapped 2 times', detail: '', qty: null, node: null },
+        ],
+      },
+    ],
+    ...over,
+  })
+  const menuRow = (id: string, over: Record<string, unknown> = {}) => ({ id, text: id === SHEET_ID ? 'Label list (Part Labels)' : 'Plain list (Part Labels)', disabled: false, title: null as string | null, ...over })
+
+  let current: ReturnType<typeof sheet> | null
+  let menu: ReturnType<typeof menuRow>[]
+  let subs: Set<() => void>
+  let store: {
+    subscribe: ReturnType<typeof vi.fn>
+    menuRows: ReturnType<typeof vi.fn>
+    open: ReturnType<typeof vi.fn>
+    close: ReturnType<typeof vi.fn>
+    current: ReturnType<typeof vi.fn>
+    rowTapped: ReturnType<typeof vi.fn>
+  }
+  let handed: boolean
+  let contributions: ContributionStore
+  let runAction: ReturnType<typeof vi.fn<(plugin: string, action: string, when: unknown) => Promise<'ran'>>>
+
+  const notify = () => act(() => [...subs].forEach((f) => f()))
+
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    current = null
+    menu = [menuRow(SHEET_ID), menuRow(OTHER_SHEET_ID)]
+    subs = new Set()
+    handed = false
+    contributions = createContributionStore()
+    runAction = vi.fn(async () => 'ran' as const)
+    store = {
+      subscribe: vi.fn((fn: () => void) => {
+        subs.add(fn)
+        return () => subs.delete(fn)
+      }),
+      menuRows: vi.fn(() => menu),
+      open: vi.fn((id: string) => {
+        current = id === SHEET_ID ? sheet() : id === OTHER_SHEET_ID ? sheet({ id: OTHER_SHEET_ID, title: 'Plain list' }) : null
+        subs.forEach((f) => f())
+      }),
+      close: vi.fn(() => {
+        current = null
+        subs.forEach((f) => f())
+      }),
+      current: vi.fn(() => current),
+      rowTapped: vi.fn(),
+    }
+    pluginHostControl.enabled = true
+    pluginHostControl.gateOff = false
+    pluginHostControl.load = () =>
+      Promise.resolve((opts: unknown) => {
+        const o = opts as { onPluginSheets?(s: unknown): void; onPluginUi?(ui: unknown): void }
+        handed = true
+        o.onPluginSheets?.(store)
+        o.onPluginUi?.(createPluginUi({ store: contributions, host: { runAction } }) as never)
+        return () => {
+          o.onPluginSheets?.(null)
+          o.onPluginUi?.(null)
+        }
+      })
+  })
+  afterEach(() => {
+    pluginHostControl.enabled = false
+    pluginHostControl.gateOff = false
+    pluginHostControl.load = null
+  })
+
+  async function withDocument() {
+    fixture.objects = [7n]
+    fixture.objectName = { '7': 'Left side part' }
+    fixture.objectMesh['7'] = new Float32Array([0, 0, 0, 1, 1, 1])
+    const api = await renderAndOpenWithFixture()
+    await waitFor(() => expect(handed).toBe(true))
+    return api
+  }
+  const openMenu = () => fireEvent.click(screen.getByLabelText(/^document menu/i))
+  const menuButton = (text: string) => screen.getByText(text).closest('button')!
+  const chooseSheet = (text = 'Label list (Part Labels)') => {
+    openMenu()
+    fireEvent.click(menuButton(text))
+  }
+
+  describe('the document menu (D45)', () => {
+    it('has a row per sheet, "<title> (<plugin name>)", once a document is open', async () => {
+      await withDocument()
+      openMenu()
+      expect(menuButton('Label list (Part Labels)')).not.toBeDisabled()
+      expect(menuButton('Plain list (Part Labels)')).not.toBeDisabled()
+    })
+
+    it('has none with no document open (the Print row\'s rule)', async () => {
+      await renderAndLoad()
+      await waitFor(() => expect(handed).toBe(true))
+      openMenu()
+      expect(screen.queryByText('Label list (Part Labels)')).toBeNull()
+      expect(screen.queryByText('Plain list (Part Labels)')).toBeNull()
+    })
+
+    it('has none when no store was handed over (a production build, or the plugins switch off)', async () => {
+      pluginHostControl.enabled = false
+      fixture.objects = [7n]
+      await renderAndOpenWithFixture()
+      expect(handed).toBe(false)
+      openMenu()
+      expect(screen.queryByText('Label list (Part Labels)')).toBeNull()
+    })
+
+    it('draws a disabled row for a stopped plugin, with its title', async () => {
+      menu = [menuRow(SHEET_ID, { disabled: true, title: 'This plugin stopped working' })]
+      await withDocument()
+      openMenu()
+      const button = menuButton('Label list (Part Labels)')
+      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute('title', 'This plugin stopped working')
+      fireEvent.click(button)
+      expect(store.open).not.toHaveBeenCalled()
+    })
+
+    it('draws again when the store says the rows changed', async () => {
+      await withDocument()
+      menu = [menuRow(SHEET_ID, { disabled: true, title: 'This plugin stopped working' })]
+      notify()
+      openMenu()
+      expect(menuButton('Label list (Part Labels)')).toBeDisabled()
+      expect(screen.queryByText('Plain list (Part Labels)')).toBeNull()
+    })
+
+    it('puts them before the plugin shop.document items', async () => {
+      await withDocument()
+      act(() =>
+        contributions.publish({
+          names: new Map([['com.example.menus', 'Example Menus']]),
+          plugins: [
+            {
+              id: 'com.example.menus',
+              state: 'enabled',
+              blocked: null,
+              icons: new Map(),
+              manifest: {
+                id: 'com.example.menus',
+                name: 'Example Menus',
+                version: '1.0.0',
+                contributes: { commands: [{ id: 'read', class: 'read_only', summary: 'Reads.' }], actions: [{ id: 'info', label: 'Wombat info', command: 'read' }], menus: { 'shop.document': ['info'] } },
+              },
+            },
+          ],
+        } as never),
+      )
+      openMenu()
+      const sheetRow = menuButton('Label list (Part Labels)')
+      const itemRow = menuButton('Wombat info')
+      expect(sheetRow.compareDocumentPosition(itemRow) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+      expect(menuButton('Plain list (Part Labels)').compareDocumentPosition(itemRow) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    })
+  })
+
+  describe('opening, replacing and closing', () => {
+    it('choosing a row sends its id to store.open, closes the menu and shows the plugin sheet in place of the Parts sheet', async () => {
+      await withDocument()
+      expect(screen.getByTestId('parts-sheet')).toBeInTheDocument()
+      chooseSheet()
+      expect(store.open).toHaveBeenCalledTimes(1)
+      expect(store.open).toHaveBeenCalledWith(SHEET_ID)
+      expect(screen.queryByTestId('shop-document-panel')).toBeNull()
+      expect(screen.getByTestId('plugin-sheet')).toBeInTheDocument()
+      expect(screen.queryByTestId('parts-sheet')).toBeNull()
+      expect(within(screen.getByTestId('plugin-sheet')).getByText('Label list')).toBeInTheDocument()
+    })
+
+    it('opens at the half detent', async () => {
+      await withDocument()
+      chooseSheet()
+      expect(screen.getByTestId('plugin-sheet').style.height).not.toBe('64px')
+    })
+
+    it('choosing another sheet replaces it', async () => {
+      await withDocument()
+      chooseSheet()
+      chooseSheet('Plain list (Part Labels)')
+      expect(store.open).toHaveBeenLastCalledWith(OTHER_SHEET_ID)
+      expect(within(screen.getByTestId('plugin-sheet')).getByText('Plain list')).toBeInTheDocument()
+      expect(screen.getAllByTestId('plugin-sheet')).toHaveLength(1)
+    })
+
+    it('choosing the row of the sheet that is open closes the menu and changes nothing', async () => {
+      await withDocument()
+      chooseSheet()
+      const before = screen.getByTestId('plugin-sheet')
+      chooseSheet()
+      expect(store.open).toHaveBeenCalledTimes(1)
+      expect(store.close).not.toHaveBeenCalled()
+      expect(screen.queryByTestId('shop-document-panel')).toBeNull()
+      expect(screen.getByTestId('plugin-sheet')).toBe(before)
+    })
+
+    it('the close button calls store.close and the Parts sheet returns', async () => {
+      await withDocument()
+      chooseSheet()
+      fireEvent.click(screen.getByRole('button', { name: 'Close list' }))
+      expect(store.close).toHaveBeenCalledTimes(1)
+      expect(screen.queryByTestId('plugin-sheet')).toBeNull()
+      expect(screen.getByTestId('parts-sheet')).toBeInTheDocument()
+    })
+
+    it('the Parts sheet\'s detent is untouched by a plugin sheet: it returns as it was left', async () => {
+      await withDocument()
+      dragSheetHandle(-300)
+      const left = sheetHeightStyle()
+      expect(left).not.toBe('64px')
+      chooseSheet()
+      fireEvent.click(screen.getByRole('button', { name: 'Close list' }))
+      expect(sheetHeightStyle()).toBe(left)
+    })
+
+    it('the plugin sheet has its own detent, half on each open', async () => {
+      const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 800 })
+      try {
+        await detentCase()
+      } finally {
+        if (real) Object.defineProperty(HTMLElement.prototype, 'clientHeight', real)
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight
+      }
+    })
+
+    async function detentCase() {
+      await withDocument()
+      chooseSheet()
+      const half = screen.getByTestId('plugin-sheet').style.height
+      const handle = screen.getByTestId('plugin-sheet-handle')
+      fireEvent.pointerDown(handle, { clientY: 400, pointerId: 1 })
+      fireEvent.pointerMove(handle, { clientY: 100, pointerId: 1 })
+      fireEvent.pointerUp(handle, { clientY: 100, pointerId: 1 })
+      expect(screen.getByTestId('plugin-sheet').style.height).not.toBe(half)
+      fireEvent.click(screen.getByRole('button', { name: 'Close list' }))
+      chooseSheet()
+      expect(screen.getByTestId('plugin-sheet').style.height).toBe(half)
+    }
+
+    it('survives the change between portrait and landscape, still open and at its detent', async () => {
+      await withDocument()
+      chooseSheet()
+      const height = screen.getByTestId('plugin-sheet').style.height
+      stubWindowSize(844, 390)
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(screen.getByTestId('plugin-sheet')).toBeInTheDocument()
+      expect(screen.queryByTestId('parts-sheet')).toBeNull()
+      expect(within(screen.getByTestId('plugin-sheet')).getByText('Label list')).toBeInTheDocument()
+      expect(screen.getByTestId('plugin-sheet').style.height).toBe(height)
+      expect(store.open).toHaveBeenCalledTimes(1)
+      stubWindowSize(390, 844)
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(screen.getByTestId('plugin-sheet')).toBeInTheDocument()
+    })
+
+    it('is drawn in the landscape bottom sheet too when opened there', async () => {
+      stubWindowSize(844, 390)
+      await withDocument()
+      chooseSheet()
+      expect(screen.getByTestId('plugin-sheet')).toBeInTheDocument()
+      expect(screen.queryByTestId('parts-sheet')).toBeNull()
+    })
+
+    it('closes when another document opens, and the Parts sheet returns', async () => {
+      await withDocument()
+      chooseSheet()
+      expect(screen.getByTestId('plugin-sheet')).toBeInTheDocument()
+      openMenu()
+      fireEvent.click(screen.getByRole('button', { name: /^open…$/i }))
+      await waitFor(() => expect(store.close).toHaveBeenCalled())
+      await waitFor(() => expect(screen.queryByTestId('plugin-sheet')).toBeNull())
+      expect(screen.getByTestId('parts-sheet')).toBeInTheDocument()
+    })
+
+    it('closes when the store says its sheet is gone (its plugin was removed)', async () => {
+      await withDocument()
+      chooseSheet()
+      current = null
+      notify()
+      expect(screen.queryByTestId('plugin-sheet')).toBeNull()
+      expect(screen.getByTestId('parts-sheet')).toBeInTheDocument()
+    })
+
+    it('draws what the store says each time it changes: stopped, then ready again', async () => {
+      await withDocument()
+      chooseSheet()
+      current = sheet({ state: 'stopped', message: 'Part Labels could not make this list', sections: [], peek: '' })
+      notify()
+      expect(screen.getByText('Part Labels could not make this list')).toBeInTheDocument()
+      expect(screen.queryByText('Left side')).toBeNull()
+      current = sheet()
+      notify()
+      expect(screen.getByText('Left side')).toBeInTheDocument()
+    })
+  })
+
+  describe('rows', () => {
+    it('an entity row tap selects its part and zooms to it, as a Parts row does; the store hears nothing', async () => {
+      const api = await withDocument()
+      chooseSheet()
+      const row = screen.getByTestId('plugin-sheet-row-r1')
+      fireEvent.pointerDown(row, { clientX: 10, clientY: 10 })
+      fireEvent.pointerUp(row, { clientX: 10, clientY: 10 })
+      await waitFor(() => expect(latestViewportProps().selectedIds).toEqual([{ kind: 'object', id: 7n }]))
+      expect(api.zoomToWorldBounds).toHaveBeenCalledWith([0, 0, 0], [1, 1, 1])
+      expect(store.rowTapped).not.toHaveBeenCalled()
+    })
+
+    it('a plain row tap goes to store.rowTapped with the row id and selects nothing', async () => {
+      await withDocument()
+      chooseSheet()
+      const row = screen.getByTestId('plugin-sheet-row-r2')
+      fireEvent.pointerDown(row, { clientX: 10, clientY: 10 })
+      fireEvent.pointerUp(row, { clientX: 10, clientY: 10 })
+      expect(store.rowTapped).toHaveBeenCalledTimes(1)
+      expect(store.rowTapped).toHaveBeenCalledWith('r2')
+      expect(latestViewportProps().selectedIds ?? []).toEqual([])
+    })
+
+    it('a long press on an entity row isolates its part, with the fade; the store hears nothing', async () => {
+      const api = await withDocument()
+      chooseSheet()
+      const row = screen.getByTestId('plugin-sheet-row-r1')
+      fireEvent.pointerDown(row, { clientX: 10, clientY: 10 })
+      await new Promise((resolve) => setTimeout(resolve, LONG_PRESS_MS + 50))
+      fireEvent.pointerUp(row, { clientX: 10, clientY: 10 })
+      await waitFor(() => {
+        const lastCall = api.setHidden.mock.calls[api.setHidden.mock.calls.length - 1]
+        expect(lastCall[2]).toEqual({ fadeMs: 240 })
+      })
+      expect(store.rowTapped).not.toHaveBeenCalled()
+      expect(latestViewportProps().selectedIds ?? []).toEqual([])
+    })
+
+    it('the eye hides the part, and the Parts sheet shows it hidden after the plugin sheet closes (one hiddenKeys)', async () => {
+      await withDocument()
+      chooseSheet()
+      const eye = within(screen.getByTestId('plugin-sheet-row-r1')).getByRole('button', { name: 'Hide Left side' })
+      fireEvent.click(eye)
+      expect(within(screen.getByTestId('plugin-sheet-row-r1')).getByRole('button', { name: 'Show Left side' })).toBeInTheDocument()
+      expect(screen.getByTestId('plugin-sheet-row-r1').style.opacity).toBe('0.42')
+      fireEvent.click(screen.getByRole('button', { name: 'Close list' }))
+      expect(screen.getByRole('button', { name: 'Show Left side part' })).toBeInTheDocument()
+    })
+
+    it('the eye follows a part hidden by the Parts sheet earlier', async () => {
+      await withDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Hide Left side part' }))
+      chooseSheet()
+      expect(within(screen.getByTestId('plugin-sheet-row-r1')).getByRole('button', { name: 'Show Left side' })).toBeInTheDocument()
+      expect(screen.getByTestId('plugin-sheet-row-r1').style.opacity).toBe('0.42')
+    })
+
+    it('a plain row has no eye', async () => {
+      await withDocument()
+      chooseSheet()
+      expect(within(screen.getByTestId('plugin-sheet-row-r2')).queryByRole('button')).toBeNull()
+    })
+
+    it('isolation stays when the sheet closes', async () => {
+      const api = await withDocument()
+      chooseSheet()
+      const row = screen.getByTestId('plugin-sheet-row-r1')
+      fireEvent.pointerDown(row, { clientX: 10, clientY: 10 })
+      await new Promise((resolve) => setTimeout(resolve, LONG_PRESS_MS + 50))
+      fireEvent.pointerUp(row, { clientX: 10, clientY: 10 })
+      await waitFor(() => expect(api.setHidden).toHaveBeenCalled())
+      const calls = api.setHidden.mock.calls.length
+      fireEvent.click(screen.getByRole('button', { name: 'Close list' }))
+      expect(api.setHidden.mock.calls).toHaveLength(calls)
+    })
+  })
+})

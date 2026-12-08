@@ -1084,6 +1084,10 @@ msgstr "{rejectedCap} runs along this edge — lock {first} instead."
 msgid "{rejectedCap} runs along this edge — lock {first} or {second} instead."
 msgstr "{rejectedCap} runs along this edge — lock {first} or {second} instead."
 
+#: src/print/usePrintController.ts
+msgid "{remainingPages, plural, one {# page} other {# pages}}"
+msgstr "{remainingPages, plural, one {# page} other {# pages}}"
+
 #: src/health/healthCopy.ts
 msgid "{removed, plural, one {Removed # zero-area face.} other {Removed # zero-area faces.}}"
 msgstr "{removed, plural, one {Removed # zero-area face.} other {Removed # zero-area faces.}}"
@@ -2794,6 +2798,10 @@ msgstr "Close all"
 msgid "Close every opening with a flat face"
 msgstr "Close every opening with a flat face"
 
+#: src/shop/ListSheet.tsx
+msgid "Close list"
+msgstr "Close list"
+
 #: src/palette/registry.ts
 msgid "close openings"
 msgstr "close openings"
@@ -4097,6 +4105,10 @@ msgstr "drawing axes"
 #: src/tools/toolRegistry.ts
 msgid "Drawing Axes"
 msgstr "Drawing Axes"
+
+#: src/print/ExtraPageRows.tsx
+msgid "Drawing pages"
+msgstr "Drawing pages"
 
 #: src/panels/DocumentTree.tsx
 msgid "Drop onto a group row, or onto Model to move to the top level — not into itself or its own member."
@@ -5539,6 +5551,7 @@ msgstr "Hidden objects"
 msgid "Hide"
 msgstr "Hide"
 
+#: src/shop/ListSheet.tsx
 #: src/shop/PartsSheet.tsx
 msgid "Hide {rowLabel}"
 msgstr "Hide {rowLabel}"
@@ -6963,6 +6976,10 @@ msgstr "Modify"
 msgid "molding"
 msgstr "molding"
 
+#: src/panels/PrintDialog.tsx
+msgid "More pages"
+msgstr "More pages"
+
 #: src/palette/registry.ts
 msgid "more room"
 msgstr "more room"
@@ -7513,6 +7530,10 @@ msgstr "Nothing to mend here."
 #: src/tools/TextPlaceTool.ts
 msgid "Nothing to place — the text has no visible strokes at this size."
 msgstr "Nothing to place — the text has no visible strokes at this size."
+
+#: src/print/usePrintController.ts
+msgid "Nothing to print"
+msgstr "Nothing to print"
 
 #: src/App.tsx
 msgid "Nothing to purge."
@@ -8159,6 +8180,7 @@ msgid "Page"
 msgstr "Page"
 
 #: src/print/furniture.ts
+#: src/print/usePrintController.ts
 msgid "Page {pageNumber} of {total}"
 msgstr "Page {pageNumber} of {total}"
 
@@ -10236,6 +10258,7 @@ msgstr "Shop Mode can only open .hew and .skp files — use the full editor to i
 msgid "Show"
 msgstr "Show"
 
+#: src/shop/ListSheet.tsx
 #: src/shop/PartsSheet.tsx
 msgid "Show {rowLabel}"
 msgstr "Show {rowLabel}"

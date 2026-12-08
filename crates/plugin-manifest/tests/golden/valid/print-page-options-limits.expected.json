@@ -1,0 +1,231 @@
+{
+  "activation": [
+    "on_command",
+    "on_tool",
+    "on_surface_open",
+    "on_event",
+    "on_document_has_namespace"
+  ],
+  "activationReason": null,
+  "agent": null,
+  "api": 1,
+  "author": null,
+  "contributes": {
+    "actions": [],
+    "commands": [
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.count",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Counts the pages this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.page",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Draws one page this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.rows",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Lists the rows of the sheet.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.tap",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Handles a tap on a sheet row.",
+        "timeout_ms": 50000
+      }
+    ],
+    "dialogSlots": null,
+    "events": null,
+    "exportFormats": [],
+    "hud": null,
+    "importFormats": [],
+    "menus": {},
+    "panels": null,
+    "presave": false,
+    "printPages": [
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "options",
+        "label": "Options",
+        "options": [
+          {
+            "choices": [],
+            "default": false,
+            "id": "check-1",
+            "kind": "check",
+            "label": "Check 1",
+            "max": null,
+            "min": null,
+            "step": null
+          },
+          {
+            "choices": [],
+            "default": true,
+            "id": "check-2",
+            "kind": "check",
+            "label": "Check 2",
+            "max": null,
+            "min": null,
+            "step": null
+          },
+          {
+            "choices": [],
+            "default": null,
+            "id": "check-3",
+            "kind": "check",
+            "label": "Check 3",
+            "max": null,
+            "min": null,
+            "step": null
+          },
+          {
+            "choices": [],
+            "default": null,
+            "id": "check-4",
+            "kind": "check",
+            "label": "Check 4",
+            "max": null,
+            "min": null,
+            "step": null
+          },
+          {
+            "choices": [],
+            "default": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "id": "text-1",
+            "kind": "text",
+            "label": "Text 1",
+            "max": null,
+            "min": null,
+            "step": null
+          },
+          {
+            "choices": [],
+            "default": 5,
+            "id": "number-1",
+            "kind": "number",
+            "label": "Number 1",
+            "max": 10.0,
+            "min": 0.0,
+            "step": 1.0
+          },
+          {
+            "choices": [],
+            "default": 0.25,
+            "id": "length-1",
+            "kind": "length",
+            "label": "Length 1",
+            "max": 1.0,
+            "min": 0.0,
+            "step": 0.25
+          },
+          {
+            "choices": [
+              {
+                "label": "One",
+                "value": "one"
+              },
+              {
+                "label": "Two",
+                "value": "two"
+              }
+            ],
+            "default": "one",
+            "id": "select-1",
+            "kind": "select",
+            "label": "Select 1",
+            "max": null,
+            "min": null,
+            "step": null
+          }
+        ],
+        "page": "print.page"
+      }
+    ],
+    "settings": null,
+    "sheets": [],
+    "toolbars": [],
+    "tools": null,
+    "viewportSurfaces": null,
+    "windows": []
+  },
+  "data": {
+    "migrate": null,
+    "version": 1
+  },
+  "description": null,
+  "hew": null,
+  "homepage": null,
+  "icon": null,
+  "id": "com.example.shapes",
+  "license": null,
+  "locales": null,
+  "main": "main.js",
+  "manifest": 1,
+  "name": "Shapes",
+  "optionalPermissions": [],
+  "permissions": [],
+  "requires": [],
+  "source": null,
+  "version": "1.0.0"
+}

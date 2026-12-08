@@ -71,6 +71,23 @@ export interface HewUnits {
 /** What `hew` is in a plugin window's page. The page also has the
  *  `<hew-button>`, `<hew-field>` and `<hew-length-field>` elements and the
  *  `--hew-*` theme tokens. */
+/** The plugin's own languages: the tags of its catalogs that speak, and the
+ *  messages of them. */
+export interface HewI18n {
+  /** The first tag of the chain, or null while it is empty. */
+  readonly locale: string | null
+  readonly chain: string[]
+  /** The message under `key`, with ICU MessageFormat applied to `vars`; the
+   *  key itself when no catalog has it or the message does not format.
+   *  Never throws. */
+  t(key: string, vars?: Record<string, string | number>): string
+  /** Keeps `tag` as this plugin's language, first in its chain; `null`
+   *  clears it. Rejects for a tag that is not well formed. */
+  setLocale(tag: string | null): Promise<void>
+  /** Calls `fn` after the chain or the messages change. */
+  onChange(fn: () => void): () => void
+}
+
 export interface PageHew {
   readonly plugin: { id: string; version: string }
   readonly window: { id: string; readonly params: unknown; onParams(fn: (params: unknown) => void): () => void }
@@ -80,6 +97,9 @@ export interface PageHew {
     on(event: string, fn: (data: any) => void): () => void
   }
   readonly units: HewUnits
+  readonly i18n: HewI18n
+  /** The same function as `i18n.t`. */
+  readonly t: HewI18n['t']
   readonly theme: 'light' | 'dark'
   onThemeChange(fn: (theme: 'light' | 'dark') => void): () => void
 }
@@ -89,7 +109,11 @@ export interface Hew {
    *  theme; `plugin`, `locale` and `theme` are null before it says hello. */
   readonly ready: Promise<void>
   readonly plugin: PluginInfo | null
+  /** Hew's own language. The plugin's languages are `i18n`. */
   readonly locale: string | null
+  readonly i18n: HewI18n
+  /** The same function as `i18n.t`. */
+  readonly t: HewI18n['t']
   readonly theme: 'light' | 'dark' | null
   onThemeChange(fn: (theme: 'light' | 'dark') => void): () => void
   readonly units: HewUnits
@@ -151,6 +175,13 @@ export interface Hew {
       formats: string[]
       multiple?: boolean
     }): Promise<{ cancelled: true } | { cancelled: false; files: { name: string; format_id: string; bytes: ArrayBuffer }[] }>
+    /** Hands a PDF to the person, at most 64 MiB, only right after they act
+     *  in the plugin. The bytes must start with `%PDF-`; the name is
+     *  cleaned and given the .pdf extension. On the desktop it opens in
+     *  their PDF viewer and answers `{}`; on the web a save panel appears,
+     *  and a cancel answers `{ cancelled: true }`. An `ArrayBuffer` is
+     *  moved to Hew; a view's bytes are copied. */
+    viewPdf(opts: { bytes: ArrayBuffer | ArrayBufferView; name: string }): Promise<{} | { cancelled: true }>
   }
   /** The clipboard's text (`clipboard` permission), at most 1 MiB.
    *  `readText` works only right after the person acts in the plugin. */

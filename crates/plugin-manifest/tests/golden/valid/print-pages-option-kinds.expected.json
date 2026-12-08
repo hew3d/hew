@@ -1,0 +1,210 @@
+{
+  "activation": [
+    "on_command",
+    "on_tool",
+    "on_surface_open",
+    "on_event",
+    "on_document_has_namespace"
+  ],
+  "activationReason": null,
+  "agent": null,
+  "api": 1,
+  "author": null,
+  "contributes": {
+    "actions": [],
+    "commands": [
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.count",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Counts the pages this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.page",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Draws one page this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.rows",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Lists the rows of the sheet.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.tap",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Handles a tap on a sheet row.",
+        "timeout_ms": 50000
+      }
+    ],
+    "dialogSlots": null,
+    "events": null,
+    "exportFormats": [],
+    "hud": null,
+    "importFormats": [],
+    "menus": {},
+    "panels": null,
+    "presave": false,
+    "printPages": [
+      {
+        "area": "paper",
+        "count": "print.count",
+        "id": "labels",
+        "label": {
+          "en": "Labels",
+          "fr": "Étiquettes"
+        },
+        "options": [
+          {
+            "choices": [],
+            "default": true,
+            "id": "show-grid",
+            "kind": "check",
+            "label": "Show grid",
+            "max": null,
+            "min": null,
+            "step": null
+          },
+          {
+            "choices": [],
+            "default": "SKU-",
+            "id": "prefix",
+            "kind": "text",
+            "label": "Prefix",
+            "max": null,
+            "min": null,
+            "step": null
+          },
+          {
+            "choices": [],
+            "default": 2,
+            "id": "copies",
+            "kind": "number",
+            "label": {
+              "en": "Copies",
+              "fr": "Copies"
+            },
+            "max": 10.0,
+            "min": 1.0,
+            "step": 1.0
+          },
+          {
+            "choices": [],
+            "default": 0.005,
+            "id": "gap",
+            "kind": "length",
+            "label": "Gap",
+            "max": 0.1,
+            "min": 0.0,
+            "step": 0.001
+          },
+          {
+            "choices": [
+              {
+                "label": "A4",
+                "value": "a4"
+              },
+              {
+                "label": {
+                  "en": "Letter",
+                  "fr": "Lettre"
+                },
+                "value": "letter"
+              }
+            ],
+            "default": "a4",
+            "id": "paper-size",
+            "kind": "select",
+            "label": "Paper",
+            "max": null,
+            "min": null,
+            "step": null
+          }
+        ],
+        "page": "print.page"
+      }
+    ],
+    "settings": null,
+    "sheets": [],
+    "toolbars": [],
+    "tools": null,
+    "viewportSurfaces": null,
+    "windows": []
+  },
+  "data": {
+    "migrate": null,
+    "version": 1
+  },
+  "description": null,
+  "hew": null,
+  "homepage": null,
+  "icon": null,
+  "id": "com.example.shapes",
+  "license": null,
+  "locales": null,
+  "main": "main.js",
+  "manifest": 1,
+  "name": "Shapes",
+  "optionalPermissions": [],
+  "permissions": [],
+  "requires": [],
+  "source": null,
+  "version": "1.0.0"
+}

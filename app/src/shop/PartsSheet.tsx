@@ -25,7 +25,10 @@
  * DRAG/SNAP math itself (`dragHeightPx`, `containerHeightPx`, the pointer
  * handlers below) — only the SETTLED detent value lives one level up.
  *
- * Three detents (`sheetDetents.ts`), driven by a touch drag anywhere in the
+ * The chrome (handle, header row, detents, drag, scroll area, portrait/
+ * landscape placement, `onHeightChange`) lives in `Sheet.tsx`; this file
+ * supplies the Cutlist title, the header chips, the column header and the
+ * rows. Three detents (`sheetDetents.ts`), driven by a touch drag anywhere in the
  * header (handle bar + title row — the design's "whole header remains the
  * drag surface"; the column-header/row list below it is NOT part of the
  * drag zone, its own vertical scroll gesture would fight a drag-anywhere
@@ -54,7 +57,7 @@
  * upward, it owns no hidden-state itself. Tap a row: `onSelectRow`
  * (highlight + zoom). Long-press a row: `onLongPressRow` (isolate).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useLingui } from '@lingui/react/macro'
 import { i18n } from '@lingui/core'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -68,17 +71,12 @@ import {
 import { useLengthDisplay } from '../settings/useLengthDisplay'
 import { nodeKey, type NodeRef } from '../panels/treeModel'
 import { buildPartsSheetSections, totalPartCount, visiblePartCount, type PartsSheetRow, type PartsSheetSection } from './partsSheetModel'
-import { clampDragHeightPx, detentHeightPx, nearestDetent, type SheetDetent } from './sheetDetents'
+import type { SheetDetent } from './sheetDetents'
+import { Sheet } from './Sheet'
 import { colorForTagPath, hexToRgba, UNFILED_TAG_COLOR } from './tagPalette'
 import { ChevronDownIcon, EyeIcon, EyeOffIcon } from './icons'
 import type { ShopOrientation } from './orientation'
-import { LONG_PRESS_MS, LONG_PRESS_SLOP_PX, LANDSCAPE_RAIL_CLEARANCE_CSS } from './ShopApp'
-
-/** Landscape's own cap on the (otherwise full-bleed) sheet width — wide
- *  enough for the metric column layout to keep breathing room, narrow
- *  enough to stay centered over the bottom edge rather than spanning a
- *  wide phone screen edge-to-edge the way portrait's sheet does. */
-const LANDSCAPE_SHEET_MAX_WIDTH_PX = 520
+import { LONG_PRESS_MS, LONG_PRESS_SLOP_PX } from './ShopApp'
 
 export interface PartsSheetProps {
   scene: WasmScene
@@ -141,7 +139,6 @@ export function PartsSheet({
   onHeightChange,
 }: PartsSheetProps) {
   const { t } = useLingui()
-  const isLandscape = orientation === 'landscape'
 
   const sections = useMemo(
     () => buildPartsSheetSections(scene, hiddenKeys, hiddenTagPaths, isolatedNode),
@@ -158,225 +155,67 @@ export function PartsSheet({
   const { format: unit } = useLengthDisplay()
   const metric = LENGTH_SYSTEM_OF[unit] === 'metric'
 
-  // ---------------------------------------------------------------- container height tracking
-  // `sheetDetents.ts`'s half/full fractions need the viewport container's
-  // REAL height in px, reactively (a phone rotation mid-session must
-  // reflow the detents) — a ResizeObserver on the same containerRef
-  // ShopApp already threads through for InspectCard positioning.
-  // window.innerHeight is a reasonable pre-measurement default (avoids a
-  // 0-height flash on first paint); ResizeObserver is absent in some test
-  // runners, guarded rather than assumed.
-  const [containerHeightPx, setContainerHeightPx] = useState(
-    () => containerRef.current?.clientHeight ?? (typeof window === 'undefined' ? 800 : window.innerHeight),
+  const title = (
+    <span style={{ fontFamily: 'var(--font-family-ui)', fontSize: '16px', fontWeight: 600, lineHeight: 1.2, color: 'var(--shop-text)', flexShrink: 0 }}>
+      {t`Cutlist`}
+    </span>
   )
-  useEffect(() => {
-    const el = containerRef.current
-    if (el === null || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver((entries) => {
-      const h = entries[0]?.contentRect.height
-      if (h !== undefined) setContainerHeightPx(h)
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [containerRef])
-
-  // ---------------------------------------------------------------- detent + drag
-  // `detent` itself is the controlled prop above (module doc) — everything
-  // below is the drag-tracking math that eventually calls `onDetentChange`
-  // to settle it.
-  // Non-null only while a handle drag is in progress — tracks the pointer
-  // 1:1; once it settles (pointerup), `detent`'s own CSS-transitioned
-  // height takes back over.
-  const [dragHeightPx, setDragHeightPx] = useState<number | null>(null)
-  const dragStartRef = useRef<{ startY: number; startHeightPx: number } | null>(null)
-
-  const handlePointerDown = useCallback((ev: React.PointerEvent<HTMLDivElement>) => {
-    // Guarded the same way the (now-removed) side sheet tab's own pointerDown
-    // always was: jsdom (this component's unit tests) has no Pointer Capture
-    // API at all, so an unconditional call here would throw before a
-    // synthetic drag ever got the chance to move the sheet.
-    if (typeof ev.currentTarget.setPointerCapture === 'function') {
-      ev.currentTarget.setPointerCapture(ev.pointerId)
-    }
-    const startHeightPx = detentHeightPx(detent, containerHeightPx)
-    dragStartRef.current = { startY: ev.clientY, startHeightPx }
-    setDragHeightPx(startHeightPx)
-  }, [detent, containerHeightPx])
-
-  const handlePointerMove = useCallback((ev: React.PointerEvent<HTMLDivElement>) => {
-    const start = dragStartRef.current
-    if (start === null) return
-    // Dragging UP (clientY decreases) grows the sheet — same sign
-    // convention as an iOS sheet's grab handle.
-    const delta = start.startY - ev.clientY
-    setDragHeightPx(clampDragHeightPx(start.startHeightPx + delta, containerHeightPx))
-  }, [containerHeightPx])
-
-  const endDrag = useCallback(() => {
-    const start = dragStartRef.current
-    if (start === null) return
-    dragStartRef.current = null
-    // Reads `dragHeightPx` directly rather than through `setDragHeightPx`'s
-    // own functional-updater form (the pre-lift version of this function
-    // settled the OLD local `detent` state that way) — `onDetentChange` now
-    // crosses into the PARENT's state, and calling a different component's
-    // setter from inside a `setState` updater is exactly the "Cannot update
-    // a component while rendering a different component" pattern React's
-    // dev mode flags (caught during this fix's own E2E run). `endDrag` only
-    // ever fires from THIS render's own pointerup/pointercancel handlers, so
-    // the closed-over `dragHeightPx` is already current — no updater needed.
-    const finalHeightPx = dragHeightPx ?? detentHeightPx(detent, containerHeightPx)
-    onDetentChange(nearestDetent(finalHeightPx, containerHeightPx))
-    setDragHeightPx(null)
-  }, [dragHeightPx, detent, containerHeightPx, onDetentChange])
-
-  const heightPx = dragHeightPx ?? detentHeightPx(detent, containerHeightPx)
-
-  useEffect(() => {
-    onHeightChange?.(heightPx)
-  }, [heightPx, onHeightChange])
+  const actions = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+      <span style={{
+        fontFamily: 'var(--font-family-ui)', fontSize: '11.5px', fontWeight: 600, whiteSpace: 'nowrap',
+        // --shop-accent-fill, not the mark/wash --shop-accent itself
+        // (tokens.css's own doc comment on it) — this is cream TEXT
+        // on the fill, which needs the ≥4.5:1 darker terracotta.
+        color: 'var(--shop-on-accent)', background: 'var(--shop-accent-fill)', borderRadius: '9px', padding: '7px 11px',
+      }}>
+        {shownLabel}
+      </span>
+      <UnitChip unit={unit} onOpenUnitPicker={onOpenUnitPicker} />
+    </div>
+  )
+  // Column header (design §2): metric only — an imperial format's rows
+  // are stacked instead (each carries its own L/W/H letters inline),
+  // so a fixed-column header above them would describe nothing.
+  const subheader = metric ? (
+    <div style={{
+      display: 'flex', alignItems: 'center', height: '22px', padding: '0 16px', flex: '0 0 auto',
+      fontFamily: 'var(--font-family-mono)', fontSize: '10px', fontWeight: 600, letterSpacing: '0.08em',
+      color: 'var(--shop-text-faint)',
+    }}>
+      <span style={{ flex: 1 }}>{t`PART`}</span>
+      <span style={{ width: '64px', textAlign: 'right', color: 'var(--shop-axis-l)' }}>{t({ context: 'axis', comment: 'One-letter label for the length of a part', message: 'L' })}</span>
+      <span style={{ width: '64px', textAlign: 'right', color: 'var(--shop-axis-w)' }}>{t({ context: 'axis', comment: 'One-letter label for the width of a part', message: 'W' })}</span>
+      <span style={{ width: '64px', textAlign: 'right', color: 'var(--shop-axis-h)' }}>{t({ context: 'axis', comment: 'One-letter label for the height of a part', message: 'H' })}</span>
+      <span aria-hidden="true" style={{ width: '48px', flexShrink: 0 }} />
+    </div>
+  ) : undefined
 
   return (
-    <div
-      data-testid="parts-sheet"
-      style={
-        isLandscape
-          ? {
-              // Self-positioned (unlike portrait's normal-flow root below,
-              // which nests inside ShopApp's fused dock+sheet wrapper) —
-              // landscape has no dock for this to fuse with (module doc:
-              // the rail is a wholly separate object), so this floats on
-              // its own, centered and width-capped over the bottom edge.
-              position: 'absolute', left: '50%', bottom: 0, transform: 'translateX(-50%)', zIndex: 25,
-              // Finding 7 (adversarial review): a flat `- 32px` only ever
-              // budgeted a fixed 16px per side — under a narrow-enough
-              // landscape viewport (~656px and below) the centered sheet's
-              // right edge reached past that into the right rail
-              // (`LANDSCAPE_RAIL_CLEARANCE_CSS` — ShopApp.tsx's own
-              // export). Subtracting that SAME clearance from both sides
-              // keeps the sheet centered while guaranteeing its right edge
-              // never crosses into the rail's own reserved space.
-              width: `min(${LANDSCAPE_SHEET_MAX_WIDTH_PX}px, calc(100% - (2 * ${LANDSCAPE_RAIL_CLEARANCE_CSS})))`,
-              height: `${heightPx}px`,
-              display: 'flex',
-              flexDirection: 'column',
-              background: 'var(--surface-sheet)',
-              borderRadius: '18px 18px 0 0',
-              boxShadow: '0 -10px 34px -12px rgba(27,26,23,.55)',
-              transition: dragHeightPx === null ? 'height 320ms cubic-bezier(.32,.72,.28,1)' : 'none',
-              overflow: 'hidden',
-            }
-          : {
-              // A normal-flow flex child of ShopApp's dock+sheet wrapper
-              // (that wrapper owns the `position:absolute; bottom:0` anchor
-              // and the dock row above this) — NOT self-positioned, so the
-              // charcoal dock and this sheet body read as one continuous
-              // object with the dock riding above whatever height this
-              // settles at (design_handoff_shop_mode/README.md §1
-              // "Workbench dock"). No border/radius of its own — the fused
-              // object's only rounded corners are the dock's top corners.
-              flex: '0 0 auto',
-              width: '100%',
-              height: `${heightPx}px`,
-              display: 'flex',
-              flexDirection: 'column',
-              background: 'var(--surface-sheet)',
-              // Sheet snap timing (Motion summary: "height 320ms
-              // cubic-bezier(.32,.72,.28,1)").
-              transition: dragHeightPx === null ? 'height 320ms cubic-bezier(.32,.72,.28,1)' : 'none',
-              overflow: 'hidden',
-            }
-      }
+    <Sheet
+      testId="parts-sheet"
+      orientation={orientation}
+      containerRef={containerRef}
+      detent={detent}
+      onDetentChange={onDetentChange}
+      onHeightChange={onHeightChange}
+      title={title}
+      actions={actions}
+      subheader={subheader}
     >
-      {/* Header (design §1 "Sheet header"): the drag surface — handle bar +
-          the "Cutlist" title row (pill / unit chip). The column-header and
-          row list below are siblings OUTSIDE this pointer-handling div,
-          matching the prototype's own DOM split (its drag zone likewise
-          stops before the column-header row) — the row list needs its own
-          vertical scroll gesture, which a drag-anywhere handle would fight.
-          touchAction 'none' stops the browser's own scroll/refresh gestures
-          from competing with the pointer drag on a real touchscreen. The
-          unit chip stops propagation on its own pointerDown (EyeToggle's
-          existing precedent) so a tap on it is never also read as the
-          start of a drag. */}
-      <div
-        data-testid="parts-sheet-handle"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        style={{
-          flex: '0 0 auto',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          padding: '10px 16px 6px',
-          cursor: 'grab',
-          touchAction: 'none',
-          userSelect: 'none',
-        }}
-      >
-        <div style={{ width: '40px', height: '5px', borderRadius: '3px', background: 'var(--shop-hairline)', marginBottom: '8px' }} />
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: '8px' }}>
-          <span style={{ fontFamily: 'var(--font-family-ui)', fontSize: '16px', fontWeight: 600, lineHeight: 1.2, color: 'var(--shop-text)', flexShrink: 0 }}>
-            {t`Cutlist`}
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-            <span style={{
-              fontFamily: 'var(--font-family-ui)', fontSize: '11.5px', fontWeight: 600, whiteSpace: 'nowrap',
-              // --shop-accent-fill, not the mark/wash --shop-accent itself
-              // (tokens.css's own doc comment on it) — this is cream TEXT
-              // on the fill, which needs the ≥4.5:1 darker terracotta.
-              color: 'var(--shop-on-accent)', background: 'var(--shop-accent-fill)', borderRadius: '9px', padding: '7px 11px',
-            }}>
-              {shownLabel}
-            </span>
-            <UnitChip unit={unit} onOpenUnitPicker={onOpenUnitPicker} />
-          </div>
-        </div>
-      </div>
-
-      {/* Column header (design §2): metric only — an imperial format's rows
-          are stacked instead (each carries its own L/W/H letters inline),
-          so a fixed-column header above them would describe nothing. */}
-      {metric && (
-        <div style={{
-          display: 'flex', alignItems: 'center', height: '22px', padding: '0 16px', flex: '0 0 auto',
-          fontFamily: 'var(--font-family-mono)', fontSize: '10px', fontWeight: 600, letterSpacing: '0.08em',
-          color: 'var(--shop-text-faint)',
-        }}>
-          <span style={{ flex: 1 }}>{t`PART`}</span>
-          <span style={{ width: '64px', textAlign: 'right', color: 'var(--shop-axis-l)' }}>{t({ context: 'axis', comment: 'One-letter label for the length of a part', message: 'L' })}</span>
-          <span style={{ width: '64px', textAlign: 'right', color: 'var(--shop-axis-w)' }}>{t({ context: 'axis', comment: 'One-letter label for the width of a part', message: 'W' })}</span>
-          <span style={{ width: '64px', textAlign: 'right', color: 'var(--shop-axis-h)' }}>{t({ context: 'axis', comment: 'One-letter label for the height of a part', message: 'H' })}</span>
-          <span aria-hidden="true" style={{ width: '48px', flexShrink: 0 }} />
-        </div>
-      )}
-
-      {/* README §1: "Home indicator always sits on sheet surface:
-          padding-bottom env(safe-area-inset-bottom) + 10px" — on the
-          scrollable content, not the sheet root, so the LAST row clears
-          the home indicator strip without adding dead space below a short
-          list (a `full`-height empty document's scroll area would
-          otherwise just show a bigger gap for nothing). The centered
-          landscape sheet never touches a horizontal edge, so it needs no
-          horizontal inset here — only the vertical (bottom) one applies
-          regardless of orientation. */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}>
-        {sections.map((section) => (
-          <SectionBlock
-            key={section.key}
-            section={section}
-            unit={unit}
-            selectedNode={selectedNode}
-            onToggleNode={onToggleNode}
-            onToggleTagPath={onToggleTagPath}
-            onSelectRow={onSelectRow}
-            onLongPressRow={onLongPressRow}
-          />
-        ))}
-      </div>
-    </div>
+      {sections.map((section) => (
+        <SectionBlock
+          key={section.key}
+          section={section}
+          unit={unit}
+          selectedNode={selectedNode}
+          onToggleNode={onToggleNode}
+          onToggleTagPath={onToggleTagPath}
+          onSelectRow={onSelectRow}
+          onLongPressRow={onLongPressRow}
+        />
+      ))}
+    </Sheet>
   )
 }
 

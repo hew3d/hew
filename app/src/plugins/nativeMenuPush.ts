@@ -132,7 +132,7 @@ export interface NativeMenuPushOptions {
   platform: { isTauri: boolean; isMac: boolean }
   ui: PluginUi
   /** The window state the view is made from, read at each push. */
-  input(): { app: WhenAppState; locale: string; theme: 'light' | 'dark' }
+  input(): { app: WhenAppState; locale?: string; theme: 'light' | 'dark' }
   /** Calls `fn` each time this window gains focus; returns how to stop. */
   onFocus(fn: () => void): () => void
   /** The shell's `invoke`. */

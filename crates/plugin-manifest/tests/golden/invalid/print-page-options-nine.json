@@ -1,0 +1,87 @@
+{
+  "manifest": 1,
+  "id": "com.example.shapes",
+  "name": "Shapes",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "contributes": {
+    "commands": [
+      {
+        "id": "print.count",
+        "class": "read_only",
+        "summary": "Counts the pages this plugin prints."
+      },
+      {
+        "id": "print.page",
+        "class": "read_only",
+        "summary": "Draws one page this plugin prints."
+      },
+      {
+        "id": "sheet.rows",
+        "class": "read_only",
+        "summary": "Lists the rows of the sheet."
+      },
+      {
+        "id": "sheet.tap",
+        "class": "read_only",
+        "summary": "Handles a tap on a sheet row."
+      }
+    ],
+    "printPages": [
+      {
+        "id": "labels",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page",
+        "options": [
+          {
+            "id": "opt-1",
+            "kind": "check",
+            "label": "Opt-1"
+          },
+          {
+            "id": "opt-2",
+            "kind": "check",
+            "label": "Opt-2"
+          },
+          {
+            "id": "opt-3",
+            "kind": "check",
+            "label": "Opt-3"
+          },
+          {
+            "id": "opt-4",
+            "kind": "check",
+            "label": "Opt-4"
+          },
+          {
+            "id": "opt-5",
+            "kind": "check",
+            "label": "Opt-5"
+          },
+          {
+            "id": "opt-6",
+            "kind": "check",
+            "label": "Opt-6"
+          },
+          {
+            "id": "opt-7",
+            "kind": "check",
+            "label": "Opt-7"
+          },
+          {
+            "id": "opt-8",
+            "kind": "check",
+            "label": "Opt-8"
+          },
+          {
+            "id": "opt-9",
+            "kind": "check",
+            "label": "Opt-9"
+          }
+        ]
+      }
+    ]
+  }
+}

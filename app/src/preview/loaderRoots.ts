@@ -18,8 +18,10 @@
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
 import type { LiveBridgeDeps } from '../api/liveBridge'
-import type { NativeMenuPush, NativeMenuPushStart, PluginToastLook, PluginUi, PluginWindowLayerProps, PluginWindows, SurfaceEdit } from './pluginUiTypes'
+import type { ExtraPagesStore } from '../print/extraRows'
+import type { NativeMenuPush, NativeMenuPushStart, PluginSheetStore, PluginToastLook, PluginUi, PluginWindowLayerProps, PluginWindows, SurfaceEdit } from './pluginUiTypes'
 
+export type { ExtraPagesStore }
 export type {
   ActionOutcome,
   ContributionsView,
@@ -29,6 +31,8 @@ export type {
   PluginMenuView,
   PluginToastLook,
   PluginToastOptions,
+  PluginSheetStore,
+  OpenSheet,
   PluginUi,
   SurfaceEdit,
   PluginWindowLayerProps,
@@ -71,6 +75,14 @@ export interface PluginHostStart {
   /** Given the window's way to plugin menus and toolbars when the host
    *  starts, and null when it stops. */
   onPluginUi?(ui: PluginUi | null): void
+  /** Given the store of plugin print pages when the host starts, and null
+   *  when it stops (M5 D29). */
+  onPluginPrint?(store: ExtraPagesStore | null): void
+  /** Given the store of plugin lists when the host starts, and null when it
+   *  stops (M5 D44). Shop Mode only. */
+  onPluginSheets?(store: PluginSheetStore | null): void
+  /** Whether a document is open, for the lists' menu rows. */
+  hasDocument?(): boolean
   /** Given what a native Edit menu command must ask first when the host
    *  starts, and null when it stops. */
   onSurfaceEdit?(edit: SurfaceEdit | null): void

@@ -72,6 +72,18 @@ export function sanitizeSuggestedName(given: string): string {
   return name
 }
 
+/**
+ * `sanitizeSuggestedName`, then the `.pdf` extension (kept when already
+ * there, in any case), the whole at most 255 bytes. Never an executable
+ * name, since it always ends in `.pdf`.
+ */
+export function withPdfExtension(given: string): string {
+  const name = sanitizeSuggestedName(given)
+  if (name.toLowerCase().endsWith('.pdf') && name.length > '.pdf'.length) return name
+  const stem = trimEnd(cutBytes(name, MAX_NAME_BYTES - '.pdf'.length))
+  return `${stem === '' ? FALLBACK_NAME : stem}.pdf`
+}
+
 /** The first of `formats` that lists `name`'s extension, in any case; null
  *  when none does, and for an executable name whatever they list. */
 export function formatForName<F extends { extensions: readonly string[] }>(name: string, formats: readonly F[]): F | null {

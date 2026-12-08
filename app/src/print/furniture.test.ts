@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PAPER_SIZES } from './paper'
 import { layoutPrint } from './layout'
-import { FURNITURE, INK, pageFurniture, type FurnitureContext, type FurnitureItem } from './furniture'
+import { assertNever, FURNITURE, INK, pageFurniture, type FurnitureContext, type FurnitureItem } from './furniture'
 import { cutListPageFurniture, cutListRowsPerPage, type CutListRow } from './cutList'
 
 const ctx: FurnitureContext = {
@@ -20,6 +20,23 @@ type RectItem = Extract<FurnitureItem, { kind: 'rect' }>
 
 const texts = (items: FurnitureItem[], role?: string): string[] =>
   items.filter((i): i is TextItem => i.kind === 'text' && (role === undefined || i.role === role)).map((i) => i.text)
+
+/** Corner x and y values and the ink of an item (M5 A5: exhaustive over kinds). */
+function geometry(it: FurnitureItem): { xs: number[]; ys: number[]; gray: number } {
+  switch (it.kind) {
+    case 'line':
+      return { xs: [it.x1, it.x2], ys: [it.y1, it.y2], gray: it.gray }
+    case 'rect':
+      return { xs: [it.x, it.x + it.w], ys: [it.y, it.y + it.h], gray: it.fillGray ?? it.gray ?? 0 }
+    case 'text':
+      return { xs: [it.x], ys: [it.y], gray: it.gray }
+    case 'shape':
+    case 'image':
+      throw new Error(`pageFurniture makes no ${it.kind} items`)
+    default:
+      return assertNever(it)
+  }
+}
 
 describe('page furniture', () => {
   // 500 × 450 mm at 1:1 on Letter portrait → 3 × 2 tiles, 10 mm band reserved.
@@ -113,13 +130,11 @@ describe('page furniture', () => {
     for (const tile of [...layout.tiles, ...narrow.tiles]) {
       const lay = layout.tiles.includes(tile) ? layout : narrow
       for (const it of pageFurniture(lay, tile, ctx)) {
-        const xs = it.kind === 'line' ? [it.x1, it.x2] : it.kind === 'rect' ? [it.x, it.x + it.w] : [it.x]
-        const ys = it.kind === 'line' ? [it.y1, it.y2] : it.kind === 'rect' ? [it.y, it.y + it.h] : [it.y]
+        const { xs, ys, gray } = geometry(it)
         for (const x of xs) expect(x).toBeGreaterThanOrEqual(0)
         for (const x of xs) expect(x).toBeLessThanOrEqual(lay.page.paper.w)
         for (const y of ys) expect(y).toBeGreaterThanOrEqual(0)
         for (const y of ys) expect(y).toBeLessThanOrEqual(lay.page.paper.h)
-        const gray = it.kind === 'rect' ? (it.fillGray ?? it.gray ?? 0) : it.gray
         expect(gray).toBeLessThanOrEqual(0.7)
       }
     }

@@ -56,6 +56,24 @@ const refusal = async (p: Promise<unknown>): Promise<string> => {
 }
 
 describe('requestGrant on the web', () => {
+  it('names the plugin in its language when the caller has one (M5 Q2)', async () => {
+    const { inst, mock } = fakeInstaller('web')
+    mock.list.mockImplementation(async () => [
+      { ...listed(record()), manifest: { id: 'com.example.one', name: { $t: 'name' }, version: '1.0.0', permissions: ['model.read'], optionalPermissions: ['files'] } } as Listed,
+    ])
+    const lang = { chain: ['de'], lookup: (key: string) => (key === 'name' ? 'Hallo Plugin' : null) }
+    const abort = new AbortController()
+    const answer = requestGrant(inst, 'com.example.one', ['files'], abort.signal, lang)
+    try {
+      const dialog = await screen.findByRole('dialog', { name: 'Allow more for this plugin?' })
+      expect(within(dialog).getByText('Hallo Plugin')).toBeInTheDocument()
+    } finally {
+      // A failing run must not leave the sheet open for the next test.
+      abort.abort()
+      expect(await answer.catch(() => 'declined')).toBe('declined')
+    }
+  })
+
   it('shows the sheet over the page, and writes the wider grant only after Allow', async () => {
     const { inst, mock } = fakeInstaller('web')
     const answer = requestGrant(inst, 'com.example.one', ['files'])

@@ -18,7 +18,12 @@ use kernel::Document;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-const FILES: &[&str] = &["hew.files.save_target", "hew.files.write", "hew.files.open"];
+const FILES: &[&str] = &[
+    "hew.files.save_target",
+    "hew.files.write",
+    "hew.files.open",
+    "hew.files.view_pdf",
+];
 const CLIPBOARD: &[&str] = &["hew.clipboard.read_text", "hew.clipboard.write_text"];
 
 fn names() -> impl Iterator<Item = &'static str> {
@@ -37,6 +42,7 @@ fn valid() -> Vec<(&'static str, Value)> {
             "hew.files.open",
             json!({ "formats": ["csv"], "multiple": true }),
         ),
+        ("hew.files.view_pdf", json!({ "name": "plan.pdf" })),
         ("hew.clipboard.read_text", json!({})),
         ("hew.clipboard.write_text", json!({})),
     ]
@@ -253,6 +259,20 @@ fn each_command_declares_its_refusals() {
                 "files_read_failed",
             ],
         ),
+        // The PDF hand-off (M5 D50, D54): the bytes ride beside the call like
+        // a write's, and the host judges them before it shows anything.
+        // `not_a_pdf` is the one new name; the rest exist already.
+        (
+            "hew.files.view_pdf",
+            vec![
+                "no_user_activation",
+                "request_pending",
+                "files_too_large",
+                "files_quota_exceeded",
+                "not_a_pdf",
+                "save_failed",
+            ],
+        ),
         (
             "hew.clipboard.read_text",
             vec![
@@ -293,6 +313,10 @@ fn the_summaries_state_the_limits_and_how_the_content_travels() {
         (
             "hew.files.open",
             &["16 files", "64 MiB", "128 MiB", "256 MiB", "SDK"][..],
+        ),
+        (
+            "hew.files.view_pdf",
+            &["64 MiB", "SDK", "%PDF-", "right after"][..],
         ),
         ("hew.clipboard.read_text", &["1 MiB"][..]),
         ("hew.clipboard.write_text", &["1 MiB", "SDK"][..]),
@@ -370,6 +394,22 @@ fn the_params_schemas() {
             json!({ "formats": ["csv"], "multiple": "yes" }),
         ],
     );
+    // The bytes travel beside the call, never in its params, and a plugin
+    // names no path.
+    assert_schema(
+        &params("hew.files.view_pdf"),
+        "view_pdf params",
+        &[json!({ "name": "plan" }), json!({ "name": "a b.PDF" })],
+        &[
+            json!({}),
+            json!({ "name": "" }),
+            json!({ "name": 1 }),
+            json!({ "name": "a.pdf", "bytes": "JVBERi0=" }),
+            json!({ "name": "a.pdf", "bytes_base64": "JVBERi0=" }),
+            json!({ "name": "a.pdf", "path": "/tmp/a.pdf" }),
+            json!({ "name": "a.pdf", "url": "https://example.com/a.pdf" }),
+        ],
+    );
     for name in CLIPBOARD {
         assert_schema(&params(name), name, &[json!({})], &[json!({ "text": "a" })]);
     }
@@ -425,6 +465,18 @@ fn the_result_schemas() {
             json!({ "cancelled": false,
                 "files": [{ "name": "a.csv", "format_id": "csv", "buffer": 0, "path": "/tmp" }] }),
             json!({ "cancelled": false, "files": vec![file; 17] }),
+        ],
+    );
+    // Never a path, never a viewer handle: the person's viewer opened it.
+    assert_schema(
+        &result("hew.files.view_pdf"),
+        "view_pdf result",
+        &[json!({}), json!({ "cancelled": true })],
+        &[
+            json!({ "cancelled": false }),
+            json!({ "opened": true }),
+            json!({ "path": "/tmp/a.pdf" }),
+            json!({ "cancelled": true, "path": "/tmp/a.pdf" }),
         ],
     );
     assert_schema(
@@ -491,6 +543,18 @@ fn bad_files_and_clipboard_params_are_invalid_params() {
         (
             "hew.files.write",
             json!({ "token": "t", "path": "/tmp/a.csv" }),
+        ),
+        ("hew.files.view_pdf", json!({})),
+        ("hew.files.view_pdf", json!({ "name": "" })),
+        ("hew.files.view_pdf", json!({ "name": 1 })),
+        // The bytes travel beside the frame, never in it.
+        (
+            "hew.files.view_pdf",
+            json!({ "name": "a.pdf", "bytes": "JVBERi0=" }),
+        ),
+        (
+            "hew.files.view_pdf",
+            json!({ "name": "a.pdf", "path": "/tmp/a.pdf" }),
         ),
         ("hew.files.open", json!({})),
         ("hew.files.open", json!({ "formats": "csv" })),

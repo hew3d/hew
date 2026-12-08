@@ -7,6 +7,7 @@
  * selected; the menu is a shortcut to get there, not a second code path.
  */
 
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { msg } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { useLingui } from '@lingui/react/macro'
@@ -21,6 +22,9 @@ export const revealLabel: MessageDescriptor = isMac
   : isWindows
     ? msg`Show in Explorer`
     : msg`Show in file manager`
+
+/** Padding (6px a side) and border (1px a side) the content-box `.hwlib__menu` adds to its max height. */
+const LIBRARY_MENU_CHROME = 14
 
 export interface LibraryMenuProps {
   itemName: string
@@ -94,10 +98,29 @@ export function LibraryMenu({
   const estimatedHeight =
     (canView3D ? 32 : 0) +
     (errored ? 96 : 264 + (hasSourceInfo ? 32 : 0) + (canEdit ? 32 : 0) + (fromSource !== undefined ? 64 : 0))
+  const top = Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - estimatedHeight))
+  const menuRef = useRef<HTMLDivElement>(null)
+  // A window shorter than the menu scrolls it instead of clipping it, and a
+  // wheel at its end does not scroll what is behind it. A menu that fits
+  // keeps its style as it always had it.
+  const [maxHeight, setMaxHeight] = useState<number | null>(null)
+  const measure = useCallback((): void => {
+    const menu = menuRef.current
+    if (menu === null) return
+    const room = window.innerHeight - 8 - menu.getBoundingClientRect().top
+    const next = menu.scrollHeight + 2 > room ? Math.max(0, room - LIBRARY_MENU_CHROME) : null
+    setMaxHeight((prev) => (prev === next ? prev : next))
+  }, [])
+  useLayoutEffect(measure)
+  useEffect(() => {
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [measure])
   const style: React.CSSProperties = {
     position: 'fixed',
-    top: Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - estimatedHeight)),
+    top,
     left: Math.max(8, Math.min(anchor.left, window.innerWidth - 216)),
+    ...(maxHeight !== null ? { maxHeight, overflowY: 'auto', overscrollBehavior: 'contain' } : {}),
   }
 
   function item(label: string, onClick: () => void, extra?: { danger?: boolean }) {
@@ -122,7 +145,7 @@ export function LibraryMenu({
           handling (which owns closing this menu on Escape instead — see
           LibraryDialog's handleKeyDown). */}
       <div className="hwlib__menu-scrim" onClick={onClose} />
-      <div className="hwlib__menu" style={style} role="menu" aria-label={t`${itemName} actions`}>
+      <div ref={menuRef} className="hwlib__menu" style={style} role="menu" aria-label={t`${itemName} actions`}>
         {canView3D && onView3D !== undefined && item(t`View in 3D`, onView3D)}
         {!errored && (
           <>

@@ -58,6 +58,12 @@ pub const SUPPORTED_API: u32 = 1;
 /// Most event names `contributes.events` may list (as many as one
 /// `hew.event.subscribe` takes).
 pub const MAX_EVENTS: usize = 32;
+/// Most print pages one manifest may contribute.
+pub const MAX_PRINT_PAGES: usize = 8;
+/// Most sheets one manifest may contribute.
+pub const MAX_SHEETS: usize = 8;
+/// Most options on one print page.
+pub const MAX_PRINT_OPTIONS: usize = 8;
 
 /// The events a plugin may list in `contributes.events`: the bus's whole
 /// event inventory (`api::events::EVENT_NAMES`, which a test in `crates/api`
@@ -82,7 +88,7 @@ pub const EVENT_NAMES: &[&str] = &[
 ];
 
 /// A parsed, validated `hew-plugin.json`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub manifest: u32,
@@ -318,7 +324,7 @@ pub struct AgentSpec {
     pub notes: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contributes {
     #[serde(default)]
@@ -355,8 +361,8 @@ pub struct Contributes {
     pub panels: Option<serde_json::Value>,
     #[serde(default, rename = "viewportSurfaces")]
     pub viewport_surfaces: Option<serde_json::Value>,
-    #[serde(default)]
-    pub sheets: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "contributions::objects")]
+    pub sheets: Vec<SheetContribution>,
     /// The events whose arrival starts the plugin (with `on_event` in
     /// `activation`): 1 to [`MAX_EVENTS`] distinct names from
     /// [`EVENT_NAMES`]. Read while the manifest is read (step 1), so an
@@ -368,8 +374,12 @@ pub struct Contributes {
     pub dialog_slots: Option<serde_json::Value>,
     #[serde(default)]
     pub settings: Option<serde_json::Value>,
-    #[serde(default, rename = "printPages")]
-    pub print_pages: Option<serde_json::Value>,
+    #[serde(
+        default,
+        rename = "printPages",
+        deserialize_with = "contributions::objects"
+    )]
+    pub print_pages: Vec<PrintPageContribution>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -497,10 +507,6 @@ pub enum ManifestError {
         field: String,
         limit: usize,
     },
-    /// A `{ "$t": key }` text under `contributes`.
-    LocalizationKeyUnsupported {
-        field: String,
-    },
     IconNotSvg(String),
     /// A `command` that names no declared command, an unknown verb, or an
     /// undeclared window.
@@ -562,7 +568,6 @@ impl ManifestError {
             ManifestError::DuplicateContribution { .. } => "duplicate_contribution",
             ManifestError::TooManyContributions { .. } => "too_many_contributions",
             ManifestError::TextTooLong { .. } => "text_too_long",
-            ManifestError::LocalizationKeyUnsupported { .. } => "localization_key_unsupported",
             ManifestError::IconNotSvg(_) => "icon_not_svg",
             ManifestError::UnknownTarget { .. } => "unknown_target",
             ManifestError::WhenInvalid { .. } => "when_invalid",
@@ -650,9 +655,6 @@ impl ManifestError {
             ),
             ManifestError::TextTooLong { field, limit } => format!(
                 "{field} must be 1 to {limit} characters in every language. Change its length."
-            ),
-            ManifestError::LocalizationKeyUnsupported { field } => format!(
-                "{field} uses a \"$t\" catalog key, which Hew cannot show yet. Write the text itself, or one text per language."
             ),
             ManifestError::IconNotSvg(path) => format!(
                 "The action icon \"{path}\" is not an SVG file. Use a file whose name ends in \".svg\"."
@@ -968,6 +970,9 @@ fn name_ok(text: &str) -> bool {
 ///     executable), `command`.
 /// 17. `importFormats`: as step 16, with the number of extensions and then
 ///     repeats checked before the extensions, each in turn.
+/// 18. `printPages`: per page `label`, `count`, `page`, then its options
+///     (ids, then per option `label`, then what fits the kind).
+/// 19. `sheets`: per sheet `title`, `rows`, `onRow`.
 pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     // 1
     let manifest: Manifest =
@@ -1071,7 +1076,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
             return Err(ManifestError::SelfRequirement);
         }
     }
-    // 11 to 17
+    // 11 to 19
     contributions::validate(&manifest.contributes)?;
     Ok(manifest)
 }
@@ -1336,7 +1341,6 @@ mod tests {
                 field: "x".into(),
                 limit: MAX_NAME_LEN,
             },
-            ManifestError::LocalizationKeyUnsupported { field: "x".into() },
             ManifestError::IconNotSvg("a.png".into()),
             ManifestError::UnknownTarget {
                 point: "x".into(),

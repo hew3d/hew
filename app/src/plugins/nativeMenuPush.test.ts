@@ -69,8 +69,7 @@ function make(...plugins: ContributedPlugin[]) {
   return { store, ui }
 }
 
-const specOf = (ui: ReturnType<typeof make>['ui'], app = appState(), locale = 'en'): NativeMenuSpec =>
-  nativeMenuSpec(ui.view({ app, locale, theme: 'light' }))
+const specOf = (ui: ReturnType<typeof make>['ui'], app = appState()): NativeMenuSpec => nativeMenuSpec(ui.view({ app, theme: 'light' }))
 
 const EMPTY: NativeMenuSpec = { roots: {}, pluginMenus: [], toolbars: [], toolbarsTitle: 'Toolbars' }
 
@@ -116,7 +115,7 @@ describe('the native menu push payload', () => {
   })
 
   it('carries labels in the window language', () => {
-    expect(specOf(make(plugin(A)).ui, appState(), 'de').roots.file).toEqual([item('go', 'Los', true)])
+    expect(specOf(make(plugin(A, { lang: { chain: ['de'], lookup: () => null } })).ui).roots.file).toEqual([item('go', 'Los', true)])
   })
 
   it('carries each toolbar check state', () => {

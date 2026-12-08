@@ -112,7 +112,7 @@ export function makeDesktopInstaller(deps: DesktopDeps = {}): PluginInstaller & 
           if (request !== null) fn(request)
         }
       }),
-    readFile: (id, rel) => call<ArrayBuffer>('plugin_read_file', { id, rel }),
+    readFile: (id, rel, maxBytes) => call<ArrayBuffer>('plugin_read_file', maxBytes === undefined ? { id, rel } : { id, rel, maxBytes }),
     async iconUrl(id, rel) {
       try {
         const buf = await invoke<ArrayBuffer>('plugin_read_file', { id, rel })
@@ -170,7 +170,7 @@ export function makeWebInstaller(deps: WebPluginDeps): PluginInstaller & GrantCa
     setGrant: (id, grant, optional) => store.setGrant(id, grant, optional),
     grantLines: (id, grant, optional) => store.grantLines(id, grant, optional),
     // A copy, so the answer is this file's bytes and nothing else's.
-    readFile: async (id, rel) => new Uint8Array(await store.readFile(id, rel)).buffer,
+    readFile: async (id, rel, maxBytes) => new Uint8Array(await store.readFile(id, rel, maxBytes)).buffer,
     async iconUrl(id, rel) {
       try {
         return iconBlobUrl(rel, await store.readFile(id, rel))

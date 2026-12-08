@@ -111,13 +111,30 @@ export function fakeWasm(over: { files?: (bytes: Uint8Array) => ListedFile[] } =
       const missing = manifest.requires.filter((r) => !have.has(r.id)).map((r) => r.id)
       if (missing.length > 0) refuse('INSTALL_DEPENDENCY_MISSING', `This needs other plugins first: ${missing.join(', ')}.`)
     },
-    plugin_consent(manifestJson, sourceJson, previousInstalledJson, previousManifestJson) {
-      const m = JSON.parse(manifestJson) as { id: string; name: string; version: string; permissions: string[] }
+    plugin_consent(manifestJson, sourceJson, previousInstalledJson, previousManifestJson, _signer, catalogsJson) {
+      const m = JSON.parse(manifestJson) as { id: string; name: unknown; version: string; permissions: string[] }
       const prev = previousInstalledJson === undefined ? null : (JSON.parse(previousInstalledJson) as { version: string; grant: string[] })
       const prevManifest = previousManifestJson === undefined ? null : (JSON.parse(previousManifestJson) as { name: string })
+      // What the kernel does with the catalogs, in the small: a `{ $t }`
+      // name is the first catalog's message for the key, else the id. A
+      // malformed argument holds nothing.
+      let catalogs: unknown[] = []
+      try {
+        const parsed: unknown = catalogsJson === undefined ? [] : JSON.parse(catalogsJson)
+        if (Array.isArray(parsed)) catalogs = parsed
+      } catch {
+        /* none */
+      }
+      const keyed = (m.name as { $t?: unknown } | null)?.$t
+      const name =
+        typeof m.name === 'string'
+          ? m.name
+          : typeof keyed === 'string'
+            ? (catalogs.map((c) => (c as Record<string, unknown> | null)?.[keyed]).find((v) => typeof v === 'string') as string | undefined) ?? m.id
+            : m.id
       return JSON.stringify({
         id: m.id,
-        name: m.name,
+        name,
         version: m.version,
         permissions: m.permissions.map((name) => ({ name, text: name })),
         optional: [],

@@ -10,11 +10,13 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { t } from '@lingui/core/macro'
 import { useLingui } from '@lingui/react/macro'
 import { PrintPage, PrintRoot } from '../print/PrintDocument'
+import { ExtraPageRows } from '../print/ExtraPageRows'
 import { mmToPx } from '../print/layout'
 import { PAPER_LABEL, PAPER_NAMES, paperSize, type PaperName, type PaperSpec } from '../print/paper'
 import { VIEW_LABEL, type PrintOptions, type PrintViewKind } from '../print/printJob'
 import { ratioText, scaleHint, type PrintScale } from '../print/scale'
 import {
+  keepFieldFocus,
   MANY_PAGES_WARNING,
   PREVIEW_IMAGE_BUDGET,
   usePrintController,
@@ -502,7 +504,7 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
         aria-label={t`Print Layout`}
         className="hwprint"
         data-status={status}
-        data-pages={job === null ? undefined : job.totalPages + c.cutPageCount}
+        data-pages={c.pageCount}
         data-orientation={plan?.layout.page.orientation}
         data-scale={plan?.scaleText ?? undefined}
         data-summary={summary}
@@ -553,8 +555,8 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
                     <PrintPage layout={inspectPage.layout} page={inspectPageModel ?? inspectPage.page} scale={inspectScale} />
                   </div>
                 </div>
-              ) : job === null || plan === null || job.empty ? (
-                <div className="hwprint__empty">{job?.empty ? t`Nothing visible to print.` : t`Preparing…`}</div>
+              ) : job === null || plan === null || c.nothingVisible ? (
+                <div className="hwprint__empty">{c.nothingVisible ? t`Nothing visible to print.` : t`Preparing…`}</div>
               ) : (
                 groups.map((g, gi) => (
                   <div key={`${g.label ?? ''}#${gi}`} className="hwprint__group">
@@ -743,6 +745,14 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
               </Row>
             </Section>
 
+            {c.extras !== null && (c.extras.rows.length > 0 || c.extras.drawingPagesBox !== 'hidden') && (
+              <Section title={t`More pages`}>
+                <Solo className="hwprint__extras">
+                  <ExtraPageRows rows={c.extras.rows} drawingPagesBox={c.extras.drawingPagesBox} disabled={busy} onChecked={c.extras.setChecked} onOption={c.extras.setOption} onDrawingPages={c.extras.setDrawingPages} />
+                </Solo>
+              </Section>
+            )}
+
             {opts.mode === 'scaled' && (
               <Section title={t`On the page`}>
                 <Solo>
@@ -775,6 +785,11 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
             {job !== null && (job.warnings.length > 0 || vectorNote !== null) && status === 'idle' && (
               <div className="hwprint__warnings" data-testid="print-warnings">{[...job.warnings, ...(vectorNote !== null ? [vectorNote] : [])].join(' · ')}</div>
             )}
+            {c.blockedReason !== null && (
+              <div className="hwprint__warnings" data-testid="print-blocked">
+                {c.blockedReason}
+              </div>
+            )}
             {isError && hasPrintFallback && (
               <button type="button" className="hwprint__link-btn" onClick={() => void c.doPrintFallback()}>
                 {t`Open the browser print dialog instead`}
@@ -783,8 +798,8 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
           </div>
           <div className="hwprint__footer-actions">
             <button type="button" className="hwprint__btn hwprint__btn--ghost" onClick={onClose}>{status === 'sent' || status === 'saved' ? t`Done` : t`Cancel`}</button>
-            <button type="button" className="hwprint__btn hwprint__btn--savepdf" onClick={() => void c.doSavePdf()} disabled={!canPrint} data-testid="print-save-pdf">{t`Save PDF…`}</button>
-            <button type="button" className="hwprint__btn hwprint__btn--print" onClick={() => void c.doPrint()} disabled={!canPrint} data-testid="print-confirm">{t`Print…`}</button>
+            <button type="button" className="hwprint__btn hwprint__btn--savepdf" onMouseDown={keepFieldFocus} onClick={() => void c.doSavePdf()} disabled={!canPrint} data-testid="print-save-pdf">{t`Save PDF…`}</button>
+            <button type="button" className="hwprint__btn hwprint__btn--print" onMouseDown={keepFieldFocus} onClick={() => void c.doPrint()} disabled={!canPrint} data-testid="print-confirm">{t`Print…`}</button>
           </div>
         </div>
       </div>
@@ -1061,6 +1076,28 @@ const PRINT_CSS = `
 .hwprint__solo {
   grid-column: 2;
   min-width: 0;
+}
+.hwprint__extras {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.hwprint__extras label,
+.hwprint__extras input,
+.hwprint__extras select {
+  min-width: 0;
+}
+.hwprint__extras input:not([type='checkbox']),
+.hwprint__extras select {
+  flex: 1 1 0;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-panel);
+  border-radius: 7px;
+  padding: 4px 6px;
+}
+.hwprint__extras input[type='checkbox'] {
+  accent-color: var(--accent-base);
+  margin: 0;
 }
 .hwprint__select {
   width: 100%;

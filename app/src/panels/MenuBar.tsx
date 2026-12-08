@@ -18,7 +18,8 @@
  * reaches this component's own centered name/indicator.
  */
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, createContext, useContext } from 'react'
+import { createPortal } from 'react-dom'
 import { i18n, type MessageDescriptor } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
@@ -486,6 +487,94 @@ const DROPDOWN_STYLE: React.CSSProperties = {
   paddingBottom: '4px',
 }
 
+/** Space kept between a menu panel and the bottom edge of the window. */
+const MENU_WINDOW_MARGIN = 8
+
+/** What a measured panel needs once it does not fit: a bound on its height and, for a flyout, a shifted top. */
+interface PanelFit {
+  maxHeight: number
+  top?: number
+}
+
+/** True while the enclosing DropdownPanel is measured as taller than its room, so its flyouts would be clipped. */
+const PanelOverflowContext = createContext(false)
+
+/**
+ * A menu-bar dropdown panel: a top-level menu, an extra menu or a submenu
+ * flyout. A panel that fits the window renders exactly as it always has. One
+ * measured as taller than the space from its top edge to the bottom of the
+ * window (less MENU_WINDOW_MARGIN) is bounded to that space and scrolls, and
+ * its submenu flyouts are drawn outside it (SubMenu). Measured on every render
+ * and on window resize; state changes only when the result does.
+ * overscroll-behavior keeps a wheel at the end of the panel from scrolling the
+ * viewport behind it.
+ */
+function DropdownPanel({
+  style,
+  flyout = false,
+  children,
+}: {
+  style?: React.CSSProperties
+  flyout?: boolean
+  children: React.ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState<PanelFit | null>(null)
+  const anchorTop = style?.top
+  const measure = useCallback((): void => {
+    const panel = ref.current
+    if (panel === null) return
+    const cs = getComputedStyle(panel)
+    const px = (v: string): number => parseFloat(v) || 0
+    const border = px(cs.borderTopWidth) + px(cs.borderBottomWidth)
+    const chrome = border + px(cs.paddingTop) + px(cs.paddingBottom)
+    // Natural outer height: scrollHeight is the content plus padding, whatever maxHeight is set.
+    const natural = panel.scrollHeight + border
+    const room = window.innerHeight - MENU_WINDOW_MARGIN
+    let next: PanelFit | null = null
+    if (flyout && typeof anchorTop === 'number') {
+      // A flyout opened from a row near the bottom shifts up (not above the
+      // window's top margin) to keep the height it needs; it scrolls only when
+      // it is taller than the window.
+      const top = Math.max(MENU_WINDOW_MARGIN, Math.min(anchorTop, room - natural))
+      if (top !== anchorTop || natural > room - top) {
+        next = { maxHeight: Math.max(0, room - top - chrome), top }
+      }
+    } else {
+      const avail = room - panel.getBoundingClientRect().top
+      if (natural > avail) next = { maxHeight: Math.max(0, avail - chrome) }
+    }
+    setFit((prev) =>
+      prev === next || (prev !== null && next !== null && prev.maxHeight === next.maxHeight && prev.top === next.top)
+        ? prev
+        : next,
+    )
+  }, [anchorTop, flyout])
+  useLayoutEffect(measure)
+  useEffect(() => {
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [measure])
+  return (
+    <div
+      ref={ref}
+      data-menu-flyout={flyout ? '' : undefined}
+      style={{
+        ...DROPDOWN_STYLE,
+        ...style,
+        ...(fit?.top !== undefined ? { top: fit.top } : {}),
+        ...(fit !== null
+          ? { maxHeight: fit.maxHeight, overflowY: 'auto', overscrollBehavior: 'contain' }
+          : {}),
+      }}
+    >
+      <PanelOverflowContext.Provider value={fit !== null}>
+        {children}
+      </PanelOverflowContext.Provider>
+    </div>
+  )
+}
+
 const MENU_ITEM_STYLE = (disabled: boolean): React.CSSProperties => ({
   display: 'flex',
   justifyContent: 'space-between',
@@ -703,11 +792,51 @@ function HelpSearchField({ onSearch }: { onSearch: (query: string) => void }) {
   )
 }
 
-/** A menu row that opens a nested flyout to its right on hover. */
+/** Where a submenu flyout sits: the top of its row and the edge it opens from. */
+interface FlyoutPlace {
+  top: number
+  left?: number
+  right?: number
+}
+
+/**
+ * A menu row that opens a nested flyout to its right on hover. The flyout is
+ * drawn in place unless the panel it belongs to scrolls (see DropdownPanel):
+ * a flyout inside a scrolling panel would be clipped, so it is then drawn into
+ * the document body, placed against its row and kept there on scroll and resize.
+ */
 function SubMenu({ label, children }: { label: string; children: React.ReactNode }) {
   const [hovered, setHovered] = useState(false)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const [place, setPlace] = useState<FlyoutPlace | null>(null)
+  // Only a panel that scrolls clips what is drawn inside it; a panel that fits
+  // keeps its flyout in place, as it always has.
+  const parentScrolls = useContext(PanelOverflowContext)
+  const detached = hovered && parentScrolls
+  useLayoutEffect(() => {
+    if (!detached) return
+    const measure = (): void => {
+      const row = rowRef.current
+      if (row === null) return
+      const rect = row.getBoundingClientRect()
+      const rtl = getComputedStyle(row).direction === 'rtl'
+      setPlace(
+        rtl
+          ? { top: rect.top - 4, right: window.innerWidth - rect.left }
+          : { top: rect.top - 4, left: rect.right },
+      )
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    window.addEventListener('scroll', measure, true)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure, true)
+    }
+  }, [detached])
   return (
     <div
+      ref={rowRef}
       style={{ position: 'relative' }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -727,11 +856,28 @@ function SubMenu({ label, children }: { label: string; children: React.ReactNode
             it mirrors with the menu (index.css `.hew-flip-icon`). */}
         <span className="hew-flip-icon" style={SHORTCUT_STYLE}>▸</span>
       </div>
-      {hovered && (
-        <div style={{ ...DROPDOWN_STYLE, top: -4, insetInlineStart: '100%', borderRadius: '4px' }}>
+      {hovered && !parentScrolls && (
+        <DropdownPanel style={{ top: -4, insetInlineStart: '100%', borderRadius: '4px' }}>
           {children}
-        </div>
+        </DropdownPanel>
       )}
+      {detached && place !== null &&
+        createPortal(
+          <DropdownPanel
+            flyout
+            style={{
+              position: 'fixed',
+              top: place.top,
+              left: place.left,
+              right: place.right,
+              insetInlineStart: undefined,
+              borderRadius: '4px',
+            }}
+          >
+            {children}
+          </DropdownPanel>,
+          document.body,
+        )}
     </div>
   )
 }
@@ -913,7 +1059,8 @@ export function MenuBar({
   useEffect(() => {
     if (openMenu === null) return
     const onMouseDown = (e: MouseEvent) => {
-      if (barRef.current && !barRef.current.contains(e.target as Node)) {
+      const inFlyout = e.target instanceof Element && e.target.closest('[data-menu-flyout]') !== null
+      if (barRef.current && !barRef.current.contains(e.target as Node) && !inFlyout) {
         close()
       }
     }
@@ -1045,7 +1192,7 @@ export function MenuBar({
       <div style={{ position: 'relative', height: '100%' }}>
         <MenuTrigger id="file" label={t`File`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'file' && (
-          <div style={DROPDOWN_STYLE}>
+          <DropdownPanel>
             <MenuItem label={t`New`} shortcut={sc('new')} onClick={withClose(onNew)} />
             <MenuItem label={t`Open…`} shortcut={sc('open')} onClick={withClose(onOpen)} />
             {recentFiles !== undefined && (
@@ -1135,7 +1282,7 @@ export function MenuBar({
                 <MenuItem label={t`Exit`} onClick={withClose(onExit)} />
               </>
             )}
-          </div>
+          </DropdownPanel>
         )}
       </div>
 
@@ -1143,7 +1290,7 @@ export function MenuBar({
       <div style={{ position: 'relative', height: '100%' }}>
         <MenuTrigger id="edit" label={t`Edit`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'edit' && (
-          <div style={DROPDOWN_STYLE}>
+          <DropdownPanel>
             <MenuItem
               label={canUndo && undoLabel !== undefined ? undoLabel : t`Undo`}
               shortcut={sc('undo')}
@@ -1239,7 +1386,7 @@ export function MenuBar({
               onClick={withClose(() => onDeleteGuides?.())}
             />
             {renderExtraTail('edit')}
-          </div>
+          </DropdownPanel>
         )}
       </div>
 
@@ -1252,7 +1399,7 @@ export function MenuBar({
       <div style={{ position: 'relative', height: '100%' }}>
         <MenuTrigger id="object" label={t`Object`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'object' && (
-          <div style={DROPDOWN_STYLE}>
+          <DropdownPanel>
             <MenuItem
               label={t`Group`}
               shortcut={sc('edit-group')}
@@ -1398,7 +1545,7 @@ export function MenuBar({
               onClick={withClose(() => onEditAction?.('model-health'))}
             />
             {renderExtraTail('object')}
-          </div>
+          </DropdownPanel>
         )}
       </div>
 
@@ -1406,7 +1553,7 @@ export function MenuBar({
       <div style={{ position: 'relative', height: '100%' }}>
         <MenuTrigger id="view" label={t`View`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'view' && (
-          <div style={DROPDOWN_STYLE}>
+          <DropdownPanel>
             <CheckMenuItem
               label={t`Axes`}
               shortcut={sc('toggle-axes')}
@@ -1590,7 +1737,7 @@ export function MenuBar({
               <MenuItem label={t`Shop Mode`} onClick={withClose(() => onEnterShopMode())} />
             )}
             {renderExtraTail('view')}
-          </div>
+          </DropdownPanel>
         )}
       </div>
 
@@ -1598,7 +1745,7 @@ export function MenuBar({
       <div style={{ position: 'relative', height: '100%' }}>
         <MenuTrigger id="camera" label={t`Camera`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'camera' && (
-          <div style={DROPDOWN_STYLE}>
+          <DropdownPanel>
             <CheckMenuItem
               label={toolLabel(T.Orbit)}
               shortcut={keyFor(T.Orbit)}
@@ -1685,7 +1832,7 @@ export function MenuBar({
               <MenuItem label={t`Home`} shortcut={sc('view-home')} onClick={withClose(() => onHomeView?.())} />
             </SubMenu>
             {renderExtraTail('camera')}
-          </div>
+          </DropdownPanel>
         )}
       </div>
 
@@ -1693,7 +1840,7 @@ export function MenuBar({
       <div style={{ position: 'relative', height: '100%' }}>
         <MenuTrigger id="draw" label={t`Draw`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'draw' && (
-          <div style={DROPDOWN_STYLE}>
+          <DropdownPanel>
             {/* The tool entries are `DRAW_MENU` (toolsMenuModel.ts): stroke
                 tools (open paths), then closed shapes. */}
             {renderMenuEntries(DRAW_MENU)}
@@ -1705,7 +1852,7 @@ export function MenuBar({
               onClick={withClose(() => onDrawText?.())}
             />
             {renderExtraTail('draw')}
-          </div>
+          </DropdownPanel>
         )}
       </div>
 
@@ -1713,13 +1860,13 @@ export function MenuBar({
       <div style={{ position: 'relative', height: '100%' }}>
         <MenuTrigger id="tools" label={t`Tools`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'tools' && (
-          <div style={DROPDOWN_STYLE}>
+          <DropdownPanel>
             {/* `TOOLS_MENU` (toolsMenuModel.ts) mirrors the native menu: select and
                 eraser, transform, the everyday shaping tools, the Shape and
                 Deform submenus, then measure & annotate and utilities. */}
             {renderMenuEntries(TOOLS_MENU)}
             {renderExtraTail('tools')}
-          </div>
+          </DropdownPanel>
         )}
       </div>
 
@@ -1728,7 +1875,7 @@ export function MenuBar({
         return (
           <div key={menu.key} style={{ position: 'relative', height: '100%' }}>
             <MenuTrigger id={id} label={menu.label} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
-            {openMenu === id && <div style={DROPDOWN_STYLE}>{renderExtraNodes(menu.items)}</div>}
+            {openMenu === id && <DropdownPanel>{renderExtraNodes(menu.items)}</DropdownPanel>}
           </div>
         )
       })}
@@ -1743,7 +1890,7 @@ export function MenuBar({
         <div style={{ position: 'relative', height: '100%' }}>
           <MenuTrigger id="window" label={t`Window`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
           {openMenu === 'window' && (
-            <div style={DROPDOWN_STYLE}>
+            <DropdownPanel>
               {onToggleLibrary !== undefined && (
                 <CheckMenuItem
                   label={t`Library`}
@@ -1766,7 +1913,7 @@ export function MenuBar({
                 </>
               )}
               {renderExtraTail('window', hasOwnWindowItems)}
-            </div>
+            </DropdownPanel>
           )}
         </div>
       )}
@@ -1775,7 +1922,7 @@ export function MenuBar({
       <div style={{ position: 'relative', height: '100%' }}>
         <MenuTrigger id="help" label={t`Help`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'help' && (
-          <div style={DROPDOWN_STYLE}>
+          <DropdownPanel>
             {onHelpSearch !== undefined && (
               <>
                 <HelpSearchField
@@ -1819,7 +1966,7 @@ export function MenuBar({
               </>
             )}
             {renderExtraTail('help')}
-          </div>
+          </DropdownPanel>
         )}
       </div>
 

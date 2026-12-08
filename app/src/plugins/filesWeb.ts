@@ -11,7 +11,7 @@
  * original in place when a write fails.
  */
 
-import { MAX_OPEN_FILE_BYTES, MAX_OPEN_FILES, MAX_OPEN_PICK_BYTES, type OpenFilesRequest, type PluginClipboard, type PluginFiles, type SaveTargetRequest } from './fileTypes'
+import { MAX_OPEN_FILE_BYTES, MAX_OPEN_FILES, MAX_OPEN_PICK_BYTES, type OpenFilesRequest, type PluginClipboard, type PluginFiles, type SaveTargetRequest, type ViewPdfRequest } from './fileTypes'
 import { formatForName } from './fileRules'
 import { PluginError } from './pluginError'
 
@@ -124,6 +124,37 @@ function downloadName(request: SaveTargetRequest): string {
   return suggestedName.toLowerCase().endsWith(`.${extension.toLowerCase()}`) ? suggestedName : `${suggestedName}.${extension}`
 }
 
+/** Writes a plugin's PDF where the person chooses in a save panel, in one
+ *  fixed "PDF" format, or as a download where the browser has no such panel.
+ *  Never a tab: a plugin-made PDF opened on Hew's own origin is a risk
+ *  nobody has measured. */
+async function savePdf(pickers: Pickers, request: ViewPdfRequest): Promise<{ cancelled: boolean }> {
+  if (pickers.showSaveFilePicker === undefined) {
+    download(request.name, request.bytes)
+    return { cancelled: false }
+  }
+  let handle: SaveHandle
+  try {
+    handle = await pickers.showSaveFilePicker({
+      suggestedName: request.name,
+      types: [pickerType('PDF', ['pdf'])],
+      excludeAcceptAllOption: true,
+    })
+  } catch (e) {
+    if (closedByPerson(e)) return { cancelled: true }
+    throw pickerError(e)
+  }
+  const writable = await handle.createWritable()
+  try {
+    await writable.write(request.bytes)
+    await writable.close()
+  } catch (e) {
+    await writable.abort().catch(() => undefined)
+    throw e
+  }
+  return { cancelled: false }
+}
+
 export function webPluginFiles(): PluginFiles {
   const pickers = (): Pickers => window as unknown as Pickers
   return {
@@ -162,6 +193,7 @@ export function webPluginFiles(): PluginFiles {
         throw e
       }
     },
+    viewPdf: (request) => savePdf(pickers(), request),
     async open(request, signal) {
       if (pickers().showOpenFilePicker === undefined) {
         const files = await inputFiles(request, signal)

@@ -33,7 +33,6 @@ describe('the context root', () => {
       },
       {
         when: whenContextFrom({ platform: 'web', selectionMirror: '[]', sessionStack: [], inContext: [], activeTool: 'Select', documentSaved: true }),
-        locale: 'en',
         theme: 'light',
         toolbarShown: () => true,
       },

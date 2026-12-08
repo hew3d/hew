@@ -19,13 +19,14 @@ import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { ForwardRequestJson } from '../api/dispatchResult'
 import type { Scene } from '../wasm/loader'
 import type { UnitsState } from '../units/unitsApi'
-import { createPluginHost, DEFAULT_TIMINGS, FOCUS_GRACE_MS, FOCUS_THEFT_REASON, FOCUS_THEFTS_TO_STOP, FOCUS_POINTER_MS, MAX_FORWARD_TIMEOUT_MS, MAX_PENDING_BUS, surfaceKeyPlatform, type HostScheduler, type HostTimings, forwardTimeoutMs, packagePath, readForwardReply, type FocusEntry, type HostEnv, type PluginHost, type PortLike, type RealmChannel, type SurfaceChannel } from './hostCore'
+import { BYTES_COMMANDS, createPluginHost, DEFAULT_TIMINGS, FOCUS_GRACE_MS, FOCUS_THEFT_REASON, FOCUS_THEFTS_TO_STOP, FOCUS_POINTER_MS, MAX_FORWARD_TIMEOUT_MS, MAX_PENDING_BUS, surfaceKeyPlatform, type HostScheduler, type HostTimings, forwardTimeoutMs, packagePath, readForwardReply, type FocusEntry, type HostEnv, type PluginHost, type PortLike, type RealmChannel, type SurfaceChannel } from './hostCore'
 import type { PluginStorageBackend } from './storageBackend'
 import type { ForwardedKey } from '../keymap/forwarded'
 import type { PluginStoreAccess } from './storeAccess'
 import type { DevChange, Installed, Listed, PluginManifest } from './types'
 import { PluginError } from './pluginError'
 import { compareCodePoints } from './pluginText'
+import { isExecutableName } from './fileRules'
 import { webGrantDecider } from './grantSheet'
 import { createContributionStore, type ContributionStore } from './contributionStore'
 import type { WhenContext } from './when'
@@ -124,6 +125,7 @@ const HOST_IO: Record<string, string> = {
   'hew.files.save_target': 'files',
   'hew.files.write': 'files',
   'hew.files.open': 'files',
+  'hew.files.view_pdf': 'files',
   'hew.clipboard.read_text': 'clipboard',
   'hew.clipboard.write_text': 'clipboard',
 }
@@ -4363,7 +4365,8 @@ describe('the plugin host, units in a realm', () => {
     await h.host.sync()
     await call(h, `${ID}.greet`)
     expect(h.realms[0].toRealm[0].t).toBe('hello')
-    expect(h.realms[0].toRealm[1]).toEqual(GERMAN)
+    expect(h.realms[0].toRealm[1].t).toBe('locale')
+    expect(h.realms[0].toRealm[2]).toEqual(GERMAN)
     expect(unitsSent(h, 0)).toEqual([GERMAN])
   })
 
@@ -4377,8 +4380,9 @@ describe('the plugin host, units in a realm', () => {
     await vi.waitFor(() => expect(eventsSent(h, 0)).toHaveLength(2))
     const order = h.realms[0].toRealm.map((m) => m.t as string)
     expect(order[0]).toBe('hello')
-    expect(order[1]).toBe('units')
-    expect(order.indexOf('bus')).toBeGreaterThan(1)
+    expect(order[1]).toBe('locale')
+    expect(order[2]).toBe('units')
+    expect(order.indexOf('bus')).toBeGreaterThan(2)
   })
 
   it('reads the setting as it is at hello: a change while the plugin starts is what it hears', async () => {
@@ -4387,7 +4391,7 @@ describe('the plugin host, units in a realm', () => {
     await h.host.sync()
     duringOpen = () => units.set({ format: 'arch', precision: 16, locale: 'en' })
     await call(h, `${ID}.greet`)
-    expect(h.realms[0].toRealm[1]).toEqual({ t: 'units', format: 'arch', precision: 16, locale: 'en' })
+    expect(h.realms[0].toRealm[2]).toEqual({ t: 'units', format: 'arch', precision: 16, locale: 'en' })
     expect(unitsSent(h, 0)).toHaveLength(1)
   })
 
@@ -6476,7 +6480,7 @@ describe('the plugin host, surfaces', () => {
       expect(s.info).toEqual({ plugin: ID, window: 'main', title: 'Main window' })
 
       const order = h.trail.filter((e) => e === 'realm0:surface_open' || e.startsWith('surface0:'))
-      expect(order.slice(0, 4)).toEqual(['realm0:surface_open', 'surface0:surface_start', 'surface0:units', 'surface0:theme'])
+      expect(order.slice(0, 5)).toEqual(['realm0:surface_open', 'surface0:surface_start', 'surface0:locale', 'surface0:units', 'surface0:theme'])
 
       const start = s.posted[0]
       const surface = start.message.surface as number
@@ -9165,8 +9169,8 @@ describe('the plugin host, units and theme (M12)', () => {
       const app = appearance()
       const h = await kit().begin({ platform }, app.env)
       await kit().running()
-      expect(h.realms[0].toRealm.slice(0, 3).map((m) => m.t)).toEqual(['hello', 'units', 'theme'])
-      expect(h.realms[0].toRealm.slice(1, 3)).toEqual([UNITS, THEME])
+      expect(h.realms[0].toRealm.slice(0, 4).map((m) => m.t)).toEqual(['hello', 'locale', 'units', 'theme'])
+      expect(h.realms[0].toRealm.slice(2, 4)).toEqual([UNITS, THEME])
       expect(kit().toRealm('units')).toHaveLength(1)
       expect(kit().toRealm('theme')).toHaveLength(1)
     })
@@ -9183,7 +9187,7 @@ describe('the plugin host, units and theme (M12)', () => {
     }
     void call(h, `${ID}.greet`)
     await vi.waitFor(() => expect(h.realms[0]?.toRealm.length).toBeGreaterThan(0))
-    expect(h.realms[0].toRealm.map((m) => m.t)).toEqual(['hello', 'units', 'theme'])
+    expect(h.realms[0].toRealm.map((m) => m.t)).toEqual(['hello', 'locale', 'units', 'theme'])
     // A change before the realm has answered reaches it too.
     app.changeUnits()
     expect(kit().toRealm('units')).toEqual([UNITS, NEW_UNITS])
@@ -9195,7 +9199,7 @@ describe('the plugin host, units and theme (M12)', () => {
     await vi.waitFor(() => expect(h.host.listening()).toEqual([ID]))
     emitAndPump(h, 'document_changed', 1)
     await vi.waitFor(() => expect(h.realms[0] === undefined ? [] : eventsSent(h, 0)).toEqual(['document_changed:1']))
-    expect(h.realms[0].toRealm.slice(0, 3).map((m) => m.t)).toEqual(['hello', 'units', 'theme'])
+    expect(h.realms[0].toRealm.slice(0, 4).map((m) => m.t)).toEqual(['hello', 'locale', 'units', 'theme'])
   })
 
   it('C4: a change of units goes to every realm and window, each time, changed or not', async () => {
@@ -9552,6 +9556,8 @@ interface FilesHew {
     saveTarget(opts: { suggested_name: string; formats: string[] }): Promise<{ cancelled: boolean; token?: string; format_id?: string }>
     write(token: string, data: ArrayBuffer | ArrayBufferView | string): Promise<{ saved: true }>
     open(opts: { formats: string[]; multiple?: boolean }): Promise<{ cancelled: boolean; files?: { name: string; format_id: string; bytes: ArrayBuffer }[] }>
+    /** The PDF hand-off (M5 D50): `hew.files.view_pdf { name }` with the bytes beside it. */
+    viewPdf(opts: { bytes: ArrayBuffer | ArrayBufferView; name: string }): Promise<{ cancelled?: true }>
   }
   clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
 }
@@ -9565,6 +9571,7 @@ function fakeEffects() {
   type OpenRequest = { plugin: string; title: string; formats: { id: string; label: string; extensions: string[] }[]; multiple: boolean }
   type Chosen = { cancelled: true } | { cancelled: false; name: string; formatId: string; target: unknown }
   type Opened = { cancelled: true } | { cancelled: false; files: { name: string; bytes: ArrayBuffer }[] }
+  type ViewPdfRequest = { plugin: string; title: string; name: string; bytes: ArrayBuffer }
   const files = {
     saveTarget: vi.fn(async (req: SaveRequest, _signal: AbortSignal): Promise<Chosen> => ({
       cancelled: false,
@@ -9574,6 +9581,9 @@ function fakeEffects() {
     })),
     write: vi.fn(async (_target: unknown, _bytes: ArrayBuffer): Promise<void> => {}),
     open: vi.fn(async (_req: OpenRequest, _signal: AbortSignal): Promise<Opened> => ({ cancelled: true })),
+    // `PluginFiles.viewPdf(request, signal)` (M5 D50): the request is
+    // { plugin, title, name (cleaned, ends .pdf), bytes }.
+    viewPdf: vi.fn(async (_req: ViewPdfRequest, _signal: AbortSignal): Promise<{ cancelled: boolean; unopened?: string }> => ({ cancelled: false })),
   }
   const clipboard = {
     readText: vi.fn(async (_plugin: string): Promise<string> => 'held'),
@@ -10456,5 +10466,1014 @@ describe('the plugin host, files and the clipboard (P3-3 to P3-7)', () => {
       }
       for (const effect of [...Object.values(t.fx.files), ...Object.values(t.fx.clipboard)]) expect(effect).not.toHaveBeenCalled()
     })
+  })
+
+  // M5 D50, D51, D54: `hew.files.view_pdf { name }` with the bytes beside
+  // the call. The host answers it through `PluginFiles.viewPdf(request,
+  // signal)` (request: { plugin, title, name, bytes }, answer:
+  // { cancelled: boolean }). The SDK wrapper is `hew.files.viewPdf({ bytes,
+  // name })`, which answers `{}` or `{ cancelled: true }`.
+  describe('handing a PDF to the person (D50)', () => {
+    const pdf = (extra = 'rest of the file', head = '%PDF-1.7\n'): ArrayBuffer => bytesOf(head + extra)
+    const view = (t: Awaited<ReturnType<typeof begin>>, name = 'plan.pdf', bytes: ArrayBuffer = pdf()) => t.api().files.viewPdf({ bytes, name })
+    const refuses = async (t: Awaited<ReturnType<typeof begin>>, name: string, bytes: ArrayBuffer): Promise<string> => {
+      t.act()
+      return outcome(view(t, name, bytes))
+    }
+
+    it('gives the host the plugin, a title naming it, a cleaned name and the bytes, and answers {}', async () => {
+      const t = await begin()
+      t.act()
+      expect(await t.api().files.viewPdf({ bytes: pdf('hello'), name: 'plan.pdf' })).toEqual({})
+      expect(t.fx.files.viewPdf).toHaveBeenCalledTimes(1)
+      const [req, signal] = t.fx.files.viewPdf.mock.calls[0]
+      expect(req.plugin).toBe(ID)
+      expect(req.title).toContain('CutList')
+      expect(req.title).not.toContain('‮')
+      expect(req.name).toBe('plan.pdf')
+      expect(textOf(req.bytes)).toBe('%PDF-1.7\nhello')
+      expect(signal).toBeInstanceOf(AbortSignal)
+    })
+
+    it('takes a view of a buffer, copying just its range', async () => {
+      const t = await begin()
+      t.act()
+      const wide = new Uint8Array(new TextEncoder().encode('xx%PDF-1.4 body yy'))
+      await t.api().files.viewPdf({ bytes: wide.subarray(2, 15), name: 'a.pdf' })
+      expect(textOf(t.fx.files.viewPdf.mock.calls[0][0].bytes)).toBe('%PDF-1.4 body')
+    })
+
+    for (const [given, why] of [
+      ['plan', 'no extension'],
+      ['plan.PDF', 'the extension in capitals'],
+      ['plan.pdf.pdf', 'a doubled extension'],
+      ['run.exe', 'an executable extension'],
+      ['../../private/CON', 'a folder and a device name'],
+      ['..\\..\\private\\plan', 'Windows folders'],
+      ['  .. ', 'nothing but dots and spaces'],
+      ['pl‮ng.pdf', 'a direction character'],
+      ['x'.repeat(1_000), 'a very long name'],
+      ['pla\u0000n<>:"|?*.pdf', 'control and reserved characters'],
+    ] as const) {
+      it(`cleans ${why} and gives it the .pdf extension`, async () => {
+        const t = await begin()
+        t.act()
+        expect(await outcome(view(t, given))).toBe('ok')
+        const name = t.fx.files.viewPdf.mock.calls[0][0].name
+        expect(name, given).toMatch(/\.pdf$/i)
+        expect(name, given).not.toMatch(/[/\\<>:"|?*\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/)
+        expect(name, given).not.toMatch(/^\.\.?\.pdf$/)
+        expect(name, given).not.toMatch(/^con(\.|$)/i)
+        expect(isExecutableName(name), given).toBe(false)
+        expect(new TextEncoder().encode(name).length, given).toBeLessThanOrEqual(255)
+        expect(name.length, given).toBeGreaterThan('.pdf'.length)
+      })
+    }
+
+    it('answers {} when it was opened and { cancelled: true } when the person cancelled', async () => {
+      const t = await begin()
+      t.fx.files.viewPdf.mockResolvedValueOnce({ cancelled: true })
+      t.act()
+      expect(await view(t)).toEqual({ cancelled: true })
+      t.fx.files.viewPdf.mockResolvedValueOnce({ cancelled: false })
+      t.act()
+      expect(await view(t)).toEqual({})
+    })
+
+    it('answers save_failed, with no path and nothing the system said, when the host cannot do it', async () => {
+      const t = await begin()
+      t.fx.files.viewPdf.mockRejectedValueOnce(new Error(`ENOENT: ${SECRET}`))
+      t.act()
+      expect(await outcome(view(t))).toBe('save_failed')
+      expect(toPlugin()).not.toContain('/home/')
+      expect(toPlugin()).not.toContain('ENOENT')
+      expect(h.toasts).toEqual([])
+    })
+
+    it('tells the person where a saved PDF is when no program could open it, and the plugin only that it was saved', async () => {
+      const t = await begin()
+      const at = '/tmp/hew-plugin-pdf-someone/0123456789abcdef0123456789abcdef-plan.pdf'
+      t.fx.files.viewPdf.mockResolvedValueOnce({ cancelled: false, unopened: at })
+      t.act()
+      const failed = await view(t).catch((e: unknown) => e)
+      expect(await outcome(Promise.reject(failed))).toBe('save_failed')
+      expect(String((failed as { message?: string }).message)).toContain('The PDF was saved, but no program could open it.')
+      expect(toPlugin()).not.toContain('/tmp/')
+      expect(h.toasts).toHaveLength(1)
+      expect(h.toasts[0]).toContain('no program could open it')
+      expect(h.toasts[0]).toContain(at)
+    })
+
+    it('answers no_user_activation when the browser refuses its panel for an old click', async () => {
+      const t = await begin()
+      t.fx.files.viewPdf.mockRejectedValueOnce(new PluginError('no_user_activation', 'The browser wants a fresh click.'))
+      t.act()
+      expect(await outcome(view(t))).toBe('no_user_activation')
+    })
+
+    describe('needs the person to have acted', () => {
+      it('an act in the last 5 seconds, and uses it up', async () => {
+        const t = await begin()
+        expect(await outcome(view(t))).toBe('no_user_activation')
+        t.act()
+        clock += 5_001
+        expect(await outcome(view(t))).toBe('no_user_activation')
+        expect(t.fx.files.viewPdf).not.toHaveBeenCalled()
+        t.act()
+        clock += 4_900
+        expect(await outcome(view(t))).toBe('ok')
+        expect(await outcome(view(t))).toBe('no_user_activation')
+        expect(t.fx.files.viewPdf).toHaveBeenCalledTimes(1)
+      })
+
+      it('is given for as long as it runs to a command a click started', async () => {
+        const t = await begin()
+        t.r.held.add('greet')
+        const done = h.host.runAction(ID, 'say', whenAt())
+        await vi.waitFor(() => expect(t.r.of('greet').length).toBe(2))
+        clock += 60_000
+        expect(await outcome(view(t))).toBe('ok')
+        t.r.of('greet')[1].release()
+        await done
+      })
+
+      it('shows one PDF per click: a second in the same command is refused (R44)', async () => {
+        const t = await begin()
+        t.r.held.add('greet')
+        const done = h.host.runAction(ID, 'say', whenAt())
+        await vi.waitFor(() => expect(t.r.of('greet').length).toBe(2))
+        expect(await outcome(view(t))).toBe('ok')
+        expect(await outcome(view(t))).toBe('no_user_activation')
+        expect(t.fx.files.viewPdf).toHaveBeenCalledTimes(1)
+        t.r.of('greet')[1].release()
+        await done
+      })
+
+      it('is not given by a call from the socket, which opens nothing', async () => {
+        const t = await begin()
+        t.r.held.add('greet')
+        const done = call(h, `${ID}.greet`)
+        await vi.waitFor(() => expect(t.r.of('greet').length).toBe(2))
+        expect(await outcome(view(t))).toBe('no_user_activation')
+        t.r.of('greet')[1].release()
+        await done
+        expect(t.fx.files.viewPdf).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('the bytes must be a PDF (not_a_pdf, api-only)', () => {
+      for (const [what, bytes] of [
+        ['nothing', new ArrayBuffer(0)],
+        ['four bytes of the magic', bytesOf('%PDF')],
+        ['the magic in lower case', bytesOf('%pdf-1.7\n')],
+        ['the magic after a space', bytesOf(' %PDF-1.7\n')],
+        ['the magic after a byte order mark', ownBuffer(new Uint8Array([0xef, 0xbb, 0xbf, 0x25, 0x50, 0x44, 0x46, 0x2d]).buffer as ArrayBuffer)],
+        ['a web page', bytesOf('<!doctype html><title>x</title>')],
+        ['a zip', bytesOf('PK\u0003\u0004')],
+        ['a PDF that starts later', bytesOf('junk\n%PDF-1.7\n')],
+      ] as [string, ArrayBuffer][]) {
+        it(`refuses ${what}, and asks the host nothing`, async () => {
+          const t = await begin()
+          expect(await refuses(t, 'a.pdf', bytes)).toBe('not_a_pdf')
+          expect(t.fx.files.viewPdf).not.toHaveBeenCalled()
+          expect(h.toasts).toEqual([])
+        })
+      }
+
+      it('passes bytes that are exactly the magic, and a name that says .pdf does not make them one', async () => {
+        const t = await begin()
+        t.act()
+        expect(await outcome(view(t, 'a.pdf', bytesOf('%PDF-')))).toBe('ok')
+        expect(await refuses(t, 'a.pdf', bytesOf('hello'))).toBe('not_a_pdf')
+        expect(t.fx.files.viewPdf).toHaveBeenCalledTimes(1)
+      })
+
+      it('judges the bytes, not the name: a PDF named anything is a PDF', async () => {
+        const t = await begin()
+        t.act()
+        expect(await outcome(view(t, 'photo.png'))).toBe('ok')
+        expect(t.fx.files.viewPdf.mock.calls[0][0].name).toMatch(/\.pdf$/i)
+      })
+
+      it('judges a missing activation and the bytes without showing anything either way', async () => {
+        const t = await begin()
+        // Whichever the host checks first, nothing reaches the shell.
+        expect(['no_user_activation', 'not_a_pdf']).toContain(await outcome(view(t, 'a.pdf', bytesOf('nope'))))
+        expect(t.fx.files.viewPdf).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('at most 64 MiB (files_too_large)', () => {
+      it('is a command that carries bytes, with the write limit and refusal', () => {
+        expect(BYTES_COMMANDS['hew.files.view_pdf']).toMatchObject({ maxBytes: 64 << 20, refusal: 'files_too_large' })
+      })
+
+      it('passes exactly 64 MiB', async () => {
+        const t = await begin()
+        const big = new Uint8Array(64 * MiB)
+        big.set(new TextEncoder().encode('%PDF-1.7\n'))
+        t.act()
+        expect(await outcome(view(t, 'big.pdf', big.buffer))).toBe('ok')
+        expect(t.fx.files.viewPdf.mock.calls[0][0].bytes.byteLength).toBe(64 * MiB)
+      })
+
+      it('refuses one byte more, before the host is asked', async () => {
+        const t = await begin()
+        const big = new Uint8Array(64 * MiB + 1)
+        big.set(new TextEncoder().encode('%PDF-1.7\n'))
+        t.act()
+        expect(await outcome(view(t, 'big.pdf', big.buffer))).toBe('files_too_large')
+        expect(t.fx.files.viewPdf).not.toHaveBeenCalled()
+        expect(h.toasts).toEqual([])
+      })
+    })
+
+    describe('one at a time', () => {
+      it('refuses a second while the first is still showing its panel, request_pending', async () => {
+        const t = await begin()
+        let finish!: (v: { cancelled: boolean }) => void
+        t.fx.files.viewPdf.mockImplementationOnce(() => new Promise((res) => (finish = res)))
+        t.act()
+        const first = view(t)
+        await vi.waitFor(() => expect(t.fx.files.viewPdf).toHaveBeenCalledTimes(1))
+        t.act()
+        expect(await outcome(view(t))).toBe('request_pending')
+        expect(t.fx.files.viewPdf).toHaveBeenCalledTimes(1)
+        finish({ cancelled: true })
+        expect(await first).toEqual({ cancelled: true })
+      })
+
+      it('gives up on a panel that is no longer wanted by aborting the signal', async () => {
+        const t = await begin()
+        t.fx.files.viewPdf.mockImplementationOnce(() => new Promise(() => {}))
+        t.act()
+        void view(t).catch(() => undefined)
+        await vi.waitFor(() => expect(t.fx.files.viewPdf).toHaveBeenCalledTimes(1))
+        const signal = t.fx.files.viewPdf.mock.calls[0][1]
+        expect(signal.aborted).toBe(false)
+        h.host.dispose()
+        expect(signal.aborted).toBe(true)
+      })
+    })
+
+    describe('the walls', () => {
+      it('is refused by the grant of a plugin without files, and shows nothing', async () => {
+        const t = await begin({ permissions: ['model.read', 'view', 'clipboard'] })
+        t.act()
+        expect(await outcome(view(t))).toBe('code -32001')
+        expect(t.fx.files.viewPdf).not.toHaveBeenCalled()
+      })
+
+      it('in Shop the viewer grant refuses it, since files is cut there', async () => {
+        const t = await begin({ harness: { platform: 'shop' } })
+        t.act()
+        expect(await outcome(view(t))).toBe('code -32001')
+        expect(await outcome(view(t, 'a.pdf', bytesOf('not a pdf')))).toBe('code -32001')
+        expect(t.fx.files.viewPdf).not.toHaveBeenCalled()
+        expect(h.toasts).toEqual([])
+      })
+
+      it('a host with no effects passes the kernel\'s answer back', async () => {
+        const t = await begin({ without: true })
+        t.act()
+        expect(await outcome(view(t))).toBe('host_capability_missing')
+      })
+
+      it('a socket caller is answered by the kernel (see the M16 test), and nothing opens', async () => {
+        const t = await begin()
+        expect((await call(h, 'hew.files.view_pdf', { name: 'a.pdf' })).error?.data?.refusal).toBe('host_capability_missing')
+        expect(t.fx.files.viewPdf).not.toHaveBeenCalled()
+      })
+
+      it('shows no toast of its own for an opened file, a cancel or a refusal', async () => {
+        const t = await begin()
+        t.fx.files.viewPdf.mockResolvedValueOnce({ cancelled: true })
+        t.act()
+        await view(t)
+        t.act()
+        await view(t)
+        t.fx.files.viewPdf.mockRejectedValueOnce(new Error('boom'))
+        t.act()
+        await outcome(view(t))
+        await outcome(view(t))
+        expect(h.toasts).toEqual([])
+        expect(h.toastCalls).toEqual([])
+      })
+
+      it('leaves a save token alone', async () => {
+        const t = await begin()
+        const token = await t.target()
+        t.act()
+        await view(t)
+        expect(await outcome(t.api().files.write(token, 'a'))).toBe('ok')
+      })
+    })
+  })
+})
+
+// -------------------------------------------------------------- languages
+// M5 D31 to D40: a plugin's catalogs are read before its first publish, the
+// chain is built from the override, Hew's language and the manifest's
+// default, and the plugin and its windows are told in `{ t: 'locale',
+// chain, messages }`. The seam these tests fix on the other side of the
+// host: the contributions store carries each installed plugin's language
+// (`ContributedPlugin.lang`, and `ContributionsSnapshot.langs` for every
+// installed plugin, disabled ones too), a `PluginLang` of `chain` and
+// `lookup`; `HostEnv.onLocaleChange(listener)` tells the host that Hew's
+// language changed, and `env.locale()` then answers the new one. The pure
+// parts (limits, the chain) are in `pluginLocale.test.ts`; here is what the
+// host does with them.
+
+import type { PluginLang } from './contributionView'
+import type { ContributionsSnapshot } from './contributionStore'
+
+interface LangSnapshot extends ContributionsSnapshot {
+  langs: ReadonlyMap<string, PluginLang>
+}
+type LangPlugin = ContributionsSnapshot['plugins'][number] & { lang: PluginLang }
+
+const MIB2 = 2 * 1024 * 1024
+const catalog = (o: Record<string, string>): string => JSON.stringify(o)
+
+const EN = catalog({ name: 'Part Labels', 'action.go': 'Go', 'window.main': 'Main window', greeting: 'Hello', only_en: 'Only English' })
+const DE = catalog({ name: 'Teile-Etiketten', 'action.go': 'Los', 'window.main': 'Hauptfenster', greeting: 'Hallo' })
+const FR = catalog({ name: 'Etiquettes', greeting: 'Bonjour' })
+
+/** A plugin whose texts are all keys, with `locales: { default: 'en',
+ *  catalogs: 'locales' }`, and one window. */
+const langRow = (inst: Partial<Installed> = {}, man: Partial<Record<string, unknown>> = {}, id = ID) =>
+  uiRow(id, inst, {
+    name: { $t: 'name' },
+    permissions: [],
+    locales: { default: 'en', catalogs: 'locales' },
+    contributes: {
+      commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.', timeout_ms: 1_000 }],
+      actions: [{ id: 'go', label: { $t: 'action.go' }, command: 'greet' }],
+      windows: [{ id: 'main', title: { $t: 'window.main' }, html: 'ui/index.html' }],
+    },
+    ...man,
+  })
+
+
+/** Everything a language case needs: one harness with the files of the
+ *  `locales` folder, a contributions store, Hew's language, the plugin's
+ *  console, and a record of every read the host made of the folder. */
+function langKit(files: Record<string, string | ArrayBuffer>, opts: { hew?: string; list?: Listed[]; platform?: 'web' | 'shop'; stored?: Record<string, string> } = {}) {
+  const reads: { path: string; max: number | undefined }[] = []
+  let hewLocale = opts.hew ?? 'en'
+  const listeners = new Set<() => void>()
+  const contributions = createContributionStore()
+  const published: LangSnapshot[] = []
+  contributions.subscribe(() => published.push(contributions.snapshot() as LangSnapshot))
+  const consoleLines: string[] = []
+  const hews = new Map<string, Hew>()
+  const layer = fakeLayer()
+  const mainFor =
+    (id: string): Main =>
+    (hew) => {
+      hews.set(id, hew)
+      hew.commands.handle('greet', () => ({ done: true }))
+    }
+  const state = { files }
+  let h!: Harness
+  const readFile = async (id: string, path: string, max?: number): Promise<ArrayBuffer> => {
+    if (!path.startsWith('locales/')) return uiPackage(id, path)
+    reads.push({ path, max })
+    const file = state.files[path.slice('locales/'.length)]
+    if (file === undefined) throw new PluginError('io', `no such file: ${path}`)
+    return typeof file === 'string' ? bytesOf(file) : file
+  }
+  const settle = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r, 5))
+    await flush(60)
+  }
+  async function start(): Promise<Harness> {
+    h = harness({
+      list: opts.list ?? [langRow()],
+      readFile,
+      main: mainFor(ID),
+      mains: { [ID]: mainFor(ID) },
+      sched: { now: () => 0, later: (fn) => queueMicrotask(fn) },
+      grants: saysDeclined,
+      timings: { declineMs: 0 },
+      contributions,
+      console: (_id, lines) => lines.forEach((l) => consoleLines.push(l.text)),
+      ...(opts.platform === undefined ? {} : { platform: opts.platform }),
+      env: {
+        sheets: fakeSheets().sheets,
+        windowLayer: layer.layer,
+        locale: () => hewLocale,
+        onLocaleChange: (fn: () => void) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      },
+    })
+    kernelKnowsSetLocale(h)
+    for (const [k, v] of Object.entries(opts.stored ?? {})) h.stored.set(k, v)
+    await h.host.sync()
+    return h
+  }
+  async function running(): Promise<Hew> {
+    await call(h, `${ID}.greet`)
+    return hews.get(ID)!
+  }
+  async function openWindow(window = 'main'): Promise<FakeSurface> {
+    void Promise.resolve(h.host.openWindow(ID, window)).catch(() => {})
+    for (let i = 0; i < 40; i++) {
+      const found = [...h.surfaces].reverse().find((x) => x.info.window === window && !x.removed && x.posted.some((p) => p.message.t === 'surface_start'))
+      if (found !== undefined) {
+        found.send({ t: 'ready' })
+        await settle()
+        return found
+      }
+      await settle()
+    }
+    throw new Error(`no surface for ${window}: ${h.logs.join(' | ')}`)
+  }
+  return {
+    start,
+    running,
+    openWindow,
+    settle,
+    state,
+    reads,
+    published,
+    consoleLines,
+    contributions,
+    layer,
+    h: () => h,
+    /** Hew's language changes, as the app tells the host. */
+    async switchTo(next: string): Promise<void> {
+      hewLocale = next
+      for (const fn of [...listeners]) fn()
+      await flush(60)
+      await settle()
+    },
+    listening: () => listeners.size,
+    lang: (): PluginLang | undefined => (contributions.snapshot().plugins[0] as LangPlugin | undefined)?.lang,
+    readsOf: (file: string): number => reads.filter((r) => r.path === `locales/${file}`).length,
+    localeMessages: (realm = 0): { t: 'locale'; chain: string[]; messages: Record<string, string> }[] =>
+      (h.realms[realm]?.toRealm ?? []).filter((m) => m.t === ('locale' as HostToRealm['t'])) as unknown as { t: 'locale'; chain: string[]; messages: Record<string, string> }[],
+    surfaceLocales: (s: FakeSurface): Wire[] => s.posted.filter((p) => p.message.t === 'locale').map((p) => p.message),
+  }
+}
+
+/** Makes the kernel answer `hew.i18n.set_locale` as it does for a frame
+ *  that checks out (`host_capability_missing`, which sends the host to
+ *  do it) and refuse one that does not. */
+function kernelKnowsSetLocale(h: Harness): void {
+  const run = h.scene.run.bind(h.scene)
+  const reply = (id: unknown, body: object): string => JSON.stringify({ reply: JSON.stringify({ jsonrpc: '2.0', id, ...body }) })
+  h.scene.run = (conn: number, frame: string, stamp: number | null) => {
+    const req = JSON.parse(frame) as { id?: unknown; method: string; params?: unknown }
+    if (req.method !== 'hew.i18n.set_locale') return run(conn, frame, stamp)
+    const params = req.params as Record<string, unknown> | undefined
+    if (params === undefined || Object.keys(params).length !== 1 || !('locale' in params) || (params.locale !== null && typeof params.locale !== 'string')) {
+      return reply(req.id, { error: { code: -32602, message: 'invalid params' } })
+    }
+    return reply(req.id, { error: { code: -32000, message: 'refused', data: { refusal: 'host_capability_missing', failed_index: 0, failed_method: req.method, detail: {}, explanation: 'Not here.' } } })
+  }
+}
+
+describe('the plugin host, languages (D31 to D40)', () => {
+  let k: ReturnType<typeof langKit>
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => k?.h()?.host.dispose())
+
+  describe('loading (D37)', () => {
+    it('reads the catalogs of the chain, each capped at 2 MiB, and no other, before the plugin is first published', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN, 'fr.json': FR }, { hew: 'de-AT' })
+      let atFirstPublish: { chain: string[]; name: string | null } | null = null
+      k.contributions.subscribe(() => {
+        const plugin = k.contributions.snapshot().plugins[0] as LangPlugin | undefined
+        if (plugin !== undefined && atFirstPublish === null) atFirstPublish = { chain: [...plugin.lang.chain], name: plugin.lang.lookup('name') }
+      })
+      await k.start()
+      expect(atFirstPublish).toEqual({ chain: ['de', 'en'], name: 'Teile-Etiketten' })
+      expect(k.reads.map((r) => r.path)).toEqual(['locales/de-AT.json', 'locales/de.json', 'locales/en.json'])
+      for (const r of k.reads) expect(r.max, r.path).toBe(MIB2)
+      // A catalog that does not exist is not an error and not a console line.
+      expect(k.consoleLines).toEqual([])
+    })
+
+    it('has an empty chain and reads nothing for a plugin with no locales', async () => {
+      const row = uiRow(ID, {}, { name: 'Plain', contributes: { commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.' }] } })
+      k = langKit({ 'en.json': EN }, { list: [row] })
+      await k.start()
+      expect(k.reads).toEqual([])
+      expect(k.lang()?.chain).toEqual([])
+    })
+
+    it("puts the plugin's own override first, read from its storage key hew.i18n.locale", async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN, 'fr.json': FR }, { hew: 'de', stored: { 'hew.i18n.locale': 'fr' } })
+      await k.start()
+      expect(k.lang()?.chain).toEqual(['fr', 'de', 'en'])
+      expect(k.lang()?.lookup('name')).toBe('Etiquettes')
+      expect(k.lang()?.lookup('action.go')).toBe('Los')
+    })
+
+    it('ignores a stored override that is not a well-formed tag of at most 35 characters, and does not ask for its file', async () => {
+      for (const bad of ['../../etc/passwd', 'de/..', 'x'.repeat(36), 'de AT', '']) {
+        k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de', stored: { 'hew.i18n.locale': bad } })
+        await k.start()
+        expect(k.lang()?.chain, bad).toEqual(['de', 'en'])
+        expect(k.reads.map((r) => r.path), bad).toEqual(['locales/de.json', 'locales/en.json'])
+        k.h().host.dispose()
+      }
+    })
+
+    it('leaves a catalog out of the chain, with one console line, when it is not a flat object of strings or breaks a limit', async () => {
+      const tooMany = catalog(Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`k${i}`, 'v'])))
+      const broken: [string, string | ArrayBuffer][] = [
+        ['an array', '["a"]'],
+        ['not JSON', 'nope'],
+        ['a nested object', '{"a": {"b": "c"}}'],
+        ['a number', '{"a": 1}'],
+        ['5001 messages', tooMany],
+        ['a message of 4001 characters', catalog({ a: 'x'.repeat(4001) })],
+        ['a key of 129 characters', catalog({ ['k'.repeat(129)]: 'x' })],
+        ['over 2 MiB', catalog({ a: 'x'.repeat(MIB2) })],
+      ]
+      for (const [what, text] of broken) {
+        k = langKit({ 'de.json': text, 'en.json': EN }, { hew: 'de' })
+        await k.start()
+        expect(k.lang()?.chain, what).toEqual(['en'])
+        // The English catalog still works and the plugin is published.
+        expect(k.lang()?.lookup('name'), what).toBe('Part Labels')
+        await vi.waitFor(() => expect(k.consoleLines.filter((l) => /\bde\b|de\.json|German/i.test(l)), what).toHaveLength(1), { timeout: 3_000 })
+        expect(k.consoleLines, what).toHaveLength(1)
+        k.h().host.dispose()
+      }
+    })
+
+    it('never fails or stops a plugin because of its catalogs: it is published and it starts with an empty chain', async () => {
+      k = langKit({ 'de.json': '["a"]', 'en.json': 'nope' }, { hew: 'de' })
+      await k.start()
+      expect(k.lang()?.chain).toEqual([])
+      expect(k.contributions.snapshot().plugins.map((p) => p.id)).toEqual([ID])
+      const hew = await k.running()
+      expect(hew.i18n.chain).toEqual([])
+      expect(hew.i18n.t('greeting')).toBe('greeting')
+      expect(k.h().host.states()[ID]).toBe('activated')
+    })
+
+    it('keeps the catalogs in maps with no prototype, so a key named like an object member is just a key', async () => {
+      k = langKit({ 'en.json': catalog({ name: 'N', constructor: 'c', toString: 't' }) }, { hew: 'en' })
+      await k.start()
+      expect(k.lang()?.lookup('constructor')).toBe('c')
+      expect(k.lang()?.lookup('toString')).toBe('t')
+      expect(k.lang()?.lookup('hasOwnProperty')).toBeNull()
+      expect(k.lang()?.lookup('__proto__')).toBeNull()
+    })
+
+    it('reads a catalog again when the plugin is updated, and has the new text before the first publish of the new version', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de' })
+      const h = await k.start()
+      expect(k.lang()?.lookup('greeting')).toBe('Hallo')
+      k.state.files['de.json'] = catalog({ ...JSON.parse(DE), greeting: 'Servus' })
+      h.list = [langRow({ version: '0.2.0' }, { version: '0.2.0' })]
+      const before = k.readsOf('de.json')
+      h.changed()
+      await h.host.sync()
+      await k.settle()
+      expect(k.readsOf('de.json')).toBeGreaterThan(before)
+      expect(k.lang()?.lookup('greeting')).toBe('Servus')
+    })
+
+    it('reads the catalogs of a plugin that is turned on, and the name of one that is off is still in its language', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de', list: [langRow({ enabled: false })] })
+      const h = await k.start()
+      expect(k.contributions.snapshot().plugins).toEqual([])
+      expect((k.contributions.snapshot() as LangSnapshot).langs.get(ID)?.lookup('name')).toBe('Teile-Etiketten')
+      h.list = [langRow({ enabled: true })]
+      h.changed()
+      await h.host.sync()
+      await k.settle()
+      expect(k.lang()?.chain).toEqual(['de', 'en'])
+    })
+
+    it('drops what it kept when the plugin is removed', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de' })
+      const h = await k.start()
+      h.list = []
+      h.changed()
+      await h.host.sync()
+      await k.settle()
+      expect((k.contributions.snapshot() as LangSnapshot).langs.has(ID)).toBe(false)
+    })
+  })
+
+  describe('telling the plugin (D39)', () => {
+    it('sends `locale` with the chain and the catalogs merged, the first winning, after hello and before anything else', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de' })
+      const h = await k.start()
+      await k.running()
+      const order = h.realms[0].toRealm.map((m) => m.t as string)
+      expect(order[0]).toBe('hello')
+      expect(order.indexOf('locale')).toBeGreaterThan(0)
+      if (order.includes('bus')) expect(order.indexOf('locale')).toBeLessThan(order.indexOf('bus'))
+      expect(k.localeMessages()).toEqual([
+        { t: 'locale', chain: ['de', 'en'], messages: { ...JSON.parse(EN), ...JSON.parse(DE) } },
+      ])
+      expect(k.localeMessages()[0].messages.only_en).toBe('Only English')
+      expect(k.localeMessages()[0].messages.greeting).toBe('Hallo')
+    })
+
+    it('sends an empty chain and no messages to a plugin with no locales', async () => {
+      const row = uiRow(ID, {}, { name: 'Plain', contributes: { commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.' }] } })
+      k = langKit({}, { list: [row] })
+      await k.start()
+      await k.running()
+      expect(k.localeMessages()).toEqual([{ t: 'locale', chain: [], messages: {} }])
+    })
+
+    it('has hew.i18n answer inside the plugin, with hew.locale still the string of Hew', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de' })
+      await k.start()
+      const hew = await k.running()
+      await k.settle()
+      expect(hew.i18n.locale).toBe('de')
+      expect(hew.i18n.chain).toEqual(['de', 'en'])
+      expect(hew.t('greeting')).toBe('Hallo')
+      expect(hew.t('only_en')).toBe('Only English')
+      expect(hew.locale).toBe('de')
+    })
+
+    it("sends a window's page the same message", async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de' })
+      const h = await k.start()
+      await k.running()
+      const surface = await k.openWindow()
+      expect(k.surfaceLocales(surface)).toEqual([{ t: 'locale', chain: ['de', 'en'], messages: { ...JSON.parse(EN), ...JSON.parse(DE) } }])
+      expect(h.surfaces).toHaveLength(1)
+    })
+  })
+
+  describe('a change of Hew\'s language (D37, D39)', () => {
+    it('rebuilds the chain, reads only the catalog it lacks, publishes, and tells the realm and each open window', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN, 'fr.json': FR }, { hew: 'de' })
+      await k.start()
+      await k.running()
+      const surface = await k.openWindow()
+      const published = k.published.length
+      const readsBefore = k.reads.length
+      await k.switchTo('fr')
+      expect(k.lang()?.chain).toEqual(['fr', 'en'])
+      expect(k.lang()?.lookup('name')).toBe('Etiquettes')
+      // fr.json is new; en.json and de.json are kept.
+      expect(k.reads.slice(readsBefore).map((r) => r.path)).toEqual(['locales/fr.json'])
+      expect(k.published.length).toBeGreaterThan(published)
+      expect(k.localeMessages().at(-1)).toEqual({ t: 'locale', chain: ['fr', 'en'], messages: { ...JSON.parse(EN), ...JSON.parse(FR) } })
+      expect(k.surfaceLocales(surface).at(-1)).toMatchObject({ chain: ['fr', 'en'] })
+      expect(k.h().realms).toHaveLength(1)
+    })
+
+    it('falls to the default catalog for a language with no catalog (Arabic), and nothing is blank', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de' })
+      await k.start()
+      const hew = await k.running()
+      await k.switchTo('ar')
+      expect(k.lang()?.chain).toEqual(['en'])
+      expect(k.lang()?.lookup('name')).toBe('Part Labels')
+      expect(hew.i18n.chain).toEqual(['en'])
+      expect(hew.t('greeting')).toBe('Hello')
+    })
+
+    it('starts no plugin that is not running, but publishes it in the new language', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'en' })
+      const h = await k.start()
+      await k.switchTo('de')
+      expect(h.realms).toHaveLength(0)
+      expect(k.lang()?.lookup('name')).toBe('Teile-Etiketten')
+    })
+
+    it('keeps the plugin override first', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN, 'fr.json': FR }, { hew: 'en', stored: { 'hew.i18n.locale': 'fr' } })
+      await k.start()
+      await k.switchTo('de')
+      expect(k.lang()?.chain).toEqual(['fr', 'de', 'en'])
+    })
+
+    it('stops listening when the host is disposed', async () => {
+      k = langKit({ 'en.json': EN })
+      const h = await k.start()
+      expect(k.listening()).toBeGreaterThan(0)
+      h.host.dispose()
+      expect(k.listening()).toBe(0)
+    })
+
+    it('sends the new language in Shop too', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'en', platform: 'shop' })
+      await k.start()
+      await k.running()
+      await k.switchTo('de')
+      expect(k.localeMessages().at(-1)?.chain).toEqual(['de', 'en'])
+    })
+  })
+
+  describe('texts the host shows (D34)', () => {
+    it('names the plugin in a toast by its name in the chain, and by its id when no catalog has one', async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de' })
+      await k.start()
+      const hew = await k.running()
+      await hew.api.ui.toast({ text: 'Done' })
+      expect(k.h().toastCalls.at(-1)?.options?.from).toBe('Teile-Etiketten')
+      k.h().host.dispose()
+      k = langKit({ 'en.json': catalog({ greeting: 'Hello' }) }, { hew: 'en' })
+      await k.start()
+      const bare = await k.running()
+      await bare.api.ui.toast({ text: 'Done' })
+      expect(k.h().toastCalls.at(-1)?.options?.from).toBe(ID)
+    })
+
+    it("titles an open window from the chain, by the window's id when no catalog has the key, and again after a change", async () => {
+      k = langKit({ 'de.json': DE, 'en.json': EN }, { hew: 'de' })
+      await k.start()
+      await k.running()
+      await k.openWindow()
+      expect(k.layer.row('main')?.title).toBe('Hauptfenster')
+      await k.switchTo('en')
+      expect(k.layer.row('main')?.title).toBe('Main window')
+      k.h().host.dispose()
+      k = langKit({ 'en.json': catalog({ greeting: 'Hello' }) }, { hew: 'en' })
+      await k.start()
+      await k.running()
+      await k.openWindow()
+      expect(k.layer.row('main')?.title).toBe('main')
+    })
+  })
+
+  describe('hew.i18n.set_locale (D40)', () => {
+    const FILES = { 'de.json': DE, 'en.json': EN, 'fr.json': FR }
+
+    it('stores the tag in the plugin\'s storage under hew.i18n.locale, rebuilds the chain and tells the plugin', async () => {
+      k = langKit(FILES, { hew: 'en' })
+      const h = await k.start()
+      const hew = await k.running()
+      await hew.i18n.setLocale('de')
+      await k.settle()
+      expect(h.stored.get('hew.i18n.locale')).toBe('de')
+      expect(h.storage.set).toHaveBeenCalledWith(ID, 'hew.i18n.locale', 'de')
+      expect(hew.i18n.chain).toEqual(['de', 'en'])
+      expect(hew.t('greeting')).toBe('Hallo')
+      expect(k.lang()?.chain).toEqual(['de', 'en'])
+      expect(k.localeMessages().at(-1)?.chain).toEqual(['de', 'en'])
+    })
+
+    it('deletes the key for null and goes back to Hew\'s language', async () => {
+      k = langKit(FILES, { hew: 'en', stored: { 'hew.i18n.locale': 'de' } })
+      const h = await k.start()
+      const hew = await k.running()
+      expect(hew.i18n.chain).toEqual(['de', 'en'])
+      await hew.i18n.setLocale(null)
+      await k.settle()
+      expect(h.storage.delete).toHaveBeenCalledWith(ID, 'hew.i18n.locale')
+      expect(h.stored.has('hew.i18n.locale')).toBe(false)
+      expect(hew.i18n.chain).toEqual(['en'])
+      expect(hew.t('greeting')).toBe('Hello')
+    })
+
+    it('stores a tag with no catalog and leaves it out of the chain', async () => {
+      k = langKit(FILES, { hew: 'de' })
+      const h = await k.start()
+      const hew = await k.running()
+      await hew.i18n.setLocale('xx')
+      await k.settle()
+      expect(h.stored.get('hew.i18n.locale')).toBe('xx')
+      expect(hew.i18n.chain).toEqual(['de', 'en'])
+      expect(hew.i18n.locale).toBe('de')
+    })
+
+    it('refuses a tag that is not well formed with invalid_params (-32602), and stores nothing', async () => {
+      k = langKit(FILES, { hew: 'en' })
+      const h = await k.start()
+      const hew = await k.running()
+      for (const bad of ['../x', 'x'.repeat(36), 'de AT', '']) {
+        const outcome = await tried(hew.i18n.setLocale(bad))
+        expect(outcome.code, bad).toBe(-32602)
+      }
+      expect(h.storage.set).not.toHaveBeenCalledWith(ID, 'hew.i18n.locale', expect.anything())
+      expect(h.stored.has('hew.i18n.locale')).toBe(false)
+    })
+
+    it('needs no permission: a plugin with none can set it, and so can one in Shop Mode', async () => {
+      for (const platform of ['web', 'shop'] as const) {
+        k = langKit(FILES, { hew: 'en', platform })
+        const h = await k.start()
+        const hew = await k.running()
+        await hew.i18n.setLocale('de')
+        await k.settle()
+        expect(h.stored.get('hew.i18n.locale'), platform).toBe('de')
+        expect(hew.i18n.chain, platform).toEqual(['de', 'en'])
+        h.host.dispose()
+      }
+    })
+
+    it('keeps the override when the plugin is updated, and tells the plugin and its windows', async () => {
+      k = langKit(FILES, { hew: 'en' })
+      const h = await k.start()
+      const hew = await k.running()
+      await hew.i18n.setLocale('de')
+      await k.settle()
+      const surface = await k.openWindow()
+      expect(k.surfaceLocales(surface).at(-1)).toMatchObject({ chain: ['de', 'en'] })
+      h.list = [langRow({ version: '0.2.0' }, { version: '0.2.0' })]
+      h.changed()
+      await h.host.sync()
+      await k.settle()
+      expect(h.stored.get('hew.i18n.locale')).toBe('de')
+      expect(k.lang()?.chain).toEqual(['de', 'en'])
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Plugin sheets: `hew.ui.sheet.refresh` (M5 D48, D53, D54; work package W7).
+// The kernel answers `host_capability_missing` for a frame that checks out
+// (`kernelKnowsSheetRefresh`, as the kernel's row does), and the host does the
+// rest. How the host tells the sheet store is `HostEnv.onSheetRefresh(plugin,
+// sheet)`: called with the plugin's id and the sheet's id from its manifest
+// (not `sheet:<plugin>:<sheet>`), once per accepted call, whether or not the
+// sheet is open (the store knows that). The store itself is in
+// `sheetStore.test.ts`. The SDK wrapper is `hew.api.ui.sheet.refresh({ sheet })`.
+// ---------------------------------------------------------------------------
+
+/** A plugin with one sheet, `list`, and `rows`/`on_row` commands. */
+const sheetPlugin = (id = ID, sheets: unknown[] = [{ id: 'list', title: 'Label list', rows: 'rows', onRow: 'on_row' }], permissions: string[] = []) =>
+  uiRow(id, {}, {
+    name: 'Sheet Plugin',
+    permissions,
+    contributes: {
+      commands: [
+        { id: 'greet', class: 'read_only', summary: 'Greets.', timeout_ms: 1_000 },
+        { id: 'rows', class: 'read_only', summary: 'Rows.', timeout_ms: 1_000 },
+        { id: 'on_row', class: 'read_only', summary: 'A tap.', timeout_ms: 1_000 },
+      ],
+      sheets,
+    },
+  })
+
+/** Makes the kernel answer `hew.ui.sheet.refresh` as its row does: a frame
+ *  whose params are exactly `{ sheet: <contribution id> }` is left to the
+ *  host (`host_capability_missing`), anything else is `invalid_params`. */
+function kernelKnowsSheetRefresh(h: Harness): void {
+  const run = h.scene.run.bind(h.scene)
+  const reply = (id: unknown, body: object): string => JSON.stringify({ reply: JSON.stringify({ jsonrpc: '2.0', id, ...body }) })
+  h.scene.run = (conn: number, frame: string, stamp: number | null) => {
+    const req = JSON.parse(frame) as { id?: unknown; method: string; params?: unknown }
+    if (req.method !== 'hew.ui.sheet.refresh') return run(conn, frame, stamp)
+    const params = req.params as Record<string, unknown> | undefined
+    const sheet = params?.sheet
+    if (params === undefined || Object.keys(params).length !== 1 || typeof sheet !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(sheet)) {
+      return reply(req.id, { error: { code: -32602, message: 'invalid params' } })
+    }
+    return reply(req.id, { error: { code: -32000, message: 'refused', data: { refusal: 'host_capability_missing', failed_index: 0, failed_method: req.method, detail: {}, explanation: 'Not here.' } } })
+  }
+}
+
+describe('the plugin host, hew.ui.sheet.refresh (D48)', () => {
+  const hews = new Map<string, Hew>()
+  let h: Harness
+  let refreshed: [string, string][]
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+    hews.clear()
+    refreshed = []
+  })
+  afterEach(() => {
+    h?.host.dispose()
+    vi.useRealTimers()
+  })
+
+  const refresh = (hew: Hew, params: unknown): Promise<unknown> => (hew.api.ui as unknown as { sheet: { refresh(p: unknown): Promise<unknown> } }).sheet.refresh(params)
+  const mainFor =
+    (id: string): Main =>
+    (hew) => {
+      hews.set(id, hew)
+      hew.commands.handle('greet', () => ({ done: true }))
+    }
+
+  async function begin(opts: { list?: Listed[]; platform?: 'web' | 'shop'; withHook?: boolean } = {}): Promise<Hew> {
+    h = harness({
+      list: opts.list ?? [sheetPlugin()],
+      readFile: uiPackage,
+      main: mainFor(ID),
+      mains: { [ID]: mainFor(ID), [OTHER_ID]: mainFor(OTHER_ID) },
+      sched: { now: () => 0, later: (fn) => queueMicrotask(fn) },
+      grants: saysDeclined,
+      timings: { declineMs: 0 },
+      ...(opts.platform === undefined ? {} : { platform: opts.platform }),
+      env: opts.withHook === false ? {} : { onSheetRefresh: (plugin: string, sheet: string) => refreshed.push([plugin, sheet]) },
+    })
+    kernelKnowsSheetRefresh(h)
+    await h.host.sync()
+    await call(h, `${ID}.greet`)
+    return hews.get(ID)!
+  }
+  const settle = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r, 5))
+    await flush(60)
+  }
+
+  it('answers {} for a sheet the plugin declares, and tells the sheet store which one', async () => {
+    const hew = await begin()
+    expect(await tried(refresh(hew, { sheet: 'list' }))).toEqual({ ok: {} })
+    await settle()
+    expect(refreshed).toEqual([[ID, 'list']])
+  })
+
+  it('answers {} each time, and tells the store each time (the store debounces)', async () => {
+    const hew = await begin()
+    for (let i = 0; i < 3; i++) expect(await tried(refresh(hew, { sheet: 'list' }))).toEqual({ ok: {} })
+    expect(refreshed).toEqual([[ID, 'list'], [ID, 'list'], [ID, 'list']])
+  })
+
+  it('needs no permission: a plugin that holds none can call it', async () => {
+    const hew = await begin({ list: [sheetPlugin(ID, undefined, [])] })
+    expect(await tried(refresh(hew, { sheet: 'list' }))).toEqual({ ok: {} })
+  })
+
+  it.each(['web', 'shop'] as const)('works on the %s platform', async (platform) => {
+    const hew = await begin({ platform })
+    expect(await tried(refresh(hew, { sheet: 'list' }))).toEqual({ ok: {} })
+    expect(refreshed).toEqual([[ID, 'list']])
+  })
+
+  it('answers {} where nothing draws sheets (no hook): the editor', async () => {
+    const hew = await begin({ withHook: false })
+    expect(await tried(refresh(hew, { sheet: 'list' }))).toEqual({ ok: {} })
+    expect(refreshed).toEqual([])
+  })
+
+  it('refuses unknown_sheet for a sheet the manifest does not declare, and tells nobody', async () => {
+    const hew = await begin()
+    const outcome = await tried(refresh(hew, { sheet: 'nope' }))
+    expect(outcome.refusal).toBe('unknown_sheet')
+    expect(outcome.ok).toBeUndefined()
+    expect(refreshed).toEqual([])
+  })
+
+  it('refuses unknown_sheet for a plugin that declares no sheets at all', async () => {
+    const hew = await begin({ list: [sheetPlugin(ID, [])] })
+    expect((await tried(refresh(hew, { sheet: 'list' }))).refusal).toBe('unknown_sheet')
+  })
+
+  it('refuses unknown_sheet in Shop Mode too, and for a name that only looks like the open sheet\'s menu id', async () => {
+    const hew = await begin({ platform: 'shop' })
+    expect((await tried(refresh(hew, { sheet: 'nope' }))).refusal).toBe('unknown_sheet')
+    expect((await tried(refresh(hew, { sheet: `sheet:${ID}:list` }))).code).toBe(-32602)
+    expect(refreshed).toEqual([])
+  })
+
+  it('knows only the caller\'s own sheets: another plugin\'s sheet is unknown to it', async () => {
+    const hew = await begin({ list: [sheetPlugin(ID, []), sheetPlugin(OTHER_ID)] })
+    expect((await tried(refresh(hew, { sheet: 'list' }))).refusal).toBe('unknown_sheet')
+    expect(refreshed).toEqual([])
+  })
+
+  it('names the plugin that called, not another, when two declare the same sheet id', async () => {
+    const hew = await begin({ list: [sheetPlugin(ID), sheetPlugin(OTHER_ID)] })
+    await refresh(hew, { sheet: 'list' })
+    expect(refreshed).toEqual([[ID, 'list']])
+  })
+
+  it('passes the kernel\'s invalid_params on and tells nobody', async () => {
+    const hew = await begin()
+    for (const bad of [{}, { sheet: 5 }, { sheet: '' }, { sheet: 'List' }, { sheet: 'list', also: 1 }]) {
+      expect((await tried(refresh(hew, bad))).code, JSON.stringify(bad)).toBe(-32602)
+    }
+    expect(refreshed).toEqual([])
+  })
+
+  it('sends the frame to the kernel first, and performs nothing when the kernel answers anything but host_capability_missing', async () => {
+    const hew = await begin()
+    const run = h.scene.run
+    h.scene.run = (conn, frame, stamp) => {
+      const req = JSON.parse(frame) as { id: unknown; method: string }
+      if (req.method !== 'hew.ui.sheet.refresh') return run(conn, frame, stamp)
+      return JSON.stringify({ reply: JSON.stringify({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'refused', data: { refusal: 'dry_run_host_command' } } }) })
+    }
+    expect(await tried(refresh(hew, { sheet: 'list' }))).toEqual({ code: -32000, refusal: 'dry_run_host_command' })
+    expect(refreshed).toEqual([])
+  })
+
+  it('from a first-party connection gets the kernel\'s refusal and tells nobody', async () => {
+    await begin()
+    const reply = await call(h, 'hew.ui.sheet.refresh', { sheet: 'list' })
+    expect(reply.error?.data?.refusal).toBe('host_capability_missing')
+    expect(refreshed).toEqual([])
+  })
+
+  it('does not start or change the plugin: it opens no window and shows no toast', async () => {
+    const hew = await begin()
+    await refresh(hew, { sheet: 'list' })
+    await settle()
+    expect(h.toasts).toEqual([])
+    expect(h.surfaces).toHaveLength(0)
   })
 })

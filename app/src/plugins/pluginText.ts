@@ -6,6 +6,7 @@
  * applies before it builds a consent payload.
  */
 
+import type { PluginLang } from './contributionView'
 import type { LocalizableString, PluginManifest } from './types'
 
 /** What Rust's `char::is_whitespace` accepts (Unicode White_Space). Each
@@ -68,10 +69,22 @@ function english(text: LocalizableString | null | undefined): string | null {
 }
 
 /** The name a row shows: the manifest's English name, cleaned; the id when
- *  there is none. */
-export function displayName(manifest: Pick<PluginManifest, 'id' | 'name'>): string {
-  const name = cleanText(english(manifest.name) ?? '', MAX_NAME_CHARS)
-  return name === '' ? manifest.id : name
+ *  there is none. A `{ $t }` name is the plugin's own catalog message in
+ *  `lang` (D35); the id when no catalog in it has the key. */
+export function displayName(manifest: Pick<PluginManifest, 'id' | 'name'>, lang?: PluginLang): string {
+  const name = manifest.name
+  const key = typeof name === 'object' && name !== null && '$t' in name ? (name as { $t: unknown }).$t : undefined
+  let text: string | null
+  if (key === undefined) text = english(name)
+  else {
+    try {
+      text = typeof key === 'string' && key !== '' ? (lang?.lookup(key) ?? null) : null
+    } catch {
+      text = null
+    }
+  }
+  const clean = cleanText(text ?? '', MAX_NAME_CHARS)
+  return clean === '' ? manifest.id : clean
 }
 
 /** Orders by code point, as the desktop store's sorted map orders its keys

@@ -8,7 +8,7 @@
 import React, { useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { fontStackFor } from '../i18n/fontStack'
-import type { FurnitureItem } from './furniture'
+import { assertNever, type FurnitureItem, type ShapeOp } from './furniture'
 import type { PrintLayout, TileSpec } from './layout'
 
 export interface PrintPageModel {
@@ -21,6 +21,8 @@ export interface PrintPageModel {
   vectorSvg?: string | null
   /** A furniture-only page (cut list): no drawing box at all. */
   blank?: boolean
+  /** Object URLs of the page's plugin images (M5 D22), indexed as `image` furniture items index them. */
+  images?: string[]
 }
 
 export const PRINT_ROOT_ID = 'hew-print-root'
@@ -33,8 +35,15 @@ function gray(g: number): string {
   return `rgb(${v},${v},${v})`
 }
 
-/** SVG overlay of the furniture, in mm user units over the whole page. */
-export function FurnitureSvg({ layout, items }: { layout: PrintLayout; items: FurnitureItem[] }) {
+/** The `d` of a plugin shape, rebuilt from its absolute ops (mm). */
+function shapeD(ops: ShapeOp[]): string {
+  return ops.map((op) => (op as (string | number)[]).join(' ')).join(' ')
+}
+
+/** SVG overlay of the furniture, in mm user units over the whole page. An
+ * `image` item whose index is not in `images` draws nothing. An unknown kind
+ * throws (the exhaustive check). */
+export function FurnitureSvg({ layout, items, images }: { layout: PrintLayout; items: FurnitureItem[]; images?: string[] }) {
   const { w, h } = layout.page.paper
   return (
     <svg
@@ -46,53 +55,83 @@ export function FurnitureSvg({ layout, items }: { layout: PrintLayout; items: Fu
       aria-hidden="true"
     >
       {items.map((it, i) => {
-        if (it.kind === 'line') {
-          return (
-            <line
-              key={i}
-              data-role={it.role}
-              x1={it.x1}
-              y1={it.y1}
-              x2={it.x2}
-              y2={it.y2}
-              stroke={gray(it.gray)}
-              strokeWidth={it.widthMm}
-              strokeDasharray={it.dash !== undefined ? it.dash.join(' ') : undefined}
-              strokeLinecap="butt"
-            />
-          )
+        switch (it.kind) {
+          case 'line':
+            return (
+              <line
+                key={i}
+                data-role={it.role}
+                x1={it.x1}
+                y1={it.y1}
+                x2={it.x2}
+                y2={it.y2}
+                stroke={gray(it.gray)}
+                strokeWidth={it.widthMm}
+                strokeDasharray={it.dash !== undefined ? it.dash.join(' ') : undefined}
+                strokeLinecap="butt"
+              />
+            )
+          case 'rect':
+            return (
+              <rect
+                key={i}
+                data-role={it.role}
+                x={it.x}
+                y={it.y}
+                width={it.w}
+                height={it.h}
+                fill={it.fillGray !== undefined ? gray(it.fillGray) : 'none'}
+                stroke={it.strokeMm !== undefined ? gray(it.gray ?? 0) : 'none'}
+                strokeWidth={it.strokeMm ?? 0}
+              />
+            )
+          case 'shape':
+            return (
+              <path
+                key={i}
+                data-role={it.role}
+                d={shapeD(it.ops)}
+                fill={it.fillGray !== undefined ? gray(it.fillGray) : 'none'}
+                stroke={it.strokeGray !== undefined ? gray(it.strokeGray) : 'none'}
+                strokeWidth={it.widthMm}
+              />
+            )
+          case 'image': {
+            const href = images?.[it.image]
+            if (href === undefined) return null
+            return (
+              <image
+                key={i}
+                data-role={it.role}
+                href={href}
+                x={it.x}
+                y={it.y}
+                width={it.w}
+                height={it.h}
+                preserveAspectRatio="none"
+              />
+            )
+          }
+          case 'text':
+            return (
+              <text
+                key={i}
+                data-role={it.role}
+                x={it.x}
+                y={it.y}
+                fontSize={it.sizeMm}
+                fontFamily={fontStackFor(PAGE_FONT_BASE)}
+                fontWeight={it.bold === true ? 600 : 400}
+                fill={gray(it.gray)}
+                textAnchor={it.align === 'center' ? 'middle' : it.align === 'right' ? 'end' : 'start'}
+                transform={it.rotate !== undefined && it.rotate !== 0 ? `rotate(${it.rotate} ${it.x} ${it.y})` : undefined}
+              >
+                {it.text}
+              </text>
+            )
+          default:
+            return assertNever(it)
         }
-        if (it.kind === 'rect') {
-          return (
-            <rect
-              key={i}
-              data-role={it.role}
-              x={it.x}
-              y={it.y}
-              width={it.w}
-              height={it.h}
-              fill={it.fillGray !== undefined ? gray(it.fillGray) : 'none'}
-              stroke={it.strokeMm !== undefined ? gray(it.gray ?? 0) : 'none'}
-              strokeWidth={it.strokeMm ?? 0}
-            />
-          )
-        }
-        return (
-          <text
-            key={i}
-            data-role={it.role}
-            x={it.x}
-            y={it.y}
-            fontSize={it.sizeMm}
-            fontFamily={fontStackFor(PAGE_FONT_BASE)}
-            fontWeight={it.bold === true ? 600 : 400}
-            fill={gray(it.gray)}
-            textAnchor={it.align === 'center' ? 'middle' : it.align === 'right' ? 'end' : 'start'}
-            transform={it.rotate !== undefined && it.rotate !== 0 ? `rotate(${it.rotate} ${it.x} ${it.y})` : undefined}
-          >
-            {it.text}
-          </text>
-        )
       })}
     </svg>
   )
@@ -136,7 +175,7 @@ export function PrintPage({ layout, page, scale = 1, pageNumber }: { layout: Pri
           style={{ position: 'absolute', left: `${r.x}mm`, top: `${r.y}mm`, width: `${r.w}mm`, height: `${r.h}mm`, background: '#f2f2f2' }}
         />
       )}
-      <FurnitureSvg layout={layout} items={page.furniture} />
+      <FurnitureSvg layout={layout} items={page.furniture} {...(page.images !== undefined ? { images: page.images } : {})} />
     </section>
   )
 }
@@ -191,8 +230,11 @@ export function PrintRoot({ layout, pages, title }: { layout: PrintLayout; pages
 export async function waitForPrintImages(root: HTMLElement | null = document.getElementById(PRINT_ROOT_ID)): Promise<void> {
   if (root === null) return
   const imgs = Array.from(root.querySelectorAll('img'))
-  await Promise.all(
-    imgs.map((img) =>
+  // SVG <image> elements (plugin images, M5 D22) decode through a fresh Image
+  // for their href; a failure is tolerated, as for <img>.
+  const svgImages = Array.from(root.querySelectorAll('svg image'))
+  await Promise.all([
+    ...imgs.map((img) =>
       typeof img.decode === 'function'
         ? img.decode().catch(() => undefined)
         : new Promise<void>((resolve) => {
@@ -203,5 +245,12 @@ export async function waitForPrintImages(root: HTMLElement | null = document.get
             }
           }),
     ),
-  )
+    ...svgImages.map((el) => {
+      const href = el.getAttribute('href') ?? el.getAttribute('xlink:href')
+      if (href === null) return Promise.resolve()
+      const probe = new Image()
+      probe.src = href
+      return probe.decode().catch(() => undefined)
+    }),
+  ])
 }

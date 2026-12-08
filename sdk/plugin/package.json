@@ -13,6 +13,8 @@
     "check": "node build.mjs --check"
   },
   "devDependencies": {
+    "@lingui/core": "6.12.0",
+    "@lingui/message-utils": "6.12.0",
     "esbuild": "0.28.2"
   }
 }

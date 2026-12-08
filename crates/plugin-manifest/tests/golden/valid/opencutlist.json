@@ -99,6 +99,26 @@
         "id": "export.csv",
         "class": "read_only",
         "summary": "Builds the cut list as CSV."
+      },
+      {
+        "id": "cutlist.print.count",
+        "class": "read_only",
+        "summary": "Counts the cut-list pages to print."
+      },
+      {
+        "id": "cutlist.print.page",
+        "class": "read_only",
+        "summary": "Draws one cut-list page."
+      },
+      {
+        "id": "parts.rows",
+        "class": "read_only",
+        "summary": "Lists the parts for the Parts sheet."
+      },
+      {
+        "id": "parts.select",
+        "class": "read_only",
+        "summary": "Selects the part a sheet row names."
       }
     ],
     "actions": [
@@ -176,7 +196,13 @@
     ],
     "sheets": [
       {
-        "id": "parts"
+        "id": "parts",
+        "title": {
+          "en": "Parts",
+          "fr": "Pièces"
+        },
+        "rows": "parts.rows",
+        "onRow": "parts.select"
       }
     ],
     "events": [
@@ -196,7 +222,13 @@
     },
     "printPages": [
       {
-        "id": "cutlist"
+        "id": "cutlist",
+        "label": {
+          "en": "Cut list",
+          "fr": "Fiche de débit"
+        },
+        "count": "cutlist.print.count",
+        "page": "cutlist.print.page"
       }
     ],
     "exportFormats": [

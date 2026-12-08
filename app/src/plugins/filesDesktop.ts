@@ -41,6 +41,12 @@ export function desktopPluginFiles(invoke: ShellInvoke): PluginFiles {
     async write(target, bytes) {
       await invoke('plugin_write_picked', new Uint8Array(bytes), { headers: { 'x-hew-pick': String(target) } })
     },
+    async viewPdf({ name, bytes }) {
+      // The shell makes the file and opens it. It answers a path only when
+      // no program could open the file, for the person to be told where it is.
+      const unopened = await invoke('plugin_view_pdf', new Uint8Array(bytes), { headers: { 'x-hew-name': encodeURIComponent(name) } })
+      return typeof unopened === 'string' && unopened !== '' ? { cancelled: false, unopened } : { cancelled: false }
+    },
     async open({ plugin, title, formats, multiple }) {
       return readOpenReply(await invoke('plugin_pick_open', { id: plugin, title, formats, multiple }))
     },

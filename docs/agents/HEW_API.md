@@ -3637,8 +3637,9 @@ into the response. A forward completes once.
 | the plugin is not running | `-32000` `refused`, `plugin_unavailable`, detail `{plugin}` |
 | the plugin registers no handler | `-32601` `the plugin registers no handler for this command`, data `{plugin, method}` |
 
-The app answers every forward `plugin_unavailable` until the plugin realm
-lands.
+A plugin runs only in a preview build with the Plugins switch on
+(PLUGINS.md, "How a plugin runs"). Everywhere else no plugin command is
+registered, so there is nothing to forward.
 
 **Read scope.** While a plugin serves a forwarded read-only command and
 none of its mutating commands is being served, the app holds that plugin's
@@ -3957,7 +3958,10 @@ chunky tools, all generated from the registry:
   class (`hew.view.hide`/`show`/`show_all`/`isolate`/`zoom_to`,
   `hew.selection.set`) change what is hidden, framed, or selected, never
   the geometry. `hew.library.save` is `ReadOnly` class but mutates the
-  document (it stamps provenance), so `hew_query` refuses it.
+  document (it stamps provenance), so `hew_query` refuses it. A name the
+  registry does not hold is an unknown method (`-32601`). A registered
+  command outside this list is `-32602`, and so is a Preview command
+  asked of a production build.
 - `hew_describe_scene` — `hew.query.scene` presented as a structured
   summary tuned for reasoning over (names, kinds, bounding boxes,
   watertightness, tree shape).

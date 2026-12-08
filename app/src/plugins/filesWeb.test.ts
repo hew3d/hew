@@ -232,3 +232,110 @@ describe("a plugin's clipboard on the web", () => {
     await expect(webPluginClipboard().writeText('a.b', 'x')).rejects.toThrow()
   })
 })
+
+// M5 D50: `PluginFiles.viewPdf(request, signal)`. The request is
+// { plugin, title, name, bytes }, with `name` already cleaned and ending
+// in .pdf by the host; the answer is { cancelled: boolean }. On the web it
+// shows the save panel with one fixed "PDF" format and the name filled in,
+// writes the file, and opens no tab (a plugin's PDF on Hew's own origin is
+// a risk nobody has measured).
+describe('a plugin handing a PDF to the person on the web', () => {
+  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+  afterEach(() => {
+    delete (window as unknown as Global).showSaveFilePicker
+    vi.restoreAllMocks()
+  })
+
+  const VIEW = { plugin: 'com.example.cutlist', title: 'Cut list: save a PDF', name: 'plan.pdf', bytes: bytes('%PDF-1.7\nbody') }
+  type Viewer = { viewPdf(request: typeof VIEW, signal: AbortSignal): Promise<{ cancelled: boolean }> }
+  const viewer = (): Viewer => webPluginFiles() as unknown as Viewer
+
+  /** What would open a tab or window: nothing may. */
+  function noTab() {
+    const open = vi.fn(() => null)
+    vi.stubGlobal('open', open)
+    return open
+  }
+
+  it('shows the save panel with the name filled in and one fixed PDF format, and writes the bytes', async () => {
+    const open = noTab()
+    const { picker, w, handle } = savePicker('plan.pdf')
+    expect(await viewer().viewPdf(VIEW, signal())).toEqual({ cancelled: false })
+    expect(picker).toHaveBeenCalledTimes(1)
+    const options = picker.mock.calls[0][0] as unknown as { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[]; excludeAcceptAllOption: boolean }
+    expect(options.suggestedName).toBe('plan.pdf')
+    expect(options.types).toHaveLength(1)
+    expect(options.types[0].description).toBe('PDF')
+    expect(Object.values(options.types[0].accept).flat()).toEqual(['.pdf'])
+    expect(options.excludeAcceptAllOption).toBe(true)
+    expect(handle.createWritable).toHaveBeenCalledTimes(1)
+    expect(w.written).toEqual(['%PDF-1.7\nbody'])
+    expect(w.close).toHaveBeenCalled()
+    expect(w.abort).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('writes under the name the person chose, whatever it is, and still opens nothing', async () => {
+    const open = noTab()
+    const { w } = savePicker('mine.pdf')
+    expect(await viewer().viewPdf(VIEW, signal())).toEqual({ cancelled: false })
+    expect(w.written).toHaveLength(1)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('answers cancelled when the person closes the panel, and writes nothing', async () => {
+    const open = noTab()
+    const { handle } = savePicker('x.pdf')
+    ;(window as unknown as Global).showSaveFilePicker = async () => {
+      throw new DOMException('closed', 'AbortError')
+    }
+    expect(await viewer().viewPdf(VIEW, signal())).toEqual({ cancelled: true })
+    expect(handle.createWritable).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('says the click is too old when the browser refuses the panel for that', async () => {
+    ;(window as unknown as Global).showSaveFilePicker = async () => {
+      throw new DOMException('Must be handling a user gesture to show a file picker.', 'SecurityError')
+    }
+    await expect(viewer().viewPdf(VIEW, signal())).rejects.toMatchObject({ refusal: 'no_user_activation' })
+  })
+
+  it('aborts the writable when the write fails, and rejects', async () => {
+    const { w } = savePicker('plan.pdf', writable(true))
+    await expect(viewer().viewPdf(VIEW, signal())).rejects.toThrow()
+    expect(w.abort).toHaveBeenCalled()
+    expect(w.close).not.toHaveBeenCalled()
+  })
+
+  describe('where there is no picker', () => {
+    it('downloads under the name, opens no tab, and is not a cancel', async () => {
+      const open = noTab()
+      const clicked: string[] = []
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(`${this.download}|${this.target}`)
+      })
+      URL.createObjectURL = vi.fn(() => 'blob:x')
+      URL.revokeObjectURL = vi.fn()
+      expect(await viewer().viewPdf(VIEW, signal())).toEqual({ cancelled: false })
+      // A download, never `target=_blank`.
+      expect(clicked).toEqual(['plan.pdf|'])
+      expect(open).not.toHaveBeenCalled()
+    })
+
+    it('hands the browser a PDF type that cannot be rendered on Hew\'s own origin', async () => {
+      const blobs: Blob[] = []
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+      URL.createObjectURL = vi.fn((b: Blob) => {
+        blobs.push(b)
+        return 'blob:x'
+      })
+      URL.revokeObjectURL = vi.fn()
+      await viewer().viewPdf(VIEW, signal())
+      expect(blobs).toHaveLength(1)
+      // A document type the browser would render in a tab on this origin is
+      // the risk; a download type is not.
+      expect(blobs[0].type).not.toMatch(/pdf|html|svg|xml/i)
+    })
+  })
+})

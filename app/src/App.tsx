@@ -263,7 +263,7 @@ import { UpdateReadyBar } from './updater/UpdateReadyBar'
 import { getFollowHost, totalUnread } from './io/followHost'
 import { startWebLaunchCheck } from './io/webFollowHost'
 import { actionAllowed, behaviorEnabled, loaderEnabled, previewBuild } from './preview'
-import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState } from './preview/loaderRoots'
+import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, type ExtraPagesStore, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState } from './preview/loaderRoots'
 import { extraItemFrom, extraMenuFrom } from './panels/extraItems'
 import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from './settings/theme'
 import { PREVIEW_TAG } from './preview/copy'
@@ -2863,6 +2863,10 @@ export default function App() {
     setPluginUiRevision(ui?.revision() ?? 0)
   }, [])
 
+  // The store of extra print pages the running host hands over (null while
+  // none runs or none is given).
+  const [pluginPrint, setPluginPrint] = useState<ExtraPagesStore | null>(null)
+
   // The plugin windows the running host asks this window to draw.
   const [pluginWindows, setPluginWindows] = useState<PluginWindows | null>(null)
   const pluginWindowProps = useSyncExternalStore(
@@ -2891,6 +2895,7 @@ export default function App() {
           onSurfaceEdit: (edit) => { surfaceEditRef.current = edit },
           // Asked here, when the host starts, not once at import.
           onPluginUi: behaviorEnabled('plugin-contributions') ? takePluginUi : undefined,
+          onPluginPrint: behaviorEnabled('plugin-contributions') ? setPluginPrint : undefined,
         })
       })
       .catch((err: unknown) => LogStore.log.error('plugins', `The plugin host did not start: ${String(err)}`))
@@ -10768,7 +10773,7 @@ export default function App() {
               scene={state.scene}
               docRev={docRev}
               reasons={docSession.nonUndoableReasons}
-              originBadge={pluginUi === null ? undefined : (connection) => pluginUi.originBadge(connection, activeI18n.locale)}
+              originBadge={pluginUi === null ? undefined : (connection) => pluginUi.originBadge(connection)}
             />
           </TraySection>
         </div>
@@ -11245,6 +11250,7 @@ export default function App() {
                   .then((result) => result !== null)
           }
           onPagesReady={printRecorderRef.current?.onPages}
+          pluginPrint={pluginPrint}
           onClose={() => setPrintDialogOpen(false)}
         />
       )}

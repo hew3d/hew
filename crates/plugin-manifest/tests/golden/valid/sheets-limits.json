@@ -1,0 +1,74 @@
+{
+  "manifest": 1,
+  "id": "com.example.shapes",
+  "name": "Shapes",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "contributes": {
+    "commands": [
+      {
+        "id": "print.count",
+        "class": "read_only",
+        "summary": "Counts the pages this plugin prints."
+      },
+      {
+        "id": "print.page",
+        "class": "read_only",
+        "summary": "Draws one page this plugin prints."
+      },
+      {
+        "id": "sheet.rows",
+        "class": "read_only",
+        "summary": "Lists the rows of the sheet."
+      },
+      {
+        "id": "sheet.tap",
+        "class": "read_only",
+        "summary": "Handles a tap on a sheet row."
+      }
+    ],
+    "sheets": [
+      {
+        "id": "sheet-1",
+        "title": "Sheet 1",
+        "rows": "sheet.rows"
+      },
+      {
+        "id": "sheet-2",
+        "title": "Sheet 2",
+        "rows": "sheet.rows"
+      },
+      {
+        "id": "sheet-3",
+        "title": "Sheet 3",
+        "rows": "sheet.rows"
+      },
+      {
+        "id": "sheet-4",
+        "title": "Sheet 4",
+        "rows": "sheet.rows"
+      },
+      {
+        "id": "sheet-5",
+        "title": "Sheet 5",
+        "rows": "sheet.rows"
+      },
+      {
+        "id": "sheet-6",
+        "title": "Sheet 6",
+        "rows": "sheet.rows"
+      },
+      {
+        "id": "sheet-7",
+        "title": "Sheet 7",
+        "rows": "sheet.rows"
+      },
+      {
+        "id": "sheet-8",
+        "title": "Sheet 8",
+        "rows": "sheet.rows"
+      }
+    ]
+  }
+}

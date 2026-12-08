@@ -101,4 +101,12 @@ describe('LibraryMenu', () => {
     expect(screen.queryByText('Update from source')).toBeNull()
     expect(screen.queryByText(/^Unlink from/)).toBeNull()
   })
+
+  it('keeps the plain style of a menu that fits (no height bound, no scroll)', () => {
+    render(<LibraryMenu {...baseProps()} />)
+    const menu = screen.getByRole('menu')
+    expect(menu.style.maxHeight).toBe('')
+    expect(menu.style.overflowY).toBe('')
+    expect(menu.style.overscrollBehavior).toBe('')
+  })
 })

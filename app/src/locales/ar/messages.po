@@ -1055,6 +1055,10 @@ msgstr "{rejectedCap} يسير بمحاذاة هذه الحافة — ثبّت {
 msgid "{rejectedCap} runs along this edge — lock {first} or {second} instead."
 msgstr "{rejectedCap} يسير بمحاذاة هذه الحافة — ثبّت {first} أو {second} بدلا من ذلك."
 
+#: src/print/usePrintController.ts
+msgid "{remainingPages, plural, one {# page} other {# pages}}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{removed, plural, one {Removed # zero-area face.} other {Removed # zero-area faces.}}"
 msgstr "{removed, plural, zero {تمت إزالة # أوجه بلا مساحة.} one {تمت إزالة # وجه بلا مساحة.} two {تمت إزالة وجهين بلا مساحة.} few {تمت إزالة # أوجه بلا مساحة.} many {تمت إزالة # وجهًا بلا مساحة.} other {تمت إزالة # وجه بلا مساحة.}}"
@@ -2747,6 +2751,10 @@ msgstr "إغلاق الكل"
 msgid "Close every opening with a flat face"
 msgstr "أغلق كل فتحة بوجه مسطح"
 
+#: src/shop/ListSheet.tsx
+msgid "Close list"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "close openings"
 msgstr "إغلاق الفتحات"
@@ -4030,6 +4038,10 @@ msgstr "محاور الرسم"
 #: src/tools/toolRegistry.ts
 msgid "Drawing Axes"
 msgstr "محاور الرسم"
+
+#: src/print/ExtraPageRows.tsx
+msgid "Drawing pages"
+msgstr ""
 
 #: src/panels/DocumentTree.tsx
 msgid "Drop onto a group row, or onto Model to move to the top level — not into itself or its own member."
@@ -5464,6 +5476,7 @@ msgstr "الكائنات المخفية"
 msgid "Hide"
 msgstr "إخفاء"
 
+#: src/shop/ListSheet.tsx
 #: src/shop/PartsSheet.tsx
 msgid "Hide {rowLabel}"
 msgstr "إخفاء {rowLabel}"
@@ -6883,6 +6896,10 @@ msgstr "تعديل"
 msgid "molding"
 msgstr "إفريز"
 
+#: src/panels/PrintDialog.tsx
+msgid "More pages"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "more room"
 msgstr "مساحة أكبر"
@@ -7428,6 +7445,10 @@ msgstr "لا شيء لترميمه هنا."
 #: src/tools/TextPlaceTool.ts
 msgid "Nothing to place — the text has no visible strokes at this size."
 msgstr "لا شيء لوضعه — لا يحتوي النص على خطوط مرئية بهذا الحجم."
+
+#: src/print/usePrintController.ts
+msgid "Nothing to print"
+msgstr ""
 
 #: src/App.tsx
 msgid "Nothing to purge."
@@ -8050,6 +8071,7 @@ msgid "Page"
 msgstr "صفحة"
 
 #: src/print/furniture.ts
+#: src/print/usePrintController.ts
 msgid "Page {pageNumber} of {total}"
 msgstr "صفحة {pageNumber} من {total}"
 
@@ -10119,6 +10141,7 @@ msgstr "يمكن لوضع الورشة فتح ملفات ‎.hew و ‎.skp فق
 msgid "Show"
 msgstr "إظهار"
 
+#: src/shop/ListSheet.tsx
 #: src/shop/PartsSheet.tsx
 msgid "Show {rowLabel}"
 msgstr "إظهار {rowLabel}"

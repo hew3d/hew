@@ -14,7 +14,7 @@ import { toPluginError } from './pluginError'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const ID = 'com.example.cutlist'
-const SHELL_COMMANDS = ['plugin_pick_save', 'plugin_write_picked', 'plugin_pick_open', 'plugin_clipboard_read', 'plugin_clipboard_write']
+const SHELL_COMMANDS = ['plugin_pick_save', 'plugin_write_picked', 'plugin_pick_open', 'plugin_clipboard_read', 'plugin_clipboard_write', 'plugin_view_pdf']
 
 const SAVE = { plugin: ID, title: 'Cut list: save a file', suggestedName: 'parts.csv', formats: [{ id: 'csv', label: 'CSV', extension: 'csv' }] }
 const OPEN = { plugin: ID, title: 'Cut list: open a file', formats: [{ id: 'csv', label: 'CSV', extensions: ['csv'] }], multiple: false }
@@ -122,5 +122,77 @@ describe("a plugin's files on the desktop", () => {
   it("leaves the webview's capabilities as they are (P3-6)", () => {
     const capabilities = readFileSync(join(ROOT, 'shells/tauri/src-tauri/capabilities/default.json'), 'utf8')
     expect(capabilities).not.toContain('clipboard-manager:allow-write-text')
+  })
+})
+
+// M5 D50: `PluginFiles.viewPdf(request, signal)` on the desktop calls one
+// preview-only shell command, `plugin_view_pdf`, with the bytes as the raw
+// body and the cleaned name in the `x-hew-name` header (percent-encoded: a
+// header holds no more than ASCII). The shell writes them to a file it
+// creates itself in a per-user temporary folder and opens it. When a
+// program opens the file the shell answers no path and the page holds
+// none. When no program can, the file stays where it was written and the
+// shell answers its path; the page returns that as `unopened`, for the
+// toast that tells the person where the file is. The plugin is never
+// given the path: in that case it is refused `save_failed`.
+describe("a plugin's PDF on the desktop", () => {
+  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+
+  const VIEW = { plugin: ID, title: 'Cut list: open a PDF', name: 'plan.pdf', bytes: new TextEncoder().encode('%PDF-1.7\nbody').buffer as ArrayBuffer }
+  type Viewer = { viewPdf(request: typeof VIEW, signal: AbortSignal): Promise<{ cancelled: boolean }> }
+  const viewer = (invoke: Parameters<typeof desktopPluginFiles>[0]): Viewer => desktopPluginFiles(invoke) as unknown as Viewer
+
+  it('sends the bytes raw and the name in a header, to its own shell command, and is not a cancel', async () => {
+    const invoke = vi.fn(async (_cmd: string, _args?: unknown, _options?: unknown): Promise<unknown> => null)
+    expect(await viewer(invoke).viewPdf(VIEW, signal())).toEqual({ cancelled: false })
+    expect(invoke).toHaveBeenCalledTimes(1)
+    const [cmd, body, options] = invoke.mock.calls[0]
+    expect(cmd).toBe('plugin_view_pdf')
+    expect(body).toBeInstanceOf(Uint8Array)
+    expect(new TextDecoder().decode(body as Uint8Array)).toBe('%PDF-1.7\nbody')
+    expect(options).toEqual({ headers: { 'x-hew-name': 'plan.pdf' } })
+  })
+
+  it('percent-encodes a name that is not plain ASCII', async () => {
+    const invoke = vi.fn(async (_cmd: string, _args?: unknown, _options?: unknown): Promise<unknown> => null)
+    await viewer(invoke).viewPdf({ ...VIEW, name: 'Küche Plan.pdf' }, signal())
+    const headers = (invoke.mock.calls[0][2] as { headers: Record<string, string> }).headers
+    expect(headers['x-hew-name']).toBe(encodeURIComponent('Küche Plan.pdf'))
+    expect(headers['x-hew-name']).toMatch(/^[\x21-\x7e]*$/)
+  })
+
+  it('passes no path, id or title to the shell: only the bytes and the name', async () => {
+    const invoke = vi.fn(async (_cmd: string, _args?: unknown, _options?: unknown): Promise<unknown> => null)
+    await viewer(invoke).viewPdf(VIEW, signal())
+    const [, , options] = invoke.mock.calls[0]
+    expect(Object.keys((options as { headers: object }).headers)).toEqual(['x-hew-name'])
+  })
+
+  it('answers the saved path the shell gives when no program could open the PDF', async () => {
+    const invoke = vi.fn(async (): Promise<unknown> => '/tmp/hew-plugin-pdf-someone/x-plan.pdf')
+    expect(await viewer(invoke).viewPdf(VIEW, signal())).toEqual({ cancelled: false, unopened: '/tmp/hew-plugin-pdf-someone/x-plan.pdf' })
+  })
+
+  it("keeps the shell's refusal name, and nothing it says of the disk", async () => {
+    for (const name of ['not_a_pdf', 'files_too_large', 'save_failed']) {
+      const failed = await viewer(async () => {
+        throw `${name}: Hew could not do that.`
+      })
+        .viewPdf(VIEW, signal())
+        .catch((e: unknown) => e)
+      expect(toPluginError(failed).refusal, name).toBe(name)
+    }
+  })
+
+  it('answers no cancel of its own: the viewer opens, or the call fails', async () => {
+    for (const answer of [null, undefined, '']) {
+      expect(await viewer(async () => answer).viewPdf(VIEW, signal())).toEqual({ cancelled: false })
+    }
+  })
+
+  it('leaves the webview\'s capabilities as they are: it opens the file from Rust (D50)', () => {
+    const capabilities = readFileSync(join(ROOT, 'shells/tauri/src-tauri/capabilities/default.json'), 'utf8')
+    expect(capabilities).not.toContain('opener:allow-open-path')
+    expect(capabilities).not.toContain('opener:default')
   })
 })

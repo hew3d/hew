@@ -25,6 +25,7 @@ import { HewRefusal } from './refusal'
 import { createRealmState } from './realmState'
 import { createUnits, type HewUnits } from './units'
 import { createSurfaceHub, type Surfaces } from './surfaces'
+import { createI18n, type I18n } from './i18n'
 
 export { HewRefusal }
 
@@ -75,6 +76,9 @@ export interface Files {
    *  view's bytes are copied; text is written as UTF-8. */
   write(token: string, data: ArrayBuffer | ArrayBufferView | string): Promise<{ saved: true }>
   open(opts: { formats: string[]; multiple?: boolean }): Promise<OpenFilesResult>
+  /** Hands a PDF to the person. An `ArrayBuffer` is moved to Hew; a view's
+   *  bytes are copied. */
+  viewPdf(opts: { bytes: ArrayBuffer | ArrayBufferView; name: string }): Promise<{} | { cancelled: true }>
 }
 
 export interface Clipboard {
@@ -89,6 +93,11 @@ export interface Hew {
   readonly ready: Promise<void>
   readonly plugin: PluginInfo | null
   readonly locale: string | null
+  /** The plugin's own languages: the chain of catalogs, `t`, and the
+   *  override. `locale` above stays Hew's language. */
+  readonly i18n: I18n
+  /** The same function as `i18n.t`. */
+  readonly t: I18n['t']
   readonly theme: 'light' | 'dark' | null
   onThemeChange(fn: (theme: 'light' | 'dark') => void): () => void
   /** The person's length format, precision and locale. */
@@ -327,6 +336,19 @@ export function createRuntime(env: RuntimeEnv): Runtime {
     return response.result
   }
 
+  // ------------------------------------------------------------ hew.i18n
+  const i18n = createI18n({
+    setLocale: (tag) => call('hew.i18n.set_locale', { locale: tag }),
+    report: (what, e) => mirror('error', [`${what} threw`, e]),
+  })
+  // A window's page asks the background, which asks the host: the page has
+  // no bus of its own.
+  surfaces.api.handle('hew.i18n.set_locale', (params: { locale?: unknown } | null) => {
+    const tag = params?.locale
+    if (tag !== null && typeof tag !== 'string') throw new HewRefusal('invalid_params', 'A language tag is a string, or null.')
+    return i18n.api.setLocale(tag ?? null)
+  })
+
   // -------------------------------------------- hew.files, hew.clipboard
   /** `call` for the hand-written wrappers: a refusal rejects as a
    *  `HewRefusal`; any other failure as the client's `HewApiError`. */
@@ -350,6 +372,7 @@ export function createRuntime(env: RuntimeEnv): Runtime {
     saveTarget: async (opts) => (await wrapped('hew.files.save_target', opts)) as SaveTargetResult,
     write: async (token, data) => (await wrapped('hew.files.write', { token }, fileData(data))) as { saved: true },
     open: async (opts) => (await wrapped('hew.files.open', opts)) as OpenFilesResult,
+    viewPdf: async (opts) => (await wrapped('hew.files.view_pdf', { name: opts.name }, fileData(opts.bytes))) as {} | { cancelled: true },
   }
   const clipboard: Clipboard = {
     readText: async () => ((await wrapped('hew.clipboard.read_text', {})) as { text: string }).text,
@@ -659,6 +682,9 @@ export function createRuntime(env: RuntimeEnv): Runtime {
         realmState.receiveTheme(m)
         markReadyWhenComplete()
         return
+      case 'locale':
+        i18n.receive(m)
+        return
       case 'surface_open':
         if (!unloading && ports?.length === 1) surfaces.open(m.window, m.surface, ports[0])
         return
@@ -796,6 +822,8 @@ export function createRuntime(env: RuntimeEnv): Runtime {
     get locale() {
       return info?.locale ?? null
     },
+    i18n: i18n.api,
+    t: i18n.api.t,
     get theme() {
       return realmState.theme() ?? info?.theme ?? null
     },

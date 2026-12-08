@@ -5,6 +5,7 @@
  */
 
 import type { BlockReason, RealmState } from './hostCore'
+import type { PluginLang } from './contributionView'
 import { compareCodePoints } from './pluginText'
 import type { LocalizableString, PluginManifest } from './types'
 
@@ -16,6 +17,8 @@ export interface ContributedPlugin {
   blocked: BlockReason | null
   /** `data:` URLs by package path, as far as they have been read. */
   icons: ReadonlyMap<string, string>
+  /** The language its texts are shown in (D35). Absent: no catalogs. */
+  lang?: PluginLang
 }
 
 export interface ContributionsSnapshot {
@@ -23,6 +26,9 @@ export interface ContributionsSnapshot {
   plugins: readonly ContributedPlugin[]
   /** The name of every installed plugin, disabled ones included. */
   names: ReadonlyMap<string, LocalizableString>
+  /** The language of every installed plugin, disabled ones included, which
+   *  names it in a history badge. Absent: none has catalogs. */
+  langs?: ReadonlyMap<string, PluginLang>
 }
 
 export interface ContributionStore {
@@ -44,7 +50,7 @@ export function createContributionStore(): ContributionStore {
       }
     },
     publish(next) {
-      current = { plugins: [...next.plugins].sort((a, b) => compareCodePoints(a.id, b.id)), names: next.names }
+      current = { plugins: [...next.plugins].sort((a, b) => compareCodePoints(a.id, b.id)), names: next.names, langs: next.langs }
       for (const fn of [...subscribers]) fn()
     },
   }

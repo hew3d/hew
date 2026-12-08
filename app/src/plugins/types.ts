@@ -50,8 +50,9 @@ export function needsConsent(installed: Installed): boolean {
 /** A string a manifest can write in one language, several, or as a catalog key. */
 export type LocalizableString = string | Record<string, string> | { $t: string }
 
-/** The contribution points of a manifest the kernel has checked. Texts
- *  under it are never `{ $t }` keys. Absent keys read as empty. */
+/** The contribution points of a manifest the kernel has checked. A text
+ *  under it may be a `{ $t }` key, resolved in the plugin's own catalogs.
+ *  Absent keys read as empty. */
 export interface PluginContributes {
   actions?: ActionContribution[]
   toolbars?: ToolbarContribution[]
@@ -60,6 +61,8 @@ export interface PluginContributes {
   windows?: WindowContribution[]
   exportFormats?: ExportFormat[]
   importFormats?: ImportFormat[]
+  printPages?: PrintPageContribution[]
+  sheets?: SheetContribution[]
   [unknown: string]: unknown
 }
 
@@ -109,6 +112,49 @@ export interface ImportFormat {
   command?: string | null
 }
 
+/** A page a plugin adds to a print set (`contributes.printPages`). */
+export interface PrintPageContribution {
+  id: string
+  label: LocalizableString
+  /** A local command id: how many pages the set has. */
+  count: string
+  /** A local command id: draws one page. */
+  page: string
+  /** Default `drawing`. */
+  area?: 'drawing' | 'paper'
+  /** At most 8. */
+  options?: OptionField[]
+}
+
+/** One option of a print page. `min`, `max` and `step` are for `number`
+ *  and `length` (meters); `choices` is for `select`. */
+export interface OptionField {
+  id: string
+  kind: 'check' | 'text' | 'number' | 'length' | 'select'
+  label: LocalizableString
+  default?: boolean | string | number | null
+  min?: number | null
+  max?: number | null
+  step?: number | null
+  choices?: OptionChoice[]
+}
+
+export interface OptionChoice {
+  /** The saved value; 1 to 64 characters. */
+  value: string
+  label: LocalizableString
+}
+
+/** A list a plugin adds to Shop Mode (`contributes.sheets`). */
+export interface SheetContribution {
+  id: string
+  title: LocalizableString
+  /** A local command id: the rows. */
+  rows: string
+  /** A local command id: a tap on a row. */
+  onRow?: string | null
+}
+
 /** The parts of a manifest the app reads. */
 export interface PluginManifest {
   id: string
@@ -120,6 +166,7 @@ export interface PluginManifest {
   optionalPermissions?: string[]
   requires?: { id: string; range: string }[]
   contributes?: PluginContributes
+  locales?: { default: string; catalogs: string }
   [unknown: string]: unknown
 }
 
@@ -261,8 +308,9 @@ export interface PluginInstaller {
    *  only: the desktop shell confirms natively instead. */
   previous?(id: string): Promise<{ installed: Installed; manifest: PluginManifest }>
   /** One package file's bytes, by package path. Rejects when it cannot be
-   *  read. */
-  readFile?(id: string, rel: string): Promise<ArrayBuffer>
+   *  read. With `maxBytes`, a larger file is refused `package_too_large`
+   *  without being read whole. */
+  readFile?(id: string, rel: string, maxBytes?: number): Promise<ArrayBuffer>
   /** A blob URL for an icon, for an `<img>` and nothing else; null when the
    *  plugin has none or it cannot be read. The caller revokes it. */
   iconUrl(id: string, rel: string): Promise<string | null>

@@ -14,7 +14,7 @@
 
 import type { PlaceRequest } from '../panels/FloatingWindow'
 import type { PluginWindowLayerProps, PluginWindows, PluginWindowView } from '../preview/pluginUiTypes'
-import { iconDataUrl, localText, MAX_ICON_BYTES } from './contributionView'
+import { iconDataUrl, localText, MAX_ICON_BYTES, NO_LANG } from './contributionView'
 import type { ContributionStore } from './contributionStore'
 import { packagePath, type PluginWindowLayer, type PluginWindowRow, type SurfaceChannel, type SurfaceInfo, type WindowChange } from './hostCore'
 import type { PluginManifest, WindowContribution } from './types'
@@ -34,8 +34,6 @@ export interface WindowStoreDeps {
   restartPlugin(plugin: string): Promise<void>
   /** Makes a window's frame inside `node`. */
   createFrame(node: HTMLElement, info: SurfaceInfo, onLoadAgain: () => void): Promise<SurfaceChannel>
-  /** The locale manifest texts are read in. */
-  locale(): string
   log(message: string): void
   mountTimeoutMs?: number
 }
@@ -145,7 +143,7 @@ export function createWindowStore(deps: WindowStoreDeps): WindowStore {
       plugin: row.plugin,
       window: row.window,
       pluginName: row.pluginName,
-      title: row.title === '' ? localText(window?.title, deps.locale()) : row.title,
+      title: row.title === '' ? localText(window?.title, deps.contributions.snapshot().langs?.get(row.plugin) ?? NO_LANG, row.window) : row.title,
       iconUrl: iconFor(row.plugin),
       state: stateOf(row),
       min: sizeOf(window?.min),

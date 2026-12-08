@@ -259,9 +259,9 @@
     },
     "panels": null,
     "presave": false,
-    "printPages": null,
+    "printPages": [],
     "settings": null,
-    "sheets": null,
+    "sheets": [],
     "toolbars": [
       {
         "id": "main",

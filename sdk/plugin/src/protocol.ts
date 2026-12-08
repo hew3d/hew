@@ -130,6 +130,10 @@ export type HostToRealm =
    *  again when they change. */
   | UnitsMessage
   | ThemeMessage
+  /** The plugin's language chain (the tags that have a catalog, first
+   *  speaking first) and the chain's catalogs merged, the first winning:
+   *  after `hello`, and again when the chain changes. */
+  | LocaleMessage
   /** The answer to a request whose result carries bytes (`hew.files.open`):
    *  `frame` is the JSON-RPC response, in which each file's `buffer` is an
    *  index into `buffers`. Every buffer is transferred. */
@@ -147,6 +151,13 @@ export interface UnitsMessage {
   format: 'm' | 'cm' | 'mm' | 'arch' | 'frac_in' | 'dec_in'
   precision: 'exact' | 'foot' | number
   locale: string
+}
+
+/** What `hew.i18n` is told (D39). */
+export interface LocaleMessage {
+  t: 'locale'
+  chain: string[]
+  messages: Record<string, string>
 }
 
 /** The app's theme and the public theme tokens (`--hew-*`) with their values. */
@@ -181,6 +192,9 @@ export type HostToSurface =
     }
   | UnitsMessage
   | ThemeMessage
+  /** The same message the background gets, after `surface_start` and when
+   *  the chain changes. */
+  | LocaleMessage
   | { t: 'files'; id: number; entries: { path: string; bytes: ArrayBuffer }[]; missing: string[] }
   /** The window was opened again with new params (JSON text). */
   | { t: 'params'; params: string }
@@ -278,8 +292,8 @@ export type RealmToHost =
   | { t: 'unloaded' }
   | { t: 'error'; message: string; stack?: string }
   /** A JSON-RPC request whose content does not fit its params
-   *  (`hew.files.write`, `hew.clipboard.write_text`), with that content as
-   *  one transferred `ArrayBuffer` beside it. `forward` as on `bus`. */
+   *  (`hew.files.write`, `hew.files.view_pdf`,
+   *  `hew.clipboard.write_text`), with that content as one transferred `ArrayBuffer` beside it. `forward` as on `bus`. */
   | { t: 'bus_bytes'; forward?: number; frame: string; bytes: ArrayBuffer }
 
 /** The `t` values a realm may send. */

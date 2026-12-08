@@ -21,6 +21,7 @@ import {
   type MenuNodeView,
   type ViewEnv,
   type WhenAppState,
+  type PluginLang,
 } from './contributionView'
 import type { PluginContributes } from './types'
 import type { WhenContext } from './when'
@@ -56,6 +57,9 @@ const snapshot = (...plugins: ContributedPlugin[]): ContributionsSnapshot => ({
   names: new Map(plugins.map((p) => [p.id, p.manifest.name])),
 })
 
+/** A plugin's language with these tags in its chain and no catalogs. */
+const lang = (...chain: string[]): PluginLang => ({ chain, lookup: () => null })
+
 const ctx = (count = 0, platform: WhenContext['platform'] = 'web'): WhenContext => ({
   selection: { count, kind: count === 0 ? 'none' : 'object', kinds: count === 0 ? [] : ['object'] },
   context: { depth: 0, kind: 'root' },
@@ -66,7 +70,6 @@ const ctx = (count = 0, platform: WhenContext['platform'] = 'web'): WhenContext 
 
 const env = (over: Partial<ViewEnv> = {}): ViewEnv => ({
   when: ctx(),
-  locale: 'en',
   theme: 'light',
   toolbarShown: () => true,
   ...over,
@@ -352,7 +355,7 @@ describe('the view of contributions', () => {
       {},
       text('Alpha'),
     )
-    const v = viewContributions(snapshot(p), env({ locale: 'de' }))
+    const v = viewContributions(snapshot({ ...p, lang: lang('de') }), env())
     expect([v.palette[0].label, v.palette[0].description, v.palette[0].pluginName, v.toolbars[0].label]).toEqual(['One-de', 'Desc-de', 'Alpha-de', 'Bar-de'])
     expect((v.pluginMenus[0].items[1] as { label: string }).label).toBe('Sub-de')
     const blank = viewContributions(snapshot(plugin(A, { ...basic, menus: { plugin: ['zulu'] } }, {}, '​')), env())
@@ -411,37 +414,39 @@ describe('the view of contributions', () => {
 })
 
 describe('choosing the text to show', () => {
-  it("takes the host locale's exact tag, else `en`, else the first key by code point", () => {
-    expect(localText('Plain', 'fr')).toBe('Plain')
-    expect(localText({ de: 'A', fr: 'B' }, 'fr')).toBe('B')
-    expect(localText({ fr: 'B', de: 'A' }, 'ja')).toBe('A')
-    expect(localText({ en: 'A', ja: 'B' }, 'ja')).toBe('B')
-    expect(localText({ ja: 'B', en: 'A' }, 'pt-BR')).toBe('A')
-    expect(localText({ pt: 'P', en: 'E' }, 'pt-BR')).toBe('E')
-    expect(localText({ a: 'x', B: 'y' }, 'ja')).toBe('y')
+  it("takes the language's exact tag, else `en`, else the first key by code point", () => {
+    expect(localText('Plain', lang('fr'), '')).toBe('Plain')
+    expect(localText({ de: 'A', fr: 'B' }, lang('fr'), '')).toBe('B')
+    expect(localText({ fr: 'B', de: 'A' }, lang('ja'), '')).toBe('A')
+    expect(localText({ en: 'A', ja: 'B' }, lang('ja'), '')).toBe('B')
+    expect(localText({ ja: 'B', en: 'A' }, lang('pt-BR'), '')).toBe('A')
+    expect(localText({ pt: 'P', en: 'E' }, lang('pt-BR'), '')).toBe('E')
+    expect(localText({ a: 'x', B: 'y' }, lang('ja'), '')).toBe('y')
   })
 
   it('reads only the keys a manifest wrote', () => {
-    expect(localText({ de: 'A' }, 'constructor')).toBe('A')
-    expect(localText({ de: 'A' }, 'toString')).toBe('A')
+    expect(localText({ de: 'A' }, lang('constructor'), '')).toBe('A')
+    expect(localText({ de: 'A' }, lang('toString'), '')).toBe('A')
   })
 })
 
 describe('the origin badge of a history entry', () => {
-  const snap: ContributionsSnapshot = { plugins: [], names: new Map([[A, { en: 'Al‮pha', de: 'Alfa' }]]) }
+  const names = new Map([[A, { en: 'Al‮pha', de: 'Alfa' }]])
+  const snapIn = (tag: string): ContributionsSnapshot => ({ plugins: [], names, langs: new Map([[A, lang(tag)]]) })
+  const snap = snapIn('en')
 
-  it("names an installed plugin, enabled or not, in the window's locale", () => {
-    expect(pluginBadge(snap, `plugin:${A}`, 'en')?.text).toBe('Alpha')
-    expect(pluginBadge(snap, `plugin:${A}`, 'de')?.text).toBe('Alfa')
-    expect(pluginBadge(snap, `plugin:${A}`, 'en')?.title).toContain(A)
+  it("names an installed plugin, enabled or not, in the plugin's language", () => {
+    expect(pluginBadge(snapIn('en'), `plugin:${A}`)?.text).toBe('Alpha')
+    expect(pluginBadge(snapIn('de'), `plugin:${A}`)?.text).toBe('Alfa')
+    expect(pluginBadge(snap, `plugin:${A}`)?.title).toContain(A)
   })
 
   it('uses the id of one no longer installed', () => {
-    expect(pluginBadge(snap, 'plugin:com.example.gone', 'en')?.text).toBe('com.example.gone')
+    expect(pluginBadge(snap, 'plugin:com.example.gone')?.text).toBe('com.example.gone')
   })
 
   it('leaves every other origin alone', () => {
-    for (const origin of ['live:3', 'plugin', 'plugin:', 'app', '']) expect(pluginBadge(snap, origin, 'en'), origin).toBeNull()
+    for (const origin of ['live:3', 'plugin', 'plugin:', 'app', '']) expect(pluginBadge(snap, origin), origin).toBeNull()
   })
 })
 

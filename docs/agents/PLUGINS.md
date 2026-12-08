@@ -12,9 +12,11 @@ enforcement in the dispatcher (HEW_API.md §10), plugin-provided commands
 with forwarding (below, and HEW_API.md §10.2), and compounds with
 coalescing and compare-and-swap (below, and HEW_API.md §6.1, §6.5) are
 implemented. A person can install, switch off, roll back, and remove a
-plugin from Settings (see "Installing"), but nothing runs one yet, so the
-app answers every forwarded command `plugin_unavailable`, aborting the
-compound it opened for a mutating one at once.
+plugin from Settings (see "Installing"). A plugin that is turned on runs
+in a sandbox in each document window, in a preview build with the
+Plugins switch on (see "How a plugin runs"). A command forwarded to a
+plugin that is not running is answered `plugin_unavailable`, and the
+compound opened for a mutating one is aborted at once.
 
 ## Invariants
 
@@ -82,8 +84,9 @@ JSON, UTF-8, no comments. Every host reads it through the same function,
 `semver`, no I/O). Unknown keys are refused anywhere in the typed parts
 of the manifest, so a typo cannot silently drop a field; the
 `contributes` members `tools`, `hud`, `panels`, `viewportSurfaces`,
-`sheets`, `dialogSlots`, `settings` and `printPages` are read as opaque
-JSON until the parts that use them land.
+`dialogSlots` and `settings` are read as opaque JSON until the parts
+that use them land. Hew accepts whatever `dialogSlots` and `settings`
+hold and does nothing with it.
 
 ```json
 {
@@ -130,9 +133,9 @@ JSON until the parts that use them land.
 | `activation` | optional; when the background starts: any of `on_command`, `on_tool`, `on_surface_open`, `on_event`, `on_document_has_namespace`, `on_startup`. Default: every one but `on_startup`. `on_startup` requires `activationReason` |
 | `activationReason` | optional localizable string shown on the consent sheet |
 | `data` | optional `{ version, migrate? }`: `version` (default 1) stamps the documents the plugin writes into; `migrate` names the command that upgrades older data |
-| `locales` | optional `{ default, catalogs }`; `catalogs` is a package path to a directory (it may end in `/`) |
+| `locales` | optional `{ default, catalogs }`: `default` is a language tag and `catalogs` is a package path to a directory (it may end in `/`) that holds one `<tag>.json` per language. See "Languages" |
 | `agent` | optional `{ notes }`: a package path to a markdown file of at most 4 KiB, shown to agents as untrusted plugin text |
-| `contributes` | optional; `commands`, `presave`, `events`, `actions`, `toolbars`, `menus`, `windows`, `exportFormats` and `importFormats` are validated now, every other member is opaque for now |
+| `contributes` | optional; `commands`, `presave`, `events`, `actions`, `toolbars`, `menus`, `windows`, `exportFormats`, `importFormats`, `printPages` and `sheets` are validated now, every other member is opaque for now |
 | `contributes.events` | optional; 1 to 32 distinct event names from the table in "Events" (`document_changed`, `selection_changed`, ...): the events that start the plugin when `activation` includes `on_event` (see "How a plugin runs"). An unknown, repeated or surplus name makes the file `manifest_malformed`, as an unknown activation value does |
 
 **The `hew` range and preview builds.** The range is checked against the
@@ -168,17 +171,18 @@ object); `permission` is one of `model.read`, `model.write`,
 permission a caller needs. A plugin command cannot demand a documents or
 network permission of its callers.
 
-### Actions, toolbars, menus, windows and formats
+### Actions, toolbars, menus, windows, formats, print pages and sheets
 
-`menus` is an object; the other five are lists of objects. An absent key
+`menus` is an object; the other seven are lists of objects. An absent key
 is empty, `null` is refused, and so is any key not listed here (a `?`
 marks an optional one). An id is `[a-z0-9][a-z0-9-]{0,63}` and is unique
-within its own list. A text is a string or a per-locale object, never a
-`{ "$t": key }` (nor is a command's `label`). A label or title is 1 to 64
-characters, a description 1 to 200, in every language. The text shown is
-the one under the host's exact locale tag, else under `en`, else under the
-first key in code-point order. A local command id is the `id` of an entry
-in `contributes.commands`.
+within its own list. A text is a string, a per-locale object or a catalog
+key `{ "$t": key }`, and so is a command's `label`. A string or a
+per-locale text is 1 to 64 characters for a label or title and 1 to 200
+for a description, in every language. A catalog key is not measured in
+the manifest: the text it resolves to is cut to the same length when it
+is shown. "Languages" says which text a person sees. A local command id
+is the `id` of an entry in `contributes.commands`.
 
 | Point | Shape |
 |---|---|
@@ -188,15 +192,34 @@ in `contributes.commands`.
 | `windows` (at most 16) | `{ id, title, html, min?, default? }`: `html` is a package path; `min` and `default` are `[width, height]`, each side 48 to 4096, and `default` is at least `min` on each side. A window opens at `default`, or at 480 by 360 raised to `min` |
 | `exportFormats` (at most 32) | `{ id, label, extension, command? }`: `extension` is `[a-z0-9]{1,8}`; `command` is a local command id |
 | `importFormats` (at most 32) | `{ id, label, extensions, command? }`: 1 to 8 extensions, none repeated, each as above |
+| `printPages` (at most 8) | `{ id, label, count, page, area?, options? }`: a set of pages in the Print dialog. `count` and `page` are local command ids. `area` is `"drawing"` (the default) or `"paper"`. `options` is at most 8 option fields, their ids unique within the set. See "Print pages" |
+| `sheets` (at most 8) | `{ id, title, rows, onRow? }`: a list in Shop Mode. `rows` and `onRow` are local command ids. See "Shop Mode sheets" |
+
+An option field is `{ id, kind, label, default?, min?, max?, step?,
+choices? }`. It is a shape of its own and not the field `hew.ui.ask`
+takes: its label and its choice labels can be translated, and the value
+Hew saves and sends is the same in every language.
+
+| `kind` | Value sent to the plugin | `default` | Other keys |
+|---|---|---|---|
+| `check` | boolean | a boolean; `false` when absent | none |
+| `text` | string of at most 1,024 characters | a string of at most 1,024 characters | none |
+| `number` | number | a finite number within `min` and `max` | `min`, `max`, `step` |
+| `length` | number, in meters | as `number`, in meters | `min`, `max` in meters, `step` |
+| `select` | the chosen choice's `value` | one of the `value`s | `choices`, required: 1 to 32 of `{ value, label }`, each `value` 1 to 64 characters and listed once |
+
+`step` is greater than zero and `min` is not greater than `max`. `min`,
+`max` and `step` on a `check`, `text` or `select`, and `choices` on
+anything but a `select`, are refused.
 
 No format may name the extension of a program: `exe bat cmd com scr msi
 msp ps1 psm1 sh bash zsh app command jar vbs vbe js jse wsf wsh hta pif cpl
 msc reg scf url lnk dll dylib so terminal tool pkg desktop`.
 
-Three things a manifest written from an older description gets wrong. A
+Two things a manifest written from an older description gets wrong. A
 window has no `popout`, `multi` or `webgl` key; each is refused as an
-unknown key. A text is never `{ "$t": key }`. And the two id forms differ:
-an action, toolbar, window or format id may hold hyphens and no dots
+unknown key. And the two id forms differ: an action, toolbar, window,
+format, print page, option or sheet id may hold hyphens and no dots
 (`open-cutlist`), while a command id is dotted parts of lowercase letters,
 digits and underscores with no hyphens (`parts.export_csv`).
 
@@ -238,14 +261,14 @@ with several defects always reports the same one:
     Windows device name as the first label); then a repeated id is
     `duplicate_requirement`; then the plugin's own id is
     `self_requirement`.
-11. Every command's `label`: `localization_key_unsupported` for a `$t`
-    key.
+11. Nothing is checked here: a command's `label` may be a `$t` key.
 
-In the lists of steps 12, 13 and 15 to 17, every id is checked first
+In the lists of steps 12, 13 and 15 to 19, every id is checked first
 (`invalid_contribution_id`), then repeats (`duplicate_contribution`),
 then the count (`too_many_contributions`), then each entry in turn. A
-text is checked for `$t` (`localization_key_unsupported`), then for its
-length (`text_too_long`). A `tool:` item is checked for the form of its
+text that is a `$t` key passes (its length is judged after the plugin's
+catalog resolves it); any other text is checked for its length
+(`text_too_long`). A `tool:` item is checked for the form of its
 tool id (`invalid_contribution_id`); any other item must be a declared
 action (`unknown_item`).
 
@@ -266,6 +289,19 @@ action (`unknown_item`).
 17. `importFormats`: as step 16, with the number of extensions and then
     repeats (`invalid_extension`) checked before the extensions, each in
     turn.
+18. `printPages`: `label`, `count` and `page` (`unknown_target`), then
+    the set's options: their ids, repeats and count as for any list
+    (more than 8 is `too_many_contributions`), then option by option the
+    `label` and what fits the `kind`. A choice `value` outside 1 to 64
+    characters is `text_too_long`. A `default` that does not fit, `min`
+    above `max`, a `step` of zero or less, a range key or `choices` on a
+    kind that takes none, a `select` with no choice or more than 32, and
+    a repeated choice `value` are all `manifest_malformed`.
+19. `sheets`: `title`, `rows`, `onRow` (`unknown_target`).
+
+No check looks at the class of a command that `printPages` or `sheets`
+names. Hew refuses to call one that is not `read_only` when the time
+comes ("Print pages").
 
 Every error name above comes with a one-sentence explanation a person
 can act on (`ManifestError::explanation`).
@@ -285,7 +321,7 @@ checks and shapes the plugin's answer (HEW_API.md §10.2).
 | `"class": "mutating"` | class `solitary`; can change the document; never inside a transaction with anything else |
 | `permission` absent | `model.read` for a read-only command, `model.write` for a mutating one |
 | `timeout_ms` | the forwarding host's deadline; a value above 50000 is clamped to 50000, not refused |
-| `label` | the undo label, in its English form (the `en` text, else the first locale's, else the catalog key) |
+| `label` | the undo label, in the plugin's English or default text: the `en` text of a per-locale label, else its first locale's; for a catalog key, the message in the `en` catalog, else in the default catalog, else the command's full name. See "Languages" |
 | `refusals` | listed as declared; on the wire a refusal is named `<plugin-id>.<name>` |
 
 Registration is atomic: if any command of a plugin is refused, none of
@@ -1743,6 +1779,38 @@ click closely. So: ask for the target first, then compute, then write.
 | `files_quota_exceeded` | `open`, `write`, `clipboard.write_text` | the plugin would have more than 256 MiB of file and clipboard data in flight |
 | `files_read_failed` | `open` | a picked file could not be read |
 
+**Handing over a PDF.** `hew.files.viewPdf({ bytes, name })` gives the
+person a PDF the plugin made. It needs no export format in the manifest.
+
+```js
+const answer = await hew.files.viewPdf({ bytes: pdfBytes, name: 'Labels' })
+```
+
+`bytes` is an `ArrayBuffer`, which is handed over and empty afterward, or
+a typed array, which is copied. It is at most 64 MiB and must start with
+`%PDF-`. `name` loses anything that is not a plain file name and gets the
+`.pdf` extension. The call needs an activation, as `saveTarget` does.
+
+- On the desktop Hew writes the bytes to a new file in a temporary
+  folder only the person's account can read, opens it in the system's
+  PDF viewer and answers `{}`. Each hand-off first deletes the files
+  earlier hand-offs left there more than 24 hours ago. A person who
+  wants to keep the PDF saves it from the viewer.
+- On the web Hew shows the save dialog `saveTarget` shows, with the PDF
+  format and the name filled in, and writes the file. A cancelled dialog
+  answers `{ cancelled: true }`. Where the browser has no save dialog
+  the file is handed to it as a download. Hew opens no tab.
+- Shop Mode refuses it with the other files commands.
+
+| Refusal | When |
+|---|---|
+| `files_too_large` | the bytes are over 64 MiB |
+| `not_a_pdf` | the bytes do not start with `%PDF-`. Nothing opens and the activation is not spent |
+| `request_pending` | a file dialog of this plugin is already open |
+| `no_user_activation` | the person did not just act on the plugin |
+| `files_quota_exceeded` | the plugin would have more than 256 MiB of file and clipboard data in flight |
+| `save_failed` | the file could not be written, or on the desktop it was written and no program could open it. In the second case Hew tells the person where the file is; the plugin is not given the path |
+
 A format's extension may not be a program's, in the manifest or in a chosen
 name. The list is in "Manifest" above. Shop Mode refuses the files commands
 on its grant.
@@ -1796,6 +1864,404 @@ plugin or a window starts and again on every change of format, precision or
 language, so a table that formats in an `onChange` handler updates in place.
 The `units_changed` bus event carries only the format and can lag a change
 made in Settings; use `onChange`.
+
+## Languages
+
+A plugin ships its own translations and Hew picks among them. The
+manifest names them: `"locales": { "default": "en", "catalogs":
+"locales" }`.
+
+**Catalogs.** A catalog is the file `<tag>.json` in the `catalogs`
+folder: one flat JSON object of key to message.
+
+```json
+{ "name": "Part Labels", "labels.count": "{n, plural, one {# label} other {# labels}}" }
+```
+
+A file is at most 2 MiB and holds at most 5,000 messages. A key is 1 to
+128 characters and a message at most 4,000. A file that is not a flat
+object of strings, or breaks one of those limits, is ignored whole, and
+the plugin's console says `Catalog de.json ignored: <reason>.` A file
+over 2 MiB may be left out with no line. A package never fails to
+install because of what a catalog holds; the folder only has to exist
+and hold a file.
+
+**The chain.** For each plugin Hew builds a chain of language tags, in
+this order, keeping only the tags that have a usable catalog and
+dropping repeats:
+
+1. the plugin's own choice, set with `hew.i18n.setLocale`;
+2. Hew's language, by exact tag (`pt-BR`);
+3. Hew's language, by its first part (`pt`);
+4. the manifest's `locales.default`.
+
+A plugin with no `locales` has an empty chain. Hew rebuilds the chain
+when its own language changes and when the plugin changes its choice,
+with no reload: menus, the native menu, print rows and an open sheet
+redraw.
+
+**Manifest text.** Every text in the manifest that a person reads may be
+`{ "$t": key }`. Hew shows the message under that key from the first
+catalog in the chain that has it, as written. Hew does not run a
+manifest text through MessageFormat, so a label takes no arguments. When
+no catalog in the chain has the key, the text is:
+
+| Text | Shown when the key is missing |
+|---|---|
+| the plugin's `name` | the plugin's id |
+| an action, toolbar, window, format, print page or sheet label or title | that entry's `id` |
+| an option field's `label` | the field's `id` |
+| a choice's `label` | the choice's `value` |
+| `description`, `activationReason` | nothing |
+| a command's `label` | the command's full name, `<plugin-id>.<id>` |
+
+A per-locale text `{ "en": "...", "de": "..." }` shows the entry under
+the chain's first tag, else under Hew's language, else under `en`, else
+under the first key in code-point order.
+
+**Two places always use the plugin's English or default text**, whatever
+language Hew or the plugin is in. A `$t` key there resolves from the
+`en` catalog, then from the `locales.default` catalog.
+
+- The consent sheet, which appears before the plugin is installed.
+- A command's `label`, which Hew shows in Undo and Redo, in the Changes
+  panel and in the strip that shows while the command runs. Hew stores
+  the label with the change, so it cannot follow a later change of
+  language.
+
+**In the plugin's code.** `hew.i18n` is the same object in the
+background and in a window's page.
+
+| Member | What it is |
+|---|---|
+| `hew.i18n.locale` | the first tag of the chain, or `null` when the chain is empty |
+| `hew.i18n.chain` | the chain |
+| `hew.i18n.t(key, vars?)` | the message under `key`, formatted as ICU MessageFormat with `vars`. The messages are the chain's catalogs merged, the first in the chain winning. Answers the key itself when no catalog has it or the message does not format. Never throws |
+| `hew.t` | the same function as `hew.i18n.t` |
+| `hew.i18n.setLocale(tag)` | keeps `tag` as this plugin's language, first in its chain; `null` clears the choice. Rejects a tag that is not well formed |
+| `hew.i18n.onChange(fn)` | calls `fn` after the chain or the messages change; returns a function that stops it |
+
+`hew.locale` is still Hew's own language, not the plugin's.
+
+A message with bad MessageFormat syntax costs only itself: `t` answers
+its key and the rest of the catalog works.
+
+`setLocale` calls the bus command `hew.i18n.set_locale { locale }`, where
+`locale` is a tag or `null`. It needs no permission and works in Shop
+Mode. A well-formed tag is at most 35 characters; anything else is
+refused as invalid params. Hew keeps the choice in the plugin's own
+storage under the key `hew.i18n.locale`, so it survives a restart, an
+update and a rollback, and goes when the plugin is uninstalled. A tag
+with no catalog is kept and stays out of the chain. A window's page
+reaches the command through its background, so the background has to be
+running.
+
+Plugin text outside the manifest and `t`, such as a page item's text or
+a sheet row's label, is whatever the plugin returns. The `count`, `page`
+and `rows` commands receive `locale`, the first tag of the chain, or
+Hew's language when the chain is empty.
+
+## Print pages
+
+A plugin adds pages to the Print dialog by declaring a page set in
+`contributes.printPages` and answering two commands: `count` says how
+many pages the set has, and `page` describes one page as shapes, text
+and images. Hew draws them in the preview, the system print and Save PDF
+through the path its own pages use.
+
+```json
+"printPages": [{
+  "id": "labels",
+  "label": { "$t": "labels" },
+  "count": "labels.count",
+  "page": "labels.page",
+  "area": "paper",
+  "options": [
+    { "id": "start", "kind": "number", "label": { "$t": "start" }, "min": 1, "max": 24, "default": 1 }
+  ]
+}]
+```
+
+Each set is a checkbox under "Cut list page", reading "<label> (<plugin
+name>)", with its option fields under it while it is checked. The same
+rows appear in Shop Mode's print sheet. The headless `hew.print.pdf`
+command and the MCP tool `hew_print_pdf` leave plugin pages out.
+
+### The two commands
+
+Both are entries in `contributes.commands` with class `read_only`. Hew
+sends exactly the keys below. A command's schemas are closed, so its
+`params` schema has to list every one of them and its `result` schema
+has to describe the result. A schema that leaves a key out fails every
+call, and the set shows as unavailable with the reason in the plugin's
+console. `plugins/examples/part-labels` has working schemas to copy.
+
+```
+count  params { paper:   { w, h },         // mm, as oriented
+                area:    { x, y, w, h },   // mm from the paper's top-left
+                options: { <field id>: boolean | string | number },
+                locale:  string }
+       result { pages: integer }           // 0 to 200
+
+page   params the count params plus { index: integer }   // from 0
+       result { items: Item[] }
+```
+
+`area` is the rectangle the page is meant to fill. For a set declared
+`"area": "drawing"` it is the page's drawing rectangle, and Hew adds its
+title block and the "Page N of M" line when the title block is on, as
+it does on cut-list pages. For `"area": "paper"` it is the whole sheet,
+`{ x: 0, y: 0, w: paper.w, h: paper.h }`, and Hew draws nothing else on
+the page. Use `paper` for label stock, which is positioned from the
+paper's edge.
+
+`options` holds every option field of the set by id. A `length` is in
+meters. An absent `default` is `false` for a `check`, the empty string
+for a `text`, the first choice for a `select`, and `min` or 0 for a
+`number` or `length`. Hew never sends a value the manifest rules out: a
+number is clamped to `min` and `max` when the field loses focus, an
+emptied field goes back to its default, and a text is cut at 1,024
+characters.
+
+These params will not grow. A new key would break every plugin with a
+closed schema, so a later need gets a new manifest field instead.
+
+### Items
+
+Coordinates are millimeters from the top-left of the paper, x to the
+right and y down, whatever the set's `area` is.
+
+```ts
+type Item =
+  | { kind: 'line'; x1; y1; x2; y2; width: number; gray?: number; dash?: number[] }
+  | { kind: 'rect'; x; y; w; h; fill?: number; stroke?: number; width?: number }
+  | { kind: 'text'; x; y; size: number; text: string; gray?: number;
+      bold?: boolean; align?: 'left' | 'center' | 'right'; rotate?: number }
+  | { kind: 'path'; d: string; fill?: number; stroke?: number; width?: number }
+  | { kind: 'image'; x; y; w; h; png: string }   // base64, no data: prefix
+```
+
+- `gray`, `fill` and `stroke` run from 0 (black) to 1 (white). A value
+  outside that range is clamped. `gray` defaults to 0.
+- A `rect` or `path` is filled when `fill` is present and stroked when
+  `stroke` is present, at `width` (default 0.2). With neither it is
+  stroked black.
+- `width` and `size` are millimeters. `dash` is on and off lengths in
+  millimeters; a list with no entry above zero draws a solid line.
+- A text's `y` is its baseline and `x` its anchor for `align` (default
+  `left`). `rotate` is degrees clockwise about the anchor. A plugin
+  cannot measure text; estimate widths as Hew's own pages do.
+- `path.d` is SVG path data with the commands `M L H V C Q Z` and their
+  lowercase forms. Arcs (`A`) and the smooth forms (`S`, `T`) are not
+  accepted. An empty `d` draws nothing.
+- A `rect` with a negative `w` or `h` is drawn from its other corner,
+  and one with a zero side draws nothing. An `image` needs `w` and `h`
+  above zero.
+- A PNG's transparency is flattened onto white.
+
+An item that reaches past the paper is clipped at the paper's edge. The
+items of a `drawing` page may reach outside `area`; only the paper
+clips.
+
+In Save PDF a plugin's text is written the way the text of Hew's own
+pages is. Latin, Greek, Cyrillic and Arabic text uses the embedded fonts
+and can be selected and searched. Text in a script Hew bundles no font
+for (Japanese, Hebrew, Chinese, Korean, Thai) is drawn as an image: it
+prints correctly and cannot be selected.
+
+### Limits
+
+Hew checks every `page` result before it draws anything.
+
+Text is cut to fit. A `text` item's text is cleaned (control and
+invisible characters removed, runs of whitespace made one space) and, if
+it is still over 200 characters, cut to 200 with an ellipsis at the end.
+The set stays ready, and the plugin's console gets a line such as
+`labels: page 0: item 12: text cut to 200 characters`. A text that is
+empty after cleaning is left out. Characters are counted as code points.
+
+Everything else is hard. One page that breaks one of these makes the
+whole set unavailable, with a console line naming the set, the page, the
+item and the limit:
+
+| Limit | Value |
+|---|---|
+| pages in a set | 200 |
+| one `page` result | 900,000 characters of JSON |
+| items on a page | 2,000 |
+| numbers | finite |
+| `size` | 1 to 100 |
+| `width` | 0.05 to 20 |
+| `dash` | at most 8 numbers, none negative |
+| `d` | 16,384 characters, 2,000 segments, well formed (the line gives the position where it stops making sense) |
+| `png` | 262,144 characters of base64, a real PNG, 1,000,000 pixels |
+| images on a page | 8 |
+| `kind`, `align`, `bold`, a missing or mistyped key | must be as the type above says |
+
+A reply over the transport limit of 1,000,000 characters never reaches
+the check and counts as a failed call.
+
+### What the person sees
+
+A checked set is in one state at a time, and its row says which.
+
+| State | The row says | Print and Save PDF |
+|---|---|---|
+| pending | "Getting pages…" | disabled, with "Waiting for <label> from <plugin>" under the buttons |
+| ready | "n pages", or "No pages" for a count of 0 | enabled |
+| unavailable | "<plugin> could not make these pages" | enabled; the set adds no pages |
+| stopped | the row is disabled, with "This plugin stopped working" or "This plugin is blocked and cannot run now" | enabled; the set adds no pages |
+
+A set is pending from the moment it is checked until `count` and every
+`page` have answered. Hew's own pages preview meanwhile. No failure
+shows a toast: the row is where the person reads it, and the console is
+where the author does.
+
+Plugin pages come after the cut-list pages, ordered by plugin id and
+then by the manifest's order. With "Each Scene" they appear once, after
+every scene's pages. Ready pages count in "Page N of M" on every page.
+All pages of a job share one paper size.
+
+**Drawing pages.** While at least one checked set is not stopped, the
+dialog shows a "Drawing pages" checkbox, on by default. Off, Hew leaves
+its drawing pages out of the preview, the print and the PDF, numbers the
+remaining pages from 1, treats an orientation of Auto as portrait, and
+prints even from an empty model. Cut-list pages stay if their box is on.
+If no page remains, Print and Save PDF are disabled with "Nothing to
+print". The box is not remembered: it is on each time the dialog opens.
+A sheet of labels needs it off.
+
+Hew remembers which sets are checked and their option values, per
+browser or per desktop install, and shares them between the editor and
+Shop Mode. They outlast the plugin's removal.
+
+### When Hew asks
+
+Hew calls `count`, then `page` for each index in order, when the dialog
+opens with the set checked and again, 300 ms after the last change, when
+any of these changes: an option value; the paper, orientation, margin or
+title-block setting; the display units; Hew's language or the plugin's
+own; the plugin coming back from stopped. An answer to an older ask is
+dropped. The dialog is modal, so the model cannot change while it is
+open, and a plugin reads the model fresh each time the dialog opens.
+
+How Hew calls a plugin's command for itself, here and for a sheet:
+
+- The command must be `read_only`. Hew does not call a `mutating` one;
+  it writes a console line and the set or sheet is unavailable.
+- While another command holds the document, Hew waits and tries again
+  every 500 ms. The set stays pending.
+- A plugin that is idle or unloaded is started for the call.
+- A command that passes its `timeout_ms` stops the plugin, as any
+  command does. The person sees the "stopped working" notice once, and
+  Hew does not start the plugin again until it is turned off and on in
+  Settings.
+- Every failure writes one console line naming the command and the
+  reason, at most once every 10 seconds for the same one.
+
+### The document's name on a page
+
+`hew.meta.documents` answers one entry for the document a plugin is
+working on: `{ id, title, dirty, document_id, path }`. `title` is the
+name Hew's title bar shows. For a saved document that is the file name
+with its extension, `Cabinet.hew`; strip the extension for a heading.
+For one never saved it is "Untitled" in Hew's language, or the name of
+the file it was imported from. `path` is present only with
+`documents.save`.
+
+## Shop Mode sheets
+
+A sheet is a list a plugin supplies and Hew draws in Shop Mode, in the
+Parts sheet's place. The plugin declares it in `contributes.sheets` and
+answers one command with the rows.
+
+```json
+"sheets": [{ "id": "list", "title": { "$t": "list" }, "rows": "rows", "onRow": "tap" }]
+```
+
+Each sheet of each enabled plugin is a row in Shop's document menu,
+"<title> (<plugin name>)", shown while a document is open. Choosing it
+opens the sheet at half height with the title, the plugin's name, a
+summary line and a close button. One plugin sheet is open at a time.
+Closing it, or opening another document, brings the Parts sheet back as
+it was. The editor draws nothing for `contributes.sheets`.
+
+A phone has no way to receive a plugin yet, so a sheet can be tried
+only in a browser that also installed the plugin in the editor.
+
+### The rows command
+
+`rows` is a `read_only` command with closed schemas that list every key
+below.
+
+```
+rows   params { locale: string }
+       result { peek?: string,
+                empty?: string,
+                sections: [ { id: string, title: string,
+                              rows: [ { id: string, label: string,
+                                        detail?: string, qty?: integer,
+                                        entity?: string } ] } ] }
+```
+
+`peek` is the summary line in the header; without it the header reads
+"n rows". `empty` is shown when there are no rows; without it the sheet
+reads "Nothing to show". A `qty` above 1 shows as "×n" before the
+detail. There are no icons, collapsible sections or HTML in a sheet.
+
+Text is cut to fit, with an ellipsis, after the cleaning every plugin
+text gets: `peek` at 40 characters, `empty` at 120, a section `title`
+and a row `label` at 64, `detail` at 120. The list still shows, and the
+plugin's console gets one line per field that was cut. A part's name
+can be longer than 64 characters, so a plugin may pass names through as
+they are.
+
+The structure is hard. Any of these makes the sheet read "<plugin>
+could not make this list", with the reason in the console: more than 50
+sections or 2,000 rows in all; a section or row id that is empty, over
+64 characters, or used twice in the sheet; a `qty` that is not a whole
+number of at least 1; a wrong type; a key not listed above.
+
+While Hew waits for the rows the sheet reads "Getting list…". If the
+plugin stops while its sheet is open, the list is replaced by the "could
+not make this list" line, close still works, and the sheet's menu row is
+disabled until the plugin runs again.
+
+### Rows that name a part
+
+A row with `entity` set to a public entity id, as the query commands
+return it, behaves as a row of the Parts sheet when the id names an
+object, a group or an instance in the document. A tap selects the part
+and zooms to it, a long press isolates it, and the eye at the right
+hides and shows it. The eye and the dimmed look follow what is hidden in
+Shop, whichever control hid it.
+
+A row with no `entity`, or one that names nothing of those kinds, is a
+plain row with no eye. Tapping a plain row calls the sheet's `onRow`
+command, when the manifest declares one, with `{ sheet, section, row,
+kind: "tap" }`, the three ids being the sheet's and the ones the plugin
+returned. Hew ignores the result. `onRow` is never called for a row that
+names a part, and like `rows` it must be `read_only`.
+
+### When Hew asks
+
+Hew calls `rows` when the sheet opens, when the display units or the
+plugin's language chain change, and when the plugin calls
+`hew.ui.sheet.refresh { sheet }` with the sheet's id from the manifest.
+Asks are spaced 300 ms apart, and the rows on screen stay until the new
+ones arrive. Shop Mode shows one document and cannot change it, so
+nothing else triggers an ask. The rules under "When Hew asks" in "Print
+pages" for how Hew calls a command apply here too.
+
+`hew.ui.sheet.refresh` needs no permission and works in the editor and
+in Shop Mode. It answers `{}` when the manifest declares the sheet,
+open or not, and refuses `unknown_sheet` otherwise. An `onRow` handler
+that changes what the list should say calls it to have the change
+shown.
+
+Plugin windows are still refused in Shop Mode
+(`not_available_in_shop`); the sheet is the plugin's face there.
+`hew.ui.ask` works.
 
 ## Permissions
 
@@ -2647,7 +3113,11 @@ in order:
 
 - the plugin's name and version, its id in small type, and where it came
   from ("From file", or
-  the folder path with a line that its files can change after install);
+  the folder path with a line that its files can change after install).
+  A name or reason written as a catalog key shows the message from the
+  package's `en` catalog, else from its default catalog, whatever
+  language Hew is in ("Languages"); a key in neither shows the plugin's
+  id for the name;
 - "Unsigned. Hew cannot tell who made this." for every package, until
   signing exists;
 - for an update, "Replaces <name> v<version>. Hew cannot check it is the

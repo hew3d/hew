@@ -1980,3 +1980,88 @@ describe('grantLines', () => {
     expect(await refusal(store.grantLines('com.example.one', [], ['view']))).toBe('unknown_permission')
   })
 })
+
+// M5 Q1: Install hands the kernel the package's `en` and default catalogs, so
+// the consent sheet shows a `{ $t }` name in words and not as the id.
+describe('consent with catalogs', () => {
+  const locales = { default: 'de', catalogs: 'locales' }
+  const keyed = { name: { $t: 'name' }, locales }
+  const en = JSON.stringify({ name: 'Hello' })
+  const de = JSON.stringify({ name: 'Hallo' })
+
+  /** The kernel fake, recording the catalogs argument of each consent. */
+  function recording() {
+    const wasm = fakeWasm()
+    const seen: (string | undefined)[] = []
+    const inner = wasm.plugin_consent.bind(wasm)
+    wasm.plugin_consent = (...args: Parameters<PluginWasm['plugin_consent']>) => {
+      seen.push(args[5])
+      return inner(...args)
+    }
+    return { wasm, seen }
+  }
+  /** What the kernel was handed: an array of flat objects (none when the
+   *  argument was left out). */
+  const handed = (seen: (string | undefined)[]): unknown[] => {
+    const last = seen[seen.length - 1]
+    return last === undefined ? [] : (JSON.parse(last) as unknown[])
+  }
+  const stage = async (files: Record<string, string>, manifest: Record<string, unknown> = keyed) => {
+    const { wasm, seen } = recording()
+    const { store } = setup({ wasm })
+    const staged = await store.stageFile(pluginFile(manifest, { 'locales/': '', ...files }))
+    return { staged, seen }
+  }
+
+  it('reads en.json and the default catalog out of the package, en first', async () => {
+    const { staged, seen } = await stage({ 'locales/en.json': en, 'locales/de.json': de, 'locales/fr.json': JSON.stringify({ name: 'Bonjour' }) })
+    expect(handed(seen)).toEqual([{ name: 'Hello' }, { name: 'Hallo' }])
+    expect(staged.consent.name).toBe('Hello')
+  })
+
+  it('falls back to the default catalog for a key en lacks', async () => {
+    const { staged, seen } = await stage({ 'locales/en.json': '{}', 'locales/de.json': de })
+    expect(handed(seen)).toEqual([{}, { name: 'Hallo' }])
+    expect(staged.consent.name).toBe('Hallo')
+  })
+
+  it('hands one catalog when the default is en', async () => {
+    const { staged, seen } = await stage({ 'locales/en.json': en }, { name: { $t: 'name' }, locales: { default: 'en', catalogs: 'locales' } })
+    expect(handed(seen)).toEqual([{ name: 'Hello' }])
+    expect(staged.consent.name).toBe('Hello')
+  })
+
+  it('finds the catalogs when the manifest names the folder with a trailing slash', async () => {
+    const { staged } = await stage({ 'locales/en.json': en }, { name: { $t: 'name' }, locales: { default: 'de', catalogs: 'locales/' } })
+    expect(staged.consent.name).toBe('Hello')
+  })
+
+  it('hands nothing for a plugin with no locales, and a plain name is unchanged', async () => {
+    const { staged, seen } = await stage({ 'locales/en.json': en }, { name: 'Plain' })
+    expect(handed(seen)).toEqual([])
+    expect(staged.consent.name).toBe('Plain')
+  })
+
+  it('leaves out a missing catalog and the install still stages', async () => {
+    const { staged, seen } = await stage({ 'locales/de.json': de })
+    expect(handed(seen)).toEqual([{ name: 'Hallo' }])
+    expect(staged.consent.name).toBe('Hallo')
+    const none = await stage({})
+    expect(handed(none.seen)).toEqual([])
+    expect(none.staged.consent.name).toBe('com.example.one')
+  })
+
+  it.each([
+    ['not JSON', 'not json'],
+    ['an array', '[1,2]'],
+    ['a message that is not text', '{"name":5}'],
+    ['a message over 4000 characters', JSON.stringify({ name: 'x'.repeat(4001) })],
+    ['more than 5000 messages', JSON.stringify(Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`k${i}`, 'v'])))],
+    ['a key over 128 characters', JSON.stringify({ ['k'.repeat(129)]: 'v' })],
+    ['a file over 2 MiB', JSON.stringify({ name: 'Hello', pad: ' '.repeat(2 * 1024 * 1024) })],
+  ])('leaves out a catalog that is %s, keeps the other, and never fails the install', async (_why, bad) => {
+    const { staged, seen } = await stage({ 'locales/en.json': bad, 'locales/de.json': de })
+    expect(handed(seen)).toEqual([{ name: 'Hallo' }])
+    expect(staged.consent.name).toBe('Hallo')
+  })
+})

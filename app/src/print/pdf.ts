@@ -9,7 +9,7 @@
  */
 import { build_pdf, pdf_text_plan } from '../wasm/pkg/wasm_api.js'
 import { assemblePdf, type AssembleSpec, type TextPlan } from './assemblePdf'
-import type { FurnitureItem } from './furniture'
+import { assertNever, type FurnitureItem, type ShapeOp } from './furniture'
 import type { PrintLayout, TileSpec } from './layout'
 import { createMaskMaker } from './pdfMask'
 import { loadPdfFonts } from './pdfFonts'
@@ -31,6 +31,8 @@ export type PdfItem =
   | { kind: 'text'; x: number; y: number; size_mm: number; bold: boolean; text: string; gray: number; align: 'left' | 'center' | 'right'; rotate?: number; builtin?: boolean; origin?: 'annotation' }
   | { kind: 'mask'; x: number; y: number; align: 'left' | 'center' | 'right'; rotate: number; w: number; ascent: number; descent: number; blob: number; px_w: number; px_h: number; gray: number }
   | { kind: 'rect'; rect: PdfRect; stroke_mm?: number; fill_gray?: number; gray: number }
+  /** A plugin path (M5 D21): ops in mm from the top-left, gray levels, paint when present. */
+  | { kind: 'shape'; ops: ShapeOp[]; fill?: number; stroke?: number; width_mm: number }
 export interface PdfRect {
   x: number
   y: number
@@ -47,16 +49,42 @@ export interface PdfSpec {
   pages: PdfPageSpec[]
 }
 
-/** Furniture items → PDF items (pure). */
-export function furnitureToPdfItems(items: FurnitureItem[]): PdfItem[] {
+/**
+ * Furniture items → PDF items (pure). `rgb` holds the page's decoded plugin
+ * images, indexed as `image` items index them; each distinct image used is
+ * appended to `blobs` once and named by its index there (`seen`, shared by
+ * the pages of one document, maps an image's data to its blob). An image index with no entry draws
+ * nothing. An unknown kind throws (the exhaustive check).
+ */
+export function furnitureToPdfItems(items: FurnitureItem[], rgb: { data: Uint8Array; w: number; h: number }[] = [], blobs: Uint8Array[] = [], seen: Map<Uint8Array, number> = new Map()): PdfItem[] {
   const out: PdfItem[] = []
   for (const it of items) {
-    if (it.kind === 'line') {
-      out.push({ kind: 'path', segs: [[it.x1, it.y1, it.x2, it.y2]], width_mm: it.widthMm, dash: it.dash, gray: it.gray })
-    } else if (it.kind === 'text') {
-      out.push({ kind: 'text', x: it.x, y: it.y, size_mm: it.sizeMm, bold: it.bold === true, text: it.text, gray: it.gray, align: it.align, ...(it.rotate !== undefined && it.rotate !== 0 ? { rotate: it.rotate } : {}), ...(it.role === 'title-brand' ? { builtin: true } : {}) })
-    } else {
-      out.push({ kind: 'rect', rect: { x: it.x, y: it.y, w: it.w, h: it.h }, stroke_mm: it.strokeMm, fill_gray: it.fillGray, gray: it.gray ?? 0 })
+    switch (it.kind) {
+      case 'line':
+        out.push({ kind: 'path', segs: [[it.x1, it.y1, it.x2, it.y2]], width_mm: it.widthMm, dash: it.dash, gray: it.gray })
+        break
+      case 'text':
+        out.push({ kind: 'text', x: it.x, y: it.y, size_mm: it.sizeMm, bold: it.bold === true, text: it.text, gray: it.gray, align: it.align, ...(it.rotate !== undefined && it.rotate !== 0 ? { rotate: it.rotate } : {}), ...(it.role === 'title-brand' ? { builtin: true } : {}) })
+        break
+      case 'rect':
+        out.push({ kind: 'rect', rect: { x: it.x, y: it.y, w: it.w, h: it.h }, stroke_mm: it.strokeMm, fill_gray: it.fillGray, gray: it.gray ?? 0 })
+        break
+      case 'shape':
+        out.push({ kind: 'shape', ops: it.ops, fill: it.fillGray, stroke: it.strokeGray, width_mm: it.widthMm })
+        break
+      case 'image': {
+        const img = rgb[it.image]
+        if (img === undefined) break
+        let data = seen.get(img.data)
+        if (data === undefined) {
+          data = blobs.push(img.data) - 1
+          seen.set(img.data, data)
+        }
+        out.push({ kind: 'rgb', data, w: img.w, h: img.h, rect: { x: it.x, y: it.y, w: it.w, h: it.h } })
+        break
+      }
+      default:
+        assertNever(it)
     }
   }
   return out
@@ -120,8 +148,25 @@ export function vectorTileToPdfItems(
   return out
 }
 
-/** Decode a page bitmap into raw RGB rows (top first) for the Flate path. */
-async function blobToRgb(blob: Blob): Promise<{ data: Uint8Array; w: number; h: number }> {
+/**
+ * RGBA rows to RGB rows with the alpha blended onto white (pure). Fully
+ * transparent pixels come out white, opaque ones unchanged.
+ */
+export function flattenAlpha(rgba: Uint8Array): Uint8Array {
+  const rgb = new Uint8Array((rgba.length / 4) * 3)
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
+    const a = rgba[i + 3]
+    for (let k = 0; k < 3; k++) rgb[j + k] = Math.round((rgba[i + k] * a + 255 * (255 - a)) / 255)
+  }
+  return rgb
+}
+
+/**
+ * Decode a page bitmap into raw RGB rows (top first) for the Flate path.
+ * `onWhite` flattens transparency onto white (plugin images); without it
+ * the alpha is dropped as it was before.
+ */
+async function blobToRgb(blob: Blob, onWhite = false): Promise<{ data: Uint8Array; w: number; h: number }> {
   const bitmap = await createImageBitmap(blob)
   const canvas = document.createElement('canvas')
   canvas.width = bitmap.width
@@ -131,15 +176,21 @@ async function blobToRgb(blob: Blob): Promise<{ data: Uint8Array; w: number; h: 
   ctx.drawImage(bitmap, 0, 0)
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height)
   bitmap.close?.()
-  const rgb = new Uint8Array(canvas.width * canvas.height * 3)
-  const d = img.data
-  for (let i = 0, j = 0; i < d.length; i += 4, j += 3) {
-    rgb[j] = d[i]
-    rgb[j + 1] = d[i + 1]
-    rgb[j + 2] = d[i + 2]
-  }
+  // ImageData is clamped bytes; the same bytes as a Uint8Array for the helpers.
+  const px = new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.byteLength)
+  const rgb = onWhite ? flattenAlpha(px) : stripAlpha(px)
   canvas.width = 0
   return { data: rgb, w: img.width, h: img.height }
+}
+
+function stripAlpha(rgba: Uint8Array): Uint8Array {
+  const rgb = new Uint8Array((rgba.length / 4) * 3)
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
+    rgb[j] = rgba[i]
+    rgb[j + 1] = rgba[i + 1]
+    rgb[j + 2] = rgba[i + 2]
+  }
+  return rgb
 }
 
 export interface PdfPageInput {
@@ -153,6 +204,8 @@ export interface PdfPageInput {
   vector: { drawing: LineDrawingData; ratio: number; hiddenDashed: boolean; annotations: AnnotationOverlay | null } | null
   /** Furniture only (a cut-list page). */
   blank?: boolean
+  /** The page's plugin images as PNG bytes, indexed as `image` furniture items index them. */
+  images?: Uint8Array[]
 }
 
 /**
@@ -162,6 +215,18 @@ export interface PdfPageInput {
 export async function buildPrintPdf(args: { pages: PdfPageInput[]; title: string }): Promise<Uint8Array> {
   const blobs: Uint8Array[] = []
   const pages: PdfPageSpec[] = []
+  // One decode and one blob per distinct plugin image: the store hands the
+  // same bytes object to every page that uses one image.
+  const decoded = new Map<Uint8Array, Promise<{ data: Uint8Array; w: number; h: number }>>()
+  const seen = new Map<Uint8Array, number>()
+  const decodeOnce = (png: Uint8Array) => {
+    let d = decoded.get(png)
+    if (d === undefined) {
+      d = blobToRgb(new Blob([new Uint8Array(png)], { type: 'image/png' }), true)
+      decoded.set(png, d)
+    }
+    return d
+  }
   for (const p of args.pages) {
     const items: PdfItem[] = []
     const r = p.tile.imageRectMm
@@ -179,7 +244,8 @@ export async function buildPrintPdf(args: { pages: PdfPageInput[]; title: string
         items.push({ kind: 'rgb', data: blobs.length - 1, w: rgb.w, h: rgb.h, rect: { x: r.x, y: r.y, w: r.w, h: r.h } })
       }
     }
-    items.push(...furnitureToPdfItems(p.furniture))
+    const images = await Promise.all((p.images ?? []).map(decodeOnce))
+    items.push(...furnitureToPdfItems(p.furniture, images, blobs, seen))
     pages.push({ w_mm: p.layout.page.paper.w, h_mm: p.layout.page.paper.h, items })
   }
   return buildPdfFromSpec({ title: args.title, pages }, blobs)

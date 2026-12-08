@@ -1061,6 +1061,10 @@ msgstr "{rejectedCap} verläuft entlang dieser Kante – sperren Sie stattdessen
 msgid "{rejectedCap} runs along this edge — lock {first} or {second} instead."
 msgstr "{rejectedCap} verläuft entlang dieser Kante – sperren Sie stattdessen {first} oder {second}."
 
+#: src/print/usePrintController.ts
+msgid "{remainingPages, plural, one {# page} other {# pages}}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{removed, plural, one {Removed # zero-area face.} other {Removed # zero-area faces.}}"
 msgstr "{removed, plural, one {# Fläche ohne Flächeninhalt entfernt.} other {# Flächen ohne Flächeninhalt entfernt.}}"
@@ -2737,6 +2741,10 @@ msgstr "Alle schließen"
 msgid "Close every opening with a flat face"
 msgstr "Jede Öffnung mit einer ebenen Fläche schließen"
 
+#: src/shop/ListSheet.tsx
+msgid "Close list"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "close openings"
 msgstr "Öffnungen schließen"
@@ -4017,6 +4025,10 @@ msgstr "Zeichenachsen"
 #: src/tools/toolRegistry.ts
 msgid "Drawing Axes"
 msgstr "Zeichenachsen"
+
+#: src/print/ExtraPageRows.tsx
+msgid "Drawing pages"
+msgstr ""
 
 #: src/panels/DocumentTree.tsx
 msgid "Drop onto a group row, or onto Model to move to the top level — not into itself or its own member."
@@ -5455,6 +5467,7 @@ msgstr "Ausgeblendete Objekte"
 msgid "Hide"
 msgstr "Ausblenden"
 
+#: src/shop/ListSheet.tsx
 #: src/shop/PartsSheet.tsx
 msgid "Hide {rowLabel}"
 msgstr "{rowLabel} ausblenden"
@@ -6871,6 +6884,10 @@ msgstr "Ändern"
 msgid "molding"
 msgstr "Profilleiste"
 
+#: src/panels/PrintDialog.tsx
+msgid "More pages"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "more room"
 msgstr "mehr Platz"
@@ -7417,6 +7434,10 @@ msgstr "Hier gibt es nichts zu reparieren."
 #: src/tools/TextPlaceTool.ts
 msgid "Nothing to place — the text has no visible strokes at this size."
 msgstr "Nichts zu platzieren – der Text hat in dieser Größe keine sichtbaren Striche."
+
+#: src/print/usePrintController.ts
+msgid "Nothing to print"
+msgstr ""
 
 #: src/App.tsx
 msgid "Nothing to purge."
@@ -8019,6 +8040,7 @@ msgid "Page"
 msgstr "Seite"
 
 #: src/print/furniture.ts
+#: src/print/usePrintController.ts
 msgid "Page {pageNumber} of {total}"
 msgstr "Seite {pageNumber} von {total}"
 
@@ -10088,6 +10110,7 @@ msgstr "Der Werkstattmodus kann nur .hew- und .skp-Dateien öffnen – verwenden
 msgid "Show"
 msgstr "Anzeigen"
 
+#: src/shop/ListSheet.tsx
 #: src/shop/PartsSheet.tsx
 msgid "Show {rowLabel}"
 msgstr "{rowLabel} einblenden"

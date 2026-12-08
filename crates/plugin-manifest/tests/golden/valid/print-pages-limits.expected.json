@@ -1,0 +1,197 @@
+{
+  "activation": [
+    "on_command",
+    "on_tool",
+    "on_surface_open",
+    "on_event",
+    "on_document_has_namespace"
+  ],
+  "activationReason": null,
+  "agent": null,
+  "api": 1,
+  "author": null,
+  "contributes": {
+    "actions": [],
+    "commands": [
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.count",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Counts the pages this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "print.page",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Draws one page this plugin prints.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.rows",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Lists the rows of the sheet.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "sheet.tap",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Handles a tap on a sheet row.",
+        "timeout_ms": 50000
+      }
+    ],
+    "dialogSlots": null,
+    "events": null,
+    "exportFormats": [],
+    "hud": null,
+    "importFormats": [],
+    "menus": {},
+    "panels": null,
+    "presave": false,
+    "printPages": [
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "page-1",
+        "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+        "options": [],
+        "page": "print.page"
+      },
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "page-2",
+        "label": "Page 2",
+        "options": [],
+        "page": "print.page"
+      },
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "page-3",
+        "label": "Page 3",
+        "options": [],
+        "page": "print.page"
+      },
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "page-4",
+        "label": "Page 4",
+        "options": [],
+        "page": "print.page"
+      },
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "page-5",
+        "label": "Page 5",
+        "options": [],
+        "page": "print.page"
+      },
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "page-6",
+        "label": "Page 6",
+        "options": [],
+        "page": "print.page"
+      },
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "page-7",
+        "label": "Page 7",
+        "options": [],
+        "page": "print.page"
+      },
+      {
+        "area": "drawing",
+        "count": "print.count",
+        "id": "page-8",
+        "label": "Page 8",
+        "options": [],
+        "page": "print.page"
+      }
+    ],
+    "settings": null,
+    "sheets": [],
+    "toolbars": [],
+    "tools": null,
+    "viewportSurfaces": null,
+    "windows": []
+  },
+  "data": {
+    "migrate": null,
+    "version": 1
+  },
+  "description": null,
+  "hew": null,
+  "homepage": null,
+  "icon": null,
+  "id": "com.example.shapes",
+  "license": null,
+  "locales": null,
+  "main": "main.js",
+  "manifest": 1,
+  "name": "Shapes",
+  "optionalPermissions": [],
+  "permissions": [],
+  "requires": [],
+  "source": null,
+  "version": "1.0.0"
+}

@@ -62,9 +62,29 @@
 import { appVersionString } from '../buildInfo'
 import { readFileIn, subdir, writeFileIn } from '../io/opfs'
 import { PluginError, toPluginError } from './pluginError'
+import { catalogPath } from './pluginLangLoad'
+import { isLocaleTag, MAX_CATALOG_BYTES, readCatalog, type Messages } from './pluginLocale'
 import { cleanText, compareCodePoints } from './pluginText'
 import { storedZip, storedZipSize } from './storedZip'
 import type { ConsentPayload, InstallSource, Installed, Listed, PendingView, PermissionLine, PluginManifest } from './types'
+
+/** The package's `en` and default catalogs for the consent sheet, as the
+ *  JSON the kernel takes, or undefined when there are none. One that is
+ *  missing, over a limit or malformed is left out; it never fails an
+ *  install (D31). */
+function consentCatalogs(manifest: PluginManifest, files: ReadonlyMap<string, Uint8Array>): string | undefined {
+  const locales = manifest.locales
+  if (typeof locales?.catalogs !== 'string' || typeof locales.default !== 'string') return undefined
+  const found: Messages[] = []
+  for (const tag of locales.default === 'en' ? ['en'] : ['en', locales.default]) {
+    if (!isLocaleTag(tag)) continue
+    const bytes = files.get(catalogPath(locales.catalogs, tag))
+    if (bytes === undefined || bytes.byteLength > MAX_CATALOG_BYTES) continue
+    const read = readCatalog(decoder.decode(bytes))
+    if ('messages' in read) found.push(read.messages)
+  }
+  return found.length === 0 ? undefined : JSON.stringify(found)
+}
 
 /** The kernel's plugin exports, as the page calls them. */
 export interface PluginWasm {
@@ -75,6 +95,9 @@ export interface PluginWasm {
     previousInstalledJson?: string,
     previousManifestJson?: string,
     signer?: string,
+    /** The package's `en` and default catalogs, a JSON array of flat
+     *  objects of text, `en` first (M5 Q1). */
+    catalogsJson?: string,
   ): string
   plugin_manifest_parse(text: string): string
   plugin_hew_version_ok(manifestJson: string, running: string): boolean
@@ -1168,6 +1191,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         previous === null ? undefined : JSON.stringify(previous),
         previousManifest === null ? undefined : JSON.stringify(previousManifest),
         undefined,
+        consentCatalogs(manifest, files),
       ),
     ) as ConsentPayload
     // The sheet says where it came from as the row will: a folder copy is

@@ -77,6 +77,8 @@ pub fn plugin_package_from_zip(bytes: &[u8]) -> Result<String, ApiError> {
 /// `previous_installed_json` the installed record of the same id, when
 /// this is an update. A file or folder source claiming a reserved id is
 /// refused `INSTALL_RESERVED_ID` here, before anything is shown.
+/// `catalogs_json` (optional) is the package's `en` and default catalogs, so
+/// a `{ "$t": key }` name shows its English text.
 #[wasm_bindgen]
 pub fn plugin_consent(
     manifest_json: &str,
@@ -84,6 +86,7 @@ pub fn plugin_consent(
     previous_installed_json: Option<String>,
     previous_manifest_json: Option<String>,
     signer: Option<String>,
+    catalogs_json: Option<String>,
 ) -> Result<String, ApiError> {
     let manifest = manifest(manifest_json)?;
     let source: InstallSource =
@@ -96,14 +99,32 @@ pub fn plugin_consent(
     let previous_manifest = previous_manifest_json
         .map(|text| self::manifest(&text))
         .transpose()?;
-    let payload = plugin_host::consent(
+    let catalogs = consent_catalogs(catalogs_json.as_deref());
+    let payload = plugin_host::consent::consent_in(
         &manifest,
         &source,
         previous.as_ref(),
         previous_manifest.as_ref(),
         signer.as_deref(),
+        &catalogs,
     );
     Ok(to_json(&payload))
+}
+
+/// The catalogs `plugin_consent` was given: a JSON array of flat objects of
+/// text, `en` first and then the manifest's default. An entry that is not
+/// one is left out, and so is everything when the whole is not an array:
+/// a catalog never fails a consent.
+fn consent_catalogs(text: Option<&str>) -> Vec<std::collections::BTreeMap<String, String>> {
+    let Some(Ok(serde_json::Value::Array(entries))) =
+        text.map(serde_json::from_str::<serde_json::Value>)
+    else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect()
 }
 
 /// Validates a `hew-plugin.json` (`plugin_manifest::parse`) and answers it
@@ -590,9 +611,10 @@ mod tests {
     #[test]
     fn consent_answers_the_payload() {
         let source = r#"{"kind":"file","name":"web.hewplugin"}"#;
-        let v: Value =
-            serde_json::from_str(&plugin_consent(MANIFEST, source, None, None, None).unwrap())
-                .unwrap();
+        let v: Value = serde_json::from_str(
+            &plugin_consent(MANIFEST, source, None, None, None, None).unwrap(),
+        )
+        .unwrap();
         assert_eq!(v["name"], "Web");
         assert_eq!(v["unsigned"], true);
         assert_eq!(
@@ -618,6 +640,7 @@ mod tests {
                 Some(previous),
                 Some(MANIFEST.replace("1.2.0", "1.0.0")),
                 None,
+                None,
             )
             .unwrap(),
         )
@@ -631,22 +654,81 @@ mod tests {
     fn consent_refuses_bad_input_and_reserved_ids() {
         let source = r#"{"kind":"file","name":"x"}"#;
         assert_eq!(
-            code(plugin_consent(MANIFEST, "{}", None, None, None).unwrap_err()),
+            code(plugin_consent(MANIFEST, "{}", None, None, None, None).unwrap_err()),
             "PLUGIN_BAD_INPUT"
         );
         let reserved = MANIFEST.replace("com.example.web", "org.hew3d.web");
         assert_eq!(
-            code(plugin_consent(&reserved, source, None, None, None).unwrap_err()),
+            code(plugin_consent(&reserved, source, None, None, None, None).unwrap_err()),
             "INSTALL_RESERVED_ID"
         );
         let newer = json!({ "schema": 2, "id": "com.example.web" }).to_string();
         assert_eq!(
-            code(plugin_consent(MANIFEST, source, Some(newer), None, None).unwrap_err()),
+            code(plugin_consent(MANIFEST, source, Some(newer), None, None, None).unwrap_err()),
             "INSTALL_INSTALLED_UNREADABLE"
         );
         assert_eq!(
-            code(plugin_consent("{", source, None, None, None).unwrap_err()),
+            code(plugin_consent("{", source, None, None, None, None).unwrap_err()),
             "MANIFEST_MANIFEST_MALFORMED"
+        );
+    }
+
+    // M5 Q1: `plugin_consent`'s optional sixth argument is the package's
+    // catalogs as JSON, an array of flat objects, `en` first and then the
+    // manifest's default; a `{ "$t": key }` name resolves from them.
+    const KEYED: &str = r#"{"manifest":1,"id":"com.example.web","name":{"$t":"name"},"version":"1.2.0","api":1,"main":"main.js","hew":">=1.0","permissions":["model.read"],"locales":{"default":"de","catalogs":"locales"}}"#;
+    const FILE_SOURCE: &str = r#"{"kind":"file","name":"web.hewplugin"}"#;
+
+    fn consent_name(catalogs: Option<&str>) -> String {
+        let v: Value = serde_json::from_str(
+            &plugin_consent(
+                KEYED,
+                FILE_SOURCE,
+                None,
+                None,
+                None,
+                catalogs.map(str::to_string),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        v["name"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn consent_resolves_a_keyed_name_from_the_catalogs() {
+        assert_eq!(
+            consent_name(Some(r#"[{"name":"Hello"},{"name":"Hallo"}]"#)),
+            "Hello"
+        );
+        // `en` lacks the key: the default's catalog answers.
+        assert_eq!(consent_name(Some(r#"[{},{"name":"Hallo"}]"#)), "Hallo");
+    }
+
+    #[test]
+    fn consent_without_catalogs_is_unchanged() {
+        // No argument: the id stands for a keyed name, as before.
+        assert_eq!(consent_name(None), "com.example.web");
+        assert_eq!(consent_name(Some("[]")), "com.example.web");
+    }
+
+    #[test]
+    fn consent_ignores_malformed_catalogs_and_never_fails_on_them() {
+        for bad in [
+            "not json",
+            r#"{"name":"Hello"}"#,
+            r#"[1,2]"#,
+            r#"[{"name":5}]"#,
+            r#"["x"]"#,
+            "null",
+        ] {
+            assert_eq!(consent_name(Some(bad)), "com.example.web", "{bad}");
+        }
+        // One bad entry leaves out only itself.
+        assert_eq!(
+            consent_name(Some(r#"[{"name":5},{"name":"Hallo"}]"#)),
+            "Hallo",
+            "a catalog that is not flat strings holds nothing; the next still answers"
         );
     }
 

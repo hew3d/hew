@@ -139,6 +139,16 @@ pub enum Item {
         px_h: u32,
         gray: f64,
     },
+    /// A filled and/or stroked outline in mm from the page's top-left
+    /// (docs/design/plugins/impl/M5-PLAN.md D21). `fill` and `stroke` are
+    /// gray levels; `None` leaves that paint off. With neither paint the
+    /// item draws nothing, and so does an empty `ops`.
+    Shape {
+        ops: Vec<ShapeOp>,
+        fill: Option<f64>,
+        stroke: Option<f64>,
+        width_mm: f64,
+    },
     /// A rectangle: stroked (`stroke_mm`), filled (`fill_gray`), or both.
     Rect {
         rect: Rect,
@@ -146,6 +156,19 @@ pub enum Item {
         fill_gray: Option<f64>,
         gray: f64,
     },
+}
+
+/// One drawing operation of an `Item::Shape`, in mm from the page's top-left.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ShapeOp {
+    /// Start a subpath.
+    Move(f64, f64),
+    /// Straight line to a point.
+    Line(f64, f64),
+    /// Cubic curve: two control points, then the end point.
+    Cubic(f64, f64, f64, f64, f64, f64),
+    /// Close the subpath.
+    Close,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -215,7 +238,26 @@ impl std::error::Error for PdfError {}
 
 // ------------------------------------------------------------ helpers
 
+/// The largest coordinate or length the writer puts on a page, in mm. A
+/// value past it is clamped (a far point is still far, and the page box
+/// clips it as the preview does); NaN is 0. Every producer's numbers pass
+/// through this, so no `inf` or `NaN` reaches a content stream.
+const LIMIT_MM: f64 = 1e6;
+
+fn clamp_mm(v: f64) -> f64 {
+    if v.is_nan() {
+        0.0
+    } else {
+        v.clamp(-LIMIT_MM, LIMIT_MM)
+    }
+}
+
+/// A dash entry shorter than this (`tol::MAKING`, 0.01 mm) is no length.
+const DASH_MIN_MM: f64 = 0.01;
+
 fn fmt(v: f64) -> String {
+    // A number that is not finite is never written: PDF has no inf or NaN.
+    let v = if v.is_finite() { v } else { 0.0 };
     // PDF has no exponent notation; four decimals of a point is 3.5 µm.
     let s = format!("{v:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
@@ -229,6 +271,7 @@ fn fmt(v: f64) -> String {
 /// A number with up to nine decimals, for a `cm` in font units, where a
 /// unit is a small fraction of a point.
 fn fine(v: f64) -> String {
+    let v = if v.is_finite() { v } else { 0.0 };
     let s = format!("{v:.9}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" || s.is_empty() {
@@ -518,7 +561,7 @@ fn build_page(
     mut emb: Option<&mut embed::Embedder<'_>>,
 ) -> Result<PageBuild, PdfError> {
     let h = page.h_mm * PT_PER_MM;
-    let pt = |mm: f64| mm * PT_PER_MM;
+    let pt = |mm: f64| clamp_mm(mm) * PT_PER_MM;
     // top-left mm → PDF pt (bottom-left origin)
     let px = |x_mm: f64| pt(x_mm);
     let py = |y_mm: f64| h - pt(y_mm);
@@ -673,9 +716,11 @@ fn build_page(
                     );
                 }
                 let _ = write!(c, "{} G {} w 1 J 1 j ", gray_str(*gray), fmt(pt(*width_mm)));
+                // A dash with no entry of a real length is a solid line: a
+                // PDF dash array of zeros is an error.
                 match dash {
-                    Some(d) if !d.is_empty() => {
-                        let arr: Vec<String> = d.iter().map(|v| fmt(pt(*v))).collect();
+                    Some(d) if d.iter().any(|v| clamp_mm(*v) >= DASH_MIN_MM) => {
+                        let arr: Vec<String> = d.iter().map(|v| fmt(pt(v.max(0.0)))).collect();
                         let _ = write!(c, "[{}] 0 d ", arr.join(" "));
                     }
                     _ => {
@@ -693,6 +738,61 @@ fn build_page(
                     );
                 }
                 let _ = writeln!(c, "S Q");
+            }
+            Item::Shape {
+                ops,
+                fill,
+                stroke,
+                width_mm,
+            } => {
+                // Nothing to paint: write no path at all (no dangling
+                // construction before a Q).
+                if ops.is_empty() || (fill.is_none() && stroke.is_none()) {
+                    continue;
+                }
+                // The host checks every number before it gets here. Here a
+                // coordinate past the limit is clamped to it (so it still
+                // runs off the page, as in the preview) and NaN is 0, so no
+                // NaN or inf reaches the content stream.
+                let fin = clamp_mm;
+                let _ = write!(c, "q ");
+                if let Some(f) = fill {
+                    let _ = write!(c, "{} g ", gray_str(fin(*f)));
+                }
+                if let Some(s) = stroke {
+                    let _ = write!(c, "{} G {} w ", gray_str(fin(*s)), fmt(pt(fin(*width_mm))));
+                }
+                for op in ops {
+                    match *op {
+                        ShapeOp::Move(x, y) => {
+                            let _ = write!(c, "{} {} m ", fmt(px(fin(x))), fmt(py(fin(y))));
+                        }
+                        ShapeOp::Line(x, y) => {
+                            let _ = write!(c, "{} {} l ", fmt(px(fin(x))), fmt(py(fin(y))));
+                        }
+                        ShapeOp::Cubic(x1, y1, x2, y2, x, y) => {
+                            let _ = write!(
+                                c,
+                                "{} {} {} {} {} {} c ",
+                                fmt(px(fin(x1))),
+                                fmt(py(fin(y1))),
+                                fmt(px(fin(x2))),
+                                fmt(py(fin(y2))),
+                                fmt(px(fin(x))),
+                                fmt(py(fin(y)))
+                            );
+                        }
+                        ShapeOp::Close => {
+                            let _ = write!(c, "h ");
+                        }
+                    }
+                }
+                let paint = match (fill.is_some(), stroke.is_some()) {
+                    (true, true) => "B",
+                    (true, false) => "f",
+                    _ => "S",
+                };
+                let _ = writeln!(c, "{paint} Q");
             }
             Item::Rect {
                 rect,

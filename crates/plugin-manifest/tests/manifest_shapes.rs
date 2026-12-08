@@ -42,7 +42,6 @@ const INVALID: &[&str] = &[
     "window-size-string",
     "export-format-extensions",
     "import-format-extension",
-    "command-label-key",
     "action-id-uppercase",
     "action-id-dotted",
     "action-id-too-long",
@@ -50,9 +49,7 @@ const INVALID: &[&str] = &[
     "action-label-empty",
     "action-label-too-long",
     "action-label-locale-too-long",
-    "action-label-key",
     "action-description-too-long",
-    "action-description-key",
     "action-icon-dotdot",
     "action-icon-png",
     "action-icon-dark-png",
@@ -65,7 +62,6 @@ const INVALID: &[&str] = &[
     "action-when-empty",
     "toolbar-id-space",
     "toolbar-duplicate",
-    "toolbar-label-key",
     "toolbar-item-undeclared",
     "toolbar-separator",
     "toolbar-tool-bad-id",
@@ -81,7 +77,6 @@ const INVALID: &[&str] = &[
     "menu-separator-in-submenu",
     "window-id-underscore",
     "window-duplicate",
-    "window-title-key",
     "window-title-too-long",
     "window-html-absolute",
     "window-min-too-small",
@@ -93,7 +88,6 @@ const INVALID: &[&str] = &[
     "export-extension-compound",
     "export-extension-executable",
     "export-command-undeclared",
-    "export-label-key",
     "import-extensions-empty",
     "import-extensions-nine",
     "import-extension-repeated",
@@ -113,7 +107,7 @@ const INVALID: &[&str] = &[
 const GENERATED: &str = "too-many-actions";
 
 const EXPECTED_VALID_COUNT: usize = 5;
-const EXPECTED_LISTED_INVALID_COUNT: usize = 79;
+const EXPECTED_LISTED_INVALID_COUNT: usize = 73;
 const EXPECTED_GENERATED_COUNT: usize = 1;
 
 fn golden(dir: &str, file: &str) -> PathBuf {

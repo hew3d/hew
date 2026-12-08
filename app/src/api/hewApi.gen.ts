@@ -951,6 +951,19 @@ export interface FilesSaveTargetParams {
 export type FilesSaveTargetResult = { cancelled: true } | { cancelled: false; format_id: string; token: string }
 
 /**
+ * `hew.files.view_pdf` (v1) — Hand a PDF this plugin made to the person: on the desktop Hew saves it to a private temporary file and opens it in the person's own PDF viewer; on the web Hew shows a save panel with the PDF format and the name filled in, and opens no tab. The bytes travel beside the call, never in its params, so use the SDK's hew.files.viewPdf({ bytes, name }). At most 64 MiB, and at most 256 MiB of one plugin's file and clipboard data in flight; bytes that do not start with %PDF- are refused. The name is cleaned and given the .pdf extension. Only right after the person acted in this plugin's menu item, button or window. The click counts for a few seconds, not the 5 minutes a hew.files.save_target token lasts. One save or PDF panel at a time per plugin. Any caller but a running plugin is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, no_user_activation, request_pending, files_too_large, files_quota_exceeded, not_a_pdf, save_failed, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface FilesViewPdfParams {
+  /** the file name for the PDF; Hew removes anything that is not a plain file name and adds .pdf */
+  name: string
+}
+
+export type FilesViewPdfResult = {} | { cancelled: true }
+
+/**
  * `hew.files.write` (v1) — Write a file where the person chose with hew.files.save_target. The bytes travel beside the call, never in its params, so use the SDK's hew.files.write(token, data). At most 64 MiB a file, and at most 256 MiB of one plugin's file and clipboard data in flight. On the desktop a failed write leaves an existing file as it was. Any caller but a running plugin is refused host_capability_missing.
  * Tier: Standard · Class: solitary · Served: host
  * Refusals: host_capability_missing, files_token_invalid, files_extension_refused, files_too_large, files_quota_exceeded, save_failed, dry_run_host_command
@@ -1114,6 +1127,19 @@ export interface HistoryUndoParams {
 }
 
 export interface HistoryUndoResult {}
+
+/**
+ * `hew.i18n.set_locale` (v1) — Choose this plugin's own language, a well-formed language tag of at most 35 characters, or null to follow Hew's language again. Stored in the plugin's own storage and kept across restarts. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface I18nSetLocaleParams {
+  /** a language tag such as de or pt-BR, or null */
+  locale: string | null
+}
+
+export interface I18nSetLocaleResult {}
 
 /**
  * `hew.library.describe` (v1) — One library item's full metadata, manifest summary, and document attributes.
@@ -3142,6 +3168,19 @@ export interface UiOpenUrlResult {
 }
 
 /**
+ * `hew.ui.sheet.refresh` (v1) — Ask Hew to read one of this plugin's Shop Mode lists (contributes.sheets) again. The list's rows command is asked after a short pause, and only when that list is open; several calls close together make one ask. Answers {} for a sheet the manifest declares, whether or not it is open, and in the editor, which draws no sheets. Needs no permission. Works in Shop Mode. Any other caller is refused host_capability_missing.
+ * Tier: Standard · Class: solitary · Served: host
+ * Refusals: host_capability_missing, unknown_sheet, dry_run_host_command
+ * Preview: Plugins (`plugins`). A production build leaves this command out and refuses it `preview_only`.
+ */
+export interface UiSheetRefreshParams {
+  /** a sheet id from the manifest's contributes.sheets */
+  sheet: string
+}
+
+export interface UiSheetRefreshResult {}
+
+/**
  * `hew.ui.toast` (v1) — Show a short message from this plugin, under the plugin's name. Needs no permission. A plugin may show at most 5 in 10 seconds; repeats are combined. Any other caller is refused host_capability_missing.
  * Tier: Standard · Class: solitary · Served: host
  * Refusals: host_capability_missing, dry_run_host_command
@@ -3559,6 +3598,7 @@ export class HewApiClient {
   readonly files = {
     open: (params: FilesOpenParams): Promise<FilesOpenResult> => this.call('hew.files.open', params),
     saveTarget: (params: FilesSaveTargetParams): Promise<FilesSaveTargetResult> => this.call('hew.files.save_target', params),
+    viewPdf: (params: FilesViewPdfParams): Promise<FilesViewPdfResult> => this.call('hew.files.view_pdf', params),
     write: (params: FilesWriteParams): Promise<FilesWriteResult> => this.call('hew.files.write', params),
   }
 
@@ -3584,6 +3624,10 @@ export class HewApiClient {
     redo: (params: HistoryRedoParams): Promise<HistoryRedoResult> => this.call('hew.history.redo', params),
     status: (params: HistoryStatusParams): Promise<HistoryStatusResult> => this.call('hew.history.status', params),
     undo: (params: HistoryUndoParams): Promise<HistoryUndoResult> => this.call('hew.history.undo', params),
+  }
+
+  readonly i18n = {
+    setLocale: (params: I18nSetLocaleParams): Promise<I18nSetLocaleResult> => this.call('hew.i18n.set_locale', params),
   }
 
   readonly library = {
@@ -3729,6 +3773,9 @@ export class HewApiClient {
     close: (params: UiCloseParams): Promise<UiCloseResult> => this.call('hew.ui.close', params),
     open: (params: UiOpenParams): Promise<UiOpenResult> => this.call('hew.ui.open', params),
     openUrl: (params: UiOpenUrlParams): Promise<UiOpenUrlResult> => this.call('hew.ui.open_url', params),
+    sheet: {
+      refresh: (params: UiSheetRefreshParams): Promise<UiSheetRefreshResult> => this.call('hew.ui.sheet.refresh', params),
+    },
     toast: (params: UiToastParams): Promise<UiToastResult> => this.call('hew.ui.toast', params),
     window: {
       focus: (params: UiWindowFocusParams): Promise<UiWindowFocusResult> => this.call('hew.ui.window.focus', params),

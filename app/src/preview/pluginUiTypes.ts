@@ -7,6 +7,7 @@
  */
 
 import type { PlaceRequest } from '../panels/FloatingWindow'
+import type { NodeRef } from '../panels/nodeModel'
 
 /** One open plugin window as it is drawn: plain data from the host. */
 export interface PluginWindowView {
@@ -160,13 +161,15 @@ export interface PluginUi {
   subscribe(fn: () => void): () => void
   /** A number that changes with each such change. */
   revision(): number
-  view(input: { app: WhenAppState; locale: string; theme: 'light' | 'dark' }): ContributionsView
+  /** `locale` is Hew's language: it keys the caller's cache and no text
+   *  is picked by it (each plugin has its own language, D35). */
+  view(input: { app: WhenAppState; locale?: string; theme: 'light' | 'dark' }): ContributionsView
   /** Runs the item the person clicked. Call it only for a real click. */
   run(itemId: string, app: WhenAppState): Promise<ActionOutcome>
   /** `key` is a `ToolbarView.key`. */
   setToolbarShown(key: string, shown: boolean): void
   /** The badge of a history entry made by a plugin, else null. */
-  originBadge(connection: string, locale: string): { text: string; title: string } | null
+  originBadge(connection: string, locale?: string): { text: string; title: string } | null
 }
 
 /** Asked first by a native Edit menu command (`command` is its id):
@@ -181,7 +184,7 @@ export interface NativeMenuPushStart {
   platform: { isTauri: boolean; isMac: boolean }
   ui: PluginUi
   /** The window state the view is made from, read at each push. */
-  input(): { app: WhenAppState; locale: string; theme: 'light' | 'dark' }
+  input(): { app: WhenAppState; locale?: string; theme: 'light' | 'dark' }
   /** Calls `fn` each time this window gains focus; returns how to stop. */
   onFocus(fn: () => void): () => void
   /** The shell's `invoke`. What `spec` holds is the push's own affair. */
@@ -193,4 +196,48 @@ export interface NativeMenuPush {
   refresh(): void
   /** Clears this window's plugin items and pushes nothing more. */
   stop(): void
+}
+
+/** One row of a plugin's list in Shop Mode, as it is drawn. `node` is the
+ *  part the row's `entity` names, or null for a plain row. Texts are cleaned
+ *  and capped by the store. */
+export interface SheetRowView {
+  id: string
+  label: string
+  /** Empty when there is none. */
+  detail: string
+  /** A quantity above 1 shows as "×n"; null when the plugin gave none. */
+  qty: number | null
+  node: NodeRef | null
+}
+
+export interface SheetSection {
+  id: string
+  title: string
+  rows: SheetRowView[]
+}
+
+/** A plugin's list that is open in Shop Mode (M5 D42, D44). `message` is the
+ *  one line shown in place of rows, or null when there are rows. */
+export interface OpenSheet {
+  /** `sheet:<plugin id>:<sheet id>`. */
+  id: string
+  title: string
+  pluginName: string
+  peek: string
+  state: 'pending' | 'ready' | 'unavailable' | 'stopped'
+  message: string | null
+  sections: SheetSection[]
+}
+
+/** What Shop Mode draws plugin lists from (M5 D44). */
+export interface PluginSheetStore {
+  subscribe(fn: () => void): () => void
+  /** One row per sheet of each enabled plugin, for the document menu. */
+  menuRows(): { id: string; text: string; disabled: boolean; title: string | null }[]
+  open(id: string): void
+  close(): void
+  current(): OpenSheet | null
+  /** A tap on a plain row (an entity row is the window's own). */
+  rowTapped(row: string): void
 }

@@ -1,0 +1,569 @@
+{
+  "manifest": 1,
+  "id": "com.example.part-labels",
+  "name": { "$t": "name" },
+  "version": "0.1.0",
+  "description": { "$t": "description" },
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read", "view", "files"],
+  "activation": ["on_command"],
+  "locales": { "default": "en", "catalogs": "locales" },
+  "contributes": {
+    "actions": [
+      {
+        "id": "use-de",
+        "label": { "$t": "menu.useDe" },
+        "description": { "$t": "action.useDe" },
+        "command": "locale.de"
+      },
+      {
+        "id": "use-en",
+        "label": { "$t": "menu.useEn" },
+        "description": { "$t": "action.useEn" },
+        "command": "locale.en"
+      },
+      {
+        "id": "use-hew",
+        "label": { "$t": "menu.useHew" },
+        "description": { "$t": "action.useHew" },
+        "command": "locale.hew"
+      },
+      {
+        "id": "open-window",
+        "label": { "$t": "menu.openWindow" },
+        "description": { "$t": "action.openWindow" },
+        "command": "ui.open:line"
+      },
+      {
+        "id": "open-pdf",
+        "label": { "$t": "menu.openPdf" },
+        "description": { "$t": "action.openPdf" },
+        "command": "pdf.open"
+      },
+      {
+        "id": "open-broken-pdf",
+        "label": { "$t": "menu.openBrokenPdf" },
+        "description": { "$t": "action.openBrokenPdf" },
+        "command": "pdf.broken"
+      },
+      {
+        "id": "stop",
+        "label": { "$t": "menu.stop" },
+        "description": { "$t": "action.stop" },
+        "command": "stop"
+      }
+    ],
+    "windows": [
+      {
+        "id": "line",
+        "title": { "$t": "window.title" },
+        "html": "ui/index.html",
+        "min": [200, 100],
+        "default": [320, 120]
+      }
+    ],
+    "menus": {
+      "tools": [
+        "use-de",
+        "use-en",
+        "use-hew",
+        "-",
+        "open-window",
+        "-",
+        "open-pdf",
+        "open-broken-pdf",
+        "-",
+        "stop"
+      ],
+      "shop.document": ["stop"]
+    },
+    "printPages": [
+      {
+        "id": "labels",
+        "label": { "$t": "page.labels" },
+        "count": "labels.count",
+        "page": "labels.page",
+        "area": "paper",
+        "options": [
+          {
+            "id": "start",
+            "kind": "number",
+            "label": { "$t": "option.start" },
+            "default": 1,
+            "min": 1,
+            "max": 24,
+            "step": 1
+          },
+          {
+            "id": "columns",
+            "kind": "select",
+            "label": { "$t": "option.columns" },
+            "default": "3",
+            "choices": [
+              { "value": "2", "label": { "$t": "columns.2" } },
+              { "value": "3", "label": { "$t": "columns.3" } }
+            ]
+          },
+          {
+            "id": "height",
+            "kind": "length",
+            "label": { "$t": "option.height" },
+            "default": 0.0338
+          },
+          {
+            "id": "debug",
+            "kind": "select",
+            "label": { "$t": "option.debug" },
+            "default": "none",
+            "choices": [
+              { "value": "none", "label": { "$t": "debug.none" } },
+              { "value": "slow", "label": { "$t": "debug.slow" } },
+              { "value": "bad", "label": { "$t": "debug.bad" } }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "diagram",
+        "label": { "$t": "page.diagram" },
+        "count": "diagram.count",
+        "page": "diagram.page",
+        "area": "drawing"
+      }
+    ],
+    "sheets": [
+      {
+        "id": "list",
+        "title": { "$t": "sheet.list" },
+        "rows": "rows",
+        "onRow": "tap"
+      }
+    ],
+    "commands": [
+      {
+        "id": "labels.count",
+        "class": "read_only",
+        "summary": "How many label pages the set has.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "paper": {
+              "type": "object",
+              "properties": { "w": { "type": "number" }, "h": { "type": "number" } },
+              "required": ["w", "h"],
+              "additionalProperties": false
+            },
+            "area": {
+              "type": "object",
+              "properties": {
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "w": { "type": "number" },
+                "h": { "type": "number" }
+              },
+              "required": ["x", "y", "w", "h"],
+              "additionalProperties": false
+            },
+            "options": {
+              "type": "object",
+              "properties": {
+                "start": { "type": "number" },
+                "columns": { "type": "string" },
+                "height": { "type": "number" },
+                "debug": { "type": "string" }
+              },
+              "additionalProperties": false
+            },
+            "locale": { "type": "string" }
+          },
+          "required": ["paper", "area", "options", "locale"],
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": { "pages": { "type": "integer", "minimum": 0, "maximum": 200 } },
+          "required": ["pages"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "labels.page",
+        "class": "read_only",
+        "summary": "Draws one label page: part names on a grid from the paper's top-left.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "paper": {
+              "type": "object",
+              "properties": { "w": { "type": "number" }, "h": { "type": "number" } },
+              "required": ["w", "h"],
+              "additionalProperties": false
+            },
+            "area": {
+              "type": "object",
+              "properties": {
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "w": { "type": "number" },
+                "h": { "type": "number" }
+              },
+              "required": ["x", "y", "w", "h"],
+              "additionalProperties": false
+            },
+            "options": {
+              "type": "object",
+              "properties": {
+                "start": { "type": "number" },
+                "columns": { "type": "string" },
+                "height": { "type": "number" },
+                "debug": { "type": "string" }
+              },
+              "additionalProperties": false
+            },
+            "locale": { "type": "string" },
+            "index": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["paper", "area", "options", "locale", "index"],
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "line" },
+                      "x1": { "type": "number" },
+                      "y1": { "type": "number" },
+                      "x2": { "type": "number" },
+                      "y2": { "type": "number" },
+                      "width": { "type": "number" },
+                      "gray": { "type": "number" },
+                      "dash": { "type": "array", "items": { "type": "number" }, "maxItems": 8 }
+                    },
+                    "required": ["kind", "x1", "y1", "x2", "y2", "width"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "rect" },
+                      "x": { "type": "number" },
+                      "y": { "type": "number" },
+                      "w": { "type": "number" },
+                      "h": { "type": "number" },
+                      "fill": { "type": "number" },
+                      "stroke": { "type": "number" },
+                      "width": { "type": "number" }
+                    },
+                    "required": ["kind", "x", "y", "w", "h"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "text" },
+                      "x": { "type": "number" },
+                      "y": { "type": "number" },
+                      "size": { "type": "number" },
+                      "text": { "type": "string" },
+                      "gray": { "type": "number" },
+                      "bold": { "type": "boolean" },
+                      "align": { "enum": ["left", "center", "right"] },
+                      "rotate": { "type": "number" }
+                    },
+                    "required": ["kind", "x", "y", "size", "text"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "path" },
+                      "d": { "type": "string" },
+                      "fill": { "type": "number" },
+                      "stroke": { "type": "number" },
+                      "width": { "type": "number" }
+                    },
+                    "required": ["kind", "d"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "image" },
+                      "x": { "type": "number" },
+                      "y": { "type": "number" },
+                      "w": { "type": "number" },
+                      "h": { "type": "number" },
+                      "png": { "type": "string" }
+                    },
+                    "required": ["kind", "x", "y", "w", "h", "png"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "required": ["items"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "diagram.count",
+        "class": "read_only",
+        "summary": "How many cutting diagram pages the set has.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "paper": {
+              "type": "object",
+              "properties": { "w": { "type": "number" }, "h": { "type": "number" } },
+              "required": ["w", "h"],
+              "additionalProperties": false
+            },
+            "area": {
+              "type": "object",
+              "properties": {
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "w": { "type": "number" },
+                "h": { "type": "number" }
+              },
+              "required": ["x", "y", "w", "h"],
+              "additionalProperties": false
+            },
+            "options": { "type": "object", "properties": {}, "additionalProperties": false },
+            "locale": { "type": "string" }
+          },
+          "required": ["paper", "area", "options", "locale"],
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": { "pages": { "type": "integer", "minimum": 0, "maximum": 200 } },
+          "required": ["pages"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "diagram.page",
+        "class": "read_only",
+        "summary": "Draws the cutting diagram: outlined and filled shapes, a curve, an image and the document name.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "paper": {
+              "type": "object",
+              "properties": { "w": { "type": "number" }, "h": { "type": "number" } },
+              "required": ["w", "h"],
+              "additionalProperties": false
+            },
+            "area": {
+              "type": "object",
+              "properties": {
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "w": { "type": "number" },
+                "h": { "type": "number" }
+              },
+              "required": ["x", "y", "w", "h"],
+              "additionalProperties": false
+            },
+            "options": { "type": "object", "properties": {}, "additionalProperties": false },
+            "locale": { "type": "string" },
+            "index": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["paper", "area", "options", "locale", "index"],
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "rect" },
+                      "x": { "type": "number" },
+                      "y": { "type": "number" },
+                      "w": { "type": "number" },
+                      "h": { "type": "number" },
+                      "fill": { "type": "number" },
+                      "stroke": { "type": "number" },
+                      "width": { "type": "number" }
+                    },
+                    "required": ["kind", "x", "y", "w", "h"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "text" },
+                      "x": { "type": "number" },
+                      "y": { "type": "number" },
+                      "size": { "type": "number" },
+                      "text": { "type": "string" },
+                      "gray": { "type": "number" },
+                      "bold": { "type": "boolean" },
+                      "align": { "enum": ["left", "center", "right"] },
+                      "rotate": { "type": "number" }
+                    },
+                    "required": ["kind", "x", "y", "size", "text"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "path" },
+                      "d": { "type": "string" },
+                      "fill": { "type": "number" },
+                      "stroke": { "type": "number" },
+                      "width": { "type": "number" }
+                    },
+                    "required": ["kind", "d"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "const": "image" },
+                      "x": { "type": "number" },
+                      "y": { "type": "number" },
+                      "w": { "type": "number" },
+                      "h": { "type": "number" },
+                      "png": { "type": "string" }
+                    },
+                    "required": ["kind", "x", "y", "w", "h", "png"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "required": ["items"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "rows",
+        "class": "read_only",
+        "summary": "The rows of the label list: one per part, and a tap counter.",
+        "params": {
+          "type": "object",
+          "properties": { "locale": { "type": "string" } },
+          "required": ["locale"],
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "peek": { "type": "string" },
+            "empty": { "type": "string" },
+            "sections": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                  "title": { "type": "string" },
+                  "rows": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                        "label": { "type": "string" },
+                        "detail": { "type": "string" },
+                        "qty": { "type": "integer" },
+                        "entity": { "type": "string" }
+                      },
+                      "required": ["id", "label"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["id", "title", "rows"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["sections"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "tap",
+        "class": "read_only",
+        "summary": "Counts a tap on the label list's plain row.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sheet": { "type": "string" },
+            "section": { "type": "string" },
+            "row": { "type": "string" },
+            "kind": { "const": "tap" }
+          },
+          "required": ["sheet", "section", "row", "kind"],
+          "additionalProperties": false
+        },
+        "result": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "id": "locale.de",
+        "class": "read_only",
+        "summary": "Sets the plugin's language to German.",
+        "params": { "type": "object", "properties": {}, "additionalProperties": false },
+        "result": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "id": "locale.en",
+        "class": "read_only",
+        "summary": "Sets the plugin's language to English.",
+        "params": { "type": "object", "properties": {}, "additionalProperties": false },
+        "result": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "id": "locale.hew",
+        "class": "read_only",
+        "summary": "Makes the plugin follow Hew's language again.",
+        "params": { "type": "object", "properties": {}, "additionalProperties": false },
+        "result": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "id": "pdf.open",
+        "class": "read_only",
+        "summary": "Hands a small valid PDF to the person.",
+        "params": { "type": "object", "properties": {}, "additionalProperties": false },
+        "result": {
+          "type": "object",
+          "properties": { "cancelled": { "type": "boolean" } },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "pdf.broken",
+        "class": "read_only",
+        "summary": "Offers bytes that are not a PDF, so Hew refuses them.",
+        "params": { "type": "object", "properties": {}, "additionalProperties": false },
+        "result": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "id": "stop",
+        "class": "read_only",
+        "summary": "Never answers, so the call times out.",
+        "timeout_ms": 1000,
+        "params": { "type": "object", "properties": {}, "additionalProperties": false },
+        "result": { "type": "object", "properties": {}, "additionalProperties": false }
+      }
+    ]
+  }
+}

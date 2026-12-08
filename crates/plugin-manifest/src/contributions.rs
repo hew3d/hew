@@ -5,8 +5,9 @@
 
 use crate::{
     Contributes, LocalizableString, MAX_ACTIONS, MAX_DESCRIPTION_LEN, MAX_FORMAT_EXTENSIONS,
-    MAX_FORMATS, MAX_MENU_ENTRIES, MAX_NAME_LEN, MAX_TOOLBAR_ITEMS, MAX_TOOLBARS, MAX_WINDOWS,
-    ManifestError, WINDOW_MAX_SIDE, WINDOW_MIN_SIDE, package_path_ok, when,
+    MAX_FORMATS, MAX_MENU_ENTRIES, MAX_NAME_LEN, MAX_PRINT_OPTIONS, MAX_PRINT_PAGES, MAX_SHEETS,
+    MAX_TOOLBAR_ITEMS, MAX_TOOLBARS, MAX_WINDOWS, ManifestError, WINDOW_MAX_SIDE, WINDOW_MIN_SIDE,
+    package_path_ok, when,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
@@ -149,6 +150,93 @@ pub struct ImportFormat {
     #[serde(default)]
     pub command: Option<String>,
 }
+
+/// Where a plugin's print page draws.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrintArea {
+    /// Inside the drawing area of the page.
+    #[default]
+    Drawing,
+    /// On the whole paper.
+    Paper,
+}
+
+/// `contributes.printPages`: pages a plugin adds to a print set.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintPageContribution {
+    pub id: String,
+    pub label: LocalizableString,
+    /// A local command id: how many pages the set has.
+    pub count: String,
+    /// A local command id: draws one page.
+    pub page: String,
+    #[serde(default)]
+    pub area: PrintArea,
+    #[serde(default, deserialize_with = "objects")]
+    pub options: Vec<OptionField>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OptionKind {
+    Check,
+    Text,
+    Number,
+    Length,
+    Select,
+}
+
+/// One option of a print page. A shape of its own: the label and the
+/// choices are translatable, and the saved value is not.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionField {
+    pub id: String,
+    pub kind: OptionKind,
+    pub label: LocalizableString,
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+    /// `number` and `length` (meters).
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    /// Greater than zero.
+    #[serde(default)]
+    pub step: Option<f64>,
+    /// `select` only: 1 to [`MAX_OPTION_CHOICES`].
+    #[serde(default, deserialize_with = "objects")]
+    pub choices: Vec<OptionChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionChoice {
+    /// The saved value, 1 to 64 characters.
+    pub value: String,
+    pub label: LocalizableString,
+}
+
+/// `contributes.sheets`: a list a plugin adds to Shop Mode.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SheetContribution {
+    pub id: String,
+    pub title: LocalizableString,
+    /// A local command id: the rows.
+    pub rows: String,
+    /// A local command id: a tap on a row.
+    #[serde(default, rename = "onRow")]
+    pub on_row: Option<String>,
+}
+
+/// Most choices in one `select` option.
+pub const MAX_OPTION_CHOICES: usize = 32;
+/// Longest text default, and longest choice value, in characters.
+const MAX_OPTION_TEXT: usize = 1024;
+const MAX_CHOICE_VALUE: usize = 64;
 
 /// A `T` that is written as a JSON object. A derived struct would also
 /// read an array, field by field in order.
@@ -335,24 +423,15 @@ fn check_ids<'a>(
     check_count(point, ids.count(), limit)
 }
 
-fn check_no_key(field: &str, text: &LocalizableString) -> Result<(), ManifestError> {
-    if matches!(text, LocalizableString::Key { .. }) {
-        return Err(ManifestError::LocalizationKeyUnsupported {
-            field: field.to_string(),
-        });
-    }
-    Ok(())
-}
-
-/// A text under `contributes`: not a catalog key, and 1 to `limit`
-/// characters in every language.
+/// A text under `contributes`: a catalog key (its length is judged after
+/// the plugin's catalog resolves it), or 1 to `limit` characters in every
+/// language.
 fn check_text(field: &str, text: &LocalizableString, limit: usize) -> Result<(), ManifestError> {
-    check_no_key(field, text)?;
     let fits = |s: &String| (1..=limit).contains(&s.chars().count());
     let ok = match text {
         LocalizableString::Plain(s) => fits(s),
         LocalizableString::ByLocale(map) => map.values().all(fits),
-        LocalizableString::Key { .. } => false,
+        LocalizableString::Key { .. } => true,
     };
     if ok {
         return Ok(());
@@ -449,14 +528,9 @@ fn check_separators(
     Ok(())
 }
 
-/// Steps 11 to 17 of [`crate::parse`].
+/// Steps 11 to 19 of [`crate::parse`].
 pub(crate) fn validate(contributes: &Contributes) -> Result<(), ManifestError> {
     // 11
-    for command in &contributes.commands {
-        if let Some(label) = &command.label {
-            check_no_key(&format!("the label of command \"{}\"", command.id), label)?;
-        }
-    }
     let declared = Declared {
         commands: contributes.commands.iter().map(|c| c.id.as_str()).collect(),
         actions: contributes.actions.iter().map(|a| a.id.as_str()).collect(),
@@ -467,7 +541,9 @@ pub(crate) fn validate(contributes: &Contributes) -> Result<(), ManifestError> {
     validate_menus(contributes, &declared)?; // 14
     validate_windows(&contributes.windows)?; // 15
     validate_export_formats(&contributes.export_formats, &declared)?; // 16
-    validate_import_formats(&contributes.import_formats, &declared) // 17
+    validate_import_formats(&contributes.import_formats, &declared)?; // 17
+    validate_print_pages(&contributes.print_pages, &declared)?; // 18
+    validate_sheets(&contributes.sheets, &declared) // 19
 }
 
 fn validate_actions(
@@ -681,6 +757,131 @@ fn validate_import_formats(
         }
         if let Some(command) = &format.command {
             declared.command(&point, command)?;
+        }
+    }
+    Ok(())
+}
+
+fn malformed(why: String) -> ManifestError {
+    ManifestError::Json(why)
+}
+
+fn validate_print_pages(
+    pages: &[PrintPageContribution],
+    declared: &Declared<'_>,
+) -> Result<(), ManifestError> {
+    check_ids(
+        "printPages",
+        pages.iter().map(|p| p.id.as_str()),
+        MAX_PRINT_PAGES,
+    )?;
+    for page in pages {
+        let point = format!("print page \"{}\"", page.id);
+        check_text(&format!("the label of {point}"), &page.label, MAX_NAME_LEN)?;
+        declared.command(&point, &page.count)?;
+        declared.command(&point, &page.page)?;
+        validate_options(&point, &page.options)?;
+    }
+    Ok(())
+}
+
+fn validate_options(page_point: &str, options: &[OptionField]) -> Result<(), ManifestError> {
+    check_ids(
+        &format!("the options of {page_point}"),
+        options.iter().map(|o| o.id.as_str()),
+        MAX_PRINT_OPTIONS,
+    )?;
+    for option in options {
+        let point = format!("option \"{}\" of {page_point}", option.id);
+        check_text(
+            &format!("the label of {point}"),
+            &option.label,
+            MAX_NAME_LEN,
+        )?;
+        validate_option(&point, option)?;
+    }
+    Ok(())
+}
+
+fn validate_option(point: &str, option: &OptionField) -> Result<(), ManifestError> {
+    let bad = |why: &str| malformed(format!("{point}: {why}"));
+    let ranged = matches!(option.kind, OptionKind::Number | OptionKind::Length);
+    if !ranged && (option.min.is_some() || option.max.is_some() || option.step.is_some()) {
+        return Err(bad("min, max and step belong to number and length options"));
+    }
+    if option.step.is_some_and(|s| s <= 0.0) {
+        return Err(bad("step must be greater than zero"));
+    }
+    if let (Some(min), Some(max)) = (option.min, option.max)
+        && min > max
+    {
+        return Err(bad("min is greater than max"));
+    }
+    let select = option.kind == OptionKind::Select;
+    if !select && !option.choices.is_empty() {
+        return Err(bad("only a select option has choices"));
+    }
+    if select {
+        if !(1..=MAX_OPTION_CHOICES).contains(&option.choices.len()) {
+            return Err(bad(&format!(
+                "a select option needs 1 to {MAX_OPTION_CHOICES} choices"
+            )));
+        }
+        let mut seen = BTreeSet::new();
+        for choice in &option.choices {
+            let n = choice.value.chars().count();
+            if !(1..=MAX_CHOICE_VALUE).contains(&n) {
+                return Err(ManifestError::TextTooLong {
+                    field: format!("a choice value of {point}"),
+                    limit: MAX_CHOICE_VALUE,
+                });
+            }
+            if !seen.insert(choice.value.as_str()) {
+                return Err(bad(&format!(
+                    "the choice value \"{}\" is listed more than once",
+                    choice.value
+                )));
+            }
+            check_text(
+                &format!("a choice label of {point}"),
+                &choice.label,
+                MAX_NAME_LEN,
+            )?;
+        }
+    }
+    let Some(default) = &option.default else {
+        return Ok(());
+    };
+    let fits = match option.kind {
+        OptionKind::Check => default.is_boolean(),
+        OptionKind::Text => default
+            .as_str()
+            .is_some_and(|s| s.chars().count() <= MAX_OPTION_TEXT),
+        OptionKind::Number | OptionKind::Length => default.as_f64().is_some_and(|n| {
+            n.is_finite() && option.min.is_none_or(|m| n >= m) && option.max.is_none_or(|m| n <= m)
+        }),
+        OptionKind::Select => default
+            .as_str()
+            .is_some_and(|s| option.choices.iter().any(|c| c.value == s)),
+    };
+    if fits {
+        Ok(())
+    } else {
+        Err(bad("the default does not fit the kind of option"))
+    }
+}
+
+fn validate_sheets(
+    sheets: &[SheetContribution],
+    declared: &Declared<'_>,
+) -> Result<(), ManifestError> {
+    check_ids("sheets", sheets.iter().map(|s| s.id.as_str()), MAX_SHEETS)?;
+    for sheet in sheets {
+        let point = format!("sheet \"{}\"", sheet.id);
+        check_text(&format!("the title of {point}"), &sheet.title, MAX_NAME_LEN)?;
+        declared.command(&point, &sheet.rows)?;
+        if let Some(on_row) = &sheet.on_row {
+            declared.command(&point, on_row)?;
         }
     }
     Ok(())

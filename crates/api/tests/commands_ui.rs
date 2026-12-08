@@ -42,6 +42,7 @@ fn valid() -> Vec<(&'static str, Value)> {
             "hew.ui.open_url",
             json!({ "url": "https://example.com/help" }),
         ),
+        ("hew.ui.sheet.refresh", json!({ "sheet": "list" })),
     ]
 }
 
@@ -160,8 +161,8 @@ fn every_ui_command_is_solitary_and_needs_no_permission() {
         );
         assert_eq!(
             decl.refusals.iter().any(|r| r == "not_available_in_shop"),
-            !matches!(name, "hew.ui.toast" | "hew.ui.ask"),
-            "{name}: Shop shows messages and forms, and refuses the rest"
+            !matches!(name, "hew.ui.toast" | "hew.ui.ask" | "hew.ui.sheet.refresh"),
+            "{name}: Shop shows messages, forms and its lists, and refuses the rest"
         );
     }
 }

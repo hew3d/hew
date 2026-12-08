@@ -20,6 +20,7 @@ export interface PrintPrefs {
   lastMode: 'standard' | 'scaled'
   paperSeeded: boolean
   cutList: boolean
+  plugins: Record<string, { on: boolean; values: Record<string, boolean | string | number> }>
   standard: { style: PrintStyle; includeGuides: boolean; includeGridAxes: boolean; titleBlock: boolean; zoom: PrintZoom }
   scaled: {
     style: PrintStyle
@@ -44,6 +45,7 @@ export const DEFAULT_PRINT_PREFS: PrintPrefs = {
   lastMode: 'standard',
   paperSeeded: false,
   cutList: false,
+  plugins: {},
   standard: { style: 'shaded', includeGuides: false, includeGridAxes: false, titleBlock: true, zoom: 'current' },
   scaled: { style: 'lineart', includeGuides: false, hiddenDashed: false, overlap: true, marks: true, scaleBar: true, titleBlock: true, scale: null, extent: 'model', view: 'current' },
 }
@@ -85,6 +87,17 @@ export function normalizePrintPrefs(raw: unknown): PrintPrefs {
     lastMode,
     paperSeeded: bool(raw.paperSeeded, false),
     cutList: bool(raw.cutList, false),
+    plugins: (() => {
+      const out: PrintPrefs['plugins'] = {}
+      if (!isRecord(raw.plugins) || Array.isArray(raw.plugins)) return out
+      for (const [k, e] of Object.entries(raw.plugins)) {
+        if (!isRecord(e) || Array.isArray(e) || typeof e.on !== 'boolean' || !isRecord(e.values) || Array.isArray(e.values)) continue
+        const vals = Object.entries(e.values)
+        if (!vals.every(([, v]) => typeof v === 'boolean' || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)))) continue
+        out[k] = { on: e.on, values: Object.fromEntries(vals) as Record<string, boolean | string | number> }
+      }
+      return out
+    })(),
     standard: {
       style: style(st.style, d.standard.style),
       includeGuides: bool(st.includeGuides, d.standard.includeGuides),

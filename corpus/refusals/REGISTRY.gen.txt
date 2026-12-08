@@ -141,6 +141,7 @@ not_a_developer_folder
 not_a_flat_sheet
 not_a_node
 not_a_part
+not_a_pdf
 not_a_solid_edge
 not_a_sub_face
 not_an_imprint
@@ -259,6 +260,7 @@ unknown_profile
 unknown_region
 unknown_rim
 unknown_scene
+unknown_sheet
 unknown_sketch
 unknown_tag
 unknown_unit

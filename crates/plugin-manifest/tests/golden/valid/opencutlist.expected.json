@@ -117,6 +117,86 @@
         },
         "summary": "Builds the cut list as CSV.",
         "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "cutlist.print.count",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Counts the cut-list pages to print.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "cutlist.print.page",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Draws one cut-list page.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "parts.rows",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Lists the parts for the Parts sheet.",
+        "timeout_ms": 50000
+      },
+      {
+        "class": "read_only",
+        "concurrency": "parallel",
+        "id": "parts.select",
+        "label": null,
+        "params": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "permission": null,
+        "refusals": [],
+        "result": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "summary": "Selects the part a sheet row names.",
+        "timeout_ms": 50000
       }
     ],
     "dialogSlots": {
@@ -168,7 +248,15 @@
     "presave": false,
     "printPages": [
       {
-        "id": "cutlist"
+        "area": "drawing",
+        "count": "cutlist.print.count",
+        "id": "cutlist",
+        "label": {
+          "en": "Cut list",
+          "fr": "Fiche de débit"
+        },
+        "options": [],
+        "page": "cutlist.print.page"
       }
     ],
     "settings": {
@@ -178,7 +266,13 @@
     },
     "sheets": [
       {
-        "id": "parts"
+        "id": "parts",
+        "onRow": "parts.select",
+        "rows": "parts.rows",
+        "title": {
+          "en": "Parts",
+          "fr": "Pièces"
+        }
       }
     ],
     "toolbars": [

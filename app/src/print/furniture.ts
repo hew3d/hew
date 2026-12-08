@@ -57,6 +57,41 @@ export type FurnitureItem =
       gray?: number
       role: FurnitureRole
     }
+  | {
+      /** A filled and/or stroked outline from a plugin path (M5 D20). Paint
+       * is on when its gray is present. */
+      kind: 'shape'
+      ops: ShapeOp[]
+      fillGray?: number
+      strokeGray?: number
+      /** Stroke width, mm. */
+      widthMm: number
+      role: FurnitureRole
+    }
+  | {
+      /** A decoded plugin image, drawn into its box (stretched). `image` indexes
+       * the page's image list. */
+      kind: 'image'
+      x: number
+      y: number
+      w: number
+      h: number
+      image: number
+      role: FurnitureRole
+    }
+
+/** One operation of a `shape`, in mm from the page's top-left (absolute). */
+export type ShapeOp =
+  | ['M', number, number]
+  | ['L', number, number]
+  | ['C', number, number, number, number, number, number]
+  | ['Z']
+
+/** The exhaustive-switch guard (M5 A5): a `kind` no branch handles is a
+ * compile error where it is written and a throw where it runs. */
+export function assertNever(x: never): never {
+  throw new Error(`unhandled kind: ${JSON.stringify(x)}`)
+}
 
 export type FurnitureRole =
   | 'crop-mark'
@@ -80,6 +115,8 @@ export type FurnitureRole =
   | 'table-header'
   | 'table-rule'
   | 'table-cell'
+  /** Drawn by a plugin through the print pages (M5 D20). */
+  | 'plugin'
 
 /** Ink levels (0 = black … 1 = white). */
 export const INK = {

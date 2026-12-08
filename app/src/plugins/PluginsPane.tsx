@@ -36,6 +36,10 @@ import { pluginInstaller } from './installer'
 import { errorText, toPluginError } from './pluginError'
 import { permissionText } from './permissionCopy'
 import { cleanText, displayName } from './pluginText'
+import type { PluginLang } from './contributionView'
+import { defaultLangEnv, LANG_OVERRIDE_KEY, type LangEnv } from './langEnv'
+import { loadPluginLang } from './pluginLangLoad'
+import { isLocaleTag, MAX_CATALOG_BYTES, type LocalesDecl, type Messages } from './pluginLocale'
 import { buttonStyle } from './styles'
 import { needsConsent, type Installed, type Listed, type PendingView, type PluginInstaller, type PluginManifest } from './types'
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
@@ -167,8 +171,9 @@ function hasFolderPicker(): boolean {
   return typeof window !== 'undefined' && typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function'
 }
 
-export function PluginsPane({ installer, data: dataProp }: { installer?: PluginInstaller; data?: PaneData }) {
+export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }: { installer?: PluginInstaller; data?: PaneData; langEnv?: LangEnv }) {
   const inst = useMemo(() => installer ?? pluginInstaller(), [installer])
+  const langEnv = useMemo(() => langEnvProp ?? defaultLangEnv(), [langEnvProp])
   const data = useMemo(() => dataProp ?? paneDataFor(inst.tier), [dataProp, inst.tier])
   // The plugin whose detail page is open, and the row to give focus back to.
   const [detailId, setDetailId] = useState<string | null>(null)
@@ -362,9 +367,57 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
     [],
   )
 
+  // Each installed plugin's language, turned-off ones too: the host tracks
+  // only the plugins that are on, so the pane reads the catalogs itself
+  // (`loadPluginLang`), again when the list or Hew's language changes.
+  const [langs, setLangs] = useState<Record<string, PluginLang>>({})
+  const [localeTick, setLocaleTick] = useState(0)
+  const catalogCache = useRef(new Map<string, { key: string; cache: Map<string, Messages | null> }>())
+  useEffect(() => langEnv.onLocaleChange(() => setLocaleTick((n) => n + 1)), [langEnv])
+  useEffect(() => {
+    if (items === null) return
+    let cancelled = false
+    void (async () => {
+      const next: Record<string, PluginLang> = {}
+      for (const l of items) {
+        if (l.kind !== 'installed') continue
+        const id = l.installed.id
+        const locales = (l.manifest as { locales?: LocalesDecl }).locales
+        if (typeof locales?.default !== 'string' || typeof locales.catalogs !== 'string') continue
+        const key = JSON.stringify([l.installed.version, l.installed.installed_at_ms, locales])
+        let kept = catalogCache.current.get(id)
+        if (kept === undefined || kept.key !== key) {
+          kept = { key, cache: new Map() }
+          catalogCache.current.set(id, kept)
+        }
+        let override: string | null = null
+        try {
+          const stored = await langEnv.storageGet(id, LANG_OVERRIDE_KEY)
+          override = isLocaleTag(stored) ? stored : null
+        } catch {
+          /* no override */
+        }
+        const hew = langEnv.locale()
+        const loaded = await loadPluginLang({
+          locales,
+          override,
+          hew,
+          readFile: (path) => (inst.readFile === undefined ? Promise.reject(new Error('no readFile')) : inst.readFile(id, path, MAX_CATALOG_BYTES)),
+          cache: kept.cache,
+          hewLocale: () => langEnv.locale(),
+        })
+        next[id] = loaded.lang
+      }
+      if (!cancelled) setLangs(next)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [items, inst, langEnv, localeTick])
+
   const nameOf = (id: string): string => {
     const found = items?.find((l) => l.kind === 'installed' && l.installed.id === id)
-    return found?.kind === 'installed' ? displayName(found.manifest) : id
+    return found?.kind === 'installed' ? displayName(found.manifest, langs[id]) : id
   }
 
   const stage = async (run: () => Promise<PendingView | null>): Promise<void> => {
@@ -474,7 +527,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
       setRollingBack(null)
       setTurningOn({
         id: l.installed.id,
-        name: displayName(l.manifest),
+        name: displayName(l.manifest, langs[l.installed.id]),
         lines: (l.manifest.permissions ?? []).map((p) => permissionText(p)),
         showsWindows: declaresWindow(l.manifest),
         shown: recordFingerprint(l.installed),
@@ -532,6 +585,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
         <PluginDetail
           row={detailRow}
           installer={inst}
+          lang={langs[detailRow.installed.id]}
           data={data}
           run={folderState(detailRow, devMode, problems[detailRow.installed.id]) === null ? runView(detailRow, data.hostStates()?.[detailRow.installed.id]) : null}
           lockReason={optionalLock(detailRow, devMode, data.hostStates()?.[detailRow.installed.id])}
@@ -662,7 +716,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
                     <span style={{ color: 'var(--text-primary, #eee)', fontWeight: 600, overflowWrap: 'anywhere' }}>
-                      {displayName(l.manifest)}
+                      {displayName(l.manifest, langs[l.installed.id])}
                     </span>
                     <span style={noteStyle}>{l.installed.version}</span>
                   </div>
@@ -757,7 +811,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
                     <button
                       type="button"
                       data-plugin-details={l.installed.id}
-                      aria-label={`Details of ${displayName(l.manifest)}`}
+                      aria-label={`Details of ${displayName(l.manifest, langs[l.installed.id])}`}
                       style={buttonStyle()}
                       onClick={() => {
                         returnFocus.current = l.installed.id
@@ -782,7 +836,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
                     <input
                       type="checkbox"
                       role="switch"
-                      aria-label={`Turn ${displayName(l.manifest)} on or off`}
+                      aria-label={`Turn ${displayName(l.manifest, langs[l.installed.id])} on or off`}
                       checked={l.installed.enabled}
                       onChange={(e) => void askToggle(l, e.target.checked)}
                     />
@@ -790,7 +844,7 @@ export function PluginsPane({ installer, data: dataProp }: { installer?: PluginI
                   </label>
                   <RemoveControls
                     id={l.installed.id}
-                    label={displayName(l.manifest)}
+                    label={displayName(l.manifest, langs[l.installed.id])}
                     confirming={confirming === l.installed.id}
                     onAsk={() => (inst.tier === 'web' ? askRemove(l.installed.id) : void remove(l.installed.id))}
                     onKeep={() => setConfirming(null)}

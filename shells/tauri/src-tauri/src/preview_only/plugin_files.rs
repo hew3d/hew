@@ -234,7 +234,7 @@ fn is_device_name(stem: &str) -> bool {
 /// What is left of a suggested file name: no folder, nothing invisible or
 /// refused by a file system, no dot or space at either end, no device
 /// name, at most 255 bytes with its extension kept. Never empty.
-fn sanitize_name(given: &str) -> String {
+pub(super) fn sanitize_name(given: &str) -> String {
     let base = given.rsplit(['/', '\\']).next().unwrap_or_default();
     // `clean_text` drops controls and invisible and direction characters.
     let mut name: String = plugin_host::clean_text(base, 4 * MAX_NAME_BYTES)

@@ -47,8 +47,36 @@ pub(crate) fn handler(name: &str) -> Option<Handler> {
         "hew.ui.window.focus" => Some(window_focus),
         "hew.ui.ask" => Some(ask),
         "hew.ui.open_url" => Some(open_url),
+        "hew.i18n.set_locale" => Some(set_locale),
+        "hew.ui.sheet.refresh" => Some(sheet_refresh),
         _ => None,
     }
+}
+
+/// `hew.i18n.set_locale`: the shape only. Whether the tag is well formed
+/// is the host's to judge (`invalid_params`).
+fn set_locale(_: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let object = object(params, &["locale"])?;
+    if !matches!(object.get("locale"), Some(Value::String(_) | Value::Null)) {
+        return Err(bad("`locale` must be a language tag or null"));
+    }
+    Err(CmdError::Refusal(unsupported("set a plugin's language")))
+}
+
+/// `hew.ui.sheet.refresh`: the shape only. Whether the plugin's manifest
+/// declares the sheet is the host's to judge (`unknown_sheet`).
+fn sheet_refresh(_: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
+    let object = object(params, &["sheet"])?;
+    if !object
+        .get("sheet")
+        .and_then(Value::as_str)
+        .is_some_and(plugin_manifest::contribution_id_ok)
+    {
+        return Err(bad(
+            "`sheet` must be 1 to 64 lowercase letters, digits and hyphens, not starting with a hyphen",
+        ));
+    }
+    Err(CmdError::Refusal(unsupported("show a plugin's list again")))
 }
 
 fn toast(_: &mut Ctx, params: &Value) -> Result<Value, CmdError> {

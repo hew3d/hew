@@ -25,8 +25,9 @@ import { i18n } from '@lingui/core'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { setForwardRouter } from '../api/forwardRouter'
-import type { ActionOutcome, ContributionsView, PluginToastLook, PluginUi, PluginWindows, SurfaceEdit, WhenAppState } from '../preview/pluginUiTypes'
+import type { ActionOutcome, ContributionsView, PluginSheetStore, PluginToastLook, PluginUi, PluginWindows, SurfaceEdit, WhenAppState } from '../preview/pluginUiTypes'
 import type { LiveBridgeDeps } from '../api/liveBridge'
+import type { ExtraPagesStore, ExtraPagesView } from '../print/extraRows'
 import { isTauri } from '../io/fileHost'
 import * as LogStore from '../log/LogStore'
 import { dispatchForwardedKey } from '../keymap/forwarded'
@@ -36,6 +37,7 @@ import * as kernelModule from '../wasm/pkg/wasm_api.js'
 import { createContributionStore } from './contributionStore'
 import { MAX_ICON_BYTES } from './contributionView'
 import { DevRequestNotice } from './DevRequestNotice'
+import { onHewLocaleChange as onLocaleChange } from './langEnv'
 import { desktopPluginClipboard, desktopPluginFiles, type ShellInvoke } from './filesDesktop'
 import { webPluginClipboard, webPluginFiles } from './filesWeb'
 import {
@@ -55,6 +57,10 @@ import { toPluginError } from './pluginError'
 import { pluginInstaller } from './installer'
 import { hostToast } from './pluginToast'
 import { createPluginUi } from './pluginUi'
+import { createPrintHostFacade } from './printHostFacade'
+import { createPluginPrintStore } from './printStore'
+import { createHostSheetStore } from './sheetHostFacade'
+import type { PluginSheetStoreHandle } from './sheetStore'
 import { sweepPluginUiState } from './pluginUiState'
 import { createRealmFrame, createSurfaceFrame } from './realm/frame'
 import { createPluginSheets } from './sheetLayer'
@@ -81,6 +87,16 @@ export interface PluginHostOptions {
   /** Given the window's way to plugin menus and toolbars when the host
    *  starts, and null when it stops. */
   onPluginUi?(ui: PluginUi | null): void
+  /** Given the store of plugin print pages when the host starts, and null
+   *  when it stops (M5 D29). Absent where the window has no print dialog or
+   *  the `plugin-contributions` behavior is off. */
+  onPluginPrint?(store: ExtraPagesStore | null): void
+  /** Given the store of plugin lists when the host starts, and null when it
+   *  stops (M5 D44). Shop Mode only: the editor draws no lists. */
+  onPluginSheets?(store: PluginSheetStore | null): void
+  /** Whether a document is open, for the lists' menu rows; a window that
+   *  does not say has one. */
+  hasDocument?(): boolean
   /** Given the host's `surfaceEdit` when it starts, and null when it
    *  stops: what a native Edit menu command asks first. */
   onSurfaceEdit?(edit: SurfaceEdit | null): void
@@ -100,6 +116,9 @@ export interface PluginTestHooks {
   activate(id: string): void
   /** The plugins a listener connection is open for. */
   listening(): string[]
+  /** What the print dialog draws from now (rows, pages, the waiting reason,
+   *  the "Drawing pages" box); null where this window has no print store. */
+  printView(): ExtraPagesView | null
   /** Opens plugin `id`'s window `window`, as `hew.ui.open` does. */
   openWindow(id: string, window: string, params?: unknown): Promise<void>
   /** The ids of plugin `id`'s open windows. */
@@ -254,11 +273,16 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
           closeWindow: (id, window) => host.closeWindow(id, window, 'user'),
           restartPlugin: (id) => host.restartPlugin(id),
           createFrame: openSurface,
-          locale: () => document.documentElement.lang || navigator.language || 'en',
           log: (message) => LogStore.log.warn('plugins', message),
         })
+  // The lists of Shop Mode: made only for a window that asked for them. The
+  // host tells the store of a plugin's `hew.ui.sheet.refresh`; where there is
+  // none (the editor) the call answers `{}` and nothing else happens.
+  let sheetStore: PluginSheetStoreHandle | null = null
+  const wantsSheets = platform === 'shop' && opts.onPluginSheets !== undefined
   const host: PluginHost = createPluginHost({
     scene: () => opts.bridge.getScene(),
+    ...(wantsSheets ? { onSheetRefresh: (plugin: string, sheet: string) => sheetStore?.refresh(plugin, sheet) } : {}),
     bridge: opts.bridge,
     platform,
     store,
@@ -289,7 +313,8 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
       shell?.console(id, lines)
     },
     log: (level, message) => LogStore.log[level]('plugins', message),
-    locale: () => document.documentElement.lang || navigator.language || 'en',
+    locale: () => i18n.locale || 'en',
+    onLocaleChange,
     theme: () => readAppliedTheme(),
   })
   setForwardRouter(host)
@@ -317,6 +342,33 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
     },
   })
   opts.onSurfaceEdit?.((command, readClipboard) => host.surfaceEdit(command, readClipboard))
+  // The print pages: the store is made only for a window that asked for it.
+  const printFacade =
+    opts.onPluginPrint === undefined
+      ? null
+      : createPrintHostFacade({
+          contributions,
+          callCommand: (plugin, command, params) => host.callCommand(plugin, command, params),
+          hostConsole: (plugin, text, key) => host.hostConsole(plugin, text, key),
+          onUnitsChange: hostUnits().onUnitsChange,
+          onLocaleChange,
+          hewLocale: () => i18n.locale || 'en',
+        })
+  const printStore = printFacade === null ? null : createPluginPrintStore(printFacade)
+  opts.onPluginPrint?.(printStore)
+  if (wantsSheets) {
+    sheetStore = createHostSheetStore({
+      contributions,
+      callCommand: (plugin, command, params) => host.callCommand(plugin, command, params),
+      hostConsole: (plugin, text, key) => host.hostConsole(plugin, text, key),
+      scene: () => opts.bridge.getScene(),
+      hasDocument: () => opts.hasDocument?.() ?? true,
+      onUnitsChange: hostUnits().onUnitsChange,
+      onLocaleChange,
+      hewLocale: () => i18n.locale || 'en',
+    })
+    opts.onPluginSheets?.(sheetStore)
+  }
 
   const harness = opts.harness !== undefined ? opts.harness : (window as { __hew_test?: Record<string, unknown> }).__hew_test
   let testConn: number | null = null
@@ -339,6 +391,7 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
       reasons: () => host.reasons(),
       activate: (id) => host.noteUserActivation(id),
       listening: () => host.listening(),
+      printView: () => printStore?.snapshot() ?? null,
       openWindow: (id, window, params) => host.openWindow(id, window, params),
       openWindows: (id) => host.openWindows(id),
       surfaceEdit: (command, clipboardText) => host.surfaceEdit(command, async () => clipboardText),
@@ -371,6 +424,11 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
 
   return () => {
     opts.onPluginUi?.(null)
+    opts.onPluginPrint?.(null)
+    printFacade?.dispose()
+    if (wantsSheets) opts.onPluginSheets?.(null)
+    sheetStore?.dispose()
+    sheetStore = null
     opts.onSurfaceEdit?.(null)
     stopNotice?.()
     opts.onPluginWindows?.(null)

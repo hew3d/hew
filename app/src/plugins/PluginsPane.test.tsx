@@ -1503,3 +1503,121 @@ describe('PluginsPane: the detail page', () => {
     })
   })
 })
+
+// M5 Q2: the pane shows a { $t } name in the plugin's language, for a plugin
+// that is on and for one that is turned off (the host tracks only the first).
+// The pane takes the language environment as a prop, `langEnv`, so a test
+// can set Hew's language and a plugin's stored override; in the app it is
+// Hew's active locale, `subscribeLanguage`, and the plugin's storage.
+describe('PluginsPane names in the plugin language', () => {
+  const catalogs: Record<string, Record<string, string>> = {
+    'com.example.one': { 'locales/en.json': JSON.stringify({ name: 'Tape Measure' }), 'locales/de.json': JSON.stringify({ name: 'Massband' }), 'locales/fr.json': JSON.stringify({ name: 'Metre' }) },
+    'com.example.two': { 'locales/en.json': JSON.stringify({ name: 'Level' }), 'locales/de.json': JSON.stringify({ name: 'Wasserwaage' }) },
+  }
+
+  function keyed(id: string, over: Partial<Installed> = {}): Listed {
+    const l = row(id, { $t: 'name' }, over)
+    if (l.kind === 'installed') l.manifest = { ...l.manifest, locales: { default: 'en', catalogs: 'locales' } }
+    return l
+  }
+
+  function env(initial = 'en', overrides: Record<string, string> = {}) {
+    let locale = initial
+    const listeners = new Set<() => void>()
+    return {
+      locale: () => locale,
+      onLocaleChange: (fn: () => void) => {
+        listeners.add(fn)
+        return () => void listeners.delete(fn)
+      },
+      storageGet: vi.fn(async (id: string, key: string) => (key === 'hew.i18n.locale' ? (overrides[id] ?? null) : null)),
+      set: (next: string) => {
+        locale = next
+        listeners.forEach((l) => l())
+      },
+    }
+  }
+
+  function withFiles(initial: Listed[]) {
+    const f = fake(initial)
+    ;(f.inst as { readFile?: unknown }).readFile = vi.fn(async (id: string, rel: string): Promise<ArrayBuffer> => {
+      const text = catalogs[id]?.[rel]
+      if (text === undefined) throw new Error(`no ${rel}`)
+      return new TextEncoder().encode(text).buffer as ArrayBuffer
+    })
+    return f
+  }
+
+  it('shows an on plugin and a turned-off plugin by name in English', async () => {
+    const { inst } = withFiles([keyed('com.example.one'), keyed('com.example.two', { enabled: false })])
+    render(<PluginsPane installer={inst} langEnv={env('en')} />)
+    expect(await screen.findByText('Tape Measure')).toBeInTheDocument()
+    expect(await screen.findByText('Level')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Turn Level on or off' })).not.toBeChecked()
+  })
+
+  it('reads each catalog with the 2 MiB cap, so a larger one is refused unread', async () => {
+    const { inst } = withFiles([keyed('com.example.one')])
+    render(<PluginsPane installer={inst} langEnv={env('en')} />)
+    expect(await screen.findByText('Tape Measure')).toBeInTheDocument()
+    const calls = (inst.readFile as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter((c) => String(c[1]).endsWith('.json'))
+    expect(calls.length).toBeGreaterThan(0)
+    for (const c of calls) expect(c[2]).toBe(2 * 1024 * 1024)
+  })
+
+  it('shows both in German when Hew is in German', async () => {
+    const { inst } = withFiles([keyed('com.example.one'), keyed('com.example.two', { enabled: false })])
+    render(<PluginsPane installer={inst} langEnv={env('de')} />)
+    expect(await screen.findByText('Massband')).toBeInTheDocument()
+    expect(await screen.findByText('Wasserwaage')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Turn Wasserwaage on or off' })).toBeInTheDocument()
+    expect(screen.queryByText('Tape Measure')).toBeNull()
+  })
+
+  it('follows the plugin override stored under hew.i18n.locale over Hew language', async () => {
+    const e = env('en', { 'com.example.one': 'fr' })
+    const { inst } = withFiles([keyed('com.example.one'), keyed('com.example.two', { enabled: false })])
+    render(<PluginsPane installer={inst} langEnv={e} />)
+    expect(await screen.findByText('Metre')).toBeInTheDocument()
+    expect(await screen.findByText('Level')).toBeInTheDocument()
+    expect(e.storageGet).toHaveBeenCalledWith('com.example.one', 'hew.i18n.locale')
+  })
+
+  it('re-resolves every row when Hew language changes', async () => {
+    const e = env('en')
+    const { inst } = withFiles([keyed('com.example.one'), keyed('com.example.two', { enabled: false })])
+    render(<PluginsPane installer={inst} langEnv={e} />)
+    expect(await screen.findByText('Tape Measure')).toBeInTheDocument()
+    act(() => e.set('de'))
+    expect(await screen.findByText('Massband')).toBeInTheDocument()
+    expect(await screen.findByText('Wasserwaage')).toBeInTheDocument()
+    expect(screen.queryByText('Tape Measure')).toBeNull()
+    act(() => e.set('en'))
+    expect(await screen.findByText('Level')).toBeInTheDocument()
+  })
+
+  it('re-resolves when the list refreshes (a new install shows in its language at once)', async () => {
+    const e = env('de')
+    const f = withFiles([keyed('com.example.one')])
+    render(<PluginsPane installer={f.inst} langEnv={e} />)
+    expect(await screen.findByText('Massband')).toBeInTheDocument()
+    act(() => f.set([keyed('com.example.one'), keyed('com.example.two')]))
+    expect(await screen.findByText('Wasserwaage')).toBeInTheDocument()
+  })
+
+  it('stops listening for a language change when it unmounts', async () => {
+    const e = env('en')
+    const { inst } = withFiles([keyed('com.example.one')])
+    const { unmount } = render(<PluginsPane installer={inst} langEnv={e} />)
+    await screen.findByText('Tape Measure')
+    unmount()
+    expect(() => act(() => e.set('de'))).not.toThrow()
+  })
+
+  it('shows the id for a key with no catalog and does not fail when files cannot be read', async () => {
+    const { inst } = withFiles([keyed('com.example.nocat')])
+    render(<PluginsPane installer={inst} langEnv={env('de')} />)
+    expect((await screen.findAllByText('com.example.nocat')).length).toBeGreaterThan(0)
+  })
+})
+

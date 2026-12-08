@@ -29,10 +29,25 @@ const BLOCKED_TITLE = 'This plugin is blocked and cannot run now'
 
 const ROOTS: readonly MenuRootName[] = ['file', 'edit', 'object', 'view', 'draw', 'tools', 'camera', 'window', 'help', 'shop.document', 'shop.settings']
 
+/** The language one plugin's texts are shown in (M5 D35): the tags of its
+ *  chain (those with a catalog, the first speaking first), a way to find a
+ *  key in them, and Hew's own language for a by-locale map. */
+export interface PluginLang {
+  chain: string[]
+  /** The message under `key` in the first catalog of the chain that has
+   *  it, as written; null when none has it. */
+  lookup(key: string): string | null
+  /** Hew's language, which a by-locale map follows after the chain's first
+   *  tag. Absent: the chain's first tag stands for it. */
+  hew?: string
+}
+
+/** A plugin with no catalogs and no known language. */
+export const NO_LANG: PluginLang = { chain: [], lookup: () => null }
+
 /** What a view is made for. */
 export interface ViewEnv {
   when: WhenContext
-  locale: string
   theme: 'light' | 'dark'
   toolbarShown(key: string): boolean
   /** Plugin windows cannot open here (the Windows desktop, CB-RULINGS
@@ -42,29 +57,50 @@ export interface ViewEnv {
 
 const has = (o: object, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key)
 
-/** The text of a manifest string for `locale`: the value under that exact
- *  tag, else under `en`, else under the first key by code point. Empty for
- *  anything else (a catalog key is refused when a manifest is read). */
-export function localText(text: LocalizableString | null | undefined, locale: string): string {
+/** The text of a manifest string in `lang`. A plain string is itself. A
+ *  `{ $t: key }` is the first catalog message in the chain that has the
+ *  key, else `fallback` (which the caller names for its site, D34); the
+ *  message is used as written. A by-locale map takes the value under the
+ *  chain's first tag, else Hew's language, else `en`, else the first key by
+ *  code point. */
+export function localText(text: LocalizableString | null | undefined, lang: PluginLang, fallback: string): string {
   if (typeof text === 'string') return text
-  if (typeof text !== 'object' || text === null || has(text, '$t')) return ''
+  if (typeof text !== 'object' || text === null || Array.isArray(text)) return ''
+  if (has(text, '$t')) {
+    const key = (text as { $t?: unknown }).$t
+    if (typeof key !== 'string' || key === '') return fallback
+    try {
+      return lang.lookup(key) ?? fallback
+    } catch {
+      return fallback
+    }
+  }
   const map = text as Record<string, string>
-  const key = has(map, locale) ? locale : has(map, 'en') ? 'en' : Object.keys(map).sort(compareCodePoints)[0]
+  const first = lang.chain[0]
+  const key =
+    first !== undefined && has(map, first)
+      ? first
+      : lang.hew !== undefined && has(map, lang.hew)
+        ? lang.hew
+        : has(map, 'en')
+          ? 'en'
+          : Object.keys(map).sort(compareCodePoints)[0]
   const value = key === undefined ? undefined : map[key]
   return typeof value === 'string' ? value : ''
 }
 
 /** A plugin's name as shown: cleaned and capped, or its id. */
-export function pluginName(id: string, name: LocalizableString | null | undefined, locale: string): string {
-  return cleanText(localText(name, locale), MAX_NAME_CHARS) || id
+export function pluginName(id: string, name: LocalizableString | null | undefined, lang: PluginLang): string {
+  return cleanText(localText(name, lang, id), MAX_NAME_CHARS) || id
 }
 
 /** The badge of a history entry made by a plugin (origin `plugin:<id>`),
- *  or null for any other origin. */
-export function pluginBadge(snapshot: ContributionsSnapshot, connection: string, locale: string): { text: string; title: string } | null {
+ *  or null for any other origin. The name is in the plugin's own language,
+ *  enabled or not. */
+export function pluginBadge(snapshot: ContributionsSnapshot, connection: string): { text: string; title: string } | null {
   const id = connection.startsWith('plugin:') ? connection.slice('plugin:'.length) : ''
   if (id === '') return null
-  const text = pluginName(id, snapshot.names.get(id), locale)
+  const text = pluginName(id, snapshot.names.get(id), snapshot.langs?.get(id) ?? NO_LANG)
   return { text, title: `Changed by the plugin ${text} (${cleanText(id, 128)})` }
 }
 
@@ -166,9 +202,10 @@ const flatten = (nodes: readonly MenuNodeView[]): ItemView[] =>
 /** One plugin's part of the view. */
 function pluginPart(p: ContributedPlugin, env: ViewEnv) {
   const shop = env.when.platform === 'shop'
-  const name = pluginName(p.id, p.manifest.name, env.locale)
+  const lang = p.lang ?? NO_LANG
+  const name = pluginName(p.id, p.manifest.name, lang)
   const stopped = p.state === 'crashed' ? CRASHED_TITLE : p.state === 'blocked' ? BLOCKED_TITLE : null
-  const text = (value: LocalizableString | null | undefined, max: number): string => cleanText(localText(value, env.locale), max)
+  const text = (value: LocalizableString | null | undefined, max: number, fallback = ''): string => cleanText(localText(value, lang, fallback), max)
   const base = { kind: 'item' as const, plugin: p.id, pluginName: name }
 
   const actionItem = (action: ActionContribution): ItemView | null => {
@@ -180,7 +217,7 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
       ...base,
       id: `plugin:${p.id}:${action.id}`,
       action: action.id,
-      label: text(action.label, MAX_NAME_CHARS) || action.id,
+      label: text(action.label, MAX_NAME_CHARS, action.id) || action.id,
       description: text(action.description, MAX_DESCRIPTION_CHARS),
       icon: path === undefined ? null : (p.icons.get(path) ?? null),
       enabled: stopped === null && !tool && whenHolds(action, env.when),
@@ -214,7 +251,7 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
         if (entry === '-') return [{ kind: 'separator' }]
         if (typeof entry === 'string') return items([entry])
         const inner = menu(entry.items)
-        return inner.length === 0 ? [] : [{ kind: 'submenu', label: text(entry.submenu, MAX_NAME_CHARS) || name, items: inner }]
+        return inner.length === 0 ? [] : [{ kind: 'submenu', label: text(entry.submenu, MAX_NAME_CHARS, name) || name, items: inner }]
       }),
     )
 
@@ -236,7 +273,7 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
           plugin: p.id,
           id: t.id,
           pluginName: name,
-          label: text(t.label, MAX_NAME_CHARS) || t.id,
+          label: text(t.label, MAX_NAME_CHARS, t.id) || t.id,
           shown: env.toolbarShown(key),
           items: items(list(t.items)),
         }

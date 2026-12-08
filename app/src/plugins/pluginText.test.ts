@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { requiresPreview } from '../test/requiresPreview'
+import { NO_LANG, type PluginLang } from './contributionView'
 import { cleanText, displayName } from './pluginText'
 import { errorText, PluginError, toPluginError } from './pluginError'
 
@@ -59,6 +60,28 @@ describe('displayName', () => {
     expect(displayName({ id: 'a.b', name: { $t: 'key' } })).toBe('a.b')
     expect(displayName({ id: 'a.b', name: '​' })).toBe('a.b')
     expect(Array.from(displayName({ id: 'a.b', name: 'n'.repeat(200) })).length).toBe(64)
+  })
+})
+
+describe('displayName with a language (M5 D35, Q2)', () => {
+  const catalog: Record<string, string> = { name: 'Hallo', evil: 'Evil\u202E<b>x</b>', long: 'n'.repeat(200) }
+  const lang: PluginLang = { chain: ['de'], lookup: (key) => (key in catalog ? catalog[key] : null) }
+
+  it('resolves a { $t } name from the plugin language, cleaned and capped', () => {
+    expect(displayName({ id: 'a.b', name: { $t: 'name' } }, lang)).toBe('Hallo')
+    expect(displayName({ id: 'a.b', name: { $t: 'evil' } }, lang)).toBe('Evil<b>x</b>')
+    expect(Array.from(displayName({ id: 'a.b', name: { $t: 'long' } }, lang)).length).toBe(64)
+  })
+
+  it('shows the id for a key the language lacks, and with no language at all', () => {
+    expect(displayName({ id: 'a.b', name: { $t: 'missing' } }, lang)).toBe('a.b')
+    expect(displayName({ id: 'a.b', name: { $t: 'name' } }, NO_LANG)).toBe('a.b')
+    expect(displayName({ id: 'a.b', name: { $t: 'name' } })).toBe('a.b')
+  })
+
+  it('leaves a plain or by-locale name as it was', () => {
+    expect(displayName({ id: 'a.b', name: 'Tool' }, lang)).toBe('Tool')
+    expect(displayName({ id: 'a.b', name: { de: 'Werkzeug', en: 'Tool' } }, lang)).toBe('Tool')
   })
 })
 

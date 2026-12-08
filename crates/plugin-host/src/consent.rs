@@ -9,6 +9,7 @@
 
 use crate::installed::{InstallSource, Installed};
 use plugin_manifest::{Activation, LocalizableString, Manifest, PermissionName};
+use std::collections::BTreeMap;
 
 /// The longest plugin name the payload carries, in characters.
 pub const MAX_NAME_CHARS: usize = 64;
@@ -261,27 +262,44 @@ fn id_line(id: &str) -> String {
 }
 
 /// The English form of a localizable manifest string: the plain text, the
-/// `en` text, else the first locale's. A catalog key has no text without
-/// the catalog, so it gives `None`.
-fn english(text: &LocalizableString) -> Option<&str> {
+/// `en` text (else the first locale's), or, for a catalog key, the first
+/// message the package's catalogs hold for it. `catalogs` is the chain
+/// `["en", default]` in order; a key no catalog answers gives `fallback`.
+pub fn english(
+    text: &LocalizableString,
+    catalogs: &[BTreeMap<String, String>],
+    fallback: &str,
+) -> String {
     match text {
-        LocalizableString::Plain(s) => Some(s),
+        LocalizableString::Plain(s) => s.clone(),
         LocalizableString::ByLocale(map) => map
             .get("en")
             .or_else(|| map.values().next())
-            .map(String::as_str),
-        LocalizableString::Key { .. } => None,
+            .cloned()
+            .unwrap_or_else(|| fallback.to_string()),
+        LocalizableString::Key { key } => catalogs
+            .iter()
+            .find_map(|c| c.get(key))
+            .cloned()
+            .unwrap_or_else(|| fallback.to_string()),
     }
 }
 
 /// The name the consent sheet shows: the manifest's English name, cleaned
 /// and capped at [`MAX_NAME_CHARS`]; the plugin id when the name is a
-/// catalog key or cleans to nothing.
+/// catalog key no catalog answers, or cleans to nothing.
 pub fn display_name(manifest: &Manifest) -> String {
-    english(&manifest.name)
-        .map(|n| clean_text(n, MAX_NAME_CHARS))
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| manifest.id.clone())
+    display_name_in(manifest, &[])
+}
+
+/// [`display_name`] with the package's `["en", default]` catalogs.
+pub fn display_name_in(manifest: &Manifest, catalogs: &[BTreeMap<String, String>]) -> String {
+    let name = clean_text(&english(&manifest.name, catalogs, ""), MAX_NAME_CHARS);
+    if name.is_empty() {
+        manifest.id.clone()
+    } else {
+        name
+    }
 }
 
 /// Hew's English copy for one permission.
@@ -475,6 +493,20 @@ pub fn consent(
     previous_manifest: Option<&Manifest>,
     signer: Option<&str>,
 ) -> ConsentPayload {
+    consent_in(manifest, source, previous, previous_manifest, signer, &[])
+}
+
+/// [`consent`] with the package's `["en", default]` catalogs, so a
+/// `{ "$t": key }` name or activation reason shows its English text
+/// ([`crate::package::english_catalogs`]).
+pub fn consent_in(
+    manifest: &Manifest,
+    source: &InstallSource,
+    previous: Option<&Installed>,
+    previous_manifest: Option<&Manifest>,
+    signer: Option<&str>,
+    catalogs: &[BTreeMap<String, String>],
+) -> ConsentPayload {
     let permissions: Vec<PermissionLine> =
         manifest.permissions.iter().map(permission_line).collect();
     let optional: Vec<PermissionLine> = manifest
@@ -493,10 +525,7 @@ pub fn consent(
     let activation_reason = manifest
         .activation_reason
         .as_ref()
-        .map(|r| match english(r) {
-            Some(text) => clean_text(text, MAX_REASON_CHARS),
-            None => String::new(),
-        })
+        .map(|r| clean_text(&english(r, catalogs, ""), MAX_REASON_CHARS))
         .filter(|r| !r.is_empty());
 
     let replaces = previous.map(|p| Replaces {
@@ -556,7 +585,7 @@ pub fn consent(
         .filter(|s| !s.is_empty());
     ConsentPayload {
         id: manifest.id.clone(),
-        name: display_name(manifest),
+        name: display_name_in(manifest, catalogs),
         version: manifest.version.to_string(),
         permissions,
         optional,
