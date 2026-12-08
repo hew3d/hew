@@ -19,8 +19,10 @@
 //!   [`crate::author`] writes it (a changed definition in place of its
 //!   file record, keeping its name and GUID), with the persistent ids of
 //!   the placements it replaces, so scenes keep naming them.
-//! - **Merged**: materials and layers by name (the document's colors,
-//!   visibility and attributes win); scenes by name (the document's
+//! - **Merged**: materials and layers by name, or the record each stood
+//!   for before a rename, one record apiece (the document's colors,
+//!   visibility and attributes win, and what was deleted goes unless
+//!   kept content uses it); scenes by name (the document's
 //!   camera, hidden nodes, hidden layers and cut; the file's style,
 //!   shadows, axes, thumbnail and hidden faces stay); guides and section
 //!   planes by position.
@@ -56,9 +58,24 @@ pub(crate) struct Reuse {
     pub(crate) source: SkpSource,
     /// The source's root list.
     pub(crate) root: usize,
-    /// Every placement reached from the root through groups, by pid, with
-    /// its world pose (row-major 4×4, meters).
-    pub(crate) placements: BTreeMap<u32, (PlacedInstance, [f64; 16])>,
+    /// Every placement reached from the root through groups, by pid. One
+    /// inside a group definition placed several times is reached once per
+    /// copy, under the same pid: its pose per copy is in `poses`.
+    pub(crate) placements: BTreeMap<u32, PlacedInstance>,
+    /// The world pose (row-major 4×4, meters) of each placement reached
+    /// from the root through groups, by the pids of the group placements
+    /// on the way to it and its own, outermost first.
+    pub(crate) poses: BTreeMap<Vec<u32>, [f64; 16]>,
+    /// How many copies of each group definition (by map index) the file
+    /// holds: how often walking from the root through groups reaches a
+    /// placement of it, plus every placement of it no such walk reaches.
+    pub(crate) group_copies: BTreeMap<u32, usize>,
+    /// Pids of the placements and placed images inside a group definition
+    /// placed more than once (directly, or inside another such definition):
+    /// that definition stays in the file for the copies left as they are,
+    /// with these pids in it, so a node written anywhere else takes a fresh
+    /// pid rather than one of these, which the writer would renumber.
+    pub(crate) copied: BTreeSet<u32>,
     /// The file's placed images, by pid, wherever they were: what an
     /// image's instance is written back as when its list is rewritten.
     pub(crate) images: BTreeMap<u32, skpwright::ImagePlacement>,
@@ -69,8 +86,19 @@ pub(crate) struct Reuse {
     /// that took one; such a placement takes a fresh id here instead, so
     /// the next save knows it.
     pub(crate) shared: BTreeSet<u32>,
-    /// Component definitions by name.
+    /// Component definitions by name, for the names only one has.
     pub(crate) def_by_name: BTreeMap<String, usize>,
+    /// Component definitions by name and place among their namesakes in
+    /// file order ([`DefSource::nth`]).
+    pub(crate) def_by_place: BTreeMap<(String, usize), usize>,
+    /// The name each file component definition a live Hew component stands
+    /// for takes in this save: the component's name. What a definition is
+    /// numbered apart from is the names the others will have, not the ones
+    /// they hold before their own rewrite.
+    pub(crate) def_name_after: BTreeMap<usize, String>,
+    /// The hidden edges bounding no face of each definition rewritten in
+    /// place, by its run: the document never held them.
+    pub(crate) def_hidden_edges: BTreeMap<usize, HiddenEdges>,
     /// Definitions rewritten in place: map index -> their run.
     pub(crate) replace_runs: BTreeMap<u32, usize>,
     /// Source definitions already claimed for an in-place rewrite.
@@ -95,6 +123,122 @@ pub(crate) struct Reuse {
     /// section planes — were in the old frame, so the document's own are
     /// written instead.
     pub(crate) reframed_defs: BTreeSet<usize>,
+    /// The root list's hidden edges that bound no face, set aside when the
+    /// loose geometry is rewritten: the document never held them.
+    pub(crate) hidden_edges: HiddenEdges,
+    /// The file's dictionaries of each placement, by pid: what of them the
+    /// import could not read goes back on the placement that is rewritten.
+    pub(crate) placement_dicts: BTreeMap<u32, Vec<skpwright::Dictionary>>,
+    /// The file's dictionaries of each definition rewritten in place, by
+    /// map index, for the same.
+    pub(crate) rewritten_def_dicts: BTreeMap<u32, Vec<skpwright::Dictionary>>,
+    /// The section plane the document opened with.
+    pub(crate) opened_section: Option<SectionPlaneState>,
+    /// For each document scene whose cut is still the one its file scene
+    /// shows, in order: the file scene's own active planes.
+    pub(crate) scene_cuts: Vec<Option<Vec<u32>>>,
+}
+
+impl Reuse {
+    /// The file component definition `ds` stands for: by its name and
+    /// place among namesakes when the source knows the place, else by a
+    /// name no other component definition has.
+    fn file_def(&self, ds: &DefSource) -> Option<usize> {
+        match ds.nth {
+            Some(n) => self.def_by_place.get(&(ds.name.clone(), n)).copied(),
+            None => self.def_by_name.get(&ds.name).copied(),
+        }
+    }
+}
+
+/// Edges of a list that bound no face, with what they need to be written
+/// again: each edge's ends, its curve and its dictionaries.
+#[derive(Default)]
+pub(crate) struct HiddenEdges {
+    edges: Vec<(
+        [[f64; 3]; 2],
+        skpwright::MeshEdge,
+        Vec<skpwright::Dictionary>,
+    )>,
+    curves: BTreeMap<u32, skpwright::Curve>,
+}
+
+impl HiddenEdges {
+    fn of(model: &Model, ri: usize) -> Self {
+        let run = &model.geometry[ri];
+        let mesh = &run.mesh;
+        let key = |a: u32, b: u32| (a.min(b), a.max(b));
+        let mut on_face = BTreeSet::new();
+        for f in &mesh.faces {
+            for ring in std::iter::once(&f.outer).chain(f.holes.iter()) {
+                for k in 0..ring.len() {
+                    on_face.insert(key(ring[k], ring[(k + 1) % ring.len()]));
+                }
+            }
+        }
+        let mut out = Self::default();
+        for (ei, e) in mesh.edges.iter().enumerate() {
+            if !e.hidden || on_face.contains(&key(e.v0, e.v1)) {
+                continue;
+            }
+            let ends = [mesh.vertices[e.v0 as usize], mesh.vertices[e.v1 as usize]];
+            if !ends.iter().flatten().all(|c| c.is_finite()) {
+                continue;
+            }
+            if let Some(c) = e.curve
+                && let Some(curve) = run.curves.get(c as usize)
+            {
+                out.curves.insert(c, curve.clone());
+            }
+            let dicts = model
+                .dictionaries
+                .iter()
+                .filter(|a| a.owner == Owner::Edge(ri, ei))
+                .flat_map(|a| a.dictionaries.iter())
+                // (Hew's own names a sketch of the list as it was.)
+                .filter(|d| d.name != dicts::HEW)
+                .cloned()
+                .collect();
+            out.edges.push((ends, *e, dicts));
+        }
+        out
+    }
+
+    /// The same edges moved by the row-major pose `w` (meters).
+    fn posed(mut self, w: &[f64; 16]) -> Self {
+        let at = |p: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|r| {
+                w[r * 4] * p[0] + w[r * 4 + 1] * p[1] + w[r * 4 + 2] * p[2] + w[r * 4 + 3]
+            })
+        };
+        let turn = |v: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|r| w[r * 4] * v[0] + w[r * 4 + 1] * v[1] + w[r * 4 + 2] * v[2])
+        };
+        for (ends, _, _) in &mut self.edges {
+            *ends = ends.map(at);
+        }
+        // An arc keeps its shape and turn under a rotation only; under any
+        // other pose its edges stay, as a plain curve.
+        let det = w[0] * (w[5] * w[10] - w[6] * w[9]) - w[1] * (w[4] * w[10] - w[6] * w[8])
+            + w[2] * (w[4] * w[9] - w[5] * w[8]);
+        let rigid = det > 0.0
+            && (0..3).all(|i| {
+                (0..3).all(|j| {
+                    let dot: f64 = (0..3).map(|k| w[k * 4 + i] * w[k * 4 + j]).sum();
+                    (dot - if i == j { 1.0 } else { 0.0 }).abs() < 1e-9
+                })
+            });
+        for c in self.curves.values_mut() {
+            c.arc = c.arc.take().filter(|_| rigid).map(|a| skpwright::Arc {
+                center_m: at(a.center_m),
+                normal: turn(a.normal),
+                x_axis_m: turn(a.x_axis_m),
+                y_axis_m: turn(a.y_axis_m),
+                ..a
+            });
+        }
+        self
+    }
 }
 
 /// Definition guide lines (point, direction) and points, in the world,
@@ -104,15 +248,172 @@ pub(crate) type DefinitionGuides = (
     Vec<(usize, Point3)>,
 );
 
+/// Whether an Object read from loose geometry now has state that only a
+/// placement can carry: a lock (OW-1), a name of its own, attributes, or a
+/// scene that hides it.
+fn needs_placement(doc: &Document, o: kernel::ObjectId) -> bool {
+    let entity = EntityRef::Object(o);
+    doc.node_locked(NodeId::Object(o))
+        || doc.object_name(o) != Some(skp_import::LOOSE_NAME)
+        || doc
+            .attr_get(&AttrTarget::Entity(entity.clone()))
+            .ok()
+            .flatten()
+            .is_some_and(|d| !d.is_empty())
+        || doc.sid_of(&entity).is_some_and(|sid| {
+            doc.scenes()
+                .iter()
+                .any(|s| s.hidden_nodes.as_ref().is_some_and(|n| n.contains(&sid)))
+        })
+}
+
+/// The most placements the save-back walk ([`Author::on_source`]) may go
+/// through: the importer's own bound on the tree it composes.
+const WALK_BUDGET: usize = 4 * kernel::MAX_EXPANDED_PLACEMENTS;
+
+/// Whether the walk `Author::on_source` makes from the root list, down
+/// every path of group placements (one that places a list already above it
+/// left out), goes through no more than [`WALK_BUDGET`] placements. The
+/// importer composes a cyclic file the cheap way once its own work budget
+/// is spent, a tree smaller than the paths the walk takes; a file over this
+/// budget is saved as a new one, never refused. Counts without building
+/// anything.
+fn walk_within_budget(model: &Model) -> bool {
+    let Some(root) = model.geometry.iter().position(|r| r.def_index.is_none()) else {
+        return true;
+    };
+    let run_of: BTreeMap<usize, usize> = model
+        .geometry
+        .iter()
+        .enumerate()
+        .filter_map(|(ri, r)| Some((r.def_index?, ri)))
+        .collect();
+    enum Step {
+        Enter(usize),
+        Leave(usize),
+    }
+    let mut above = vec![false; model.geometry.len()];
+    let mut stack = vec![Step::Enter(root)];
+    let mut work = 0usize;
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Leave(ri) => above[ri] = false,
+            Step::Enter(ri) => {
+                above[ri] = true;
+                stack.push(Step::Leave(ri));
+                let placed = &model.geometry[ri].placed;
+                work = work.saturating_add(placed.len());
+                if work > WALK_BUDGET {
+                    return false;
+                }
+                for p in placed.iter().filter(|p| p.is_group) {
+                    if let Some(&child) = run_of.get(&(p.defref as usize))
+                        && !above[child]
+                    {
+                        stack.push(Step::Enter(child));
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The world pose of each list's first placement, walking the placements
+/// from the root list `root` in order, as an open of the written file does.
+fn first_poses(model: &Model, root: usize) -> BTreeMap<usize, kernel::Transform> {
+    let run_of: BTreeMap<u32, usize> = model
+        .geometry
+        .iter()
+        .enumerate()
+        .filter_map(|(ri, r)| Some((r.def_index? as u32, ri)))
+        .collect();
+    fn walk(
+        model: &Model,
+        run_of: &BTreeMap<u32, usize>,
+        ri: usize,
+        world: &[f64; 16],
+        depth: usize,
+        out: &mut BTreeMap<usize, kernel::Transform>,
+    ) {
+        for p in &model.geometry[ri].placed {
+            let Some(&child) = run_of.get(&p.defref) else {
+                continue;
+            };
+            if depth >= 64 || out.contains_key(&child) {
+                continue;
+            }
+            let at = mat_mul(world, &mat_of(&p.transform));
+            let rows: [f64; 12] = at[..12].try_into().expect("12 affine entries");
+            out.insert(child, kernel::Transform::from_affine(&rows));
+            walk(model, run_of, child, &at, depth + 1, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(model, &run_of, root, &IDENTITY, 0, &mut out);
+    out
+}
+
+/// Every placement's dictionaries, by pid; the root list's win a pid two
+/// lists share.
+fn placement_dictionaries(model: &Model, root: usize) -> BTreeMap<u32, Vec<skpwright::Dictionary>> {
+    let mut out: BTreeMap<u32, Vec<skpwright::Dictionary>> = BTreeMap::new();
+    for root_pass in [true, false] {
+        for a in &model.dictionaries {
+            if let Owner::Instance(ri, pi) = a.owner
+                && (ri == root) == root_pass
+                && let Some(p) = model.geometry.get(ri).and_then(|r| r.placed.get(pi))
+                && p.pid != 0
+            {
+                out.entry(p.pid).or_insert_with(|| a.dictionaries.clone());
+            }
+        }
+    }
+    out
+}
+
+/// `ours`, with what the import could not read of the file's dictionaries
+/// `theirs` for the same owner put back ([`dicts::with_unread`]).
+pub(crate) fn keep_unread(
+    theirs: &[skpwright::Dictionary],
+    ours: Vec<skpwright::Dictionary>,
+) -> Vec<skpwright::Dictionary> {
+    let owner = Owner::Model;
+    let old = [skpwright::Attributes {
+        owner,
+        dictionaries: theirs.to_vec(),
+    }];
+    dicts::with_unread(&old, &owner, ours)
+}
+
+/// Whether two cuts are one: the same plane, keeping the same side,
+/// switched the same way.
+fn same_cut(a: Option<SectionPlaneState>, b: Option<SectionPlaneState>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.active == b.active
+                && (a.normal - b.normal).length() < 1e-6
+                && a.normal.dot(a.origin - b.origin).abs() < 1e-6
+        }
+        _ => false,
+    }
+}
+
 /// Per-face and per-edge state of the source's loose geometry — layer,
 /// hidden, shadows — keyed by where each is (Hew keeps a tag per Object,
 /// not per face, and no hidden faces). Rewritten loose geometry takes it
 /// back wherever a face or an edge is still where it was.
 #[derive(Default)]
 pub(crate) struct LooseAttrs {
-    faces: BTreeMap<Vec<[i64; 3]>, (u16, bool, bool, bool)>,
+    faces: BTreeMap<Vec<[i64; 3]>, LooseFace>,
     edges: BTreeMap<[[i64; 3]; 2], (u16, bool)>,
 }
+
+/// A loose face's layer, hidden flag, casts and receives shadows, and
+/// whether every face of its connected piece was hidden (what made an open
+/// read the piece as a hidden Object).
+type LooseFace = (u16, bool, bool, bool, bool);
 
 fn micron(p: [f64; 3]) -> [i64; 3] {
     p.map(|v| (v * 1e6).round() as i64)
@@ -138,11 +439,50 @@ impl LooseAttrs {
     }
 
     pub(crate) fn of(mesh: &skpwright::Mesh) -> Self {
+        // Connected pieces, as an open splits loose geometry: vertices
+        // joined through each face's rings.
+        let mut parent: Vec<usize> = (0..mesh.vertices.len()).collect();
+        fn find(p: &mut [usize], mut x: usize) -> usize {
+            while p[x] != x {
+                p[x] = p[p[x]];
+                x = p[x];
+            }
+            x
+        }
+        for f in &mesh.faces {
+            let mut ring = f.outer.iter().chain(f.holes.iter().flatten());
+            let Some(&first) = ring.next() else { continue };
+            for &v in ring {
+                let (a, b) = (
+                    find(&mut parent, first as usize),
+                    find(&mut parent, v as usize),
+                );
+                parent[a] = b;
+            }
+        }
+        let piece_of = |parent: &mut [usize], f: &skpwright::MeshFace| {
+            f.outer.first().map(|&v| find(parent, v as usize))
+        };
+        let mut piece_hidden: BTreeMap<usize, bool> = BTreeMap::new();
+        for f in &mesh.faces {
+            if let Some(p) = piece_of(&mut parent, f) {
+                *piece_hidden.entry(p).or_insert(true) &= f.hidden;
+            }
+        }
         let mut out = Self::default();
         for f in &mesh.faces {
+            let whole = piece_of(&mut parent, f)
+                .and_then(|p| piece_hidden.get(&p).copied())
+                .unwrap_or(false);
             out.faces.insert(
                 Self::face_key(mesh, &f.outer),
-                (f.layer, f.hidden, f.casts_shadows, f.receives_shadows),
+                (
+                    f.layer,
+                    f.hidden,
+                    f.casts_shadows,
+                    f.receives_shadows,
+                    whole,
+                ),
             );
         }
         for e in &mesh.edges {
@@ -150,6 +490,26 @@ impl LooseAttrs {
                 .insert(Self::edge_key(mesh, e.v0, e.v1), (e.layer, e.hidden));
         }
         out
+    }
+
+    /// The source's state on an Object's geometry written inside a group of
+    /// its own: faces and edges keep their own layer, hidden flag and
+    /// shadows where they are still where they were. An Object read from a
+    /// piece whose every face was hidden was a hidden Object, which its
+    /// placement says now.
+    pub(crate) fn apply_in_group(&self, mesh: &mut skpwright::Mesh, layer: u16) {
+        let found: Vec<bool> = mesh
+            .faces
+            .iter()
+            .filter_map(|f| self.faces.get(&Self::face_key(mesh, &f.outer)))
+            .map(|s| s.4)
+            .collect();
+        let all_hidden = !found.is_empty() && found.iter().all(|&h| h);
+        self.apply(mesh, 0, 0, layer, false);
+        if all_hidden {
+            mesh.faces.iter_mut().for_each(|f| f.hidden = false);
+            mesh.edges.iter_mut().for_each(|e| e.hidden = false);
+        }
     }
 
     /// Faces from `faces` and edges from `edges` on — one Object's, tagged
@@ -166,7 +526,7 @@ impl LooseAttrs {
         layer: u16,
         hidden: bool,
     ) {
-        let found: Vec<Option<(u16, bool, bool, bool)>> = (faces..mesh.faces.len())
+        let found: Vec<Option<LooseFace>> = (faces..mesh.faces.len())
             .map(|i| {
                 self.faces
                     .get(&Self::face_key(mesh, &mesh.faces[i].outer))
@@ -182,7 +542,7 @@ impl LooseAttrs {
         for (i, s) in (faces..mesh.faces.len()).zip(found) {
             let f = &mut mesh.faces[i];
             f.layer = layer;
-            if let Some((l, h, casts, receives)) = s {
+            if let Some((l, h, casts, receives, _)) = s {
                 if !retagged {
                     f.layer = l;
                 }
@@ -250,6 +610,37 @@ pub fn save_in(
     source: Option<&SkpSource>,
     units: SaveUnits,
 ) -> Result<Saved, ExportError> {
+    save_limited(doc, target, env, source, units, crate::SLOT_LIMIT)
+}
+
+/// [`save`] with the slot ceiling replaced by `limit`, for specs (see
+/// [`crate::export_with_slot_limit`]).
+#[doc(hidden)]
+pub fn save_with_slot_limit(
+    doc: &Document,
+    target: Target,
+    env: WriteEnv,
+    source: Option<&SkpSource>,
+    limit: usize,
+) -> Result<Saved, ExportError> {
+    save_limited(
+        doc,
+        target,
+        env,
+        source,
+        SaveUnits::Keep,
+        limit.min(crate::SLOT_LIMIT),
+    )
+}
+
+fn save_limited(
+    doc: &Document,
+    target: Target,
+    env: WriteEnv,
+    source: Option<&SkpSource>,
+    units: SaveUnits,
+    limit: usize,
+) -> Result<Saved, ExportError> {
     let doc = doc.session_closed();
     let source_in = source;
     let base = source.and_then(|s| {
@@ -260,6 +651,10 @@ pub fn save_in(
         // test does not see: a save never reaches such a file unless it
         // names it.)
         let partial = skp_import::read_in_part(&m);
+        // Nor can one placed past what a document holds: no open read it,
+        // and composing its tree does not end.
+        let partial =
+            partial || !skp_import::placements_within_limit(&m) || !walk_within_budget(&m);
         // Without provenance nothing can be told unchanged: building on a
         // file with content of its own would keep it beside the document's
         // copy of it. (A file whose content the document could not take —
@@ -278,6 +673,7 @@ pub fn save_in(
         None => Author::new(&doc),
     };
     a.folders = target == Target::Skp2026;
+    a.slot_limit = limit;
     let mut authored = crate::author_with(a);
     let units = match units {
         SaveUnits::Set(u) => Some(u),
@@ -291,12 +687,31 @@ pub fn save_in(
     if let (Some(s), Target::Stream(r)) = (source_in, target) {
         writer_notes.extend(crate::unlisted_note(&s.bytes, r));
     }
+    // Every stable id's entity, for the lookups below.
+    let mut entities: BTreeMap<u64, &EntityRef> = BTreeMap::new();
+    for (e, sid) in doc.sids() {
+        entities.entry(sid).or_insert(e);
+    }
+    // Each written component definition's place among its namesakes, by
+    // map index, in the order the file lists them.
+    let mut nth_of: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut seen_names: BTreeMap<&str, usize> = BTreeMap::new();
+    for d in &authored.model.definitions {
+        if d.kind == skpwright::DefinitionKind::Component {
+            let n = seen_names.entry(d.name.as_str()).or_insert(0);
+            if let Some(map) = d.map_index {
+                nth_of.insert(map, *n);
+            }
+            *n += 1;
+        }
+    }
     let mut source = SkpSource {
+        materials: authored.material_sources.clone(),
         nodes: authored
             .origins
             .iter()
             .filter_map(|(&sid, &origin)| {
-                let node = node_of(&doc, sid)?;
+                let node = node_of(&entities, sid)?;
                 Some((
                     sid,
                     NodeSource {
@@ -308,6 +723,7 @@ pub fn save_in(
                             _ => 0,
                         },
                         node: crate::node_hash(&doc, node),
+                        path: Vec::new(),
                     },
                 ))
             })
@@ -316,11 +732,16 @@ pub fn save_in(
             .def_sources
             .iter()
             .filter_map(|(&sid, (name, slot))| {
-                let def = component_of(&doc, sid)?;
+                let def = component_of(&entities, sid)?;
                 Some((
                     sid,
                     DefSource {
                         name: name.clone(),
+                        nth: authored
+                            .def_maps
+                            .get(&sid)
+                            .and_then(|&map| nth_of.get(&(map as usize)))
+                            .copied(),
                         slot: *slot,
                         hash: crate::def_hash(&doc, def),
                     },
@@ -405,7 +826,7 @@ pub fn save_in(
             .collect();
         for (&sid, ds) in &old.defs {
             if !source.defs.contains_key(&sid)
-                && component_of(&doc, sid).is_some()
+                && component_of(&entities, sid).is_some()
                 && def_names.contains(ds.name.as_str())
             {
                 source.defs.insert(sid, ds.clone());
@@ -414,11 +835,15 @@ pub fn save_in(
         for (&sid, ns) in &old.nodes {
             // (Kept loose geometry records its Objects as it is written.)
             let still_placed = origin_pid(ns.origin).is_some_and(|p| in_file.contains(&p));
-            if !source.nodes.contains_key(&sid) && still_placed && node_of(&doc, sid).is_some() {
+            if !source.nodes.contains_key(&sid) && still_placed && node_of(&entities, sid).is_some()
+            {
                 source.nodes.insert(sid, ns.clone());
             }
         }
     }
+    // Where each node now is in the file written: the document tree is
+    // what was written, its groups under the pids recorded above.
+    crate::source::record_paths(&doc, &mut source.nodes);
     Ok(Saved {
         export: Export {
             bytes,
@@ -430,30 +855,29 @@ pub fn save_in(
     })
 }
 
-fn node_of(doc: &Document, sid: u64) -> Option<NodeId> {
-    doc.sids()
-        .find(|&(_, s)| s == sid)
-        .and_then(|(e, _)| match e {
-            EntityRef::Object(id) => Some(NodeId::Object(*id)),
-            EntityRef::Group(id) => Some(NodeId::Group(*id)),
-            EntityRef::Instance(id) => Some(NodeId::Instance(*id)),
-            _ => None,
-        })
+fn node_of(entities: &BTreeMap<u64, &EntityRef>, sid: u64) -> Option<NodeId> {
+    match entities.get(&sid)? {
+        EntityRef::Object(id) => Some(NodeId::Object(*id)),
+        EntityRef::Group(id) => Some(NodeId::Group(*id)),
+        EntityRef::Instance(id) => Some(NodeId::Instance(*id)),
+        _ => None,
+    }
 }
 
-fn component_of(doc: &Document, sid: u64) -> Option<ComponentId> {
-    doc.sids()
-        .find(|&(_, s)| s == sid)
-        .and_then(|(e, _)| match e {
-            EntityRef::Component(id) => Some(*id),
-            _ => None,
-        })
+fn component_of(entities: &BTreeMap<u64, &EntityRef>, sid: u64) -> Option<ComponentId> {
+    match entities.get(&sid)? {
+        EntityRef::Component(id) => Some(*id),
+        _ => None,
+    }
 }
 
-/// The 13-f64 transform as a row-major 4×4, translation in meters.
+/// The 13-f64 transform as a row-major 4×4, translation in meters, with
+/// the weight (`t[12]`) applied as the importer applies it: a placement of
+/// weight `w` is scaled by `1 / w`. A weight that is not a number or is
+/// zero is read as 1.
 fn mat_of(t: &[f64; 13]) -> [f64; 16] {
     let m = 0.0254;
-    [
+    let mut out = [
         t[0],
         t[1],
         t[2],
@@ -470,7 +894,14 @@ fn mat_of(t: &[f64; 13]) -> [f64; 16] {
         0.0,
         0.0,
         1.0,
-    ]
+    ];
+    let w = t[12];
+    if w.is_finite() && w != 0.0 && w != 1.0 {
+        for v in &mut out[..12] {
+            *v /= w;
+        }
+    }
+    out
 }
 
 fn mat_mul(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
@@ -515,21 +946,72 @@ impl<'d> Author<'d> {
             .filter_map(|(ri, r)| Some((r.def_index?, ri)))
             .collect();
         let mut placements = BTreeMap::new();
-        let mut stack: Vec<(usize, [f64; 16], usize)> = vec![(root, IDENTITY, 0)];
-        while let Some((ri, world, depth)) = stack.pop() {
-            if depth > 64 {
-                continue;
-            }
+        let mut poses = BTreeMap::new();
+        let mut group_copies: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut visited: BTreeSet<usize> = BTreeSet::new();
+        // `above` holds the lists on the path down to the one walked: a
+        // group placing a list already above it is the repeat, left out as
+        // the importer leaves it. ([`walk_within_budget`] has kept a file
+        // whose paths outgrow the budget from getting here.)
+        type Walk = (usize, [f64; 16], Vec<u32>, Vec<usize>);
+        let mut stack: Vec<Walk> = vec![(root, IDENTITY, Vec::new(), vec![root])];
+        while let Some((ri, world, path, above)) = stack.pop() {
+            visited.insert(ri);
             for p in &model.geometry[ri].placed {
                 let w = mat_mul(&world, &mat_of(&p.transform));
-                placements.insert(p.pid, (p.clone(), w));
-                if p.is_group
-                    && let Some(&child) = run_of.get(&(p.defref as usize))
-                {
-                    stack.push((child, w, depth + 1));
+                let mut at = path.clone();
+                at.push(p.pid);
+                placements.insert(p.pid, p.clone());
+                poses.insert(at.clone(), w);
+                if p.is_group {
+                    *group_copies.entry(p.defref).or_insert(0) += 1;
+                    if let Some(&child) = run_of.get(&(p.defref as usize))
+                        && !above.contains(&child)
+                    {
+                        let mut down = above.clone();
+                        down.push(child);
+                        stack.push((child, w, at, down));
+                    }
                 }
             }
         }
+        // A placement in a list no walk from the root reaches (inside a
+        // component definition) is a copy too, however often its list is
+        // placed.
+        for (ri, r) in model.geometry.iter().enumerate() {
+            if !visited.contains(&ri) {
+                for p in r.placed.iter().filter(|p| p.is_group) {
+                    *group_copies.entry(p.defref).or_insert(0) += 1;
+                }
+            }
+        }
+        // The lists of group definitions placed more than once, and of the
+        // group definitions placed inside them: every copy shares them.
+        let mut copied_runs: BTreeSet<usize> = run_of
+            .iter()
+            .filter(|&(&map, _)| group_copies.get(&(map as u32)).copied().unwrap_or(0) > 1)
+            .map(|(_, &ri)| ri)
+            .collect();
+        let mut todo: Vec<usize> = copied_runs.iter().copied().collect();
+        while let Some(ri) = todo.pop() {
+            for p in model.geometry[ri].placed.iter().filter(|p| p.is_group) {
+                if let Some(&child) = run_of.get(&(p.defref as usize))
+                    && copied_runs.insert(child)
+                {
+                    todo.push(child);
+                }
+            }
+        }
+        let copied: BTreeSet<u32> = copied_runs
+            .iter()
+            .flat_map(|&ri| {
+                let r = &model.geometry[ri];
+                r.placed
+                    .iter()
+                    .map(|p| p.pid)
+                    .chain(r.images.iter().map(|im| im.pid))
+            })
+            .collect();
         // Every pid carried by anything but a root placement, and how often
         // root placements carry each.
         let mut seen: BTreeMap<u32, usize> = BTreeMap::new();
@@ -572,13 +1054,51 @@ impl<'d> Author<'d> {
             .filter(|&(pid, n)| pid != 0 && n > 1)
             .map(|(pid, _)| pid)
             .collect();
-        let def_by_name = model
-            .definitions
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| d.kind == skpwright::DefinitionKind::Component)
-            .map(|(i, d)| (d.name.clone(), i))
+        // A name several component definitions share identifies none of
+        // them: what stood for one of those is written again.
+        // (A source that knows each definition's place among its namesakes
+        // tells them apart by it.)
+        let mut named: BTreeMap<&str, Option<usize>> = BTreeMap::new();
+        let mut def_by_place: BTreeMap<(String, usize), usize> = BTreeMap::new();
+        let mut namesakes: BTreeMap<&str, usize> = BTreeMap::new();
+        for (i, d) in model.definitions.iter().enumerate() {
+            if d.kind == skpwright::DefinitionKind::Component {
+                named
+                    .entry(&d.name)
+                    .and_modify(|at| *at = None)
+                    .or_insert(Some(i));
+                let nth = namesakes.entry(&d.name).or_insert(0);
+                def_by_place.insert((d.name.clone(), *nth), i);
+                *nth += 1;
+            }
+        }
+        let def_by_name: BTreeMap<String, usize> = named
+            .into_iter()
+            .filter_map(|(name, at)| Some((name.to_string(), at?)))
             .collect();
+        let mut def_name_after = BTreeMap::new();
+        for c in doc.component_ids() {
+            let Some(ds) = doc
+                .sid_of(&EntityRef::Component(c))
+                .and_then(|sid| source.defs.get(&sid))
+            else {
+                continue;
+            };
+            let di = match ds.nth {
+                Some(n) => def_by_place.get(&(ds.name.clone(), n)),
+                None => def_by_name.get(&ds.name),
+            };
+            let variants = source
+                .defs
+                .values()
+                .filter(|d| d.name == ds.name && d.nth == ds.nth)
+                .count();
+            if let (Some(&di), 1) = (di, variants)
+                && let Some(name) = doc.component_name(c).filter(|n| !n.is_empty())
+            {
+                def_name_after.insert(di, name.to_string());
+            }
+        }
         let source_loose_built = model
             .dictionaries
             .iter()
@@ -624,11 +1144,10 @@ impl<'d> Author<'d> {
                 return false;
             };
             // The whole node: a loose Object retagged or hidden in place
-            // rewrites the loose geometry too (its faces carry both). A
-            // locked one cannot stay loose: SketchUp keeps a lock only on
-            // a placement, so it is written as a group (`reuse_node`).
-            crate::node_hash(doc, NodeId::Object(o)) == n.node
-                && !doc.node_locked(NodeId::Object(o))
+            // rewrites the loose geometry too (its faces carry both). One
+            // with state only a placement can carry cannot stay loose: it
+            // is written as a group (`needs_placement`, `reuse_node`).
+            crate::node_hash(doc, NodeId::Object(o)) == n.node && !needs_placement(doc, o)
         };
         let has_loose = !model.geometry[root].mesh.faces.is_empty();
         // The file's loose edges the document read as drawing stay with
@@ -690,6 +1209,14 @@ impl<'d> Author<'d> {
         });
         let carried_root = carry_unread(&model, root, &unread);
 
+        let hidden_edges = if keep_loose {
+            HiddenEdges::default()
+        } else {
+            HiddenEdges::of(&model, root)
+        };
+        let placement_dicts = placement_dictionaries(&model, root);
+        let opened_section = skp_import::saved_section(&model);
+
         // What the document rewrites is dropped from the file's records:
         // the root list's placements (rewritten from the tree), its loose
         // geometry when not kept, and the dictionaries hanging on them.
@@ -742,10 +1269,16 @@ impl<'d> Author<'d> {
             source,
             root,
             placements,
+            poses,
+            group_copies,
+            copied,
             images,
             used: BTreeSet::new(),
             shared,
             def_by_name,
+            def_by_place,
+            def_name_after,
+            def_hidden_edges: BTreeMap::new(),
             replace_runs: BTreeMap::new(),
             claimed_defs: BTreeSet::new(),
             def_paint: BTreeMap::new(),
@@ -755,6 +1288,11 @@ impl<'d> Author<'d> {
             def_guides,
             source_loose_built,
             reframed_defs: BTreeSet::new(),
+            hidden_edges,
+            placement_dicts,
+            rewritten_def_dicts: BTreeMap::new(),
+            opened_section,
+            scene_cuts: Vec::new(),
         });
         a
     }
@@ -764,15 +1302,23 @@ impl<'d> Author<'d> {
         self.reuse.as_ref()?.source.nodes.get(&sid)
     }
 
+    /// The file's dictionaries of the placement `node` was read from.
+    pub(crate) fn source_placement_dicts(&self, node: NodeId) -> Option<&[skpwright::Dictionary]> {
+        let pid = origin_pid(self.source_of(node)?.origin)?;
+        let theirs = self.reuse.as_ref()?.placement_dicts.get(&pid)?;
+        Some(theirs)
+    }
+
     /// The source pid a node may take back: its placement's, when no other
-    /// node has taken it yet.
+    /// node has taken it yet, and it is not inside a definition other
+    /// copies keep (`Reuse::copied`).
     pub(crate) fn claim_pid(&mut self, node: NodeId) -> Option<u32> {
         let pid = match self.source_of(node)?.origin {
             Origin::GroupGeometry { pid } | Origin::Group { pid } | Origin::Instance { pid } => pid,
             _ => return None,
         };
         let r = self.reuse.as_mut()?;
-        (!r.shared.contains(&pid) && r.used.insert(pid)).then_some(pid)
+        (!r.shared.contains(&pid) && !r.copied.contains(&pid) && r.used.insert(pid)).then_some(pid)
     }
 
     /// Put an unchanged node back as the file has it; `true` when done.
@@ -788,12 +1334,12 @@ impl<'d> Author<'d> {
         match (node, src.origin) {
             // Loose geometry still at the top level: kept as the file has
             // it, or written loose again with the rest of it. (Grouped in
-            // Hew since, it is written in its group.) Locked in Hew, it is
-            // written as a group, as a new file writes an Object: loose
-            // geometry has no placement to carry the lock (OW-1), and a
-            // locked loose Object never leaves the loose geometry kept.
-            (NodeId::Object(_), Origin::Loose)
-                if self.doc.node_parent(node).is_none() && self.doc.node_locked(node) =>
+            // Hew since, it is written in its group.) With state only a
+            // placement can carry (`needs_placement`), it is written as a
+            // group, as a new file writes an Object; such an Object never
+            // leaves the loose geometry kept.
+            (NodeId::Object(o), Origin::Loose)
+                if self.doc.node_parent(node).is_none() && needs_placement(self.doc, o) =>
             {
                 false
             }
@@ -891,11 +1437,15 @@ impl<'d> Author<'d> {
         let Some(template) = r.images.get(&pid).cloned() else {
             return false;
         };
-        if !r.used.insert(pid) {
+        // One inside a definition other copies keep stays there under its
+        // pid: written anywhere else, it takes a fresh one.
+        let copied = r.copied.contains(&pid);
+        if !copied && !r.used.insert(pid) {
             return false;
         }
         // The root list's copy, if the image was there, goes with it.
         self.remove_root_images(|im| im.pid == pid);
+        let pid = if copied { self.pid() } else { pid };
         run.images.push(skpwright::ImagePlacement {
             pid,
             defref: template.defref,
@@ -1013,16 +1563,24 @@ impl<'d> Author<'d> {
                 }
             }
         }
+        let Some(world) = self.file_world(node, pid) else {
+            return false;
+        };
         let Some(r) = self.reuse.as_mut() else {
             return false;
         };
-        let Some((placed, world)) = r.placements.get(&pid).cloned() else {
+        let Some(placed) = r.placements.get(&pid).cloned() else {
             return false;
         };
-        if !r.used.insert(pid) {
+        // A placement inside a definition other copies keep stays there
+        // under its pid; this one is written in another list (its parent
+        // was rewritten), so it takes a fresh pid. Its definition, and so
+        // its members' pids, are the file's still.
+        let copied = r.copied.contains(&pid);
+        if !copied && !r.used.insert(pid) {
             return false;
         }
-        let new_pid = if r.shared.contains(&pid) {
+        let new_pid = if r.shared.contains(&pid) || copied {
             None
         } else {
             Some(pid)
@@ -1081,13 +1639,54 @@ impl<'d> Author<'d> {
         true
     }
 
+    /// The world pose in the file of the placement `pid` that `node` was
+    /// read from: along the path the source recorded for it, so a member of
+    /// one copy of a shared group definition takes that copy's pose, even
+    /// when it was moved into another copy since. Without a recorded path
+    /// (an older source), along the file placements its document ancestors
+    /// were read from; when that no longer leads to it (the node was
+    /// regrouped since), the pose is the placement's only one, and unknown
+    /// when the file reaches it along several paths.
+    fn file_world(&self, node: NodeId, pid: u32) -> Option<[f64; 16]> {
+        let r = self.reuse.as_ref()?;
+        if let Some(w) = self
+            .source_of(node)
+            .filter(|ns| ns.path.last() == Some(&pid))
+            .and_then(|ns| r.poses.get(&ns.path))
+        {
+            return Some(*w);
+        }
+        let path = crate::source::placement_path(self.doc, node, pid, |s| r.source.nodes.get(&s));
+        if let Some(w) = r.poses.get(&path) {
+            return Some(*w);
+        }
+        let mut ends = r.poses.iter().filter(|(p, _)| p.last() == Some(&pid));
+        match (ends.next(), ends.next()) {
+            (Some((_, w)), None) => Some(*w),
+            _ => None,
+        }
+    }
+
+    /// An Object read from loose geometry and written as a group keeps the
+    /// per-face and per-edge state its loose geometry had.
+    pub(crate) fn loose_state_into_group(&mut self, run: &mut RunBuf, id: kernel::ObjectId) {
+        let node = NodeId::Object(id);
+        if self.source_of(node).map(|s| s.origin) != Some(Origin::Loose) {
+            return;
+        }
+        let layer = self.node_layer(node);
+        if let Some(r) = self.reuse.as_ref() {
+            r.loose_attrs.apply_in_group(&mut run.mesh, layer);
+        }
+    }
+
     /// The file's definition for an unchanged Hew definition, when there
     /// is one: its map index (the paint is in `def_paint`).
     pub(crate) fn reuse_component(&mut self, def: ComponentId) -> Option<u32> {
         let sid = self.doc.sid_of(&EntityRef::Component(def))?;
         let r = self.reuse.as_ref()?;
         let ds = r.source.defs.get(&sid)?;
-        let di = *r.def_by_name.get(&ds.name)?;
+        let di = r.file_def(ds)?;
         if crate::def_hash(self.doc, def) != ds.hash {
             return None;
         }
@@ -1096,6 +1695,7 @@ impl<'d> Author<'d> {
         let r = self.reuse.as_mut()?;
         r.def_paint.insert(def, slot);
         self.def_sources.insert(sid, (name, slot));
+        self.def_maps.insert(sid, map);
         Some(map)
     }
 
@@ -1107,11 +1707,16 @@ impl<'d> Author<'d> {
         let sid = self.doc.sid_of(&EntityRef::Component(def))?;
         let r = self.reuse.as_ref()?;
         let ds = r.source.defs.get(&sid)?;
-        let di = *r.def_by_name.get(&ds.name)?;
+        let di = r.file_def(ds)?;
         // A file definition several Hew definitions stand for (one per
         // paint its placements pass down) stays as it is for the unchanged
         // ones: an edited one gets a definition of its own.
-        let variants = r.source.defs.values().filter(|d| d.name == ds.name).count();
+        let variants = r
+            .source
+            .defs
+            .values()
+            .filter(|d| d.name == ds.name && d.nth == ds.nth)
+            .count();
         if r.claimed_defs.contains(&di) || variants > 1 {
             return None;
         }
@@ -1122,13 +1727,16 @@ impl<'d> Author<'d> {
             .iter()
             .position(|g| g.def_index == Some(map as usize))?;
         let carried = carry_unread(&self.model, ri, &self.reuse.as_ref()?.unread);
+        let hidden = HiddenEdges::of(&self.model, ri);
         let r = self.reuse.as_mut()?;
         r.claimed_defs.insert(di);
         r.replace_runs.insert(map, ri);
         r.carried_runs.insert(ri, carried);
+        r.def_hidden_edges.insert(ri, hidden);
         self.drop_run_dictionaries(ri, di);
         if let Some(name) = self.doc.component_name(def).filter(|n| !n.is_empty()) {
-            self.model.definitions[di].name = name.to_string();
+            let name = self.unique_def_name_beside(name.to_string(), Some(di));
+            self.model.definitions[di].name = name;
         }
         Some((map, ri))
     }
@@ -1141,8 +1749,9 @@ impl<'d> Author<'d> {
         let Origin::Group { pid } = self.source_of(NodeId::Group(id))?.origin else {
             return None;
         };
+        let world = self.file_world(NodeId::Group(id), pid);
         let r = self.reuse.as_ref()?;
-        let (placed, world) = r.placements.get(&pid)?;
+        let placed = r.placements.get(&pid)?;
         let defref = placed.defref;
         let di = self.model.definitions.iter().position(|d| {
             d.map_index == Some(defref as usize) && d.kind == skpwright::DefinitionKind::Group
@@ -1150,17 +1759,12 @@ impl<'d> Author<'d> {
         if r.claimed_defs.contains(&di) {
             return None;
         }
-        // A definition other placements share (a group copied without
-        // Make Unique) stays as it is for them: this group gets a
-        // definition of its own.
-        let placements = self
-            .model
-            .geometry
-            .iter()
-            .flat_map(|g| g.placed.iter())
-            .filter(|p| p.defref == defref)
-            .count();
-        if placements > 1 {
+        // A definition other copies share (a group copied without Make
+        // Unique, or placed inside a group so copied) stays as it is for
+        // them: this group gets a definition of its own. Copies are counted
+        // in the file as it was read, before the root list was cleared for
+        // rewriting.
+        if r.group_copies.get(&defref).copied().unwrap_or(0) > 1 {
             return None;
         }
         let map = defref;
@@ -1171,16 +1775,26 @@ impl<'d> Author<'d> {
             .position(|g| g.def_index == Some(map as usize))?;
         let carried = carry_unread(&self.model, ri, &r.unread);
         // The group is written at the identity with its members in the
-        // world: a placement that was posed elsewhere leaves the records
-        // kept in its definition in the old frame, so they are not kept.
-        let moved = world
-            .iter()
-            .zip(IDENTITY.iter())
-            .any(|(a, b)| (a - b).abs() > 1e-9);
+        // world: a placement that was posed elsewhere (or whose pose is not
+        // known) leaves the records kept in its definition in the old
+        // frame, so they are not kept.
+        let moved = world.is_none_or(|world| {
+            world
+                .iter()
+                .zip(IDENTITY.iter())
+                .any(|(a, b)| (a - b).abs() > 1e-9)
+        });
+        // Its hidden edges bounding no face were in the placement's frame:
+        // they go where the placement put them, or (its pose not known)
+        // stay out rather than land elsewhere.
+        let hidden = world.map(|w| HiddenEdges::of(&self.model, ri).posed(&w));
         let r = self.reuse.as_mut()?;
         r.claimed_defs.insert(di);
         r.replace_runs.insert(map, ri);
         r.carried_runs.insert(ri, carried);
+        if let Some(hidden) = hidden {
+            r.def_hidden_edges.insert(ri, hidden);
+        }
         if moved {
             r.reframed_defs.insert(map as usize);
         }
@@ -1194,6 +1808,18 @@ impl<'d> Author<'d> {
     /// A rewritten run's old dictionaries go with it, and the definition's
     /// own are the document's now.
     fn drop_run_dictionaries(&mut self, ri: usize, di: usize) {
+        if let Some(map) = self.model.definitions[di].map_index
+            && let Some(r) = self.reuse.as_mut()
+        {
+            let theirs = self
+                .model
+                .dictionaries
+                .iter()
+                .filter(|a| a.owner == Owner::Definition(di))
+                .flat_map(|a| a.dictionaries.iter().cloned())
+                .collect();
+            r.rewritten_def_dicts.insert(map as u32, theirs);
+        }
         self.model.dictionaries.retain(|a| match a.owner {
             Owner::Face(x, _)
             | Owner::Edge(x, _)
@@ -1209,13 +1835,30 @@ impl<'d> Author<'d> {
         });
     }
 
-    /// A new definition's name, unique among the file's.
+    /// A new component definition's name, unique among the file's
+    /// components.
     pub(crate) fn unique_def_name(&self, name: String) -> String {
+        self.unique_def_name_beside(name, None)
+    }
+
+    /// `name` made unique among the component definitions other than
+    /// `own` (the one being named).
+    fn unique_def_name_beside(&self, name: String, own: Option<usize>) -> String {
         let taken: BTreeSet<&str> = self
             .model
             .definitions
             .iter()
-            .map(|d| d.name.as_str())
+            .enumerate()
+            .filter(|&(i, d)| Some(i) != own && d.kind == skpwright::DefinitionKind::Component)
+            .map(|(i, d)| {
+                // A file definition not yet rewritten is taken under the name
+                // its component gives it in this save.
+                self.reuse
+                    .as_ref()
+                    .filter(|r| !r.claimed_defs.contains(&i))
+                    .and_then(|r| r.def_name_after.get(&i))
+                    .map_or(d.name.as_str(), String::as_str)
+            })
             .collect();
         if !taken.contains(name.as_str()) {
             return name;
@@ -1228,15 +1871,19 @@ impl<'d> Author<'d> {
 
     // ── Materials and layers onto the file's ──────────────────────────────
 
+    /// The file's materials under the document's: each live document
+    /// material takes a record of its own ([`Author::claim_materials`]),
+    /// or gets a new one under a name no other record has. A record no
+    /// material took goes at the end of the save when nothing written uses
+    /// it ([`Author::prune_materials_on_source`]).
     pub(crate) fn materials_on_source(&mut self) {
-        let by_name: BTreeMap<String, usize> = self
+        let mut taken: BTreeSet<String> = self
             .model
             .materials
             .iter()
-            .enumerate()
-            .map(|(i, m)| (material_name(m).to_string(), i))
+            .map(|m| material_name(m).to_string())
             .collect();
-        let mut next_slot = self
+        let mut last_slot = self
             .model
             .material_links
             .iter()
@@ -1245,21 +1892,75 @@ impl<'d> Author<'d> {
             .unwrap_or(0);
         let mats: Vec<(kernel::MaterialId, kernel::Material)> = self
             .doc
-            .materials()
-            .iter()
-            .map(|(id, m)| (id, m.clone()))
+            .material_ids()
+            .into_iter()
+            .filter_map(|id| Some((id, self.doc.material(id)?.clone())))
             .collect();
-        for (id, m) in mats {
-            let written = crate::material_record(&m.name, &m);
-            let index = match by_name.get(&m.name) {
-                Some(&i) => {
+        let claims = self.claim_materials(&mats);
+        // Past the slot limit the materials something is painted with get
+        // the slots, before the unused ones, and a material that looks like
+        // an earlier one takes that one's slot when it has none of its own:
+        // as a fresh save does ([`Author::palette_to_write`]).
+        let unused: BTreeSet<kernel::MaterialId> =
+            self.doc.unused_materials().into_iter().collect();
+        // (Twins are told apart only when the new records do not all fit.)
+        let wanted = claims.iter().filter(|c| c.is_none()).count();
+        let over = usize::from(last_slot).saturating_add(wanted) > self.slot_limit;
+        let twin_of: BTreeMap<kernel::MaterialId, kernel::MaterialId> = if over {
+            self.palette_to_write(0).1.into_iter().collect()
+        } else {
+            BTreeMap::new()
+        };
+        let mut order: Vec<_> = mats.into_iter().zip(claims).collect();
+        order.sort_by_key(|((id, _), _)| unused.contains(id));
+        let used = order
+            .iter()
+            .filter(|((id, _), _)| !unused.contains(id))
+            .count();
+        let mut left_out = 0usize;
+        let mut riders: Vec<(kernel::MaterialId, kernel::MaterialId)> = Vec::new();
+        for ((id, m), claim) in order {
+            // A material with no slot to take: a rider on its twin's, or
+            // left out. (An unused one leaves nothing unpainted: it is
+            // dropped without a word, as a fresh save drops it.)
+            let mut no_slot = |left_out: &mut usize| {
+                if unused.contains(&id) {
+                    return;
+                }
+                match twin_of.get(&id) {
+                    Some(&twin) => riders.push((id, twin)),
+                    None => *left_out += 1,
+                }
+            };
+            let index = match claim {
+                Some((i, renamed)) => {
+                    if renamed {
+                        let name = crate::unique_name(&m.name, "Material", &mut taken);
+                        set_material_record_name(&mut self.model.materials[i], name);
+                    }
                     // The document's color, opacity and texture win; the
                     // rest of the file's record stays.
-                    update_material(&mut self.model.materials[i], &written);
+                    let record = &mut self.model.materials[i];
+                    let written = crate::material_record(material_name(record), &m);
+                    update_material(record, &written);
                     i
                 }
+                // A twin of an earlier material takes no slot while the
+                // distinct ones need them: it rides on its stand-in's, as in
+                // a fresh save.
+                None if twin_of.contains_key(&id) => {
+                    riders.push((id, twin_of[&id]));
+                    continue;
+                }
                 None => {
-                    self.model.materials.push(written);
+                    // A new record needs a slot of its own; with none left
+                    // the material is not written and paints nothing.
+                    if usize::from(last_slot) >= self.slot_limit {
+                        no_slot(&mut left_out);
+                        continue;
+                    }
+                    let name = crate::unique_name(&m.name, "Material", &mut taken);
+                    self.model.materials.push(crate::material_record(&name, &m));
                     self.model.materials.len() - 1
                 }
             };
@@ -1267,9 +1968,16 @@ impl<'d> Author<'d> {
             let slot = match self.model.material_links.iter().find(|l| l.1 == index) {
                 Some(l) => l.0,
                 None => {
-                    next_slot += 1;
-                    self.model.material_links.push((next_slot, index));
-                    next_slot
+                    let Some(next) = last_slot
+                        .checked_add(1)
+                        .filter(|&n| usize::from(n) <= self.slot_limit)
+                    else {
+                        no_slot(&mut left_out);
+                        continue;
+                    };
+                    last_slot = next;
+                    self.model.material_links.push((next, index));
+                    next
                 }
             };
             self.mat_slot.insert(id, slot);
@@ -1288,7 +1996,146 @@ impl<'d> Author<'d> {
                 });
             }
         }
+        for (id, twin) in riders {
+            match self.mat_slot.get(&twin).copied() {
+                Some(slot) => {
+                    self.mat_slot.insert(id, slot);
+                }
+                None => left_out += 1,
+            }
+        }
         self.model.material_links.sort_by_key(|l| l.0);
+        if left_out > 0 {
+            let fit = self.slot_limit;
+            self.note_slots_left_out("materials", fit, used, left_out, "are left unpainted");
+        }
+    }
+
+    /// The file record each of `mats` takes, no record taken twice, and
+    /// whether the record is to be renamed for it. In order of preference:
+    /// the record unchanged geometry painted with a material of this
+    /// identity refers to; a record of the material's name; the record the
+    /// material stood for under another name (it was renamed).
+    fn claim_materials(
+        &self,
+        mats: &[(kernel::MaterialId, kernel::Material)],
+    ) -> Vec<Option<(usize, bool)>> {
+        let known = self.reuse.as_ref().map(|r| &r.source.materials);
+        let mut claimed: BTreeSet<usize> = BTreeSet::new();
+        let mut claims: Vec<Option<(usize, bool)>> = vec![None; mats.len()];
+        let mut pass = |renamed: bool, wanted: &dyn Fn(usize) -> Option<String>| {
+            for (k, claim) in claims.iter_mut().enumerate() {
+                if claim.is_some() {
+                    continue;
+                }
+                let Some(name) = wanted(k) else { continue };
+                let found = (0..self.model.materials.len()).find(|i| {
+                    !claimed.contains(i) && material_name(&self.model.materials[*i]) == name
+                });
+                if let Some(i) = found {
+                    claimed.insert(i);
+                    *claim = Some((i, renamed));
+                }
+            }
+        };
+        pass(false, &|k| {
+            let identity = crate::source::material_hash(self.doc, Some(mats[k].0));
+            known?
+                .values()
+                .find(|s| s.identity == identity)
+                .map(|s| s.record.clone())
+        });
+        pass(false, &|k| Some(mats[k].1.name.clone()));
+        pass(true, &|k| {
+            let sid = self.doc.sid_of(&EntityRef::Material(mats[k].0))?;
+            known?.get(&sid).map(|s| s.record.clone())
+        });
+        claims
+    }
+
+    /// Drops the file's materials no material of the document stands for
+    /// (one deleted in Hew), when nothing written uses them — content the
+    /// document never read in may still be painted with one, and then it
+    /// stays. A record without a slot was never read and stays too. Runs
+    /// once everything is written, and renumbers what refers to materials
+    /// by position.
+    pub(crate) fn prune_materials_on_source(&mut self) {
+        let m = &self.model;
+        let claimed: BTreeSet<usize> = self
+            .mat_slot
+            .values()
+            .filter_map(|&s| m.material_links.iter().find(|l| l.0 == s).map(|l| l.1))
+            .collect();
+        let used = used_material_slots(m);
+        let gone: BTreeSet<usize> = m
+            .material_links
+            .iter()
+            .map(|l| l.1)
+            .filter(|i| !claimed.contains(i))
+            .filter(|&i| {
+                !m.material_links
+                    .iter()
+                    .any(|l| l.1 == i && used.contains(&l.0))
+            })
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let mut remap: Vec<Option<usize>> = Vec::with_capacity(m.materials.len());
+        let mut next = 0usize;
+        for i in 0..m.materials.len() {
+            if gone.contains(&i) {
+                remap.push(None);
+            } else {
+                remap.push(Some(next));
+                next += 1;
+            }
+        }
+        let new_index = |i: usize| remap.get(i).copied().flatten();
+        let m = &mut self.model;
+        // An instance record no list places any more may still name one.
+        let dropped: BTreeSet<u16> = m
+            .material_links
+            .iter()
+            .filter(|l| gone.contains(&l.1))
+            .map(|l| l.0)
+            .collect();
+        for i in &mut m.instances {
+            if i.material.is_some_and(|s| dropped.contains(&s)) {
+                i.material = None;
+            }
+        }
+        let mut k = 0;
+        m.materials.retain(|_| {
+            let keep = remap[k].is_some();
+            k += 1;
+            keep
+        });
+        m.material_links = m
+            .material_links
+            .iter()
+            .filter_map(|&(s, i)| Some((s, new_index(i)?)))
+            .collect();
+        m.current_material = m.current_material.and_then(new_index);
+        m.features.material_pbr = std::mem::take(&mut m.features.material_pbr)
+            .into_iter()
+            .filter_map(|(i, p)| Some((new_index(i)?, p)))
+            .collect();
+        m.features.material_hatch = m
+            .features
+            .material_hatch
+            .iter()
+            .filter_map(|&(i, h)| Some((new_index(i)?, h)))
+            .collect();
+        m.dictionaries
+            .retain(|a| !matches!(a.owner, Owner::Material(i) if gone.contains(&i)));
+        for a in &mut m.dictionaries {
+            if let Owner::Material(i) = a.owner
+                && let Some(n) = new_index(i)
+            {
+                a.owner = Owner::Material(n);
+            }
+        }
     }
 
     /// The document's physically based properties onto the file's record
@@ -1443,8 +2290,23 @@ impl<'d> Author<'d> {
         // name up before a new tag spelled that way takes a layer.
         let mut order: Vec<_> = tags.into_iter().zip(found).collect();
         order.sort_by_key(|(_, found)| found.is_none());
+        let (mut used, mut left_out) = (0usize, 0usize);
         for ((path, hidden, _), found) in order {
             if path.is_empty() {
+                continue;
+            }
+            used += 1;
+            let top = self
+                .model
+                .layer_links
+                .iter()
+                .map(|l| l.0)
+                .max()
+                .unwrap_or(0);
+            if found.is_none() && usize::from(top) + 1 >= self.slot_limit {
+                // No slot left for a new layer: what is on this tag stays
+                // on Layer0.
+                left_out += 1;
                 continue;
             }
             let i = match found {
@@ -1479,14 +2341,16 @@ impl<'d> Author<'d> {
             let slot = match self.model.layer_links.iter().find(|l| l.1 == i) {
                 Some(l) => l.0,
                 None => {
-                    let s = self
-                        .model
-                        .layer_links
-                        .iter()
-                        .map(|l| l.0)
-                        .max()
+                    let last = self.model.layer_links.iter().map(|l| l.0).max();
+                    let Some(s) = last
                         .unwrap_or(0)
-                        + 1;
+                        .checked_add(1)
+                        .filter(|&n| usize::from(n) < self.slot_limit)
+                    else {
+                        // No slot left: what is on this tag stays on Layer0.
+                        left_out += 1;
+                        continue;
+                    };
                     self.model.layer_links.push((s, i));
                     s
                 }
@@ -1510,6 +2374,10 @@ impl<'d> Author<'d> {
                     dictionaries: d,
                 });
             }
+        }
+        if left_out > 0 {
+            let fit = self.slot_limit - 1;
+            self.note_slots_left_out("tags", fit, used, left_out, "are left on Layer0");
         }
         if !tag_paths.is_empty() {
             self.model_hew.set("tag_paths", Value::Array(tag_paths));
@@ -1883,6 +2751,67 @@ impl<'d> Author<'d> {
         }
     }
 
+    /// The file's hidden edges that bound no face, back in the rewritten
+    /// root list after everything the document wrote: one whose place the
+    /// document has drawn on is the document's now.
+    pub(crate) fn hidden_edges_on_source(&mut self, root: &mut RunBuf) {
+        let Some(r) = self.reuse.as_mut() else {
+            return;
+        };
+        Self::hidden_edges_into(root, std::mem::take(&mut r.hidden_edges));
+    }
+
+    /// The hidden edges bounding no face of the definition rewritten in
+    /// the file's run `ri`, back in its list after everything the document
+    /// wrote there.
+    pub(crate) fn def_hidden_edges_into(&mut self, run: &mut RunBuf, ri: usize) {
+        if let Some(hidden) = self
+            .reuse
+            .as_mut()
+            .and_then(|r| r.def_hidden_edges.remove(&ri))
+        {
+            Self::hidden_edges_into(run, hidden);
+        }
+    }
+
+    /// `hidden` written into the list `root`: one whose place the document
+    /// has drawn on is the document's now.
+    fn hidden_edges_into(root: &mut RunBuf, hidden: HiddenEdges) {
+        let mut curve_at: BTreeMap<u32, u32> = BTreeMap::new();
+        for ([a, b], edge, dicts) in hidden.edges {
+            let v0 = root.vertex(Point3::new(a[0], a[1], a[2]));
+            let v1 = root.vertex(Point3::new(b[0], b[1], b[2]));
+            let before = root.mesh.edges.len();
+            let Some(i) = root.edge(v0, v1, false) else {
+                continue;
+            };
+            if i < before {
+                continue;
+            }
+            let curve = edge.curve.and_then(|c| {
+                let theirs = hidden.curves.get(&c)?;
+                let at = *curve_at.entry(c).or_insert_with(|| {
+                    root.curves.push(skpwright::Curve {
+                        members: 0,
+                        ..theirs.clone()
+                    });
+                    root.curves.len() as u32 - 1
+                });
+                root.curves[at as usize].members += 1;
+                Some(at)
+            });
+            root.mesh.edges[i] = skpwright::MeshEdge {
+                v0,
+                v1,
+                curve,
+                ..edge
+            };
+            if !dicts.is_empty() {
+                root.edge_dicts.push((i, dicts));
+            }
+        }
+    }
+
     /// Guides: the file's model-level guides the document still has stay
     /// (with their dictionaries), the others go; a definition's guides
     /// stay (the document sees them once per placement); the document's
@@ -2118,13 +3047,52 @@ impl<'d> Author<'d> {
             on && (n + s.normal).length() < 1e-6
         };
         let doc_plane = self.doc.section_plane();
+        let kept = self.kept_scene_cuts(root);
+        // The cut the document opened with, when it is a scene's own plane
+        // inside a component and that scene still shows it from the
+        // document's saved view: the reopened file takes it from the scene,
+        // and the model's own planes stay as they are.
+        let opened = self.reuse.as_ref().expect("reuse mode").opened_section;
+        let from_scene = doc_plane.is_some_and(|d| {
+            same_cut(opened, Some(d))
+                && !root.sections.iter().any(|sp| file_plane(sp, &d))
+                && self.doc.scenes().iter().zip(&kept).any(|(s, k)| {
+                    k.is_some()
+                        && s.camera.is_some()
+                        && s.camera == self.doc.camera_state()
+                        && same_cut(s.section.flatten(), Some(d))
+                })
+        });
         let scene_planes: Vec<SectionPlaneState> = self
             .doc
             .scenes()
             .iter()
-            .filter_map(|s| s.section.flatten())
+            .enumerate()
+            .filter(|&(k, _)| kept.get(k).is_none_or(Option::is_none))
+            .filter_map(|(_, s)| s.section.flatten())
             .collect();
-        for s in doc_plane.iter().chain(scene_planes.iter()) {
+        self.reuse.as_mut().expect("reuse mode").scene_cuts = kept;
+        let doc_cut = doc_plane.filter(|_| !from_scene);
+        // A plane the document opened with and no longer has was deleted:
+        // the file's copy goes too (unless a scene still lists it), or the
+        // reopened file would bring it back.
+        if doc_plane.is_none()
+            && let Some(gone) = opened
+        {
+            let listed: BTreeSet<u32> = self
+                .reuse
+                .as_ref()
+                .expect("reuse mode")
+                .scene_cuts
+                .iter()
+                .flatten()
+                .flatten()
+                .copied()
+                .collect();
+            root.sections
+                .retain(|sp| listed.contains(&sp.pid) || !file_plane(sp, &gone));
+        }
+        for s in doc_cut.iter().chain(scene_planes.iter()) {
             if planes.iter().any(|(p, _)| same_plane(p, s)) {
                 continue;
             }
@@ -2142,13 +3110,91 @@ impl<'d> Author<'d> {
             };
             planes.push((*s, pid));
         }
-        root.active_section = doc_plane.filter(|s| s.active).and_then(|s| {
-            planes
-                .iter()
-                .find(|(p, _)| same_plane(p, &s))
-                .map(|&(_, pid)| pid)
-        });
+        root.active_section = if from_scene {
+            self.model.geometry[ri].active_section
+        } else {
+            doc_plane.filter(|s| s.active).and_then(|s| {
+                planes
+                    .iter()
+                    .find(|(p, _)| same_plane(p, &s))
+                    .map(|&(_, pid)| pid)
+            })
+        };
         planes
+    }
+
+    /// The file scene each document scene stands for, in the document's
+    /// order: by identity (the scene the document's own came from), else
+    /// by name for a scene the source has no record of. A file scene the
+    /// source accounts for goes only to its own scene: one the document
+    /// deleted donates nothing to a new scene that reuses its name.
+    fn file_scene_matches(&self, file_scenes: &[skpwright::Scene]) -> Vec<Option<usize>> {
+        let scenes = self.doc.scenes();
+        let src = &self.reuse.as_ref().expect("reuse mode").source;
+        let accounted: BTreeSet<usize> = src.scenes.values().copied().collect();
+        let mut taken: BTreeSet<usize> = BTreeSet::new();
+        let mut matched: Vec<Option<usize>> = vec![None; scenes.len()];
+        for (s, m) in scenes.iter().zip(matched.iter_mut()) {
+            if let Some(&fi) = src.scenes.get(&s.sid)
+                && fi < file_scenes.len()
+                && taken.insert(fi)
+            {
+                *m = Some(fi);
+            }
+        }
+        for (s, m) in scenes.iter().zip(matched.iter_mut()) {
+            if m.is_some() || src.scenes.contains_key(&s.sid) {
+                continue;
+            }
+            if let Some(fi) = file_scenes.iter().enumerate().position(|(fi, f)| {
+                f.name == s.name && !accounted.contains(&fi) && !taken.contains(&fi)
+            }) {
+                taken.insert(fi);
+                *m = Some(fi);
+            }
+        }
+        matched
+    }
+
+    /// The file scenes whose own section planes still show the cut their
+    /// document scene holds, once `root` and the definitions are as written:
+    /// each keeps the file's list, planes inside definitions included.
+    fn kept_scene_cuts(&mut self, root: &RunBuf) -> Vec<Option<Vec<u32>>> {
+        let ri = self.reuse.as_ref().expect("reuse mode").root;
+        let file_scenes = self.model.scenes.clone();
+        if file_scenes.is_empty() {
+            return Vec::new();
+        }
+        let matched = self.file_scene_matches(&file_scenes);
+        // The placements decide where a definition's plane lands, and the
+        // root list's are still in `root`.
+        let run = &mut self.model.geometry[ri];
+        let placed = std::mem::replace(&mut run.placed, root.placed.clone());
+        let sections = std::mem::replace(&mut run.sections, root.sections.clone());
+        let world = skp_import::section_planes_world(&self.model, &first_poses(&self.model, ri));
+        let run = &mut self.model.geometry[ri];
+        run.placed = placed;
+        run.sections = sections;
+        self.doc
+            .scenes()
+            .iter()
+            .zip(matched)
+            .map(|(s, m)| {
+                let f = &file_scenes[m?];
+                let cut = s.section?;
+                if !f.saved.has(SceneProperties::ACTIVE_SECTION_PLANES) {
+                    return None;
+                }
+                let theirs: Vec<u32> = f
+                    .active_section_planes
+                    .iter()
+                    .copied()
+                    .filter(|pid| world.contains_key(pid))
+                    .collect();
+                let shown = theirs.first().and_then(|pid| world.get(pid).copied());
+                same_cut(shown, cut).then_some(theirs)
+            })
+            .collect()
     }
 
     /// Scenes, by identity (by name for one the source has no record of): the document's camera, hidden nodes, hidden layers
@@ -2168,40 +3214,17 @@ impl<'d> Author<'d> {
             .copied()
             .chain(self.pids.values().copied())
             .collect();
+        // Layers the document's tags speak for: a file scene's hidden layer
+        // that is none of them (the default layer) stays hidden.
+        let tag_layers: BTreeSet<usize> = self
+            .layer_slot
+            .values()
+            .filter_map(|&slot| Some(self.model.layer_links.iter().find(|l| l.0 == slot)?.1))
+            .collect();
+        let matched = self.file_scene_matches(&file_scenes);
+        let scene_cuts = self.reuse.as_ref().expect("reuse mode").scene_cuts.clone();
         self.scenes(planes);
         let authored = std::mem::take(&mut self.model.scenes);
-        // The file scene each written scene stands for: by identity (the
-        // scene the document's own came from), else by name for a scene
-        // the source has no record of. A file scene the source accounts
-        // for goes only to its own scene: one the document deleted donates
-        // nothing to a new scene that reuses its name.
-        let src = &self.reuse.as_ref().expect("reuse mode").source;
-        let accounted: BTreeSet<usize> = src.scenes.values().copied().collect();
-        let mut taken: BTreeSet<usize> = BTreeSet::new();
-        let mut matched: Vec<Option<usize>> = vec![None; authored.len()];
-        for (k, m) in matched.iter_mut().enumerate() {
-            if let Some(&fi) = self.scene_sids.get(k).and_then(|sid| src.scenes.get(sid))
-                && fi < file_scenes.len()
-                && taken.insert(fi)
-            {
-                *m = Some(fi);
-            }
-        }
-        for (k, m) in matched.iter_mut().enumerate() {
-            let known = self
-                .scene_sids
-                .get(k)
-                .is_some_and(|sid| src.scenes.contains_key(sid));
-            if m.is_some() || known {
-                continue;
-            }
-            if let Some(fi) = file_scenes.iter().enumerate().position(|(fi, f)| {
-                f.name == authored[k].name && !accounted.contains(&fi) && !taken.contains(&fi)
-            }) {
-                taken.insert(fi);
-                *m = Some(fi);
-            }
-        }
         // Where each file scene lands in the written list, for what is
         // keyed by scene index.
         let mut landing: Vec<Option<usize>> = vec![None; file_scenes.len()];
@@ -2288,8 +3311,17 @@ impl<'d> Author<'d> {
                     .into_iter()
                     .chain(s.hidden_entities.drain(..))
                     .collect();
-                merged.hidden_layers = std::mem::take(&mut s.hidden_layers);
-                merged.active_section_planes = std::mem::take(&mut s.active_section_planes);
+                merged.hidden_layers = f
+                    .hidden_layers
+                    .iter()
+                    .copied()
+                    .filter(|i| !tag_layers.contains(i))
+                    .chain(s.hidden_layers.drain(..))
+                    .collect();
+                merged.active_section_planes = match scene_cuts.get(k).cloned().flatten() {
+                    Some(theirs) => theirs,
+                    None => std::mem::take(&mut s.active_section_planes),
+                };
                 self.model.scenes.push(merged);
             } else {
                 self.model.scenes.push(s);
@@ -2338,6 +3370,16 @@ impl<'d> Author<'d> {
     /// them.
     pub(crate) fn model_dictionaries_on_source(&mut self) {
         let doc_attrs = self.attrs(AttrTarget::Document);
+        let theirs: Vec<skpwright::Dictionary> = self
+            .model
+            .dictionaries
+            .iter()
+            .filter(|a| a.owner == Owner::Model)
+            .flat_map(|a| a.dictionaries.iter())
+            .filter(|d| !is_sketchup_owned(&d.name))
+            .cloned()
+            .collect();
+        let doc_attrs = keep_unread(&theirs, doc_attrs);
         let ours: BTreeSet<String> = doc_attrs.iter().map(|d| d.name.clone()).collect();
         for a in self
             .model
@@ -2665,6 +3707,50 @@ fn is_sketchup_owned(name: &str) -> bool {
         || name.starts_with("SU_")
 }
 
+/// Every material slot something in the model is painted with. An instance
+/// record counts while a list still places it.
+fn used_material_slots(m: &Model) -> BTreeSet<u16> {
+    let mut used: BTreeSet<u16> = BTreeSet::new();
+    let mut placed: BTreeSet<u32> = BTreeSet::new();
+    for r in &m.geometry {
+        for f in &r.mesh.faces {
+            used.extend(f.front_material);
+            used.extend(f.back_material);
+        }
+        used.extend(r.mesh.edges.iter().filter_map(|e| e.material));
+        used.extend(r.placed.iter().map(|p| p.material));
+        used.extend(r.sections.iter().filter_map(|s| s.material));
+        used.extend(r.guide_points.iter().filter_map(|g| g.material));
+        used.extend(r.polylines.iter().filter_map(|p| p.material));
+        placed.extend(r.placed.iter().map(|p| p.pid));
+    }
+    used.extend(
+        m.instances
+            .iter()
+            .filter(|i| placed.contains(&i.pid))
+            .filter_map(|i| i.material),
+    );
+    used.extend(m.texts.iter().filter_map(|t| t.material));
+    used.extend(m.dimensions.iter().filter_map(|d| d.material));
+    used.extend(m.radial_dimensions.iter().filter_map(|d| d.material));
+    used.extend(m.guides.iter().filter_map(|g| g.material));
+    used.extend(
+        m.features
+            .procedures
+            .iter()
+            .flat_map(|p| p.results.iter().map(|r| r.material)),
+    );
+    used
+}
+
+fn set_material_record_name(m: &mut skpwright::Material, to: String) {
+    match m {
+        skpwright::Material::Solid { name, .. } | skpwright::Material::Textured { name, .. } => {
+            *name = to;
+        }
+    }
+}
+
 fn material_name(m: &skpwright::Material) -> &str {
     match m {
         skpwright::Material::Solid { name, .. } | skpwright::Material::Textured { name, .. } => {
@@ -2696,6 +3782,7 @@ fn update_material(file: &mut skpwright::Material, doc: &skpwright::Material) {
         }
         (
             Textured {
+                texture,
                 image_bytes,
                 applied_size_in,
                 avg_rgba,
@@ -2703,6 +3790,7 @@ fn update_material(file: &mut skpwright::Material, doc: &skpwright::Material) {
                 ..
             },
             Textured {
+                texture: t,
                 image_bytes: ib,
                 applied_size_in: asi,
                 avg_rgba: ar,
@@ -2712,8 +3800,10 @@ fn update_material(file: &mut skpwright::Material, doc: &skpwright::Material) {
         ) => {
             // The file's average color (what SketchUp draws with textures
             // off) stays with its image: Hew keeps none of its own (its
-            // tint is white), so only a new image takes the document's.
+            // tint is white), so only a new image takes the document's —
+            // and with it a file name that fits its format.
             if image_bytes != ib {
+                *texture = t.clone();
                 *image_bytes = ib.clone();
                 *avg_rgba = *ar;
             }
@@ -2764,11 +3854,28 @@ fn max_pid(m: &Model) -> u32 {
 /// importer shows them — read from the source before the merge rewrites
 /// its root list.
 fn expanded_definition_guides(model: &Model) -> DefinitionGuides {
-    let tree = model.scene();
+    let tree = skp_import::composed_scene(model).unwrap_or_default();
+    // Only a definition that holds a guide has its placements kept.
+    let guided: BTreeSet<usize> = model
+        .guides
+        .iter()
+        .filter_map(|g| g.def_index)
+        .chain(
+            model
+                .geometry
+                .iter()
+                .filter(|r| !r.guide_points.is_empty())
+                .filter_map(|r| r.def_index),
+        )
+        .collect();
     let mut placements: BTreeMap<usize, Vec<[f64; 16]>> = BTreeMap::new();
     let mut stack: Vec<&skpwright::Node> = tree.iter().collect();
     while let Some(n) = stack.pop() {
-        if let Some(di) = n.run.and_then(|ri| model.geometry.get(ri)?.def_index) {
+        if let Some(di) = n
+            .run
+            .and_then(|ri| model.geometry.get(ri)?.def_index)
+            .filter(|di| guided.contains(di))
+        {
             placements.entry(di).or_default().push(n.world);
         }
         stack.extend(n.children.iter());
@@ -2832,4 +3939,61 @@ fn drop_instances(m: &mut skpwright::Model, gone: impl Fn(&skpwright::Instance) 
         .iter()
         .filter_map(|&(i, h)| Some((remap.get(i).copied().flatten()?, h)))
         .collect();
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use super::*;
+
+    /// `n` group definitions that each place all the others (a model the
+    /// writer will not write, so built in memory), placed once at the root.
+    fn all_place_each_other(n: usize) -> Model {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../skp-import/tests/fixtures/box-component-two-instances.skp"),
+        )
+        .unwrap();
+        let mut m = Model::parse(&bytes).unwrap();
+        let t = [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.];
+        let ids: Vec<u32> = (1000..1000 + n as u32).collect();
+        for &id in &ids {
+            let mut run = m.geometry[0].clone();
+            run.mesh = Default::default();
+            run.def_index = Some(id as usize);
+            run.placed = ids
+                .iter()
+                .filter(|&&o| o != id)
+                .enumerate()
+                .map(|(k, &o)| skpwright::PlacedInstance {
+                    pid: 6_000_000 + id * 100 + k as u32,
+                    defref: o,
+                    transform: t,
+                    is_group: true,
+                    ..skpwright::PlacedInstance::default()
+                })
+                .collect();
+            m.geometry.push(run);
+        }
+        let root = m
+            .geometry
+            .iter()
+            .position(|r| r.def_index.is_none())
+            .unwrap();
+        m.geometry[root].placed = vec![skpwright::PlacedInstance {
+            pid: 5_000_000,
+            defref: ids[0],
+            transform: t,
+            is_group: true,
+            ..skpwright::PlacedInstance::default()
+        }];
+        m
+    }
+
+    /// Every simple path through twelve mutually placing groups is far
+    /// more than the importer composes: the file is saved as a new one.
+    #[test]
+    fn a_walk_over_every_path_of_a_dense_cycle_is_over_budget() {
+        assert!(!walk_within_budget(&all_place_each_other(12)));
+        assert!(walk_within_budget(&all_place_each_other(4)));
+    }
 }

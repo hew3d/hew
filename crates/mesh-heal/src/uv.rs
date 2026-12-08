@@ -53,6 +53,17 @@ fn newell_normal(pts: &[Point3]) -> Vec3 {
 /// Returns `None` if the fit is numerically degenerate (collinear corners) or
 /// if the affine residual exceeds [`UV_AFFINE_RESIDUAL_TOL`].
 pub fn fit_uv_frame(positions: &[Point3], uvs: &[[f64; 2]]) -> Option<UvFrame> {
+    fit_uv_frame_approx(positions, uvs)
+        .filter(|&(_, residual)| residual <= UV_AFFINE_RESIDUAL_TOL)
+        .map(|(frame, _)| frame)
+}
+
+/// The least-squares affine frame of the corner UVs, with the largest
+/// distance (in UV) between the frame and a corner's UV. A residual above
+/// [`UV_AFFINE_RESIDUAL_TOL`] means the placement is not affine and the
+/// frame only approximates it. `None` only when no frame exists
+/// (degenerate corners or numbers that are not finite).
+pub fn fit_uv_frame_approx(positions: &[Point3], uvs: &[[f64; 2]]) -> Option<(UvFrame, f64)> {
     debug_assert_eq!(
         positions.len(),
         uvs.len(),
@@ -234,12 +245,7 @@ pub fn fit_uv_frame(positions: &[Point3], uvs: &[[f64; 2]]) -> Option<UvFrame> {
         }
     }
 
-    if max_residual > UV_AFFINE_RESIDUAL_TOL {
-        // Non-affine or degenerate mapping; fall back to world_size projection.
-        return None;
-    }
-
-    Some(frame)
+    Some((frame, max_residual))
 }
 
 #[cfg(test)]

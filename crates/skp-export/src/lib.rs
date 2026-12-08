@@ -45,9 +45,11 @@ mod pbr;
 mod source;
 mod texture;
 
-pub use merge::{SaveUnits, Saved, save, save_in};
+pub use merge::{SaveUnits, Saved, save, save_in, save_with_slot_limit};
 
-pub use source::{DefSource, NodeSource, Origin, SkpSource, def_hash, geometry_hash, node_hash};
+pub use source::{
+    DefSource, MaterialSource, NodeSource, Origin, SkpSource, def_hash, geometry_hash, node_hash,
+};
 
 use dicts::HewDict;
 use kernel::{
@@ -232,9 +234,43 @@ pub fn export_in(
     env: WriteEnv,
     units: Option<DisplayUnits>,
 ) -> Result<Export, ExportError> {
+    export_limited(doc, target, env, units, SLOT_LIMIT)
+}
+
+/// [`export`] with the slot ceiling (65,535 in a real file: a `.skp`
+/// numbers its materials and layers in 16 bits) replaced by `limit`, for
+/// specs that check what a save does past the ceiling without building
+/// 65,536 entries. ``limit` counts slots: materials, and layers including Layer0.
+#[doc(hidden)]
+pub fn export_with_slot_limit(
+    doc: &Document,
+    target: Target,
+    env: WriteEnv,
+    limit: usize,
+) -> Result<Export, ExportError> {
+    export_limited(doc, target, env, None, limit.min(SLOT_LIMIT))
+}
+
+/// The most slots a `.skp` written here reads back whole: materials, and
+/// layers counting Layer0 (so one fewer tag). Slots are 16-bit (65,535),
+/// but `skpwright::Model::parse` of a file written with 65,535 materials
+/// returns only 65,521 material links (14 slots are reserved by the
+/// format), and the last layers are lost the same way. Past 65,521 a slot
+/// is unreadable, so it is never written.
+#[doc(hidden)]
+pub const SLOT_LIMIT: usize = 65_521;
+
+fn export_limited(
+    doc: &Document,
+    target: Target,
+    env: WriteEnv,
+    units: Option<DisplayUnits>,
+    limit: usize,
+) -> Result<Export, ExportError> {
     let doc = doc.session_closed();
     let mut authored = author_with(Author {
         folders: target == Target::Skp2026,
+        slot_limit: limit,
         ..Author::new(&doc)
     });
     if let Some(u) = units {
@@ -349,6 +385,8 @@ pub struct Authored {
     pub origins: BTreeMap<u64, Origin>,
     /// Each component definition's file definition: name and paint.
     pub def_sources: BTreeMap<u64, (String, u16)>,
+    /// Each component definition's file definition, by its map index.
+    pub def_maps: BTreeMap<u64, u32>,
     /// Objects written as the file's loose geometry.
     pub loose_written: usize,
     /// Annotations left to the file's own records.
@@ -361,6 +399,8 @@ pub struct Authored {
     pub loose_kept: bool,
     /// The source file's placements carried unread ([`SkpSource::unread`]).
     pub unread: BTreeSet<u32>,
+    /// Material stable id -> the written record ([`SkpSource::materials`]).
+    pub material_sources: BTreeMap<u64, MaterialSource>,
 }
 
 /// Build the Skpwright model for `doc` (which must have no open session —
@@ -371,14 +411,36 @@ pub fn author(doc: &Document) -> Authored {
 
 /// Run an author over its document: from nothing, or (in reuse mode) into
 /// the source file's own model.
-fn author_with(mut a: Author) -> Authored {
+pub(crate) fn author_with(mut a: Author) -> Authored {
+    let doc = a.doc;
+    // More tags than a file numbers: only the ones an entity is on are
+    // written, found by a first pass that writes none of them.
+    if a.reuse.is_none()
+        && a.tag_filter.is_none()
+        && !a.probe
+        && doc.tag_meta().filter(|(p, _)| !p.is_empty()).count() >= a.slot_limit
+    {
+        let probe = Author {
+            probe: true,
+            slot_limit: a.slot_limit,
+            ..Author::new(doc)
+        };
+        a.tag_filter = Some(author_run(probe).1);
+    }
+    author_run(a).0
+}
+
+fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
     let doc = a.doc;
     let reuse = a.reuse.is_some();
     if reuse {
         a.materials_on_source();
         a.layers_on_source();
     } else {
-        a.materials();
+        // (The probe paints nothing: it only finds the tags.)
+        if !a.probe {
+            a.materials();
+        }
         a.layers();
     }
     let mut root = if reuse {
@@ -415,6 +477,8 @@ fn author_with(mut a: Author) -> Authored {
     for sk in sketches {
         a.sketch_into(&mut root, sk);
     }
+    a.hidden_edges_on_source(&mut root);
+    a.note_unsaved_attributes();
     a.loose_kept = loose_kept;
     let sections = if reuse {
         a.guides_on_source(&mut root);
@@ -438,6 +502,7 @@ fn author_with(mut a: Author) -> Authored {
     a.push_run(root, root_map);
     if reuse {
         a.prune_unplaced_groups_on_source();
+        a.prune_materials_on_source();
     }
     if a.folders {
         a.release_folder_layers();
@@ -467,11 +532,26 @@ fn author_with(mut a: Author) -> Authored {
             Some((sid, name))
         })
         .collect();
+    let material_sources: BTreeMap<u64, MaterialSource> = a
+        .mat_slot
+        .iter()
+        .filter_map(|(&id, &slot)| {
+            let sid = doc.sid_of(&EntityRef::Material(id))?;
+            let record = match a.model.material_of(slot)? {
+                skpwright::Material::Solid { name, .. }
+                | skpwright::Material::Textured { name, .. } => name.clone(),
+            };
+            let identity = source::material_hash(doc, Some(id));
+            Some((sid, MaterialSource { identity, record }))
+        })
+        .collect();
     if !a.folders && doc.tag_meta().any(|(p, _)| p.len() > 1) {
         a.note("layer folders: nested tags are written as flat layers named by their path");
     }
-    Authored {
+    let hits = a.tag_hits.take();
+    let authored = Authored {
         tag_layers,
+        material_sources,
         scene_sids: a.scene_sids,
         loose_kept: a.loose_kept,
         model: a.model,
@@ -479,10 +559,12 @@ fn author_with(mut a: Author) -> Authored {
         pids: a.pids,
         origins: a.origins,
         def_sources: a.def_sources,
+        def_maps: a.def_maps,
         loose_written: a.loose_written,
         kept_annotations: a.kept_annotations,
         unread: a.reuse.map(|r| r.unread).unwrap_or_default(),
-    }
+    };
+    (authored, hits)
 }
 
 /// Whether node coordinates are world (a world tree node) or a
@@ -528,6 +610,8 @@ struct Author<'d> {
     origins: BTreeMap<u64, Origin>,
     /// Each component definition's file definition: name and paint.
     def_sources: BTreeMap<u64, (String, u16)>,
+    /// Each component definition's file definition, by its map index.
+    def_maps: BTreeMap<u64, u32>,
     loose_written: usize,
     /// Annotations a save back leaves to the file's own record (unchanged
     /// since it was read from it), not written again.
@@ -542,6 +626,14 @@ struct Author<'d> {
     /// The attributes of the tags that stand as folders alone, by path:
     /// they move from the layer the tag gave up to its folder.
     released_attrs: Vec<(Vec<String>, Vec<skpwright::Dictionary>)>,
+    /// The most materials, and tags besides Layer0, this save writes.
+    slot_limit: usize,
+    /// Past the limit: the tags that get a layer (those an entity is on).
+    tag_filter: Option<BTreeSet<Vec<String>>>,
+    /// A first pass that only finds which tags an entity is on.
+    probe: bool,
+    /// The tags entities were found on, while `probe`.
+    tag_hits: std::cell::RefCell<BTreeSet<Vec<String>>>,
     /// Each scene's own page settings, in the document's order.
     page_plans: Vec<folders::PagePlan>,
     /// Each document scene's stable id, in the order written.
@@ -571,6 +663,7 @@ impl<'d> Author<'d> {
             arc_sites: Vec::new(),
             origins: BTreeMap::new(),
             def_sources: BTreeMap::new(),
+            def_maps: BTreeMap::new(),
             loose_written: 0,
             kept_annotations: BTreeSet::new(),
             loose_kept: false,
@@ -581,6 +674,10 @@ impl<'d> Author<'d> {
             page_plans: Vec::new(),
             scene_sids: Vec::new(),
             folder_paths: None,
+            slot_limit: SLOT_LIMIT,
+            tag_filter: None,
+            probe: false,
+            tag_hits: Default::default(),
         }
     }
 
@@ -603,12 +700,23 @@ impl<'d> Author<'d> {
     /// Push a finished entity list into the model, its faces'
     /// dictionaries with it.
     fn push_run(&mut self, mut run: RunBuf, def: Option<u32>) -> usize {
+        // A definition rewritten in its file record's place takes back the
+        // hidden edges bounding no face the document never held.
+        if let Some(at) = def.and_then(|map| self.reuse.as_ref()?.replace_runs.get(&map).copied()) {
+            self.def_hidden_edges_into(&mut run, at);
+        }
         let ri = self.model.geometry.len();
         let face_dicts = std::mem::take(&mut run.face_dicts);
         for (fi, d) in face_dicts {
             self.model.dictionaries.push(skpwright::Attributes {
                 owner: Owner::Face(ri, fi),
                 dictionaries: vec![d],
+            });
+        }
+        for (ei, dictionaries) in std::mem::take(&mut run.edge_dicts) {
+            self.model.dictionaries.push(skpwright::Attributes {
+                owner: Owner::Edge(ri, ei),
+                dictionaries,
             });
         }
         for (ci, d) in std::mem::take(&mut run.curve_dicts) {
@@ -775,6 +883,15 @@ impl<'d> Author<'d> {
                 }
             }
         }
+        if let Some(r) = self.reuse.as_ref() {
+            for (&map, theirs) in &r.rewritten_def_dicts {
+                let ours = by_def.remove(&map).unwrap_or_default();
+                let kept = merge::keep_unread(theirs, ours);
+                if !kept.is_empty() {
+                    by_def.insert(map, kept);
+                }
+            }
+        }
         for (map, dictionaries) in by_def {
             if let Some(di) = self
                 .model
@@ -822,11 +939,100 @@ impl<'d> Author<'d> {
         self.simplified.insert(what.to_string());
     }
 
+    /// A `.skp` Hew writes gives no attributes back on a guide or a
+    /// drawing: the notes say so.
+    fn note_unsaved_attributes(&mut self) {
+        let doc = self.doc;
+        let has = |e: EntityRef| !self.attrs(AttrTarget::Entity(e)).is_empty();
+        let guides = doc
+            .guide_ids()
+            .into_iter()
+            .any(|g| has(EntityRef::Guide(g)));
+        let drawing = doc
+            .sketch_ids()
+            .into_iter()
+            .any(|s| has(EntityRef::Sketch(s)));
+        if guides {
+            self.note("attributes on a guide are not kept in a SketchUp file");
+        }
+        if drawing {
+            self.note("attributes on a drawing are not kept in a SketchUp file");
+        }
+    }
+
     // ── Materials and layers ──────────────────────────────────────────────
+
+    /// The palette materials a file of `limit` materials is to hold, and
+    /// the ones that stand in for another. A palette within the limit is
+    /// written whole. Past it, only the materials something is painted
+    /// with are written, and one byte-identical to an earlier (same color,
+    /// texture and PBR, no attributes of its own) is written once.
+    /// Returns the materials to write, each written one's stand-ins, and
+    /// how many of the used ones did not fit (a material standing in for a
+    /// cut twin included).
+    fn palette_to_write(
+        &self,
+        limit: usize,
+    ) -> (Vec<MaterialId>, Vec<(MaterialId, MaterialId)>, usize, usize) {
+        let ids = self.doc.material_ids();
+        if ids.len() <= limit {
+            return (ids, Vec::new(), 0, 0);
+        }
+        let unused: BTreeSet<MaterialId> = self.doc.unused_materials().into_iter().collect();
+        let mut written: Vec<MaterialId> = Vec::new();
+        let mut same: Vec<(MaterialId, MaterialId)> = Vec::new();
+        type Look = (u8, u8, u8, u8, bool, bool);
+        let mut buckets: BTreeMap<Look, Vec<MaterialId>> = BTreeMap::new();
+        for id in ids.into_iter().filter(|id| !unused.contains(id)) {
+            let Some(m) = self.doc.material(id) else {
+                continue;
+            };
+            let look: Look = (
+                m.color.r,
+                m.color.g,
+                m.color.b,
+                m.color.a,
+                m.texture.is_some(),
+                m.pbr.is_some(),
+            );
+            let plain = self
+                .attrs(AttrTarget::Entity(EntityRef::Material(id)))
+                .is_empty();
+            if plain {
+                let twin = buckets.get(&look).and_then(|b| {
+                    b.iter().copied().find(|&c| {
+                        self.doc
+                            .material(c)
+                            .is_some_and(|o| o.texture == m.texture && o.pbr == m.pbr)
+                    })
+                });
+                if let Some(c) = twin {
+                    same.push((id, c));
+                    continue;
+                }
+                buckets.entry(look).or_default().push(id);
+            }
+            written.push(id);
+        }
+        let mut used = written.len();
+        let mut left_out = used.saturating_sub(limit);
+        written.truncate(limit);
+        // A material that rides on a twin the limit cut has no slot
+        // either: it is in use, and left out.
+        let kept: BTreeSet<MaterialId> = written.iter().copied().collect();
+        let riders = same.iter().filter(|(_, twin)| !kept.contains(twin)).count();
+        used = used.saturating_add(riders);
+        left_out = left_out.saturating_add(riders);
+        (written, same, used, left_out)
+    }
 
     fn materials(&mut self) {
         let mut taken: BTreeSet<String> = BTreeSet::new();
-        for (id, m) in self.doc.materials().iter() {
+        let (ids, same, used, left_out) = self.palette_to_write(self.slot_limit);
+        for id in ids {
+            let Some(m) = self.doc.material(id) else {
+                continue;
+            };
             let name = unique_name(&m.name, "Material", &mut taken);
             let written = material_record(&name, m);
             self.model.materials.push(written);
@@ -838,7 +1044,8 @@ impl<'d> Author<'d> {
                     .material_pbr
                     .push((self.model.materials.len() - 1, rec));
             }
-            let slot = self.model.materials.len() as u16;
+            // (At most `slot_limit` <= 65,521 are written.)
+            let slot = u16::try_from(self.model.materials.len()).expect("within the slot limit");
             self.model
                 .material_links
                 .push((slot, self.model.materials.len() - 1));
@@ -851,6 +1058,32 @@ impl<'d> Author<'d> {
                 });
             }
         }
+        for (id, twin) in same {
+            if let Some(&slot) = self.mat_slot.get(&twin) {
+                self.mat_slot.insert(id, slot);
+            }
+        }
+        if left_out > 0 {
+            let fit = self.slot_limit;
+            self.note_slots_left_out("materials", fit, used, left_out, "are left unpainted");
+        }
+    }
+
+    /// Tell that `left_out` of the `used` materials or tags did not fit
+    /// the file's `slot_limit`, and what became of what used them.
+    fn note_slots_left_out(
+        &mut self,
+        what: &str,
+        fit: usize,
+        used: usize,
+        left_out: usize,
+        fate: &str,
+    ) {
+        let limit = group_digits(fit);
+        let (used, left_out) = (group_digits(used), group_digits(left_out));
+        self.note(&format!(
+            "{what}: only the first {limit} of the {used} in use fit a SketchUp file; the other {left_out} {fate}"
+        ));
     }
 
     fn mat(&self, m: Option<MaterialId>) -> Option<u16> {
@@ -871,8 +1104,23 @@ impl<'d> Author<'d> {
             .collect();
         let mut taken: BTreeSet<String> = ["Layer0".to_string()].into();
         let mut tag_paths = Vec::new();
+        let (mut used, mut left_out) = (0usize, 0usize);
         for (path, hidden) in tags {
             if path.is_empty() {
+                continue;
+            }
+            if self.probe {
+                // Which tags an entity is on is all a probe wants.
+                self.layer_slot.insert(path, 0);
+                continue;
+            }
+            if self.tag_filter.as_ref().is_some_and(|f| !f.contains(&path)) {
+                continue;
+            }
+            used += 1;
+            if self.model.layers.len() >= self.slot_limit {
+                // No slot left: what is on this tag stays on Layer0.
+                left_out += 1;
                 continue;
             }
             let name = unique_name(&self.layer_name_for(&path), "Tag", &mut taken);
@@ -894,12 +1142,27 @@ impl<'d> Author<'d> {
                 rgba: layer_color(self.model.layers.len()),
             });
             let i = self.model.layers.len() - 1;
-            self.model.layer_links.push((i as u16, i));
-            self.layer_slot.insert(path, i as u16);
+            // (Layer 0 and at most `slot_limit` <= 65,521 tags.)
+            let slot = u16::try_from(i).expect("within the slot limit");
+            self.model.layer_links.push((slot, i));
+            self.layer_slot.insert(path, slot);
+        }
+        if left_out > 0 {
+            let fit = self.slot_limit - 1;
+            self.note_slots_left_out("tags", fit, used, left_out, "are left on Layer0");
         }
         if !tag_paths.is_empty() {
             self.model_hew.set("tag_paths", Value::Array(tag_paths));
         }
+    }
+
+    /// The layer slot of a tag, noting (for a probe) that something is on
+    /// it.
+    fn tag_slot(&self, path: &[String]) -> Option<u16> {
+        if self.probe {
+            self.tag_hits.borrow_mut().insert(path.to_vec());
+        }
+        self.layer_slot.get(path).copied()
     }
 
     /// The layer slot for a node's tags: SketchUp gives an entity one layer,
@@ -909,9 +1172,7 @@ impl<'d> Author<'d> {
         if tags.len() > 1 {
             self.note("objects with more than one tag show only their first in SketchUp");
         }
-        tags.first()
-            .and_then(|p| self.layer_slot.get(p).copied())
-            .unwrap_or(0)
+        tags.first().and_then(|p| self.tag_slot(p)).unwrap_or(0)
     }
 
     // ── The node tree ──────────────────────────────────────────────────────
@@ -1015,6 +1276,11 @@ impl<'d> Author<'d> {
             );
         }
         let mut dictionaries = self.attrs(AttrTarget::Entity(entity));
+        // What the import could not read of the file's placement this node
+        // came from goes back on it.
+        if let Some(theirs) = self.source_placement_dicts(node) {
+            dictionaries = merge::keep_unread(theirs, dictionaries);
+        }
         let mut hew = HewDict::default();
         match node {
             NodeId::Object(_) => hew.set("kind", Value::Text("object".into())),
@@ -1099,6 +1365,7 @@ impl<'d> Author<'d> {
         self.arc_run = matches!(frame, Frame::World).then_some(map);
         self.object_into(&mut run, obj);
         self.arc_run = None;
+        self.loose_state_into_group(&mut run, id);
         self.push_run(run, Some(map));
         let material = self.mat(obj.default_material()).unwrap_or(0);
         Some(self.placement(
@@ -1241,6 +1508,7 @@ impl<'d> Author<'d> {
                 None => name.clone(),
             };
             self.def_sources.insert(sid, (written, 0));
+            self.def_maps.insert(sid, map);
         }
         // Registered before the members are written, so a (malformed)
         // self-placing definition terminates.
@@ -1276,6 +1544,9 @@ impl<'d> Author<'d> {
                     let base = self.mat(obj.default_material());
                     self.object_into_with_base(&mut run, obj, base);
                 }
+                // (The solid keeps its place: its faces are where the
+                // file's loose ones were.)
+                self.loose_state_into_group(&mut run, o);
                 run.loose = Some("object");
                 run.imported = self.doc.object_is_imported(o);
                 // The definition's geometry takes the definition's name in
@@ -1502,10 +1773,7 @@ impl<'d> Author<'d> {
         if tags.len() > 1 {
             self.note("drawing with more than one tag shows only its first in SketchUp");
         }
-        let layer = tags
-            .first()
-            .and_then(|p| self.layer_slot.get(p).copied())
-            .unwrap_or(0);
+        let layer = tags.first().and_then(|p| self.tag_slot(p)).unwrap_or(0);
         let n = sk.plane().normal();
         let o = sk.plane().point();
         let sketch_index = run.sketch_planes.len();
@@ -1655,9 +1923,7 @@ impl<'d> Author<'d> {
         if tags.len() > 1 {
             self.note("a guide with more than one tag shows only its first in SketchUp");
         }
-        tags.first()
-            .and_then(|p| self.layer_slot.get(p).copied())
-            .unwrap_or(0)
+        tags.first().and_then(|p| self.tag_slot(p)).unwrap_or(0)
     }
 
     /// Every distinct section plane — the document's and each scene's — as
@@ -1848,7 +2114,7 @@ impl<'d> Author<'d> {
                 .doc
                 .annotation_tags(id)
                 .first()
-                .and_then(|p| self.layer_slot.get(p).copied())
+                .and_then(|p| self.tag_slot(p))
                 .unwrap_or(0);
             let mut hew = HewDict::default();
             hew.set("annotation", dicts::encode_annotation(&a));
@@ -2132,6 +2398,9 @@ struct RunBuf {
     images: Vec<skpwright::ImagePlacement>,
     /// Dictionaries of faces, by index in `mesh.faces`.
     face_dicts: Vec<(usize, Dictionary)>,
+    /// Dictionaries of the file's edges carried into the list, by index in
+    /// `mesh.edges`.
+    edge_dicts: Vec<(usize, Vec<Dictionary>)>,
     /// What the list's loose geometry is, for the `hew` dictionary.
     loose: Option<&'static str>,
     /// The planes of the sketches drawn into the list, `[origin, normal]`.
@@ -2758,6 +3027,19 @@ pub(crate) fn same_guide_line(
 fn dimension_text(text: Option<&str>) -> String {
     let t = text.unwrap_or_default();
     t.strip_prefix('~').map_or(t, str::trim_start).to_string()
+}
+
+/// `n` with its thousands grouped by commas (65,535).
+fn group_digits(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 #[cfg(test)]

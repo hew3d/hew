@@ -23,7 +23,14 @@ pub use skpwright;
 mod convert;
 mod extras;
 mod material;
+mod placements;
+pub use convert::{saved_section, section_planes_world};
 pub use material::pbr_of;
+
+/// The name every Object read from a model's loose geometry opens with:
+/// loose geometry has no name of its own, so a save back can leave an
+/// Object loose only while it still has this one.
+pub const LOOSE_NAME: &str = "Model";
 
 /// Typed failures from [`import`].
 #[derive(Debug, Clone)]
@@ -68,6 +75,11 @@ pub enum SkpError {
     /// file is at fault (a healthy file Skpwright cannot decode reads the
     /// same way), so the copy blames neither.
     Unreadable,
+    /// The file's components and groups, followed down every placement,
+    /// come to more than [`kernel::MAX_EXPANDED_PLACEMENTS`] Objects, counted
+    /// as the kernel counts them: more than a document holds. (A definition
+    /// that places itself is not this: the repeats are left out.)
+    TooManyPlacements,
 }
 
 impl std::fmt::Display for SkpError {
@@ -101,6 +113,13 @@ impl std::fmt::Display for SkpError {
                  damaged, or it may hold something Hew's reader does not decode \
                  yet. Opening it in SketchUp (the free web app works) and saving \
                  it again may give a file Hew can read"
+            ),
+            SkpError::TooManyPlacements => write!(
+                f,
+                "this .skp file comes to more than {} placements of components \
+                 and groups, which is more than Hew can hold. A damaged file can \
+                 look like this",
+                kernel::MAX_EXPANDED_PLACEMENTS
             ),
         }
     }
@@ -159,12 +178,14 @@ pub struct Provenance {
     /// Importer key -> origins. A key can name a group placement's geometry
     /// and the group both; the node's kind tells which origin is its own.
     pub nodes: Vec<(u64, Origin)>,
-    /// Definition recipe index -> (the file definition's name, the paint
-    /// its placements passed down): each Hew definition is one material
-    /// variant of a file definition. Names identify a component definition
-    /// in SketchUp (they are unique), and survive a rewrite of the file
-    /// where list positions do not.
-    pub defs: Vec<(usize, String, u16)>,
+    /// Definition recipe index -> (the file definition's name, its place
+    /// among the file's component definitions of that name, the paint its
+    /// placements passed down): each Hew definition is one material variant
+    /// of a file definition. SketchUp keeps component names unique, so the
+    /// name alone names one, and survives a rewrite of the file where list
+    /// positions do not; the place tells apart namesakes another writer
+    /// left.
+    pub defs: Vec<(usize, String, usize, u16)>,
     /// Annotation index (into the scene's annotations) -> the SketchUp
     /// text or dimension it was read from: a save back keeps that record
     /// while the annotation is unchanged.
@@ -300,7 +321,7 @@ pub fn import_begin(bytes: &[u8]) -> Result<ImportJob, SkpError> {
     // file that ran out of data is left unbound here all the same.
     let in_part = ran_out || read_in_part(&model);
     Ok(ImportJob {
-        job: convert::ConvertJob::begin(std::rc::Rc::new(model)),
+        job: convert::ConvertJob::begin(std::rc::Rc::new(model))?,
         recovery_notes,
         ran_out,
         fallback,
@@ -493,6 +514,22 @@ fn version_major(version: &str) -> Option<u32> {
         .next()?
         .parse()
         .ok()
+}
+
+/// True when `model`'s placements, followed down every path, stay within
+/// what a document holds, counted as the kernel counts them. The walk is
+/// linear in the file's placement lists, however many paths there are.
+pub fn placements_within_limit(model: &skpwright::Model) -> bool {
+    !placements::Shape::of(model).too_large
+}
+
+/// The composed scene tree as the importer reads it (see
+/// [`skpwright::Model::scene`]): no depth cap, each placement of a
+/// definition already above it left out, a placement's weight applied.
+/// `None` when the model is past [`placements_within_limit`].
+pub fn composed_scene(model: &skpwright::Model) -> Option<Vec<skpwright::Node>> {
+    let shape = placements::Shape::of(model);
+    (!shape.too_large).then(|| shape.scene(model))
 }
 
 /// Topology counts of each geometry run in a `.skp` byte stream.

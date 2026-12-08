@@ -91,13 +91,14 @@ use kernel::{
     ImportTag, MeshExtra, MeshRecipe, Plane, Point3, SectionPlaneState, SketchCurveKind,
     SurfaceRef, Transform, UvFrame, Vec3,
 };
-use mesh_heal::uv::fit_uv_frame;
+use mesh_heal::uv::{UV_AFFINE_RESIDUAL_TOL, fit_uv_frame_approx};
 use mesh_heal::{heal_mesh_as_written, heal_mesh_keeping_faces};
 use skpwright::{Owner, Value};
 
 use crate::extras::{self, Dicts, HewModel, Mapped};
 use crate::material::MatTable;
-use crate::{AnnotationOrigin, Origin, Provenance};
+use crate::placements::Shape;
+use crate::{AnnotationOrigin, Origin, Provenance, SkpError};
 
 /// Importer keys past every persistent id: the keys of meshes no placement
 /// names (a definition's own geometry, the model's loose geometry, a
@@ -166,7 +167,7 @@ pub(crate) struct Output {
 
 #[cfg(test)]
 pub(crate) fn convert(model: Rc<skpwright::Model>) -> Output {
-    let mut job = ConvertJob::begin(model);
+    let mut job = ConvertJob::begin(model).expect("a model within the placement limit");
     job.step(usize::MAX);
     job.finish()
 }
@@ -190,7 +191,31 @@ pub(crate) struct ConvertJob {
 }
 
 impl ConvertJob {
-    pub(crate) fn begin(model: Rc<skpwright::Model>) -> ConvertJob {
+    pub(crate) fn begin(model: Rc<skpwright::Model>) -> Result<ConvertJob, SkpError> {
+        // Before anything composes the tree (see `placements`).
+        let shape = Shape::of(&model);
+        if shape.too_large {
+            return Err(SkpError::TooManyPlacements);
+        }
+        let mut warnings = Vec::new();
+        if let Some(name) = &shape.places_itself {
+            let n = shape.left_out;
+            warnings.push(format!(
+                "'{name}' places itself, directly or through other components, which \
+                 only a damaged file does; {n} cop{} left out",
+                if n == 1 { "y was" } else { "ies were" }
+            ));
+        }
+
+        if shape.budget_exceeded {
+            warnings.push(
+                "some definitions place each other, which only a damaged file does; \
+                 past a work budget the repeats were left out as the walk met them, \
+                 so some placements that sit under a different path may be missing"
+                    .to_string(),
+            );
+        }
+
         let mats = MatTable::build(&model);
 
         // Declared archive-map indexes that belong to component/group definitions;
@@ -254,11 +279,13 @@ impl ConvertJob {
             def_sketch_frames: Vec::new(),
             hidden_lines_left: BTreeSet::new(),
             unplaceable_lines: 0,
+            unplaceable_placements: BTreeSet::new(),
+            face_losses: BTreeMap::new(),
             image_warned: BTreeSet::new(),
             vanished_warned: BTreeSet::new(),
             piece_vanished: false,
             defs: Vec::new(),
-            warnings: Vec::new(),
+            warnings,
             dicts,
             hew: Box::new(hew),
             folders,
@@ -271,6 +298,8 @@ impl ConvertJob {
             def_frames: Vec::new(),
             drawing_group_pids: BTreeSet::new(),
             drawing_group_aliases: BTreeMap::new(),
+            component_depth: 0,
+            depth_warned: false,
             provenance: Provenance::default(),
             root_drawing_left: false,
             claims: None,
@@ -299,12 +328,12 @@ impl ConvertJob {
                 )
             })
             .collect();
-        let tree = model.scene();
+        let tree = shape.scene(&model);
         debug_assert_eq!(tree.len(), top_level.len());
         let loose: Vec<usize> = (0..model.geometry.len())
         .filter(|&ri| !matches!(model.geometry[ri].def_index, Some(di) if def_indexes.contains(&di)))
         .collect();
-        ConvertJob {
+        Ok(ConvertJob {
             cv,
             def_indexes,
             roots: Vec::new(),
@@ -313,7 +342,7 @@ impl ConvertJob {
             loose,
             next_loose: 0,
             next_top: 0,
-        }
+        })
     }
 
     /// Items read so far, out of all of them: the runs of loose geometry
@@ -377,7 +406,7 @@ impl ConvertJob {
                         let tags = slot.map(|s| self.cv.layer_tags(s)).unwrap_or_default();
                         for recipe in self.cv.mesh_recipes_of(
                             ri,
-                            "Model".to_string(),
+                            crate::LOOSE_NAME.to_string(),
                             0,
                             &Transform::IDENTITY,
                             Some(key),
@@ -398,7 +427,7 @@ impl ConvertJob {
                 None => {
                     for recipe in self.cv.mesh_recipes(
                         ri,
-                        "Model".to_string(),
+                        crate::LOOSE_NAME.to_string(),
                         0,
                         &Transform::IDENTITY,
                         Some(key),
@@ -462,6 +491,17 @@ impl ConvertJob {
                     "were"
                 }
             ));
+        }
+        let placements = cv.unplaceable_placements.len();
+        if placements > 0 {
+            cv.warnings.push(format!(
+                "{placements} placement{} with a position that is not a number {} left out",
+                if placements == 1 { "" } else { "s" },
+                if placements == 1 { "was" } else { "were" },
+            ));
+        }
+        for loss in cv.face_losses.values() {
+            loss.report(&mut cv.warnings);
         }
         let hidden_lines = cv.hidden_lines_left.len();
         if hidden_lines > 0 {
@@ -543,18 +583,44 @@ impl ConvertJob {
         // entity / hidden layer sets as node keys (persistent ids) and tag
         // paths. Ids that name faces or edges carry no node and drop out in
         // `ingest`; the default layer (list-first) has no tag to hide.
-        let camera = model.camera.as_ref().map(|c| camera_state(c, &cv.hew));
+        let camera = model.camera.as_ref().filter(|c| camera_is_finite(c));
+        if model.camera.is_some() && camera.is_none() {
+            warnings.push(
+                "the saved view holds values that are not numbers, so the default view \
+                 is used"
+                    .to_string(),
+            );
+        }
+        let camera = camera.map(|c| camera_state(c, &cv.hew));
+        for s in &model.scenes {
+            if s.camera.as_ref().is_some_and(|c| !camera_is_finite(c)) {
+                warnings.push(format!(
+                    "the camera of scene '{}' holds values that are not numbers and was \
+                     left out",
+                    s.name
+                ));
+            }
+        }
         let tag_paths: BTreeSet<&Vec<String>> = tags.iter().map(|t| &t.path).collect();
         // Section planes live in their owning entity list's local frame; a
         // scene's active-section id resolves through the run holding it and
         // that run's FIRST placement's world pose (the model root for loose
         // planes). A plane inside a multiply placed definition is ambiguous in
         // SketchUp too; the first placement is the documented choice.
-        let section_world = section_planes_world(model, &tree);
-        let saves_section = |s: &skpwright::Scene| -> bool {
-            s.saved
-                .has(skpwright::SceneProperties::ACTIVE_SECTION_PLANES)
-        };
+        let section_world = section_planes_world(model, &first_placements(&tree));
+        let bad_planes = model
+            .geometry
+            .iter()
+            .flat_map(|r| &r.sections)
+            .filter(|sp| !sp.plane.iter().all(|v| v.is_finite()))
+            .count();
+        if bad_planes > 0 {
+            warnings.push(format!(
+                "{bad_planes} section plane{} with a value that is not a number {} left out",
+                if bad_planes == 1 { "" } else { "s" },
+                if bad_planes == 1 { "was" } else { "were" },
+            ));
+        }
         let saves_hidden_geometry = |s: &skpwright::Scene| -> bool {
             s.saved.has(
                 skpwright::SceneProperties::HIDDEN_GEOMETRY
@@ -564,11 +630,6 @@ impl ConvertJob {
         };
         let saves_visible_layers = |s: &skpwright::Scene| -> bool {
             s.saved.has(skpwright::SceneProperties::VISIBLE_LAYERS)
-        };
-        let scene_section = |s: &skpwright::Scene| -> Option<SectionPlaneState> {
-            s.active_section_planes
-                .iter()
-                .find_map(|pid| section_world.get(pid).copied())
         };
         let page_of = |si: usize| {
             model
@@ -587,7 +648,11 @@ impl ConvertJob {
                 transition_s: page_of(si).and_then(|e| e.transition_s),
                 delay_s: page_of(si).and_then(|e| e.delay_s),
                 description: s.description.clone(),
-                camera: s.camera.as_ref().map(|c| camera_state(c, &cv.hew)),
+                camera: s
+                    .camera
+                    .as_ref()
+                    .filter(|c| camera_is_finite(c))
+                    .map(|c| camera_state(c, &cv.hew)),
                 // A hidden set is captured only when the page saved it; a
                 // page that did not leaves visibility alone (`None`).
                 hidden_keys: saves_hidden_geometry(s).then(|| {
@@ -639,7 +704,7 @@ impl ConvertJob {
                 // A scene captures its cut only when it saved the section-planes
                 // property; a scene that did not leaves the cut alone (`None`),
                 // and one that did with nothing active captures "no cut".
-                section: saves_section(s).then(|| scene_section(s)),
+                section: saves_section(s).then(|| scene_cut(s, &section_world)),
                 display: cv.hew.scene_display.get(&s.name).copied(),
                 // The scene's saved style: its backdrop and axes.
                 view_style: s
@@ -662,28 +727,7 @@ impl ConvertJob {
         // placed at the root arrives placed but not cutting, ready to switch
         // on. Hew has one section plane, so planes inside definitions (which
         // cut only their own contents) are not adopted.
-        let saved_scene = model.camera.as_ref().and_then(|saved| {
-            model
-                .scenes
-                .iter()
-                .find(|s| s.camera.as_ref().is_some_and(|c| c == saved))
-        });
-        let root_run = model.geometry.iter().find(|r| r.def_index.is_none());
-        let section = match saved_scene {
-            Some(s) if saves_section(s) => scene_section(s),
-            _ => root_run.and_then(|root| {
-                root.active_section
-                    .and_then(|pid| section_world.get(&pid).copied())
-                    .or_else(|| {
-                        root.sections.iter().find_map(|sp| {
-                            section_world.get(&sp.pid).map(|s| SectionPlaneState {
-                                active: false,
-                                ..*s
-                            })
-                        })
-                    })
-            }),
-        };
+        let section = adopted_section(model, &section_world);
 
         // How the model is shown: its display settings' backdrop and axes
         // (`kernel::ViewStyle`). A Hew-written file says whether those came
@@ -696,7 +740,12 @@ impl ConvertJob {
 
         let attrs = cv.attributes();
         let (mut annotations, mut annotation_tags) = cv.hew_annotations();
-        let places = Placements::of(&cv, &tree, model);
+        // Only a dimension or text looks a placement up by its path; a file
+        // with none never walks every path (a wide file has millions).
+        let annotated = !(model.dimensions.is_empty()
+            && model.texts.is_empty()
+            && model.radial_dimensions.is_empty());
+        let places = Placements::of(&cv, if annotated { &tree } else { &[] }, model);
         let (theirs, left) = cv.sketchup_annotations(&places);
         for (a, tags, origin) in theirs {
             cv.provenance.annotations.push((annotations.len(), origin));
@@ -819,6 +868,59 @@ impl Folders {
     }
 }
 
+/// What one run's faces lost on the way in, by face index: a run read
+/// more than once (per copy of a group, per inherited paint) counts each
+/// face once.
+#[derive(Default)]
+struct FaceLoss {
+    /// The mesh's name where it was first read.
+    name: String,
+    /// Faces left out for a corner that is not a number.
+    unplaceable: BTreeSet<usize>,
+    /// Faces whose texture placement no affine frame holds.
+    unfitted: BTreeSet<usize>,
+    /// Faces whose texture placement is not affine, held as the
+    /// least-squares affine fit of its corner UVs.
+    approximated: BTreeSet<usize>,
+}
+
+impl FaceLoss {
+    fn report(&self, warnings: &mut Vec<String>) {
+        let mesh = if self.name.is_empty() {
+            "unnamed mesh"
+        } else {
+            &self.name
+        };
+        let n = self.unplaceable.len();
+        if n > 0 {
+            warnings.push(format!(
+                "'{mesh}' had {n} face{} with a corner that is not a number; {} left out, \
+                 so the shape may be open there",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "it was" } else { "they were" },
+            ));
+        }
+        let n = self.approximated.len();
+        if n > 0 {
+            warnings.push(format!(
+                "'{mesh}' had {n} face{} with a distorted texture placement; texture \
+                 distortion approximated on {} (Hew holds a placement as a flat frame)",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "it" } else { "them" },
+            ));
+        }
+        let n = self.unfitted.len();
+        if n > 0 {
+            warnings.push(format!(
+                "'{mesh}' had {n} face{} with a distorted texture placement Hew cannot \
+                 hold; {} the default placement",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "it uses" } else { "they use" },
+            ));
+        }
+    }
+}
+
 struct Converter {
     model: Rc<skpwright::Model>,
     mats: MatTable,
@@ -848,6 +950,11 @@ struct Converter {
     /// Edges left out because a coordinate of theirs is not a number (a
     /// run the reader misread), counted for the open report.
     unplaceable_lines: usize,
+    /// Placements left out for a pose that is not a number, by the run
+    /// placed and the placement's persistent id.
+    unplaceable_placements: BTreeSet<(Option<usize>, u32)>,
+    /// What each run's faces lost, by run index.
+    face_losses: BTreeMap<usize, FaceLoss>,
     /// Images already reported as having no picture, by placement id.
     image_warned: BTreeSet<u32>,
     /// Geometry runs already reported as left out because the heal kept
@@ -897,6 +1004,50 @@ struct Converter {
     /// A drawing group's placement id -> the synthetic keys later copies of
     /// it were given, so a scene naming the placement hides them too.
     drawing_group_aliases: BTreeMap<u64, Vec<u64>>,
+    /// How many components deep the definition being built sits.
+    component_depth: usize,
+    depth_warned: bool,
+}
+
+/// A child placement with what [`Converter::convert_node`] needs of it.
+struct Kid<'n> {
+    node: &'n skpwright::Node,
+    name: Option<String>,
+    pid: u32,
+    locked: bool,
+}
+
+/// A group or container waiting on its children.
+enum Pending<'n> {
+    Group {
+        run_idx: usize,
+        node: &'n skpwright::Node,
+        name: String,
+        tags: Vec<Vec<String>>,
+        hidden: bool,
+        locked: bool,
+        pid: u32,
+        bake: Transform,
+    },
+    Container {
+        node: &'n skpwright::Node,
+        own_name: Option<String>,
+        tags: Vec<Vec<String>>,
+        hidden: bool,
+        locked: bool,
+        pid: u32,
+    },
+}
+
+struct Frame<'n> {
+    pending: Pending<'n>,
+    kids: std::vec::IntoIter<Kid<'n>>,
+    done: Vec<ImportNode>,
+}
+
+enum Step<'n> {
+    Done(Option<ImportNode>),
+    Open(Frame<'n>),
 }
 
 impl Converter {
@@ -916,10 +1067,10 @@ impl Converter {
         node.children.iter().zip(pids.iter().map(|p| p.pid))
     }
 
-    /// Every child of `node` converted (pruned children drop out). Each
-    /// child's lock is its placement's in the run's `placed` list, read in
+    /// `node`'s children with each one's own name, persistent id and lock:
+    /// the lock is its placement's in the run's `placed` list, read in
     /// step with the pids (the composed tree does not carry it).
-    fn convert_children(&mut self, node: &skpwright::Node) -> Vec<ImportNode> {
+    fn kids_of<'n>(&self, node: &'n skpwright::Node) -> Vec<Kid<'n>> {
         let locks: Vec<bool> = node
             .run
             .map(|ri| {
@@ -930,16 +1081,47 @@ impl Converter {
                     .collect()
             })
             .unwrap_or_default();
-        let pairs: Vec<(&skpwright::Node, u32)> = self.children_with_pids(node).collect();
-        pairs
-            .into_iter()
+        self.children_with_pids(node)
             .enumerate()
-            .filter_map(|(i, (c, pid))| {
-                let name = self.names.get(&pid).cloned();
-                let locked = locks.get(i).copied().unwrap_or(false);
-                self.convert_node(c, name, pid, locked)
+            .map(|(i, (c, pid))| Kid {
+                node: c,
+                name: self.names.get(&pid).cloned(),
+                pid,
+                locked: locks.get(i).copied().unwrap_or(false),
             })
             .collect()
+    }
+
+    /// Every child of `node` converted (pruned children drop out).
+    fn convert_children(&mut self, node: &skpwright::Node) -> Vec<ImportNode> {
+        let kids = self.kids_of(node);
+        kids.into_iter()
+            .filter_map(|k| self.convert_node(k.node, k.name, k.pid, k.locked))
+            .collect()
+    }
+
+    /// The children of the placement a definition is built from, converted
+    /// in the definition's frame. A definition is built where it is first
+    /// placed, a level deeper for each definition above it, so this is as
+    /// deep as the components nest; the kernel holds no more than
+    /// [`kernel::MAX_COMPONENT_DEPTH`] levels of them, and what lies below
+    /// is left out with a note.
+    fn convert_definition_children(&mut self, node: &skpwright::Node) -> Vec<ImportNode> {
+        if self.component_depth >= kernel::MAX_COMPONENT_DEPTH {
+            if !node.children.is_empty() && !self.depth_warned {
+                self.depth_warned = true;
+                self.warnings.push(format!(
+                    "components are nested more than {} deep, more than a document \
+                     holds; everything below that depth was left out",
+                    kernel::MAX_COMPONENT_DEPTH
+                ));
+            }
+            return Vec::new();
+        }
+        self.component_depth += 1;
+        let out = self.convert_children(node);
+        self.component_depth -= 1;
+        out
     }
 
     /// One composed scene node -> an import node, `None` when pruned
@@ -953,6 +1135,10 @@ impl Converter {
     /// becomes). A component placement's lock goes onto the definition it
     /// places, so a definition is locked when ANY of its copies was, and
     /// every copy then opens locked (`copy_locks` notes it for the report).
+    ///
+    /// Groups and pure containers nest without a bound, so they are walked
+    /// with a stack of their own ([`Converter::enter`], [`Converter::close`])
+    /// and not by recursion.
     fn convert_node(
         &mut self,
         node: &skpwright::Node,
@@ -960,6 +1146,42 @@ impl Converter {
         pid: u32,
         locked: bool,
     ) -> Option<ImportNode> {
+        let mut stack: Vec<Frame<'_>> = Vec::new();
+        let mut step = self.enter(node, own_name, pid, locked);
+        loop {
+            let finished = match step {
+                Step::Open(frame) => {
+                    stack.push(frame);
+                    None
+                }
+                Step::Done(n) => Some(n),
+            };
+            let Some(top) = stack.last_mut() else {
+                return finished.flatten();
+            };
+            if let Some(n) = finished.flatten() {
+                top.done.push(n);
+            }
+            step = match top.kids.next() {
+                Some(k) => self.enter(k.node, k.name, k.pid, k.locked),
+                None => {
+                    let frame = stack.pop().expect("a frame");
+                    Step::Done(self.close(frame.pending, frame.done))
+                }
+            };
+        }
+    }
+
+    /// The first half of [`Converter::convert_node`]: a node with nothing
+    /// to wait for is converted; a group or container is opened, its
+    /// children still to come.
+    fn enter<'n>(
+        &mut self,
+        node: &'n skpwright::Node,
+        own_name: Option<String>,
+        pid: u32,
+        locked: bool,
+    ) -> Step<'n> {
         // NOTHING visibility-related is dropped: a hidden INSTANCE
         // (per-entity hide) imports as a user-hidden node (persisted view
         // state, manifest v6), and hidden-LAYER content imports carrying
@@ -969,6 +1191,13 @@ impl Converter {
         let hidden = node.hidden;
 
         let pose = pose_of(&node.world);
+        // A pose that is not a number places nothing, and a document that
+        // held one would save as a file that cannot be opened. Everything
+        // below composes from it, so the whole subtree goes.
+        if !transform_is_finite(&pose) {
+            self.unplaceable_placements.insert((node.run, pid));
+            return Step::Done(None);
+        }
         let mut tags = self.layer_tags(node.layer);
         // A Hew-written placement says when the node had no name (its
         // definition's name is SketchUp's own then) and when it had more
@@ -988,7 +1217,32 @@ impl Converter {
             // are independent containers, not shared definitions — each
             // placement converts on its own (deep copy, no shared def).
             Some(ri) if matches!(node.is_group, Some(true)) => {
-                self.group_node(ri, node, own_name, tags, hidden, locked, pid)
+                let name = own_name
+                    .or_else(|| node.definition.clone())
+                    .unwrap_or_default();
+                // World geometry for a group at the top; inside a
+                // definition, the definition's frame (world, then the
+                // definition placement's inverse) — one transform, so a
+                // circle claim survives whenever the group's own placement
+                // is a similarity, however the definition itself is placed.
+                let bake = match self.def_frames.last() {
+                    Some(inv) => pose_of(&node.world).then(inv),
+                    None => pose_of(&node.world),
+                };
+                Step::Open(Frame {
+                    kids: self.kids_of(node).into_iter(),
+                    done: Vec::new(),
+                    pending: Pending::Group {
+                        run_idx: ri,
+                        node,
+                        name,
+                        tags,
+                        hidden,
+                        locked,
+                        pid,
+                        bake,
+                    },
+                })
             }
             // A placement of a definition — with or without in-definition
             // child placements. The whole subtree is ONE nested definition
@@ -999,23 +1253,64 @@ impl Converter {
             // byte-scan path, which cannot tell components and groups
             // apart — kept on this path for backward compatibility).
             Some(ri) => {
-                let def = self.assembly_variant(ri, node.material, node)?;
+                let Some(def) = self.assembly_variant(ri, node.material, node) else {
+                    return Step::Done(None);
+                };
                 self.defs[def].locked |= locked;
                 self.copy_locks.entry(def).or_default()[usize::from(locked)] = true;
                 self.origin(pid, |pid| Origin::Instance { pid });
-                Some(ImportNode::Instance {
+                Step::Done(Some(ImportNode::Instance {
                     def,
                     pose,
                     name: own_name.filter(|n| !n.is_empty()),
                     tags,
                     hidden,
                     key: key_of(pid),
-                })
+                }))
             }
             // A pure container with no geometry run of its own: a world
             // group wrapping its converted children (world poses).
-            None => {
-                let children = self.convert_children(node);
+            None => Step::Open(Frame {
+                kids: self.kids_of(node).into_iter(),
+                done: Vec::new(),
+                pending: Pending::Container {
+                    node,
+                    own_name,
+                    tags,
+                    hidden,
+                    locked,
+                    pid,
+                },
+            }),
+        }
+    }
+
+    /// The second half of [`Converter::convert_node`]: a group or
+    /// container whose children are converted.
+    fn close(&mut self, pending: Pending<'_>, children: Vec<ImportNode>) -> Option<ImportNode> {
+        match pending {
+            Pending::Group {
+                run_idx,
+                node,
+                name,
+                tags,
+                hidden,
+                locked,
+                pid,
+                bake,
+            } => self.group_node(
+                run_idx, node, name, tags, hidden, locked, pid, bake, children,
+            ),
+            // A pure container with no geometry run of its own: a world
+            // group wrapping its converted children (world poses).
+            Pending::Container {
+                node,
+                own_name,
+                tags,
+                hidden,
+                locked,
+                pid,
+            } => {
                 if children.is_empty() {
                     return None;
                 }
@@ -1052,25 +1347,14 @@ impl Converter {
         &mut self,
         run_idx: usize,
         node: &skpwright::Node,
-        own_name: Option<String>,
+        name: String,
         tags: Vec<Vec<String>>,
         hidden: bool,
         locked: bool,
         pid: u32,
+        bake: Transform,
+        mut children: Vec<ImportNode>,
     ) -> Option<ImportNode> {
-        let name = own_name
-            .or_else(|| node.definition.clone())
-            .unwrap_or_default();
-        // World geometry for a group at the top; inside a definition, the
-        // definition's frame (world, then the definition placement's
-        // inverse) — one transform, so a circle claim survives whenever the
-        // group's own placement is a similarity, however the definition
-        // itself is placed.
-        let bake = match self.def_frames.last() {
-            Some(inv) => pose_of(&node.world).then(inv),
-            None => pose_of(&node.world),
-        };
-        let mut children = self.convert_children(node);
         // The group's own images come in with its children, at their
         // world poses.
         children.extend(self.image_children(run_idx, Some(&pose_of(&node.world))));
@@ -1232,15 +1516,7 @@ impl Converter {
     ) -> Vec<ImportSketch> {
         let run = &self.model.geometry[run_idx];
         let mesh = &run.mesh;
-        let mut on_face: BTreeSet<(u32, u32)> = BTreeSet::new();
-        for f in &mesh.faces {
-            for ring in std::iter::once(&f.outer).chain(f.holes.iter()) {
-                for k in 0..ring.len() {
-                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-                    on_face.insert((a.min(b), a.max(b)));
-                }
-            }
-        }
+        let on_face = face_edges(mesh);
         let at = |i: u32| {
             let v = mesh.vertices[i as usize];
             bake.apply_point(Point3::new(v[0], v[1], v[2]))
@@ -1418,7 +1694,7 @@ impl Converter {
             {
                 self.def_frames.push(inv);
                 self.def_sketch_frames.push(Vec::new());
-                let converted = self.convert_children(node);
+                let converted = self.convert_definition_children(node);
                 let mut drawing = self.def_sketch_frames.pop().unwrap_or_default();
                 self.def_frames.pop();
                 let children: Vec<ImportNode> = converted
@@ -1492,7 +1768,7 @@ impl Converter {
         match pose_of(&node.world).inverse() {
             Ok(inv) => {
                 self.def_frames.push(inv);
-                let converted = self.convert_children(node);
+                let converted = self.convert_definition_children(node);
                 self.def_frames.pop();
                 for mut n in converted {
                     rebase_to_local(&mut n, &inv);
@@ -1532,7 +1808,11 @@ impl Converter {
             let di = self.defs.len() - 1;
             if let Some(Owner::Definition(definition)) = def_owner {
                 let name = self.model.definitions[definition].name.clone();
-                self.provenance.defs.push((di, name, eff_slot));
+                let nth = self.model.definitions[..definition]
+                    .iter()
+                    .filter(|d| d.kind == skpwright::DefinitionKind::Component && d.name == name)
+                    .count();
+                self.provenance.defs.push((di, name, nth, eff_slot));
             }
             if !planes.is_empty() {
                 let (sketches, _) = self.run_sketches(run_idx, &planes, Some(di));
@@ -1664,9 +1944,20 @@ impl Converter {
         // placement (`face_paints`).
         let mut labels: Vec<u32> = Vec::new();
         let mut holes: Vec<Vec<Vec<usize>>> = Vec::new();
+        // Faces with a corner that is not a number have no shape to give
+        // the heal, which would drop them without a count.
+        let mut unplaceable: Vec<usize> = Vec::new();
 
         for (fi, f) in mesh.faces.iter().enumerate() {
             if part.as_ref().is_some_and(|p| !p.faces.contains(&fi)) {
+                continue;
+            }
+            if f.outer
+                .iter()
+                .chain(f.holes.iter().flatten())
+                .any(|&vi| !point_is_finite(bake.apply_point(positions[vi as usize])))
+            {
+                unplaceable.push(fi);
                 continue;
             }
             // Faces always import — hidden faces and hidden-layer faces
@@ -1685,6 +1976,15 @@ impl Converter {
                     .collect(),
             );
         }
+        // Their corners go with them.
+        let (positions, faces, holes) = if unplaceable.is_empty() {
+            (positions, faces, holes)
+        } else {
+            self.face_loss(run_idx, &name)
+                .unplaceable
+                .extend(unplaceable);
+            mesh_heal::compact_unused(&positions, &faces, &holes)
+        };
         let no_uvs: Vec<Vec<[f64; 2]>> = vec![Vec::new(); faces.len()];
 
         if faces.is_empty() {
@@ -1768,7 +2068,9 @@ impl Converter {
                 .claims
                 .as_ref()
                 .expect("the run's claims are built above");
-            return mesh_heal::split::orient_pieces_outward(pieces)
+            let mut unfitted: Vec<usize> = Vec::new();
+            let mut approximated: Vec<usize> = Vec::new();
+            let recipes: Vec<MeshRecipe> = mesh_heal::split::orient_pieces_outward(pieces)
                 .into_iter()
                 .map(|piece| {
                     let paints = self.face_paints(
@@ -1783,7 +2085,7 @@ impl Converter {
                     extra.key = key;
                     extra.hidden = hidden;
                     extra.face_back_materials = paints.back;
-                    recipe_from_arrays(
+                    let (recipe, lost, approx) = recipe_from_arrays(
                         name.clone(),
                         piece.positions,
                         piece.faces,
@@ -1793,9 +2095,18 @@ impl Converter {
                         base_material,
                         tags.clone(),
                         extra,
-                    )
+                    );
+                    unfitted.extend(lost.iter().map(|&i| piece.face_materials[i] as usize));
+                    approximated.extend(approx.iter().map(|&i| piece.face_materials[i] as usize));
+                    recipe
                 })
                 .collect();
+            if !unfitted.is_empty() || !approximated.is_empty() {
+                let loss = self.face_loss(run_idx, &name);
+                loss.unfitted.extend(unfitted);
+                loss.approximated.extend(approximated);
+            }
+            return recipes;
         }
 
         let paints = self.face_paints(run_idx, eff_slot, bake, &positions, &faces, &healed_labels);
@@ -1807,7 +2118,7 @@ impl Converter {
         extra.key = key;
         extra.hidden = hidden;
         extra.face_back_materials = paints.back;
-        vec![recipe_from_arrays(
+        let (recipe, lost, approx) = recipe_from_arrays(
             name,
             positions,
             faces,
@@ -1817,7 +2128,24 @@ impl Converter {
             base_material,
             tags,
             extra,
-        )]
+        );
+        if !lost.is_empty() || !approx.is_empty() {
+            let loss = self.face_loss(run_idx, &recipe.name);
+            loss.unfitted
+                .extend(lost.iter().map(|&i| healed_labels[i] as usize));
+            loss.approximated
+                .extend(approx.iter().map(|&i| healed_labels[i] as usize));
+        }
+        vec![recipe]
+    }
+
+    /// The record of what run `run_idx`'s faces lost, named `name` where
+    /// it is first needed.
+    fn face_loss(&mut self, run_idx: usize, name: &str) -> &mut FaceLoss {
+        self.face_losses.entry(run_idx).or_insert_with(|| FaceLoss {
+            name: name.to_string(),
+            ..FaceLoss::default()
+        })
     }
 
     /// Report a mesh whose faces the heal pass all removed, once per
@@ -2211,6 +2539,10 @@ impl Converter {
                 Some(w) => local.then(w),
                 None => local,
             };
+            if !transform_is_finite(&pose) {
+                self.unplaceable_placements.insert((None, im.pid));
+                continue;
+            }
             self.origin(im.pid, |pid| Origin::Image { pid });
             out.push(ImportNode::Instance {
                 def,
@@ -2460,7 +2792,20 @@ impl Converter {
         let on = |pl: &Plane, p: Point3, q: Point3| {
             pl.signed_distance(p).abs() <= ON && pl.signed_distance(q).abs() <= ON
         };
+        // The root list's hidden edges bounding no face are left out, as
+        // `free_edge_sketches` leaves them: Hew writes none into a drawing,
+        // so one here is the file's own, which a save back keeps.
+        let on_face = run.def_index.is_none().then(|| face_edges(mesh));
+        let mut hidden: Vec<(usize, usize)> = Vec::new();
         for (ei, e) in mesh.edges.iter().enumerate() {
+            if e.hidden
+                && on_face
+                    .as_ref()
+                    .is_some_and(|f| !f.contains(&(e.v0.min(e.v1), e.v0.max(e.v1))))
+            {
+                hidden.push((run_idx, ei));
+                continue;
+            }
             let (p, q) = (at(e.v0), at(e.v1));
             if e.material.is_some_and(|m| m != 0) || e.soft || e.smooth {
                 whole = false;
@@ -2489,6 +2834,7 @@ impl Converter {
                 chains.entry((si, c)).or_default().push(seg);
             }
         }
+        self.hidden_lines_left.extend(hidden);
         for (sk, layers) in out.iter_mut().zip(&layers) {
             if let (1, Some(&layer)) = (layers.len(), layers.first()) {
                 sk.tags = self.layer_tags(layer);
@@ -3264,6 +3610,21 @@ struct LoosePart<'a> {
     hidden: bool,
 }
 
+/// The edges that bound a face of `mesh`, by their ends' vertex indices
+/// (sorted).
+fn face_edges(mesh: &skpwright::Mesh) -> BTreeSet<(u32, u32)> {
+    let mut out = BTreeSet::new();
+    for f in &mesh.faces {
+        for ring in std::iter::once(&f.outer).chain(f.holes.iter()) {
+            for k in 0..ring.len() {
+                let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                out.insert((a.min(b), a.max(b)));
+            }
+        }
+    }
+    out
+}
+
 /// A loose mesh's faces by (layer, hidden): each connected piece (faces
 /// sharing a vertex) goes under its layer — `None` when its faces mix
 /// layers — and whether every one of its faces is hidden. `None` when the
@@ -3314,6 +3675,8 @@ fn loose_pieces(mesh: &skpwright::Mesh) -> Option<BTreeMap<(Option<u16>, bool), 
 
 /// Healed (or split-piece) parallel arrays -> a `MeshRecipe`, fitting the
 /// per-face affine UV frames from the corner UVs (same as dae-import).
+/// Beside it, the faces (by index) that had corner UVs no affine frame
+/// fits, which take the default placement.
 #[allow(clippy::too_many_arguments)]
 fn recipe_from_arrays(
     name: String,
@@ -3325,20 +3688,34 @@ fn recipe_from_arrays(
     base_material: u32,
     tags: Vec<Vec<String>>,
     extra: MeshExtra,
-) -> MeshRecipe {
+) -> (MeshRecipe, Vec<usize>, Vec<usize>) {
+    let mut unfitted = Vec::new();
+    let mut approximated = Vec::new();
     let face_uv_frames: Vec<Option<UvFrame>> = faces
         .iter()
         .zip(corner_uvs.iter())
-        .map(|(face, uvs)| {
+        .enumerate()
+        .map(|(i, (face, uvs))| {
             if uvs.len() == face.len() && uvs.len() >= 3 {
                 let corner_pos: Vec<Point3> = face.iter().map(|&vi| positions[vi]).collect();
-                fit_uv_frame(&corner_pos, uvs)
+                match fit_uv_frame_approx(&corner_pos, uvs) {
+                    Some((frame, residual)) => {
+                        if residual > UV_AFFINE_RESIDUAL_TOL {
+                            approximated.push(i);
+                        }
+                        Some(frame)
+                    }
+                    None => {
+                        unfitted.push(i);
+                        None
+                    }
+                }
             } else {
                 None
             }
         })
         .collect();
-    MeshRecipe {
+    let recipe = MeshRecipe {
         name,
         positions,
         faces,
@@ -3348,7 +3725,27 @@ fn recipe_from_arrays(
         base_material,
         tags,
         extra,
-    }
+    };
+    (recipe, unfitted, approximated)
+}
+
+fn point_is_finite(p: Point3) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+}
+
+fn transform_is_finite(t: &Transform) -> bool {
+    t.to_affine().iter().all(|v| v.is_finite())
+}
+
+/// Whether every value a [`CameraState`] takes from the file as it stands
+/// is a number. (The others are filtered where they are read.)
+fn camera_is_finite(c: &skpwright::Camera) -> bool {
+    c.eye_m
+        .iter()
+        .chain(&c.target_m)
+        .chain(&c.up)
+        .chain([&c.fov_deg])
+        .all(|v| v.is_finite())
 }
 
 /// The uniform scale of a similarity transform (rotation, reflection,
@@ -3531,7 +3928,10 @@ fn first_placements(tree: &[skpwright::Node]) -> BTreeMap<usize, Transform> {
     fn visit(nodes: &[skpwright::Node], out: &mut BTreeMap<usize, Transform>) {
         for n in nodes {
             if let Some(ri) = n.run {
-                out.entry(ri).or_insert_with(|| pose_of(&n.world));
+                let pose = pose_of(&n.world);
+                if transform_is_finite(&pose) {
+                    out.entry(ri).or_insert(pose);
+                }
             }
             visit(&n.children, out);
         }
@@ -3574,9 +3974,23 @@ fn world_guides(
     // Hide (at any level), as its world pose and the layers of the chain
     // of containers down to it, outermost first.
     let mut placements: BTreeMap<usize, Vec<(Transform, Vec<u16>)>> = BTreeMap::new();
+    // Only a definition that holds a guide has its placements kept.
+    let guided: BTreeSet<usize> = model
+        .guides
+        .iter()
+        .filter_map(|g| g.def_index)
+        .chain(
+            model
+                .geometry
+                .iter()
+                .filter(|r| !r.guide_points.is_empty())
+                .filter_map(|r| r.def_index),
+        )
+        .collect();
     fn visit(
         nodes: &[skpwright::Node],
         model: &skpwright::Model,
+        guided: &BTreeSet<usize>,
         chain: &mut Vec<u16>,
         out: &mut BTreeMap<usize, Vec<(Transform, Vec<u16>)>>,
     ) {
@@ -3585,16 +3999,20 @@ fn world_guides(
                 continue;
             }
             chain.push(n.layer);
-            if let Some(di) = n.run.and_then(|ri| model.geometry[ri].def_index) {
+            if let Some(di) = n
+                .run
+                .and_then(|ri| model.geometry[ri].def_index)
+                .filter(|di| guided.contains(di))
+            {
                 out.entry(di)
                     .or_default()
                     .push((pose_of(&n.world), chain.clone()));
             }
-            visit(&n.children, model, chain, out);
+            visit(&n.children, model, guided, chain, out);
             chain.pop();
         }
     }
-    visit(tree, model, &mut Vec::new(), &mut placements);
+    visit(tree, model, &guided, &mut Vec::new(), &mut placements);
     // A guide's tags: its own layer first (what SketchUp shows for it, and
     // what a save back writes), then each container's above it, so it
     // shows and hides with the layers the way SketchUp shows it scene by
@@ -3667,6 +4085,75 @@ fn world_guides(
     out
 }
 
+/// The section plane a document opened from `model` (a file as parsed)
+/// takes.
+pub fn saved_section(model: &skpwright::Model) -> Option<SectionPlaneState> {
+    // A model [`crate::import`] refuses opened no document to have one.
+    let shape = Shape::of(model);
+    if shape.too_large {
+        return None;
+    }
+    let planes = section_planes_world(model, &first_placements(&shape.scene(model)));
+    adopted_section(model, &planes)
+}
+
+/// The cut a scene shows: the first of its active planes that has a place.
+fn scene_cut(
+    scene: &skpwright::Scene,
+    planes: &BTreeMap<u32, SectionPlaneState>,
+) -> Option<SectionPlaneState> {
+    scene
+        .active_section_planes
+        .iter()
+        .find_map(|pid| planes.get(pid).copied())
+}
+
+fn saves_section(scene: &skpwright::Scene) -> bool {
+    scene
+        .saved
+        .has(skpwright::SceneProperties::ACTIVE_SECTION_PLANES)
+}
+
+/// The scene active at save time is the one whose camera the saved view
+/// repeats exactly; its section cut is what SketchUp showed, so the
+/// document adopts it (the hidden state already lives in the entities'
+/// and layers' own flags) — provided the scene saved the section-planes
+/// property at all; a scene that did not leaves the model's own cut in
+/// force. With no such scene the model's own state decides: the root
+/// entity list's active plane cuts (both containers record which plane
+/// that is), and failing that — a file with planes but none active, or
+/// the legacy byte-scan path, which resolves no ids — the first plane
+/// placed at the root arrives placed but not cutting, ready to switch
+/// on. Hew has one section plane, so planes inside definitions (which
+/// cut only their own contents) are not adopted.
+fn adopted_section(
+    model: &skpwright::Model,
+    planes: &BTreeMap<u32, SectionPlaneState>,
+) -> Option<SectionPlaneState> {
+    let saved_scene = model.camera.as_ref().and_then(|saved| {
+        model
+            .scenes
+            .iter()
+            .find(|s| s.camera.as_ref().is_some_and(|c| c == saved))
+    });
+    match saved_scene {
+        Some(s) if saves_section(s) => scene_cut(s, planes),
+        _ => {
+            let root = model.geometry.iter().find(|r| r.def_index.is_none())?;
+            root.active_section
+                .and_then(|pid| planes.get(&pid).copied())
+                .or_else(|| {
+                    root.sections.iter().find_map(|sp| {
+                        planes.get(&sp.pid).map(|s| SectionPlaneState {
+                            active: false,
+                            ..*s
+                        })
+                    })
+                })
+        }
+    }
+}
+
 /// Every section plane in the model, keyed by persistent id, as a world
 /// frame Hew section state (metres): the run's local plane carried through
 /// the world pose of the run's first placement (identity for the root
@@ -3675,12 +4162,13 @@ fn world_guides(
 /// A SketchUp plane's normal points at the side the cut keeps (a file's
 /// own scene thumbnails show that side drawn); a Hew cut's normal points
 /// at the side it removes, so the normal turns over.
-fn section_planes_world(
+///
+/// A definition's planes take the pose `first_pose` gives its run (by index
+/// in `model.geometry`); a run it does not name has no place.
+pub fn section_planes_world(
     model: &skpwright::Model,
-    tree: &[skpwright::Node],
+    first_pose: &BTreeMap<usize, Transform>,
 ) -> BTreeMap<u32, SectionPlaneState> {
-    let first_pose = first_placements(tree);
-
     let mut out = BTreeMap::new();
     for (ri, run) in model.geometry.iter().enumerate() {
         let is_root = run.def_index.is_none();
@@ -3694,6 +4182,9 @@ fn section_planes_world(
         };
         for sp in &run.sections {
             let [a, b, c, d] = sp.plane;
+            if !sp.plane.iter().all(|v| v.is_finite()) {
+                continue;
+            }
             let n_local = Vec3::new(a, b, c);
             // A point on the plane: -D · n (inches -> metres).
             let p_local = Point3::new(
@@ -3712,14 +4203,15 @@ fn section_planes_world(
             let Ok(world_plane) = pose.apply_plane_keeping_side(&local_plane) else {
                 continue;
             };
-            out.insert(
-                sp.pid,
-                SectionPlaneState {
-                    origin: pose.apply_point(p_local),
-                    normal: -world_plane.normal(),
-                    active: true,
-                },
-            );
+            let state = SectionPlaneState {
+                origin: pose.apply_point(p_local),
+                normal: -world_plane.normal(),
+                active: true,
+            };
+            if !point_is_finite(state.origin) || !point_is_finite(Point3::ORIGIN + state.normal) {
+                continue;
+            }
+            out.insert(sp.pid, state);
         }
     }
     out
@@ -3776,6 +4268,65 @@ fn dimension_override(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Twelve definitions that all place each other (a model the writer
+    /// will not write, so built in memory): past the work budget the
+    /// repeats are left out as the walk meets them, with one warning, and
+    /// the model converts; it is not refused.
+    #[test]
+    fn definitions_all_placing_each_other_convert_with_one_warning() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/box-component-two-instances.skp");
+        let mut m = skpwright::Model::parse(&std::fs::read(path).unwrap()).unwrap();
+        let d = m
+            .geometry
+            .iter()
+            .find_map(|r| r.placed.first())
+            .unwrap()
+            .defref;
+        let from = m
+            .geometry
+            .iter()
+            .position(|r| r.def_index == Some(d as usize))
+            .unwrap();
+        let ids: Vec<u32> = (1000..1012).collect();
+        for &id in &ids {
+            let mut run = m.geometry[from].clone();
+            run.mesh = Default::default();
+            run.def_index = Some(id as usize);
+            run.placed = ids
+                .iter()
+                .filter(|&&o| o != id)
+                .enumerate()
+                .map(|(k, &o)| skpwright::PlacedInstance {
+                    pid: 6_000_000 + id * 100 + k as u32,
+                    defref: o,
+                    transform: [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                    ..skpwright::PlacedInstance::default()
+                })
+                .collect();
+            m.geometry.push(run);
+            let mut def = m.definitions[0].clone();
+            def.name = format!("K{id}");
+            def.guid = String::new();
+            def.map_index = Some(id as usize);
+            m.definitions.push(def);
+            m.definition_links.push((id, m.definitions.len() - 1));
+        }
+        m.geometry[from].placed.push(skpwright::PlacedInstance {
+            pid: 5_000_000,
+            defref: ids[0],
+            transform: [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            ..skpwright::PlacedInstance::default()
+        });
+        let out = convert(Rc::new(m));
+        let w: Vec<_> = out
+            .warnings
+            .iter()
+            .filter(|w| w.contains("work budget"))
+            .collect();
+        assert_eq!(w.len(), 1, "{:?}", out.warnings);
+    }
+
     /// The pre-mirror-fix construction (axes mapped as vectors, then
     /// crossed), kept to pin that an identity frame gives bit-identical
     /// results.

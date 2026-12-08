@@ -80,10 +80,11 @@ impl MatTable {
                         Some(bytes) if !bytes.is_empty() => {
                             let format = sniff_format(bytes);
                             // Tile size: applied size is inches; Texture wants
-                            // meters. Non-positive/absent -> 1 m tiles (the
-                            // per-face UV frames carry the real mapping).
+                            // meters. Absent, or no size a tile can have ->
+                            // 1 m tiles (the per-face UV frames carry the real
+                            // mapping).
                             let world_size = match size_in {
-                                Some((w, h)) if *w > 0.0 && *h > 0.0 => {
+                                Some((w, h)) if is_tile_size(*w, *h) => {
                                     [w / skpwright::INCH, h / skpwright::INCH]
                                 }
                                 _ => [1.0, 1.0],
@@ -156,7 +157,7 @@ impl MatTable {
             .get(dense as usize)
             .copied()
             .flatten()
-            .filter(|&(w, h)| w > 0.0 && h > 0.0)
+            .filter(|&(w, h)| is_tile_size(w, h))
     }
 
     /// Whether the linked material carries an image texture.
@@ -168,6 +169,11 @@ impl MatTable {
                 .get(dense as usize)
                 .is_some_and(|m| m.texture.is_some())
     }
+}
+
+/// Whether a texture can be applied at `w` by `h`: both finite and positive.
+fn is_tile_size(w: f64, h: f64) -> bool {
+    w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0
 }
 
 /// The physically based properties Hew interprets, or `None` when they are

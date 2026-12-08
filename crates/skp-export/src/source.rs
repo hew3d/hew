@@ -52,6 +52,19 @@ pub struct SkpSource {
     /// counts as content the document never took
     /// ([`skp_import::has_root_content`]). Meaningless for other files.
     pub root_drawing: bool,
+    /// Material stable id -> the file material record it stands for.
+    pub materials: BTreeMap<u64, MaterialSource>,
+}
+
+/// The file material record a document material stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaterialSource {
+    /// The identity ([`geometry_hash`] knows a painted face by it) the
+    /// document's material had: unchanged geometry the file holds is
+    /// painted with the record of the material that has this identity.
+    pub identity: u64,
+    /// The record's name.
+    pub record: String,
 }
 
 /// Where one annotation came from, and its content then.
@@ -77,6 +90,72 @@ pub struct NodeSource {
     pub geometry: u64,
     /// The whole node's hash ([`node_hash`]).
     pub node: u64,
+    /// The pids of the file's group placements from the root down to the
+    /// node's own placement, last: where in the file the node was read
+    /// from or last written. A member of one copy of a group definition
+    /// placed several times is told apart from the other copies' by it,
+    /// wherever the node has moved in the document since. Empty when not
+    /// known (a node with no placement of its own, or an older blob).
+    pub path: Vec<u32>,
+}
+
+/// The file path ([`NodeSource::path`]) of each node in `nodes` with a
+/// placement of its own, from the document tree as it stands: the
+/// placements of its ancestor groups as `nodes` records them, then its
+/// own. Ancestors with no placement recorded are left out.
+pub(crate) fn record_paths(doc: &Document, nodes: &mut BTreeMap<u64, NodeSource>) {
+    let mut entities: BTreeMap<u64, NodeId> = BTreeMap::new();
+    for (e, sid) in doc.sids() {
+        let node = match e {
+            EntityRef::Object(id) => NodeId::Object(*id),
+            EntityRef::Group(id) => NodeId::Group(*id),
+            EntityRef::Instance(id) => NodeId::Instance(*id),
+            _ => continue,
+        };
+        entities.entry(sid).or_insert(node);
+    }
+    let paths: Vec<(u64, Vec<u32>)> = nodes
+        .iter()
+        .filter_map(|(&sid, ns)| {
+            let pid = match ns.origin {
+                Origin::GroupGeometry { pid }
+                | Origin::Group { pid }
+                | Origin::Instance { pid } => pid,
+                _ => return None,
+            };
+            let node = *entities.get(&sid)?;
+            Some((sid, placement_path(doc, node, pid, |s| nodes.get(&s))))
+        })
+        .collect();
+    for (sid, path) in paths {
+        if let Some(ns) = nodes.get_mut(&sid) {
+            ns.path = path;
+        }
+    }
+}
+
+/// The pids of the group placements `node`'s document ancestors stand for
+/// (as `source_of` gives their records), outermost first, then `pid`.
+pub(crate) fn placement_path<'a>(
+    doc: &Document,
+    node: NodeId,
+    pid: u32,
+    source_of: impl Fn(u64) -> Option<&'a NodeSource>,
+) -> Vec<u32> {
+    let mut path = vec![pid];
+    let mut at = doc.node_parent(node);
+    while let Some(g) = at {
+        if let Some(Origin::Group { pid: up }) = doc
+            .sid_of(&EntityRef::Group(g))
+            .and_then(&source_of)
+            .map(|n| n.origin)
+            && path.first() != Some(&up)
+        {
+            path.insert(0, up);
+        }
+        at = doc.node_parent(NodeId::Group(g));
+    }
+    path
 }
 
 /// Where one definition came from (a material variant of a file
@@ -85,6 +164,11 @@ pub struct NodeSource {
 pub struct DefSource {
     /// The file definition's name (unique among SketchUp components).
     pub name: String,
+    /// Its place among the file's component definitions of that name, in
+    /// file order: what tells apart namesakes another writer left. `None`
+    /// when not known (an older blob): then only a name no other component
+    /// definition has identifies the definition.
+    pub nth: Option<usize>,
     /// The paint its placements passed down.
     pub slot: u16,
     /// [`def_hash`].
@@ -156,12 +240,14 @@ impl SkpSource {
                             _ => 0,
                         },
                         node: node_hash(doc, node),
+                        path: Vec::new(),
                     },
                 );
             }
         }
+        record_paths(doc, &mut nodes);
         let mut defs = BTreeMap::new();
-        for (recipe, name, slot) in &provenance.defs {
+        for (recipe, name, nth, slot) in &provenance.defs {
             let Some(Some(cid)) = report.defs.get(*recipe) else {
                 continue;
             };
@@ -170,6 +256,7 @@ impl SkpSource {
                     sid,
                     DefSource {
                         name: name.clone(),
+                        nth: Some(*nth),
                         slot: *slot,
                         hash: def_hash(doc, *cid),
                     },
@@ -219,6 +306,19 @@ impl SkpSource {
             ix.iter()
                 .all(|&i| report.sketches.get(i).is_some_and(Option::is_some))
         });
+        let materials = doc
+            .material_ids()
+            .into_iter()
+            .filter_map(|id| {
+                Some((
+                    doc.sid_of(&EntityRef::Material(id))?,
+                    MaterialSource {
+                        identity: material_hash(doc, Some(id)),
+                        record: doc.material(id)?.name.clone(),
+                    },
+                ))
+            })
+            .collect();
         SkpSource {
             bytes,
             nodes,
@@ -230,6 +330,7 @@ impl SkpSource {
             scenes,
             loose_sketches,
             root_drawing,
+            materials,
         }
     }
 
@@ -241,13 +342,21 @@ impl SkpSource {
             .iter()
             .map(|(sid, n)| {
                 let (kind, a, b) = origin_parts(n.origin);
-                serde_json::json!([sid, kind, a, b, n.geometry.to_string(), n.node.to_string()])
+                serde_json::json!([
+                    sid,
+                    kind,
+                    a,
+                    b,
+                    n.geometry.to_string(),
+                    n.node.to_string(),
+                    n.path
+                ])
             })
             .collect();
         let defs: Vec<serde_json::Value> = self
             .defs
             .iter()
-            .map(|(sid, d)| serde_json::json!([sid, d.name, d.slot, d.hash.to_string()]))
+            .map(|(sid, d)| serde_json::json!([sid, d.name, d.slot, d.hash.to_string(), d.nth]))
             .collect();
         let annotations: Vec<serde_json::Value> = self
             .annotations
@@ -272,7 +381,13 @@ impl SkpSource {
             .iter()
             .map(|(sid, hash)| serde_json::json!([sid, hash.to_string()]))
             .collect();
+        let materials: Vec<serde_json::Value> = self
+            .materials
+            .iter()
+            .map(|(sid, m)| serde_json::json!([sid, m.identity.to_string(), m.record]))
+            .collect();
         let json = serde_json::json!({
+            "materials": materials,
             "nodes": nodes,
             "defs": defs,
             "loose": self.loose,
@@ -312,6 +427,14 @@ impl SkpSource {
                     origin,
                     geometry: num(n.get(4)?)?,
                     node: num(n.get(5)?)?,
+                    // Absent from a blob written before paths were kept.
+                    path: match n.get(6).and_then(|p| p.as_array()) {
+                        Some(p) => p
+                            .iter()
+                            .map(|x| u32::try_from(num(x)?).ok())
+                            .collect::<Option<_>>()?,
+                        None => Vec::new(),
+                    },
                 },
             );
         }
@@ -324,6 +447,12 @@ impl SkpSource {
                     name: d.get(1)?.as_str()?.to_string(),
                     slot: u16::try_from(num(d.get(2)?)?).ok()?,
                     hash: num(d.get(3)?)?,
+                    // Absent (or null) in a blob written before namesakes
+                    // were told apart.
+                    nth: match d.get(4) {
+                        None | Some(serde_json::Value::Null) => None,
+                        Some(n) => Some(usize::try_from(num(n)?).ok()?),
+                    },
                 },
             );
         }
@@ -383,7 +512,25 @@ impl SkpSource {
             let l = l.as_array()?;
             loose_sketches.insert(num(l.first()?)?, num(l.get(1)?)?);
         }
+        let mut materials = BTreeMap::new();
+        // Absent from a blob written before materials were tracked.
+        for m in v
+            .get("materials")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let m = m.as_array()?;
+            materials.insert(
+                num(m.first()?)?,
+                MaterialSource {
+                    identity: num(m.get(1)?)?,
+                    record: m.get(2)?.as_str()?.to_string(),
+                },
+            );
+        }
         Some(SkpSource {
+            materials,
             bytes,
             nodes,
             defs,
@@ -494,7 +641,7 @@ impl Fnv {
 /// A material by identity, not content: a save maps the document's
 /// materials onto the file's by name and writes their colors there, so a
 /// recolored material is not a change to the geometry painted with it.
-fn material_hash(doc: &Document, m: Option<kernel::MaterialId>) -> u64 {
+pub(crate) fn material_hash(doc: &Document, m: Option<kernel::MaterialId>) -> u64 {
     let mut h = Fnv::new();
     match m.and_then(|id| doc.materials().get(id).map(|mat| (id, mat))) {
         Some((id, mat)) => {
@@ -898,6 +1045,7 @@ mod tests {
                 origin: Origin::GroupGeometry { pid: 42 },
                 geometry: u64::MAX - 3,
                 node: 99,
+                path: vec![90000, 7, 42],
             },
         );
         nodes.insert(
@@ -906,6 +1054,7 @@ mod tests {
                 origin: Origin::Loose,
                 geometry: 1,
                 node: 2,
+                path: Vec::new(),
             },
         );
         let mut defs = BTreeMap::new();
@@ -913,6 +1062,7 @@ mod tests {
             9,
             DefSource {
                 name: "Chair".into(),
+                nth: Some(1),
                 slot: 3,
                 hash: u64::MAX,
             },
@@ -939,6 +1089,14 @@ mod tests {
             scenes: [(11u64, 2usize), (12, 0)].into(),
             loose_sketches: [(9u64, 77u64)].into(),
             root_drawing: true,
+            materials: [(
+                13u64,
+                MaterialSource {
+                    identity: u64::MAX - 1,
+                    record: "Brick#1".into(),
+                },
+            )]
+            .into(),
         };
         let back = SkpSource::from_blob(&s.to_blob()).expect("reads");
         assert_eq!(back.bytes, s.bytes);
@@ -948,6 +1106,7 @@ mod tests {
         assert_eq!(back.scenes, s.scenes);
         assert_eq!(back.loose_sketches, s.loose_sketches);
         assert_eq!(back.root_drawing, s.root_drawing);
+        assert_eq!(back.materials, s.materials);
         assert_eq!(back.annotations, s.annotations);
         assert_eq!(back.unread, s.unread);
         assert_eq!(back.loose, 1);
