@@ -42,6 +42,15 @@ jobs:
           PROPTEST_CASES: ${{ inputs.cases || '20000' }}
         run: 'cargo test -p kernel --test all session_fuzz::'
 
+      # Random strings through both Noto faces (crates/pdfwrite/tests/shape_property.rs):
+      # no panic, the build succeeds, the CID and ToUnicode invariants hold.
+      # A failure names its seed; rerun with HEW_PDF_PROPERTY_SEED=<seed>
+      # HEW_PDF_PROPERTY_CASES=1.
+      - name: PDF text shaping property test
+        env:
+          HEW_PDF_PROPERTY_CASES: ${{ inputs.cases || '20000' }}
+        run: cargo test -p pdfwrite --test shape_property
+
       - name: Keep the failing seed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

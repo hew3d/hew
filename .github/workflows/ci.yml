@@ -310,10 +310,17 @@ jobs:
           node app/scripts/check-viewer-bundle.mjs --no-budgets
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
+      # app/e2e/pdf-fonts.spec.ts rasterizes the saved PDFs with pdftoppm.
+      - name: Install poppler (PDF render check)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
 
       - name: Web E2E smoke (chromium, ${{ matrix.build }} build, shard ${{ matrix.shard }}/4)
         env:
           CI: '1'
+          # The PDF render check is required here, not skipped without poppler.
+          HEW_REQUIRE_PDF_ORACLE: '1'
           HEW_PREVIEW: ${{ matrix.build == 'preview' && '1' || '0' }}
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report.json
         run: |
