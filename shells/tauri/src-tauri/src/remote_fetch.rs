@@ -162,10 +162,7 @@ pub(crate) async fn fetch_bytes(
     // Same idempotent provider install as report_client.rs. No cookie
     // store (the `cookies` feature is off), and redirects are followed by
     // hand below so every hop is checked and no referer is added.
-    // rustls 0.23.48 deprecates the ring provider for lacking post-quantum
-    // key exchange; the PQ-capable one needs aws-lc-rs, a dependency change.
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let builder = reqwest::Client::builder()
         .connect_timeout(opts.connect_timeout)
         .redirect(reqwest::redirect::Policy::none())
@@ -1022,10 +1019,7 @@ mod tests {
         ));
         std::fs::write(&ca_path, ca_pem).unwrap();
         let certs = vec![leaf];
-        // rustls 0.23.48 deprecates the ring provider for lacking post-quantum
-        // key exchange; the PQ-capable one needs aws-lc-rs, a dependency change.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let config = Arc::new(
             rustls::ServerConfig::builder()
                 .with_no_client_auth()

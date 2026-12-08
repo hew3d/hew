@@ -264,10 +264,7 @@ pub(crate) fn is_upload_token(token: &str) -> bool {
 pub(crate) fn build_client() -> reqwest::Client {
     // Same idempotent provider install as relay_client.rs — see its doc
     // comment for why this can't just rely on rustls's own default.
-    // rustls 0.23.48 deprecates the ring provider for lacking post-quantum
-    // key exchange; the PQ-capable one needs aws-lc-rs, a dependency change.
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)

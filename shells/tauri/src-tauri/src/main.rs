@@ -3790,6 +3790,11 @@ fn print_cli_output(text: &str) {
 }
 
 fn main() {
+    // One TLS provider for the whole process, installed before anything can
+    // reach the network: the updater installs its own ring provider when none
+    // is set, which would leave every connection without post-quantum key
+    // exchange.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // `--version` / `--help` answer before any window or webview exists, so
     // they work with no display and never reach a running copy through the
     // single-instance plugin.

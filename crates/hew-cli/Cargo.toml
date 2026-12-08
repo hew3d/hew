@@ -51,7 +51,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 # reqwest is built with `rustls-no-provider`, so one crypto provider is
 # compiled in and installed by `catalog::HttpFetcher::new`. Same version and
 # features as shells/tauri/src-tauri.
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 # OS randomness for minting a document id on save (HEW_FILE_FORMAT.md §2
 # `document_id`): the same version `hew-relay` already uses, so the lock
 # gains no new crate.

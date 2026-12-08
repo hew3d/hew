@@ -56,13 +56,13 @@ tauri-plugin-opener = "~2.7.3"
 # `tauri-plugin-http` calls from the webview — no arbitrary-URL network
 # capability exists in the webview at all, and TLS goes through the
 # platform verifier so a homelab CA trusted in the OS keychain works. This
-# is exactly the stack `tauri-plugin-updater` already uses (reqwest 0.13
-# with `rustls-no-provider` + a crate-level `rustls` with the `ring`
-# provider), so it adds no new crates to the build; the direct `rustls`
-# dependency keeps exactly one crypto provider compiled in for
+# is the stack `tauri-plugin-updater` uses (reqwest 0.13 with
+# `rustls-no-provider`), with the aws-lc-rs provider for post-quantum key
+# exchange. `main` installs it before the updater can install its own ring
+# provider; the direct `rustls` dependency keeps a provider compiled in for
 # `--no-default-features` (updater-less) builds too.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "system-proxy"] }
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 url = "2"
 # System font enumeration for the 3D Text font picker (docs/design/3d-text.md's
 # font section) — pure Rust, MIT-licensed, no system font-library linking.
