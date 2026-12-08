@@ -2702,6 +2702,11 @@ enum DocAction {
         /// frozen definition is never opened, no lock is taken while one
         /// is open, and an inner close moves locks onto its own definition.
         hoisted_locks: Vec<NodeId>,
+        /// Each object, as it stood in the session, whose blend records
+        /// the close's unbake dropped: a reflecting pose turns faces over,
+        /// which a record does not follow, and re-baking cannot bring the
+        /// record back. Undo puts each back verbatim after re-baking.
+        record_drops: Vec<(ObjectId, Object)>,
     },
     /// `open_group_session` applied the ungroup posture to a top-level
     /// group for an editing session (docs/design/group-session.md):
@@ -26342,6 +26347,7 @@ impl Document {
         let prev_members = self.components[session.component].members.clone();
         let mut folded_objects: Vec<ObjectId> = Vec::new();
         let mut folded_sketches: Vec<SketchId> = Vec::new();
+        let mut record_drops: Vec<(ObjectId, Object)> = Vec::new();
 
         // Original members: restore (untouched, verbatim) or unbake (touched),
         // either way retargeting to `Definition`; a member DELETED (hidden)
@@ -26362,6 +26368,12 @@ impl Document {
             // dirty marker with it. Snapshot-or-dirty therefore under-counts
             // exactly this case; the no-snapshot rule closes it: unbake.
             if dirty_objects.contains(&m) || !session.pristine_objects.contains_key(&m) {
+                if self.objects[m]
+                    .object
+                    .session_pose_drops_records(&session.pose_inv)
+                {
+                    record_drops.push((m, self.objects[m].object.clone()));
+                }
                 // Checked by `close_explode_session` before anything moved.
                 self.objects[m].object.apply_session_pose(&session.pose_inv);
             } else {
@@ -26509,6 +26521,12 @@ impl Document {
                 .is_some_and(|r| !r.hidden && r.is_world());
             if !is_new_world_member {
                 continue;
+            }
+            if self.objects[o]
+                .object
+                .session_pose_drops_records(&session.pose_inv)
+            {
+                record_drops.push((o, self.objects[o].object.clone()));
             }
             self.objects[o].object.apply_session_pose(&session.pose_inv);
             let parent = self.objects[o].group_parent();
@@ -26793,6 +26811,7 @@ impl Document {
             emptied_parent_members,
             reanchored,
             hoisted_locks,
+            record_drops,
         };
 
         (change, action)
@@ -32230,6 +32249,7 @@ impl Document {
                 ref emptied_parent_members,
                 ref reanchored,
                 ref hoisted_locks,
+                ref record_drops,
             } => {
                 // Re-opens the session (docs/design/explode-session-
                 // prototype.md): un-delete an emptied definition (and the
@@ -32325,6 +32345,12 @@ impl Document {
                     surfaced_groups.clone(),
                     surfaced_instances.iter().map(|&(i, _)| i).collect(),
                 );
+                // The objects whose records the close's unbake dropped come
+                // back as they stood in the session: the re-bake above
+                // gives them their shape, but not the records.
+                for (o, obj) in record_drops {
+                    self.objects[*o].object = obj.clone();
+                }
                 session.undo_len_at_open = undo_len_at_open;
                 // The reconstructed session must inherit the ORIGINAL open's
                 // pristine snapshots, not the ones `bake_explode_session`

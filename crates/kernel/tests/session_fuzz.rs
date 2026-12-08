@@ -4387,3 +4387,90 @@ fn deleting_a_newer_set_frees_a_shared_shape_it_no_longer_holds() {
     )
     .unwrap();
 }
+
+/// The `blend_sides` of every object a save writes, in manifest order.
+fn saved_blend_sides(doc: &Document) -> Vec<serde_json::Value> {
+    let saved = Saved::of(doc);
+    saved
+        .manifest
+        .get("objects")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| r.get("blend_sides").cloned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Nightly fuzz: a chamfer made inside a session on a mirrored placement
+/// loses its blend record when the close unbakes it through the
+/// reflection (a record does not follow faces turned over). Undoing the
+/// close re-bakes the definition's copy, which no longer has the record,
+/// so the session came back without the chamfer's sides.
+#[test]
+fn undoing_a_mirrored_session_close_brings_back_the_blend_records() {
+    let mut doc = Document::new();
+    doc.set_torture_mode(true);
+    let b = add_box(&mut doc, 0.0);
+    let (_comp, inst, _) = doc.make_component(&[NodeId::Object(b)]).expect("component");
+    let mirror = Transform::reflection(Point3::new(1.5, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0))
+        .expect("unit normal");
+    doc.transform_instance(inst, &mirror).expect("mirror");
+    doc.open_explode_session(inst).expect("open");
+    let member = doc.visible_object_ids()[0];
+    let chamfer = blend_ops::UnevenChamfer {
+        pick: 0,
+        size_frac: 0.05,
+        ratio: 0.3,
+        flip: false,
+        side: 0,
+        logical: false,
+    };
+    blend_ops::apply_uneven_chamfer(&mut doc, member, &chamfer).expect("chamfer");
+    let inside = saved_blend_sides(&doc);
+    assert!(!inside.is_empty(), "the uneven chamfer records its sides");
+
+    doc.close_innermost_session().expect("close");
+    doc.undo().expect("undo the close");
+    assert_eq!(saved_blend_sides(&doc), inside, "undo of the close");
+
+    doc.redo().expect("redo the close");
+    doc.undo().expect("undo the close again");
+    assert_eq!(saved_blend_sides(&doc), inside, "undo after a redo");
+}
+
+/// The nightly fuzz's minimal input for the same defect.
+#[test]
+fn mirrored_session_chamfer_survives_the_close_round_trip() {
+    let ops = vec![
+        Op::Duplicate { sel: 0 },
+        Op::DuplicateLinked {
+            sel: 9405185347604556722,
+        },
+        Op::TransformMixed {
+            a: 5610050136556446628,
+            b: 0,
+            g: 0,
+            h: 0,
+            mask: 9,
+            how: 3,
+            stale: false,
+        },
+        Op::OpenComponentSession {
+            sel: 15750007592814096480,
+        },
+        Op::ChamferUneven {
+            sel: 8344595288147526437,
+            chamfer: blend_ops::UnevenChamfer {
+                pick: 0,
+                size_frac: 0.05,
+                ratio: 0.3,
+                flip: false,
+                side: 0,
+                logical: false,
+            },
+        },
+    ];
+    run_case(4, ops).unwrap();
+}

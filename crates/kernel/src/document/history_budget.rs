@@ -134,6 +134,12 @@ impl Tally {
                 bytes += objects.iter().map(|(_, o)| self.object(o)).sum::<usize>();
                 bytes += sketches.iter().map(|(_, s)| self.sketch(s)).sum::<usize>();
             }
+            DocAction::SessionClosed { record_drops, .. } => {
+                bytes += record_drops
+                    .iter()
+                    .map(|(_, o)| self.object(o))
+                    .sum::<usize>();
+            }
             DocAction::TransformSketch { prior, .. }
             | DocAction::TransformSketchIsland { prior, .. } => bytes += self.sketch(prior),
             DocAction::RearrangedSketchVertex { before, after, .. }

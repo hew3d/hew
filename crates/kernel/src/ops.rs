@@ -1388,6 +1388,18 @@ impl Object {
         self.check_invariants();
     }
 
+    /// Whether [`Object::apply_session_pose`] through `pose` drops this
+    /// object's blend records: it has some, and `pose` reflects, which the
+    /// records do not follow. Baking back through the inverse does not
+    /// bring them back, so whoever must restore the object keeps a copy.
+    pub(crate) fn session_pose_drops_records(&self, pose: &Transform) -> bool {
+        !self.blend_records.is_empty()
+            && pose
+                .similarity_scale()
+                .filter(|_| pose.determinant() > 0.0)
+                .is_none()
+    }
+
     /// Rewrites every material reference — each face's own and the
     /// object-level base — through `f`, in place. This is the palette remap
     /// of a cross-document copy (a library insert/extract,
