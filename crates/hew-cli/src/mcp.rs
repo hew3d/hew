@@ -115,6 +115,23 @@ impl JsonRpcErr {
         }
     }
 
+    /// The answer to a `hew_query` name the registry does not hold: the
+    /// dispatcher's own unknown-method answer. A `hew.api.` name is the
+    /// SDK's spelling of a method, so the answer also gives the name
+    /// the dispatcher knows.
+    fn unknown_method(method: &str) -> JsonRpcErr {
+        let message = match method.strip_prefix("hew.api.") {
+            Some(rest) => format!(
+                "unknown method \"{method}\": \"{method}\" is the SDK's spelling; the method is \"hew.{rest}\""
+            ),
+            None => format!("unknown method \"{method}\""),
+        };
+        JsonRpcErr {
+            code: -32601,
+            message,
+        }
+    }
+
     fn invalid_params(message: impl Into<String>) -> JsonRpcErr {
         JsonRpcErr {
             code: -32602,
@@ -610,6 +627,14 @@ impl McpServer {
                     })
                     .unwrap_or(false);
                 if !admitted {
+                    // A name the registry does not hold and the preview wall
+                    // does not mark is unknown; a marked one keeps the
+                    // wall's refusal below.
+                    if self.registry.get(method).is_none()
+                        && api::preview::command_allowed(method).is_ok()
+                    {
+                        return Err(JsonRpcErr::unknown_method(method));
+                    }
                     return Err(JsonRpcErr::invalid_params(format!(
                         "hew_query only accepts read-only commands (and hew.view.snapshot, hew.view.line_drawing, hew.history.status); \"{method}\" is not one (use hew_transact)"
                     )));
@@ -2070,7 +2095,14 @@ mod tests {
             "hew_query",
             json!({ "method": "hew.no.such.command" }),
         );
-        assert_eq!(got["error"]["code"], -32602, "{got}");
+        assert_eq!(got["error"]["code"], -32601, "{got}");
+        assert!(
+            got["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("unknown method"),
+            "{got}"
+        );
     }
 
     /// A dry run and the compute commands are reachable, and said to be:
