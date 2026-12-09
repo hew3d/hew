@@ -31,7 +31,7 @@ export const PSEUDO_LOCALE = 'pseudo-LOCALE'
 export const SHIPPED_LOCALES = ['en', 'de', 'ar'] as const
 
 /** Every locale with a catalog under `app/src/locales/`. */
-export const ALL_LOCALES = ['en', 'de', 'ar', 'ja', PSEUDO_LOCALE] as const
+export const ALL_LOCALES = ['en', 'de', 'ar', 'ja', 'ru', PSEUDO_LOCALE] as const
 
 export type ShippedLocale = (typeof SHIPPED_LOCALES)[number]
 export type Locale = (typeof ALL_LOCALES)[number]
@@ -47,6 +47,7 @@ export const LOCALE_NAMES: Record<Locale, string> = {
   de: 'Deutsch',
   ar: 'العربية',
   ja: '日本語',
+  ru: 'Русский',
   [PSEUDO_LOCALE]: 'Pseudo (debug)',
 }
 /* oxlint-enable lingui/no-unlocalized-strings */
