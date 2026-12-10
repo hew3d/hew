@@ -343,9 +343,8 @@ test('step 20: a new empty document with Labels alone reads "No pages" and "Noth
   await expectNoRefusalToast(page, info)
 })
 
-/** Step 21: production build, no plugin rows. Runs only in the production-shape lane, where the plugin cannot be installed. */
-test('step 21: in a production build the Print dialog has no plugin rows', async ({ page }, info: TestInfo) => {
-  test.skip(!isProductionShape, 'step 21 is the production-shape lane: the preview lane installs the plugin instead')
+/** Step 21: with no plugin installed (every production build, and a preview one that has not installed it), the Print dialog has no plugin rows. Runs in both lanes. */
+test('step 21: with no plugin installed the Print dialog has no plugin rows', async ({ page }, info: TestInfo) => {
   await page.goto('/')
   await page.waitForFunction(() => (window as unknown as { __hew_test?: { isReady(): boolean } }).__hew_test?.isReady() === true, null, { timeout: 90_000 })
   await watchToasts(page)
