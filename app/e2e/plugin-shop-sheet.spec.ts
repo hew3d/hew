@@ -185,14 +185,14 @@ test('steps 33-35: a tap on the tapped row counts, the sheet follows detents acr
   await shop.setViewportSize({ width: 844, height: 390 })
   await expect(sheet).toBeVisible()
   await expect(shop.getByTestId('shop-dock').first()).toBeVisible().catch(() => undefined)
-  await shop.screenshot({ path: '/Users/kurt/Source/github/hew-m5/docs/design/_local/m5-shots/w8b-shop-sheet-landscape.png' })
+  await shop.screenshot({ path: info.outputPath('w8b-shop-sheet-landscape.png') })
 
   // Step 35: close: the Parts sheet is back.
   await shop.setViewportSize({ width: 390, height: 844 })
   await shop.getByRole('button', { name: 'Close list' }).tap()
   await expect(sheet).toBeHidden()
   await expect(shop.getByTestId('parts-sheet')).toBeVisible()
-  await shop.screenshot({ path: '/Users/kurt/Source/github/hew-m5/docs/design/_local/m5-shots/w8b-parts-sheet-back.png' })
+  await shop.screenshot({ path: info.outputPath('w8b-parts-sheet-back.png') })
   await expectNoRefusalToast(shop, info)
 })
 
