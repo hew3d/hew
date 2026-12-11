@@ -5,6 +5,8 @@
  * the Tab radius/diameter toggle, and the degenerate-offset refusal.
  */
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { DimensionTool, PREVIEW_COLOR } from './DimensionTool'
 import type { Snap } from './types'
@@ -1854,5 +1856,78 @@ describe('DimensionTool — dimension-row alignment snap (SketchUp parity, maint
       number, bigint, Float64Array, number, bigint, Float64Array, Float64Array,
     ]
     expect(offset[1]).toBeCloseTo(0.01, 9) // natural offset, not snapped
+  })
+})
+
+describe('DimensionTool — picks closer than the making tolerance are screened by the tool itself (ledger: degenerate_annotation)', () => {
+  // World units are meters; tol::MAKING = 1e-5 m = 0.01 mm. Two picks closer
+  // than that are the same point as far as a person is concerned, so the
+  // tool ignores the second one on its own screen (no kernel call, no toast)
+  // and the kernel's DegenerateAnnotation is never reachable from here.
+  const MM = 1e-3
+  const RIM_0: Snap = { x: 2, y: 0, z: 0, kind: 'on-edge', elementKind: 'sketch-edge', sketch: 11n, element: 3n }
+
+  function rimAt(arcLength: number): Snap {
+    const theta = arcLength / 2 // circle radius is 2 in the fake scene
+    return { x: 2 * Math.cos(theta), y: 2 * Math.sin(theta), z: 0, kind: 'on-edge', elementKind: 'sketch-edge', sketch: 11n, element: 3n }
+  }
+
+  it('linear: a second pick 0.005 mm from the first is ignored; the gesture stays at the second-point stage', () => {
+    const { scene, linearCalls } = makeWasmScene()
+    const { tool, onToast, onCreated } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    const before = tool.statusHint()
+    tool.onPointerDown(makeSnap({ x: 0.005 * MM, y: 0, z: 0 }), RAY)
+    expect(tool.statusHint()).toBe(before)
+    expect(tool.statusHint()).toMatch(/second point/i)
+    expect(tool.statusHint()).not.toMatch(/drag/i)
+    expect(linearCalls.length).toBe(0)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('linear: a second pick 0.02 mm from the first still starts the offset drag and commits', () => {
+    const { scene, linearCalls } = makeWasmScene()
+    const { tool, onToast, onCreated } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 0.02 * MM, y: 0, z: 0 }), RAY)
+    expect(tool.statusHint()).toMatch(/drag/i)
+    tool.onPointerMove(makeSnap({ x: 0.01 * MM, y: 1, z: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 0.01 * MM, y: 1, z: 0 }), RAY)
+    expect(linearCalls.length).toBe(1)
+    expect(onCreated).toHaveBeenCalledTimes(1)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('radial: a second rim pick 0.005 mm from the first is ignored (no linear stage, no kernel call, no toast)', () => {
+    const { scene, linearCalls, radialCalls } = makeWasmScene()
+    const { tool, onToast, onCreated } = makeTool(scene)
+    tool.onPointerDown(makeSnap(RIM_0), RAY)
+    const before = tool.statusHint()
+    tool.onPointerDown(makeSnap(rimAt(0.005 * MM)), RAY)
+    expect(tool.statusHint()).toBe(before)
+    expect(tool.statusHint()).toMatch(/leader/i)
+    expect(tool.statusHint()).not.toMatch(/dimension line/i)
+    expect(radialCalls.length).toBe(0)
+    expect(linearCalls.length).toBe(0)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('radial: a second rim pick 0.02 mm from the first still reads as a chord (linear offset stage)', () => {
+    const { scene, radialCalls } = makeWasmScene()
+    const { tool, onToast } = makeTool(scene)
+    tool.onPointerDown(makeSnap(RIM_0), RAY)
+    tool.onPointerDown(makeSnap(rimAt(0.02 * MM)), RAY)
+    expect(tool.statusHint()).toMatch(/drag/i)
+    expect(radialCalls.length).toBe(0)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('the guard uses the shared making tolerance, not the old 1e-9 literal', () => {
+    const src = readFileSync(fileURLToPath(new URL('./DimensionTool.ts', import.meta.url)), 'utf8')
+    const guards = src.split('\n').filter((l) => /same (rim )?point twice/.test(l))
+    expect(guards.length).toBe(2)
+    for (const g of guards) expect(g).not.toMatch(/\b1e-9\b/)
   })
 })

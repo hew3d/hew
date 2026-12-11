@@ -74,6 +74,7 @@ import type { ToolContext, ToolRegistration } from '../tools/toolRegistration'
 import { toolRegistration } from '../tools/registrations'
 import { usableTool } from '../tools/toolRegistry'
 import { draftEdgesToErase, inHistoryBracket } from '../tools/transformSelection'
+import { explodeInstances, ungroupGroups } from '../explodeActions'
 import { isLinkedSet } from '../linkedCopies'
 import { routeBooleanMany, subtractThroughPlacement, opLabel, OP_SUBTRACT } from './placementBoolean'
 import { unlinkedLabel, unlinkedToJoin, cutOnlyThisOne, cutOneSolidAtATime } from '../linkedCopyCopy'
@@ -760,8 +761,8 @@ export interface ViewportApi {
   operandTriangles: (nodes: NodeRef[]) => number
   /** Group the given nodes into a merge group. */
   runGroup: (nodes: NodeRef[]) => bigint | null
-  /** Dissolve a group. */
-  runUngroup: (groupId: bigint) => void
+  /** Dissolve groups, all in one history step. */
+  runUngroup: (groupIds: bigint[]) => void
   /**
    * Move `nodes` into `group` (a live group), or out to the top level
    * (`group: undefined`) — the Outliner drag-and-drop. Returns whether it
@@ -779,8 +780,8 @@ export interface ViewportApi {
   runMakeComponent: (nodes: NodeRef[]) => bigint | null
   /** Place a second instance of the given instance's definition, offset slightly. */
   runPlaceInstance: (instanceId: bigint) => bigint | null
-  /** Explode an instance into independent world objects. Returns their handles, or null on error. */
-  runExplodeInstance: (instanceId: bigint) => bigint[] | null
+  /** Explode instances into independent world objects, all in one history step. Returns their handles, or null on error. */
+  runExplodeInstance: (instanceIds: bigint[]) => bigint[] | null
   /** Detach an instance onto a private copy of its definition. Returns the new component handle. */
   runMakeUnique: (instanceId: bigint) => bigint | null
   /** Object ▸ Flip Along: mirror `nodes` in place across the plane through
@@ -6126,9 +6127,9 @@ export default function Viewport({
       }
     }
 
-    function runUngroup(groupId: bigint): void {
+    function runUngroup(groupIds: bigint[]): void {
       try {
-        wasmScene.ungroup(groupId)
+        ungroupGroups(wasmScene, groupIds)
         handleSceneRefresh()
         // What a group hides or shows (the lines inside its components) changes
         // with its structure, not with any solid.
@@ -6404,9 +6405,9 @@ export default function Viewport({
       }
     }
 
-    function runExplodeInstance(instanceId: bigint): bigint[] | null {
+    function runExplodeInstance(instanceIds: bigint[]): bigint[] | null {
       try {
-        const objectIds = wasmScene.explode_instance(instanceId)
+        const objectIds = explodeInstances(wasmScene, instanceIds)
         handleSceneRefresh()
         // The definition's drawing is copied out as world sketches while the
         // instance hides. `handleSceneRefresh` redraws only what instances
@@ -6415,7 +6416,7 @@ export default function Viewport({
         // moves between a definition and the world: Make Component and a
         // component session's open and close.
         sceneRenderer.refreshAllSketches()
-        return Array.from(objectIds)
+        return objectIds
       } catch (err) {
         const code = parseKernelErrorCode(err)
         const rawMsg = err instanceof Error ? err.message : String(err)

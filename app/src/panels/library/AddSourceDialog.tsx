@@ -120,6 +120,7 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
     return () => document.removeEventListener('keydown', onKey, true)
   }, [])
 
+  const emptyReasonId = 'add-source-empty-reason'
   const heading = t`Add a source`
   const summary = found?.summary
   return (
@@ -149,6 +150,12 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
             }}
           />
         </label>
+
+        {found === null && text.trim() === '' && (
+          <div id={emptyReasonId} style={{ margin: 0 }}>
+            <Trans>Enter a source to look up.</Trans>
+          </div>
+        )}
 
         {error !== null && (
           <div className="hwlib__action-error" role="alert" data-testid="add-source-error">
@@ -197,7 +204,13 @@ export function AddSourceDialog({ binding, catalogEnabled, onDone, onClose, onCh
             <Trans>Cancel</Trans>
           </button>
           {found === null ? (
-            <button type="button" className="hwlib__btn-primary" disabled={busy || text.trim() === ''} onClick={() => void lookUp()}>
+            <button
+              type="button"
+              className="hwlib__btn-primary"
+              disabled={busy || text.trim() === ''}
+              aria-describedby={text.trim() === '' ? emptyReasonId : undefined}
+              onClick={() => void lookUp()}
+            >
               <Trans>Look up</Trans>
             </button>
           ) : (

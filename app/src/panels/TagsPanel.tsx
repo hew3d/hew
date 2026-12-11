@@ -18,6 +18,7 @@
 import { useIsRtl } from '../i18n/direction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
+import { useBusyReason } from './busyReason'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { buildTagTree, collectTagDescendantNodes, filterTagKeys, tagPathKey, type TagTreeNode } from './tagModel'
 import { nodeRefFromJs, nodeKindToNumber, type NodeRef } from './treeModel'
@@ -79,6 +80,7 @@ const ROW_BASE: React.CSSProperties = {
 
 export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDeleteTag, revealTag, onSelectNodes, onRenameTag }: Props) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   // The row last clicked (highlighted); a later click on it opens rename.
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const [editingKey, setEditingKey] = useState<string | null>(null)
@@ -96,7 +98,7 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
   }, [revealTag?.nonce, revealTag?.select, revealTag?.key])
 
   const startRename = (node: TagTreeNode) => {
-    if (onRenameTag === undefined) return
+    if (onRenameTag === undefined || busyReason !== undefined) return
     setEditingKey(tagPathKey(node.path))
     setEditingText(node.segment)
     setEditingError(null)
@@ -106,6 +108,15 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
     setEditingText('')
     setEditingError(null)
   }
+  // A plugin took the document while a rename was open: cancel it, so no
+  // commit is attempted against a busy document.
+  useEffect(() => {
+    if (busyReason !== undefined && editingKey !== null) {
+      setEditingKey(null)
+      setEditingText('')
+      setEditingError(null)
+    }
+  }, [busyReason, editingKey])
   const commitRename = (node: TagTreeNode) => {
     if (onRenameTag === undefined) return
     const next = editingText.trim()
@@ -309,7 +320,7 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
             onEditingTextChange={setEditingText}
             onCommitRename={commitRename}
             onCancelRename={cancelRename}
-            canRename={onRenameTag !== undefined}
+            canRename={onRenameTag !== undefined && busyReason === undefined}
           />
         ))}
       </div>
@@ -355,6 +366,7 @@ function TagRow({
   filterResult: TagFilterResult
 } & RowInteraction) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const tagName = node.segment
   const { activeKey, editingKey, editingText, editingError, onClickRow, onStartRename, onEditingTextChange, onCommitRename, onCancelRename, canRename } = rowInteraction
   const [expandedState, setExpanded] = useState(true)
@@ -487,6 +499,7 @@ function TagRow({
           />
         ) : (
           <span
+            title={busyReason}
             style={{
               flex: 1,
               minWidth: 0,
@@ -524,7 +537,8 @@ function TagRow({
             onToggleTagPath(node.path)
           }}
           onDoubleClick={(e) => e.stopPropagation()}
-          title={hidden ? t`Show tagged objects` : t`Hide tagged objects`}
+          disabled={busyReason !== undefined}
+          title={busyReason ?? (hidden ? t`Show tagged objects` : t`Hide tagged objects`)}
           style={{
             background: 'none',
             border: 'none',
@@ -546,7 +560,8 @@ function TagRow({
             onDeleteTag(node.path)
           }}
           onDoubleClick={(e) => e.stopPropagation()}
-          title={hasChildren ? t`Delete tag and sub-tags (objects are kept)` : t`Delete tag (objects are kept)`}
+          disabled={busyReason !== undefined}
+          title={busyReason ?? (hasChildren ? t`Delete tag and sub-tags (objects are kept)` : t`Delete tag (objects are kept)`)}
           aria-label={t`Delete tag ${tagName}`}
           style={{
             background: 'none',

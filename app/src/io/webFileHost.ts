@@ -186,8 +186,11 @@ export class WebFileHost implements FileHost {
       // Reset so the same file can be re-opened.
       input.value = ''
 
+      // The input is reused, so a cancel must also drop the pending `change`
+      // listener, or a later pick would settle this call a second time.
       const onChange = () => {
         input.removeEventListener('change', onChange)
+        input.removeEventListener('cancel', onCancel)
         const file = input.files?.[0]
         if (file == null) {
           resolve(null)
@@ -200,8 +203,14 @@ export class WebFileHost implements FileHost {
           })
         }).catch(() => resolve(null))
       }
+      const onCancel = () => {
+        input.removeEventListener('change', onChange)
+        input.removeEventListener('cancel', onCancel)
+        resolve(null)
+      }
 
       input.addEventListener('change', onChange)
+      input.addEventListener('cancel', onCancel)
       input.click()
     })
   }
@@ -349,6 +358,7 @@ export class WebFileHost implements FileHost {
       document.body.appendChild(input)
       const onChange = () => {
         input.removeEventListener('change', onChange)
+        input.removeEventListener('cancel', onCancel)
         document.body.removeChild(input)
         const file = input.files?.[0]
         if (file == null) {
@@ -360,7 +370,14 @@ export class WebFileHost implements FileHost {
           (err: unknown) => reject(new FileReadError(file.name, err)),
         )
       }
+      const onCancel = () => {
+        input.removeEventListener('change', onChange)
+        input.removeEventListener('cancel', onCancel)
+        document.body.removeChild(input)
+        resolve(null)
+      }
       input.addEventListener('change', onChange)
+      input.addEventListener('cancel', onCancel)
       input.click()
     })
   }
@@ -407,6 +424,7 @@ export class WebFileHost implements FileHost {
 
         const onChange = () => {
           input.removeEventListener('change', onChange)
+          input.removeEventListener('cancel', onCancel)
           document.body.removeChild(input)
           const file = input.files?.[0]
           if (file == null) {
@@ -415,8 +433,15 @@ export class WebFileHost implements FileHost {
           }
           file.arrayBuffer().then((buf) => resolve({ bytes: new Uint8Array(buf), name: file.name })).catch(() => resolve(null))
         }
+        const onCancel = () => {
+          input.removeEventListener('change', onChange)
+          input.removeEventListener('cancel', onCancel)
+          document.body.removeChild(input)
+          resolve(null)
+        }
 
         input.addEventListener('change', onChange)
+        input.addEventListener('cancel', onCancel)
         input.click()
       })
       if (result === null) return null
@@ -515,6 +540,7 @@ export class WebFileHost implements FileHost {
 
         const onChange = () => {
           input.removeEventListener('change', onChange)
+          input.removeEventListener('cancel', onCancel)
           document.body.removeChild(input)
           const file = input.files?.[0]
           if (file == null) {
@@ -523,8 +549,15 @@ export class WebFileHost implements FileHost {
           }
           file.arrayBuffer().then((buf) => resolve({ bytes: new Uint8Array(buf), name: file.name })).catch(() => resolve(null))
         }
+        const onCancel = () => {
+          input.removeEventListener('change', onChange)
+          input.removeEventListener('cancel', onCancel)
+          document.body.removeChild(input)
+          resolve(null)
+        }
 
         input.addEventListener('change', onChange)
+        input.addEventListener('cancel', onCancel)
         input.click()
       })
       if (result === null) return null

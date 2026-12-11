@@ -197,6 +197,15 @@ export class SectionPlaneTool implements Tool {
   /** VCB buffer — raw string being typed by the user (offset along the normal). */
   private typed: string = ''
 
+  /** The plane an offset was last committed from, kept so a typed distance
+   *  can re-apply a corrected offset right after the commit, until the next
+   *  click, Escape or tool switch (a digit never falls through to the tool
+   *  shortcuts). Retyping commits again from this original plane and
+   *  overwrites the earlier offset: section commits are view state, not
+   *  kernel history, so there is nothing to undo first (Undo ends this
+   *  window, via `forgetRecall`). */
+  private _recallBase: SectionPlane | null = null
+
   constructor(
     wasmScene: WasmScene,
     previewGroup: THREE.Group,
@@ -255,8 +264,45 @@ export class SectionPlaneTool implements Tool {
    */
   capturesKey(key: string): boolean {
     if (this.stage.kind === 'offsetting') return true
+    if (this._ownsRetypeKey(key)) return true
     if (key === 'Delete' || key === 'Backspace') return this.getCurrentPlane() !== null
     return false
+  }
+
+  /** Whether `key` belongs to the post-commit retype buffer. With an empty
+   *  buffer only a digit, '.' or a leading '-' opens it; Backspace and
+   *  Delete stay free to delete the section. */
+  private _ownsRetypeKey(key: string): boolean {
+    if (this._recallBase === null) return false
+    if (this.typed !== '') return key === 'Enter' || key === 'Backspace' || isLengthInputKey(key)
+    return /^[0-9.-]$/.test(key)
+  }
+
+  /** Escape belongs to the tool while a drag is live or a retype buffer is open. */
+  hasArmedGesture(): boolean {
+    return this.capturingInput() || this.typed !== ''
+  }
+
+  /** Drop the post-commit retype window (and any half-typed distance).
+   *  Called by the Viewport on undo, redo and delete, so a retype never
+   *  re-applies an offset to a plane the document no longer has. Leaves a
+   *  live offset drag alone. */
+  forgetRecall(): void {
+    if (this.stage.kind !== 'idle') return
+    if (this._recallBase === null && this.typed === '') return
+    this._recallBase = null
+    this.typed = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Same hook under the name the Viewport's post-commit sweep also calls. */
+  disarmRetype(): void {
+    this.forgetRecall()
+  }
+
+  /** A new or loaded document replaced the Scene: rewind completely. */
+  onDocumentReset(): void {
+    this.cancel()
   }
 
   // ── Tool interface ──────────────────────────────────────────────────────
@@ -283,6 +329,11 @@ export class SectionPlaneTool implements Tool {
   }
 
   onPointerDown(snap: Snap | null, ray: Ray): void {
+    if (this.stage.kind !== 'offsetting' && this._recallBase !== null) {
+      this._recallBase = null
+      this.typed = ''
+      this.onMeasurementCb('')
+    }
     if (this.stage.kind === 'offsetting') {
       // The second click resolves the drag ONLY when it still lands on the
       // widget (the widget slid to `basePlane` offset by the current delta,
@@ -330,7 +381,30 @@ export class SectionPlaneTool implements Tool {
     }
 
     if (this.stage.kind === 'idle') {
+      if (this._ownsRetypeKey(ev.key)) {
+        if (ev.key === 'Enter') {
+          const meters = parseLengthToMeters(this.typed)
+          if (meters !== null) {
+            const base = this._recallBase
+            this.typed = ''
+            this.onMeasurementCb('')
+            // The document's plane changed under the window (scene activation
+            // removed it, or Section Cut was toggled): do not re-apply a stale base.
+            const cur = this.getCurrentPlane()
+            if (base === null || cur === null || cur.active !== base.active) {
+              this._recallBase = null
+              return
+            }
+            this.onOffsetCommit(offsetSectionPlane(base, meters))
+          } else if (this.typed !== '') this._refuse(this.typed)
+        } else if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
+          this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
+          this.onMeasurementCb(this._typedReadout())
+        }
+        return
+      }
       if ((ev.key === 'Delete' || ev.key === 'Backspace') && this.getCurrentPlane() !== null) {
+        this.forgetRecall()
         this.onDelete()
       }
       return
@@ -364,6 +438,7 @@ export class SectionPlaneTool implements Tool {
     }
     this.stage = { kind: 'idle' }
     this.typed = ''
+    this._recallBase = null
     this._clearPreview()
     this.lastSnap = null
     this.onMeasurementCb('')
@@ -385,6 +460,7 @@ export class SectionPlaneTool implements Tool {
     this.stage = { kind: 'idle' }
     this.typed = ''
     this.onMeasurementCb('')
+    this._recallBase = basePlane
     this.onOffsetCommit(offsetSectionPlane(basePlane, delta))
   }
 
@@ -409,6 +485,7 @@ export class SectionPlaneTool implements Tool {
       this.onToggle()
       return
     }
+    this._recallBase = basePlane
     this.onOffsetCommit(offsetSectionPlane(basePlane, delta))
   }
 

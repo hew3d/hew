@@ -8,6 +8,7 @@
  * lines. Both apply to every object given; several objects are one undo step.
  */
 
+import { useBusyReason } from './busyReason'
 import { useEffect, useMemo, useState } from 'react'
 import { useLingui } from '@lingui/react/macro'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -78,6 +79,8 @@ interface Props {
 
 export function SmoothSection({ scene, docRev, objects, onGeometryChanged, onToast }: Props) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
+  const busy = busyReason !== undefined
   const [degrees, setDegrees] = useState(String(DEFAULT_SOFTEN_DEGREES))
   // A new selection starts the angle back at its default.
   const key = objects.map(String).join(',')
@@ -164,8 +167,9 @@ export function SmoothSection({ scene, docRev, objects, onGeometryChanged, onToa
             data-smooth-level
             value={current === null ? 'mixed' : String(current)}
             onChange={(e) => onLevel(parseInt(e.target.value, 10))}
+            disabled={busy}
             style={CONTROL_STYLE}
-            title={t`Round the object's shape. The shape you edit stays as it is.`}
+            title={busyReason ?? t`Round the object's shape. The shape you edit stays as it is.`}
           >
             {current === null && <option value="mixed" disabled>Mixed</option>}
             {SMOOTH_LEVELS.filter((l) => SMOOTH_APPLY || l === 0 || l === current).map((l) => (
@@ -186,7 +190,8 @@ export function SmoothSection({ scene, docRev, objects, onGeometryChanged, onToa
               type="button"
               data-smooth-bake
               style={ACTION_STYLE}
-              title={t`Keep the rounded shape as real faces. The shape you were editing is replaced.`}
+              title={busyReason ?? t`Keep the rounded shape as real faces. The shape you were editing is replaced.`}
+              disabled={busy}
               onClick={onBake}
             >
               Bake
@@ -205,10 +210,11 @@ export function SmoothSection({ scene, docRev, objects, onGeometryChanged, onToa
             inputMode="decimal"
             aria-label="Soften angle in degrees"
             data-soften-angle
+            readOnly={busy}
             value={degrees}
             onChange={(e) => setDegrees(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') onSoften()
+              if (e.key === 'Enter') { if (!busy) onSoften() }
               else if (e.key === 'Escape') {
                 // Revert without also stepping out of a group or component.
                 e.stopPropagation()
@@ -224,7 +230,8 @@ export function SmoothSection({ scene, docRev, objects, onGeometryChanged, onToa
             type="button"
             data-soften-apply
             style={ACTION_STYLE}
-            title={t`Hide the lines on edges that bend less than this angle, so curved shapes look smooth.`}
+            title={busyReason ?? t`Hide the lines on edges that bend less than this angle, so curved shapes look smooth.`}
+            disabled={busy}
             onClick={onSoften}
           >
             Apply

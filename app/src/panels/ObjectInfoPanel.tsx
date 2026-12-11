@@ -49,6 +49,7 @@ import { i18n } from '@lingui/core'
 import { listSeparator } from '../i18n/listSeparator'
 import { msg, plural, t as tCore } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
+import { useBusyReason } from './busyReason'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { entityLabel, resolveLabel, sharedLinkedLabel, linkedSetKind, makeLabelFor, nodeKindToNumber, nodeKey, nodeRefFromJs, buildTreeIndexMap, isDraftKind, type NodeRef } from './treeModel'
 import { pathAbove } from './selectionPath'
@@ -289,6 +290,8 @@ const ADD_TAG_BUTTON_STYLE: React.CSSProperties = {
 
 export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onGeometryChanged, onTagsChanged, onSelectMany, onSelectTag, onSelectMaterial, onToast, onShowHealth, selectedAnnotations = NO_IDS, selectedGuides = NO_IDS, sessionStack, sessionMembers = null, onLockChanged }: Props) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
+  const busy = busyReason !== undefined
   // Re-render the length readouts when the format OR the Precision changes.
   const lengthDisplay = useLengthDisplay()
   const selectedCount = selectedIds.length
@@ -674,6 +677,11 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   }, [onToast])
 
   const commitName = useCallback(() => {
+    if (busy) {
+      // A commit blocked by busy leaves no stale typed text behind.
+      setLocalName(nodeInfo?.nameFromScene ?? '')
+      return
+    }
     if (nodeInfo === null || nodeInfo.kindNum === null) return
     // A locked (or frozen) thing cannot be renamed: the field is read-only.
     if (frozenCause(scene, nodeInfo.node) !== null) return
@@ -687,7 +695,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       return
     }
     onNameChanged()
-  }, [nodeInfo, localName, scene, onNameChanged, toastLockRefusal])
+  }, [nodeInfo, localName, scene, onNameChanged, toastLockRefusal, busy])
 
   // --------------------------------------------------------------------------
   // Definition Name (instances only) — local controlled state + commit,
@@ -715,6 +723,10 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   }, [nodeInfo?.defName, defSyncKey])
 
   const commitDefName = useCallback(() => {
+    if (busy) {
+      setLocalDefName(nodeInfo?.defName ?? '')
+      return
+    }
     if (nodeInfo === null || nodeInfo.defId === null) return
     if (frozenCause(scene, nodeInfo.node) !== null) return
     if (nodeInfo.kind === 'instance' && sharedShapeCause(scene, nodeInfo.id) !== null) {
@@ -734,7 +746,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       return
     }
     onNameChanged()
-  }, [nodeInfo, localDefName, scene, onNameChanged, onToast, toastLockRefusal])
+  }, [nodeInfo, localDefName, scene, onNameChanged, onToast, toastLockRefusal, busy])
 
   // --------------------------------------------------------------------------
   // "(N instances)" click: select every instance of the definition. The
@@ -782,6 +794,12 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   }, [nodeInfo?.segments, segSyncKey])
 
   const commitSegments = useCallback(() => {
+    if (busy) {
+      // Busy began mid-edit: drop the typed number rather than leave it
+      // looking like a pending change.
+      if (nodeInfo?.segments != null) setLocalSegments(String(nodeInfo.segments))
+      return
+    }
     if (
       nodeInfo === null ||
       nodeInfo.curveKey === null ||
@@ -841,7 +859,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
     }
     if (repointTo !== null) onSelectMany([repointTo])
     onGeometryChanged()
-  }, [nodeInfo, localSegments, scene, onGeometryChanged, onSelectMany, onToast])
+  }, [nodeInfo, localSegments, scene, onGeometryChanged, onSelectMany, onToast, busy])
 
   // Model Health repairs for an open object (a definition member repairs the
   // shared definition). A refusal toasts the kernel's copy; success goes
@@ -866,6 +884,8 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   const [thickenOpen, setThickenOpen] = useState(false)
   const runThicken = useCallback(
     (row: HealthRow, distance: number, centered: boolean) => {
+      // Busy: the dialog stays up and shows the reason (it is not closed silently).
+      if (busy) return
       setThickenOpen(false)
       try {
         const result = runBatch(scene, (n) => batchLabel('thicken', n), [thickenOp(row, distance, centered)])
@@ -881,7 +901,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       }
       onGeometryChanged()
     },
-    [scene, onToast, onGeometryChanged],
+    [scene, onToast, onGeometryChanged, busy],
   )
 
   // --------------------------------------------------------------------------
@@ -989,6 +1009,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
     if (lockedBox.current !== null) lockedBox.current.indeterminate = lockIndeterminate
   })
   const toggleLocked = useCallback((next: boolean) => {
+    if (busy) return
     if (lockState === null) return
     try {
       setNodesLocked(scene, lockState.actionable, next)
@@ -999,9 +1020,10 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       return
     }
     onLockChanged?.()
-  }, [lockState, scene, onToast, onLockChanged])
+  }, [lockState, scene, onToast, onLockChanged, busy])
 
   const handleAddTag = useCallback(() => {
+    if (busy) return
     const segments = tagInput.split('/').map((s) => s.trim()).filter((s) => s.length > 0)
     if (segments.length === 0) return
     if (nodeInfo !== null && nodeInfo.kindNum !== null) {
@@ -1030,9 +1052,10 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
     setTagInput('')
     setAddingTag(false)
     onTagsChanged()
-  }, [nodeInfo, multi, tagInput, scene, onTagsChanged, onToast, toastLockRefusal])
+  }, [nodeInfo, multi, tagInput, scene, onTagsChanged, onToast, toastLockRefusal, busy])
 
   const handleRemoveTagFromAll = useCallback((path: string[]) => {
+    if (busy) return
     if (multi === null) return
     try {
       const go = leaveBehindIds(scene, multi, onToast)
@@ -1045,9 +1068,10 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       return
     }
     onTagsChanged()
-  }, [multi, scene, onTagsChanged, onToast, toastLockRefusal])
+  }, [multi, scene, onTagsChanged, onToast, toastLockRefusal, busy])
 
   const handleRemoveTag = useCallback((path: string[]) => {
+    if (busy) return
     if (nodeInfo === null || nodeInfo.kindNum === null) return
     try {
       scene.remove_node_tag(nodeInfo.kindNum, nodeInfo.id, path)
@@ -1056,7 +1080,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
       return
     }
     onTagsChanged()
-  }, [nodeInfo, scene, onTagsChanged, toastLockRefusal])
+  }, [nodeInfo, scene, onTagsChanged, toastLockRefusal, busy])
 
   // A selected dimension or leader text (read-only). Re-derived on every
   // document change, since the text and tags can change without the id doing so.
@@ -1155,6 +1179,11 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
   if (nodeInfo === null) {
     return (
       <div style={PANEL_STYLE}>
+      {busyReason !== undefined && (
+        <div role="status" data-testid="object-info-busy" style={{ ...VALUE_STYLE, color: 'var(--text-faint, #888)', padding: '4px 8px' }}>
+          {busyReason}
+        </div>
+      )}
         <div style={{ fontSize: '11px', color: 'var(--text-faint, #666)', padding: '4px 8px' }}>
           {countLine ?? plural(selectedCount, { one: '# selected', other: '# selected' })}
         </div>
@@ -1165,7 +1194,8 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                 ref={lockedBox}
                 type="checkbox"
                 checked={lockState.actionable.length > 0 && lockState.lockedCount === lockState.actionable.length}
-                disabled={lockState.actionable.length === 0}
+                disabled={lockState.actionable.length === 0 || busy}
+                title={busyReason}
                 onChange={(e) => toggleLocked(e.target.checked)}
               />
               <span style={{ ...LABEL_STYLE, marginBottom: 0 }}><Trans>Locked</Trans></span>
@@ -1188,7 +1218,8 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
               {!addingTag && (
                 <button
                   onClick={() => setAddingTag(true)}
-                  title={t`Add tag to all selected`}
+                  disabled={busy}
+                  title={busyReason ?? t`Add tag to all selected`}
                   aria-label={t`Add tag to all selected`}
                   style={ADD_TAG_BUTTON_STYLE}
                 >
@@ -1204,7 +1235,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                     <TagChip
                       key={path.join('/')}
                       path={path}
-                      onRemove={() => handleRemoveTagFromAll(path)}
+                      onRemove={busy ? undefined : () => handleRemoveTagFromAll(path)}
                       onSelect={onSelectTag}
                       removeLabel={t`Remove tag ${tagPath} from all selected`}
                     />
@@ -1212,7 +1243,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                 })}
               </div>
             )}
-            {addingTag && (
+            {addingTag && !busy && (
               <input
                 style={{ ...INPUT_STYLE, marginTop: multi.tags.length > 0 ? '6px' : '2px' }}
                 autoFocus
@@ -1252,6 +1283,11 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
 
   return (
     <div style={PANEL_STYLE}>
+      {busyReason !== undefined && (
+        <div role="status" data-testid="object-info-busy" style={{ ...VALUE_STYLE, color: 'var(--text-faint, #888)', padding: '4px 8px' }}>
+          {busyReason}
+        </div>
+      )}
       {/* Name — sketches can't be named yet; show the read-only default label
        * instead. A component instance splits into Definition Name (the shared
        * label — renames every instance) and Instance Name (this placement's
@@ -1269,7 +1305,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
               style={INPUT_STYLE}
               aria-label={t`Definition Name`}
               value={localDefName}
-              readOnly={defNameLocked}
+              readOnly={defNameLocked || busy}
               onChange={(e) => setLocalDefName(e.target.value)}
               onBlur={commitDefName}
               onKeyDown={(e) => {
@@ -1288,7 +1324,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
               style={INPUT_STYLE}
               aria-label={t`Instance Name`}
               value={localName}
-              readOnly={frozenSingle}
+              readOnly={frozenSingle || busy}
               onChange={(e) => setLocalName(e.target.value)}
               onBlur={commitName}
               onKeyDown={(e) => {
@@ -1309,7 +1345,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
           <input
             style={INPUT_STYLE}
             value={localName}
-            readOnly={frozenSingle}
+            readOnly={frozenSingle || busy}
             onChange={(e) => setLocalName(e.target.value)}
             onBlur={commitName}
             onKeyDown={(e) => {
@@ -1333,7 +1369,8 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
               ref={lockedBox}
               type="checkbox"
               checked={lockState.actionable.length > 0 && lockState.lockedCount === lockState.actionable.length}
-              disabled={lockState.actionable.length === 0}
+              disabled={lockState.actionable.length === 0 || busy}
+              title={busyReason}
               onChange={(e) => toggleLocked(e.target.checked)}
             />
             <span style={{ ...LABEL_STYLE, marginBottom: 0 }}><Trans>Locked</Trans></span>
@@ -1476,6 +1513,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
             min={MIN_CIRCLE_SEGMENTS}
             step={1}
             value={localSegments}
+            readOnly={busy}
             onChange={(e) => setLocalSegments(e.target.value)}
             onBlur={commitSegments}
             onKeyDown={(e) => {
@@ -1492,7 +1530,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                 e.currentTarget.blur()
               }
             }}
-            title={t`How many straight facets this circle is drawn with (minimum ${MIN_CIRCLE_SEGMENTS}). Changing it rebuilds the circle.`}
+            title={busyReason ?? t`How many straight facets this circle is drawn with (minimum ${MIN_CIRCLE_SEGMENTS}). Changing it rebuilds the circle.`}
             spellCheck={false}
           />
         </div>
@@ -1526,8 +1564,9 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                 {canCloseRow(nodeInfo.health) && (
                   <button
                     type="button"
-                    title={TOOLTIP.close(rowPlacements(nodeInfo.health))}
+                    title={busyReason ?? TOOLTIP.close(rowPlacements(nodeInfo.health))}
                     style={HEALTH_ACTION_STYLE}
+                    disabled={busy}
                     onClick={() => runHealthRepair(() => scene.cap_rims(nodeInfo.healthId!, null))}
                   >
                     {ACTION.close}
@@ -1536,7 +1575,8 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                 {classifyRow(nodeInfo.health) === 'flatPanels' && (
                   <button
                     type="button"
-                    title={TOOLTIP.addThickness}
+                    title={busyReason ?? TOOLTIP.addThickness}
+                    disabled={busy}
                     style={HEALTH_ACTION_STYLE}
                     onClick={() => setThickenOpen(true)}
                   >
@@ -1545,8 +1585,9 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
                 )}
                 <button
                   type="button"
-                  title={nodeInfo.health.accepted ? TOOLTIP.unkeep(rowPlacements(nodeInfo.health)) : TOOLTIP.keep(rowPlacements(nodeInfo.health))}
+                  title={busyReason ?? (nodeInfo.health.accepted ? TOOLTIP.unkeep(rowPlacements(nodeInfo.health)) : TOOLTIP.keep(rowPlacements(nodeInfo.health)))}
                   style={HEALTH_ACTION_STYLE}
+                  disabled={busy}
                   onClick={() => runHealthRepair(() => scene.set_accepted_surface(nodeInfo.healthId!, !nodeInfo.health!.accepted))}
                 >
                   {nodeInfo.health.accepted ? ACTION.unkeep : ACTION.keep}
@@ -1557,6 +1598,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
               <ThickenDialog
                 count={1}
                 onCancel={() => setThickenOpen(false)}
+                busyReason={busyReason}
                 onConfirm={(distance, centered) => runThicken(nodeInfo.health!, distance, centered)}
               />
             )}
@@ -1609,7 +1651,8 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
           {!addingTag && !frozenSingle && (
             <button
               onClick={() => setAddingTag(true)}
-              title={t`Add tag`}
+              disabled={busy}
+              title={busyReason ?? t`Add tag`}
               aria-label={t`Add tag`}
               style={ADD_TAG_BUTTON_STYLE}
             >
@@ -1624,7 +1667,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
               <TagChip
                 key={path.join('/')}
                 path={path}
-                onRemove={frozenSingle ? undefined : () => handleRemoveTag(path)}
+                onRemove={frozenSingle || busy ? undefined : () => handleRemoveTag(path)}
                 onSelect={onSelectTag}
               />
             ))}
@@ -1633,7 +1676,7 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
 
         {/* Add-tag field — revealed by the "+" button. Auto-focused; Enter
          * commits, Esc cancels, blur with an empty field closes. */}
-        {addingTag && (
+        {addingTag && !busy && (
           <input
             style={{ ...INPUT_STYLE, marginTop: nodeInfo.tags.length > 0 ? '6px' : '2px' }}
             autoFocus

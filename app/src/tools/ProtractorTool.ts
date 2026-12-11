@@ -100,6 +100,7 @@ import {
   LEGACY_REFERENCE_FOV_DEG,
   LEGACY_REFERENCE_VIEWPORT_HEIGHT_PX,
 } from '../viewport/math'
+import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editNumericBuffer } from './moveInput'
 import { angleReadout, isEntryKey, isNumericInputKey, parseAngle, refusalFor, typeInto } from './typedEntry'
@@ -200,6 +201,22 @@ export class ProtractorTool implements Tool {
   /** VCB buffer — raw string being typed by the user. */
   private typed: string = ''
 
+  /** The angle just committed, kept so a typed angle can place a corrected
+   *  guide right after the click until the next click, Escape or tool switch
+   *  (a digit never falls through to the tool shortcuts). Retyping REPLACES the
+   *  guide (`_window` takes back the tool's own last commit with its undo,
+   *  then re-commits, so the pair nets one undo step). */
+  private _recall: {
+    apex: [number, number, number]
+    planeNormal: [number, number, number]
+    baselineDir: [number, number, number]
+    sign: 1 | -1
+  } | null = null
+
+  /** The guide's own history entry (retypeWindow.ts); the spec is the
+   *  committed guide's apex and direction. */
+  private _window: RetypeWindow<{ apex: [number, number, number]; dir: [number, number, number] }>
+
   /** THREE.js LineSegments for the preview guide line. */
   private previewLine: THREE.LineSegments | null = null
   /** THREE.js Group for the disk preview (circle + optional lock tick). */
@@ -231,6 +248,7 @@ export class ProtractorTool implements Tool {
     onMeasurement: OnMeasurement = () => { /* no-op */ },
   ) {
     this.wasmScene = wasmScene
+    this._window = new RetypeWindow(wasmScene)
     this.preview = previewGroup
     this.onGuideCreated = onGuideCreated
     this.onToast = onToast
@@ -241,6 +259,47 @@ export class ProtractorTool implements Tool {
 
   capturingInput(): boolean {
     return this.stage.kind !== 'idle'
+  }
+
+  /** Per-key refinement (see Tool.capturesKey): a live gesture owns the
+   *  keyboard as ever; right after a commit only the angle-entry keys
+   *  (digits and '.', then once a buffer is open also '-', Backspace and Enter) are owned, until the next click. */
+  capturesKey(key: string): boolean {
+    if (this.stage.kind !== 'idle') return true
+    if (this._recall === null) return false
+    // Empty buffer: a digit, '.' or '-' (a negative angle) opens it, so only
+    // Backspace and Enter fall through to their global meanings (delete, etc.).
+    // Once the retype window is open a bare '-' is captured too.
+    if (this.typed === '') return /^[0-9.-]$/.test(key)
+    return key === 'Enter' || isNumericInputKey(key)
+  }
+
+  /** Escape belongs to the tool while a gesture is live or a retype buffer is open. */
+  hasArmedGesture(): boolean {
+    return this.capturingInput() || this.typed !== ''
+  }
+
+  /** Drop the post-commit retype window (and any half-typed angle). Called
+   *  by the Viewport on undo, redo and delete, so a retype never places a
+   *  guide against a document state that no longer matches. Leaves a live
+   *  gesture alone. */
+  forgetRecall(): void {
+    if (this.stage.kind !== 'idle') return
+    if (this._recall === null && this.typed === '') return
+    this._recall = null
+      this._window.close()
+    this.typed = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Same hook under the name the Viewport's post-commit sweep also calls. */
+  disarmRetype(): void {
+    this.forgetRecall()
+  }
+
+  /** A new or loaded document replaced the Scene: rewind completely. */
+  onDocumentReset(): void {
+    this.cancel()
   }
 
   /**
@@ -351,6 +410,10 @@ export class ProtractorTool implements Tool {
     if (snap === null) return
 
     if (this.stage.kind === 'idle') {
+      this._recall = null
+      this._window.close()
+      this.typed = ''
+      this.onMeasurementCb('')
       const apex: [number, number, number] = [snap.x, snap.y, snap.z]
       const planeNormal = this.lockedNormal ?? this.candidateNormal ?? WORLD_UP
       this.stage = { kind: 'awaiting-baseline', apex, planeNormal }
@@ -390,7 +453,9 @@ export class ProtractorTool implements Tool {
         this._commitFromTyped(shown)
         return
       }
-      this._commitGuide(this.stage.apex, this.stage.sweptDir)
+      const { apex, planeNormal, baselineDir, lastAngle, sweptDir } = this.stage
+      this._commitGuide(apex, sweptDir)
+      this._recall = { apex, planeNormal, baselineDir, sign: lastAngle < 0 ? -1 : 1 }
     }
   }
 
@@ -437,6 +502,11 @@ export class ProtractorTool implements Tool {
       return
     }
 
+    if (this.stage.kind === 'idle' && this._recall !== null && this.capturesKey(ev.key)) {
+      this._retypeKey(ev)
+      return
+    }
+
     if (this.stage.kind !== 'sweeping') return
 
     if (ev.key === 'Enter') {
@@ -454,7 +524,27 @@ export class ProtractorTool implements Tool {
     }
   }
 
+  /** The angle-entry keys after a commit: build the buffer, Enter places a
+   *  corrected guide. An unparseable value is ignored, as mid-gesture. */
+  private _retypeKey(ev: KeyboardEvent): void {
+    if (ev.key === 'Enter') {
+      const n = parseAngle(this.typed)
+      if (n === null && this.typed !== '') this._refuse(this.typed)
+      const r = this._recall
+      if (n !== null && r !== null) {
+        this._retypeAngle(r, n)
+      }
+      return
+    }
+    if (isEntryKey(this.typed, ev.key, isNumericInputKey)) {
+      this.typed = typeInto(this.typed, ev.key, editNumericBuffer)
+      this.onMeasurementCb(angleReadout(this.typed))
+    }
+  }
+
   cancel(): void {
+    this._recall = null
+      this._window.close()
     this.lockedNormal = null
     this._resetToIdle()
   }
@@ -504,15 +594,25 @@ export class ProtractorTool implements Tool {
   /**
    * Commit the angular guide: a line through `apex` along `dir`.
    */
-  private _commitGuide(apex: [number, number, number], dir: [number, number, number]): void {
+  private _commitGuide(apex: [number, number, number], dir: [number, number, number]): boolean {
+    const genBefore = this.wasmScene.history_generation()
+    const ok = this._addGuide(apex, dir)
+    this._resetToIdle()
+    if (ok) this._window.armFrom({ apex, dir }, genBefore)
+    return ok
+  }
+
+  /** Lay one guide line down; false (after a toast) when the kernel refused. */
+  private _addGuide(apex: [number, number, number], dir: [number, number, number]): boolean {
     try {
       this.wasmScene.add_guide_line(apex[0], apex[1], apex[2], dir[0], dir[1], dir[2])
       this.onGuideCreated()
+      return true
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
       this.onToast(t`Couldn't create guide line: ${raw}`)
+      return false
     }
-    this._resetToIdle()
   }
 
   /**
@@ -528,6 +628,52 @@ export class ProtractorTool implements Tool {
     const { apex, planeNormal, baselineDir, lastAngle } = this.stage
 
     const sign = lastAngle < 0 ? -1 : 1
+    this._placeAngle(apex, planeNormal, baselineDir, sign, typedDeg)
+    this._recall = { apex, planeNormal, baselineDir, sign }
+  }
+
+  private _placeAngle(
+    apex: [number, number, number],
+    planeNormal: [number, number, number],
+    baselineDir: [number, number, number],
+    sign: 1 | -1,
+    typedDeg: number,
+  ): void {
+    this._commitGuide(apex, this._angleDir(planeNormal, baselineDir, sign, typedDeg))
+  }
+
+  /** Replace the guide just committed with one at `typedDeg`: the window
+   *  takes back the tool's own last history entry, then re-commits. */
+  private _retypeAngle(
+    r: { apex: [number, number, number]; planeNormal: [number, number, number]; baselineDir: [number, number, number]; sign: 1 | -1 },
+    typedDeg: number,
+  ): void {
+    const dir = this._angleDir(r.planeNormal, r.baselineDir, r.sign, typedDeg)
+    this.typed = ''
+    const outcome = this._window.apply(
+      (hot) => this._addGuide(hot.apex, dir),
+      (hot) => this._addGuide(hot.apex, hot.dir),
+      (hot) => ({ ...hot, dir }),
+    )
+    if (outcome === 'stale') {
+      this.onToast(retypeStaleMessage('guide'))
+      this._recall = null
+      this._window.close()
+      this.onMeasurementCb('')
+    } else if (outcome === 'failed') {
+      // The typed angle was refused (the old guide is back); don't show it.
+      this.onMeasurementCb('')
+    } else if (outcome === 'closed') {
+      this._commitGuide(r.apex, dir)
+    }
+  }
+
+  private _angleDir(
+    planeNormal: [number, number, number],
+    baselineDir: [number, number, number],
+    sign: 1 | -1,
+    typedDeg: number,
+  ): [number, number, number] {
     const thetaRad = ((typedDeg * sign) * Math.PI) / 180
 
     const affine = rotationAxisAffine(planeNormal[0], planeNormal[1], planeNormal[2], thetaRad)
@@ -538,9 +684,7 @@ export class ProtractorTool implements Tool {
       m10 * bx + m11 * by + m12 * bz,
       m20 * bx + m21 * by + m22 * bz,
     ]
-    const dir = normalize(rotated) ?? baselineDir
-
-    this._commitGuide(apex, dir)
+    return normalize(rotated) ?? baselineDir
   }
 
   /**

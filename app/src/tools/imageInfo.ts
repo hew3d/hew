@@ -109,14 +109,80 @@ function jpegInfo(b: Uint8Array): ImageInfo | null {
   }
 }
 
-/** The picture's format and shown size, or why it can't be placed. */
-export function readImageInfo(bytes: Uint8Array): ImageInfoResult {
+/** The picture's format and shown size from its header, whatever its size;
+ *  null when the bytes are not a readable PNG or JPEG. */
+function sniffImageInfo(bytes: Uint8Array): ImageInfo | null {
   let info: ImageInfo | null = null
   if (bytes.length >= 8 && PNG_SIGNATURE.every((v, k) => bytes[k] === v)) info = pngInfo(bytes)
   else if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) info = jpegInfo(bytes)
-  if (info === null || info.width === 0 || info.height === 0) return { ok: false, code: 'ImageUnreadable' }
+  if (info === null || info.width === 0 || info.height === 0) return null
+  return info
+}
+
+/** The picture's format and shown size, or why it can't be placed. */
+export function readImageInfo(bytes: Uint8Array): ImageInfoResult {
+  const info = sniffImageInfo(bytes)
+  if (info === null) return { ok: false, code: 'ImageUnreadable' }
   if (info.width * info.height > MAX_IMAGE_PIXELS) return { ok: false, code: 'ImageTooLarge' }
   return { ok: true, info }
+}
+
+/** The longest side a browser canvas can hold. */
+const MAX_CANVAS_SIDE = 32767
+
+/** The size a picture of `width` x `height` pixels is downscaled to: the
+ *  same shape, at or under `MAX_IMAGE_PIXELS`, within about 2% of it. */
+export function downscaleTarget(width: number, height: number): { width: number; height: number } {
+  // A canvas side can be no longer than MAX_CANVAS_SIDE, so one scale is
+  // chosen for both sides that respects the cap and the side limit: the
+  // shape stays true even for an extreme aspect ratio.
+  const scale = Math.min(
+    Math.sqrt(MAX_IMAGE_PIXELS / (width * height)),
+    MAX_CANVAS_SIDE / Math.max(width, height),
+  )
+  let w = Math.max(1, Math.floor(width * scale))
+  let h = Math.max(1, Math.floor(height * scale))
+  // Rounding can leave the product a hair over the cap; shave the longer side.
+  while (w * h > MAX_IMAGE_PIXELS) {
+    if (w >= h) w--
+    else h--
+  }
+  return { width: w, height: h }
+}
+
+/** Encodes `bytes` (a picture in `format`) again at `width` x `height`,
+ *  returning the new picture's bytes in the same format. */
+export type ImageResizer = (
+  bytes: Uint8Array,
+  format: ImageFormatCode,
+  width: number,
+  height: number,
+) => Promise<Uint8Array>
+
+/** A picture ready to place: its bytes (smaller when it was downscaled), its
+ *  shown size, and the size it was before if it was downscaled. */
+export type PreparedImage =
+  | { ok: true; bytes: Uint8Array; info: ImageInfo; downscaledFrom: { width: number; height: number } | null }
+  | { ok: false; code: 'ImageUnreadable' }
+
+/** Readies a picture for Place Image. A picture over `MAX_IMAGE_PIXELS` is
+ *  downscaled through `resize` rather than refused, so it always places. */
+export async function prepareImageForPlacement(bytes: Uint8Array, resize: ImageResizer): Promise<PreparedImage> {
+  const info = sniffImageInfo(bytes)
+  if (info === null) return { ok: false, code: 'ImageUnreadable' }
+  if (info.width * info.height <= MAX_IMAGE_PIXELS) {
+    return { ok: true, bytes, info, downscaledFrom: null }
+  }
+  const target = downscaleTarget(info.width, info.height)
+  const smaller = await resize(bytes, info.format, target.width, target.height)
+  const read = readImageInfo(smaller)
+  if (!read.ok) return { ok: false, code: 'ImageUnreadable' }
+  return {
+    ok: true,
+    bytes: smaller,
+    info: read.info,
+    downscaledFrom: { width: info.width, height: info.height },
+  }
 }
 
 /** Whether a file name is a picture Place Image takes (`.png`/`.jpg`/`.jpeg`). */

@@ -341,9 +341,18 @@ describe('canExplodeInstance', () => {
     expect(canExplodeInstance([])).toBe(false)
   })
 
-  it('false for two instances', () => {
+  // P8: Explode acts on every selected instance in one step.
+  it('true for several instances', () => {
     const inst2: NodeRef = { kind: 'instance', id: 4n }
-    expect(canExplodeInstance([inst, inst2])).toBe(false)
+    const inst3: NodeRef = { kind: 'instance', id: 5n }
+    expect(canExplodeInstance([inst, inst2])).toBe(true)
+    expect(canExplodeInstance([inst, inst2, inst3])).toBe(true)
+  })
+
+  it('false for instances mixed with an object or a group', () => {
+    const inst2: NodeRef = { kind: 'instance', id: 4n }
+    expect(canExplodeInstance([inst, inst2, obj])).toBe(false)
+    expect(canExplodeInstance([inst, inst2, grp])).toBe(false)
   })
 })
 
@@ -616,9 +625,18 @@ describe('canUngroup', () => {
     expect(canUngroup([])).toBe(false)
   })
 
-  it('false for two groups', () => {
+  // P8: Ungroup acts on every selected group in one step.
+  it('true for several groups', () => {
     const g2: NodeRef = { kind: 'group', id: 3n }
-    expect(canUngroup([g, g2])).toBe(false)
+    const g3: NodeRef = { kind: 'group', id: 4n }
+    expect(canUngroup([g, g2])).toBe(true)
+    expect(canUngroup([g, g2, g3])).toBe(true)
+  })
+
+  it('false for groups mixed with an object or an instance', () => {
+    const g2: NodeRef = { kind: 'group', id: 3n }
+    expect(canUngroup([g, g2, o])).toBe(false)
+    expect(canUngroup([g, g2, { kind: 'instance', id: 9n }])).toBe(false)
   })
 })
 

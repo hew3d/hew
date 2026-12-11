@@ -552,7 +552,7 @@ export function canPlaceInstance(selected: NodeRef[]): boolean {
  * Mirrors canPlaceInstance — same rule, separate name for clarity.
  */
 export function canExplodeInstance(selected: NodeRef[]): boolean {
-  return selected.length === 1 && selected[0].kind === 'instance'
+  return selected.length >= 1 && selected.every((n) => n.kind === 'instance')
 }
 
 /**
@@ -730,7 +730,7 @@ export function dropTargetFor(
  * a group.
  */
 export function canUngroup(selected: NodeRef[]): boolean {
-  return selected.length === 1 && selected[0].kind === 'group'
+  return selected.length >= 1 && selected.every((n) => n.kind === 'group')
 }
 
 /**

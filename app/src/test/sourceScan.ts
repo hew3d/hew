@@ -205,10 +205,12 @@ export function extractDocErrDelegators(libRs: string): string[] {
 export const APP_ERROR_CODES = [
   'DrawingKeepsTags',
   'EnterRefused',
+  'ImageUnusable',
   'InvalidSelection',
   'NestedComponentInContext',
   'RegionNotPushable',
   'RegionSliver',
+  'UnsupportedFileType',
 ] as const
 
 /**

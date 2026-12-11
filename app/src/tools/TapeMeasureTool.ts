@@ -203,6 +203,7 @@ import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
 import type { Tool, Snap, EditContext, SnapConstraint } from './types'
 import type { Ray } from '../viewport/math'
+import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, arrowToAxis, axisLockColorName, axisLockColorNameCapitalized } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
@@ -227,6 +228,7 @@ import {
 import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
 import { pickPolicyGeneration } from './pickPolicy'
+import { MAKING_TOL } from './tolerance'
 import { GUIDE_COLOR } from '../viewport/guideColors'
 
 /** Whether a snap landed on real picked geometry, as opposed to a broad
@@ -539,9 +541,10 @@ export class TapeMeasureTool implements Tool {
    * Ctrl/Cmd held/released (WP-7 item 1 — SketchUp's measure-only mode):
    * sets `createGuides = !held`. Only meaningful mid-gesture (`parallel`/
    * `measure` stages — see `_commitParallelGuide`/`_commitMeasure`), but
-   * safe to call at any time: nothing reads `createGuides` outside those two
-   * commit paths, so a call while idle (e.g. Ctrl already held before the
-   * first click) simply arrives early and is harmless either way.
+   * safe to call at any time: a call while idle (e.g. Ctrl already held
+   * before the first click) simply arrives early and is harmless. The
+   * retype of a just-placed guide (`_retypeGuide`) does not read it: a typed
+   * value is an explicit action, so it replaces the guide even with Ctrl held.
    */
   setGuideCreationSuppressed(held: boolean): void {
     this.createGuides = !held
@@ -842,6 +845,24 @@ export class TapeMeasureTool implements Tool {
     dist: number
   } | null = null
 
+  /** The parallel guide this tool just placed, kept so a typed distance can
+   *  place a corrected one right after the click (a digit never falls through
+   *  to the tool shortcuts). `edgePoint`/`edgeDir` are the tapped edge, `dir`
+   *  the unit offset direction. Retyping REPLACES the guide (`_guideWindow` takes
+   *  back the tool's own last commit with its undo, then re-commits, so the
+   *  pair nets one undo step). Cleared by the next click, Escape
+   *  (`cancel`), a document reset and `forgetRecall`. */
+  private _guideRecall: {
+    edgePoint: [number, number, number]
+    edgeDir: [number, number, number]
+    dir: [number, number, number]
+  } | null = null
+
+  /** The guide's own history entry (retypeWindow.ts): proves a later
+   *  `scene_undo()` retracts exactly the guide this tool just placed. The
+   *  spec is the committed guide's origin and direction. */
+  private _guideWindow: RetypeWindow<{ origin: [number, number, number]; dir: [number, number, number] }>
+
   /** The last COMPLETED two-click measurement's endpoints, kept so Shop
    *  Mode's touch flow can re-place either one (`getMovableEndpoints`/
    *  `beginMoveEndpoint`, shop-mode playtest finding: "move a tape point").
@@ -903,6 +924,7 @@ export class TapeMeasureTool implements Tool {
     onGesturePoint: OnGesturePoint = () => { /* no-op */ },
   ) {
     this.wasmScene = wasmScene
+    this._guideWindow = new RetypeWindow(wasmScene)
     this.preview = previewGroup
     this.onGuideCreated = onGuideCreated
     this.onToast = onToast
@@ -926,7 +948,7 @@ export class TapeMeasureTool implements Tool {
    *  Backspace) plus Enter. No recall (`_recall === null`) means idle owns no
    *  keys at all — nothing to type a length against. */
   private _idleCapturesKey(key: string): boolean {
-    if (this._recall === null) return false
+    if (this._recall === null && this._guideRecall === null) return false
     if (this.typed !== '') return key === 'Enter' || isLengthInputKey(key)
     return /^[0-9.]$/.test(key)
   }
@@ -941,7 +963,7 @@ export class TapeMeasureTool implements Tool {
   }
 
   /** See `Tool.hasArmedGesture`. A live gesture (`capturingInput()`) is
-   *  armed, same as ever — but so is an idle typed buffer, an idle recall
+   *  armed, same as ever — but so is an idle typed buffer, an idle rescale recall
    *  with nothing yet typed (a bare digit is still one keystroke away from
    *  reopening the rescale prompt), and a persisted idle plane lock: Escape
    *  must dismiss any of these BEFORE it's allowed to pop a component/group
@@ -1146,6 +1168,8 @@ export class TapeMeasureTool implements Tool {
       // recalled (tape-measure-rework part 2) — the old measurement's world
       // points are about to be superseded as "the last thing measured".
       this._recall = null
+      this._clearGuideRecall()
+      this.typed = ''
       this._lastCommitted = null
 
       // Freeze the gesture's plane (design §6 bullet 2), BEFORE branching
@@ -1284,7 +1308,7 @@ export class TapeMeasureTool implements Tool {
       // buffer.
       if (this.stage.kind === 'idle' && this.typed !== '') {
         this.typed = ''
-        this._pushReadout(formatLength(this._recall!.dist), true)
+        this._pushReadout(this._recall !== null ? formatLength(this._recall.dist) : this._lastReadout, true)
         return
       }
       // Idle with an active plane lock: Escape clears the lock FIRST — only
@@ -1325,14 +1349,18 @@ export class TapeMeasureTool implements Tool {
         if (!this._idleCapturesKey(ev.key) && !extendsEntry(this.typed, ev.key)) return
         if (ev.key === 'Enter') {
           const meters = parseLengthToMeters(this.typed)
-          if (meters !== null) this._armRescaleFromRecall(meters)
+          if (this._guideRecall !== null) {
+            // An unparseable value is refused with its reason (`_refuse`), as it is mid-gesture.
+            if (meters !== null) this._retypeGuide(meters)
+            else this._refuse(this.typed)
+          } else if (meters !== null) this._armRescaleFromRecall(meters)
           else this._refuse(this.typed)
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
         if (this.typed === '') {
           // Buffer fully backspaced away — restore the frozen original reading.
-          this._pushReadout(formatLength(this._recall!.dist), true)
+          this._pushReadout(this._recall !== null ? formatLength(this._recall.dist) : this._lastReadout, true)
         } else {
           this._pushReadout(this._typedReadout(), false)
         }
@@ -1445,6 +1473,7 @@ export class TapeMeasureTool implements Tool {
   cancel(): void {
     this.idlePlaneLock = null
     this._recall = null
+    this._clearGuideRecall()
     this._lastCommitted = null
     this._resetToIdle('clear')
     // Shop-mode adversarial review finding 3: `cancel()` (an explicit Esc,
@@ -1539,8 +1568,9 @@ export class TapeMeasureTool implements Tool {
    *  only state this method's contract makes sense for. */
   forgetRecall(): void {
     if (this.stage.kind === 'pendingRescale') return
-    if (this._recall === null && this._lastReadout === '' && this.typed === '') return
+    if (this._recall === null && this._guideRecall === null && this._lastReadout === '' && this.typed === '') return
     this._recall = null
+    this._clearGuideRecall()
     this.typed = ''
     this._pushReadout('', false)
   }
@@ -1971,7 +2001,68 @@ export class TapeMeasureTool implements Tool {
       : null
   }
 
+  /** Place a corrected parallel guide at `dist` from the tapped edge, along
+   *  the remembered offset direction (see `_guideRecall`). */
+  private _retypeGuide(dist: number): void {
+    const r = this._guideRecall
+    if (r === null) return
+    const origin = pointAlong(r.edgePoint, r.dir, dist)
+    // The retype does not pass through `_resetToIdle` (the commit did), so
+    // the entry buffer is spent here.
+    this.typed = ''
+    const outcome = this._guideWindow.apply(
+      (hot) => this._addGuide(origin, hot.dir),
+      (hot) => this._addGuide(hot.origin, hot.dir),
+      (hot) => ({ ...hot, origin }),
+    )
+    if (outcome === 'stale') {
+      this.onToast(retypeStaleMessage('guide'))
+      this._clearGuideRecall()
+      this._pushReadout('', true)
+      return
+    }
+    if (outcome === 'failed') {
+      // The typed value was refused (the old guide is back); don't show it.
+      this._pushReadout('', true)
+      return
+    }
+    if (outcome === 'closed') {
+      // Nothing of ours to take back (the first commit never landed).
+      const genBefore = this.wasmScene.history_generation()
+      if (this._addGuide(origin, r.edgeDir)) this._guideWindow.armFrom({ origin, dir: r.edgeDir }, genBefore)
+    }
+    this._pushReadout(formatLength(dist), true)
+  }
+
+  private _clearGuideRecall(): void {
+    this._guideRecall = null
+    this._guideWindow.close()
+  }
+
+  /** Lay one guide line down; false (after a toast) when the kernel refused. */
+  private _addGuide(origin: [number, number, number], dir: [number, number, number]): boolean {
+    try {
+      this.wasmScene.add_guide_line(origin[0], origin[1], origin[2], dir[0], dir[1], dir[2])
+      this.onGuideCreated()
+      return true
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err)
+      this.onToast(t`Couldn't create guide line: ${raw}`)
+      return false
+    }
+  }
+
   private _commitParallelGuide(origin: [number, number, number], dir: [number, number, number]): void {
+    const edgePoint = this.stage.kind === 'parallel' ? this.stage.edgePoint : null
+    this._commitParallelGuideAt(edgePoint, null, origin, dir)
+  }
+
+  private _commitParallelGuideAt(
+    edgePoint: [number, number, number] | null,
+    offsetDir: [number, number, number] | null,
+    origin: [number, number, number],
+    dir: [number, number, number],
+  ): void {
     // Shop-mode playtest finding 3: the two fixed points of this gesture —
     // the tapped edge point, then the committed offset origin — regardless
     // of whether a guide actually gets created below (`_measureOnly`
@@ -1982,16 +2073,21 @@ export class TapeMeasureTool implements Tool {
     // there is nothing else this commit does besides create it, so a
     // suppressed commit is just a return to idle. `_measureOnly` (shop-mode
     // playtest finding 2) is the SAME gate, permanently on.
-    if (this.createGuides && !this._measureOnly) {
-      try {
-        this.wasmScene.add_guide_line(origin[0], origin[1], origin[2], dir[0], dir[1], dir[2])
-        this.onGuideCreated()
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : String(err)
-        this.onToast(t`Couldn't create guide line: ${raw}`)
-      }
-    }
+    let placed = false
+    const genBefore = this.wasmScene.history_generation()
+    if (this.createGuides && !this._measureOnly) placed = this._addGuide(origin, dir)
+    const guided = this.createGuides && !this._measureOnly
     this._resetToIdle()
+    if (guided && edgePoint !== null) {
+      let off = offsetDir
+      if (off === null) {
+        const rel = subV3(origin, edgePoint)
+        const len = Math.sqrt(rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2])
+        off = len >= MAKING_TOL ? [rel[0] / len, rel[1] / len, rel[2] / len] : null
+      }
+      this._guideRecall = off === null ? null : { edgePoint, edgeDir: dir, dir: off }
+      if (placed) this._guideWindow.armFrom({ origin, dir }, genBefore)
+    }
   }
 
   /**

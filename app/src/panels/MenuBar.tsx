@@ -23,6 +23,7 @@ import { createPortal } from 'react-dom'
 import { i18n, type MessageDescriptor } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
+import { useBusyReason } from './busyReason'
 import { toolLabel, toolSpec, type ToolName } from '../tools/toolRegistry'
 import { DRAW_MENU, TOOLS_MENU, type MenuEntry } from './toolsMenuModel'
 import { isPreviewAction, isPreviewTool, previewBuild } from '../preview'
@@ -1036,6 +1037,7 @@ export function MenuBar({
   onToggleViewToolbar,
 }: MenuBarProps) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const betaVersion = appVersionString()
   const [openMenu, setOpenMenu] = useState<MenuId>(null)
   const barRef = useRef<HTMLDivElement>(null)
@@ -1294,13 +1296,15 @@ export function MenuBar({
             <MenuItem
               label={canUndo && undoLabel !== undefined ? undoLabel : t`Undo`}
               shortcut={sc('undo')}
-              disabled={!canUndo}
+              disabled={!canUndo || busyReason !== undefined}
+              title={busyReason}
               onClick={withClose(onUndo)}
             />
             <MenuItem
               label={canRedo && redoLabel !== undefined ? redoLabel : t`Redo`}
               shortcut={sc('redo')}
-              disabled={!canRedo}
+              disabled={!canRedo || busyReason !== undefined}
+              title={busyReason}
               onClick={withClose(onRedo)}
             />
             <div style={SEPARATOR_STYLE} />

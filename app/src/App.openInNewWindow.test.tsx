@@ -882,3 +882,27 @@ describe('App — File ▸ Open of a Library item file (Tauri)', () => {
     expect(fileSaveMock).not.toHaveBeenCalled()
   })
 })
+
+describe('App — native drag-drop of a model applies the File > Import gates (fix round 2, R13)', () => {
+  it('R13: a .hew dropped while a dropped model import is in flight (units dialog open) is ignored', async () => {
+    await renderAndLoad()
+    const handler = await findDragDropHandler()
+    invokeMock.mockImplementation(async (cmd: string) => {
+      switch (cmd) {
+        case 'get_recents':
+        case 'list_windows':
+          return []
+        case 'read_file':
+          return new ArrayBuffer(3)
+        default:
+          return undefined
+      }
+    })
+    handler({ payload: { type: 'drop', paths: ['/tmp/cube.stl'] } })
+    const dialog = await screen.findByRole('dialog', { name: /stl import units/i })
+    handler({ payload: { type: 'drop', paths: ['/tmp/other.hew'] } })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(mockScene.load).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+  })
+})

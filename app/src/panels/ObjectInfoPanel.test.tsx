@@ -18,6 +18,7 @@ import { ObjectInfoPanel } from './ObjectInfoPanel'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeRef } from './treeModel'
 import { setLengthUnit, formatLength } from '../settings/units'
+import { setBusy } from '../api/busyState'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeScene(overrides: Record<string, any> = {}): WasmScene {
@@ -1163,5 +1164,22 @@ describe('ObjectInfoPanel — a node from a newer Hew (future-proof-files, secti
     render(<ObjectInfoPanel {...baseProps} scene={newerScene(vi.fn())} selectedIds={[obj(1n), obj(1n)]} />)
     const box = within(screen.getByTestId('object-info-locked')).getByRole('checkbox') as HTMLInputElement
     expect(box.disabled).toBe(true)
+  })
+})
+
+describe('ObjectInfoPanel - Segments while a plugin command holds the document (fix round 2, R21)', () => {
+  it('R21: a count typed before busy began reverts to the document value when the blur commit is blocked', () => {
+    const state: Record<string, PState> = { [FACE]: { units: [{ key: 10, edges: circleFacets(24, 100, 0.5, topo(1)) }] } }
+    const draftBegin = vi.fn(() => 7n)
+    const scene = panelScene(state, { draft_begin_ctx: draftBegin, draft_refacet_curve: vi.fn(), draft_end: vi.fn(), draft_cancel: vi.fn() })
+    render(<ObjectInfoPanel {...baseProps} scene={scene} selectedIds={[draftRef('draft-curve', FACE, CURVE)]} />)
+    const input = screen.getByLabelText('Segments') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '48' } })
+    expect(input.value).toBe('48')
+    act(() => setBusy({ plugin: 'com.example.parts', label: 'Cut list', startedAt: 0, cancel: () => {} }))
+    fireEvent.blur(input)
+    expect(draftBegin).not.toHaveBeenCalled()
+    expect((screen.getByLabelText('Segments') as HTMLInputElement).value).toBe('24')
+    act(() => setBusy(null))
   })
 })

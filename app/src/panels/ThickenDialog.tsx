@@ -21,6 +21,8 @@ interface Props {
   count: number
   onConfirm: (distance: number, centered: boolean) => void
   onCancel: () => void
+  /** Set while a plugin holds the document: shown in the dialog, and Add thickness is off. */
+  busyReason?: string
 }
 
 const OVERLAY_STYLE: React.CSSProperties = {
@@ -58,7 +60,7 @@ const BUTTON_STYLE: React.CSSProperties = {
 
 const SIDES: ThickenSide[] = ['front', 'behind', 'centered']
 
-export function ThickenDialog({ count, onConfirm, onCancel }: Props) {
+export function ThickenDialog({ count, onConfirm, onCancel, busyReason }: Props) {
   const initial = getThickenChoice()
   const [text, setText] = useState(initial.text)
   const [side, setSide] = useState<ThickenSide>(initial.side)
@@ -134,6 +136,11 @@ export function ThickenDialog({ count, onConfirm, onCancel }: Props) {
               </label>
             ))}
           </fieldset>
+          {busyReason !== undefined && (
+            <div role="status" style={{ color: 'var(--status-warning, #e8c84a)', fontSize: '12px', marginBottom: '12px' }}>
+              {busyReason}
+            </div>
+          )}
           {error !== null && (
             <div role="alert" style={{ color: 'var(--status-warning, #e8c84a)', fontSize: '12px', marginBottom: '12px' }}>
               {error}
@@ -145,6 +152,8 @@ export function ThickenDialog({ count, onConfirm, onCancel }: Props) {
             </button>
             <button
               type="submit"
+              disabled={busyReason !== undefined}
+              title={busyReason}
               style={{ ...BUTTON_STYLE, background: 'var(--accent-base, #3a5e9e)', color: 'var(--accent-text-strong, #fff)', border: 'none' }}
             >
               {THICKNESS.confirm}

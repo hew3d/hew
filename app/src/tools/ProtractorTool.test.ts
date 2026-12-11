@@ -52,6 +52,8 @@ function makeWasmScene(faceNormal?: [number, number, number], frame: number[] = 
       if (faceNormal === undefined) throw new Error('not a live world-object face')
       return new Float64Array(faceNormal)
     }),
+    history_generation: vi.fn(() => 7n),
+    scene_undo: vi.fn(() => ({ free() { /* no-op */ } })),
     add_guide_line: vi.fn(() => 1n),
     axes: vi.fn(() => new Float64Array(frame)),
   } as unknown as WasmScene
@@ -480,5 +482,125 @@ describe('ProtractorTool — a typed angle is never snapped to an axis', () => {
     tool.onKey(makeKeyEvent('Enter'))
     const args = (wasmScene.add_guide_line as ReturnType<typeof vi.fn>).mock.calls[0] as number[]
     expect(Math.atan2(args[4], args[3]) * (180 / Math.PI)).toBeCloseTo(deg, 9)
+  })
+})
+
+// P5 (D3-04): after an angular guide commits, retyping an angle corrects it
+// until the next click; digits never fall through to the tool shortcuts (1-6).
+describe('ProtractorTool — retype after the angle commits (P5 / D3-04)', () => {
+  function commitTyped(deg: string) {
+    const made = makeTool()
+    made.tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    made.tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), RAY)
+    for (const ch of deg) made.tool.onKey(makeKeyEvent(ch))
+    made.tool.onKey(makeKeyEvent('Enter'))
+    expect(made.wasmScene.add_guide_line).toHaveBeenCalledTimes(1)
+    return made
+  }
+
+  it.each(['4', '5', '1'])('captures %s right after the guide is placed', (k) => {
+    const { tool } = commitTyped('30')
+    expect(tool.capturesKey?.(k) ?? tool.capturingInput()).toBe(true)
+  })
+
+  it('typing 45 then Enter applies 45 degrees to the committed guide', () => {
+    const { tool, wasmScene } = commitTyped('30')
+    for (const ch of '45') tool.onKey(makeKeyEvent(ch))
+    tool.onKey(makeKeyEvent('Enter'))
+    const calls = (wasmScene.add_guide_line as ReturnType<typeof vi.fn>).mock.calls as number[][]
+    // Ruling 4: the retype takes back its own guide (one scene_undo), then re-commits once.
+    expect((wasmScene.scene_undo as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1)
+    expect(calls.length).toBe(2)
+    const a = calls[calls.length - 1]
+    expect(Math.atan2(a[4], a[3]) * (180 / Math.PI)).toBeCloseTo(45, 9)
+  })
+})
+
+// Track T tests (D3, D7): written first, they fail on the base.
+describe('ProtractorTool — retype window yields empty-buffer keys and clears on resets (track T / D3 D7)', () => {
+  function commitTyped(deg: string) {
+    const made = makeTool()
+    made.tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    made.tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), RAY)
+    for (const ch of deg) made.tool.onKey(makeKeyEvent(ch))
+    made.tool.onKey(makeKeyEvent('Enter'))
+    expect(made.wasmScene.add_guide_line).toHaveBeenCalledTimes(1)
+    return made
+  }
+
+  function runHooks(tool: unknown, names: string[]) {
+    for (const n of names) {
+      const fn = (tool as Record<string, unknown>)[n]
+      if (typeof fn === 'function') (fn as () => void).call(tool)
+    }
+  }
+
+  it.each(['Backspace', 'Enter'])('D3: %s is not captured after a commit while the buffer is empty', (k) => {
+    const { tool } = commitTyped('30')
+    expect(tool.capturesKey(k)).toBe(false)
+  })
+
+  it('D3: digits are still captured with an empty buffer, and Backspace/Enter once a buffer is open', () => {
+    const { tool } = commitTyped('30')
+    expect(tool.capturesKey('4')).toBe(true)
+    tool.onKey(makeKeyEvent('4'))
+    expect(tool.capturesKey('Backspace')).toBe(true)
+    expect(tool.capturesKey('Enter')).toBe(true)
+  })
+
+  it.each([
+    ['undo/redo/delete (forgetRecall / disarmRetype)', ['forgetRecall', 'disarmRetype']],
+    ['document reset (onDocumentReset)', ['onDocumentReset']],
+  ])('D7: retype after %s does nothing', (_label, hooks) => {
+    const { tool, wasmScene } = commitTyped('30')
+    runHooks(tool, hooks)
+    ;(wasmScene.add_guide_line as ReturnType<typeof vi.fn>).mockClear()
+    for (const ch of '45') tool.onKey(makeKeyEvent(ch))
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(wasmScene.add_guide_line).not.toHaveBeenCalled()
+    expect(tool.capturesKey('4')).toBe(false)
+  })
+})
+
+// Track T round 2 (R2, R3): written first, they fail on the base.
+describe('ProtractorTool — leading minus and Escape after a commit (R2 R3)', () => {
+  function commitTyped(deg: string) {
+    const made = makeTool()
+    made.tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    made.tool.onPointerDown(makeSnap({ x: 1, y: 0, z: 0 }), RAY)
+    for (const ch of deg) made.tool.onKey(makeKeyEvent(ch))
+    made.tool.onKey(makeKeyEvent('Enter'))
+    expect(made.wasmScene.add_guide_line).toHaveBeenCalledTimes(1)
+    return made
+  }
+
+  it('R2: a leading minus is captured after a commit with an empty buffer', () => {
+    const { tool } = commitTyped('10')
+    expect(tool.capturesKey('-')).toBe(true)
+  })
+
+  it('R2: minus, 3, 0, Enter places a guide at -30 degrees', () => {
+    const { tool, wasmScene } = commitTyped('10')
+    const add = wasmScene.add_guide_line as ReturnType<typeof vi.fn>
+    add.mockClear()
+    for (const ch of '-30') tool.onKey(makeKeyEvent(ch))
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(add).toHaveBeenCalledTimes(1)
+    const a = add.mock.calls[0]
+    expect(Math.atan2(a[4], a[3]) * (180 / Math.PI)).toBeCloseTo(-30, 6)
+  })
+
+  it('R3: Escape with an open retype buffer is the tool\'s (hasArmedGesture) and clears the buffer', () => {
+    const { tool, wasmScene } = commitTyped('10')
+    const t = tool as unknown as { hasArmedGesture?: () => boolean }
+    expect(t.hasArmedGesture?.() ?? false).toBe(false)
+    tool.onKey(makeKeyEvent('4'))
+    expect(t.hasArmedGesture?.() ?? false).toBe(true)
+    tool.onKey(makeKeyEvent('Escape'))
+    expect(t.hasArmedGesture?.() ?? false).toBe(false)
+    const add = wasmScene.add_guide_line as ReturnType<typeof vi.fn>
+    add.mockClear()
+    tool.onKey(makeKeyEvent('Enter'))
+    expect(add).not.toHaveBeenCalled()
   })
 })

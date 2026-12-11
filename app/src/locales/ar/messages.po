@@ -1469,6 +1469,10 @@ msgstr "تعذّر اتصال إضافة لأن أذوناتها غير قابل
 msgid "A plugin is still working on this model. Wait for it to finish, or cancel it from the notice at the top of the window."
 msgstr "لا تزال إضافة تعمل على هذا النموذج. انتظر حتى تنتهي، أو ألغِها من الإشعار أعلى النافذة."
 
+#: src/panels/busyReason.ts
+msgid "A plugin is working on the document. Editing is off until it finishes."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "A plugin's commands could not be added: its manifest declares a command Hew cannot accept. Update or reinstall the plugin."
 msgstr "تعذّر تسجيل أوامر الإضافة: يعلن ملف البيان الخاص بها عن أمر لا يستطيع Hew قبوله. حدّث الإضافة أو أعد تثبيتها."
@@ -3174,6 +3178,10 @@ msgstr "تعذّر تحميل \"{fileName}\" كخط: {errorText}"
 msgid "Couldn't load the selected font: {errorText}"
 msgstr "تعذّر تحميل الخط المحدّد: {errorText}"
 
+#: src/App.tsx
+#~ msgid "Couldn't make a smaller copy of that picture: {reason}"
+#~ msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Couldn't mend: {reason}"
 msgstr "تعذّر الترميم: {reason}"
@@ -4189,6 +4197,10 @@ msgstr "أدخل مسافة، مثل 0.002 mm."
 msgid "Enter a length like “1 cm”, “1in” or “3/8″”."
 msgstr "أدخل قيمة طول مثل “1 cm” أو “1in” أو “3/8″”."
 
+#: src/panels/library/AddSourceDialog.tsx
+msgid "Enter a source to look up."
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Enter a thickness, such as 3 mm."
 msgstr "أدخل سماكة، مثل 3 mm."
@@ -4280,6 +4292,7 @@ msgstr "توسيع تفاصيل المشهد"
 msgid "Expand tool rail"
 msgstr "توسيع شريط الأدوات"
 
+#: src/explodeActions.ts
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
@@ -5229,6 +5242,10 @@ msgstr "تعذّر على Hew قراءة هذا الملف كاملاً، لذا
 #: src/App.tsx
 msgid "Hew couldn’t save a complete recovery copy of this document. If Hew closes unexpectedly, you could lose recent changes. Save your work now. Hew will keep trying."
 msgstr "تعذّر على Hew حفظ نسخة استعادة كاملة لهذا المستند. إذا أُغلق Hew على نحو غير متوقع، فقد تفقد التغييرات الأخيرة. احفظ عملك الآن. سيواصل Hew المحاولة."
+
+#: src/App.tsx
+msgid "Hew couldn’t use “{name}” as a picture. Save it as a PNG or JPEG, or make it smaller, and place it again."
+msgstr "تعذّر على Hew استخدام «{name}» كصورة. احفظها بصيغة PNG أو JPEG أو صغّرها، ثم ضعها من جديد."
 
 #: src/kernelErrors.ts
 msgid "Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug."
@@ -12754,6 +12771,7 @@ msgstr "إلغاء التجميد"
 msgid "unfreeze all"
 msgstr "إلغاء تجميد الكل"
 
+#: src/explodeActions.ts
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
@@ -13047,6 +13065,10 @@ msgstr "استخدام إعداد النظام"
 #: src/palette/registry.ts
 msgid "user guide"
 msgstr "دليل المستخدم"
+
+#: src/App.tsx
+msgid "Using a smaller copy of the picture (it was over 64 megapixels)."
+msgstr ""
 
 #: src/viewport/MeasurementBox.tsx
 msgid "Value"

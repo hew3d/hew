@@ -168,6 +168,13 @@ vi.mock('./viewport/Viewport', () => ({
   }),
 }))
 
+// The browser's downscale (createImageBitmap + canvas) is not in jsdom; the
+// test stands in for it and asserts what App asks of it.
+const browserImageResizer = vi.fn()
+vi.mock('./tools/imageResizer', () => ({
+  browserImageResizer: (...args: unknown[]) => browserImageResizer(...args),
+}))
+
 const openImageMock = vi.fn()
 vi.mock('./io/fileHost', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./io/fileHost')>()
@@ -275,12 +282,54 @@ describe('App — Place Image', () => {
     expect(armImagePlacement).not.toHaveBeenCalled()
   })
 
-  it('a picture over 64 megapixels is refused with a toast saying what to do', async () => {
+  it('a picture over 64 megapixels is downscaled, armed for placement, and a note says so', async () => {
     await renderAndLoad()
-    openImageMock.mockResolvedValueOnce({ name: 'huge.png', bytes: png(10000, 9000) })
+    const original = png(10000, 9000)
+    const smaller = png(8000, 7000)
+    browserImageResizer.mockResolvedValueOnce(smaller)
+    openImageMock.mockResolvedValueOnce({ name: 'huge.png', bytes: original })
     fireEvent.click(screen.getByRole('button', { name: /^file$/i }))
     fireEvent.mouseDown(menubar().getByText('Import Image…'))
-    expect(await screen.findByText(/Save a smaller copy/i)).toBeInTheDocument()
+    expect(await screen.findByText('Using a smaller copy of the picture (it was over 64 megapixels).')).toBeInTheDocument()
+    expect(browserImageResizer).toHaveBeenCalledTimes(1)
+    const [resizeBytes, resizeFormat, resizeWidth, resizeHeight] = browserImageResizer.mock.calls[0]
+    expect(resizeBytes).toEqual(original)
+    expect(resizeFormat).toBe(0)
+    expect(resizeWidth * resizeHeight).toBeLessThanOrEqual(64_000_000)
+    await waitFor(() => expect(armImagePlacement).toHaveBeenCalledTimes(1))
+    const [placement] = armImagePlacement.mock.calls[0]
+    expect(placement).toMatchObject({ format: 0, name: 'huge', pixelWidth: 8000, pixelHeight: 7000 })
+    expect(placement.bytes).toEqual(smaller)
+    expect(screen.queryByText(/Save a smaller copy/i)).not.toBeInTheDocument()
+  })
+
+  it('D16: of two picture drops, only the latest arms placement even if the first finishes last', async () => {
+    await renderAndLoad()
+    let releaseFirst: (b: Uint8Array) => void = () => {}
+    browserImageResizer.mockImplementationOnce(() => new Promise<Uint8Array>((res) => { releaseFirst = res }))
+    browserImageResizer.mockResolvedValueOnce(png(8000, 7000))
+    dropFile(new File([png(10000, 9000)], 'first.png', { type: 'image/png' }))
+    dropFile(new File([png(10000, 9000)], 'second.png', { type: 'image/png' }))
+    await waitFor(() => expect(armImagePlacement).toHaveBeenCalledTimes(1))
+    releaseFirst(png(8000, 7000))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(armImagePlacement).toHaveBeenCalledTimes(1)
+    expect(armImagePlacement.mock.calls[0][0]).toMatchObject({ name: 'second' })
+  })
+})
+
+describe('App — Place Image (fix round 2, R9)', () => {
+  it('R9: a document loaded while a picture is being downscaled means the stale picture never arms placement', async () => {
+    await renderAndLoad()
+    let releaseFirst: (b: Uint8Array) => void = () => {}
+    browserImageResizer.mockImplementationOnce(() => new Promise<Uint8Array>((res) => { releaseFirst = res }))
+    dropFile(new File([png(10000, 9000)], 'huge.png', { type: 'image/png' }))
+    await waitFor(() => expect(browserImageResizer).toHaveBeenCalledTimes(1))
+    // A different document replaces this one during the await.
+    dropFile(new File([new Uint8Array([1, 2, 3])], 'other.hew'))
+    await waitFor(() => expect(mockScene.load).toHaveBeenCalledTimes(1))
+    releaseFirst(png(8000, 7000))
+    await new Promise((r) => setTimeout(r, 50))
     expect(armImagePlacement).not.toHaveBeenCalled()
   })
 })

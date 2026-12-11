@@ -16,6 +16,7 @@
  */
 
 import { Trans, useLingui } from '@lingui/react/macro'
+import { useBusyReason } from './busyReason'
 import { createContext, useContext, useMemo, useState, useEffect, useRef, useCallback, memo } from 'react'
 import type { Scene as WasmScene } from '../wasm/loader'
 import {
@@ -287,6 +288,7 @@ export function DocumentTree({
   onReviewLibraryUpdates,
 }: Props) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   // Frozen rows (locked, or inside something locked) neither drag nor take drops.
   const isFrozen = useCallback((n: NodeRef) => frozenCause(scene, n) !== null, [scene])
   const lockCtx = useMemo<LockRowContext>(() => ({ onUnlock }), [onUnlock])
@@ -752,6 +754,8 @@ export function DocumentTree({
 
   const startRowDrag = (node: NodeRef, e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
+    // A plugin command holds the document: a drag would move things, so rows stay put.
+    if (busyReason !== undefined) return
     // With a group open for editing the kernel refuses every reparent
     // (ExplodeSessionScope), so nothing can be a valid target — but the
     // drag still runs so the not-allowed cursor and the drop toast say so,
@@ -1711,6 +1715,7 @@ function CopiesMenu({
   onClose: () => void
 }) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const away = (e: PointerEvent) => {
@@ -1730,12 +1735,13 @@ function CopiesMenu({
       document.removeEventListener('keydown', esc)
     }
   }, [onClose])
-  const items: { label: string; run: () => void }[] = [
-    { label: unlinkLabel(), run: actions.onUnlink },
-    ...(actions.onUnlinkAll !== undefined ? [{ label: unlinkAllLabel(), run: actions.onUnlinkAll }] : []),
-    { label: makeComponentLabel(), run: actions.onMakeComponent },
-    ...(actions.onSelectCopies !== undefined ? [{ label: selectAllCopiesLabel(), run: actions.onSelectCopies }] : []),
-    { label: t`Rename`, run: onRename },
+  // Selecting copies changes only the selection, so it stays available.
+  const items: { label: string; run: () => void; writes: boolean }[] = [
+    { label: unlinkLabel(), run: actions.onUnlink, writes: true },
+    ...(actions.onUnlinkAll !== undefined ? [{ label: unlinkAllLabel(), run: actions.onUnlinkAll, writes: true }] : []),
+    { label: makeComponentLabel(), run: actions.onMakeComponent, writes: true },
+    ...(actions.onSelectCopies !== undefined ? [{ label: selectAllCopiesLabel(), run: actions.onSelectCopies, writes: false }] : []),
+    { label: t`Rename`, run: onRename, writes: true },
   ]
   return (
     <div
@@ -1761,6 +1767,8 @@ function CopiesMenu({
           key={item.label}
           type="button"
           role="menuitem"
+          disabled={item.writes && busyReason !== undefined}
+          title={item.writes ? busyReason : undefined}
           onClick={() => {
             onClose()
             item.run()
@@ -1776,7 +1784,8 @@ function CopiesMenu({
             fontSize: '12px',
             padding: '4px 8px',
             borderRadius: '3px',
-            cursor: 'pointer',
+            cursor: item.writes && busyReason !== undefined ? 'default' : 'pointer',
+            opacity: item.writes && busyReason !== undefined ? 0.5 : 1,
           }}
         >
           {item.label}
@@ -1861,9 +1870,14 @@ function Row({
   onUnlock?: (node: NodeRef) => void
 }) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const copyCount = copies?.count ?? 0
   const linkedCopiesTitle = linkedCountLabel(copyCount)
   const [renaming, setRenaming] = useState(false)
+  // A plugin took the document while the rename was open: cancel it.
+  useEffect(() => {
+    if (busyReason !== undefined && renaming) setRenaming(false)
+  }, [busyReason, renaming])
   const [menuOpen, setMenuOpen] = useState(false)
   const rtl = useIsRtl()
   // Selection highlight uses the theme accent tint (06_docked_panels.md: "the
@@ -1890,6 +1904,9 @@ function Row({
     <div
       ref={rowRef}
       data-drop-target={dropTargetKey}
+      // While a plugin holds the document a drag cannot move anything: the
+      // row says why (the drag itself is gated in the drag handler).
+      title={busyReason}
       onClick={(e) => onClick(e.shiftKey || e.ctrlKey || e.metaKey)}
       onDoubleClick={onDoubleClick}
       onPointerDown={onRowPointerDown}
@@ -1912,6 +1929,7 @@ function Row({
         color: anySelected ? 'var(--accent-text-on-tint)' : undefined,
         opacity: dimmed ? 0.5 : isDragSource === true ? 0.4 : 1,
         fontWeight: active ? 'bold' : 'normal',
+        cursor: busyReason !== undefined ? 'not-allowed' : undefined,
       }}
     >
       {isGroup === true && (
@@ -2030,7 +2048,8 @@ function Row({
           onFocus={() => setAllHiddenFocused(true)}
           onBlur={() => setAllHiddenFocused(false)}
           aria-label={anyChildHidden === true ? t`Show all children` : t`Hide all children`}
-          title={anyChildHidden === true ? t`Show all children` : t`Hide all children`}
+          disabled={busyReason !== undefined}
+          title={busyReason ?? (anyChildHidden === true ? t`Show all children` : t`Hide all children`)}
           style={{
             background: 'none',
             border: 'none',
@@ -2054,18 +2073,19 @@ function Row({
         <button
           data-testid="outliner-lock"
           data-lock-state={lock.state}
-          disabled={lock.state === 'newer'}
+          disabled={lock.state === 'newer' || busyReason !== undefined}
           onClick={(e) => {
             e.stopPropagation()
             if (lock.state !== 'newer') onUnlock?.(lock.target)
           }}
           onPointerDown={(e) => e.stopPropagation()}
           title={
-            lock.since !== undefined
+            busyReason ??
+            (lock.since !== undefined
               ? newerPadlockTitle(lock.since)
               : lock.state === 'own'
                 ? t`Locked. Click to unlock.`
-                : t`Inside something that is locked. Click to unlock it.`
+                : t`Inside something that is locked. Click to unlock it.`)
           }
           aria-label={lock.state === 'newer' ? newerPadlockTitle(lock.since ?? null) : lock.state === 'own' ? t`Unlock` : t`Unlock the locked item above`}
           style={{
@@ -2091,7 +2111,8 @@ function Row({
             onToggleHidden()
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          title={hidden === true ? 'Show' : 'Hide'}
+          disabled={busyReason !== undefined}
+          title={busyReason ?? (hidden === true ? 'Show' : 'Hide')}
           style={{
             background: 'none',
             border: 'none',

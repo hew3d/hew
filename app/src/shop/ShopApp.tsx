@@ -114,6 +114,7 @@ import {
 import type { Snap } from '../tools/types'
 import { useKeymapDispatch } from '../keymap/useKeymap'
 import { isMac } from '../platform'
+import * as LogStore from '../log/LogStore'
 import { beginOpenAttempt, clearOpenAttempt, openAttemptFailed } from '../log/failedOpen'
 
 /** `loadHewBytes` for a `.hew` the user opened, keeping the file for a bug
@@ -1420,6 +1421,8 @@ export function ShopApp() {
       pick = await fileHostRef.current.openAny()
     } catch (err: unknown) {
       if (err instanceof UnsupportedFileError) {
+        // The ledger code goes to the log, as the app's coded toasts do.
+        LogStore.log.warn('tool', '[UnsupportedFileType] Hew cannot open this kind of file.')
         showToast(t`Hew cannot open this kind of file.`)
         return
       }

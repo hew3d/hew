@@ -319,3 +319,10 @@ textarea,
 html[lang='ar'] [data-preview-tag]::after {
   letter-spacing: 0.06em !important;
 }
+
+/* A drag that holds only files Hew cannot open is over the window (desktop).
+ * The canvas owns its own cursor, so the cue is an inset outline. */
+[data-drop-cue='not-allowed'] {
+  outline: 3px solid var(--danger-base);
+  outline-offset: -3px;
+}

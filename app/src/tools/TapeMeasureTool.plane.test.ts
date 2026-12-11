@@ -79,6 +79,8 @@ function makeWasmScene(opts: {
     axes: vi.fn(() => new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])),
     edge_endpoints: vi.fn(() => new Float64Array([0, 0, 0, 2, 0, 0])),
     sketch_edge_endpoints: vi.fn(() => new Float64Array([0, 0, 0, 2, 0, 0])),
+    history_generation: vi.fn(() => 7n),
+    scene_undo: vi.fn(() => ({ free() { /* no-op */ } })),
     add_guide_line: vi.fn(),
     add_guide_point: vi.fn((x: number, y: number, z: number) => { guidePoints.push([x, y, z]) }),
     pick_sketch: vi.fn(() => opts.sketchPick),

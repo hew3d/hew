@@ -14,6 +14,7 @@ import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColor
 import { getResolvedTheme } from '../settings/theme'
 import { GUIDE_COLOR } from '../viewport/guideColors'
 import { AXIS_ALONG_EDGE_COS } from './tapeOffset'
+import { MAKING_TOL } from './tolerance'
 import { formatLength, setLengthUnit, getLengthUnit, setPrecision, DEFAULT_PRECISION } from '../settings/units'
 
 const RAY: Ray = { origin: [0, 0, 5], direction: [0, 0, -1] }
@@ -56,6 +57,8 @@ function makeWasmScene() {
     // an edge from just the committed guide's direction.
     edge_endpoints_in_instance: vi.fn((_i: bigint, _o: bigint, _e: bigint) => new Float64Array([0, 0, 0, 0, 2, 0])),
     sketch_edge_endpoints_in_instance: vi.fn((_i: bigint, _s: bigint, _e: bigint) => new Float64Array([0, 0, 0, 0, 0, 2])),
+    history_generation: vi.fn(() => 7n),
+    scene_undo: vi.fn(() => ({ free() { /* no-op */ } })),
     add_guide_line: vi.fn((ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) => {
       guideLines.push([ox, oy, oz, dx, dy, dz])
     }),
@@ -2000,5 +2003,100 @@ describe('TapeMeasureTool — starts from an edge-crossing snap (#51b)', () => {
     // Mid-gesture the idle crossing hint is gone, whatever the cursor is over.
     tool.onPointerMove(pierceSnap(), RAY)
     expect(tool.statusHint()).not.toContain('where the edge meets the face')
+  })
+})
+
+// P5 (D3-04): after a parallel guide commits, retyping a distance corrects it
+// until the next click; digits never fall through to the tool shortcuts (1-6).
+describe('TapeMeasureTool — retype after a parallel guide commits (P5 / D3-04)', () => {
+  function placeParallelGuide() {
+    const { scene, guideLines } = makeWasmScene()
+    const made = makeTool(scene)
+    made.tool.onPointerDown(
+      makeSnap({ x: 1, y: 0, z: 0, kind: 'on-edge', elementKind: 'edge', object: 7n, element: 3n }),
+      RAY,
+    )
+    made.tool.onPointerMove(makeSnap({ x: 1, y: 0.5, z: 0 }), RAY)
+    made.tool.onPointerDown(makeSnap({ x: 1, y: 0.5, z: 0 }), RAY)
+    expect(guideLines.length).toBe(1)
+    return { ...made, scene, guideLines }
+  }
+
+  it.each(['1', '3', '6', '.'])('captures %s right after the guide is placed', (k) => {
+    const { tool } = placeParallelGuide()
+    expect(tool.capturesKey(k)).toBe(true)
+  })
+
+  it('typing 2.5 then Enter applies a 2.5 m offset to the committed guide', () => {
+    const { tool, scene, guideLines } = placeParallelGuide()
+    typeAndEnter(tool, '2.5')
+    const last = guideLines[guideLines.length - 1]
+    // Ruling 4: the retype takes back its own guide (one scene_undo), then re-commits.
+    expect((scene as unknown as { scene_undo: ReturnType<typeof vi.fn> }).scene_undo).toHaveBeenCalledTimes(1)
+    expect(guideLines.length).toBe(2) // the original add, plus ONE add for the new value
+    expect(last[1]).toBeCloseTo(2.5, 9) // edge at y=0 -> offset 2.5 along +Y
+  })
+})
+
+describe('TapeMeasureTool — retype after an axis-parallel guide commits (P5 / D3-04)', () => {
+  it('captures a digit after the guide is placed from an axis', () => {
+    const { scene, guideLines } = makeWasmScene()
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 2, y: 0, z: 0, kind: 'on-axis', direction: [1, 0, 0] }), RAY)
+    tool.onPointerMove(makeSnap({ x: 2, y: 1, z: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 1, z: 0 }), RAY)
+    expect(guideLines.length).toBe(1)
+    expect(tool.capturesKey('3')).toBe(true)
+  })
+})
+
+// Track T tests (D9, D18, D22): written first, they fail on the base.
+describe('TapeMeasureTool — guide recall window (track T / D9 D18 D22)', () => {
+  function placeGuide(offsetY: number) {
+    const { scene, guideLines } = makeWasmScene()
+    const made = makeTool(scene)
+    made.tool.onPointerDown(
+      makeSnap({ x: 1, y: 0, z: 0, kind: 'on-edge', elementKind: 'edge', object: 7n, element: 3n }),
+      RAY,
+    )
+    made.tool.onPointerMove(makeSnap({ x: 1, y: offsetY, z: 0 }), RAY)
+    made.tool.onPointerDown(makeSnap({ x: 1, y: offsetY, z: 0 }), RAY)
+    expect(guideLines.length).toBe(1)
+    return { ...made, scene, guideLines }
+  }
+
+  it('D9: a recalled guide alone is not an armed gesture, yet retype still works until the next click', () => {
+    const { tool, scene, guideLines } = placeGuide(0.5)
+    expect(tool.hasArmedGesture()).toBe(false)
+    expect(tool.capturesKey('3')).toBe(true)
+    typeAndEnter(tool, '2.5')
+    expect((scene as unknown as { scene_undo: ReturnType<typeof vi.fn> }).scene_undo).toHaveBeenCalledTimes(1)
+    expect(guideLines.length).toBe(2)
+    expect(guideLines[guideLines.length - 1][1]).toBeCloseTo(2.5, 9)
+  })
+
+  it('D9: a typed digit in the recall window does arm the gesture (Escape precedence)', () => {
+    const { tool } = placeGuide(0.5)
+    tool.onKey({ key: '3', preventDefault: () => { /* no-op */ } } as unknown as KeyboardEvent)
+    expect(tool.hasArmedGesture()).toBe(true)
+  })
+
+  it('D18: the click that ends the recall window clears the typed buffer', () => {
+    const { tool } = placeGuide(0.5)
+    tool.onKey({ key: '5', preventDefault: () => { /* no-op */ } } as unknown as KeyboardEvent)
+    expect((tool as unknown as { typed: string }).typed).toBe('5')
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
+    expect((tool as unknown as { typed: string }).typed).toBe('')
+  })
+
+  it('D22: an offset below the shared MAKING_TOL (4e-6 m) does not arm retype', () => {
+    expect(4e-6).toBeLessThan(MAKING_TOL)
+    const { tool } = placeGuide(4e-6)
+    expect(tool.capturesKey('3')).toBe(false)
+  })
+
+  it('D22: an offset above MAKING_TOL (2e-5 m) still arms retype', () => {
+    const { tool } = placeGuide(2e-5)
+    expect(tool.capturesKey('3')).toBe(true)
   })
 })

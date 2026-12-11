@@ -102,6 +102,7 @@ import {
   type DrawPlane,
 } from './drawPlane'
 import { formatLength } from '../settings/units'
+import { MAKING_TOL } from './tolerance'
 import { crossV3, normalizeV3, facePlaneBasis, rayPlaneIntersect, type V3 } from '../viewport/geoHelpers'
 import { friendlyErrorText } from '../kernelErrors'
 import {
@@ -903,7 +904,7 @@ export class DimensionTool implements Tool {
       // the committed baseline can never land off the frozen gesture plane
       // just because the raw snap did.
       const bPoint = this._haveAPoint(snap, this._haveAPlane(this.stage))
-      if (length(sub(bPoint, this.stage.aPoint)) < 1e-9) return // same point twice — ignore
+      if (length(sub(bPoint, this.stage.aPoint)) < MAKING_TOL) return // same point twice — ignore
       this._beginOffsetDrag(
         this.stage.aNode, this.stage.aPoint, anchorNodeFromSnap(snap), bPoint,
         this.stage.gesturePlane, this.stage.gesturePlaneAdopted, !HAVE_A_OFF_PLANE_KINDS.has(snap.kind),
@@ -1296,7 +1297,7 @@ export class DimensionTool implements Tool {
         return { kind: 'radius', anchor: firstPoint, leaderDir: this._defaultLeaderDir(curve, firstPoint) }
       }
       const rim2 = nearestRimPoint(curve, point)
-      if (length(sub(rim2, firstPoint)) < 1e-9) return { kind: 'ignore' } // same rim point twice
+      if (length(sub(rim2, firstPoint)) < MAKING_TOL) return { kind: 'ignore' } // same rim point twice
       if (chordPassesNearCentre(curve.center, curve.radius, firstPoint, rim2)) {
         return { kind: 'diameter', anchor: firstPoint, leaderDir: this._defaultLeaderDir(curve, firstPoint) }
       }

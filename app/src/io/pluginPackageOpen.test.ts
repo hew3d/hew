@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { UnsupportedFileError } from './fileHost'
 import { WebFileHost } from './webFileHost'
+import { classifyDroppedFile, firstDroppablePath } from './dropRouting'
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -36,12 +37,16 @@ describe('opening a .hewplugin', () => {
   })
 
   it('the drop handlers match their extensions so a .hewplugin name matches none (traced in source)', () => {
+    // Drops are classified by io/dropRouting.ts (package P7), which App.tsx
+    // calls for every dropped file and every desktop drop path.
+    for (const name of ['tool.hewplugin', 'TOOL.HEWPLUGIN', 'Tool.HewPlugin', 'tool.hewplugin.txt', '.hewplugin']) {
+      expect(classifyDroppedFile(name), name).toBe('unsupported')
+    }
+    expect(firstDroppablePath(['/home/k/tool.hewplugin'])).toBeUndefined()
+    expect(firstDroppablePath(['C:\\x\\tool.hewplugin', 'C:\\x\\b.hew'])).toBe('C:\\x\\b.hew')
     const app = readFileSync(join(SRC, 'App.tsx'), 'utf8')
-    // Every extension test on a dropped name or path in App.tsx.
-    const tests = [...app.matchAll(/\/(\\\.[^/\n]*\$)\/i?\.test\(\s*(?:file\.name|p)\s*\)/g)].map((m) => new RegExp(m[1], 'i'))
-    expect(tests.length).toBeGreaterThanOrEqual(2)
-    for (const re of tests) expect(re.test('tool.hewplugin'), String(re)).toBe(false)
-    expect("tool.hewplugin".endsWith('.hew')).toBe(false)
+    expect(app).toMatch(/classifyDroppedFile\(/)
+    expect(app).toMatch(/firstDroppablePath\(/)
     // And nothing outside the plugins folder mentions the package type.
     for (const rel of ['App.tsx', 'io/webFileHost.ts', 'io/tauriFileHost.ts', 'io/fileHost.ts']) {
       expect(readFileSync(join(SRC, rel), 'utf8'), rel).not.toMatch(/hewplugin/i)

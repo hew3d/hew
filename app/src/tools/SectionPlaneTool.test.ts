@@ -486,3 +486,185 @@ describe('SectionPlaneTool — screen-constant preview-quad scaling', () => {
     expect(quad.scale.x).toBeGreaterThan(0)
   })
 })
+
+// P5 (D3-04): after a section offset commits, retyping a distance corrects it
+// until the next click; digits never fall through to the tool shortcuts (1-6).
+describe('SectionPlaneTool — retype after the offset commits (P5 / D3-04)', () => {
+  const PLANE: SectionPlane = { origin: [0, 0, 0], normal: [0, 0, 1], active: true }
+  const key = (k: string) => ({ key: k, preventDefault: () => { /* no-op */ } }) as unknown as KeyboardEvent
+
+  function commitTyped() {
+    const made = makeTool({ currentPlane: PLANE })
+    made.tool.onPointerDown(null, rayThroughZ(0))
+    for (const k of '1') made.tool.onKey(key(k))
+    made.tool.onKey(key('Enter'))
+    expect(made.onOffsetCommit).toHaveBeenCalledTimes(1)
+    return made
+  }
+
+  it.each(['1', '2', '6'])('captures %s right after the offset is committed', (k) => {
+    const { tool } = commitTyped()
+    expect(tool.capturesKey(k)).toBe(true)
+  })
+
+  it('typing 3 then Enter re-applies a 3 m offset from the original plane', () => {
+    const { tool, onOffsetCommit } = commitTyped()
+    tool.onKey(key('3'))
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit.mock.calls.length).toBeGreaterThan(1)
+    const last = onOffsetCommit.mock.calls[onOffsetCommit.mock.calls.length - 1][0] as SectionPlane
+    expect(last.origin[2]).toBeCloseTo(3, 9)
+  })
+})
+
+// Track T tests (D2, D7, D25): written first, they fail on the base.
+describe('SectionPlaneTool — retype window keeps Delete/Backspace and clears on resets (track T / D2 D7 D25)', () => {
+  const PLANE: SectionPlane = { origin: [0, 0, 0], normal: [0, 0, 1], active: true }
+  const key = (k: string) => ({ key: k, preventDefault: () => { /* no-op */ } }) as unknown as KeyboardEvent
+
+  function commitTyped() {
+    const made = makeTool({ currentPlane: PLANE })
+    made.tool.onPointerDown(null, rayThroughZ(0))
+    made.tool.onKey(key('1'))
+    made.tool.onKey(key('Enter'))
+    expect(made.onOffsetCommit).toHaveBeenCalledTimes(1)
+    return made
+  }
+
+  /** Mirror Viewport's disarmActivePostCommitWindow + document reset: call each
+   *  hook only where the tool defines it. */
+  function runHooks(tool: unknown, names: string[]) {
+    for (const n of names) {
+      const fn = (tool as Record<string, unknown>)[n]
+      if (typeof fn === 'function') (fn as () => void).call(tool)
+    }
+  }
+
+  it('D2: Delete after a typed commit with an empty buffer removes the section', () => {
+    const { tool, onDelete } = commitTyped()
+    tool.onKey(key('Delete'))
+    expect(onDelete).toHaveBeenCalledTimes(1)
+  })
+
+  it('D2: Backspace after a typed commit with an empty buffer removes the section', () => {
+    const { tool, onDelete } = commitTyped()
+    tool.onKey(key('Backspace'))
+    expect(onDelete).toHaveBeenCalledTimes(1)
+  })
+
+  it('D2: Backspace with a non-empty buffer edits the buffer and does not delete', () => {
+    const { tool, onDelete, onMeasurement } = commitTyped()
+    tool.onKey(key('5'))
+    expect(tool.capturesKey('Backspace')).toBe(true)
+    onMeasurement.mockClear()
+    tool.onKey(key('Backspace'))
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(onMeasurement).toHaveBeenCalled() // buffer readout was refreshed (now empty)
+    // Buffer is empty again: the next Backspace deletes the section.
+    tool.onKey(key('Backspace'))
+    expect(onDelete).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['undo/redo/delete (forgetRecall / disarmRetype)', ['forgetRecall', 'disarmRetype']],
+    ['document reset (onDocumentReset)', ['onDocumentReset']],
+  ])('D7: retype after %s does nothing', (_label, hooks) => {
+    const { tool, onOffsetCommit } = commitTyped()
+    runHooks(tool, hooks)
+    onOffsetCommit.mockClear()
+    tool.onKey(key('3'))
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+  })
+
+  it('D25: a leading minus is captured and a negative distance is retyped', () => {
+    const { tool, onOffsetCommit } = commitTyped()
+    expect(tool.capturesKey('-')).toBe(true)
+    tool.onKey(key('-'))
+    tool.onKey(key('3'))
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit.mock.calls.length).toBeGreaterThan(1)
+    const last = onOffsetCommit.mock.calls[onOffsetCommit.mock.calls.length - 1][0] as SectionPlane
+    expect(last.origin[2]).toBeCloseTo(-3, 9)
+  })
+})
+
+// Track T round 2 (R1, R3, R4): written first, they fail on the base.
+describe('SectionPlaneTool — retype window, round 2 (R1 R3 R4)', () => {
+  const PLANE: SectionPlane = { origin: [0, 0, 0], normal: [0, 0, 1], active: true }
+  const key = (k: string) => ({ key: k, preventDefault: () => { /* no-op */ } }) as unknown as KeyboardEvent
+
+  function commitTyped() {
+    const made = makeTool({ currentPlane: PLANE })
+    made.tool.onPointerDown(null, rayThroughZ(0))
+    made.tool.onKey(key('1'))
+    made.tool.onKey(key('Enter'))
+    expect(made.onOffsetCommit).toHaveBeenCalledTimes(1)
+    return made
+  }
+
+  it('R1: after Delete through the tool key path, a digit and Enter do not recreate the section', () => {
+    const { tool, onDelete, onOffsetCommit, setCurrentPlane } = commitTyped()
+    tool.onKey(key('Delete'))
+    expect(onDelete).toHaveBeenCalledTimes(1)
+    setCurrentPlane(null) // the Viewport's onDelete removed the section
+    onOffsetCommit.mockClear()
+    tool.onKey(key('7'))
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+    expect(tool.capturesKey('7')).toBe(false)
+  })
+
+  it('R1: Backspace on an empty buffer also ends the retype window', () => {
+    const { tool, onOffsetCommit, setCurrentPlane } = commitTyped()
+    tool.onKey(key('Backspace'))
+    setCurrentPlane(null)
+    onOffsetCommit.mockClear()
+    tool.onKey(key('7'))
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+  })
+
+  it('R1: Delete with a half-typed buffer clears the buffer and the window', () => {
+    const { tool, onOffsetCommit, setCurrentPlane } = commitTyped()
+    tool.onKey(key('5'))
+    tool.onKey(key('Delete'))
+    setCurrentPlane(null)
+    onOffsetCommit.mockClear()
+    tool.onKey(key('Enter'))
+    tool.onKey(key('7'))
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+  })
+
+  it('R3: Escape needs the tool while a retype buffer is open (hasArmedGesture), and clears it', () => {
+    const { tool, onOffsetCommit } = commitTyped()
+    const t = tool as unknown as { hasArmedGesture?: () => boolean }
+    expect(t.hasArmedGesture?.() ?? false).toBe(false) // empty buffer: Escape may pop the context
+    tool.onKey(key('5'))
+    expect(t.hasArmedGesture?.() ?? false).toBe(true)
+    tool.onKey(key('Escape'))
+    expect(t.hasArmedGesture?.() ?? false).toBe(false)
+    onOffsetCommit.mockClear()
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+  })
+
+  it('R4: after the section is replaced by null (Scene activation), a retype does nothing', () => {
+    const { tool, onOffsetCommit, setCurrentPlane } = commitTyped()
+    setCurrentPlane(null)
+    onOffsetCommit.mockClear()
+    tool.onKey(key('3'))
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+  })
+
+  it('R4: after the Section Cut is toggled off, a retype does not apply the stale base', () => {
+    const { tool, onOffsetCommit, setCurrentPlane } = commitTyped()
+    setCurrentPlane({ ...PLANE, active: false })
+    onOffsetCommit.mockClear()
+    tool.onKey(key('3'))
+    tool.onKey(key('Enter'))
+    expect(onOffsetCommit).not.toHaveBeenCalled()
+  })
+})

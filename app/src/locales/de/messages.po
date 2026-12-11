@@ -1471,6 +1471,10 @@ msgstr "Ein Plugin konnte sich nicht verbinden, weil seine Berechtigungen nicht 
 msgid "A plugin is still working on this model. Wait for it to finish, or cancel it from the notice at the top of the window."
 msgstr "Ein Plugin arbeitet noch an diesem Modell. Warten Sie, bis es fertig ist, oder brechen Sie es über den Hinweis oben im Fenster ab."
 
+#: src/panels/busyReason.ts
+msgid "A plugin is working on the document. Editing is off until it finishes."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "A plugin's commands could not be added: its manifest declares a command Hew cannot accept. Update or reinstall the plugin."
 msgstr "Die Befehle eines Plugins konnten nicht hinzugefügt werden: Sein Manifest deklariert einen Befehl, den Hew nicht akzeptieren kann. Aktualisieren oder installieren Sie das Plugin neu."
@@ -3169,6 +3173,10 @@ msgstr "„{fileName}“ konnte nicht als Schrift geladen werden: {errorText}"
 msgid "Couldn't load the selected font: {errorText}"
 msgstr "Die ausgewählte Schrift konnte nicht geladen werden: {errorText}"
 
+#: src/App.tsx
+#~ msgid "Couldn't make a smaller copy of that picture: {reason}"
+#~ msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Couldn't mend: {reason}"
 msgstr "Konnte nicht reparieren: {reason}"
@@ -4176,6 +4184,10 @@ msgstr "Geben Sie einen Abstand ein, z. B. 0.002 mm."
 msgid "Enter a length like “1 cm”, “1in” or “3/8″”."
 msgstr "Geben Sie eine Länge wie „1 cm“, „1in“ oder „3/8″“ ein."
 
+#: src/panels/library/AddSourceDialog.tsx
+msgid "Enter a source to look up."
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "Enter a thickness, such as 3 mm."
 msgstr "Geben Sie eine Dicke ein, z. B. 3 mm."
@@ -4267,6 +4279,7 @@ msgstr "Szenendetails ausklappen"
 msgid "Expand tool rail"
 msgstr "Werkzeugleiste ausklappen"
 
+#: src/explodeActions.ts
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
@@ -5220,6 +5233,10 @@ msgstr "Hew konnte diese Datei nicht vollständig lesen, daher fehlen möglicher
 #: src/App.tsx
 msgid "Hew couldn’t save a complete recovery copy of this document. If Hew closes unexpectedly, you could lose recent changes. Save your work now. Hew will keep trying."
 msgstr "Hew konnte keine vollständige Wiederherstellungskopie dieses Dokuments speichern. Wenn Hew unerwartet beendet wird, könnten die letzten Änderungen verloren gehen. Speichern Sie Ihre Arbeit jetzt. Hew versucht es weiter."
+
+#: src/App.tsx
+msgid "Hew couldn’t use “{name}” as a picture. Save it as a PNG or JPEG, or make it smaller, and place it again."
+msgstr "Hew konnte „{name}“ nicht als Bild verwenden. Speichern Sie es als PNG oder JPEG oder verkleinern Sie es und platzieren Sie es erneut."
 
 #: src/kernelErrors.ts
 msgid "Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug."
@@ -12686,6 +12703,7 @@ msgstr "freigeben"
 msgid "unfreeze all"
 msgstr "alle freigeben"
 
+#: src/explodeActions.ts
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
 #: src/palette/registry.ts
@@ -12979,6 +12997,10 @@ msgstr "Systemeinstellung verwenden"
 #: src/palette/registry.ts
 msgid "user guide"
 msgstr "Benutzerhandbuch"
+
+#: src/App.tsx
+msgid "Using a smaller copy of the picture (it was over 64 megapixels)."
+msgstr ""
 
 #: src/viewport/MeasurementBox.tsx
 msgid "Value"

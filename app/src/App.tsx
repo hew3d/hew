@@ -59,6 +59,7 @@ interface OpenStepProgress {
 import { TagsPanel } from './panels/TagsPanel'
 import { ComponentsPanel, PurgeUnusedButton } from './panels/ComponentsPanel'
 import { ConfirmDialog } from './panels/ConfirmDialog'
+import { useBusy } from './api/busyState'
 import { BusyNotice } from './panels/BusyNotice'
 import { ScenesPanel, ScenesAddButton, useSceneRenameState } from './panels/ScenesPanel'
 import { ObjectInfoPanel } from './panels/ObjectInfoPanel'
@@ -211,7 +212,9 @@ import type { LibraryPlacement } from './tools/LibraryPlaceTool'
 import { parseInsertResult } from './tools/LibraryPlaceTool'
 import { childPopupOpen } from './settingsEscape'
 import { alreadyHereToast, copiedToast, cutTargets, isCopyableDrawing, nothingToCopyToast, pastedDrawingRefs, withClipboardDrawing, type ClipboardDrawing } from './clipboard/drawingClipboard'
-import { readImageInfo, pictureName, isPictureFileName } from './tools/imageInfo'
+import { prepareImageForPlacement, pictureName } from './tools/imageInfo'
+import { classifyDroppedFile, firstDroppableIndex, firstDroppablePath } from './io/dropRouting'
+import { browserImageResizer } from './tools/imageResizer'
 import {
   getClipboard,
   hasClipboardContent,
@@ -1326,6 +1329,7 @@ export default function App() {
   // post-pick import steps (runImportPick) and must not race each other. A
   // ref (not state) so the guard is synchronous, before the first await.
   const openInFlightRef = useRef(false)
+  const imagePlacementTokenRef = useRef(0)
   /** A `.skp` open is stepping between paints (see runOpenSkp): nothing
    * else may replace the document until it lands. A ref, so the check is
    * synchronous. */
@@ -2947,7 +2951,9 @@ export default function App() {
     const logMessage = code !== undefined ? `[${code}] ${message}` : message
     LogStore.log[level](plugin !== undefined ? 'plugins' : 'tool', logMessage)
 
-    if (plugin === undefined && isPanicError(message)) {
+    // The panic check reads raw kernel error text; a coded app toast is a typed
+    // message whose words can carry the user's file name.
+    if (plugin === undefined && code === undefined && isPanicError(message)) {
       setKernelPanicked(true)
     }
 
@@ -3004,13 +3010,15 @@ export default function App() {
   // is false for a kernel that died (a trap or panic): that window keeps its
   // crash screen, so the toast shows here as ever.
   const deferOpenFailureRef = useRef(false)
+  // Desktop drag over the window with only files Hew cannot use (see the native drag-drop effect).
+  const [dropNotAllowed, setDropNotAllowed] = useState(false)
   const deferredOpenFailureRef = useRef<{ message: string; code: string | null } | null>(null)
   const toastOpenFailure = useCallback((message: string, refusal: boolean, code?: string | null) => {
     if (deferOpenFailureRef.current && refusal) {
       deferredOpenFailureRef.current = { message, code: code ?? null }
       return
     }
-    handleToast(message, undefined, { persistent: true })
+    handleToast(message, code ?? undefined, { persistent: true })
   }, [handleToast])
 
   const dismissToast = useCallback((id: number) => {
@@ -3748,6 +3756,7 @@ export default function App() {
     if (scene === null) return false
     profileSourceRef.current = null
     loadSeqRef.current += 1
+    imagePlacementTokenRef.current += 1
     setLibraryEdit(null)
     // Revert to Saved reloads the document under the person's feet: the view
     // stays where it is, over the camera the file was saved with.
@@ -4408,7 +4417,8 @@ export default function App() {
         pick = await fileHostRef.current.openAny()
       } catch (err: unknown) {
         if (err instanceof UnsupportedFileError) {
-          handleToast(t`Hew cannot open this kind of file.`)
+          // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
+          handleToast(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
           return
         }
         handleToast(t`Open failed: ${ph({ reason: friendlyErrorText(err) })}`, undefined, { persistent: true })
@@ -4534,7 +4544,8 @@ export default function App() {
         pick = await fileHostRef.current.openForImport()
       } catch (err: unknown) {
         if (err instanceof UnsupportedFileError) {
-          handleToast(t`Hew cannot open this kind of file.`)
+          // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
+          handleToast(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
           return
         }
         handleToast(t`Import failed: ${ph({ reason: friendlyErrorText(err) })}`, undefined, { persistent: true })
@@ -4567,10 +4578,12 @@ export default function App() {
   // Place Image (File ▸ Import Image…, a picture dropped on the viewport):
   // arm the placement gesture with the picture. Unlike File ▸ Import…, it
   // adds to the current document — nothing is replaced. The picture's size
-  // is read from its header first, so an unreadable or oversized picture is
-  // refused with the same words the kernel would use, before anything is
-  // decoded. `at` is a drop point (client pixels): the ghost starts there.
-  const startImagePlacement = useCallback((fileName: string, bytes: Uint8Array, at?: { clientX: number; clientY: number }) => {
+  // is read from its header first. An unreadable picture is refused with the
+  // same words the kernel would use, before anything is decoded. A picture
+  // over 64 megapixels is downscaled to a smaller copy and placed, with a
+  // note; it is not refused. `at` is a drop point (client pixels): the ghost
+  // starts there.
+  const startImagePlacement = useCallback(async (fileName: string, bytes: Uint8Array, at?: { clientX: number; clientY: number }) => {
     // The kernel refuses an import while a component is open
     // (ExplodeSessionScope); say so now rather than after two clicks.
     if (componentFrameOpen) {
@@ -4578,22 +4591,38 @@ export default function App() {
       handleToast(kernelErrorMessage('ExplodeSessionScope', ''), 'ExplodeSessionScope')
       return
     }
-    const read = readImageInfo(bytes)
-    if (!read.ok) {
-      handleToast(kernelErrorMessage(read.code, ''), read.code)
+    // Latest wins: a slower earlier picture never arms over a later one.
+    const token = ++imagePlacementTokenRef.current
+    let prepared: Awaited<ReturnType<typeof prepareImageForPlacement>>
+    try {
+      prepared = await prepareImageForPlacement(bytes, browserImageResizer)
+    } catch (err: unknown) {
+      if (token !== imagePlacementTokenRef.current) return
+      // The browser's own text goes to the log; the toast says what to try.
+      LogStore.log.warn('app', `Could not make a smaller copy of ${fileName}: ${friendlyErrorText(err)}`)
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- toast code, not copy
+      handleToast(t`Hew couldn’t use “${ph({ name: fileName })}” as a picture. Save it as a PNG or JPEG, or make it smaller, and place it again.`, 'ImageUnusable')
       return
+    }
+    if (token !== imagePlacementTokenRef.current) return
+    if (!prepared.ok) {
+      handleToast(kernelErrorMessage(prepared.code, ''), prepared.code)
+      return
+    }
+    if (prepared.downscaledFrom !== null) {
+      handleToast(t`Using a smaller copy of the picture (it was over 64 megapixels).`)
     }
     viewportApi.current?.armImagePlacement(
       {
-        bytes,
-        format: read.info.format,
+        bytes: prepared.bytes,
+        format: prepared.info.format,
         name: pictureName(fileName),
-        pixelWidth: read.info.width,
-        pixelHeight: read.info.height,
+        pixelWidth: prepared.info.width,
+        pixelHeight: prepared.info.height,
       },
       at,
     )
-  }, [componentFrameOpen, handleToast])
+  }, [componentFrameOpen, handleToast, t])
 
   const importImage = useCallback(async () => {
     if (componentFrameOpen) {
@@ -4612,7 +4641,7 @@ export default function App() {
       return
     }
     if (picked === null) return
-    startImagePlacement(picked.name, picked.bytes)
+    await startImagePlacement(picked.name, picked.bytes)
   }, [componentFrameOpen, handleToast, startImagePlacement, t])
 
   // Scene thumbnail cache (docs/design/scenes.md §5 "Add"): persist the
@@ -5169,7 +5198,8 @@ export default function App() {
       if (!(err instanceof UnsupportedFileError)) throw err
       // Through the open-failure path, so a window opened only to show this
       // file hands the refusal back to its opener and closes.
-      toastOpenFailure(t`Hew cannot open this kind of file.`, true)
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
+      toastOpenFailure(t`Hew cannot open this kind of file.`, true, 'UnsupportedFileType')
       return false
     }
     await runImportPick(scene, pick)
@@ -7287,6 +7317,9 @@ export default function App() {
   const handleRedoRef = useRef(handleRedo)
   const handleZoomExtentsRef = useRef(handleZoomExtents)
   const openPathRef = useRef(openPath)
+  // The desktop drop of a document or model: same re-entrancy and component
+  // gates as the web drop (assigned after importDroppedModel below).
+  const openDroppedPathRef = useRef<(path: string) => Promise<void>>(async () => {})
   const openSettingsRef = useRef(openSettings)
   useEffect(() => { newDocumentRef.current = newDocument }, [newDocument])
   useEffect(() => { openDocumentRef.current = openDocument }, [openDocument])
@@ -8503,9 +8536,9 @@ export default function App() {
     let unlisten: (() => void) | undefined
     let cancelled = false
     import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) => {
-      return getCurrentWebviewWindow().listen<{ path: string; message: string }>('window-open-refused', (event) => {
-        const { path, message } = event.payload
-        handleToastRef.current(message, undefined, { persistent: true })
+      return getCurrentWebviewWindow().listen<{ path: string; message: string; code?: string | null }>('window-open-refused', (event) => {
+        const { path, message, code } = event.payload
+        handleToastRef.current(message, code ?? undefined, { persistent: true })
         void noteHandedBackOpen(
           {
             name: basenameOf(path),
@@ -8616,7 +8649,7 @@ export default function App() {
               } catch {
                 /* older shell — show it here */
               }
-              if (!handedBack) handleToastRef.current(refused.message, undefined, { persistent: true })
+              if (!handedBack) handleToastRef.current(refused.message, refused.code ?? undefined, { persistent: true })
             }
             return
           }
@@ -8718,8 +8751,10 @@ export default function App() {
   // The OS delivers file drops to Tauri's webview event bus rather than the
   // browser's dataTransfer API, so React onDrop never fires in the desktop build.
   // This effect subscribes to the Tauri webview drag-drop event and forwards
-  // the first .hew or .skp path to openPath.  The existing React onDrop handlers are
-  // kept for the web build and remain unchanged.
+  // the first .hew, .skp or model path to openPath.  The existing React onDrop handlers are
+  // kept for the web build. A drop that holds a file Hew cannot use toasts
+  // once (the web handler does the same); while such a drag is over the
+  // window, `enter` marks the viewport container `data-drop-cue="not-allowed"`.
   useEffect(() => {
     if (!isTauri) return
     let unlisten: (() => void) | undefined
@@ -8727,16 +8762,33 @@ export default function App() {
     import('@tauri-apps/api/webview')
       .then(({ getCurrentWebview }) =>
         getCurrentWebview().onDragDropEvent((event) => {
+          if (event.payload.type === 'enter') {
+            const paths = event.payload.paths
+            setDropNotAllowed(paths.length > 0 && paths.every((p) => classifyDroppedFile(p) === 'unsupported'))
+            return
+          }
+          if (event.payload.type === 'leave') {
+            setDropNotAllowed(false)
+            return
+          }
           if (event.payload.type === 'drop') {
-            const doc = event.payload.paths.find((p) => /\.(hew|skp)$/i.test(p))
-            if (doc) {
-              openPathRef.current(doc)
+            setDropNotAllowed(false)
+            // The first droppable file in drop order wins, as on the web: a
+            // document or model opens or imports through openPath (which
+            // dispatches on extension); a picture arms Place Image at the
+            // drop point (the shell approved the dropped path for reading).
+            const first = firstDroppablePath(event.payload.paths)
+            if (event.payload.paths.length > 0 && (first === undefined || event.payload.paths.some((p) => classifyDroppedFile(p) === 'unsupported'))) {
+              // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
+              handleToastRef.current(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
+            }
+            if (first === undefined) return
+            if (classifyDroppedFile(first) !== 'image') {
+              void openDroppedPathRef.current(first)
               return
             }
-            // A dropped picture arms Place Image at the drop point (the
-            // shell approved the dropped path for reading).
-            const picture = event.payload.paths.find(isPictureFileName)
-            if (picture !== undefined) {
+            const picture = first
+            {
               const { x, y } = event.payload.position ?? { x: 0, y: 0 }
               const dpr = window.devicePixelRatio || 1
               import('@tauri-apps/api/core')
@@ -8825,6 +8877,7 @@ export default function App() {
   useEffect(() => { viewportApi.current?.setTangentEdgesVisible(tangentEdgesVisible) }, [tangentEdgesVisible])
 
   // Undo/redo availability (queried from scene each render for menu state)
+  const pluginBusy = useBusy() !== null
   const canUndo = sceneRef.current?.can_scene_undo() ?? false
   const canRedo = sceneRef.current?.can_scene_redo() ?? false
   // Lane C (docs/design/v1.1-cycle.md): "Undo Push/Pull" / "Redo Move".
@@ -8950,8 +9003,10 @@ export default function App() {
       // edit_redo registered via gated_item — shells/tauri's own comment on
       // why), so sync their enabled state exactly like the web MenuBar's
       // `disabled={!canUndo}`.
-      'edit-undo': canUndo,
-      'edit-redo': canRedo,
+      // A plugin command holding the document greys both (the web menu
+      // shows the reason; a native item has only the greyed state).
+      'edit-undo': canUndo && !pluginBusy,
+      'edit-redo': canRedo && !pluginBusy,
     }
     // "Undo Push/Pull" / "Redo Move" (docs/design/v1.1-cycle.md).
     const text: Record<string, string> = { 'edit-undo': undoLabel, 'edit-redo': redoLabel }
@@ -8992,6 +9047,7 @@ export default function App() {
     revertable,
     canUndo,
     canRedo,
+    pluginBusy,
     undoLabel,
     redoLabel,
     sceneTransitionsOn,
@@ -9005,57 +9061,136 @@ export default function App() {
     ev.dataTransfer.dropEffect = 'copy'
   }, [])
 
+  // A dropped model (.stl, .dae, .glb, .gltf) imports through the same steps
+  // as File ▸ Import…: the same gates, then runImportPick (STL asks its units).
+  const importDroppedModel = useCallback(async (pick: ImportPick) => {
+    const scene = sceneRef.current
+    if (scene === null) return
+    if (componentFrameOpen) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- kernel error code identifier
+      handleToast(kernelErrorMessage('ExplodeSessionScope', ''), 'ExplodeSessionScope')
+      return
+    }
+    if (openInFlightRef.current || skpOpenStepsRef.current) return
+    openInFlightRef.current = true
+    try {
+      if (!isPristineDocument(docSessionRef.current, scene) && !(await confirmDiscard())) return
+      await runImportPick(scene, pick)
+    } finally {
+      openInFlightRef.current = false
+    }
+  }, [componentFrameOpen, confirmDiscard, handleToast, runImportPick])
+
+  const openDroppedPath = useCallback(async (path: string) => {
+    if (classifyDroppedFile(path) === 'import-model' && componentFrameOpen) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- kernel error code identifier
+      handleToast(kernelErrorMessage('ExplodeSessionScope', ''), 'ExplodeSessionScope')
+      return
+    }
+    // An open or import already in flight (a units dialog, a discard prompt)
+    // owns the document.
+    if (openInFlightRef.current || skpOpenStepsRef.current) return
+    openInFlightRef.current = true
+    try {
+      await openPathRef.current(path)
+    } catch (err: unknown) {
+      handleToast(t`Drop open failed: ${ph({ reason: friendlyErrorText(err) })}`)
+    } finally {
+      openInFlightRef.current = false
+    }
+  }, [componentFrameOpen, handleToast, t])
+  useEffect(() => { openDroppedPathRef.current = openDroppedPath }, [openDroppedPath])
+
   const handleDrop = useCallback(async (ev: React.DragEvent) => {
     ev.preventDefault()
-    const file = ev.dataTransfer.files[0]
-    if (file == null) return
-    if (isPictureFileName(file.name)) {
+    // The first dropped file Hew can use. Any dropped file it cannot use
+    // (alone or beside a usable one) toasts once.
+    const files = Array.from(ev.dataTransfer.files)
+    const names = files.map((f) => f.name)
+    const index = firstDroppableIndex(names)
+    if (names.length > 0 && (index === -1 || names.some((n) => classifyDroppedFile(n) === 'unsupported'))) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
+      handleToast(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
+    }
+    if (index === -1) return
+    const file = files[index]
+    const kind = classifyDroppedFile(file.name)
+    if (kind === 'image') {
       // A dropped picture arms Place Image at the drop point; it does not
       // place by itself, and nothing about the document is replaced.
       const at = { clientX: ev.clientX, clientY: ev.clientY }
       try {
-        startImagePlacement(file.name, new Uint8Array(await file.arrayBuffer()), at)
+        await startImagePlacement(file.name, new Uint8Array(await file.arrayBuffer()), at)
       } catch (err: unknown) {
         const reason = friendlyErrorText(err)
         handleToast(t`Couldn't open the picture: ${reason}`)
       }
       return
     }
-    if (/\.skp$/i.test(file.name)) {
+    if (kind === 'import-model') {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const ext = file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase()
+        // A COLLADA drop carries no texture folder (the web picker needs a
+        // click), so its textures are reported missing, as a Tauri drop of a
+        // .dae without siblings is.
+        const pick: ImportPick = ext === 'stl'
+          ? { kind: 'stl', name: file.name, bytes }
+          : ext === 'dae'
+            ? { kind: 'dae', name: file.name, bytes, images: {} }
+            : { kind: 'gltf', name: file.name, bytes }
+        await importDroppedModel(pick)
+      } catch (err: unknown) {
+        handleToast(t`Drop open failed: ${ph({ reason: friendlyErrorText(err) })}`)
+      }
+      return
+    }
+    if (kind === 'import-skp') {
       // A dropped `.skp` opens as the document's own file. The File System
       // Access handle (Chromium) must be requested synchronously — a
       // DataTransferItem is dead after the first await — so Save can write
       // back in place; without one, Save asks where to write.
-      const item = ev.dataTransfer.items?.[0] as
+      const item = ev.dataTransfer.items?.[index] as
         | (DataTransferItem & { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> })
         | undefined
       const handlePromise = item?.getAsFileSystemHandle?.() ?? Promise.resolve(null)
-      if (!(await confirmDiscard())) return
-      const scene = sceneRef.current
-      if (scene === null) return
+      // Same re-entrancy guard as File ▸ Open: an open or import already in
+      // flight (a units dialog, a discard prompt) owns the document.
+      if (openInFlightRef.current || skpOpenStepsRef.current) return
+      openInFlightRef.current = true
       try {
+        if (!(await confirmDiscard())) return
+        const scene = sceneRef.current
+        if (scene === null) return
         const bytes = new Uint8Array(await file.arrayBuffer())
         const dropped = await handlePromise.catch(() => null)
         const handle = dropped !== null && dropped.kind === 'file' ? dropped : null
         await runOpenSkp(scene, { name: file.name, bytes, handle })
       } catch (err: unknown) {
         handleToast(t`Drop open failed: ${ph({ reason: friendlyErrorText(err) })}`)
+      } finally {
+        openInFlightRef.current = false
       }
       return
     }
-    if (!file.name.endsWith('.hew')) return
-    if (!(await confirmDiscard())) return
-    file.arrayBuffer().then((buf) => {
+    if (kind !== 'open') return
+    if (openInFlightRef.current || skpOpenStepsRef.current) return
+    openInFlightRef.current = true
+    try {
+      if (!(await confirmDiscard())) return
+      const buf = await file.arrayBuffer()
       const discardsUnsaved = docSessionRef.current.dirty
       const ok = applyLoadedBytes(new Uint8Array(buf), { name: file.name, label: OPEN_FILE_LABELS.hew })
       if (ok) {
         setDocSession(afterOpen({ name: file.name, format: 'hew', handle: null }, Date.now()))
         if (discardsUnsaved) void clearRecoverySnapshot()
       }
-    }).catch((err: unknown) => {
+    } catch (err: unknown) {
       handleToast(t`Drop open failed: ${ph({ reason: friendlyErrorText(err) })}`)
-    })
-  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runOpenSkp, startImagePlacement, t])
+    } finally {
+      openInFlightRef.current = false
+    }
+  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runOpenSkp, startImagePlacement, importDroppedModel, t])
 
   // ── Hide/Show + Tags (must be declared BEFORE the early returns below so the
   // hook count is stable across the loading and loaded renders — Rules of Hooks).
@@ -9570,10 +9705,10 @@ export default function App() {
   }
 
   const handleUngroup = () => {
-    if (selectedIds.length === 1 && selectedIds[0].kind === 'group') {
+    if (selectedIds.length >= 1 && selectedIds.every((n) => n.kind === 'group')) {
       const scene = sceneRef.current
       if (scene !== null && refuseIfLocked(scene, selectedIds, handleToast, { descendants: true })) return
-      viewportApi.current?.runUngroup(selectedIds[0].id)
+      viewportApi.current?.runUngroup(selectedIds.map((n) => n.id))
       setSelection((cur) => withNodes(cur, []))
       setDocRev((r) => r + 1)
     }
@@ -9693,10 +9828,10 @@ export default function App() {
   }
 
   const handleExplodeInstance = () => {
-    if (selectedIds.length === 1 && selectedIds[0].kind === 'instance') {
+    if (selectedIds.length >= 1 && selectedIds.every((n) => n.kind === 'instance')) {
       const scene = sceneRef.current
       if (scene !== null && refuseIfLocked(scene, selectedIds, handleToast, { descendants: true })) return
-      const objectIds = viewportApi.current?.runExplodeInstance(selectedIds[0].id)
+      const objectIds = viewportApi.current?.runExplodeInstance(selectedIds.map((n) => n.id))
       if (objectIds != null && objectIds.length > 0) {
         setSelection((cur) => withNodes(cur, objectIds.map((id) => ({ kind: 'object' as const, id }))))
         setDocRev((r) => r + 1)
@@ -10130,7 +10265,8 @@ export default function App() {
           onRunExtra={(id) => menuActionRef.current(id)}
         />
         <div
-          style={{ flex: 1, minWidth: 0, position: 'relative' }}
+          style={{ flex: 1, minWidth: 0, position: 'relative', cursor: dropNotAllowed ? 'not-allowed' : undefined }}
+          data-drop-cue={dropNotAllowed ? 'not-allowed' : undefined}
           onDragOver={handleDragOver}
           onDrop={handleDrop}
           // The inference cursor (snap dot + tooltip chip) tracks the pointer
