@@ -328,7 +328,19 @@ struct Occ {
     c: f64,
     /// Winding sign of the 2D footprint (+1 CCW, -1 CW).
     sign: f64,
+    /// Per footprint edge (`p[e]` to `p[e + 1]`): whether a coplanar
+    /// triangle continues the surface across it. Only such an edge is given
+    /// the rounding slack of the footprint clip: past it this triangle's
+    /// plane is the neighbor's own depth, while past a silhouette or a
+    /// crease it is not the depth of anything. A coplanar triangle on the
+    /// same side of the edge, or one from a mesh whose vertices do not match
+    /// bit for bit, does not count, and the edge then clips exactly.
+    shared_flat: [bool; 3],
 }
+
+/// Triangles by world edge (sorted endpoint bits): (triangle index, index
+/// of the vertex opposite that edge).
+type EdgeTris = std::collections::BTreeMap<([u64; 3], [u64; 3]), Vec<(usize, usize)>>;
 
 fn tri_normal(t: &Tri) -> Vec3 {
     cross(t.b - t.a, t.c - t.a)
@@ -1015,7 +1027,33 @@ fn line_drawing_impl(
     let min_area = (diag * MIN_AREA_REL).powi(2);
     let min_piece = diag * MIN_PIECE_REL;
 
-    for (t, vs) in &pending {
+    // Triangle edges by exact world endpoint bits (a vertex shared by two
+    // triangles is posed from the same mesh point, so it matches bit for
+    // bit), for the coplanar-neighbor test below.
+    // `+ 0.0` turns -0.0 into 0.0 so the two zeros share a key.
+    let wbits = |p: Point3| {
+        [
+            (p.x + 0.0).to_bits(),
+            (p.y + 0.0).to_bits(),
+            (p.z + 0.0).to_bits(),
+        ]
+    };
+    let wkey = |a: Point3, b: Point3| {
+        let (a, b) = (wbits(a), wbits(b));
+        if a <= b { (a, b) } else { (b, a) }
+    };
+    let mut by_edge: EdgeTris = std::collections::BTreeMap::new();
+    for (ti, (t, _)) in pending.iter().enumerate() {
+        let pts = [t.a, t.b, t.c];
+        for e in 0..3 {
+            by_edge
+                .entry(wkey(pts[e], pts[(e + 1) % 3]))
+                .or_default()
+                .push((ti, (e + 2) % 3));
+        }
+    }
+
+    for (ti, (t, vs)) in pending.iter().enumerate() {
         let ps = [frame.proj(&vs[0]), frame.proj(&vs[1]), frame.proj(&vs[2])];
         let area2 = (ps[1][0] - ps[0][0]) * (ps[2][1] - ps[0][1])
             - (ps[2][0] - ps[0][0]) * (ps[1][1] - ps[0][1]);
@@ -1039,6 +1077,26 @@ fn line_drawing_impl(
         let k0 = ms[0] - kx * x0 - ky * y0;
         let n = tri_normal(t);
         let c = dot(n, t.a - Point3::ORIGIN);
+        // An edge is shared flat when another triangle on it lies in this
+        // plane (its far vertex within the depth tolerance) on the other
+        // side of the edge.
+        let nlen = n.length();
+        let pts = [t.a, t.b, t.c];
+        let mut shared_flat = [false; 3];
+        for (e, flat) in shared_flat.iter_mut().enumerate() {
+            let (a, b, own) = (pts[e], pts[(e + 1) % 3], pts[(e + 2) % 3]);
+            let side = cross(b - a, own - a);
+            *flat = nlen > 0.0
+                && by_edge[&wkey(a, b)].iter().any(|&(tj, k)| {
+                    if tj == ti {
+                        return false;
+                    }
+                    let nt = &pending[tj].0;
+                    let q = [nt.a, nt.b, nt.c][k];
+                    ((dot(n, q - Point3::ORIGIN) - c) / nlen).abs() <= depth_tol
+                        && dot(side, cross(b - a, q - a)) < 0.0
+                });
+        }
         occs.push(Occ {
             p: ps,
             // Clamped to the page window so a footprint stretched by the
@@ -1058,6 +1116,7 @@ fn line_drawing_impl(
             n,
             c,
             sign: if area2 >= 0.0 { 1.0 } else { -1.0 },
+            shared_flat,
         });
     }
     let grid = Grid::new(&occs);
@@ -1120,13 +1179,20 @@ fn line_drawing_impl(
                 let ey = q[1] - p[1];
                 let fa = o.sign * (ex * (pa[1] - p[1]) - ey * (pa[0] - p[0]));
                 let fb = o.sign * (ex * (pb[1] - p[1]) - ey * (pb[0] - p[0]));
-                // f(s) = fa + (fb - fa) s >= 0. A segment with both ends
-                // within the depth tolerance (as a distance) of the edge
-                // line, or inside it, satisfies the edge whole: a line
-                // projecting onto the edge two coplanar occluders share is
-                // then covered by both despite rounding, while a segment
-                // crossing the edge is still cut at the exact crossing.
-                let slack = -depth_tol * (ex * ex + ey * ey).sqrt();
+                // f(s) = fa + (fb - fa) s >= 0. Across an edge two coplanar
+                // occluders share, a segment with both ends within the
+                // depth tolerance (as a distance) of the edge line, or
+                // inside it, satisfies the edge whole: a line projecting
+                // onto that edge is then covered by both despite rounding,
+                // while a segment crossing the edge is still cut at the
+                // exact crossing. Any other edge is exact: past a
+                // silhouette or a crease this plane extrapolated is not the
+                // surface, and a segment just outside it is not behind it.
+                let slack = if o.shared_flat[e] {
+                    -depth_tol * (ex * ex + ey * ey).sqrt()
+                } else {
+                    0.0
+                };
                 if fa >= slack && fb >= slack {
                     continue;
                 }

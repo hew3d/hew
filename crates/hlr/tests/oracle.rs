@@ -362,3 +362,61 @@ fn grazing_edge_a_millimeter_under_a_face_is_checked_hidden() {
         .unwrap();
     }
 }
+
+/// A cylinder's bottom rim edge on the silhouette, beside a wall facet seen
+/// almost edge-on, stays visible. The rim edge's far end lies a hair outside
+/// that facet's projected footprint, within the footprint slack; the facet's
+/// plane is so steep in the view that extrapolating it to that point put it
+/// well in front of the rim, and a short visible piece was drawn hidden.
+#[test]
+fn rim_edge_beside_an_edge_on_wall_facet_is_not_hidden() {
+    let boxes = [(0.2, 0.2, 0.2, 0.0, 0.0, 0.0)];
+    let cyl = Some((0.2, 0.3, 0.0, 0.0));
+    let eye_dir: (f64, f64) = (6.152185789074156, 0.15);
+    // Pin the reported piece itself: no Hidden piece of the cylinder lies
+    // on the sliver of the bottom rim that was wrongly hidden.
+    let mut doc = kernel::Document::new();
+    let (_, bm) = box_mesh(&mut doc, 0.0, 0.0, 0.0, 0.2, 0.2, 0.2);
+    let (_, cm) = cylinder_mesh(&mut doc, 0.0, 0.0, 0.0, 0.2, 0.3, 24);
+    let items = [
+        Item {
+            mesh: &bm,
+            pose: Transform::IDENTITY,
+            sid: 1,
+        },
+        Item {
+            mesh: &cm,
+            pose: Transform::IDENTITY,
+            sid: 100,
+        },
+    ];
+    let (az, el) = eye_dir;
+    let target = Point3::new(0.5, 0.5, 0.5);
+    let eye = target + Vec3::new(az.cos() * el.cos(), az.sin() * el.cos(), el.sin()) * 12.0;
+    let cam = hlr::Camera {
+        eye,
+        target,
+        up: Vec3::new(0.0, 0.0, 1.0),
+        projection: hlr::Projection::Parallel,
+    };
+    let d = hlr::line_drawing(
+        &items,
+        &cam,
+        &Options {
+            include_hidden: true,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let (a, b) = ([-0.759320, -0.426169], [-0.759315, -0.433971]);
+    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() < 1e-4 && (p[1] - q[1]).abs() < 1e-4;
+    for s in &d.segs {
+        let same = (near(s.a, a) && near(s.b, b)) || (near(s.a, b) && near(s.b, a));
+        assert!(
+            !(s.kind == Kind::Hidden && s.sid == 100 && same),
+            "rim sliver drawn hidden: {s:?}"
+        );
+    }
+    // The oracle then judges the whole drawing.
+    check_scene(&boxes, cyl, eye_dir, false).unwrap();
+}
