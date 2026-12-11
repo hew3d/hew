@@ -5,7 +5,7 @@
  * treating it as a cancel.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { FileReadError, UnsupportedFileError } from './fileHost'
+import { FileReadError, UnsupportedFileError, type FileRef } from './fileHost'
 import { TauriFileHost, resolveImportPickFromPath } from './tauriFileHost'
 
 const mockInvoke = vi.hoisted(() => vi.fn())
@@ -37,6 +37,72 @@ describe('TauriFileHost.openImage', () => {
     expect(err).toBeInstanceOf(FileReadError)
     expect((err as FileReadError).fileName).toBe('wall.png')
     expect((err as FileReadError).reason).toBe(reason)
+  })
+})
+
+describe('TauriFileHost.exportBinary start folder (Save PDF)', () => {
+  const pdf = { description: 'PDF', ext: 'pdf', mime: 'application/pdf' }
+  const filters = [{ name: 'PDF', extensions: ['pdf'] }]
+
+  /**
+   * Runs one Save PDF pick with the given start (the fourth argument, absent
+   * for a caller that passes none) and returns the arguments pick_save_path
+   * was invoked with.
+   */
+  async function pickArgs(...start: [{ near: FileRef | null }?]): Promise<Record<string, unknown>> {
+    mockInvoke.mockResolvedValueOnce('/picked/plan.pdf') // pick_save_path
+    mockInvoke.mockResolvedValueOnce(undefined) // write_file_bytes
+    await new TauriFileHost().exportBinary(new Uint8Array([7]), 'plan.pdf', pdf, ...start)
+    const call = mockInvoke.mock.calls.find(([cmd]) => cmd === 'pick_save_path')
+    return call?.[1] as Record<string, unknown>
+  }
+
+  const near = (handle: unknown): FileRef => ({ name: 'plan.hew', format: 'hew', handle })
+
+  it('sends the same arguments as today when no start is passed', async () => {
+    expect(await pickArgs()).toStrictEqual({ defaultName: 'plan.pdf', filters })
+  })
+
+  it.each([
+    ['a POSIX path', '/Users/k/Docs/plan.hew', '/Users/k/Docs'],
+    ['a Windows path', 'C:\\Users\\k\\Docs\\plan.hew', 'C:\\Users\\k\\Docs'],
+    ['a path with mixed separators', 'C:\\Users/k\\Docs/plan.hew', 'C:\\Users/k\\Docs'],
+    ['a file on a drive root', 'C:\\plan.hew', 'C:\\'],
+    ['a file on a drive root with forward slashes', 'C:/plan.hew', 'C:/'],
+  ])('starts the dialog in the folder of %s', async (_label, handle, directory) => {
+    expect(await pickArgs({ near: near(handle) })).toStrictEqual({
+      defaultName: 'plan.pdf',
+      filters,
+      directory,
+    })
+  })
+
+  it('leaves the key out for a file at the root of the filesystem', async () => {
+    const args = await pickArgs({ near: near('/plan.hew') })
+    expect(Object.keys(args)).not.toContain('directory')
+    expect(args).toStrictEqual({ defaultName: 'plan.pdf', filters })
+  })
+
+  it.each([
+    ['no document was ever saved (near null)', null],
+    ['the saved handle is empty', near('')],
+    ['the handle is not a path string', near({ kind: 'file' })],
+  ])('leaves the key out when %s', async (_label, start) => {
+    const args = await pickArgs({ near: start as FileRef | null })
+    expect(Object.keys(args)).not.toContain('directory')
+    expect(args).toStrictEqual({ defaultName: 'plan.pdf', filters })
+  })
+
+  it('still writes to the path the person picked, not the start folder', async () => {
+    mockInvoke.mockResolvedValueOnce('/elsewhere/other.pdf')
+    mockInvoke.mockResolvedValueOnce(undefined)
+    const written = await new TauriFileHost().exportBinary(new Uint8Array([7]), 'plan.pdf', pdf, {
+      near: near('/Users/k/Docs/plan.hew'),
+    })
+    expect(written).toBe('/elsewhere/other.pdf')
+    expect(mockInvoke).toHaveBeenLastCalledWith('write_file_bytes', new Uint8Array([7]), {
+      headers: { path: encodeURIComponent('/elsewhere/other.pdf') },
+    })
   })
 })
 

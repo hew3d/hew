@@ -12,6 +12,7 @@
   "debug.none": "None",
   "debug.slow": "Slow",
   "debug.bad": "Bad",
+  "debug.paper": "Paper size",
   "part.unnamed": "Part {number}",
   "diagram.untitled": "Untitled",
   "pdf.sample": "Part Labels sample",

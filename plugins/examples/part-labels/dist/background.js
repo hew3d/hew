@@ -42,7 +42,7 @@
       start: Math.min(columns * ROWS, Math.max(1, start)),
       columns: columns,
       height: typeof o.height === 'number' && o.height > 0 ? o.height : DEFAULT_HEIGHT_M,
-      debug: o.debug === 'slow' || o.debug === 'bad' ? o.debug : 'none',
+      debug: o.debug === 'slow' || o.debug === 'bad' || o.debug === 'paper' ? o.debug : 'none',
     };
   }
 
@@ -166,6 +166,17 @@
         // The whole name: the host cuts a long one to fit (200 characters).
         text: parts[part].name,
         bold: true,
+      });
+    }
+    if (settings.debug === 'paper') {
+      // Debug "paper": the size of the paper this page was sent, in whole millimeters.
+      items.push({
+        kind: 'text',
+        x: LABEL_MARGIN,
+        y: LABEL_SIZE * 2,
+        size: LABEL_SIZE,
+        text: 'paper ' + Math.round(params.paper.w) + ' × ' + Math.round(params.paper.h),
+        bold: false,
       });
     }
     return { items: items };

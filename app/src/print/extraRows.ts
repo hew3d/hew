@@ -13,6 +13,7 @@ export interface PrintField {
   kind: OptionKind
   label: string
   value: boolean | string | number
+  /** The range in force now, which another field's choice may narrow. */
   min?: number
   max?: number
   step?: number
@@ -27,6 +28,8 @@ export interface PrintRow {
   title: string | null
   status: string
   spinner: boolean
+  /** Why this row's pages do not print the way its set asks, or null. */
+  note: string | null
   fields: PrintField[]
 }
 
@@ -48,6 +51,9 @@ export interface ExtraPagesView {
   /** The reason Print and Save PDF wait, or null. */
   blocking: string | null
   drawingPagesBox: 'hidden' | 'on' | 'off'
+  /** The orientation a checked set imposes on the whole job, and that set's
+   *  row text; null when the person's preference applies. */
+  orientation: { value: 'portrait' | 'landscape'; by: string } | null
 }
 
 export interface RectMm {

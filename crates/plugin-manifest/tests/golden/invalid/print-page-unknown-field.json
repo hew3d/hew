@@ -34,7 +34,7 @@
         "label": "Labels",
         "count": "print.count",
         "page": "print.page",
-        "orientation": "landscape"
+        "rotation": "landscape"
       }
     ]
   }

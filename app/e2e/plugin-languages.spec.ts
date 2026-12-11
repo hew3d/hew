@@ -103,7 +103,8 @@ async function expectPluginTexts(page: Page, lang: 'en' | 'de', info: TestInfo, 
     await expect(labelsRow.getByRole('combobox', { name: cat[key]!, exact: true })).toBeVisible()
   }
   const debug = labelsRow.getByRole('combobox', { name: cat['option.debug']!, exact: true })
-  for (const key of ['debug.none', 'debug.slow', 'debug.bad']) {
+  // The Debug choices, with "paper" added by M5-FOLLOWUP P31 (the example's own choice).
+  for (const key of ['debug.none', 'debug.slow', 'debug.bad', 'debug.paper']) {
     await expect(debug.locator('option', { hasText: cat[key]! })).toHaveCount(1)
   }
   observe(info, `texts-${lang}`, { menu: name, print: cat['page.labels'] })

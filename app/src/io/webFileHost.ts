@@ -20,7 +20,7 @@
  */
 
 import { ph, t } from '@lingui/core/macro'
-import type { DocFormat, ExportFileType, FileHost, FileRef, ImageEntry, ImportPick, OpenPick } from './fileHost'
+import type { DocFormat, ExportFileType, ExportStart, FileHost, FileRef, ImageEntry, ImportPick, OpenPick } from './fileHost'
 import { FileReadError, UnsupportedFileError } from './fileHost'
 import { extensionFor, formatDescription, nameForFormat } from './docFormat'
 import { isCoarsePointer } from '../platform'
@@ -94,6 +94,21 @@ function hasFSAA(): boolean {
  * transient user activation.  All callers reach here via a user gesture
  * (⌘S / menu click), satisfying that requirement.
  */
+/**
+ * The picker options for an export that starts in a document's folder
+ * (M5-FOLLOWUP P28). The shared id keeps the folder the browser remembers
+ * for these picks apart from the other pickers. A saved document's handle
+ * opens its file's folder and wins over the remembered one; a document
+ * never saved opens where the last such export went.
+ */
+function savePdfStart(start: ExportStart): Pick<SaveFilePickerOptions, 'id' | 'startIn'> {
+  const near = start.near?.handle
+  const isFileHandle = near instanceof Object && 'createWritable' in (near as object)
+  return isFileHandle
+    ? { id: 'hew-pdf', startIn: near as FileSystemFileHandle }
+    : { id: 'hew-pdf' }
+}
+
 async function ensureWritePermission(handle: FileSystemFileHandle): Promise<boolean> {
   const opts = { mode: 'readwrite' as const }
   if ((await handle.queryPermission(opts)) === 'granted') return true
@@ -298,6 +313,7 @@ export class WebFileHost implements FileHost {
     bytes: Uint8Array,
     suggestedName: string,
     fileType: ExportFileType,
+    start?: ExportStart,
   ): Promise<string | null> {
     const dotExt = '.' + fileType.ext
     const name = suggestedName.endsWith(dotExt) ? suggestedName : suggestedName + dotExt
@@ -308,6 +324,7 @@ export class WebFileHost implements FileHost {
           suggestedName: name,
           types: [{ description: fileType.description, accept: { [fileType.mime]: [dotExt] } }],
           excludeAcceptAllOption: false,
+          ...(start === undefined ? {} : savePdfStart(start)),
         })
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return null

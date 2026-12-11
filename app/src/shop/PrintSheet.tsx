@@ -130,6 +130,12 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  // There is no orientation control here: one line says what a checked set
+  // decided.
+  const lockName = c.orientationLock?.by ?? ''
+  const orientationNote =
+    c.orientationLock === null ? null : c.orientationLock.value === 'portrait' ? t`Portrait, set by ${{ name: lockName }}` : t`Landscape, set by ${{ name: lockName }}`
+
   const applyCustom = (): void => setCustomScaleError(c.applyCustomScale(customPaperText, customModelText))
 
   const isLandscape = orientation === 'landscape'
@@ -286,7 +292,7 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
   const renderingTotal = progress === null ? 0 : progress.total
   const errorText = error ?? t`unknown error`
   const statusText =
-    status === 'rendering' && progress !== null
+    status === 'rendering' && progress !== null && progress.total > 0
       ? t`Rendering page ${renderingPage} of ${renderingTotal}…`
       : status === 'error'
         ? t`Couldn't print: ${errorText}`
@@ -328,6 +334,11 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
         {styleRow}
         {c.extras !== null && (
           <div style={{ padding: '6px 2px', fontFamily: FONT, fontSize: '16px', color: 'var(--shop-text)' }}>
+            {orientationNote !== null && (
+              <div data-testid="print-orientation-note" style={{ fontSize: '14px', color: 'var(--shop-text-faint)', padding: '4px 0' }}>
+                {orientationNote}
+              </div>
+            )}
             <ExtraPageRows rows={c.extras.rows} drawingPagesBox={c.extras.drawingPagesBox} disabled={busy} touch onChecked={c.extras.setChecked} onOption={c.extras.setOption} onDrawingPages={c.extras.setDrawingPages} />
           </div>
         )}

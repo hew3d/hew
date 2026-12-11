@@ -11381,8 +11381,15 @@ export default function App() {
                 // has no use for the saved location), so this is the one caller that
                 // adapts back down at the boundary rather than widening its own contract.
                 fileHostRef.current
-                  // oxlint-disable-next-line lingui/no-unlocalized-strings -- file-format name
-                  .exportBinary(bytes, name, { description: 'PDF', ext: 'pdf', mime: 'application/pdf' })
+                  // The saved document is read when Save PDF is clicked, so the picker
+                  // opens in its folder (M5-FOLLOWUP P25).
+                  .exportBinary(
+                    bytes,
+                    name,
+                    // oxlint-disable-next-line lingui/no-unlocalized-strings -- file-format name
+                    { description: 'PDF', ext: 'pdf', mime: 'application/pdf' },
+                    { near: docSessionRef.current.currentRef },
+                  )
                   .then((result) => result !== null)
           }
           onPagesReady={printRecorderRef.current?.onPages}

@@ -1013,3 +1013,29 @@ describe('review M25: a Print in progress holds the URLs it was given', () => {
     expect(revoked).toEqual(['blob:plugin-0'])
   })
 })
+
+describe('a cancelled busy wait releases the URLs of the ask it stops', () => {
+  // Page 0 makes an object URL; page 1 answers busy and waits 500 ms. The
+  // cancel must let that old ask reach its liveness check and revoke the URL.
+  const busyOnSecondPage = () => {
+    const page0 = imagesPage([PNG_1X1])
+    return fakeHost([SET], (c) => (c.command === 'sheet-count' ? ok({ pages: 2 }) : c.params.index === 0 ? ok(page0) : fail('busy')))
+  }
+  const cancels: [string, (store: PluginPrintStore) => void][] = [
+    ['a paper change re-asks', (store) => store.configure({ ...CONFIG, paper: { w: 297, h: 210 } })],
+    ['unchecking the set', (store) => store.setChecked(KEY, false)],
+    ['closing the dialog', (store) => store.configure({ ...CONFIG, open: false })],
+  ]
+
+  it.each(cancels)('%s while page 1 waits on busy: the URL page 0 made is revoked', async (_label, cancel) => {
+    const host = busyOnSecondPage()
+    const store = open(host)
+    store.setChecked(KEY, true)
+    await flush()
+    expect(host.to('sheet-page').map((c) => c.params.index)).toEqual([0, 1])
+    expect(revoked).toEqual([])
+    cancel(store)
+    await flush()
+    expect(revoked).toContain('blob:plugin-0')
+  })
+})

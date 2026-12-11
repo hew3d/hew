@@ -23,6 +23,10 @@ interface SaveFilePickerOptions {
   suggestedName?: string
   types?: FilePickerAcceptType[]
   excludeAcceptAllOption?: boolean
+  /** Picks that share an id remember their folder apart from other ids. */
+  id?: string
+  /** Where the picker opens; a file handle opens its file's folder. */
+  startIn?: FileSystemHandle | 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos'
 }
 
 interface FileSystemWritableFileStream extends WritableStream {

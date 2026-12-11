@@ -11,16 +11,23 @@
  * from an older one is dropped and nothing is cancelled (D17). Pages are
  * checked by `checkPage` and their images decoded before anything is drawn;
  * object URLs are made once per page and revoked when the pages go.
+ *
+ * Which set governs the job's orientation, whether "Drawing pages" starts on,
+ * and the limits one option puts on another
+ * (docs/design/plugins/impl/M5-FOLLOWUP-PLAN.md P7 to P23) are read from the
+ * saved check marks, the plugin's state and the manifest, never from what a
+ * set answered, so the first view after opening is already right.
  */
 import { checkPage, pngPixels } from './printItems'
 import { cleanText } from './pluginText'
 import type { CallResult } from './hostCore'
 import type { ExtraPage, ExtraPagesStore, ExtraPagesView, OptionKind, PrintField, PrintRow, RectMm } from '../print/extraRows'
+import type { OptionLimit } from './types'
 import { getPrintPrefs, setPrintPrefs } from '../settings/print'
 
 export type SetState = 'running' | 'crashed' | 'blocked'
-export interface PrintOptionSource { id: string; kind: OptionKind; label: string; default?: boolean | string | number | null; min?: number | null; max?: number | null; step?: number | null; choices?: { value: string; label: string }[] }
-export interface PrintSetSource { plugin: string; pluginName: string; id: string; label: string; area: 'drawing' | 'paper'; count: string; page: string; state: SetState; options: PrintOptionSource[] }
+export interface PrintOptionSource { id: string; kind: OptionKind; label: string; default?: boolean | string | number | null; min?: number | null; max?: number | null; step?: number | null; choices?: { value: string; label: string; limits?: Record<string, OptionLimit> }[] }
+export interface PrintSetSource { plugin: string; pluginName: string; id: string; label: string; area: 'drawing' | 'paper'; orientation?: 'portrait' | 'landscape'; count: string; page: string; state: SetState; options: PrintOptionSource[] }
 export type PrintHostChange = 'sets' | 'units' | 'language'
 export interface PrintHostFacade {
   sets(): PrintSetSource[]
@@ -37,7 +44,7 @@ export type PluginPage = ExtraPage
 export type PluginPrintView = ExtraPagesView
 export type PluginPrintStore = ExtraPagesStore
 type Val = boolean | string | number
-interface SetRun { state: 'idle' | 'pending' | 'ready' | 'unavailable'; gen: number; pages: PluginPage[]; timer: ReturnType<typeof setTimeout> | null; n: number }
+interface SetRun { state: 'idle' | 'pending' | 'ready' | 'unavailable'; gen: number; pages: PluginPage[]; timer: ReturnType<typeof setTimeout> | null; wake: (() => void) | null; n: number }
 
 /** Decoded pixels of the distinct images of one set, at most (review M04). */
 const IMAGE_BUDGET = 32_000_000
@@ -62,15 +69,28 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
   const decode = host.decodePng ?? decodeWithBrowser
   let cfg = { open: false, paper: { w: 0, h: 0 }, drawing: { x: 0, y: 0, w: 0, h: 0 }, titleBlock: true }
   let sets = host.sets()
-  let drawingOn = true
+  // The person's own "Drawing pages" tick; null means not chosen (P13).
+  let drawingChoice: boolean | null = null
   const runs = new Map<string, SetRun>()
   const subs = new Set<() => void>()
   let view: PluginPrintView | null = null
   const keyOf = (s: PrintSetSource) => `${s.plugin}/${s.id}`
-  const run = (k: string) => { let r = runs.get(k); if (!r) { r = { state: 'idle', gen: 0, pages: [], timer: null, n: 0 }; runs.set(k, r) } return r }
+  /** Ends a pending delay or busy wait now; a wait that is ended resolves, so its ask reaches its liveness check. */
+  const stopWait = (r: SetRun) => { if (r.timer) clearTimeout(r.timer); r.timer = null; const w = r.wake; r.wake = null; w?.() }
+  const run = (k: string) => { let r = runs.get(k); if (!r) { r = { state: 'idle', gen: 0, pages: [], timer: null, wake: null, n: 0 }; runs.set(k, r) } return r }
   const changed = () => { view = null; for (const f of [...subs]) f() }
   const saved = (k: string) => getPrintPrefs().plugins[k] ?? { on: false, values: {} }
   const isStopped = (s: PrintSetSource) => s.state !== 'running'
+  const checkedAndRunning = (s: PrintSetSource) => saved(keyOf(s)).on && !isStopped(s)
+  const nameOf = (s: PrintSetSource) => `${cleanText(s.label, 64)} (${cleanText(s.pluginName, 64)})`
+  const anyPaperLive = () => sets.some((s) => s.area === 'paper' && checkedAndRunning(s))
+  let paperLive = anyPaperLive()
+  /** Forgets the tick when whole-paper sets come or go, and when the box hides (P13, D24). */
+  function settleDrawingChoice() {
+    const now = anyPaperLive()
+    if (now !== paperLive || !sets.some(checkedAndRunning)) drawingChoice = null
+    paperLive = now
+  }
   const dflt = (o: PrintOptionSource): Val => {
     const d = o.default
     switch (o.kind) {
@@ -88,8 +108,29 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       default: return typeof v === 'number' && Number.isFinite(v) && (o.min == null || v >= o.min) && (o.max == null || v <= o.max)
     }
   }
-  const valueOf = (k: string, o: PrintOptionSource): Val => { const v = saved(k).values[o.id]; return fits(o, v) ? v : dflt(o) }
-  const optionsOf = (s: PrintSetSource) => Object.fromEntries(s.options.map((o) => [o.id, valueOf(keyOf(s), o)]))
+  /** The option's static bounds, each replaced by the one a select's current choice puts on it (P18). */
+  function rangeOf(s: PrintSetSource, o: PrintOptionSource): { min?: number; max?: number } {
+    let min = o.min ?? undefined
+    let max = o.max ?? undefined
+    if (o.kind === 'number' || o.kind === 'length') {
+      for (const sel of s.options) {
+        if (sel.kind !== 'select') continue
+        const chosen = valueOf(s, sel)
+        const limit = sel.choices?.find((c) => c.value === chosen)?.limits?.[o.id]
+        min = limit?.min ?? min
+        max = limit?.max ?? max
+      }
+    }
+    return { min, max }
+  }
+  const clamp = (n: number, { min, max }: { min?: number; max?: number }) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n))
+  /** What a field shows and the plugin gets. The stored value is not rewritten (P19). */
+  function valueOf(s: PrintSetSource, o: PrintOptionSource): Val {
+    const stored = saved(keyOf(s)).values[o.id]
+    const v = fits(o, stored) ? stored : dflt(o)
+    return (o.kind === 'number' || o.kind === 'length') && typeof v === 'number' ? clamp(v, rangeOf(s, o)) : v
+  }
+  const optionsOf = (s: PrintSetSource) => Object.fromEntries(s.options.map((o) => [o.id, valueOf(s, o)]))
 
   // While a Print holds the pages handed out, their URLs are revoked only
   // when the last hold is released (review M25).
@@ -97,12 +138,12 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
   let held: string[] = []
   const revokeUrl = (u: string) => { if (holds > 0) held.push(u); else URL.revokeObjectURL(u) }
   function revoke(r: SetRun) { for (const p of r.pages) for (const u of p.images) revokeUrl(u); r.pages = [] }
-  function drop(k: string) { const r = run(k); r.gen++; if (r.timer) clearTimeout(r.timer); r.timer = null; revoke(r); r.state = 'idle' }
+  function drop(k: string) { const r = run(k); r.gen++; stopWait(r); revoke(r); r.state = 'idle' }
   const active = (s: PrintSetSource) => cfg.open && saved(keyOf(s)).on && !isStopped(s)
 
   function ask(s: PrintSetSource, delay: number) {
     const k = keyOf(s); const r = run(k)
-    r.gen++; if (r.timer) clearTimeout(r.timer); r.timer = null
+    r.gen++; stopWait(r)
     revoke(r)
     if (!active(s)) { r.state = 'idle'; return }
     r.state = 'pending'
@@ -116,7 +157,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       const res = await host.callCommand(s.plugin, command, params)
       if (!live(keyOf(s), gen)) return null
       if (res.ok || res.why !== 'busy') return res
-      await new Promise<void>((resolve) => { run(keyOf(s)).timer = setTimeout(resolve, 500) })
+      await new Promise<void>((resolve) => { const w = run(keyOf(s)); w.wake = resolve; w.timer = setTimeout(() => { w.wake = null; resolve() }, 500) })
       if (!live(keyOf(s), gen)) return null
     }
   }
@@ -178,7 +219,11 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
   function plural(n: number) { return n === 1 ? '1 page' : `${n} pages` }
 
   function build(): PluginPrintView {
+    settleDrawingChoice()
     const rows: PrintRow[] = []; const pages: PluginPage[] = []; let blocking: string | null = null; let any = false
+    // The first checked, running set in row order that declares an orientation governs the job (P7).
+    const governor = sets.find((s) => s.orientation && checkedAndRunning(s))
+    const orientation = governor?.orientation ? { value: governor.orientation, by: nameOf(governor) } : null
     for (const s of sets) {
       const k = keyOf(s); const sv = saved(k); const r = run(k); const stopped = isStopped(s)
       const st = !cfg.open || !sv.on || stopped ? 'idle' : r.state
@@ -191,10 +236,15 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       else if (st === 'unavailable') status = `${cleanText(s.pluginName, 64)} could not make these pages`
       if (st === 'pending' && blocking === null) blocking = `Waiting for ${cleanText(s.label, 64)} from ${cleanText(s.pluginName, 64)}`
       if (st === 'ready') pages.push(...r.pages)
-      const fields: PrintField[] = sv.on && !stopped ? s.options.map((o) => ({ id: o.id, kind: o.kind, label: cleanText(o.label, 64), value: valueOf(k, o), ...(o.min != null ? { min: o.min } : {}), ...(o.max != null ? { max: o.max } : {}), ...(o.step != null ? { step: o.step } : {}), ...(o.kind === 'select' ? { choices: (o.choices ?? []).map((c) => ({ value: c.value, label: cleanText(c.label, 64) })) } : {}) })) : []
-      rows.push({ key: k, text: `${cleanText(s.label, 64)} (${cleanText(s.pluginName, 64)})`, checked: sv.on, disabled: stopped, title: s.state === 'running' ? null : STOPPED_WORDS[s.state], status, spinner: st === 'pending', fields })
+      const fields: PrintField[] = sv.on && !stopped ? s.options.map((o) => {
+        const { min, max } = rangeOf(s, o)
+        return { id: o.id, kind: o.kind, label: cleanText(o.label, 64), value: valueOf(s, o), ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), ...(o.step != null ? { step: o.step } : {}), ...(o.kind === 'select' ? { choices: (o.choices ?? []).map((c) => ({ value: c.value, label: cleanText(c.label, 64) })) } : {}) }
+      }) : []
+      const overruled = orientation !== null && sv.on && !stopped && s.orientation !== undefined && s.orientation !== orientation.value
+      const note = overruled ? `Prints in ${orientation.value}, set by ${orientation.by}` : null
+      rows.push({ key: k, text: nameOf(s), checked: sv.on, disabled: stopped, title: s.state === 'running' ? null : STOPPED_WORDS[s.state], status, spinner: st === 'pending', note, fields })
     }
-    return { rows, pages, blocking, drawingPagesBox: !any ? 'hidden' : drawingOn ? 'on' : 'off' }
+    return { rows, pages, blocking, drawingPagesBox: !any ? 'hidden' : (drawingChoice ?? !paperLive) ? 'on' : 'off', orientation }
   }
   host.subscribe((change) => {
     if (change === 'sets' || change === 'language') {
@@ -209,7 +259,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
         // while the dialog is open (a plugin that finished loading, review M23).
         else if ((p && isStopped(p) && !isStopped(s)) || (change === 'language' && p) || (!p && active(s))) ask(s, 300)
       }
-      if (!sets.some((s) => saved(keyOf(s)).on && !isStopped(s))) drawingOn = true
+      settleDrawingChoice()
     } else reaskAll(300)
     changed()
   })
@@ -219,8 +269,10 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
     configure(input) {
       const was = cfg
       cfg = { ...input }
-      if (!input.open) { if (was.open) { for (const s of sets) drop(keyOf(s)); drawingOn = true; changed() } return }
-      if (!was.open) { drawingOn = true; for (const s of sets) ask(s, 0); changed(); return }
+      if (was.open !== input.open) drawingChoice = null
+      settleDrawingChoice()
+      if (!input.open) { if (was.open) { for (const s of sets) drop(keyOf(s)); changed() } return }
+      if (!was.open) { for (const s of sets) ask(s, 0); changed(); return }
       if (JSON.stringify(was) !== JSON.stringify(input)) reaskAll(300)
     },
     setChecked(key, on) {
@@ -228,20 +280,20 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       const cur = saved(key)
       setPrintPrefs({ ...getPrintPrefs(), plugins: { ...getPrintPrefs().plugins, [key]: { ...cur, on } } })
       if (on) ask(s, 0); else drop(key)
-      if (!sets.some((x) => saved(keyOf(x)).on && !isStopped(x))) drawingOn = true
+      settleDrawingChoice()
       changed()
     },
     setOption(key, field, value) {
       const s = sets.find((x) => keyOf(x) === key); const o = s?.options.find((x) => x.id === field); if (!s || !o) return
       let v: Val = value
-      if (o.kind === 'number' || o.kind === 'length') { v = typeof value === 'number' && Number.isFinite(value) ? Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, value)) : dflt(o) }
+      if (o.kind === 'number' || o.kind === 'length') { v = typeof value === 'number' && Number.isFinite(value) ? clamp(value, rangeOf(s, o)) : dflt(o) }
       else if (o.kind === 'text') { v = typeof value === 'string' && value !== '' ? value.slice(0, 1024) : dflt(o) }
       else if (!fits(o, value)) v = dflt(o)
       const cur = saved(key)
       setPrintPrefs({ ...getPrintPrefs(), plugins: { ...getPrintPrefs().plugins, [key]: { ...cur, values: { ...cur.values, [field]: v } } } })
       ask(s, 300); changed()
     },
-    setDrawingPages(on) { drawingOn = on; changed() },
+    setDrawingPages(on) { settleDrawingChoice(); drawingChoice = on; changed() },
     hold() {
       holds++
       let done = false

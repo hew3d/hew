@@ -196,7 +196,7 @@ test('steps 33-35: a tap on the tapped row counts, the sheet follows detents acr
   await expectNoRefusalToast(shop, info)
 })
 
-test('step 36: the plugin rows are in Shop\'s print sheet, and Labels alone with Drawing pages off saves only label pages', async ({ page, context }, info) => {
+test('step 36: the plugin rows are in Shop\'s print sheet, and Labels alone, Drawing pages off by default (P13), saves only label pages', async ({ page, context }, info) => {
   test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await installFileStore(page)
   await prepare(page, store)
@@ -211,7 +211,9 @@ test('step 36: the plugin rows are in Shop\'s print sheet, and Labels alone with
   await expect(dialog).toBeVisible()
   await dialog.getByRole('group', { name: 'Mode' }).getByRole('button', { name: 'Scaled' }).tap()
   await setChecked(dialog.getByRole('checkbox', { name: `Labels (${PLUGIN_NAME})` }), true)
-  await setChecked(drawingPagesBox(dialog), false)
+  // Drawing pages starts off once a paper set is checked (M5-FOLLOWUP P13, P14); the old rule started it on,
+  // and this step used to click it off.
+  await expect(drawingPagesBox(dialog)).not.toBeChecked()
   await expect(rowOf(dialog, 'Labels')).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
   // Shop's print sheet draws no preview tiles with the editor's test id; the row's own count is the number of label pages.
   const expected = Number((await rowOf(dialog, 'Labels').textContent())?.match(/(\d+) pages?/)?.[1] ?? 0)

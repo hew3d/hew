@@ -162,6 +162,14 @@ pub enum PrintArea {
     Paper,
 }
 
+/// The paper orientation a print page set asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrintOrientation {
+    Portrait,
+    Landscape,
+}
+
 /// `contributes.printPages`: pages a plugin adds to a print set.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,6 +182,9 @@ pub struct PrintPageContribution {
     pub page: String,
     #[serde(default)]
     pub area: PrintArea,
+    /// Only when `area` is [`PrintArea::Paper`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<PrintOrientation>,
     #[serde(default, deserialize_with = "objects")]
     pub options: Vec<OptionField>,
 }
@@ -211,12 +222,31 @@ pub struct OptionField {
     pub choices: Vec<OptionChoice>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OptionChoice {
     /// The saved value, 1 to 64 characters.
     pub value: String,
     pub label: LocalizableString,
+    /// Narrower bounds this choice puts on other options of the set, by
+    /// option id.
+    #[serde(
+        default,
+        deserialize_with = "option_limits",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub limits: BTreeMap<String, OptionLimit>,
+}
+
+/// The bounds a choice puts on a `number` or `length` (meters) option: at
+/// least one of the two.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionLimit {
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
 }
 
 /// `contributes.sheets`: a list a plugin adds to Shop Mode.
@@ -307,6 +337,14 @@ where
         }
     }
     d.deserialize_map(Visitor(PhantomData))
+}
+
+/// A choice's `limits`: no key twice, each entry written as an object.
+fn option_limits<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, OptionLimit>, D::Error> {
+    let map = distinct_keys::<Object<OptionLimit>, D>(d)?;
+    Ok(map.into_iter().map(|(key, o)| (key, o.0)).collect())
 }
 
 /// [`distinct_keys`] as a type.
@@ -780,7 +818,13 @@ fn validate_print_pages(
         check_text(&format!("the label of {point}"), &page.label, MAX_NAME_LEN)?;
         declared.command(&point, &page.count)?;
         declared.command(&point, &page.page)?;
+        if page.orientation.is_some() && page.area != PrintArea::Paper {
+            return Err(malformed(format!(
+                "{point}: orientation needs \"area\": \"paper\""
+            )));
+        }
         validate_options(&point, &page.options)?;
+        validate_limits(&point, &page.options)?;
     }
     Ok(())
 }
@@ -869,6 +913,59 @@ fn validate_option(point: &str, option: &OptionField) -> Result<(), ManifestErro
     } else {
         Err(bad("the default does not fit the kind of option"))
     }
+}
+
+/// The choices' `limits`, once every option of the set has passed
+/// [`validate_option`].
+fn validate_limits(page_point: &str, options: &[OptionField]) -> Result<(), ManifestError> {
+    // Each target, and the select that limits it.
+    let mut limited_by = BTreeMap::new();
+    for option in options {
+        let point = format!("option \"{}\" of {page_point}", option.id);
+        let bad = |why: String| malformed(format!("{point}: {why}"));
+        for (id, limit) in option.choices.iter().flat_map(|c| &c.limits) {
+            let Some(target) = options.iter().find(|o| o.id == *id) else {
+                return Err(bad(format!(
+                    "limits name \"{id}\", which is not an option of the set"
+                )));
+            };
+            if !matches!(target.kind, OptionKind::Number | OptionKind::Length) {
+                return Err(bad(format!(
+                    "limits name \"{id}\", which is not a number or length option"
+                )));
+            }
+            let bounds = [limit.min, limit.max];
+            if bounds == [None, None] {
+                return Err(bad(format!("the limit on \"{id}\" needs min or max")));
+            }
+            let narrows = |n: f64| {
+                n.is_finite()
+                    && target.min.is_none_or(|m| n >= m)
+                    && target.max.is_none_or(|m| n <= m)
+            };
+            if !bounds.into_iter().flatten().all(narrows) {
+                return Err(bad(format!(
+                    "the limit on \"{id}\" is outside the option's min and max"
+                )));
+            }
+            if let (Some(min), Some(max)) = (limit.min.or(target.min), limit.max.or(target.max))
+                && min > max
+            {
+                return Err(bad(format!(
+                    "the limit on \"{id}\" leaves min greater than max"
+                )));
+            }
+            if limited_by
+                .insert(id, &option.id)
+                .is_some_and(|other| other != &option.id)
+            {
+                return Err(bad(format!(
+                    "another select option already limits \"{id}\""
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_sheets(

@@ -1,0 +1,163 @@
+{
+  "manifest": 1,
+  "id": "com.example.shapes",
+  "name": "Shapes",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "contributes": {
+    "commands": [
+      {
+        "id": "print.count",
+        "class": "read_only",
+        "summary": "Counts the pages this plugin prints."
+      },
+      {
+        "id": "print.page",
+        "class": "read_only",
+        "summary": "Draws one page this plugin prints."
+      },
+      {
+        "id": "sheet.rows",
+        "class": "read_only",
+        "summary": "Lists the rows of the sheet."
+      },
+      {
+        "id": "sheet.tap",
+        "class": "read_only",
+        "summary": "Handles a tap on a sheet row."
+      }
+    ],
+    "printPages": [
+      {
+        "id": "labels",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page",
+        "area": "paper",
+        "orientation": "portrait",
+        "options": [
+          {
+            "id": "sheet",
+            "kind": "select",
+            "label": "Sheet",
+            "default": "a",
+            "choices": [
+              {
+                "value": "a",
+                "label": "A",
+                "limits": {
+                  "start": {
+                    "max": 21
+                  },
+                  "gap": {
+                    "min": 0.002,
+                    "max": 0.01
+                  }
+                }
+              },
+              {
+                "value": "b",
+                "label": "B",
+                "limits": {
+                  "start": {
+                    "min": 1,
+                    "max": 24
+                  }
+                }
+              },
+              {
+                "value": "c",
+                "label": "C",
+                "limits": {
+                  "start": {
+                    "min": 2
+                  }
+                }
+              },
+              {
+                "value": "d",
+                "label": "D",
+                "limits": {}
+              },
+              {
+                "value": "e",
+                "label": "E"
+              }
+            ]
+          },
+          {
+            "id": "start",
+            "kind": "number",
+            "label": "Start",
+            "default": 1,
+            "min": 1,
+            "max": 24
+          },
+          {
+            "id": "gap",
+            "kind": "length",
+            "label": "Gap",
+            "default": 0.005,
+            "min": 0,
+            "max": 0.1
+          },
+          {
+            "id": "stock",
+            "kind": "select",
+            "label": "Stock",
+            "default": "a",
+            "choices": [
+              {
+                "value": "a",
+                "label": "A",
+                "limits": {
+                  "copies": {
+                    "max": 500
+                  }
+                }
+              },
+              {
+                "value": "b",
+                "label": "B",
+                "limits": {
+                  "copies": {
+                    "min": -3,
+                    "max": -3
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "copies",
+            "kind": "number",
+            "label": "Copies",
+            "default": 1
+          }
+        ]
+      },
+      {
+        "id": "wide",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page",
+        "area": "paper",
+        "orientation": "landscape"
+      },
+      {
+        "id": "plain",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page",
+        "area": "paper"
+      },
+      {
+        "id": "cover",
+        "label": "Labels",
+        "count": "print.count",
+        "page": "print.page"
+      }
+    ]
+  }
+}

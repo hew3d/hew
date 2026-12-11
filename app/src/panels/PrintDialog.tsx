@@ -243,6 +243,12 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
   const rtl = useIsRtl()
   const { opts, setOpts, format, job, plan, scenes, hasSelection, status, progress, error, busy, canPrint, previewPages, vectorNote, summary, printed, presets, presetIndex, isNudged, hasPrintFallback } = c
 
+  // A checked set can hold the job to one orientation: the control then
+  // shows it, takes no input, and says which set decided.
+  const lock = c.orientationLock
+  const lockName = lock?.by ?? ''
+  const lockText = lock === null ? undefined : t`Set by ${{ name: lockName }}`
+
   // ---- custom paper (typed in the current unit family: mm metric, in imperial)
   const paperIsCustom = typeof opts.paper !== 'string'
   const paperFmt: LengthFormat = LENGTH_SYSTEM_OF[format] === 'metric' ? 'mm' : 'dec_in'
@@ -488,7 +494,7 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
   const currentPage = progress === null ? 0 : Math.min(progress.done + 1, progress.total)
   const totalPages = progress === null ? 0 : progress.total
   const summaryLine =
-    status === 'rendering' && progress !== null
+    status === 'rendering' && progress !== null && progress.total > 0
       ? t`Rendering page ${currentPage} of ${totalPages}…`
       : status === 'error'
         ? t`Couldn’t open the system print dialog.`
@@ -673,14 +679,19 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
                 <SegControl
                   testId="print-orientation"
                   ariaLabel={t`Orientation`}
-                  value={opts.orientation}
+                  value={lock?.value ?? opts.orientation}
                   onChange={(v) => setOpts((o) => ({ ...o, orientation: v as PrintOptions['orientation'] }))}
                   options={[
                     { value: 'auto', label: t`Auto` },
                     { value: 'portrait', label: t`Portrait` },
                     { value: 'landscape', label: t`Landscape` },
-                  ]}
+                  ].map((o) => (lock === null ? o : { ...o, disabled: true, title: lockText }))}
                 />
+                {lock !== null && (
+                  <div className="hwprint__hint" data-testid="print-orientation-note">
+                    {lockText}
+                  </div>
+                )}
               </Row>
               <Row label={t`Margins`}>
                 <SegControl
@@ -1085,6 +1096,10 @@ const PRINT_CSS = `
 .hwprint__solo {
   grid-column: 2;
   min-width: 0;
+}
+/* No labels for the label column here, so the rows take both columns. */
+.hwprint__solo.hwprint__extras {
+  grid-column: 1 / -1;
 }
 .hwprint__extras {
   font-size: 12px;

@@ -39,10 +39,10 @@ const FIELDS: PrintField[] = [
 ]
 
 function row(over: Partial<PrintRow> = {}): PrintRow {
-  return { key: 'a.b/x', text: 'Labels (Part Labels)', checked: false, disabled: false, title: null, status: '', spinner: false, fields: [], ...over }
+  return { key: 'a.b/x', text: 'Labels (Part Labels)', checked: false, disabled: false, title: null, status: '', spinner: false, note: null, fields: [], ...over }
 }
 
-function draw(rows: PrintRow[], box: 'hidden' | 'on' | 'off' = 'hidden', extra: { disabled?: boolean } = {}) {
+function draw(rows: PrintRow[], box: 'hidden' | 'on' | 'off' = 'hidden', extra: { disabled?: boolean; touch?: boolean } = {}) {
   const cb = { onChecked: vi.fn(), onOption: vi.fn(), onDrawingPages: vi.fn() }
   const utils = render(<ExtraPageRows rows={rows} drawingPagesBox={box} {...extra} {...cb} />)
   return { ...utils, ...cb }
@@ -181,6 +181,57 @@ describe('ExtraPageRows', () => {
       for (const el of [screen.getByRole('spinbutton', { name: 'Columns' }), screen.getByRole('textbox', { name: 'Note' }), screen.getByRole('combobox', { name: 'Font' }), screen.getByRole('checkbox', { name: 'Frame' }), screen.getByRole('checkbox', { name: 'Labels (Part Labels)' }), screen.getByRole('checkbox', { name: 'Drawing pages' })]) {
         expect(el).toBeDisabled()
       }
+    })
+  })
+
+  describe('the row note', () => {
+    const NOTE = 'Prints in portrait, set by Labels (Part Labels)'
+
+    it('is drawn under the row\'s status and above its fields, dimmed like the status', () => {
+      draw([row({ checked: true, status: '2 pages', note: NOTE, fields: FIELDS })])
+      const r = screen.getByTestId('extra-row-a.b/x')
+      const note = within(r).getByText(NOTE)
+      const status = within(r).getByText('2 pages')
+      expect(note.style.opacity).toBe(status.style.opacity)
+      expect(status.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      const field = within(r).getByRole('spinbutton', { name: 'Columns' })
+      expect(note.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('is drawn in the touch variant too', () => {
+      draw([row({ checked: true, note: NOTE })], 'hidden', { touch: true })
+      expect(screen.getByText(NOTE)).toBeInTheDocument()
+    })
+
+    it('is not part of the checkbox name, and a row without a note draws none', () => {
+      draw([row({ note: NOTE }), row({ key: 'c.d/y', text: 'Tags (Tagger)' })])
+      expect(screen.getByRole('checkbox', { name: 'Labels (Part Labels)' })).toBeInTheDocument()
+      expect(within(screen.getByTestId('extra-row-c.d/y')).queryByText(/set by/)).not.toBeInTheDocument()
+    })
+  })
+
+  describe('widths (P24 amendment)', () => {
+    const rows = () => [row({ checked: true, fields: FIELDS })]
+    const select = () => screen.getByRole('combobox', { name: 'Font' })
+
+    it.each([[false], [true]])('a select wraps under its label and takes the row (touch %s)', (touch) => {
+      draw(rows(), 'hidden', { touch })
+      expect(select().closest('label')!.style.flexWrap).toBe('wrap')
+      expect(select().style.flex).toBe('1 1 auto')
+      expect(select().style.maxWidth).toBe('100%')
+      expect(select().style.minWidth).toBe('0px')
+    })
+
+    it.each([[false], [true]])('a select\'s title is the selected choice\'s label (touch %s)', (touch) => {
+      const choices = [{ value: 'a', label: 'First choice' }, { value: 'b', label: 'Second choice' }]
+      draw([row({ checked: true, fields: [{ id: 's', kind: 'select', label: 'Sheet', value: 'b', choices }] })], 'hidden', { touch })
+      expect(screen.getByRole('combobox', { name: 'Sheet' }).title).toBe('Second choice')
+    })
+
+    it.each([[false], [true]])('number and text inputs keep 160 (touch %s)', (touch) => {
+      draw(rows(), 'hidden', { touch })
+      expect(screen.getByRole('spinbutton', { name: 'Columns' }).style.maxWidth).toBe('160px')
+      expect(screen.getByRole('textbox', { name: 'Note' }).style.maxWidth).toBe('160px')
     })
   })
 

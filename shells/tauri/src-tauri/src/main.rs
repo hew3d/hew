@@ -2828,17 +2828,30 @@ async fn pick_open_path(
     Some(path.to_string_lossy().into_owned())
 }
 
+/// The folder a save dialog should open in, when `directory` names one
+/// that exists. No value, an empty one, a file, or a folder that is gone
+/// gives `None`, and the dialog opens where it does today.
+fn start_directory(directory: Option<&str>) -> Option<&Path> {
+    let path = Path::new(directory?);
+    path.is_dir().then_some(path)
+}
+
 /// Show the native save-file dialog and, when the user confirms a target,
 /// record write approval before returning the path (same trust model as
-/// `pick_open_path`).
+/// `pick_open_path`). `directory` only sets where the dialog opens; the
+/// path the user confirms is the one approved.
 #[tauri::command]
 async fn pick_save_path(
     app: tauri::AppHandle,
     default_name: String,
     filters: Vec<DialogFilter>,
+    directory: Option<String>,
 ) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
     let mut dialog = app.dialog().file().set_file_name(&default_name);
+    if let Some(dir) = start_directory(directory.as_deref()) {
+        dialog = dialog.set_directory(dir);
+    }
     for f in &filters {
         let exts: Vec<&str> = f.extensions.iter().map(String::as_str).collect();
         dialog = dialog.add_filter(&f.name, &exts);
@@ -7037,6 +7050,30 @@ mod tests {
         );
         let via_os = resolved_window_title("main", "x.hew — Hew", None);
         assert_eq!(via_override, via_os);
+    }
+
+    #[test]
+    fn start_directory_names_only_an_existing_directory() {
+        // Save PDF passes the folder of the document; the save dialog opens
+        // there only when that folder is real. A missing folder, an empty
+        // one, a file and no folder at all all leave the dialog where it is.
+        let dir = library_scratch_dir("start-directory");
+        let file = dir.join("plan.hew");
+        std::fs::write(&file, b"x").unwrap();
+        let dir_text = dir.to_string_lossy().into_owned();
+        let file_text = file.to_string_lossy().into_owned();
+        let missing_text = dir.join("missing").to_string_lossy().into_owned();
+
+        assert_eq!(
+            start_directory(Some(dir_text.as_str())),
+            Some(dir.as_path())
+        );
+        assert_eq!(start_directory(Some(file_text.as_str())), None);
+        assert_eq!(start_directory(Some(missing_text.as_str())), None);
+        assert_eq!(start_directory(Some("")), None);
+        assert_eq!(start_directory(None), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `std::env` is process-global; every test below that sets

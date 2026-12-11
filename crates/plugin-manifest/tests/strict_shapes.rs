@@ -64,3 +64,35 @@ fn a_key_written_twice_in_an_icon_or_menu_object_is_refused() {
         assert_eq!(refusal(&twice), "manifest_malformed", "{twice}");
     }
 }
+
+#[test]
+fn print_page_orientation_and_choice_limits_are_read_strictly() {
+    let page = |orientation: &str, limits: &str| {
+        format!(
+            r#""printPages":[{{"id":"labels","label":"Labels","count":"go","page":"go","area":"paper",
+               "orientation":{orientation},"options":[
+               {{"id":"sheet","kind":"select","label":"Sheet","choices":[{{"value":"a","label":"A","limits":{limits}}}]}},
+               {{"id":"start","kind":"number","label":"Start"}}]}}]"#
+        )
+    };
+    let ok = page(r#""portrait""#, r#"{"start":{"min":1,"max":8}}"#);
+    assert_eq!(refusal(&ok), "accepted", "{ok}");
+
+    for orientation in [r#""Portrait""#, r#""auto""#, r#"["portrait"]"#, "1"] {
+        let text = page(orientation, "{}");
+        assert_eq!(refusal(&text), "manifest_malformed", "{text}");
+    }
+    for limits in [
+        "[]",
+        r#"{"start":[]}"#,
+        r#"{"start":[1,8]}"#,
+        r#"{"start":8}"#,
+        r#"{"start":{"max":"8"}}"#,
+        r#"{"start":{"max":8},"start":{"max":8}}"#,
+        r#"{"start":{"max":8,"max":8}}"#,
+        r#"{"start":{"min":1,"min":1}}"#,
+    ] {
+        let text = page(r#""portrait""#, limits);
+        assert_eq!(refusal(&text), "manifest_malformed", "{text}");
+    }
+}

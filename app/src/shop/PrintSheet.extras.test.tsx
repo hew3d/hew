@@ -119,6 +119,18 @@ describe('PrintSheet with extra page rows', () => {
     expect(screen.getByRole('button', { name: 'Save PDF…' })).toBeDisabled()
   })
 
+  it('labels only, Drawing pages off: the status line names no page count while the PDF builds', async () => {
+    let finish: (b: Uint8Array) => void = () => {}
+    vi.mocked(buildPrintPdf).mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finish = r }))
+    renderSheet(fakeExtras({ rows: [extraRow()], drawingPagesBox: 'off', pages: [extraPage('P1', 'paper')] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Scaled' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save PDF…' }))
+    await waitFor(() => expect(buildPrintPdf).toHaveBeenCalled())
+    expect(screen.queryByText(/Rendering page/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/of 0/)).not.toBeInTheDocument()
+    act(() => finish(new Uint8Array([0x25])))
+  })
+
   it('Drawing pages off with an empty model still saves the plugin pages, and only them', async () => {
     const api = createFakeApi()
     api.computePrintExtent.mockReturnValue({ center: [0, 0, 0], rect: { x: 0, y: 0, w: 0, h: 0 }, depth: { min: 0, max: 0 }, empty: true })
@@ -139,6 +151,66 @@ describe('PrintSheet with extra page rows', () => {
     expect(extras.configure.mock.calls.at(-1)![0]).toMatchObject({ open: true })
     unmount()
     expect(extras.configure.mock.calls.at(-1)![0].open).toBe(false)
+  })
+})
+
+describe('PrintSheet: a set holds the job to an orientation (P10)', () => {
+  const BY = 'Labels (Part Labels)'
+  const note = () => screen.queryByTestId('print-orientation-note')
+
+  it('nothing governs: no line', () => {
+    renderSheet(fakeExtras({ rows: [extraRow()] }))
+    expect(note()).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['portrait', `Portrait, set by ${BY}`],
+    ['landscape', `Landscape, set by ${BY}`],
+  ] as const)('%s: one line above the rows, and the paper follows', (value, text) => {
+    const extras = fakeExtras({ rows: [extraRow()], orientation: { value, by: BY } })
+    renderSheet(extras)
+    expect(note()).toHaveTextContent(text)
+    expect(note()!.compareDocumentPosition(screen.getByTestId('extra-page-rows')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const paper = extras.configure.mock.calls.at(-1)![0].paper as { w: number; h: number }
+    expect(paper.w > paper.h).toBe(value === 'landscape')
+  })
+
+  it('goes when nothing governs any more', () => {
+    const extras = fakeExtras({ rows: [extraRow()], orientation: { value: 'portrait', by: BY } })
+    renderSheet(extras)
+    extras.set({ orientation: null })
+    expect(note()).not.toBeInTheDocument()
+  })
+
+  it('the layout prop is not the print orientation: a landscape phone still says portrait', () => {
+    const extras = fakeExtras({ rows: [extraRow()], orientation: { value: 'portrait', by: BY } })
+    render(
+      <PrintSheet
+        open
+        orientation="landscape"
+        getViewportApi={() => createFakeApi() as unknown as ViewportApi}
+        getScene={() => null}
+        getScenes={() => []}
+        documentName="bridge.hew"
+        sceneName={null}
+        printHost={{ print: vi.fn().mockResolvedValue(undefined) }}
+        savePdf={vi.fn().mockResolvedValue(true)}
+        onClose={vi.fn()}
+        pluginPrint={extras.store}
+      />,
+    )
+    expect(note()).toHaveTextContent(`Portrait, set by ${BY}`)
+  })
+
+  it('draws a row note, and gives a select the remaining width', () => {
+    const select = { id: 's', kind: 'select' as const, label: 'Sheet', value: 'a', choices: [{ value: 'a', label: 'A4, 3 across and 8 down' }] }
+    renderSheet(fakeExtras({ rows: [extraRow({ note: `Prints in portrait, set by ${BY}`, fields: [select] })] }))
+    expect(screen.getByText(`Prints in portrait, set by ${BY}`)).toBeInTheDocument()
+    const el = screen.getByRole('combobox', { name: 'Sheet' })
+    expect(el.style.maxWidth).toBe('100%')
+    expect(el.style.flex).toBe('1 1 auto')
+    expect(el.title).toBe('A4, 3 across and 8 down')
+    expect(el.closest('label')!.style.flexWrap).toBe('wrap')
   })
 })
 

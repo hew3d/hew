@@ -98,6 +98,9 @@ export interface PrintController {
   cutPageCount: number
   /** Rows, options and the "Drawing pages" box; null when nothing supplies them. */
   extras: ExtraPages | null
+  /** The orientation a checked set holds the whole job to, and the name of
+   * that set; null when the person's own choice applies. */
+  orientationLock: ExtraPagesView['orientation']
   /** Why Print and Save PDF wait or have nothing to print, else null. */
   blockedReason: string | null
   /** The job has nothing visible and the drawing pages are in it. */
@@ -339,7 +342,7 @@ export function usePlanContext({
   )
 }
 
-const NO_VIEW: ExtraPagesView = { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden' }
+const NO_VIEW: ExtraPagesView = { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden', orientation: null }
 const noSubscribe = (): (() => void) => () => undefined
 const noSnapshot = (): ExtraPagesView => NO_VIEW
 
@@ -458,8 +461,14 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   // own pass may be mid-flight at that instant (passes are exclusive). Such
   // a failure is retried shortly, not left as a dead dialog.
   const planFailedRef = useRef(false)
-  // "Drawing pages" off: an automatic orientation is portrait, not the model's shape (D24).
-  const planOpts = useMemo<PrintOptions>(() => (drawingOn || opts.orientation !== 'auto' ? opts : { ...opts, orientation: 'portrait' }), [opts, drawingOn])
+  // A set that holds the job to an orientation wins over the preference,
+  // which stays as the person left it. Else, with "Drawing pages" off, an
+  // automatic orientation is portrait, not the model's shape (D24).
+  const governed = view.orientation?.value
+  const planOpts = useMemo<PrintOptions>(() => {
+    if (governed !== undefined) return { ...opts, orientation: governed }
+    return drawingOn || opts.orientation !== 'auto' ? opts : { ...opts, orientation: 'portrait' }
+  }, [opts, drawingOn, governed])
   const job = useMemo<PrintJob | null>(() => {
     if (api === null) return null
     try {
@@ -1020,6 +1029,7 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     previewPages,
     cutPageCount: cutPages.length,
     extras,
+    orientationLock: view.orientation,
     blockedReason,
     nothingVisible,
     overCeiling,

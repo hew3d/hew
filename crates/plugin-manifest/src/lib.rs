@@ -970,8 +970,10 @@ fn name_ok(text: &str) -> bool {
 ///     executable), `command`.
 /// 17. `importFormats`: as step 16, with the number of extensions and then
 ///     repeats checked before the extensions, each in turn.
-/// 18. `printPages`: per page `label`, `count`, `page`, then its options
-///     (ids, then per option `label`, then what fits the kind).
+/// 18. `printPages`: per page `label`, `count`, `page`, then `orientation`
+///     (only with `area: "paper"`), then its options (ids, then per option
+///     `label`, then what fits the kind), then, once every option has
+///     passed, the choices' `limits`.
 /// 19. `sheets`: per sheet `title`, `rows`, `onRow`.
 pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     // 1

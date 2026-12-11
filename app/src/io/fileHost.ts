@@ -221,7 +221,18 @@ export interface FileHost {
     bytes: Uint8Array,
     suggestedName: string,
     fileType: ExportFileType,
+    start?: ExportStart,
   ): Promise<string | null>
+}
+
+/**
+ * Where an export's picker should open (M5-FOLLOWUP P26). `near` is the
+ * saved document the export belongs to, or null when it was never saved.
+ * Absent means the picker opens where it does today. Only where the
+ * picker opens: the path the person confirms is the one written.
+ */
+export interface ExportStart {
+  near: FileRef | null
 }
 
 /** Describes the file type offered in an export dialog. */
@@ -265,8 +276,8 @@ export function makeFileHost(): FileHost {
       openForImport: () => hostPromise.then((h) => h.openForImport()),
       openAny: () => hostPromise.then((h) => h.openAny()),
       openImage: () => hostPromise.then((h) => h.openImage()),
-      exportBinary: (bytes, name, fileType) =>
-        hostPromise.then((h) => h.exportBinary(bytes, name, fileType)),
+      exportBinary: (bytes, name, fileType, start) =>
+        hostPromise.then((h) => h.exportBinary(bytes, name, fileType, start)),
       writeTo: (path, bytes, format) => hostPromise.then((h) => h.writeTo(path, bytes, format)),
     }
   }

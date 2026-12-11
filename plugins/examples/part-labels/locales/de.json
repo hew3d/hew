@@ -12,6 +12,7 @@
   "debug.none": "Keine",
   "debug.slow": "Langsam",
   "debug.bad": "Fehlerhaft",
+  "debug.paper": "Papiergröße",
   "part.unnamed": "Teil {number}",
   "diagram.untitled": "Ohne Titel",
   "pdf.sample": "Teile-Etiketten Beispiel",

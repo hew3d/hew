@@ -85,6 +85,7 @@
         "count": "labels.count",
         "page": "labels.page",
         "area": "paper",
+        "orientation": "portrait",
         "options": [
           {
             "id": "start",
@@ -101,7 +102,11 @@
             "label": { "$t": "option.columns" },
             "default": "3",
             "choices": [
-              { "value": "2", "label": { "$t": "columns.2" } },
+              {
+                "value": "2",
+                "label": { "$t": "columns.2" },
+                "limits": { "start": { "max": 16 } }
+              },
               { "value": "3", "label": { "$t": "columns.3" } }
             ]
           },
@@ -119,7 +124,8 @@
             "choices": [
               { "value": "none", "label": { "$t": "debug.none" } },
               { "value": "slow", "label": { "$t": "debug.slow" } },
-              { "value": "bad", "label": { "$t": "debug.bad" } }
+              { "value": "bad", "label": { "$t": "debug.bad" } },
+              { "value": "paper", "label": { "$t": "debug.paper" } }
             ]
           }
         ]

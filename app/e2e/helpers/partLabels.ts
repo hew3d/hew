@@ -96,12 +96,16 @@ export interface PrintRowView {
   disabled: boolean
   status: string
   spinner: boolean
+  /** Why the row's pages do not print the way its set asks (M5 P10), or null. */
+  note: string | null
 }
 export interface PrintView {
   rows: PrintRowView[]
   pages: unknown[]
   blocking: string | null
   drawingPagesBox: 'hidden' | 'on' | 'off'
+  /** The orientation a checked set imposes on the job and that set's row text (P9), or null. */
+  orientation: { value: 'portrait' | 'landscape'; by: string } | null
 }
 
 /** The host's own snapshot of the plugin print rows (see the module note). */

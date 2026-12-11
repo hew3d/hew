@@ -122,6 +122,8 @@ export interface PrintPageContribution {
   page: string
   /** Default `drawing`. */
   area?: 'drawing' | 'paper'
+  /** Only with `area: 'paper'`: while the set is checked, the job prints this way. */
+  orientation?: 'portrait' | 'landscape' | null
   /** At most 8. */
   options?: OptionField[]
 }
@@ -143,6 +145,13 @@ export interface OptionChoice {
   /** The saved value; 1 to 64 characters. */
   value: string
   label: LocalizableString
+  /** While this choice is selected, narrows the range of other number or
+   *  length options of the same set, keyed by their id. */
+  limits?: Record<string, OptionLimit>
+}
+export interface OptionLimit {
+  min?: number | null
+  max?: number | null
 }
 
 /** A list a plugin adds to Shop Mode (`contributes.sheets`). */

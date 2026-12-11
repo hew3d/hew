@@ -21,6 +21,7 @@ files altogether says so under **Changed**.
 ### Changed
 
 - A saved PDF with any text outside Western European is set in Noto Sans instead of Helvetica, and its text runs 5 to 10% wider. A PDF with only Western European text is the same file as before. Print…, which goes through the system print dialog, is unchanged.
+- Save PDF in the Print dialog opens its save panel in the folder of the document's file. It used to open in the folder the last file panel had used. For a document that has never been saved, the desktop app opens where it did before, and the browser opens where the last PDF from the Print dialog was saved.
 - The date on a printed page follows Hew's language. English Hew on a Japanese system used to print a Japanese date. Your region's date format is kept when it shares Hew's language, so British English still prints the day first.
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release

@@ -301,6 +301,8 @@ describe('D14 plugin pages in the job', () => {
   })
 })
 
+// P13 changed when the box starts off; what an off box does is still D24's,
+// which the fake store's `drawingPagesBox` pins here.
 describe('D24 Drawing pages off', () => {
   const off = (over: Partial<Parameters<typeof fakeExtras>[0]> = {}) => fakeExtras({ rows: [extraRow()], drawingPagesBox: 'off', pages: [extraPage('P1'), extraPage('P2', 'paper')], ...over })
 
@@ -350,7 +352,8 @@ describe('D24 Drawing pages off', () => {
     expect(screen.getByTestId('print-confirm')).toBeDisabled()
   })
 
-  it('an orientation of auto is portrait, not the model\'s shape', () => {
+  // P9: this is the ungoverned case; a governing set is tested below.
+  it('with no set governing, an orientation of auto is portrait, not the model\'s shape', () => {
     const api = createFakeApi()
     // Without the store, auto follows the fake viewport / model.
     const plain = renderDialog(null, {}, api)
@@ -402,6 +405,113 @@ describe('D24 Drawing pages off', () => {
     extras.set({ drawingPagesBox: 'off' })
     await new Promise((r) => setTimeout(r, 400))
     expect(api.renderPrintPages).not.toHaveBeenCalled()
+  })
+})
+
+describe('a set holds the job to an orientation (P9, P10)', () => {
+  const BY = 'Labels (Part Labels)'
+  const TEXT = `Set by ${BY}`
+  const chips = () => within(screen.getByTestId('print-orientation')).getAllByRole('button')
+  const chip = (name: string) => within(screen.getByTestId('print-orientation')).getByRole('button', { name })
+  const note = () => screen.queryByTestId('print-orientation-note')
+  const asked = (extras: FakeExtras) => extras.configure.mock.calls.at(-1)![0].paper as { w: number; h: number }
+  const held = (value: 'portrait' | 'landscape', over: Partial<Parameters<typeof fakeExtras>[0]> = {}) => fakeExtras({ rows: [extraRow()], orientation: { value, by: BY }, ...over })
+
+  it('nothing governs: the control is the person\'s, and there is no note', () => {
+    renderDialog(fakeExtras({ rows: [extraRow()] }))
+    expect(note()).not.toBeInTheDocument()
+    for (const c of chips()) {
+      expect(c).toBeEnabled()
+      expect(c).not.toHaveAttribute('title')
+    }
+    expect(chip('Auto')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it.each([
+    ['portrait', 'Portrait', 'landscape'],
+    ['landscape', 'Landscape', 'portrait'],
+  ] as const)('%s: shows it pressed, disables every option with the set\'s name, and plans with it', (value, label, preference) => {
+    setPrintPrefs({ ...getPrintPrefs(), orientation: preference })
+    const extras = held(value)
+    renderDialog(extras)
+    for (const c of chips()) {
+      expect(c).toBeDisabled()
+      expect(c).toHaveAttribute('title', TEXT)
+      expect(c).toHaveAttribute('aria-pressed', String(c.textContent === label))
+    }
+    expect(note()).toHaveTextContent(TEXT)
+    expect(dialogRoot()).toHaveAttribute('data-orientation', value)
+    expect(summaryAttr()).toContain(value)
+    expect(asked(extras).w > asked(extras).h).toBe(value === 'landscape')
+    // The saved preference is not rewritten.
+    expect(getPrintPrefs().orientation).toBe(preference)
+  })
+
+  it('the preference returns the moment nothing governs', () => {
+    setPrintPrefs({ ...getPrintPrefs(), orientation: 'landscape' })
+    const extras = held('portrait')
+    renderDialog(extras)
+    expect(dialogRoot()).toHaveAttribute('data-orientation', 'portrait')
+    extras.set({ orientation: null })
+    expect(dialogRoot()).toHaveAttribute('data-orientation', 'landscape')
+    expect(chip('Landscape')).toHaveAttribute('aria-pressed', 'true')
+    expect(chip('Landscape')).toBeEnabled()
+    expect(note()).not.toBeInTheDocument()
+    expect(getPrintPrefs().orientation).toBe('landscape')
+  })
+
+  it('a change of the governing value re-plans', () => {
+    const extras = held('portrait')
+    renderDialog(extras)
+    extras.set({ orientation: { value: 'landscape', by: 'Wide labels (Part Labels)' } })
+    expect(dialogRoot()).toHaveAttribute('data-orientation', 'landscape')
+    expect(asked(extras).w).toBeGreaterThan(asked(extras).h)
+    expect(note()).toHaveTextContent('Set by Wide labels (Part Labels)')
+  })
+
+  it('wins over "Drawing pages" off, whose automatic orientation would be portrait', () => {
+    const extras = held('landscape', { drawingPagesBox: 'off', pages: [extraPage('P1', 'paper')] })
+    renderDialog(extras)
+    expect(dialogRoot()).toHaveAttribute('data-orientation', 'landscape')
+    expect(asked(extras).w).toBeGreaterThan(asked(extras).h)
+  })
+
+  it('holds in Scaled mode and with the cut list page', () => {
+    mockCutListRows.mockReturnValue([{ label: 'Leg', qty: 1, l: '1 m', w: '2 m', h: '3 m' }])
+    const extras = held('portrait')
+    renderDialog(extras, { getScene: () => ({} as unknown as WasmScene) })
+    clickChip('print-mode', 'Scaled')
+    expect(dialogRoot()).toHaveAttribute('data-orientation', 'portrait')
+    clickChip('print-mode', 'Standard')
+    fireEvent.click(screen.getByRole('checkbox', { name: /Cut list page/ }))
+    expect(dialogRoot()).toHaveAttribute('data-orientation', 'portrait')
+    expect(asked(extras).w).toBeLessThan(asked(extras).h)
+  })
+
+  it('stays locked while the dialog is busy', async () => {
+    const api = createFakeApi()
+    api.renderPrintPages.mockImplementation(() => new Promise(() => {}))
+    renderDialog(held('portrait'), {}, api)
+    fireEvent.click(screen.getByTestId('print-save-pdf'))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Labels (Part Labels)' })).toBeDisabled())
+    for (const c of chips()) expect(c).toBeDisabled()
+    expect(note()).toHaveTextContent(TEXT)
+  })
+
+  it('draws a row note from the store', () => {
+    renderDialog(held('portrait', { rows: [extraRow({ note: `Prints in portrait, set by ${BY}` })] }))
+    expect(screen.getByText(`Prints in portrait, set by ${BY}`)).toBeInTheDocument()
+  })
+
+  it('a long select takes the row\'s width inline, with no 160 px cap, and the block spans both columns (P24 amendment)', () => {
+    const extras = fakeExtras({ rows: [extraRow({ fields: [{ id: 's', kind: 'select', label: 'Sheet', value: 'a', choices: [{ value: 'a', label: 'A4, 3 across and 8 down' }] }] })] })
+    const { container } = renderDialog(extras)
+    const select = screen.getByRole('combobox', { name: 'Sheet' })
+    expect(select.style.maxWidth).toBe('100%')
+    expect(select.style.flex).toBe('1 1 auto')
+    expect(select.title).toBe('A4, 3 across and 8 down')
+    expect(select.closest('label')!.style.flexWrap).toBe('wrap')
+    expect(container.querySelector('style')?.textContent).toMatch(/\.hwprint__solo\.hwprint__extras\s*\{[^}]*grid-column:\s*1 \/ -1/)
   })
 })
 
@@ -479,6 +589,18 @@ describe('the two ways out', () => {
     fireEvent.click(screen.getByTestId('print-save-pdf'))
     await waitFor(() => expect(vi.mocked(buildPrintPdf)).toHaveBeenCalled())
     expect(seen.at(-1)).toBe(1)
+  })
+
+  it('labels only, Drawing pages off: the rendering line names no page count while the PDF builds', async () => {
+    const extras = fakeExtras({ rows: [extraRow()], drawingPagesBox: 'off', pages: [extraPage('P1')] })
+    let finish: (b: Uint8Array) => void = () => {}
+    vi.mocked(buildPrintPdf).mockImplementationOnce(() => new Promise<Uint8Array>((r) => { finish = r }))
+    renderDialog(extras)
+    fireEvent.click(screen.getByTestId('print-save-pdf'))
+    await waitFor(() => expect(vi.mocked(buildPrintPdf)).toHaveBeenCalled())
+    expect(screen.queryByText(/Rendering page/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/of 0/)).not.toBeInTheDocument()
+    act(() => finish(new Uint8Array([0x25])))
   })
 })
 

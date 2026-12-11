@@ -192,7 +192,7 @@ is the `id` of an entry in `contributes.commands`.
 | `windows` (at most 16) | `{ id, title, html, min?, default? }`: `html` is a package path; `min` and `default` are `[width, height]`, each side 48 to 4096, and `default` is at least `min` on each side. A window opens at `default`, or at 480 by 360 raised to `min` |
 | `exportFormats` (at most 32) | `{ id, label, extension, command? }`: `extension` is `[a-z0-9]{1,8}`; `command` is a local command id |
 | `importFormats` (at most 32) | `{ id, label, extensions, command? }`: 1 to 8 extensions, none repeated, each as above |
-| `printPages` (at most 8) | `{ id, label, count, page, area?, options? }`: a set of pages in the Print dialog. `count` and `page` are local command ids. `area` is `"drawing"` (the default) or `"paper"`. `options` is at most 8 option fields, their ids unique within the set. See "Print pages" |
+| `printPages` (at most 8) | `{ id, label, count, page, area?, orientation?, options? }`: a set of pages in the Print dialog. `count` and `page` are local command ids. `area` is `"drawing"` (the default) or `"paper"`. `orientation` is `"portrait"` or `"landscape"` and is legal only with `"area": "paper"`. `options` is at most 8 option fields, their ids unique within the set. See "Print pages" |
 | `sheets` (at most 8) | `{ id, title, rows, onRow? }`: a list in Shop Mode. `rows` and `onRow` are local command ids. See "Shop Mode sheets" |
 
 An option field is `{ id, kind, label, default?, min?, max?, step?,
@@ -206,11 +206,20 @@ Hew saves and sends is the same in every language.
 | `text` | string of at most 1,024 characters | a string of at most 1,024 characters | none |
 | `number` | number | a finite number within `min` and `max` | `min`, `max`, `step` |
 | `length` | number, in meters | as `number`, in meters | `min`, `max` in meters, `step` |
-| `select` | the chosen choice's `value` | one of the `value`s | `choices`, required: 1 to 32 of `{ value, label }`, each `value` 1 to 64 characters and listed once |
+| `select` | the chosen choice's `value` | one of the `value`s | `choices`, required: 1 to 32 of `{ value, label, limits? }`, each `value` 1 to 64 characters and listed once |
 
 `step` is greater than zero and `min` is not greater than `max`. `min`,
 `max` and `step` on a `check`, `text` or `select`, and `choices` on
 anything but a `select`, are refused.
+
+A choice's `limits` is an object that maps the id of another option of
+the same set to `{ min?, max? }`. The target is a `number` or `length`
+option. An entry has `min`, `max` or both, each a finite number inside
+the target's own `min` and `max` where the target declares them, and
+with the entry's bounds in place of the target's, `min` is not greater
+than `max`. A limit on a `length` is in meters. Only one `select` of a
+set may limit a given option; any number of its choices may. "Print
+pages" says what a limit does while the choice is selected.
 
 No format may name the extension of a program: `exe bat cmd com scr msi
 msp ps1 psm1 sh bash zsh app command jar vbs vbe js jse wsf wsh hta pif cpl
@@ -290,13 +299,26 @@ action (`unknown_item`).
     repeats (`invalid_extension`) checked before the extensions, each in
     turn.
 18. `printPages`: `label`, `count` and `page` (`unknown_target`), then
+    `orientation`, which needs `"area": "paper"` (`manifest_malformed`
+    on a set whose area is `drawing`, stated or by default), then
     the set's options: their ids, repeats and count as for any list
     (more than 8 is `too_many_contributions`), then option by option the
     `label` and what fits the `kind`. A choice `value` outside 1 to 64
     characters is `text_too_long`. A `default` that does not fit, `min`
     above `max`, a `step` of zero or less, a range key or `choices` on a
     kind that takes none, a `select` with no choice or more than 32, and
-    a repeated choice `value` are all `manifest_malformed`.
+    a repeated choice `value` are all `manifest_malformed`. Then, once
+    every option of the set has passed, the `limits` of its choices,
+    entry by entry: the target is an option of the same set; it is a
+    `number` or `length`; the entry has `min` or `max`; each bound is
+    finite and inside the target's own `min` and `max`; the bounds
+    leave `min` not greater than `max`; no other `select` of the set
+    limits the same target. Each is `manifest_malformed`. An
+    `orientation` other than `"portrait"` or `"landscape"`, a `limits`
+    or one of its entries that is not an object, and a target named
+    twice in one `limits` are step 1's `manifest_malformed`; a key
+    other than `min` and `max` in an entry is step 1's
+    `manifest_unknown_field`.
 19. `sheets`: `title`, `rows`, `onRow` (`unknown_target`).
 
 No check looks at the class of a command that `printPages` or `sheets`
@@ -1976,7 +1998,13 @@ through the path its own pages use.
   "count": "labels.count",
   "page": "labels.page",
   "area": "paper",
+  "orientation": "portrait",
   "options": [
+    { "id": "columns", "kind": "select", "label": { "$t": "columns" }, "default": "3",
+      "choices": [
+        { "value": "2", "label": { "$t": "columns_2" }, "limits": { "start": { "max": 16 } } },
+        { "value": "3", "label": { "$t": "columns_3" } }
+      ] },
     { "id": "start", "kind": "number", "label": { "$t": "start" }, "min": 1, "max": 24, "default": 1 }
   ]
 }]
@@ -2021,10 +2049,86 @@ for a `text`, the first choice for a `select`, and `min` or 0 for a
 `number` or `length`. Hew never sends a value the manifest rules out: a
 number is clamped to `min` and `max` when the field loses focus, an
 emptied field goes back to its default, and a text is cut at 1,024
-characters.
+characters. Where a selected choice has `limits` for the option, the
+range is the narrower one ("Limits that follow a choice").
+
+`paper` is the sheet as the job prints it. A set that declares
+`orientation` gets that orientation while it governs the job
+("Orientation"); any other set gets whatever the job uses and has to
+lay its pages out on it.
 
 These params will not grow. A new key would break every plugin with a
 closed schema, so a later need gets a new manifest field instead.
+
+### Orientation
+
+A set with `"area": "paper"` may declare `"orientation": "portrait"` or
+`"landscape"`. While such a set is checked and not stopped, the whole
+job prints in that orientation, whatever the person's Orientation
+setting says: Hew's drawing pages, the cut-list pages and every other
+set's pages are planned on the same paper, and `paper` in `count` and
+`page` is that paper. A job never mixes orientations. `orientation` on
+a `drawing` set is refused at install, because such a page shares Hew's
+page layout.
+
+One set governs. When several checked sets declare `orientation`, the
+first in row order (plugin id, then manifest order) that is not stopped
+governs. A set that is unavailable still governs, so the paper does not
+turn when a call fails. Each other set that declares a different
+orientation receives the governed paper, and its row says "Prints in
+portrait, set by <label> (<plugin name>)" with the governing set's
+name.
+
+The person sees the lock. In the Print dialog the Orientation control
+shows the governed value, every choice is disabled, and "Set by <label>
+(<plugin name>)" stands under it. Shop Mode's print sheet has no
+Orientation control and shows "Portrait, set by <label> (<plugin
+name>)" or "Landscape, set by …" above the plugin rows. The person's
+own Orientation setting is not rewritten and applies again when no set
+governs.
+
+A set takes over the orientation the moment it is checked. It may get
+one request on the old paper first; Hew drops that answer and asks
+again on the new paper.
+
+On Windows the system print dialog decides the orientation of a
+printed job, as it does without plugins. Save PDF follows the governed
+orientation on every platform.
+
+Paper size stays the person's choice. A set cannot ask for A4 or
+Letter.
+
+### Limits that follow a choice
+
+A choice of a `select` may carry `limits`, which narrow a `number` or
+`length` option of the same set while that choice is selected. In the
+example above, choosing 2 columns caps `start` at 16; with 3 columns
+`start` keeps its own `max` of 24. The manifest rules are under "Actions,
+toolbars, menus, windows, formats, print pages and sheets".
+
+The option's effective range is its own `min` and `max`, each replaced
+by the limit's where the selected choice gives one. A `limits` entry may
+give only `min` or only `max`; the other bound stays the option's own.
+
+- The field shows the effective range, and a typed number is clamped to
+  it when the field loses focus.
+- Changing the `select` re-clamps the dependent field at once and asks
+  the set again, as any option change does.
+- Hew never sends a value outside the effective range.
+- Hew keeps the value the person entered. With `start` at 20, choosing
+  2 columns sends 16; choosing 3 columns again sends 20.
+- A saved `select` value that is no longer a choice falls to the
+  select's default, and the limits of the default apply.
+
+`limits` has no `step`. Keep every limit on the option's `step` grid:
+a clamped value is the bound itself, and Hew does not round it to a
+step.
+
+Both `orientation` and `limits` are refused as unknown keys by
+v1.6.0-pre.2 and earlier, and Hew does not gate them by version on its
+own. A plugin that uses either sets the manifest's `hew` range to the
+first build that accepts them, naming the pre-release
+(`">=1.6.0-pre.3"`).
 
 ### Items
 
@@ -2120,16 +2224,35 @@ where the author does.
 Plugin pages come after the cut-list pages, ordered by plugin id and
 then by the manifest's order. With "Each Scene" they appear once, after
 every scene's pages. Ready pages count in "Page N of M" on every page.
-All pages of a job share one paper size.
+All pages of a job share one paper size and one orientation. A checked
+set that declares `orientation` sets it for the whole job
+("Orientation").
 
 **Drawing pages.** While at least one checked set is not stopped, the
-dialog shows a "Drawing pages" checkbox, on by default. Off, Hew leaves
-its drawing pages out of the preview, the print and the PDF, numbers the
-remaining pages from 1, treats an orientation of Auto as portrait, and
-prints even from an empty model. Cut-list pages stay if their box is on.
-If no page remains, Print and Save PDF are disabled with "Nothing to
-print". The box is not remembered: it is on each time the dialog opens.
-A sheet of labels needs it off.
+dialog shows a "Drawing pages" checkbox. It starts off while a
+whole-paper set is checked and not stopped, and on otherwise. A
+whole-paper set is one with `"area": "paper"`, with or without
+`orientation`, and one whose pages are unavailable still counts.
+Reason: label stock in the printer makes each drawing page a wasted
+sheet.
+
+Off, Hew leaves its drawing pages out of the preview, the print and the
+PDF, numbers the remaining pages from 1, treats an orientation of Auto
+as portrait unless a set governs the orientation, and prints even from
+an empty model. Cut-list pages stay if their box is on. If no page
+remains, Print and Save PDF are disabled with "Nothing to print".
+Ticked, the box adds the drawing pages in the job's orientation.
+
+The person's tick or untick holds until the dialog closes, or until the
+answer to "is a whole-paper set checked and running" changes: checking
+or unchecking the last such set, or its plugin stopping or coming back,
+returns the box to its start value. The box is not remembered between
+openings. When no checked set is running the box is hidden and the
+drawing pages print.
+
+A plugin written for v1.6.0-pre.2 sees this without a manifest change:
+checking its whole-paper set no longer starts with the drawing pages
+on.
 
 Hew remembers which sets are checked and their option values, per
 browser or per desktop install, and shares them between the editor and

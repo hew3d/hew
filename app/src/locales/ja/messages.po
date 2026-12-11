@@ -6149,6 +6149,10 @@ msgstr ""
 msgid "Landscape"
 msgstr ""
 
+#: src/shop/PrintSheet.tsx
+msgid "Landscape, set by {name}"
+msgstr ""
+
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/LanguagePane.tsx
 #: src/settings/SettingsWindow.tsx
@@ -8578,6 +8582,10 @@ msgstr ""
 msgid "Portrait"
 msgstr ""
 
+#: src/shop/PrintSheet.tsx
+msgid "Portrait, set by {name}"
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
 msgid "Position Camera"
@@ -10195,6 +10203,10 @@ msgstr ""
 
 #: src/i18n/historyLabels.ts
 msgid "Set attribute {namespace}.{key}"
+msgstr ""
+
+#: src/panels/PrintDialog.tsx
+msgid "Set by {name}"
 msgstr ""
 
 #: src/i18n/historyLabels.ts

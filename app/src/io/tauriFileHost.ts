@@ -16,7 +16,7 @@
  */
 
 import { t } from '@lingui/core/macro'
-import type { DocFormat, ExportFileType, FileHost, FileRef, ImageEntry, ImportPick, OpenPick } from './fileHost'
+import type { DocFormat, ExportFileType, ExportStart, FileHost, FileRef, ImageEntry, ImportPick, OpenPick } from './fileHost'
 import { FileReadError, UnsupportedFileError } from './fileHost'
 import { extensionFor, formatDescription, nameForFormat } from './docFormat'
 import { collapseDoubledExtension } from './savePanel'
@@ -51,6 +51,22 @@ function dirname(path: string): string {
   const normalized = path.replace(/[/\\]+/g, '/')
   const idx = normalized.lastIndexOf('/')
   return idx < 0 ? '.' : normalized.slice(0, idx)
+}
+
+/**
+ * The folder a saved document's path sits in: the text before its last
+ * separator. Undefined when there is no folder to name (no handle path, or
+ * a file at the root), so the dialog opens where it does today.
+ */
+function startFolder(near: FileRef | null): string | undefined {
+  const handle = near?.handle
+  if (typeof handle !== 'string') return undefined
+  const idx = Math.max(handle.lastIndexOf('/'), handle.lastIndexOf('\\'))
+  if (idx <= 0) return undefined
+  // A bare drive letter ("C:") is drive-relative on Windows, so keep the
+  // separator that ends it ("C:\" or "C:/") to name the drive root.
+  if (/^[A-Za-z]:$/.test(handle.slice(0, idx))) return handle.slice(0, idx + 1)
+  return handle.slice(0, idx)
 }
 
 /** Return true if the filename extension is a supported image format. */
@@ -214,12 +230,15 @@ export class TauriFileHost implements FileHost {
     bytes: Uint8Array,
     suggestedName: string,
     fileType: ExportFileType,
+    start?: ExportStart,
   ): Promise<string | null> {
     const dotExt = '.' + fileType.ext
     const { invoke } = await import('@tauri-apps/api/core')
+    const directory = start === undefined ? undefined : startFolder(start.near)
     const picked = await invoke<string | null>('pick_save_path', {
       defaultName: suggestedName.endsWith(dotExt) ? suggestedName : suggestedName + dotExt,
       filters: [{ name: fileType.description, extensions: [fileType.ext] }],
+      ...(directory === undefined ? {} : { directory }),
     })
     if (picked === null) return null
     const path = collapseDoubledExtension(picked, fileType.ext)

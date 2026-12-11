@@ -32,6 +32,10 @@ function FieldControl({ rowKey, field, disabled, touch, onOption }: { rowKey: st
   const minHeight = touch ? 44 : undefined
   const labelStyle: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minHeight, font: 'inherit' }
   const inputStyle: CSSProperties = { font: 'inherit', minHeight, maxWidth: 160 }
+  // A select takes the width its row has left, and its own line when its
+  // longest choice (its `auto` basis) does not fit beside the label. The
+  // inline `flex` wins over the dialog stylesheet's, which is for the inputs.
+  const selectStyle: CSSProperties = { font: 'inherit', minHeight, flex: '1 1 auto', maxWidth: '100%', minWidth: 0 }
   if (field.kind === 'check') {
     return (
       <label style={labelStyle}>
@@ -41,10 +45,13 @@ function FieldControl({ rowKey, field, disabled, touch, onOption }: { rowKey: st
     )
   }
   if (field.kind === 'select') {
+    // A choice longer than the row is cut by the native control; the title
+    // holds it whole.
+    const chosen = (field.choices ?? []).find((c) => c.value === String(field.value))?.label
     return (
-      <label style={labelStyle}>
+      <label style={{ ...labelStyle, flexWrap: 'wrap', rowGap: 2 }}>
         {field.label}
-        <select disabled={disabled} style={inputStyle} value={String(field.value)} onChange={(e) => onOption(rowKey, field.id, e.target.value)}>
+        <select disabled={disabled} style={selectStyle} title={chosen} value={String(field.value)} onChange={(e) => onOption(rowKey, field.id, e.target.value)}>
           {(field.choices ?? []).map((c) => (
             <option key={c.value} value={c.value}>
               {c.label}
@@ -89,6 +96,7 @@ export function ExtraPageRows({ rows, drawingPagesBox, disabled = false, touch =
             {row.spinner && <span data-testid="extra-spinner" aria-hidden="true" style={{ width: 12, height: 12, borderRadius: '50%', border: '2px solid currentColor', borderTopColor: 'transparent', display: 'inline-block' }} />}
             {row.status !== '' && <span style={{ opacity: 0.7 }}>{row.status}</span>}
           </div>
+          {row.note !== null && <div style={{ opacity: 0.7, paddingInlineStart: 24 }}>{row.note}</div>}
           {row.fields.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', paddingInlineStart: 24 }}>
               {row.fields.map((f) => (

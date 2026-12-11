@@ -202,9 +202,9 @@ test('steps 10-12: the drawing page toggles, the cut list page first, and unchec
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
   await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
 
-  // Step 10: Drawing pages off, the preview shows only the plugin pages, numbered from 1.
-  await setChecked(drawingPagesBox(dialog), false)
-  // The page list is laid out again after the change (pending, then pages), so wait for the row to say so.
+  // Step 10: Drawing pages starts off once a paper set is checked (M5-FOLLOWUP P13 and P14; the old
+  // rule started it on), so the preview shows only the plugin pages, numbered from 1.
+  await expect(drawingPagesBox(dialog)).not.toBeChecked()
   await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
   await expect(dialog.getByTestId('print-preview-page').first()).toBeVisible({ timeout: 30_000 })
   const onlyPlugin = await previewPageCount(dialog)
@@ -228,7 +228,7 @@ test('steps 10-12: the drawing page toggles, the cut list page first, and unchec
 })
 
 /** Step 13: both sets checked, Save PDF, and the PDF has every page in order. */
-test('step 13: Save PDF with both sets writes the drawing page, the diagram pages and the label pages', async ({ page }, info) => {
+test('step 13: Save PDF with both sets writes the diagram pages and the label pages, and no drawing page (M5-FOLLOWUP P13)', async ({ page }, info) => {
   test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
   const store = await setUp(page)
   const dialog = await openPrintFromMenu(page)
@@ -265,12 +265,13 @@ test('steps 15-16: both sets and Start position survive a reopen, and Debug "slo
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
 
-  // Step 15: reopened, both sets checked, Start position 4, Drawing pages on.
+  // Step 15: reopened, both sets checked, Start position 4. Drawing pages is off: a reopened dialog
+  // resets the box, and a paper set is checked (M5-FOLLOWUP P13, which replaces M5's on-by-default box).
   dialog = await openPrintFromMenu(page)
   await expect(dialog.getByRole('checkbox', { name: LABEL_ROW })).toBeChecked()
   await expect(dialog.getByRole('checkbox', { name: DIAGRAM_ROW })).toBeChecked()
   await expect(rowOf(dialog, PAGE_LABELS).getByLabel('Start position', { exact: true })).toHaveValue('4')
-  await expect(drawingPagesBox(dialog)).toBeChecked()
+  await expect(drawingPagesBox(dialog)).not.toBeChecked()
 
   // Step 16: Debug "slow": for about five seconds Print and Save PDF are disabled and say why.
   await rowOf(dialog, PAGE_LABELS).getByRole('combobox', { name: 'Debug', exact: true }).selectOption({ label: 'Slow' })
@@ -291,6 +292,9 @@ test('steps 17-18: Debug "bad" marks the row, prints without it, logs the page, 
   const dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)
   await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+  // "Prints without it" needs Hew's drawing page to print. Drawing pages starts off once a paper set is
+  // checked (M5-FOLLOWUP P13), so it is ticked here; with it off, Labels alone prints nothing (step 19).
+  await setChecked(drawingPagesBox(dialog), true)
 
   await rowOf(dialog, PAGE_LABELS).getByRole('combobox', { name: 'Debug', exact: true }).selectOption({ label: 'Bad' })
   await expect(rowOf(dialog, PAGE_LABELS)).toContainText(`${PLUGIN_NAME} could not make these pages`, { timeout: 30_000 })

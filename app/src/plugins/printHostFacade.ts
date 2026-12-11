@@ -39,7 +39,7 @@ function optionSource(o: OptionField, lang: NonNullable<ContributedPlugin['lang'
     ...(o.min !== undefined && o.min !== null ? { min: o.min } : {}),
     ...(o.max !== undefined && o.max !== null ? { max: o.max } : {}),
     ...(o.step !== undefined && o.step !== null ? { step: o.step } : {}),
-    ...(o.kind === 'select' ? { choices: (o.choices ?? []).map((c) => ({ value: c.value, label: localText(c.label, lang, c.value) })) } : {}),
+    ...(o.kind === 'select' ? { choices: (o.choices ?? []).map((c) => ({ value: c.value, label: localText(c.label, lang, c.value), ...(c.limits ? { limits: c.limits } : {}) })) } : {}),
   }
 }
 
@@ -51,6 +51,7 @@ function setSource(p: ContributedPlugin, page: PrintPageContribution): PrintSetS
     id: page.id,
     label: localText(page.label, lang, page.id),
     area: page.area === 'paper' ? 'paper' : 'drawing',
+    ...(page.orientation ? { orientation: page.orientation } : {}),
     count: page.count,
     page: page.page,
     state: stateOf(p),

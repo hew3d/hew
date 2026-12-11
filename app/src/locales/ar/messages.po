@@ -6080,6 +6080,10 @@ msgstr "تسمية"
 msgid "Landscape"
 msgstr "أفقي"
 
+#: src/shop/PrintSheet.tsx
+msgid "Landscape, set by {name}"
+msgstr ""
+
 #: src/settings/FluentSettingsPage.tsx
 #: src/settings/LanguagePane.tsx
 #: src/settings/SettingsWindow.tsx
@@ -8475,6 +8479,10 @@ msgstr "مضلّع"
 msgid "Portrait"
 msgstr "عمودي"
 
+#: src/shop/PrintSheet.tsx
+msgid "Portrait, set by {name}"
+msgstr ""
+
 #: src/i18n/nativeMenu.ts
 #: src/tools/toolRegistry.ts
 msgid "Position Camera"
@@ -10089,6 +10097,10 @@ msgstr "خدمات"
 #: src/i18n/historyLabels.ts
 msgid "Set attribute {namespace}.{key}"
 msgstr "تعيين السمة {namespace}.{key}"
+
+#: src/panels/PrintDialog.tsx
+msgid "Set by {name}"
+msgstr ""
 
 #: src/i18n/historyLabels.ts
 msgid "Set geo-location"

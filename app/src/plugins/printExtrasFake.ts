@@ -9,7 +9,7 @@ import type { PluginPage, PluginPrintStore, PluginPrintView } from './printStore
 import type { PrintRow } from '../print/extraRows'
 
 export function extraRow(over: Partial<PrintRow> = {}): PrintRow {
-  return { key: 'com.example.labels/sheet', text: 'Labels (Part Labels)', checked: true, disabled: false, title: null, status: '2 pages', spinner: false, fields: [], ...over }
+  return { key: 'com.example.labels/sheet', text: 'Labels (Part Labels)', checked: true, disabled: false, title: null, status: '2 pages', spinner: false, note: null, fields: [], ...over }
 }
 
 /** A plugin page with one text item (a tag to find it by in the preview). */
@@ -18,7 +18,7 @@ export function extraPage(tag: string, area: 'drawing' | 'paper' = 'drawing', im
 }
 
 export function emptyView(over: Partial<PluginPrintView> = {}): PluginPrintView {
-  return { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden', ...over }
+  return { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden', orientation: null, ...over }
 }
 
 export interface FakeExtras {

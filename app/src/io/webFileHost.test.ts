@@ -26,9 +26,9 @@
  * 'change' event.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebFileHost, anchorDownload } from './webFileHost'
-import { FileReadError, UnsupportedFileError } from './fileHost'
+import { FileReadError, UnsupportedFileError, type FileRef } from './fileHost'
 
 // Stub the Blob URL APIs so anchorDownload's tests below run without a real
 // browser. Always stub, even where jsdom has them: jsdom 30.1.3 implements
@@ -173,6 +173,84 @@ describe('anchorDownload', () => {
     anchorDownload(new Uint8Array([1, 2, 3]), 'Bench')
     expect(revoke).toHaveBeenCalledOnce()
     revoke.mockRestore()
+  })
+})
+
+describe('WebFileHost exportBinary start folder (Save PDF)', () => {
+  const pdf = { description: 'PDF', ext: 'pdf', mime: 'application/pdf' }
+  const types = [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }]
+
+  /** A stand-in that passes both the `instanceof` and the duck-typed checks. */
+  class FakeFileHandle {
+    readonly name: string
+    constructor(name: string) {
+      this.name = name
+    }
+    async createWritable() {
+      return { write: async () => {}, close: async () => {} }
+    }
+    async getFile() {
+      return new File([], this.name)
+    }
+  }
+
+  let saved: FakeFileHandle
+  let picker: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    saved = new FakeFileHandle('plan.hew')
+    picker = vi.fn(async () => new FakeFileHandle('plan.pdf'))
+    ;(window as unknown as { showSaveFilePicker: unknown }).showSaveFilePicker = picker
+    vi.stubGlobal('FileSystemFileHandle', FakeFileHandle)
+  })
+
+  afterEach(() => {
+    delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker
+    vi.unstubAllGlobals()
+  })
+
+  /** Runs one Save PDF pick and returns the options the picker was opened with. */
+  async function pickOptions(...start: [{ near: FileRef | null }?]): Promise<Record<string, unknown>> {
+    await new WebFileHost().exportBinary(new Uint8Array([9]), 'plan.pdf', pdf, ...start)
+    return picker.mock.calls[0]?.[0] as Record<string, unknown>
+  }
+
+  const near = (handle: unknown): FileRef => ({ name: 'plan.hew', format: 'hew', handle })
+
+  it('opens the picker with exactly today\'s options when no start is passed', async () => {
+    const opts = await pickOptions()
+    expect(Object.keys(opts).sort()).toStrictEqual(['excludeAcceptAllOption', 'suggestedName', 'types'])
+    expect(opts).toMatchObject({ suggestedName: 'plan.pdf', types, excludeAcceptAllOption: false })
+  })
+
+  it('adds only the id when the document was never saved (near null)', async () => {
+    const opts = await pickOptions({ near: null })
+    expect(opts.id).toBe('hew-pdf')
+    expect(Object.keys(opts)).not.toContain('startIn')
+  })
+
+  it('starts in the saved file\'s folder when near is a FileSystemFileHandle', async () => {
+    const opts = await pickOptions({ near: near(saved) })
+    expect(opts.id).toBe('hew-pdf')
+    expect(opts.startIn).toBe(saved)
+  })
+
+  it.each([
+    ['a POSIX path', '/Users/k/Docs/plan.hew'],
+    ['a Windows path', 'C:\\Users\\k\\Docs\\plan.hew'],
+    ['a file at the root', '/plan.hew'],
+    ['an empty handle', ''],
+    ['a plain object that is not a file handle', { name: 'plan.hew' }],
+  ])('never passes startIn for %s', async (_label, handle) => {
+    const opts = await pickOptions({ near: near(handle) })
+    expect(opts.id).toBe('hew-pdf')
+    expect(Object.keys(opts)).not.toContain('startIn')
+  })
+
+  it('still resolves with the name the picker gave', async () => {
+    await expect(new WebFileHost().exportBinary(new Uint8Array([9]), 'plan.pdf', pdf, { near: null })).resolves.toBe(
+      'plan.pdf',
+    )
   })
 })
 
