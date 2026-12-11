@@ -45,6 +45,115 @@ impl Default for AttrSlot {
     }
 }
 
+/// An Object's interned attribute dictionaries ([`Object::attr_dicts`]):
+/// the dictionaries in slot order, read as a slice, and a lookup from a
+/// digest of each dictionary's contents to the slots holding that digest,
+/// so interning finds an equal dictionary without comparing against every
+/// one. The lookup is derived from the dictionaries and kept in step by
+/// [`AttrTable::append`], the table's only writer; equality is still
+/// decided by `==`, the digest only narrows the search.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AttrTable {
+    dicts: Vec<AttrDict>,
+    by_digest: BTreeMap<u64, Vec<u32>>,
+}
+
+impl std::ops::Deref for AttrTable {
+    type Target = [AttrDict];
+    fn deref(&self) -> &[AttrDict] {
+        &self.dicts
+    }
+}
+
+impl AttrTable {
+    /// The slot of a dictionary equal (`==`) to `dict` whose digest is
+    /// `digest`, the lowest when several are.
+    fn find(&self, dict: &AttrDict, digest: u64) -> Option<AttrSlot> {
+        self.by_digest
+            .get(&digest)?
+            .iter()
+            .find(|&&i| self.dicts[i as usize] == *dict)
+            .map(|&i| AttrSlot(i))
+    }
+
+    /// Appends `dict` (not empty, not already held) with its digest.
+    fn append(&mut self, dict: AttrDict, digest: u64) -> AttrSlot {
+        let slot = self.dicts.len() as u32;
+        self.by_digest.entry(digest).or_default().push(slot);
+        self.dicts.push(dict);
+        AttrSlot(slot)
+    }
+}
+
+/// A digest of `dict` that equal dictionaries share: FNV-1a over the
+/// keys and values in order. Values that compare equal digest equally:
+/// `0.0` and `-0.0` are equal floats and digest as one; a NaN, equal to
+/// nothing, may digest anyhow.
+fn attr_dict_digest(dict: &AttrDict) -> u64 {
+    use crate::attr::AttrValue;
+    struct Fnv(u64);
+    impl Fnv {
+        fn bytes(&mut self, b: &[u8]) {
+            for &x in b {
+                self.0 ^= u64::from(x);
+                self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        fn len(&mut self, n: usize) {
+            self.bytes(&(n as u64).to_le_bytes());
+        }
+        fn text(&mut self, s: &str) {
+            self.len(s.len());
+            self.bytes(s.as_bytes());
+        }
+        fn value(&mut self, v: &AttrValue) {
+            match v {
+                AttrValue::Null => self.bytes(&[0]),
+                AttrValue::Bool(b) => self.bytes(&[1, u8::from(*b)]),
+                AttrValue::Int(i) => {
+                    self.bytes(&[2]);
+                    self.bytes(&i.to_le_bytes());
+                }
+                AttrValue::Float(f) => {
+                    self.bytes(&[3]);
+                    let bits = if *f == 0.0 { 0 } else { f.to_bits() };
+                    self.bytes(&bits.to_le_bytes());
+                }
+                AttrValue::Text(s) => {
+                    self.bytes(&[4]);
+                    self.text(s);
+                }
+                AttrValue::List(items) => {
+                    self.bytes(&[5]);
+                    self.len(items.len());
+                    for item in items {
+                        self.value(item);
+                    }
+                }
+                AttrValue::Map(map) => {
+                    self.bytes(&[6]);
+                    self.len(map.len());
+                    for (k, item) in map {
+                        self.text(k);
+                        self.value(item);
+                    }
+                }
+            }
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    h.len(dict.len());
+    for (ns, inner) in dict {
+        h.text(ns);
+        h.len(inner.len());
+        for (k, v) in inner {
+            h.text(k);
+            h.value(v);
+        }
+    }
+    h.0
+}
+
 /// A mesh vertex.
 #[derive(Debug, Clone, Copy)]
 pub struct Vertex {
@@ -538,7 +647,7 @@ pub struct Object {
     /// so every recorded [`AttrSlot`] stays valid. Never holds an empty
     /// dictionary (an empty one is [`AttrSlot::NONE`]). Copy-on-write like
     /// the element tables.
-    pub(crate) attr_dicts: Shared<Vec<AttrDict>>,
+    pub(crate) attr_dicts: Shared<AttrTable>,
 }
 
 /// Proof that an Object is unchanged since the stamp was taken
@@ -560,7 +669,7 @@ pub(crate) struct ObjectStamp {
     default_material: FaceMaterial,
     planarity_tol: u64,
     blend_records: Watch<BTreeMap<BlendId, crate::blend::BlendRecord>>,
-    attr_dicts: Watch<Vec<AttrDict>>,
+    attr_dicts: Watch<AttrTable>,
 }
 
 impl Object {
@@ -641,7 +750,7 @@ impl Object {
             default_material: None,
             planarity_tol: crate::tol::PLANE_DIST,
             blend_records: Shared::new(BTreeMap::new()),
-            attr_dicts: Shared::new(Vec::new()),
+            attr_dicts: Shared::new(AttrTable::default()),
         }
     }
 
@@ -760,11 +869,14 @@ impl Object {
         if dict.is_empty() {
             return AttrSlot::NONE;
         }
-        if let Some(i) = self.attr_dicts.iter().position(|d| *d == dict) {
-            return AttrSlot(i as u32);
+        // Looked up through a shared borrow first: a dictionary the table
+        // already holds writes nothing, so a table shared with a snapshot
+        // stays shared.
+        let digest = attr_dict_digest(&dict);
+        if let Some(slot) = self.attr_dicts.find(&dict, digest) {
+            return slot;
         }
-        self.attr_dicts.push(dict);
-        AttrSlot((self.attr_dicts.len() - 1) as u32)
+        self.attr_dicts.append(dict, digest)
     }
 
     /// Points `face` at `dict` (interned; empty = none) and returns the
@@ -1660,5 +1772,153 @@ mod edge_curve_rim_tests {
         );
         // The walls-supplied form agrees with the self-computed one.
         assert_eq!(obj.edge_curve_rims_with(&obj.analytic_rims()), rims);
+    }
+}
+
+#[cfg(test)]
+mod intern_attrs_cost_tests {
+    use super::*;
+    use crate::attr::AttrValue;
+
+    /// Interning is the per-face and per-edge step of every load that
+    /// carries dictionaries, so its cost must not grow with the number of
+    /// distinct dictionaries already in the table: 100 000 distinct ones,
+    /// a few megabytes of file, must intern in a moment.
+    #[test]
+    fn interning_many_distinct_dictionaries_is_not_quadratic() {
+        const N: i64 = 100_000;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut obj = Object::empty();
+            for i in 0..N {
+                let mut inner = BTreeMap::new();
+                inner.insert("n".to_string(), AttrValue::Int(i));
+                let mut dict = AttrDict::new();
+                dict.insert("app".to_string(), inner);
+                obj.intern_attrs(dict);
+            }
+            let _ = tx.send(obj.attr_dicts.len());
+        });
+        let len = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("interning 100 000 distinct dictionaries took over 5 s");
+        assert_eq!(len, N as usize);
+    }
+}
+
+#[cfg(test)]
+mod attr_table_tests {
+    use super::*;
+    use crate::attr::AttrValue;
+    use proptest::prelude::*;
+
+    /// The slot the linear search interning used gave: the first equal
+    /// dictionary's, else the next new one.
+    fn linear_intern(table: &mut Vec<AttrDict>, dict: AttrDict) -> AttrSlot {
+        if dict.is_empty() {
+            return AttrSlot::NONE;
+        }
+        if let Some(i) = table.iter().position(|d| *d == dict) {
+            return AttrSlot(i as u32);
+        }
+        table.push(dict);
+        AttrSlot((table.len() - 1) as u32)
+    }
+
+    fn value() -> impl Strategy<Value = AttrValue> {
+        let leaf = prop_oneof![
+            Just(AttrValue::Null),
+            any::<bool>().prop_map(AttrValue::Bool),
+            (-2i64..3).prop_map(AttrValue::Int),
+            prop_oneof![Just(0.0), Just(-0.0), Just(1.0), Just(-1.0), Just(0.5)]
+                .prop_map(AttrValue::Float),
+            prop_oneof![Just(""), Just("a"), Just("b")]
+                .prop_map(|s| AttrValue::Text(s.to_string())),
+        ];
+        leaf.prop_recursive(2, 8, 3, |inner| {
+            prop_oneof![
+                prop::collection::vec(inner.clone(), 0..3).prop_map(AttrValue::List),
+                prop::collection::btree_map(prop_oneof![Just("k"), Just("l")], inner, 0..3)
+                    .prop_map(|m| AttrValue::Map(
+                        m.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+                    )),
+            ]
+        })
+    }
+
+    fn dict() -> impl Strategy<Value = AttrDict> {
+        prop::collection::btree_map(
+            prop_oneof![Just("app"), Just("other")],
+            prop::collection::btree_map(prop_oneof![Just("x"), Just("y")], value(), 0..3),
+            0..3,
+        )
+        .prop_map(|m| {
+            m.into_iter()
+                .map(|(k, v)| {
+                    let inner = v.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+                    (k.to_string(), inner)
+                })
+                .collect()
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        /// Interning through the digest lookup gives every dictionary the
+        /// slot the linear search gave, and leaves the same table: `0.0`
+        /// and `-0.0` still intern to one slot, and the first equal
+        /// dictionary still wins.
+        #[test]
+        fn digest_interning_matches_linear_search(dicts in prop::collection::vec(dict(), 0..40)) {
+            let mut obj = Object::empty();
+            let mut oracle: Vec<AttrDict> = Vec::new();
+            for d in dicts {
+                let want = linear_intern(&mut oracle, d.clone());
+                prop_assert_eq!(obj.intern_attrs(d), want);
+            }
+            prop_assert_eq!(&obj.attr_dicts[..], &oracle[..]);
+        }
+    }
+
+    /// Interning a dictionary the table already holds writes nothing: a
+    /// clone sharing the table keeps sharing it.
+    #[test]
+    fn interning_an_existing_dictionary_leaves_the_table_shared() {
+        let mut inner = BTreeMap::new();
+        inner.insert("x".to_string(), AttrValue::Int(1));
+        let mut d = AttrDict::new();
+        d.insert("app".to_string(), inner);
+        let mut obj = Object::empty();
+        let slot = obj.intern_attrs(d.clone());
+        let stamp = obj.stamp();
+        let _snapshot = obj.clone();
+        assert_eq!(obj.intern_attrs(d), slot);
+        assert!(
+            obj.has_stamp(&stamp),
+            "the table was copied to intern a dictionary it holds"
+        );
+    }
+
+    #[test]
+    fn signed_zeros_intern_to_one_slot() {
+        let with = |f: f64| {
+            let mut inner = BTreeMap::new();
+            inner.insert("x".to_string(), AttrValue::Float(f));
+            let mut d = AttrDict::new();
+            d.insert("app".to_string(), inner);
+            d
+        };
+        let mut obj = Object::empty();
+        let a = obj.intern_attrs(with(0.0));
+        let b = obj.intern_attrs(with(-0.0));
+        assert_eq!(a, b);
+        assert_eq!(obj.attr_dicts.len(), 1);
+        // A clone shares the table and its lookup, and interns on its own.
+        let mut copy = obj.clone();
+        assert_eq!(copy.intern_attrs(with(-0.0)), a);
+        assert_ne!(copy.intern_attrs(with(1.0)), a);
+        assert_eq!(obj.attr_dicts.len(), 1);
+        assert_eq!(copy.attr_dicts.len(), 2);
     }
 }

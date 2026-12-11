@@ -18,6 +18,12 @@ path = "tests/all.rs"
 name = "geometry_decode_limits"
 path = "tests/geometry_decode_limits/main.rs"
 
+# Its own binary: its timing cases abandon a worker thread that misses its
+# deadline, which must not keep a core busy under every kernel spec.
+[[test]]
+name = "decoder_hardening"
+path = "tests/decoder_hardening/main.rs"
+
 [dependencies]
 libm.workspace = true
 slotmap.workspace = true

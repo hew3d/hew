@@ -591,10 +591,13 @@ impl Document {
         camera: Option<CameraState>,
         display: Option<DisplayState>,
     ) {
+        // A camera that cannot be stored, with none held to take its
+        // place, leaves the scene without one (recalling it keeps the
+        // view where it is).
         if props.camera
             && let Some(c) = camera
         {
-            scene.camera = Some(c.usable());
+            scene.camera = self.storable_camera(c).map(|c| c.usable());
         }
         if props.display
             && let Some(d) = display

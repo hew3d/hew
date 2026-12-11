@@ -627,22 +627,18 @@ impl Object {
             let outer_pts: Vec<crate::math::Point3> =
                 self.loop_positions(face.outer_loop).collect();
             let normal = face.plane.normal();
-            let on_ring = |p: crate::math::Point3| {
-                let n = outer_pts.len();
-                (0..n).any(|i| {
-                    crate::geom2d::point_near_segment(
-                        p,
-                        outer_pts[i],
-                        outer_pts[(i + 1) % n],
-                        crate::tol::POINT_MERGE,
-                    )
-                })
-            };
+            let graze = self.planarity_tol.max(crate::tol::POINT_MERGE);
+            // Indexed once per face, so long loops and many holes cost
+            // near-linear time when the outer ring's vertices spread over
+            // its extent; a query reads no more edge entries than the direct
+            // scan (the cell walk, sort and dedup before that check are
+            // extra work); every answer is the direct scan's.
+            let outer_index = crate::geom2d::RingIndex::new(&outer_pts, normal, graze);
             for &inner_id in &face.inner_loops {
                 let hole_pts: Vec<crate::math::Point3> = self.loop_positions(inner_id).collect();
-                let any_inside = hole_pts.iter().any(|&p| {
-                    crate::geom2d::point_inside_polygon(p, &outer_pts, normal) || on_ring(p)
-                });
+                let any_inside = hole_pts
+                    .iter()
+                    .any(|&p| outer_index.inside(p) || outer_index.on_ring(p));
                 // No stretch of a hole edge leaves the face: no proper
                 // crossing, and each piece of a hole edge between the
                 // outer vertices on it lies inside the outer ring or on
@@ -655,13 +651,7 @@ impl Object {
                 // contact within `POINT_MERGE` metres of an end a touch
                 // (DEVELOPMENT.md rule 6), whatever the edge lengths.
                 let imported = self.planarity_tol > crate::tol::PLANE_DIST;
-                let leaves = crate::geom2d::hole_leaves_outer(
-                    &outer_pts,
-                    &hole_pts,
-                    normal,
-                    self.planarity_tol.max(crate::tol::POINT_MERGE),
-                    imported,
-                );
+                let leaves = outer_index.hole_leaves(&hole_pts, graze, imported);
                 if !any_inside || leaves {
                     return Err(TopologyError::HoleOutsideFace {
                         face: f,

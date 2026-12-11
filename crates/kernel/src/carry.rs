@@ -809,8 +809,12 @@ impl CarryLoad {
             .file_names()
             .filter_map(|n| n.ok().map(|n| n.into_owned()))
             .collect();
-        for name in names {
-            if name == "manifest.json" || named.contains(&name) {
+        // Two raw names can decode to one path (a UTF-8-flagged name and
+        // its code-page twin). No writer emits that, and carrying both
+        // would write one name twice at save, so the file is refused.
+        let mut taken: BTreeSet<&str> = BTreeSet::new();
+        for name in &names {
+            if name == "manifest.json" || named.contains(name) {
                 continue;
             }
             // The longest claimed prefix wins.
@@ -824,14 +828,22 @@ impl CarryLoad {
             else {
                 continue;
             };
-            let bytes = serialize::zip_read_entry(zip, &name)?;
+            if !taken.insert(name.as_str()) {
+                return Err(LoadError::MalformedManifest {
+                    what: format!("two zip entries decode to the claimed path {name}"),
+                });
+            }
+            let bytes = serialize::zip_read_entry(zip, name)?;
             self.table.push(
                 CarryKey::Document,
                 OwnerKind::Document,
                 CarriedItem {
                     feature: Some(feature),
                     rule: OwnerKind::Document.apply(declared),
-                    data: CarriedData::Zip { path: name, bytes },
+                    data: CarriedData::Zip {
+                        path: name.clone(),
+                        bytes,
+                    },
                 },
             );
         }
@@ -1323,19 +1335,9 @@ fn diff(
     }
 }
 
-/// Whether the typed parse reads `f`'s key where it sits, though the
-/// typed manifest serialized it as absent (a known field the writer skips
-/// when unset). Probed by writing the member twice: a derived struct
-/// refuses a field it knows written twice and ignores a key it does not.
-/// One probe per field (the path with its indices dropped), memoized in
-/// `memo`, so a file with the same omitted field on every entry costs one
-/// parse.
-fn known_below_top(
-    src: &str,
-    f: &Found,
-    memo: &mut BTreeMap<(Vec<Option<String>>, String), bool>,
-) -> bool {
-    let field: Vec<Option<String>> = f
+/// The field `f` sits in: its path with the indices dropped, and its key.
+fn field_of(f: &Found) -> (Vec<Option<String>>, String) {
+    let field = f
         .path
         .iter()
         .map(|p| match p {
@@ -1343,16 +1345,49 @@ fn known_below_top(
             PathStep::Index(_) => None,
         })
         .collect();
-    *memo.entry((field, f.key.clone())).or_insert_with(|| {
-        let probe = format!(
-            "{},\"{}\":{}{}",
-            &src[..f.end],
-            f.key_raw,
-            f.raw,
-            &src[f.end..]
-        );
+    (field, f.key.clone())
+}
+
+/// Which of `probes` (one found key per field, [`field_of`]) the typed
+/// parse reads where it sits, though the typed manifest serialized it as
+/// absent (a known field the writer skips when unset). Probed by writing
+/// the member twice: a derived struct refuses a field it knows written
+/// twice and ignores a key it does not. The members are probed together,
+/// one parse of the whole manifest for the lot; a refused set is halved
+/// until each refusal is pinned to its member. Keys a newer build added
+/// are the common case and pass in that one parse, and the fields the
+/// typed parse knows are few, so the parses stay few however many keys a
+/// file carries.
+fn known_below_top(src: &str, probes: &[&Found]) -> BTreeSet<usize> {
+    let refuses = |set: &[usize]| {
+        let mut at: Vec<usize> = set.to_vec();
+        at.sort_by_key(|&i| probes[i].end);
+        let mut probe = String::with_capacity(src.len() + 64 * at.len());
+        let mut from = 0;
+        for &i in &at {
+            let f = probes[i];
+            probe.push_str(&src[from..f.end]);
+            probe.push_str(&format!(",\"{}\":{}", f.key_raw, f.raw));
+            from = f.end;
+        }
+        probe.push_str(&src[from..]);
         serde_json::from_str::<Manifest>(&probe).is_err()
-    })
+    };
+    let mut known = BTreeSet::new();
+    let mut work = vec![(0..probes.len()).collect::<Vec<usize>>()];
+    while let Some(set) = work.pop() {
+        if set.is_empty() || !refuses(&set) {
+            continue;
+        }
+        if set.len() == 1 {
+            known.insert(set[0]);
+            continue;
+        }
+        let (a, b) = set.split_at(set.len() / 2);
+        work.push(b.to_vec());
+        work.push(a.to_vec());
+    }
+    known
 }
 
 /// Reads a container-34 manifest (D2, D7 to D9, D17): the `features`
@@ -1450,18 +1485,34 @@ pub(crate) fn read_manifest_34(
     let mut found = Vec::new();
     diff(&rest, &rest_root, &typed, &mut Vec::new(), &mut found);
 
+    // Below the top level and below an entry's own keys, a key the typed
+    // parse reads but serializes as absent (`camera.image_width: null`) is
+    // baseline data, not newer data. One probe per field: a file with the
+    // same omitted field on every entry probes it once.
+    let nested = |f: &Found| match f.path.first() {
+        None => false,
+        Some(PathStep::Key(a)) if ENTRY_ARRAYS.contains(&a.as_str()) => f.path.len() > 2,
+        Some(_) => true,
+    };
+    let mut fields: BTreeMap<(Vec<Option<String>>, String), usize> = BTreeMap::new();
+    let mut probes: Vec<&Found> = Vec::new();
+    for f in found.iter().filter(|f| nested(f)) {
+        fields.entry(field_of(f)).or_insert_with(|| {
+            probes.push(f);
+            probes.len() - 1
+        });
+    }
+    let known = known_below_top(&rest, &probes);
+    let known_fields: BTreeSet<(Vec<Option<String>>, String)> = fields
+        .into_iter()
+        .filter(|(_, i)| known.contains(i))
+        .map(|(field, _)| field)
+        .collect();
+    drop(probes);
+
     let mut seen: BTreeSet<(CarryKey, Vec<PathStep>, String)> = BTreeSet::new();
-    let mut known: BTreeMap<(Vec<Option<String>>, String), bool> = BTreeMap::new();
     for f in found {
-        // Below the top level and below an entry's own keys, a key the
-        // typed parse reads but serializes as absent (`camera.image_width:
-        // null`) is baseline data, not newer data.
-        let nested = match f.path.first() {
-            None => false,
-            Some(PathStep::Key(a)) if ENTRY_ARRAYS.contains(&a.as_str()) => f.path.len() > 2,
-            Some(_) => true,
-        };
-        if nested && known_below_top(&rest, &f, &mut known) {
+        if nested(&f) && known_fields.contains(&field_of(&f)) {
             continue;
         }
         let (key, owner, path, feature, rule) = match f.path.first() {
@@ -1660,21 +1711,26 @@ pub(crate) fn fingerprints(
             }
         }
     }
+    // Only the texture and PBR map paths are swapped: an `asset` key inside
+    // the attribute dictionaries is user data and is hashed as written.
     fn assets(v: &mut Value, image_hash: &dyn Fn(&str) -> u64) {
-        match v {
-            Value::Object(o) => {
-                for (k, x) in o.iter_mut() {
-                    if k == "asset"
-                        && let Some(p) = x.as_str()
-                    {
-                        *x = Value::from(image_hash(p));
-                    } else {
-                        assets(x, image_hash);
-                    }
-                }
+        let swap_asset = |m: Option<&mut Value>| {
+            if let Some(x) = m.and_then(|m| m.get_mut("asset"))
+                && let Some(p) = x.as_str()
+            {
+                *x = Value::from(image_hash(p));
             }
-            Value::Array(a) => a.iter_mut().for_each(|x| assets(x, image_hash)),
-            _ => {}
+        };
+        swap_asset(v.get_mut("texture"));
+        if let Some(pbr) = v.get_mut("pbr") {
+            for slot in [
+                "metallic_map",
+                "roughness_map",
+                "normal_map",
+                "occlusion_map",
+            ] {
+                swap_asset(pbr.get_mut(slot));
+            }
         }
     }
     let hash = |tag: &str, v: &Value| -> u64 {
@@ -1885,7 +1941,15 @@ pub(crate) fn write_document(
         // writer now emits itself takes nothing, and does not count.
         let src = std::str::from_utf8(&baseline).expect("serde_json writes UTF-8");
         let root = spans::parse(src).expect("this build's own manifest parses");
-        items.retain(|(key, item)| lands(src, &root, table, &built.manifest, *key, item));
+        let mut landing = Landing {
+            src,
+            root: &root,
+            table,
+            manifest: &built.manifest,
+            entries: BTreeMap::new(),
+            object_sids: None,
+        };
+        items.retain(|(key, item)| landing.lands(*key, item));
     }
     // The sides this build writes from its own records; a carried
     // `blend_sides` on the same object (a leftover) gives way to them.
@@ -2042,44 +2106,63 @@ pub(crate) fn write_document(
     serialize::write_container(json.as_bytes(), &geometry_buffers, &texture_entries, &zips)
 }
 
-/// Whether a save writes `item` (owned by `key`) into the baseline output
-/// `src` (parsed as `root`): a key only where its target object is in the
-/// output and does not already hold that key, as [`splice`] does; a block
-/// only on an object the output writes. Opaque entries and zip entries
-/// always land.
-fn lands(
-    src: &str,
-    root: &spans::Node,
-    table: &CarryTable,
-    manifest: &Manifest,
-    key: CarryKey,
-    item: &CarriedItem,
-) -> bool {
-    let open = |target: Option<&spans::Node>, k: &str| {
-        target.is_some_and(|t| match &t.kind {
-            spans::Kind::Obj(members) => !members.iter().any(|m| m.key == k),
-            _ => false,
-        })
-    };
-    match (&item.data, key) {
-        (CarriedData::Entry { .. } | CarriedData::Zip { .. }, _) => true,
-        (CarriedData::Block(_), CarryKey::Document) => false,
-        (CarriedData::Block(_), CarryKey::Sid(s)) => {
-            manifest.objects.iter().any(|d| d.sid == Some(s))
-        }
-        (CarriedData::Key { path, key: k, .. }, CarryKey::Document) => {
-            open(resolve_path(root, path), k)
-        }
-        (CarriedData::Key { path, key: k, .. }, CarryKey::Sid(s)) => {
-            let Some(array) = table.rows.get(&key).and_then(|r| r.owner.array()) else {
-                return false;
-            };
-            let entry = root.get(array).and_then(|a| {
-                a.items()
-                    .iter()
-                    .find(|e| e.get("sid").and_then(|n| n.text(src).parse::<u64>().ok()) == Some(s))
-            });
-            open(entry.and_then(|e| resolve_path(e, path)), k)
+/// What [`Landing::lands`] asks of one save's baseline output `src`
+/// (parsed as `root`), with each lookup built once on first use, so a save
+/// of many carried items finds each owner without a scan of its array.
+struct Landing<'a> {
+    src: &'a str,
+    root: &'a spans::Node,
+    table: &'a CarryTable,
+    manifest: &'a Manifest,
+    /// Per entry array, its entries by sid (the first one of a sid).
+    entries: BTreeMap<&'static str, BTreeMap<u64, &'a spans::Node>>,
+    /// The sids of the objects the output writes.
+    object_sids: Option<BTreeSet<u64>>,
+}
+
+impl<'a> Landing<'a> {
+    /// Whether a save writes `item` (owned by `key`) into the baseline
+    /// output: a key only where its target object is in the output and
+    /// does not already hold that key, as [`splice`] does; a block only on
+    /// an object the output writes. Opaque entries and zip entries always
+    /// land.
+    fn lands(&mut self, key: CarryKey, item: &CarriedItem) -> bool {
+        let open = |target: Option<&spans::Node>, k: &str| {
+            target.is_some_and(|t| match &t.kind {
+                spans::Kind::Obj(members) => !members.iter().any(|m| m.key == k),
+                _ => false,
+            })
+        };
+        match (&item.data, key) {
+            (CarriedData::Entry { .. } | CarriedData::Zip { .. }, _) => true,
+            (CarriedData::Block(_), CarryKey::Document) => false,
+            (CarriedData::Block(_), CarryKey::Sid(s)) => {
+                let manifest = self.manifest;
+                self.object_sids
+                    .get_or_insert_with(|| manifest.objects.iter().filter_map(|d| d.sid).collect())
+                    .contains(&s)
+            }
+            (CarriedData::Key { path, key: k, .. }, CarryKey::Document) => {
+                open(resolve_path(self.root, path), k)
+            }
+            (CarriedData::Key { path, key: k, .. }, CarryKey::Sid(s)) => {
+                let Some(array) = self.table.rows.get(&key).and_then(|r| r.owner.array()) else {
+                    return false;
+                };
+                let (src, root) = (self.src, self.root);
+                let by_sid = self.entries.entry(array).or_insert_with(|| {
+                    let mut by_sid = BTreeMap::new();
+                    for e in root.get(array).map(spans::Node::items).unwrap_or_default() {
+                        if let Some(sid) =
+                            e.get("sid").and_then(|n| n.text(src).parse::<u64>().ok())
+                        {
+                            by_sid.entry(sid).or_insert(e);
+                        }
+                    }
+                    by_sid
+                });
+                open(by_sid.get(&s).and_then(|e| resolve_path(e, path)), k)
+            }
         }
     }
 }

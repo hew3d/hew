@@ -50,6 +50,7 @@
 
 use crate::document::NodeId;
 use crate::math::{Plane, Point3, Vec3};
+use crate::tol;
 
 /// Where an annotation attaches: the node whose geometry re-anchoring tracks
 /// (`None` for a free-floating anchor, which is never re-anchored and never
@@ -263,6 +264,14 @@ impl Annotation {
                 let new_a = if ta { t.apply_point(a.point) } else { a.point };
                 let new_b = if tb { t.apply_point(b.point) } else { b.point };
                 let derived = (new_b - new_a).normalized().ok().and_then(|dir| {
+                    // Anchors this close are a zero-length dimension to
+                    // `add_linear_dimension` and to the file loader. Far
+                    // from the origin a move that lands one on the other
+                    // leaves a rounding residual that still has a
+                    // direction.
+                    if new_a.approx_eq(new_b, tol::POINT_MERGE) {
+                        return None;
+                    }
                     let perp = old_offset - dir * old_offset.dot(dir);
                     let normal = dir.cross(perp).normalized().ok()?;
                     Plane::from_point_normal(new_a, normal)

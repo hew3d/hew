@@ -229,3 +229,36 @@ fn the_items_tags_register_with_their_hidden_flags_and_undo_removes_them() {
     assert_eq!(doc.state_hash(), before);
     assert!(doc.tag_meta().next().is_none());
 }
+
+/// The wrapper definition adds one nesting level above every instance the
+/// item places. An item already at `MAX_COMPONENT_DEPTH` would nest one
+/// level past it, which the loader refuses, so the insert is refused with
+/// `ComponentDepthExceeded` (as `make_component` refuses the same nesting)
+/// and the document is left as it was.
+#[test]
+fn insert_as_definition_refuses_an_item_at_the_depth_cap() {
+    let mut item = Document::new();
+    let mut node = NodeId::Object(add_box(&mut item, 0.0));
+    let mut depth = 0;
+    while let Ok((_, i, _)) = item.make_component(&[node]) {
+        node = NodeId::Instance(i);
+        depth += 1;
+    }
+    assert_eq!(
+        depth,
+        kernel::MAX_COMPONENT_DEPTH,
+        "the item sits at the cap"
+    );
+    let item = Document::load(&item.save()).expect("the item itself loads");
+
+    let mut doc = Document::new();
+    let before = doc.save();
+    let r = doc.insert_as_definition(&item, Some("deep"), prov("deep"));
+    assert!(
+        matches!(r, Err(DocumentError::ComponentDepthExceeded)),
+        "expected ComponentDepthExceeded, got {:?}",
+        r.map(|(c, reused, _)| (c, reused))
+    );
+    assert_eq!(doc.save(), before, "the document is untouched");
+    assert!(Document::load(&doc.save()).is_ok());
+}

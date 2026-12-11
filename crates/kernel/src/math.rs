@@ -82,8 +82,26 @@ impl Vec3 {
 
     /// Unit vector in this direction, or [`MathError::DegenerateVector`] if
     /// the length is below [`tol::NORMALIZE_MIN_LENGTH`].
+    ///
+    /// Finite components whose squares overflow (around 1e154 and up) are
+    /// scaled by the largest magnitude first, so a huge vector still gets
+    /// its direction instead of `self / inf = 0`. Every vector whose squared
+    /// length is finite takes the plain formula, bit for bit.
     pub fn normalized(self) -> Result<Vec3, MathError> {
-        let len = self.length();
+        let len_sq = self.length_squared();
+        let finite = self.x.is_finite() && self.y.is_finite() && self.z.is_finite();
+        if len_sq.is_infinite() && finite {
+            let max = self.x.abs().max(self.y.abs()).max(self.z.abs());
+            let scaled = self / max;
+            let scaled_len = scaled.length();
+            // The true length is `max * scaled_len`, at least `max`; it may
+            // itself overflow to infinity, which still passes the test.
+            if max * scaled_len < tol::NORMALIZE_MIN_LENGTH {
+                return Err(MathError::DegenerateVector);
+            }
+            return Ok(scaled / scaled_len);
+        }
+        let len = len_sq.sqrt();
         if len < tol::NORMALIZE_MIN_LENGTH {
             return Err(MathError::DegenerateVector);
         }

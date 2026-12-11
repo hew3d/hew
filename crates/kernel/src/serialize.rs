@@ -1162,8 +1162,45 @@ fn uv_frame_cmp(a: &Option<UvFrame>, b: &Option<UvFrame>) -> std::cmp::Ordering 
 
 /// The rotation start that makes `ring` lexicographically smallest under
 /// [`ring_cmp`]. Winding is preserved — only the starting vertex of the
-/// (implicitly closed) loop is canonicalized.
+/// (implicitly closed) loop is canonicalized. Among equal smallest
+/// rotations (a ring that repeats itself) the earliest start wins.
+///
+/// Linear in the ring's length: the two-pointer minimum-rotation scan.
+/// Two candidate starts `i` and `j` are compared `k` positions deep; on a
+/// difference at depth `k` the larger candidate, and every start up to `k`
+/// past it, cannot be the smallest rotation, so it jumps past them. Each
+/// comparison advances `i + j + k`, which never exceeds `3n`.
 fn canonical_rotation(ring: &[Point3]) -> usize {
+    use std::cmp::Ordering;
+    let n = ring.len();
+    let (mut i, mut j, mut k) = (0usize, 1usize, 0usize);
+    while i < n && j < n && k < n {
+        match pos_cmp(ring[(i + k) % n], ring[(j + k) % n]) {
+            Ordering::Equal => k += 1,
+            Ordering::Greater => {
+                i += k + 1;
+                if i == j {
+                    i += 1;
+                }
+                k = 0;
+            }
+            Ordering::Less => {
+                j += k + 1;
+                if i == j {
+                    j += 1;
+                }
+                k = 0;
+            }
+        }
+    }
+    i.min(j)
+}
+
+/// The rotation [`canonical_rotation`] computed by comparing every
+/// candidate start with the best so far: quadratic, kept as the reference
+/// its property test holds the linear scan to.
+#[cfg(test)]
+fn canonical_rotation_quadratic(ring: &[Point3]) -> usize {
     let n = ring.len();
     let mut best = 0usize;
     for cand in 1..n {
@@ -3026,6 +3063,37 @@ impl Object {
         } else {
             Vec::new()
         };
+
+        // The builder trusts its caller to hand it a manifold-consistent
+        // set of loops: every directed edge (one loop's step from a vertex
+        // to the next) appears once, and none runs from a vertex to
+        // itself. A repeated one would leave a half-edge with no edge for
+        // the restore passes below to index, so the decoder checks it here
+        // and refuses the buffer instead.
+        {
+            let mut directed: std::collections::BTreeSet<(usize, usize)> =
+                std::collections::BTreeSet::new();
+            for (outer, holes, ..) in &face_specs {
+                for ring in std::iter::once(outer).chain(holes) {
+                    let n = ring.len();
+                    for k in 0..n {
+                        let (a, b) = (ring[k], ring[(k + 1) % n]);
+                        if a == b {
+                            return Err(DecodeError::Corrupt {
+                                offset: r.pos,
+                                what: "an edge runs from a vertex to itself",
+                            });
+                        }
+                        if !directed.insert((a, b)) {
+                            return Err(DecodeError::Corrupt {
+                                offset: r.pos,
+                                what: "a directed edge is used twice",
+                            });
+                        }
+                    }
+                }
+            }
+        }
 
         // Rebuild topology via the existing builder path.
         let mut obj = Object::from_faces_with_holes(&positions, &face_specs);
@@ -7765,8 +7833,8 @@ mod camera_manifest_tests {
 // Annotation reconstruction
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Decodes `[nx, ny, nz, offset]` into a [`Plane`], rejecting a non-finite or
-/// degenerate (zero-length) normal — never repairing or guessing one.
+/// Decodes `[nx, ny, nz, offset]` into a [`Plane`]: a unit normal verbatim,
+/// another finite normal renormalized, a non-finite or zero one rejected.
 fn decode_plane(arr: [f64; 4], what: &str) -> Result<Plane, LoadError> {
     let n = Vec3::new(arr[0], arr[1], arr[2]);
     if !n.x.is_finite() || !n.y.is_finite() || !n.z.is_finite() || !arr[3].is_finite() {
@@ -7774,13 +7842,22 @@ fn decode_plane(arr: [f64; 4], what: &str) -> Result<Plane, LoadError> {
             what: format!("{what} has a non-finite plane"),
         });
     }
-    // A representative point on the plane: any p with normal·p == offset;
-    // offset·n satisfies that when n is unit length, which
-    // `from_point_normal` verifies (and re-normalizes) below.
-    let point = Point3::new(n.x * arr[3], n.y * arr[3], n.z * arr[3]);
-    Plane::from_point_normal(point, n).map_err(|_| LoadError::MalformedManifest {
+    // A unit normal is kept verbatim, like a sketch plane's: renormalizing
+    // it would move an oblique plane by a few ULPs on every reopen. Any
+    // other finite, non-zero normal is renormalized, as every reader
+    // always has; only a zero normal has no direction to keep.
+    if let Ok(plane) = Plane::from_unit_normal_offset(n, arr[3]) {
+        return Ok(plane);
+    }
+    // The stored plane is `n . p = d` with a non-unit `n`, so the unit
+    // plane's offset is `d / |n|`; the point `u * (d / |n|)` lies on it.
+    let degenerate = || LoadError::MalformedManifest {
         what: format!("{what} has a degenerate plane normal"),
-    })
+    };
+    let unit = n.normalized().map_err(|_| degenerate())?;
+    let scale = arr[3] / n.length();
+    let point = Point3::new(unit.x * scale, unit.y * scale, unit.z * scale);
+    Plane::from_point_normal(point, unit).map_err(|_| degenerate())
 }
 
 /// Decodes one [`AnchorDto`] into a [`RawAnchor`] — the node reference stays
@@ -8266,12 +8343,18 @@ fn manifest_is_profile_chain(m: &Manifest) -> bool {
         return false;
     }
     let mut degree: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
-    for e in &sk.edges {
+    // Each vertex's incident edges, in edge order: the chain walk below
+    // looks the next edge up here rather than rescanning every edge.
+    let mut incident: std::collections::BTreeMap<u32, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (i, e) in sk.edges.iter().enumerate() {
         if e.from == e.to {
             return false;
         }
         *degree.entry(e.from).or_default() += 1;
         *degree.entry(e.to).or_default() += 1;
+        incident.entry(e.from).or_default().push(i);
+        incident.entry(e.to).or_default().push(i);
     }
     let ends = degree.values().filter(|&&d| d == 1).count();
     if ends != 2 || degree.values().any(|&d| d > 2) {
@@ -8288,18 +8371,15 @@ fn manifest_is_profile_chain(m: &Manifest) -> bool {
     let mut used = std::collections::BTreeSet::new();
     seen.insert(at);
     loop {
-        let next = sk.edges.iter().enumerate().find_map(|(i, e)| {
-            if used.contains(&i) {
-                return None;
-            }
-            if e.from == at {
-                Some((i, e.to))
-            } else if e.to == at {
-                Some((i, e.from))
-            } else {
-                None
-            }
-        });
+        let next = incident
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .find(|i| !used.contains(*i))
+            .map(|&i| {
+                let e = &sk.edges[i];
+                (i, if e.from == at { e.to } else { e.from })
+            });
         let Some((i, to)) = next else { break };
         used.insert(i);
         at = to;
@@ -8822,5 +8902,76 @@ mod face_plane_writer_tests {
         let back = Object::decode(&bytes, &|_| None).unwrap();
         back.validate().unwrap();
         assert!(back.faces.values().all(|f| f.surface.is_none()));
+    }
+}
+
+#[cfg(test)]
+mod canonical_rotation_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Rings drawn from a few distinct points, so equal positions, repeats
+    /// and periodic rings (whose smallest rotation starts at several
+    /// places) are common. `-0.0` and `0.0` are distinct under the
+    /// bit-exact order and both appear.
+    fn ring() -> impl Strategy<Value = Vec<Point3>> {
+        let points = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(-0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(1.0, 2.0, -3.0),
+        ];
+        let periodic =
+            (prop::collection::vec(0usize..5, 1..6), 1usize..8).prop_map(move |(unit, times)| {
+                (0..times)
+                    .flat_map(|_| unit.iter().map(|&i| points[i]))
+                    .collect::<Vec<_>>()
+            });
+        prop_oneof![
+            prop::collection::vec(0usize..5, 0..40)
+                .prop_map(move |idx| idx.iter().map(|&i| points[i]).collect()),
+            prop::collection::vec(0usize..2, 0..40)
+                .prop_map(move |idx| idx.iter().map(|&i| points[i + 2]).collect()),
+            periodic,
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        /// The linear scan returns the start the quadratic comparison
+        /// returns on every ring, ties included, so the writer's output is
+        /// unchanged.
+        #[test]
+        fn linear_rotation_matches_the_quadratic_reference(ring in ring()) {
+            prop_assert_eq!(canonical_rotation(&ring), canonical_rotation_quadratic(&ring));
+        }
+    }
+
+    #[test]
+    fn rotation_of_small_and_uniform_rings() {
+        let p = Point3::new(1.0, 1.0, 1.0);
+        let q = Point3::new(2.0, 1.0, 1.0);
+        assert_eq!(canonical_rotation(&[]), 0);
+        assert_eq!(canonical_rotation(&[p]), 0);
+        assert_eq!(canonical_rotation(&[p; 7]), 0);
+        assert_eq!(canonical_rotation(&[q, p, q, p]), 1);
+        assert_eq!(canonical_rotation(&[q, q, p, q, p]), 2);
+    }
+
+    /// A ring of 200 000 equal points, or of two points alternating, is
+    /// rotated in a moment.
+    #[test]
+    fn long_degenerate_rings_rotate_in_linear_time() {
+        let p = Point3::new(1.0, 1.0, 1.0);
+        let q = Point3::new(2.0, 1.0, 1.0);
+        let start = std::time::Instant::now();
+        assert_eq!(canonical_rotation(&vec![p; 200_000]), 0);
+        let alt: Vec<Point3> = (0..200_000)
+            .map(|i| if i % 2 == 0 { q } else { p })
+            .collect();
+        assert_eq!(canonical_rotation(&alt), 1);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 }

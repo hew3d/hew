@@ -1613,6 +1613,39 @@ fn guide_line_direction_round_trips_bit_exactly_for_non_axis_aligned_directions(
     );
 }
 
+/// An annotation plane whose stored normal is not unit length (a file from
+/// another writer) is renormalized on load, as every reader has always
+/// done; only a normal with no direction (zero) is refused.
+#[test]
+fn annotation_plane_with_a_non_unit_normal_is_renormalized_and_a_zero_one_refused() {
+    let mut doc = Document::new();
+    let a = Anchor {
+        node: None,
+        point: Point3::new(0.0, 0.0, 0.0),
+    };
+    let b = Anchor {
+        node: None,
+        point: Point3::new(1.0, 0.0, 0.0),
+    };
+    let plane = Plane::from_point_normal(a.point, Vec3::new(0.0, 0.0, 1.0)).unwrap();
+    doc.add_linear_dimension(a, b, Vec3::new(0.0, 1.0, 0.0), plane, None)
+        .unwrap();
+    let bytes = doc.save();
+
+    let with_plane = |p: [f64; 4]| {
+        patch_manifest(&bytes, |m| {
+            m["annotations"][0]["plane"] = serde_json::json!(p);
+        })
+    };
+    let loaded = Document::load(&with_plane([0.0, 0.0, 2.0, 4.0])).expect("renormalized");
+    let Annotation::LinearDimension { plane, .. } = loaded.annotations()[0].1 else {
+        unreachable!()
+    };
+    assert_eq!(plane.normal(), Vec3::new(0.0, 0.0, 1.0));
+    assert_eq!(plane.offset(), 2.0);
+    assert!(Document::load(&with_plane([0.0, 0.0, 0.0, 1.0])).is_err());
+}
+
 /// A manifest entry for a `"line"` guide whose `dir` is not unit length is a
 /// typed load error, never a silent renormalize-and-repair (DEVELOPMENT.md
 /// rule 4) and never a panic.
@@ -3722,4 +3755,450 @@ fn set_material_pbr_is_one_undo_step_and_plain_values_clear_it() {
     doc.redo().unwrap();
     doc.set_material_pbr(id, 0.0, 1.0).unwrap();
     assert!(doc.material(id).unwrap().pbr.is_none(), "plain clears it");
+}
+
+// ------------------------------------------------- world tree shape on load
+//
+// §4.9: expanding `roots` through `groups[].members` reaches every
+// world-placed object and instance exactly once. The writer emits the
+// in-memory tree, which is a forest with one parent per node, so a file
+// whose world groups form a cycle or list a node under two groups was not
+// written by any build; walks over such a tree recurse or loop without end.
+// The reader refuses it as malformed. A group listing one node more than
+// once is the defect of builds up to 1.3.0: the reader reads it once.
+
+/// One world-tree member reference in a crafted manifest: the `n`th world
+/// object or instance (in the saved `roots` order), or dense group `n`.
+#[derive(Clone, Copy)]
+enum Member {
+    Obj(usize),
+    Inst(usize),
+    Grp(usize),
+}
+
+/// A saved file with three world boxes and one world instance whose world
+/// groups are replaced by `groups` (member lists, dense group id = index).
+/// `roots` lists the world objects and instances no group names, plus
+/// `group_roots`.
+fn world_tree_file(groups: &[&[Member]], group_roots: &[usize]) -> Vec<u8> {
+    let mut doc = Document::new();
+    for i in 0..3 {
+        let x = 3.0 * i as f64;
+        extrude_box(&mut doc, x, 0.0, x + 1.0, 1.0, 0.0, 1.0);
+    }
+    let d = extrude_box(&mut doc, 20.0, 0.0, 21.0, 1.0, 0.0, 1.0);
+    doc.make_component(&[NodeId::Object(d)]).expect("component");
+    let bytes = doc.save();
+    let groups: Vec<Vec<Member>> = groups.iter().map(|g| g.to_vec()).collect();
+    let group_roots = group_roots.to_vec();
+    patch_manifest(&bytes, move |m| {
+        assert!(m["groups"].as_array().is_none_or(|g| g.is_empty()));
+        let roots = m["roots"].as_array().expect("roots").clone();
+        let dense_of = |kind: &str| -> Vec<u64> {
+            roots
+                .iter()
+                .filter(|r| r["kind"] == kind)
+                .map(|r| r["id"].as_u64().expect("dense id"))
+                .collect()
+        };
+        let (objs, insts) = (dense_of("object"), dense_of("instance"));
+        assert_eq!((objs.len(), insts.len()), (3, 1), "base tree shape");
+        let node = |mem: Member| match mem {
+            Member::Obj(n) => serde_json::json!({"kind": "object", "id": objs[n]}),
+            Member::Inst(n) => serde_json::json!({"kind": "instance", "id": insts[n]}),
+            Member::Grp(n) => serde_json::json!({"kind": "group", "id": n}),
+        };
+        let max_sid = [
+            "materials",
+            "objects",
+            "components",
+            "instances",
+            "sketches",
+            "guides",
+            "tags",
+        ]
+        .iter()
+        .filter_map(|k| m[*k].as_array())
+        .flatten()
+        .filter_map(|e| e["sid"].as_u64())
+        .max()
+        .unwrap_or(0);
+        let mut listed = Vec::new();
+        let mut out = Vec::new();
+        for (i, members) in groups.iter().enumerate() {
+            listed.extend(members.iter().map(|&mem| node(mem)));
+            out.push(serde_json::json!({
+                "id": i,
+                "sid": max_sid + 1 + i as u64,
+                "members": members.iter().map(|&mem| node(mem)).collect::<Vec<_>>(),
+            }));
+        }
+        let mut new_roots: Vec<serde_json::Value> =
+            roots.into_iter().filter(|r| !listed.contains(r)).collect();
+        new_roots.extend(group_roots.iter().map(|&g| node(Member::Grp(g))));
+        m["groups"] = serde_json::Value::Array(out);
+        m["roots"] = serde_json::Value::Array(new_roots);
+    })
+}
+
+/// The crafted world tree must refuse with a typed malformed-manifest
+/// error. A document that loaded is dropped unwalked: walking it is what
+/// overflows the stack or never returns.
+fn assert_world_tree_refused(bytes: &[u8], case: &str) {
+    match Document::load(bytes) {
+        Err(kernel::LoadError::MalformedManifest { .. }) => {}
+        Err(e) => panic!("{case}: refused, but not as a malformed manifest: {e:?}"),
+        Ok(_) => panic!("{case}: Document::load accepted a world tree that is not a forest"),
+    }
+}
+
+/// Control: the crafting helper writes loadable files when the tree it is
+/// given is a well-formed forest, so the refusals below are about shape.
+#[test]
+fn world_tree_helper_writes_a_loadable_forest() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Grp(1), Obj(0)], &[Obj(1), Inst(0)]], &[0]);
+    let doc = Document::load(&bytes).expect("a well-formed nested tree loads");
+    let top = doc.top_level_nodes();
+    let outer = top
+        .iter()
+        .copied()
+        .find(|n| matches!(n, NodeId::Group(_)))
+        .expect("outer group is top-level");
+    assert_eq!(doc.leaf_objects_under(outer).len(), 2);
+    assert_eq!(doc.leaf_instances_under(outer).len(), 1);
+}
+
+/// A cycle reachable from a root: T lists A, A lists B, B lists A.
+#[test]
+fn load_rejects_a_world_group_cycle_reachable_from_a_root() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Grp(1)], &[Grp(2)], &[Grp(1), Obj(0)]], &[0]);
+    assert_world_tree_refused(&bytes, "reachable cycle");
+}
+
+/// A group that lists itself.
+#[test]
+fn load_rejects_a_world_group_listing_itself() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Grp(0), Obj(0)]], &[0]);
+    assert_world_tree_refused(&bytes, "self-listing group");
+}
+
+/// A cycle no root reaches: A lists B, B lists A and an object. The
+/// object is in no root's expansion at all.
+#[test]
+fn load_rejects_a_world_group_cycle_no_root_reaches() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Grp(1)], &[Grp(0), Obj(0)]], &[]);
+    assert_world_tree_refused(&bytes, "unreachable cycle");
+}
+
+/// Loads a crafted file whose groups repeat a member inside one group and
+/// checks the repeat reads as one listing, in its first position, and that
+/// the collapsed tree saves and reopens unchanged.
+fn assert_same_group_repeat_collapses(bytes: &[u8], case: &str, expected_members: usize) {
+    let doc = Document::load(bytes).unwrap_or_else(|e| panic!("{case}: refused: {e:?}"));
+    let groups: Vec<kernel::GroupId> = doc
+        .top_level_nodes()
+        .into_iter()
+        .filter_map(|n| {
+            if let NodeId::Group(g) = n {
+                Some(g)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(groups.len(), 1, "{case}: one top-level group");
+    let members = doc.group_members(groups[0]).expect("group members");
+    assert_eq!(
+        members.len(),
+        expected_members,
+        "{case}: member list collapsed"
+    );
+    let unique: std::collections::BTreeSet<NodeId> = members.iter().copied().collect();
+    assert_eq!(unique.len(), members.len(), "{case}: no node listed twice");
+    let saved = doc.save();
+    let reopened = Document::load(&saved).unwrap_or_else(|e| panic!("{case}: reopen: {e:?}"));
+    assert_eq!(
+        reopened.save(),
+        saved,
+        "{case}: save then reopen is identical"
+    );
+}
+
+#[test]
+fn load_collapses_an_object_listed_twice_by_one_world_group() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Obj(0), Obj(0)]], &[0]);
+    assert_same_group_repeat_collapses(&bytes, "object twice in one group", 1);
+}
+
+#[test]
+fn load_rejects_an_object_listed_by_two_world_groups() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Obj(0)], &[Obj(0)]], &[0, 1]);
+    assert_world_tree_refused(&bytes, "object in two groups");
+}
+
+#[test]
+fn load_collapses_an_instance_listed_twice_by_one_world_group() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Inst(0), Inst(0)]], &[0]);
+    assert_same_group_repeat_collapses(&bytes, "instance twice in one group", 1);
+}
+
+#[test]
+fn load_rejects_an_instance_listed_by_two_world_groups() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Inst(0)], &[Inst(0)]], &[0, 1]);
+    assert_world_tree_refused(&bytes, "instance in two groups");
+}
+
+#[test]
+fn load_rejects_a_group_listed_by_two_world_groups() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Grp(2)], &[Grp(2)], &[Obj(0)]], &[0, 1]);
+    assert_world_tree_refused(&bytes, "group in two groups");
+}
+
+#[test]
+fn load_collapses_a_group_listed_twice_by_one_world_group() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Grp(1), Grp(1)], &[Obj(0)]], &[0]);
+    assert_same_group_repeat_collapses(&bytes, "group twice in one group", 1);
+}
+
+/// The shape builds from v0.5.0 to v1.3.0 could write: one group listing
+/// several members more than once each. The repeats collapse to the first
+/// position and the order of first listings is kept.
+#[test]
+fn load_collapses_the_v1_3_0_shape_of_a_group_listing_members_twice() {
+    use Member::*;
+    let bytes = world_tree_file(&[&[Obj(0), Obj(1), Obj(0), Inst(0), Obj(1), Inst(0)]], &[0]);
+    assert_same_group_repeat_collapses(&bytes, "v1.3.0 shape", 3);
+    let doc = Document::load(&bytes).unwrap();
+    let g = doc
+        .top_level_nodes()
+        .into_iter()
+        .find_map(|n| {
+            if let NodeId::Group(g) = n {
+                Some(g)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let kinds: Vec<&str> = doc
+        .group_members(g)
+        .unwrap()
+        .iter()
+        .map(|m| match m {
+            NodeId::Object(_) => "object",
+            NodeId::Instance(_) => "instance",
+            NodeId::Group(_) => "group",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        ["object", "object", "instance"],
+        "first positions kept"
+    );
+}
+
+/// A saved file whose one component definition holds two groups, A (dense
+/// group 0, listing two objects) and B (dense group 1, listing one object).
+/// `edit` receives the manifest's `groups` array and the three objects'
+/// `NodeRef`s (A's two, then B's one) to rewrite the member lists; the
+/// definition's own `members` and every `owner` field stay as saved.
+fn definition_groups_file(
+    edit: impl FnOnce(&mut Vec<serde_json::Value>, [serde_json::Value; 3]),
+) -> Vec<u8> {
+    let mut doc = Document::new();
+    let o: Vec<_> = (0..3)
+        .map(|i| {
+            let x = 3.0 * i as f64;
+            extrude_box(&mut doc, x, 0.0, x + 1.0, 1.0, 0.0, 1.0)
+        })
+        .collect();
+    let (a, _) = doc
+        .group_nodes(&[NodeId::Object(o[0]), NodeId::Object(o[1])])
+        .expect("group A");
+    let (b, _) = doc.group_nodes(&[NodeId::Object(o[2])]).expect("group B");
+    doc.make_component(&[NodeId::Group(a), NodeId::Group(b)])
+        .expect("component holding both groups");
+    patch_manifest(&doc.save(), move |m| {
+        assert_eq!(
+            m["groups"].as_array().map(|g| g.len()),
+            Some(2),
+            "two groups"
+        );
+        let groups = m["groups"].as_array().unwrap().clone();
+        let refs: Vec<serde_json::Value> = groups
+            .iter()
+            .flat_map(|g| g["members"].as_array().unwrap().clone())
+            .collect();
+        assert_eq!(refs.len(), 3, "three object members");
+        assert!(
+            groups.iter().all(|g| g.get("owner").is_some()),
+            "both groups are definition-owned"
+        );
+        let mut groups = groups;
+        edit(
+            &mut groups,
+            [refs[0].clone(), refs[1].clone(), refs[2].clone()],
+        );
+        m["groups"] = serde_json::Value::Array(groups);
+    })
+}
+
+fn set_members(groups: &mut [serde_json::Value], at: usize, members: Vec<serde_json::Value>) {
+    groups[at]["members"] = serde_json::Value::Array(members);
+}
+
+/// Control: the unedited definition file loads, so the refusals below are
+/// about the edited member lists.
+#[test]
+fn definition_groups_helper_writes_a_loadable_file() {
+    let bytes = definition_groups_file(|_, _| {});
+    Document::load(&bytes).expect("the unedited definition-owned groups load");
+}
+
+/// A definition-owned group listing one member twice reads it once, like a
+/// world group does, and the collapsed file saves and reopens unchanged.
+#[test]
+fn load_collapses_a_member_listed_twice_by_a_definition_owned_group() {
+    let bytes = definition_groups_file(|g, [o0, o1, _]| {
+        set_members(g, 0, vec![o0.clone(), o1, o0]);
+    });
+    let doc = Document::load(&bytes).expect("a repeat inside one definition-owned group loads");
+    let saved = doc.save();
+    let mut sizes = Vec::new();
+    patch_manifest(&saved, |m| {
+        sizes = m["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["members"].as_array().unwrap().len())
+            .collect();
+    });
+    assert_eq!(sizes, [2, 1], "A collapsed to two members, B holds one");
+    let reopened = Document::load(&saved).expect("reopen");
+    assert_eq!(reopened.save(), saved, "save then reopen is identical");
+}
+
+/// A node listed by two definition-owned groups has no single parent.
+#[test]
+fn load_rejects_a_node_listed_by_two_definition_owned_groups() {
+    let bytes = definition_groups_file(|g, [o0, o1, o2]| {
+        set_members(g, 0, vec![o0.clone(), o1]);
+        set_members(g, 1, vec![o2, o0]);
+    });
+    assert_world_tree_refused(&bytes, "object in two definition-owned groups");
+}
+
+/// Two definition-owned groups listing each other form a cycle.
+#[test]
+fn load_rejects_a_definition_owned_group_cycle() {
+    let bytes = definition_groups_file(|g, [o0, o1, o2]| {
+        let node = |n: usize| serde_json::json!({"kind": "group", "id": n});
+        set_members(g, 0, vec![o0, o1, node(1)]);
+        set_members(g, 1, vec![o2, node(0)]);
+    });
+    assert_world_tree_refused(&bytes, "cycle between definition-owned groups");
+}
+
+/// Control for the nested shape: a group inside a group, both inside one
+/// definition, is what a writer emits and loads back identically.
+#[test]
+fn a_definition_owned_group_nested_in_another_round_trips() {
+    let mut doc = Document::new();
+    let a = extrude_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0);
+    let b = extrude_box(&mut doc, 3.0, 0.0, 4.0, 1.0, 0.0, 1.0);
+    let (inner, _) = doc.group_nodes(&[NodeId::Object(a)]).expect("inner group");
+    let (outer, _) = doc
+        .group_nodes(&[NodeId::Group(inner), NodeId::Object(b)])
+        .expect("outer group");
+    doc.make_component(&[NodeId::Group(outer)])
+        .expect("component");
+    let saved = doc.save();
+    let reopened = Document::load(&saved).expect("nested definition-owned groups load");
+    assert_eq!(reopened.save(), saved, "save then reopen is identical");
+}
+
+/// An annotation's plane (a linear dimension's, and a radial dimension's
+/// captured-curve plane) is read back verbatim, like a sketch plane: an
+/// untouched save → load → save is byte-identical and the loaded plane is
+/// bit-for-bit the saved one. Rebuilding it through `from_point_normal`
+/// renormalizes an oblique normal by a few ULPs and drifts on every reopen.
+#[test]
+fn annotation_planes_round_trip_bit_exactly() {
+    fn key(p: Plane) -> [u64; 4] {
+        let n = p.normal();
+        [
+            n.x.to_bits(),
+            n.y.to_bits(),
+            n.z.to_bits(),
+            p.offset().to_bits(),
+        ]
+    }
+    fn planes(d: &Document) -> Vec<[u64; 4]> {
+        d.annotations()
+            .into_iter()
+            .map(|(_, a, _)| match a {
+                Annotation::LinearDimension { plane, .. } => key(plane),
+                Annotation::RadialDimension { curve, .. } => key(curve.plane),
+                Annotation::LeaderText { .. } => unreachable!(),
+            })
+            .collect()
+    }
+    let (mut drifted, mut differ) = (Vec::new(), 0);
+    for i in 1..200 {
+        let t = i as f64 * 0.0371;
+        let n = Vec3::new(
+            kernel::trig::sin(t) * kernel::trig::cos(1.3 * t),
+            kernel::trig::sin(t) * kernel::trig::sin(1.3 * t),
+            kernel::trig::cos(t),
+        );
+        let a = Anchor {
+            node: None,
+            point: Point3::new(3.1 * t, 1.7, 2.9),
+        };
+        let b = Anchor {
+            node: None,
+            point: Point3::new(4.1 * t + 1.0, 2.2, 0.3),
+        };
+        let plane = Plane::from_point_normal(a.point, n).unwrap();
+        let mut doc = Document::new();
+        doc.add_linear_dimension(a, b, Vec3::new(0.0, 1.0, 0.0), plane, None)
+            .unwrap();
+        doc.add_radial_dimension(
+            a,
+            RadialKind::Radius,
+            CapturedCurve {
+                center: b.point,
+                radius: 0.5,
+                plane,
+            },
+            Vec3::new(1.0, 0.0, 0.0),
+            None,
+        )
+        .unwrap();
+        let s1 = doc.save();
+        let loaded = Document::load(&s1).unwrap();
+        if planes(&loaded) != planes(&doc) {
+            drifted.push(i);
+        }
+        if loaded.save() != s1 {
+            differ += 1;
+        }
+    }
+    assert!(
+        drifted.is_empty() && differ == 0,
+        "{} of 199 oblique planes changed bits on load (first at i={:?}); \
+         {differ} re-saves differ from the saved bytes",
+        drifted.len(),
+        drifted.first()
+    );
 }

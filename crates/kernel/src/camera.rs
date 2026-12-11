@@ -84,9 +84,71 @@ impl CameraState {
     /// new SketchUp model's parallel view spans (133 inches).
     pub const DEFAULT_PARALLEL_HEIGHT: f64 = 3.3782;
 
+    /// Whether every value a saved file must hold as a number is one: a
+    /// finite field of view, eye, target and up, and a finite, positive
+    /// image width and aspect ratio where set. A camera that fails this
+    /// could be saved but never loaded, and nothing here can stand in for
+    /// the missing value, so no path stores it (`parallel_height` has a
+    /// default instead; see [`CameraState::usable`]).
+    pub(crate) fn is_storable(&self) -> bool {
+        let (e, t, u) = (self.eye, self.target, self.up);
+        [self.fov_deg, e.x, e.y, e.z, t.x, t.y, t.z, u.x, u.y, u.z]
+            .iter()
+            .all(|v| v.is_finite())
+            && [self.image_width, self.aspect_ratio]
+                .into_iter()
+                .flatten()
+                .all(|v| v.is_finite() && v > 0.0)
+    }
+
+    /// The view a fresh view starts from: a perspective view of the origin
+    /// from above and to the side. Nothing stores it in place of a bad
+    /// camera (a document with no storable camera keeps none), and it
+    /// currently has no caller.
+    #[allow(dead_code)]
+    pub(crate) fn fallback() -> CameraState {
+        let eye = Point3::new(5.0, -5.0, 3.0);
+        let target = Point3::new(0.0, 0.0, 0.0);
+        CameraState::framed(
+            CameraProjection::Perspective,
+            45.0,
+            eye,
+            target,
+            Vec3::new(0.0, 0.0, 1.0),
+        )
+    }
+
+    /// This camera with each field a saved file could not hold replaced
+    /// by the same field of `held`: a non-finite field of view, eye,
+    /// target or up takes the held one, and an image width or aspect ratio
+    /// that is not a finite positive number is dropped. A camera that is
+    /// already storable comes back unchanged, so a caller never refuses a
+    /// view for having one bad field.
+    pub(crate) fn hold_last_good(mut self, held: &CameraState) -> CameraState {
+        let finite3 = |x: f64, y: f64, z: f64| x.is_finite() && y.is_finite() && z.is_finite();
+        if !self.fov_deg.is_finite() {
+            self.fov_deg = held.fov_deg;
+        }
+        if !finite3(self.eye.x, self.eye.y, self.eye.z) {
+            self.eye = held.eye;
+        }
+        if !finite3(self.target.x, self.target.y, self.target.z) {
+            self.target = held.target;
+        }
+        if !finite3(self.up.x, self.up.y, self.up.z) {
+            self.up = held.up;
+        }
+        let usable = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
+        self.image_width = usable(self.image_width);
+        self.aspect_ratio = usable(self.aspect_ratio);
+        self
+    }
+
     /// This camera with a parallel height a view can span (see
     /// [`CameraState::usable_height`]); every path that stores a camera
-    /// goes through it, so a saved document always loads.
+    /// goes through it, after [`CameraState::is_storable`] (or
+    /// [`CameraState::hold_last_good`]), so a saved
+    /// document always loads.
     pub fn usable(mut self) -> CameraState {
         self.parallel_height = CameraState::usable_height(self.parallel_height);
         self

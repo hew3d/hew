@@ -635,18 +635,589 @@ pub(crate) fn hole_leaves_outer(
     false
 }
 
+/// The edges of one closed ring (a face's outer loop) indexed for the
+/// questions [`hole_leaves_outer`] and the hole containment check ask of
+/// it. A contact query never reads more edge entries than the direct scan,
+/// which reads every edge; when a ring's vertices spread over its extent, a
+/// face with long loops is checked in time near-linear in their length
+/// rather than in the product of the two. A ring crowded into a few grid
+/// cells falls back to the direct scan's edge reads. That bounds the edge
+/// entries read, not the total work: the cell walk, sort and dedup run
+/// before the fallback check.
+///
+/// Every answer is the one the direct scan over all edges gives; the index
+/// only skips edges that provably cannot change it:
+///
+/// - Point in ring ([`RingIndex::inside`]): the ray cast of
+///   [`point_inside_polygon`], same arithmetic, over the edges whose span
+///   across the ray's direction contains the point (found in a segment
+///   tree over that span); no other edge can flip the parity.
+/// - Contact and crossing: a grid over the ring's two coordinates least
+///   aligned with the normal. An edge is a candidate when it comes within
+///   a margin of the query in that projection (projection never increases
+///   distance). The margin covers the touch tolerance, the graze distance,
+///   and the reach of an exact crossing between segments that lie in a
+///   slab of half-width `h` about a plane: a crossing in an axis
+///   projection joins two points whose separation along the dropped axis
+///   is at most `6√3·h` (the triple product of the four points over the
+///   largest of the cross products the projection is chosen by). The
+///   margin takes `24·h`, double that, to cover rounding in the choice.
+pub(crate) struct RingIndex<'a> {
+    ring: &'a [Point3],
+    normal: Vec3,
+    /// The two world axes the grid spans.
+    axes: [usize; 2],
+    lo: [f64; 2],
+    hi: [f64; 2],
+    cell: f64,
+    dims: [usize; 2],
+    /// Edge indices per grid cell, row by row.
+    cells: Vec<Vec<u32>>,
+    /// Whether every query scans every edge, as the direct routines do:
+    /// the ring is shorter than [`SMALL_RING`], or has coordinates, edge
+    /// lengths or projections too large to index as finite numbers.
+    direct: bool,
+    /// The range of `p · normal` over the ring.
+    depth: (f64, f64),
+    /// The ring's largest coordinate magnitude.
+    scale: f64,
+    /// The ray cast's in-plane axes ([`plane_axes`]) and each ring point
+    /// projected onto them.
+    ray_axes: (Vec3, Vec3),
+    proj: Vec<(f64, f64)>,
+    v_lo: f64,
+    v_span: f64,
+    leaves: usize,
+    /// Segment tree over buckets of the ray-normal coordinate: node `k`
+    /// lists the edges (by their later point's index, as the ray cast
+    /// pairs them) whose bucket range covers node `k`'s, at
+    /// `stab[stab_start[k]..stab_start[k + 1]]` (one flat list, so empty
+    /// nodes cost one offset each).
+    stab_start: Vec<usize>,
+    stab: Vec<u32>,
+    /// Edge entries the contact queries have read, a fallback to every
+    /// edge counting each edge, and how many queries read them.
+    #[cfg(test)]
+    probes: std::cell::Cell<usize>,
+    #[cfg(test)]
+    queries: std::cell::Cell<usize>,
+}
+
+fn axis(p: Point3, a: usize) -> f64 {
+    match a {
+        0 => p.x,
+        1 => p.y,
+        _ => p.z,
+    }
+}
+
+/// Rings with fewer points than this are answered by the direct scan:
+/// below about this size building the index costs more than it saves.
+/// 32 is a conservative round threshold, not a measured crossover: no
+/// benchmark of index construction against the direct scan exists in the
+/// tree, and none was run for this value. Any answer is the same on either
+/// side of it.
+const SMALL_RING: usize = 32;
+
+/// Absolute room for rounding in coordinates of magnitude up to `scale`:
+/// far above the arithmetic's error, far below any tolerance it widens.
+fn index_slack(scale: f64) -> f64 {
+    1e-9 * (1.0 + scale)
+}
+
+/// How far (in metres) an edge may be from a query segment and still
+/// decide something about it, for points in a slab of half-width `h` and
+/// a graze distance `graze` (see [`RingIndex`]).
+fn index_margin(h: f64, graze: f64) -> f64 {
+    24.0 * h + graze + 4.0 * tol::POINT_MERGE
+}
+
+impl<'a> RingIndex<'a> {
+    /// Indexes `ring` (on a plane with unit normal `normal`) for queries
+    /// with graze distance up to about `graze`; larger ones still answer
+    /// exactly, only slower.
+    pub(crate) fn new(ring: &'a [Point3], normal: Vec3, graze: f64) -> RingIndex<'a> {
+        Self::build(ring, normal, graze, SMALL_RING)
+    }
+
+    /// [`RingIndex::new`] with no small-ring shortcut, so tests can hold
+    /// the indexed answers of short rings to the direct scan's.
+    #[cfg(test)]
+    fn indexed(ring: &'a [Point3], normal: Vec3, graze: f64) -> RingIndex<'a> {
+        Self::build(ring, normal, graze, 0)
+    }
+
+    /// Indexes `ring`, or answers by the direct scan when it has fewer
+    /// than `small` points.
+    fn build(ring: &'a [Point3], normal: Vec3, graze: f64, small: usize) -> RingIndex<'a> {
+        let n = ring.len();
+        if n < small {
+            return RingIndex {
+                ring,
+                normal,
+                axes: [0, 1],
+                lo: [0.0; 2],
+                hi: [0.0; 2],
+                cell: 0.0,
+                dims: [1, 1],
+                cells: Vec::new(),
+                direct: true,
+                depth: (0.0, 0.0),
+                scale: 0.0,
+                ray_axes: (normal, normal),
+                proj: Vec::new(),
+                v_lo: 0.0,
+                v_span: 0.0,
+                leaves: 1,
+                stab_start: Vec::new(),
+                stab: Vec::new(),
+                #[cfg(test)]
+                probes: std::cell::Cell::new(0),
+                #[cfg(test)]
+                queries: std::cell::Cell::new(0),
+            };
+        }
+        let axes = match (normal.x.abs(), normal.y.abs(), normal.z.abs()) {
+            (x, y, z) if z >= x && z >= y => [0, 1],
+            (x, y, _) if y >= x => [2, 0],
+            _ => [1, 2],
+        };
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        let mut depth = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut scale = 0.0f64;
+        for &p in ring {
+            for k in 0..2 {
+                let c = axis(p, axes[k]);
+                lo[k] = lo[k].min(c);
+                hi[k] = hi[k].max(c);
+            }
+            let dn = p.to_vec().dot(normal);
+            depth = (depth.0.min(dn), depth.1.max(dn));
+            scale = scale.max(p.x.abs()).max(p.y.abs()).max(p.z.abs());
+        }
+        if n == 0 {
+            lo = [0.0; 2];
+            hi = [0.0; 2];
+            depth = (0.0, 0.0);
+        }
+        let extent = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+        // The edges' total length in the grid's projection. Each edge is
+        // sampled every half cell, so cells no smaller than
+        // `2 · total / (2n + 64)` keep the samples within `4n + 64`, and
+        // the grid's entries (a sample's box, under a cell wide, meets at
+        // most four cells) within a fixed multiple of
+        // the edge count however long the edges are.
+        let total: f64 = (0..n)
+            .map(|k| {
+                let (a, b) = (ring[k], ring[(k + 1) % n]);
+                let d = [0, 1].map(|j| axis(b, axes[j]) - axis(a, axes[j]));
+                (d[0] * d[0] + d[1] * d[1]).sqrt()
+            })
+            .sum();
+        let cell = (extent / (n.max(1) as f64).sqrt())
+            .max(index_margin((depth.1 - depth.0) * 0.5, graze))
+            .max(8.0 * index_slack(scale))
+            .max(2.0 * total / (2 * n + 64) as f64);
+        let (u, v) = plane_axes(normal);
+        let proj: Vec<(f64, f64)> = ring
+            .iter()
+            .map(|p| (p.to_vec().dot(u), p.to_vec().dot(v)))
+            .collect();
+        let v_lo = proj.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
+        let v_hi = proj.iter().map(|q| q.1).fold(f64::NEG_INFINITY, f64::max);
+        let direct = !(cell.is_finite()
+            && cell > 0.0
+            && (hi[0] - lo[0]).is_finite()
+            && (hi[1] - lo[1]).is_finite()
+            && (depth.1 - depth.0).is_finite()
+            && (v_hi - v_lo).is_finite()
+            && proj.iter().all(|q| q.0.is_finite()));
+        let dims = if direct {
+            [1, 1]
+        } else {
+            [0, 1].map(|k| (((hi[k] - lo[k]) / cell) as usize).min(n) + 1)
+        };
+        let leaves = if direct {
+            1
+        } else {
+            n.max(1).next_power_of_two()
+        };
+        let mut index = RingIndex {
+            ring,
+            normal,
+            axes,
+            lo,
+            hi,
+            cell,
+            dims,
+            cells: vec![Vec::new(); dims[0] * dims[1]],
+            direct,
+            depth,
+            scale,
+            ray_axes: (u, v),
+            proj,
+            v_lo,
+            v_span: v_hi - v_lo,
+            leaves,
+            stab_start: Vec::new(),
+            stab: Vec::new(),
+            #[cfg(test)]
+            probes: std::cell::Cell::new(0),
+            #[cfg(test)]
+            queries: std::cell::Cell::new(0),
+        };
+        if index.direct {
+            return index;
+        }
+        let slack = index_slack(scale);
+        // The sample budget the cell size was chosen for; rounding can
+        // only nudge it, and running past it falls back to the direct scan.
+        let mut budget = 4 * n + 64;
+        for k in 0..n {
+            let mut hits = Vec::new();
+            let taken = index.along(ring[k], ring[(k + 1) % n], slack, budget as f64, &mut |c| {
+                hits.push(c)
+            });
+            let Some(taken) = taken.filter(|&t| t <= budget) else {
+                index.direct = true;
+                index.cells = vec![Vec::new()];
+                index.dims = [1, 1];
+                return index;
+            };
+            budget -= taken;
+            hits.sort_unstable();
+            hits.dedup();
+            for c in hits {
+                index.cells[c].push(k as u32);
+            }
+        }
+        // Each edge's segment-tree nodes, visited twice: once to count
+        // each node's entries, once to place them, in the same order.
+        let nodes_of = |index: &RingIndex, i: usize, f: &mut dyn FnMut(usize)| {
+            let j = (i + n - 1) % n;
+            let (y0, y1) = (index.proj[i].1, index.proj[j].1);
+            let mut l = index.bucket(y0.min(y1)) + leaves;
+            let mut r = index.bucket(y0.max(y1)) + leaves + 1;
+            while l < r {
+                if l & 1 == 1 {
+                    f(l);
+                    l += 1;
+                }
+                if r & 1 == 1 {
+                    r -= 1;
+                    f(r);
+                }
+                l >>= 1;
+                r >>= 1;
+            }
+        };
+        let mut start = vec![0usize; 2 * leaves + 1];
+        for i in 0..n {
+            nodes_of(&index, i, &mut |k| start[k + 1] += 1);
+        }
+        for k in 0..2 * leaves {
+            start[k + 1] += start[k];
+        }
+        let mut stab = vec![0u32; start[2 * leaves]];
+        let mut fill = start.clone();
+        for i in 0..n {
+            nodes_of(&index, i, &mut |k| {
+                stab[fill[k]] = i as u32;
+                fill[k] += 1;
+            });
+        }
+        index.stab_start = start;
+        index.stab = stab;
+        index
+    }
+
+    /// How many (cell, edge) entries the grid holds.
+    #[cfg(test)]
+    fn registrations(&self) -> usize {
+        self.cells.iter().map(Vec::len).sum()
+    }
+
+    /// Records a contact query that read `entries` edge entries.
+    #[cfg(test)]
+    fn probe(&self, entries: usize) {
+        self.probes.set(self.probes.get() + entries);
+        self.queries.set(self.queries.get() + 1);
+    }
+    #[cfg(not(test))]
+    fn probe(&self, _entries: usize) {}
+
+    /// The ray-cast bucket of ray-normal coordinate `y`: monotone in `y`,
+    /// so an edge spanning `y` has a bucket range containing `y`'s.
+    fn bucket(&self, y: f64) -> usize {
+        if self.v_span > 0.0 {
+            let b = ((y - self.v_lo) / self.v_span * self.leaves as f64).floor();
+            (b.max(0.0) as usize).min(self.leaves - 1)
+        } else {
+            0
+        }
+    }
+
+    /// The grid column (`k` = 0) or row (`k` = 1) of coordinate `c`:
+    /// monotone in `c`, clamped to the grid.
+    fn cell_of(&self, c: f64, k: usize) -> usize {
+        ((((c - self.lo[k]) / self.cell).floor()).max(0.0) as usize).min(self.dims[k] - 1)
+    }
+
+    /// Calls `f` with every grid cell within `r` (per coordinate) of some
+    /// point of segment `a`–`b` in the grid's projection, sampling the
+    /// segment at most half a cell apart. The part of the segment farther
+    /// than `r` plus a cell outside the ring's box is skipped (nothing is
+    /// near it). Returns the number of samples taken, or `None`, having
+    /// called nothing, when that would be more than `cap` (or is not a
+    /// finite number).
+    fn along(
+        &self,
+        a: Point3,
+        b: Point3,
+        r: f64,
+        cap: f64,
+        f: &mut impl FnMut(usize),
+    ) -> Option<usize> {
+        let a2 = [axis(a, self.axes[0]), axis(a, self.axes[1])];
+        let d2 = [axis(b, self.axes[0]) - a2[0], axis(b, self.axes[1]) - a2[1]];
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for k in 0..2 {
+            let lo = self.lo[k] - r - self.cell;
+            let hi = self.hi[k] + r + self.cell;
+            if d2[k] == 0.0 {
+                if a2[k] < lo || a2[k] > hi {
+                    return Some(0);
+                }
+            } else {
+                let (s0, s1) = ((lo - a2[k]) / d2[k], (hi - a2[k]) / d2[k]);
+                t0 = t0.max(s0.min(s1));
+                t1 = t1.min(s0.max(s1));
+            }
+        }
+        if t0 > t1 {
+            return Some(0);
+        }
+        let len = (d2[0] * d2[0] + d2[1] * d2[1]).sqrt() * (t1 - t0);
+        let steps = (len / (0.5 * self.cell)).ceil();
+        if steps.is_nan() || steps + 1.0 > cap {
+            return None;
+        }
+        let steps = (steps as usize).max(1);
+        let reach = 0.25 * self.cell + r;
+        for s in 0..=steps {
+            let t = t0 + (t1 - t0) * (s as f64 / steps as f64);
+            let c = [a2[0] + d2[0] * t, a2[1] + d2[1] * t];
+            let (x0, x1) = (self.cell_of(c[0] - reach, 0), self.cell_of(c[0] + reach, 0));
+            let (y0, y1) = (self.cell_of(c[1] - reach, 1), self.cell_of(c[1] + reach, 1));
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    f(y * self.dims[0] + x);
+                }
+            }
+        }
+        Some(steps + 1)
+    }
+
+    /// The ring edges (in increasing order) that may come within
+    /// [`index_margin`] of segment `a`–`b`, or `None` when the index
+    /// cannot narrow them cheaply (every edge is then a candidate).
+    fn near_segment(&self, a: Point3, b: Point3, graze: f64) -> Option<Vec<usize>> {
+        if self.direct {
+            return None;
+        }
+        let (da, db) = (a.to_vec().dot(self.normal), b.to_vec().dot(self.normal));
+        let depth = (self.depth.0.min(da).min(db), self.depth.1.max(da).max(db));
+        let scale = [a.x, a.y, a.z, b.x, b.y, b.z]
+            .iter()
+            .fold(self.scale, |m, c| m.max(c.abs()));
+        let r = index_margin((depth.1 - depth.0) * 0.5, graze) + index_slack(scale);
+        if r.is_nan() || r > 4.0 * self.cell {
+            return None;
+        }
+        let cap = 4.0 * (self.dims[0] + self.dims[1]) as f64 + 16.0;
+        let mut near_cells: Vec<usize> = Vec::new();
+        self.along(a, b, r, cap, &mut |c| near_cells.push(c))?;
+        near_cells.sort_unstable();
+        near_cells.dedup();
+        // Candidates no fewer than every edge are no cheaper than the
+        // direct scan, so the query falls back to it without reading them:
+        // a ring crowded into a few cells costs what the direct scan does.
+        let entries: usize = near_cells.iter().map(|&c| self.cells[c].len()).sum();
+        if entries >= self.ring.len() {
+            return None;
+        }
+        self.probe(entries);
+        let mut out: Vec<usize> = Vec::with_capacity(entries);
+        for c in near_cells {
+            out.extend(self.cells[c].iter().map(|&k| k as usize));
+        }
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
+    }
+
+    /// Whether `p` lies within [`tol::POINT_MERGE`] of some ring edge
+    /// ([`point_near_segment`]).
+    pub(crate) fn on_ring(&self, p: Point3) -> bool {
+        let n = self.ring.len();
+        let direct = || {
+            self.probe(n);
+            (0..n).any(|k| {
+                point_near_segment(p, self.ring[k], self.ring[(k + 1) % n], tol::POINT_MERGE)
+            })
+        };
+        if self.direct {
+            return direct();
+        }
+        let scale = self.scale.max(p.x.abs()).max(p.y.abs()).max(p.z.abs());
+        let r = tol::POINT_MERGE + index_slack(scale);
+        let c = [axis(p, self.axes[0]), axis(p, self.axes[1])];
+        let (x0, x1) = (self.cell_of(c[0] - r, 0), self.cell_of(c[0] + r, 0));
+        let (y0, y1) = (self.cell_of(c[1] - r, 1), self.cell_of(c[1] + r, 1));
+        // As in `near_segment`: never read more entries than every edge.
+        let entries: usize = (y0..=y1)
+            .flat_map(|y| (x0..=x1).map(move |x| y * self.dims[0] + x))
+            .map(|c| self.cells[c].len())
+            .sum();
+        if entries >= n {
+            return direct();
+        }
+        self.probe(entries);
+        (y0..=y1).any(|y| {
+            (x0..=x1).any(|x| {
+                self.cells[y * self.dims[0] + x].iter().any(|&k| {
+                    let k = k as usize;
+                    point_near_segment(p, self.ring[k], self.ring[(k + 1) % n], tol::POINT_MERGE)
+                })
+            })
+        })
+    }
+
+    /// [`point_inside_polygon`] of `p` against the ring, with the same
+    /// arithmetic and so the same answer, boundary points included.
+    pub(crate) fn inside(&self, p: Point3) -> bool {
+        let n = self.ring.len();
+        if n == 0 {
+            return false;
+        }
+        if self.direct {
+            return point_inside_polygon(p, self.ring, self.normal);
+        }
+        let (u, v) = self.ray_axes;
+        let px = p.to_vec().dot(u);
+        let py = p.to_vec().dot(v);
+        let mut inside = false;
+        let mut node = self.bucket(py) + self.leaves;
+        while node >= 1 {
+            for &i in &self.stab[self.stab_start[node]..self.stab_start[node + 1]] {
+                let i = i as usize;
+                let (ai_x, ai_y) = self.proj[i];
+                let (aj_x, aj_y) = self.proj[(i + n - 1) % n];
+                if ((ai_y > py) != (aj_y > py))
+                    && (px < (aj_x - ai_x) * (py - ai_y) / (aj_y - ai_y) + ai_x)
+                {
+                    inside = !inside;
+                }
+            }
+            node >>= 1;
+        }
+        inside
+    }
+
+    /// [`hole_leaves_outer`] with this ring as the outer ring: the same
+    /// verdict, each question put only to the edges that can answer it.
+    pub(crate) fn hole_leaves(&self, hole: &[Point3], graze: f64, allow_overlap: bool) -> bool {
+        let outer = self.ring;
+        let normal = self.normal;
+        let (no, nh) = (outer.len(), hole.len());
+        let grazing = graze > tol::POINT_MERGE;
+        for i in 0..nh {
+            let (a, b) = (hole[i], hole[(i + 1) % nh]);
+            let d = b - a;
+            let len2 = d.length_squared();
+            let near = self.near_segment(a, b, graze).unwrap_or_else(|| {
+                self.probe(no);
+                (0..no).collect()
+            });
+            let mut cuts: Vec<f64> = vec![0.0, 1.0];
+            for &k in &near {
+                let (c, e) = (outer[k], outer[(k + 1) % no]);
+                if !segments_cross_properly(a, b, c, e) {
+                    continue;
+                }
+                if !grazing {
+                    return true;
+                }
+                let f = e - c;
+                let den = d.cross(f).dot(normal);
+                if den.abs() > 0.0 {
+                    cuts.push(((c - a).cross(f).dot(normal) / den).clamp(0.0, 1.0));
+                }
+            }
+            if len2 <= tol::POINT_MERGE * tol::POINT_MERGE {
+                continue;
+            }
+            // An outer vertex near this edge starts an outer edge near it.
+            for &k in &near {
+                let v = outer[k];
+                if point_near_segment(v, a, b, tol::POINT_MERGE) {
+                    cuts.push(((v - a).dot(d) / len2).clamp(0.0, 1.0));
+                }
+            }
+            cuts.sort_by(f64::total_cmp);
+            cuts.dedup_by(|x, y| (*x - *y).abs() * len2.sqrt() <= tol::POINT_MERGE);
+            for w in cuts.windows(2) {
+                let m = a + d * (0.5 * (w[0] + w[1]));
+                if self.on_ring(m) {
+                    if !allow_overlap {
+                        return true;
+                    }
+                    continue;
+                }
+                if self.inside(m) {
+                    continue;
+                }
+                if !grazing
+                    || !within_of_ring_edges(a, d, w[0], w[1], outer, near.iter().copied(), graze)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
 /// Whether every point `a + d·t`, `t` in `[t0, t1]`, lies within `g` of
 /// some edge of the closed ring `ring`. Exact: the points within `g` of one
 /// edge form a capsule (convex), so the line meets it in one interval of
 /// `t`; the union of those intervals must cover `[t0, t1]`, joins allowed a
 /// [`tol::POINT_MERGE`] gap along the line.
 fn within_of_ring(a: Point3, d: Vec3, t0: f64, t1: f64, ring: &[Point3], g: f64) -> bool {
+    within_of_ring_edges(a, d, t0, t1, ring, 0..ring.len(), g)
+}
+
+/// [`within_of_ring`] over the ring edges `edges` (edge `k` runs from
+/// `ring[k]` to the next point), in increasing order. Edges whose capsule
+/// meets no point `a + d·t` with `t` in `(t0, t1)` cannot change the
+/// verdict: their spans either end before `t0` or start at or past `t1`,
+/// where the cover is already decided. So a caller may leave them out.
+fn within_of_ring_edges(
+    a: Point3,
+    d: Vec3,
+    t0: f64,
+    t1: f64,
+    ring: &[Point3],
+    edges: impl Iterator<Item = usize>,
+    g: f64,
+) -> bool {
     let len = d.length();
     if len == 0.0 {
         return true;
     }
     let n = ring.len();
-    let mut spans: Vec<(f64, f64)> = (0..n)
+    let mut spans: Vec<(f64, f64)> = edges
         .filter_map(|k| capsule_interval(a, d, ring[k], ring[(k + 1) % n], g))
         .collect();
     spans.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -1587,5 +2158,393 @@ mod tests {
                 "{:?} {:?} / {:?} {:?}", p, q, r, s
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod ring_index_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// A coordinate on a coarse lattice, so loops share vertices, touch,
+    /// run along each other and lie collinear often, nudged now and then
+    /// by just under or over the touch tolerance or the import graze.
+    fn coord(steps: i32) -> impl Strategy<Value = f64> {
+        let nudge = prop_oneof![
+            6 => Just(0.0),
+            1 => prop_oneof![
+                Just(0.5e-9),
+                Just(-0.5e-9),
+                Just(0.99e-9),
+                Just(-1.01e-9),
+                Just(1.5e-9),
+                Just(0.99e-3),
+                Just(-1.01e-3),
+                Just(0.5e-3),
+            ],
+        ];
+        (-steps..=steps, nudge).prop_map(|(i, e)| f64::from(i) * 0.25 + e)
+    }
+
+    /// Off-plane offsets: none, or within the import planarity tolerance.
+    fn lift() -> impl Strategy<Value = f64> {
+        prop_oneof![4 => Just(0.0), 1 => -1e-3..1e-3f64]
+    }
+
+    fn loop2(
+        steps: i32,
+        len: std::ops::Range<usize>,
+    ) -> impl Strategy<Value = Vec<(f64, f64, f64)>> {
+        prop::collection::vec((coord(steps), coord(steps), lift()), len)
+    }
+
+    /// A plane frame `(origin, u, v, normal)`: axis-aligned, or tilted so
+    /// the grid's projection and the ray's axes differ from the loops' own.
+    fn frame(which: u8, far: bool) -> (Point3, Vec3, Vec3, Vec3) {
+        let origin = if far {
+            Point3::new(1000.0, -2000.0, 500.0)
+        } else {
+            Point3::ORIGIN
+        };
+        let n = match which {
+            0 => Vec3::new(0.0, 0.0, 1.0),
+            1 => Vec3::new(1.0, 2.0, 3.0).normalized().unwrap(),
+            _ => Vec3::new(3.0, -1.0, 0.5).normalized().unwrap(),
+        };
+        let (u, v) = plane_axes(n);
+        (origin, u, v, n)
+    }
+
+    fn place(pts: &[(f64, f64, f64)], f: &(Point3, Vec3, Vec3, Vec3)) -> Vec<Point3> {
+        pts.iter()
+            .map(|&(x, y, z)| f.0 + f.1 * x + f.2 * y + f.3 * z)
+            .collect()
+    }
+
+    fn on_ring_direct(p: Point3, ring: &[Point3]) -> bool {
+        let n = ring.len();
+        (0..n).any(|k| point_near_segment(p, ring[k], ring[(k + 1) % n], tol::POINT_MERGE))
+    }
+
+    /// Holds both the index [`RingIndex::new`] builds (the direct scan for
+    /// short rings) and the grid it would build without that shortcut to
+    /// the direct routines.
+    fn check(outer: &[Point3], hole: &[Point3], n: Vec3, graze: f64, allow: bool) {
+        check_index(
+            &RingIndex::new(outer, n, graze),
+            outer,
+            hole,
+            n,
+            graze,
+            allow,
+        );
+        check_index(
+            &RingIndex::indexed(outer, n, graze),
+            outer,
+            hole,
+            n,
+            graze,
+            allow,
+        );
+    }
+
+    fn check_index(
+        index: &RingIndex,
+        outer: &[Point3],
+        hole: &[Point3],
+        n: Vec3,
+        graze: f64,
+        allow: bool,
+    ) {
+        assert_eq!(
+            index.hole_leaves(hole, graze, allow),
+            hole_leaves_outer(outer, hole, n, graze, allow),
+            "hole_leaves: outer {outer:?} hole {hole:?} graze {graze} allow {allow}"
+        );
+        let nh = hole.len();
+        for i in 0..nh {
+            let (a, b) = (hole[i], hole[(i + 1) % nh]);
+            for p in [a, a + (b - a) * 0.5, a + (b - a) * 0.25] {
+                assert_eq!(
+                    index.inside(p),
+                    point_inside_polygon(p, outer, n),
+                    "inside {p:?} of {outer:?}"
+                );
+                assert_eq!(
+                    index.on_ring(p),
+                    on_ring_direct(p, outer),
+                    "on_ring {p:?} of {outer:?}"
+                );
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+
+        /// The indexed checks give the direct scan's verdict on small
+        /// lattice loops in every frame, touching and collinear cases and
+        /// tolerance-edge nudges included.
+        #[test]
+        fn indexed_hole_checks_match_the_direct_scan(
+            outer in loop2(4, 3..12),
+            hole in loop2(4, 3..9),
+            which in 0u8..3,
+            far in any::<bool>(),
+            graze in prop_oneof![Just(tol::POINT_MERGE), Just(1e-3)],
+            allow in any::<bool>(),
+        ) {
+            let f = frame(which, far);
+            check(&place(&outer, &f), &place(&hole, &f), f.3, graze, allow);
+        }
+
+        /// The same on longer loops, where the grid has many cells and
+        /// most edges are filtered out.
+        #[test]
+        fn indexed_hole_checks_match_on_long_loops(
+            outer in loop2(12, 20..80),
+            hole in loop2(12, 3..30),
+            which in 0u8..3,
+            graze in prop_oneof![Just(tol::POINT_MERGE), Just(1e-3)],
+            allow in any::<bool>(),
+        ) {
+            let f = frame(which, false);
+            check(&place(&outer, &f), &place(&hole, &f), f.3, graze, allow);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1500))]
+
+        /// The same at scales where edge lengths, their squares or the
+        /// ring's extent overflow to infinity, or where rounding swamps
+        /// the tolerances: the index either narrows exactly or falls
+        /// back to scanning every edge.
+        #[test]
+        fn indexed_hole_checks_match_at_extreme_scales(
+            outer in loop2(4, 3..12),
+            hole in loop2(4, 3..9),
+            which in 0u8..3,
+            scale in prop_oneof![
+                Just(1e100),
+                Just(1e154),
+                Just(1.4e154),
+                Just(1e200),
+                Just(1e300),
+                Just(1e307),
+            ],
+            graze in prop_oneof![Just(tol::POINT_MERGE), Just(1e-3)],
+            allow in any::<bool>(),
+        ) {
+            let f = frame(which, false);
+            let big = |pts: &[(f64, f64, f64)]| -> Vec<Point3> {
+                place(pts, &f).into_iter().map(|p| Point3::new(p.x * scale, p.y * scale, p.z * scale)).collect()
+            };
+            check(&big(&outer), &big(&hole), f.3, graze, allow);
+        }
+    }
+
+    /// Valid faces: a fine circle with a hole that touches it, a hole
+    /// running along its edge, and a hole with a vertex on it.
+    #[test]
+    fn indexed_hole_checks_match_on_circles() {
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let circle = |r: f64, n: usize, x0: f64| -> Vec<Point3> {
+            (0..n)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / n as f64;
+                    Point3::new(x0 + r * crate::trig::cos(t), r * crate::trig::sin(t), 0.0)
+                })
+                .collect()
+        };
+        let outer = circle(10.0, 2000, 0.0);
+        for graze in [tol::POINT_MERGE, 1e-3] {
+            for allow in [false, true] {
+                check(&outer, &circle(5.0, 700, 0.0), up, graze, allow);
+                check(&outer, &circle(5.0, 700, 5.0), up, graze, allow);
+                check(&outer, &circle(5.0, 700, 5.0 + 1e-10), up, graze, allow);
+                check(&outer, &circle(5.0, 700, 6.0), up, graze, allow);
+                check(&outer, &circle(30.0, 50, 0.0), up, graze, allow);
+                let mut along = outer[..40].to_vec();
+                along.push(Point3::new(5.0, 0.0, 0.0));
+                check(&outer, &along, up, graze, allow);
+            }
+        }
+    }
+
+    /// The grid never holds more than a fixed multiple of the ring's
+    /// vertex count, however long its edges: a comb whose teeth span the
+    /// whole ring would otherwise put every tooth in a row of cells.
+    #[test]
+    fn the_grid_holds_entries_linear_in_the_ring() {
+        const K: usize = 10_000;
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let mut ring = Vec::with_capacity(4 * K);
+        for i in 0..K {
+            let x = 2.0 * i as f64;
+            ring.push(Point3::new(x, 0.0, 0.0));
+            ring.push(Point3::new(x, K as f64, 0.0));
+            ring.push(Point3::new(x + 1.0, K as f64, 0.0));
+            ring.push(Point3::new(x + 1.0, 1.0, 0.0));
+        }
+        ring.push(Point3::new(2.0 * K as f64, 0.0, 0.0));
+        ring.push(Point3::new(2.0 * K as f64, -1.0, 0.0));
+        ring.push(Point3::new(0.0, -1.0, 0.0));
+        let n = ring.len();
+        let index = RingIndex::new(&ring, up, 1e-3);
+        assert!(
+            index.registrations() <= 16 * n + 256,
+            "{} grid entries for {n} edges",
+            index.registrations()
+        );
+        let hole = [
+            Point3::new(0.25, 0.25, 0.0),
+            Point3::new(0.75, 0.25, 0.0),
+            Point3::new(0.5, 0.75, 0.0),
+        ];
+        assert_eq!(
+            index.hole_leaves(&hole, 1e-3, false),
+            hole_leaves_outer(&ring, &hole, up, 1e-3, false)
+        );
+    }
+
+    /// A ring whose edges are too long for their squared length to be a
+    /// finite number is indexed in bounded time and answers as the direct
+    /// scan does. Run on a worker with a deadline, so a regression fails
+    /// rather than stalls the suite.
+    #[test]
+    fn rings_with_overflowing_edge_lengths_are_indexed_promptly() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let up = Vec3::new(0.0, 0.0, 1.0);
+            for w in [1e154, 1.4e154, 3e154, 1e300, f64::MAX] {
+                let outer = vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(w, 0.0, 0.0),
+                    Point3::new(w, 0.1, 0.0),
+                    Point3::new(0.0, 0.1, 0.0),
+                ];
+                let hole = vec![
+                    Point3::new(1.0, 0.02, 0.0),
+                    Point3::new(1.0, 0.08, 0.0),
+                    Point3::new(2.0, 0.05, 0.0),
+                ];
+                for graze in [tol::POINT_MERGE, 1e-3] {
+                    check(&outer, &hole, up, graze, false);
+                }
+            }
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("indexing rings with huge edges finished in time");
+    }
+
+    /// A ring whose vertices crowd into one corner of its extent puts
+    /// nearly every edge in one grid cell. A query there may read no more
+    /// edge entries than the direct scan, which reads every edge once.
+    #[test]
+    fn a_clustered_ring_costs_no_more_than_the_direct_scan() {
+        const N: usize = 2004;
+        const M: usize = 400;
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let mut outer = vec![
+            Point3::new(-1000.0, -1000.0, 0.0),
+            Point3::new(1000.0, -1000.0, 0.0),
+            Point3::new(1000.0, 1000.0, 0.0),
+        ];
+        // A zigzag of N - 4 vertices inside a 1 mm box at the origin.
+        for i in 0..N - 4 {
+            let x = -0.5e-3 + 1e-3 * i as f64 / (N - 5) as f64;
+            let y = if i % 2 == 0 { 0.5e-3 } else { 0.45e-3 };
+            outer.push(Point3::new(x, y, 0.0));
+        }
+        outer.push(Point3::new(-1000.0, 1000.0, 0.0));
+        assert_eq!(outer.len(), N);
+        // A hole of M short edges in the same box.
+        let hole: Vec<Point3> = (0..M)
+            .map(|i| {
+                let t = std::f64::consts::TAU * i as f64 / M as f64;
+                Point3::new(
+                    0.3e-3 * crate::trig::cos(t),
+                    0.3e-3 * crate::trig::sin(t),
+                    0.0,
+                )
+            })
+            .collect();
+        for graze in [tol::POINT_MERGE, 1e-3] {
+            for allow in [false, true] {
+                let index = RingIndex::new(&outer, up, graze);
+                assert_eq!(
+                    index.hole_leaves(&hole, graze, allow),
+                    hole_leaves_outer(&outer, &hole, up, graze, allow)
+                );
+                let (probes, queries) = (index.probes.get(), index.queries.get());
+                assert!(queries > 0);
+                assert!(
+                    probes <= queries * N,
+                    "{probes} edge entries read over {queries} queries of a {N}-edge ring"
+                );
+            }
+        }
+    }
+
+    /// Around the small-ring threshold, the shortcut and the grid agree with
+    /// the direct scan on holes that sit inside, touch, run along and leave
+    /// a fine circle.
+    #[test]
+    fn rings_around_the_small_ring_threshold_match_the_direct_scan() {
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let circle = |r: f64, n: usize, x0: f64| -> Vec<Point3> {
+            (0..n)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / n as f64;
+                    Point3::new(x0 + r * crate::trig::cos(t), r * crate::trig::sin(t), 0.0)
+                })
+                .collect()
+        };
+        for n in [SMALL_RING - 2, SMALL_RING - 1, SMALL_RING, SMALL_RING + 1] {
+            let outer = circle(10.0, n, 0.0);
+            assert_eq!(RingIndex::new(&outer, up, 1e-3).direct, n < SMALL_RING);
+            assert!(!RingIndex::indexed(&outer, up, 1e-3).direct);
+            let mut along = outer[..n / 2].to_vec();
+            along.push(Point3::ORIGIN);
+            let holes = [
+                circle(5.0, 7, 0.0),
+                circle(5.0, 9, 4.0),
+                circle(5.0, 9, 5.0),
+                circle(3.0, 5, 12.0),
+                outer.clone(),
+                along,
+            ];
+            for hole in &holes {
+                for graze in [tol::POINT_MERGE, 1e-3] {
+                    for allow in [false, true] {
+                        check(&outer, hole, up, graze, allow);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A face of 100 000 outer and 100 000 hole vertices is checked in a
+    /// moment.
+    #[test]
+    fn a_long_hole_is_checked_in_near_linear_time() {
+        const N: usize = 100_000;
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let ring = |r: f64| -> Vec<Point3> {
+            (0..N)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / N as f64;
+                    Point3::new(r * crate::trig::cos(t), r * crate::trig::sin(t), 0.0)
+                })
+                .collect()
+        };
+        let (outer, hole) = (ring(10.0), ring(5.0));
+        let start = std::time::Instant::now();
+        let index = RingIndex::new(&outer, up, 1e-3);
+        assert!(!index.hole_leaves(&hole, 1e-3, true));
+        assert!(hole.iter().all(|&p| index.inside(p)));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 }

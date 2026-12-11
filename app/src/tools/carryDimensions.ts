@@ -17,6 +17,7 @@
  * feature. Node-anchored dimensions are the kernel's own business.
  */
 import type { Scene as WasmScene } from '../wasm/loader'
+import { parseKernelErrorCode } from '../kernelErrors'
 import { applyAffineToPoint } from './transformMath'
 
 type V3 = [number, number, number]
@@ -129,22 +130,33 @@ function rotate(affine: ArrayLike<number>, v: V3): V3 {
 }
 
 /** Re-issue each planned dimension carried through `affine`. Call inside the
- *  gesture's history bracket, after the drawing has moved. */
+ *  gesture's history bracket, after the drawing has moved.
+ *
+ *  A carried update the kernel refuses (for example a dimension whose ends
+ *  would coincide, `DegenerateAnnotation`) leaves that dimension where it
+ *  was: the kernel changes nothing on Err, so the others still carry and the
+ *  gesture completes. No toast; the shape still moves. */
 export function applyDimensionCarry(
   wasmScene: WasmScene,
   carry: readonly CarriedDimension[],
   affine: ArrayLike<number>,
 ): void {
   for (const d of carry) {
-    const p = applyAffineToPoint(affine, [d.plane[0], d.plane[1], d.plane[2]])
-    const n = rotate(affine, [d.plane[3], d.plane[4], d.plane[5]])
-    wasmScene.update_linear_dimension(
-      d.id,
-      -1, 0n, new Float64Array(applyAffineToPoint(affine, d.a)),
-      -1, 0n, new Float64Array(applyAffineToPoint(affine, d.b)),
-      new Float64Array(rotate(affine, d.offset)),
-      new Float64Array([...p, ...n]),
-      d.textOverride,
-    )
+    try {
+      const p = applyAffineToPoint(affine, [d.plane[0], d.plane[1], d.plane[2]])
+      const n = rotate(affine, [d.plane[3], d.plane[4], d.plane[5]])
+      wasmScene.update_linear_dimension(
+        d.id,
+        -1, 0n, new Float64Array(applyAffineToPoint(affine, d.a)),
+        -1, 0n, new Float64Array(applyAffineToPoint(affine, d.b)),
+        new Float64Array(rotate(affine, d.offset)),
+        new Float64Array([...p, ...n]),
+        d.textOverride,
+      )
+    } catch (err) {
+      // A degenerate carried dimension stays where it was; anything else is
+      // a real failure and surfaces.
+      if (parseKernelErrorCode(err) !== 'DegenerateAnnotation') throw err
+    }
   }
 }

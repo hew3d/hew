@@ -878,3 +878,65 @@ fn a_scene_restores_the_view_style_it_captured() {
     assert_eq!(doc.scene(styled).unwrap().view_style, None);
     assert!(!doc.scene(styled).unwrap().props().display);
 }
+
+// ------------------------------------------- no storable camera, none held
+
+fn nan_eye_cam() -> CameraState {
+    let mut c = cam([5.0, 5.0, 5.0]);
+    c.eye = Point3::new(f64::NAN, 5.0, 5.0);
+    c
+}
+
+#[test]
+fn capture_of_unstorable_camera_with_none_held_stores_no_camera() {
+    let mut doc = Document::new();
+    assert!(doc.camera_state().is_none());
+    let sid = doc
+        .add_scene(None, SceneProps::ALL, Some(nan_eye_cam()), None, None)
+        .expect("a bad camera never refuses a capture");
+    assert_eq!(doc.scene(sid).unwrap().camera, None, "no invented camera");
+    assert_eq!(doc.camera_state(), None, "the document stays unset");
+}
+
+#[test]
+fn capture_of_unstorable_camera_with_held_camera_takes_held_fields() {
+    let mut doc = Document::new();
+    let held = cam([1.0, 2.0, 3.0]);
+    doc.set_camera_state(held);
+    let sid = doc
+        .add_scene(None, SceneProps::ALL, Some(nan_eye_cam()), None, None)
+        .unwrap();
+    let got = doc
+        .scene(sid)
+        .unwrap()
+        .camera
+        .expect("held camera fills in");
+    assert_eq!(got.eye, held.eye, "the bad field takes the held camera's");
+    assert_eq!(got.target, held.target);
+}
+
+#[test]
+fn set_camera_state_unstorable_on_empty_document_leaves_camera_unset() {
+    let mut doc = Document::new();
+    doc.set_camera_state(nan_eye_cam());
+    assert_eq!(doc.camera_state(), None);
+}
+
+#[test]
+fn a_scene_without_camera_saves_reloads_and_recalls_with_no_camera() {
+    let mut doc = Document::new();
+    let sid = doc
+        .add_scene(None, SceneProps::ALL, Some(nan_eye_cam()), None, None)
+        .unwrap();
+    assert_eq!(doc.scene(sid).unwrap().camera, None);
+
+    let bytes = doc.save();
+    let mut loaded = Document::load(&bytes).expect("reloads");
+    assert_eq!(loaded.save(), bytes, "reload equal");
+    assert_eq!(loaded.scene(sid).unwrap().camera, None);
+    assert_eq!(loaded.camera_state(), None);
+
+    let resolved = loaded.apply_scene(sid).expect("recall succeeds");
+    assert_eq!(resolved.camera, None, "the view stays where it is");
+    assert_eq!(loaded.camera_state(), None);
+}

@@ -11100,11 +11100,8 @@ impl Scene {
         let eye3 = triple(&eye, "eye")?;
         let target3 = triple(&target, "target")?;
         let up3 = triple(&up, "up")?;
-        if !(parallel_height.is_finite() && parallel_height > 0.0) {
-            return Err(ApiError(
-                "BadCamera: parallel_height must be a finite positive number".to_string(),
-            ));
-        }
+        // A height no view can span is not refused: the document stores the
+        // default height (`CameraState::usable`).
         self.doc.set_camera_state(kernel::CameraState {
             projection: kernel_projection,
             fov_deg,
@@ -18462,6 +18459,114 @@ mod tests {
             extrude["corr"].as_u64().unwrap() > 0,
             "the event carries the active gesture correlation id"
         );
+    }
+
+    /// A camera holding a non-finite number is ignored field by field: the
+    /// held one stands, and the saved file reopens.
+    #[test]
+    fn set_camera_state_holds_the_last_good_value_for_a_non_finite_one() {
+        let mut scene = Scene::new();
+        let ok = || -> Box<[f64]> { Box::new([0.0, 0.0, 1.0]) };
+        let bad = || -> Box<[f64]> { Box::new([f64::NAN, 0.0, 1.0]) };
+        // Nothing held yet: a bad field leaves the camera unset.
+        scene
+            .set_camera_state("perspective", f64::NAN, 1.0, bad(), ok(), ok())
+            .expect("not refused");
+        assert!(scene.camera_state().is_none());
+        scene
+            .set_camera_state("perspective", 35.0, 1.0, ok(), ok(), ok())
+            .expect("a good camera");
+        let held = scene.doc.camera_state();
+        assert!(held.is_some());
+        for (fov, eye, target, up) in [
+            (f64::NAN, ok(), ok(), ok()),
+            (35.0, bad(), ok(), ok()),
+            (35.0, ok(), bad(), ok()),
+            (35.0, ok(), ok(), bad()),
+        ] {
+            scene
+                .set_camera_state("perspective", fov, 1.0, eye, target, up)
+                .expect("not refused");
+            assert_eq!(scene.doc.camera_state(), held);
+        }
+        let mut reopened = Scene::new();
+        reopened
+            .load(&scene.save())
+            .expect("the saved file reopens");
+    }
+
+    /// A parallel height that is not finite is ignored, not refused: the
+    /// kernel stores the default height, the held view stands, and the saved
+    /// file reopens.
+    #[test]
+    fn set_camera_state_ignores_a_non_finite_parallel_height() {
+        let mut scene = Scene::new();
+        let v = |x: f64, y: f64, z: f64| -> Box<[f64]> { Box::new([x, y, z]) };
+        scene
+            .set_camera_state(
+                "parallel",
+                35.0,
+                2.0,
+                v(4.0, -6.0, 3.0),
+                v(0.0, 0.0, 0.0),
+                v(0.0, 0.0, 1.0),
+            )
+            .expect("a good camera");
+        let held = scene.doc.camera_state().expect("held");
+        for h in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            scene
+                .set_camera_state(
+                    "parallel",
+                    35.0,
+                    h,
+                    v(4.0, -6.0, 3.0),
+                    v(0.0, 0.0, 0.0),
+                    v(0.0, 0.0, 1.0),
+                )
+                .expect("not refused");
+            let now = scene.doc.camera_state().expect("held");
+            assert_eq!(
+                now.parallel_height,
+                kernel::CameraState::DEFAULT_PARALLEL_HEIGHT
+            );
+            assert_eq!(
+                (now.eye, now.target, now.up),
+                (held.eye, held.target, held.up)
+            );
+            let mut reopened = Scene::new();
+            reopened
+                .load(&scene.save())
+                .expect("the saved file reopens");
+        }
+    }
+
+    /// A texture tile size that is not two finite positive lengths is
+    /// stored as 1 m, so the palette keeps the texture and the saved file
+    /// reopens.
+    #[test]
+    fn add_texture_material_clamps_an_unusable_world_size() {
+        let png: &[u8] = &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+        let mut scene = Scene::new();
+        for (w, h) in [
+            (f64::NAN, 1.0),
+            (1.0, f64::INFINITY),
+            (f64::NEG_INFINITY, 1.0),
+            (0.0, 1.0),
+            (1.0, -0.5),
+        ] {
+            scene
+                .add_texture_material("Tex".to_string(), 255, 255, 255, 255, png, 0, w, h)
+                .expect("not refused");
+        }
+        scene
+            .add_texture_material("Tex".to_string(), 255, 255, 255, 255, png, 0, 0.5, 2.0)
+            .expect("a usable size is accepted");
+        assert_eq!(scene.material_ids().len(), 6);
+        let mut reopened = Scene::new();
+        reopened
+            .load(&scene.save())
+            .expect("the saved file reopens");
+        assert_eq!(reopened.material_ids().len(), 6);
     }
 
     /// A Scene mutation emits the post-op `kernel::cmd` event carrying the

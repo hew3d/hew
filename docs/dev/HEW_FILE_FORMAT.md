@@ -516,7 +516,12 @@ with any subset of them, or none, is perfectly ordinary.
   re-mint or renumber to "fix" the file (reject-not-repair). The mint
   counter itself is deliberately **not** serialized: a loader resumes
   minting at `max(all sids) + 1`, so ids of entities that never reached
-  the file (an undone creation, say) are simply never observed.
+  the file (an undone creation, say) are simply never observed. A
+  reader accepts any `u64` as a recorded `sid` (on an entity, a scene, or
+  a carried entry) and keeps it as recorded. Ids are minted one at a time
+  from zero, so a writer never records one above 2^53 − 1; when a file
+  does, the reader resumes minting past the largest recorded id at or
+  below 2^53 − 1 instead, and never mints any id the file records.
 - **`attrs` (v14)** is version-gated the usual single direction: a file
   declaring a version older than 14 that carries any `attrs` field is
   malformed for its own declared version and MUST be rejected. At v14+ the
@@ -779,6 +784,7 @@ In a container-34 file:
 | A guide or annotation entry of an unknown `kind` that no feature claims | Fatal error |
 | A geometry block whose tag no feature claims | Malformed |
 | A zip entry that neither the manifest nor a claim names | Ignored, and not written back |
+| Two zip entries whose names decode to the same claimed path | Malformed |
 
 A writer declares everything it adds. The first two rows exist so that a
 missing declaration loses no data.
@@ -1898,15 +1904,20 @@ one-flat-DTO convention as a guide's `"line"`/`"point"` shape:
 - **`"linear"`** — a straight dimension between two anchors, `a` and `b`
   (see `Anchor` below), with a placement `offset` (`[x,y,z]`, the drag-out
   vector from the `a`–`b` line to where the dimension line sits) and a
-  `plane` (`[nx,ny,nz,offset]`, the same plane-encoding convention a sketch
-  uses (), the plane the dimension and its extension lines are drawn in).
+  `plane` (`[nx,ny,nz,offset]`, the plane the dimension and its extension
+  lines are drawn in, encoded as a sketch plane is: `n . p = offset`, and
+  a writer stores a unit normal). A reader keeps a unit normal verbatim, so
+  a save and reopen never moves the plane; it renormalizes any other finite
+  non-zero normal (the offset scaled by the same factor); and it refuses a
+  zero or non-finite normal, or a non-finite offset, as malformed.
   Optional `text_override` replaces the app-computed measurement string.
 - **`"radial"`** — a radius/diameter dimension. `a` is the single anchor (the
   point on the measured circle/arc the leader points to). `radial_kind` is
   `"radius"` or `"diameter"` — a display choice only, it does not change
   `curve`. `curve` is the analytic circle/arc captured at creation:
-  `{center: [x,y,z], radius: (> 0), plane: [nx,ny,nz,offset]}`. `leader_dir`
-  is the leader line's direction from `a`. Optional `text_override` as
+  `{center: [x,y,z], radius: (> 0), plane: [nx,ny,nz,offset]}`, whose
+  `plane` is read by the rule above. `leader_dir` is the leader line's
+  direction from `a`. Optional `text_override` as
   above.
 - **`"leader"`** — free-form leader text. `a` is the anchor the leader
   points to, `offset` places the text relative to it, and `text` (required)
@@ -1977,6 +1988,13 @@ instances with no parent group. Combined with `groups[].members`, recursively
 expanding every `"group"` `NodeRef` from `roots` reaches every world-placed
 object and instance exactly once. Component-definition members () are
 reached only through an instance's `def`, never through `roots` or a group.
+
+A node is a member of at most one group, across all `groups[].members`,
+world and definition-owned alike, and no group reaches itself through
+member lists. A reader rejects a file that breaks either rule as
+malformed, except that a group listing the same node more than once (a
+defect of builds up to 1.3.0) is read as listing it once, in its first
+position.
 
 ### 4.10 Tags
 

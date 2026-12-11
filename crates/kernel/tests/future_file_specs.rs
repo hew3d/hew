@@ -829,6 +829,63 @@ fn d8_an_opaque_entry_sid_counts_for_the_next_sid_seat() {
     );
 }
 
+/// D8/D22. A carried opaque entry may hold any `u64` sid, including values
+/// at or above 2^53 and `u64::MAX`: the file loads, the entry's sid is kept
+/// on save, and no id minted after the load equals it.
+#[test]
+fn d22_a_carried_entry_at_the_top_of_the_sid_range_loads_and_never_collides() {
+    for recorded in [1u64 << 53, (1u64 << 53) + 7, u64::MAX - 1, u64::MAX] {
+        let mut base = Document::new();
+        ff::board(&mut base, 0.0);
+        let (kit, opaque) = Kit::from_saved(&base.save()).opaque_guide("future-guide");
+        let kit = kit.feature(Feature::new(
+            "future-keep-guide",
+            "keep",
+            &["guides#future-guide"],
+        ));
+        let bytes = kit.finish();
+        let text = manifest_text(&bytes)
+            .replace(&format!("\"sid\":{opaque}"), &format!("\"sid\":{recorded}"));
+        assert!(
+            text.contains(&format!("\"sid\":{recorded}")),
+            "precondition"
+        );
+        let bytes = raw::write_zip(
+            &raw::read_zip(&bytes)
+                .unwrap()
+                .into_iter()
+                .map(|(n, b)| {
+                    if n == "manifest.json" {
+                        (n, text.clone().into_bytes())
+                    } else {
+                        (n, b)
+                    }
+                })
+                .collect::<Vec<_>>(),
+        );
+        let mut doc = Document::load(&bytes)
+            .unwrap_or_else(|e| panic!("carried sid {recorded} must load as recorded: {e:?}"));
+        let a = ff::board(&mut doc, 8.0);
+        let b = ff::board(&mut doc, 16.0);
+        let minted = [
+            ff::sid(&doc, EntityRef::Object(a)),
+            ff::sid(&doc, EntityRef::Object(b)),
+        ];
+        assert_ne!(minted[0], minted[1], "carried sid {recorded}");
+        assert!(
+            !minted.contains(&recorded),
+            "carried sid {recorded}: minted {minted:?}"
+        );
+        let saved = doc.save();
+        assert!(
+            manifest_text(&saved).contains(&format!("\"sid\":{recorded}")),
+            "carried sid {recorded} is kept on save"
+        );
+        Document::load(&saved)
+            .unwrap_or_else(|e| panic!("carried sid {recorded}: the save must reopen: {e:?}"));
+    }
+}
+
 /// D8, D9. An opaque entry is carried whole; an unknown `kind` with no
 /// claim is an error, as today.
 #[test]
@@ -1621,6 +1678,73 @@ fn d13_editing_a_worn_materials_values_keeps_tied_data() {
     };
     loaded.set_material_alpha(mid, 100).expect("edit values");
     assert!(has_key(&scan(&loaded.save()), "objects", sid, "future_t"));
+}
+
+/// D13. A material's fingerprint covers its whole entry; only the texture
+/// and PBR map paths are swapped for a hash of the image bytes. An
+/// attribute that happens to be keyed `asset` (at the top of a namespace,
+/// or inside a map value) is ordinary entry content: editing it is an edit
+/// of the material, exactly like editing an attribute under any other key.
+#[test]
+fn d13_a_material_attribute_keyed_asset_is_part_of_the_fingerprint() {
+    use kernel::{AttrTarget, AttrValue};
+    use std::collections::BTreeMap;
+
+    let text = |s: &str| AttrValue::Text(s.into());
+    let nested = |s: &str| AttrValue::Map(BTreeMap::from([("asset".to_string(), text(s))]));
+    // (attribute key, value written to the file, value after the edit)
+    let cases: [(&str, AttrValue, AttrValue); 3] = [
+        ("other", text("old"), text("changed")),
+        ("asset", text("old"), text("changed")),
+        ("wrapped", nested("old"), nested("changed")),
+    ];
+    for (key, before, after) in cases {
+        let mut plain = Document::new();
+        let m = plain.add_material(kernel::Material::solid(
+            "Paint",
+            kernel::Rgba8::rgb(1, 2, 3),
+        ));
+        plain
+            .attr_set(
+                AttrTarget::Entity(EntityRef::Material(m)),
+                "ext",
+                key,
+                before,
+            )
+            .expect("set attribute");
+        let ms = ff::sid(&plain, EntityRef::Material(m));
+        let kit = Kit::from_saved(&plain.save());
+        let i = kit.index_of("materials", ms);
+        let bytes = kit
+            .feature(Feature::new("future-t", "tied", &["materials.future_t"]))
+            .entry_key("materials", i, "future_t", "1")
+            .finish();
+        let mut doc = Document::load(&bytes).expect("loads");
+        assert!(
+            has_key(&scan(&doc.save()), "materials", ms, "future_t"),
+            "{key}: an unedited material keeps its tied data"
+        );
+        let mid = match ff::entity_by_sid(&doc, ms) {
+            Some(EntityRef::Material(m)) => m,
+            _ => panic!("material"),
+        };
+        doc.attr_set(
+            AttrTarget::Entity(EntityRef::Material(mid)),
+            "ext",
+            key,
+            after,
+        )
+        .expect("edit attribute");
+        assert_eq!(
+            facts(&mut doc).touched,
+            1,
+            "{key}: editing a material attribute touches the material"
+        );
+        assert!(
+            !has_key(&scan(&doc.save()), "materials", ms, "future_t"),
+            "{key}: editing a material attribute drops its tied data"
+        );
+    }
 }
 
 /// D13. A group's fingerprint is its member list, not its members'
@@ -3620,4 +3744,52 @@ fn d9_a_shadowed_duplicate_member_is_not_newer_data() {
     assert_eq!(scan(&saved).container, 33);
     assert!(!manifest_text(&saved).contains("\"a\": 1"));
     let _ = facts(&mut loaded);
+}
+
+/// D9/D12. Two claimed zip entries whose raw names differ but decode to
+/// the same path (a UTF-8 "é" and an unflagged CP437 0x82) cannot both be
+/// written back: a zip holds one entry per name. The approved ruling is
+/// that such a file is refused at load with a typed malformed-manifest
+/// error; loading it is a defect.
+#[test]
+fn claimed_zip_entries_decoding_to_one_path_are_refused_at_load() {
+    let mut plain = Document::new();
+    ff::board(&mut plain, 0.1);
+    let mut bytes = Kit::from_saved(&plain.save())
+        .feature(Feature::new("future-zip", "keep", &["entry:future-zip/"]))
+        .zip_entry("future-zip/\u{e9}", b"utf8 entry")
+        .zip_entry("future-zip/@", b"cp437 entry")
+        .finish();
+    // The ASCII name carries no UTF-8 flag; turn its '@' into 0x82 (CP437
+    // 'é') in the local header and the central directory. Entries are
+    // stored, so the CRC covers the data only and stays valid.
+    let needle = b"future-zip/@";
+    let hits: Vec<usize> = (0..=bytes.len() - needle.len())
+        .filter(|&i| &bytes[i..i + needle.len()] == needle)
+        .collect();
+    assert_eq!(hits.len(), 2, "one local header and one central record");
+    for i in hits {
+        bytes[i + needle.len() - 1] = 0x82;
+    }
+    {
+        let zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes[..])).expect("zip opens");
+        let decoded: Vec<String> = zip
+            .file_names()
+            .filter_map(|n| n.ok().map(|n| n.into_owned()))
+            .filter(|n| n.starts_with("future-zip/"))
+            .collect();
+        assert_eq!(
+            decoded,
+            vec!["future-zip/\u{e9}".to_string(); 2],
+            "precondition: two entries, one decoded name"
+        );
+    }
+
+    assert!(
+        matches!(
+            Document::load(&bytes),
+            Err(LoadError::MalformedManifest { .. })
+        ),
+        "two entries decoding to one claimed path must be refused as a malformed manifest"
+    );
 }

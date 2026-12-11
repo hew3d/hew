@@ -334,3 +334,145 @@ fn duplicate_tag_paths_are_rejected() {
     let err = Document::load(&broken).expect_err("duplicate tag path must refuse");
     assert!(matches!(err, LoadError::MalformedManifest { .. }));
 }
+
+/// Every stable id in `doc`, tombstones included, must be distinct.
+fn assert_sids_unique(doc: &Document, context: &str) {
+    let mut seen = std::collections::BTreeMap::new();
+    for (e, s) in doc.sids() {
+        if let Some(prev) = seen.insert(s, format!("{e:?}")) {
+            panic!("{context}: sid {s} is shared by {prev} and {e:?}");
+        }
+    }
+    for s in doc.scenes() {
+        if let Some(prev) = seen.get(&s.sid) {
+            panic!(
+                "{context}: sid {} is shared by {prev} and scene '{}'",
+                s.sid, s.name
+            );
+        }
+    }
+}
+
+/// A file whose recorded ids sit at the top of the `u64` range loads (any
+/// `u64` is read as recorded), and every id minted after the load is fresh
+/// and the document's own save reopens. A refusal is not an accepted
+/// outcome.
+fn top_of_range_file_never_mints_a_duplicate(bytes: &[u8], case: &str) {
+    let mut doc = Document::load(bytes)
+        .unwrap_or_else(|e| panic!("{case}: any u64 sid must load as recorded, got {e:?}"));
+    // A sketch and an extrusion mint at least two fresh ids.
+    build_box(&mut doc, 20.0);
+    build_box(&mut doc, 22.0);
+    assert_sids_unique(&doc, case);
+    Document::load(&doc.save())
+        .unwrap_or_else(|e| panic!("{case}: the document's own save must reopen: {e:?}"));
+}
+
+#[test]
+fn an_object_sid_at_u64_max_never_leads_to_a_duplicate_sid() {
+    let bytes = representative_doc().save();
+    let file = patch_manifest(&bytes, |m| {
+        m["objects"][0]["sid"] = serde_json::json!(u64::MAX)
+    });
+    top_of_range_file_never_mints_a_duplicate(&file, "object sid u64::MAX");
+}
+
+/// One below the top: the first mint takes `u64::MAX`, and the counter has
+/// nowhere left to go for the second.
+#[test]
+fn an_object_sid_just_below_u64_max_never_leads_to_a_duplicate_sid() {
+    let bytes = representative_doc().save();
+    let file = patch_manifest(&bytes, |m| {
+        m["objects"][0]["sid"] = serde_json::json!(u64::MAX - 1)
+    });
+    top_of_range_file_never_mints_a_duplicate(&file, "object sid u64::MAX - 1");
+}
+
+/// Scene ids share the entity counter (`Document::load` re-seats it past
+/// them separately), so a scene at the top of the range is the same hazard.
+#[test]
+fn a_scene_sid_at_u64_max_never_leads_to_a_duplicate_sid() {
+    let mut doc = representative_doc();
+    doc.add_scene(None, kernel::SceneProps::ALL, None, None, None)
+        .expect("scene");
+    let bytes = doc.save();
+    let file = patch_manifest(&bytes, |m| {
+        m["scenes"][0]["sid"] = serde_json::json!(u64::MAX)
+    });
+    top_of_range_file_never_mints_a_duplicate(&file, "scene sid u64::MAX");
+}
+
+/// A file recording ids at the top of the `u64` range loads (the
+/// component-wrapper spec in `insert_definition` depends on it), keeps
+/// every recorded id as written (reject-not-repair: never renumber), never
+/// mints an id the document already holds, and saves a file that reopens
+/// with the same ids.
+fn top_of_range_file_loads_and_mints_only_fresh_ids(bytes: &[u8], recorded: u64, case: &str) {
+    let mut doc = Document::load(bytes)
+        .unwrap_or_else(|e| panic!("{case}: a top-of-range id must load, got {e:?}"));
+    let holds_recorded = |d: &Document| {
+        d.sids().any(|(_, s)| s == recorded) || d.scenes().iter().any(|s| s.sid == recorded)
+    };
+    assert!(
+        holds_recorded(&doc),
+        "{case}: the recorded id {recorded} is kept"
+    );
+    build_box(&mut doc, 20.0);
+    build_box(&mut doc, 22.0);
+    doc.add_scene(None, kernel::SceneProps::ALL, None, None, None)
+        .unwrap_or_else(|e| panic!("{case}: a scene mints after the load: {e:?}"));
+    assert_sids_unique(&doc, case);
+    let reopened = Document::load(&doc.save())
+        .unwrap_or_else(|e| panic!("{case}: the document's own save must reopen: {e:?}"));
+    assert!(
+        holds_recorded(&reopened),
+        "{case}: the recorded id {recorded} survives a save"
+    );
+    let before: std::collections::BTreeSet<u64> = doc.sids().map(|(_, s)| s).collect();
+    let after: std::collections::BTreeSet<u64> = reopened.sids().map(|(_, s)| s).collect();
+    assert!(
+        after.is_subset(&before),
+        "{case}: a reopened id was never in the saved document"
+    );
+    let again = Document::load(&reopened.save())
+        .unwrap_or_else(|e| panic!("{case}: the reopened save must reopen: {e:?}"));
+    let again_ids: std::collections::BTreeSet<u64> = again.sids().map(|(_, s)| s).collect();
+    assert_eq!(
+        after, again_ids,
+        "{case}: the id set is stable across a second save"
+    );
+    // Minting goes on working after the reopen as well.
+    let mut reopened = reopened;
+    build_box(&mut reopened, 24.0);
+    assert_sids_unique(&reopened, case);
+    Document::load(&reopened.save())
+        .unwrap_or_else(|e| panic!("{case}: the second save must reopen: {e:?}"));
+}
+
+#[test]
+fn a_file_recording_top_of_range_sids_loads_and_mints_only_fresh_ids() {
+    let bytes = representative_doc().save();
+    for (case, recorded) in [
+        ("object sid u64::MAX", u64::MAX),
+        ("object sid u64::MAX - 1", u64::MAX - 1),
+        ("object sid 2^53", 1u64 << 53),
+    ] {
+        let file = patch_manifest(&bytes, |m| {
+            m["objects"][0]["sid"] = serde_json::json!(recorded)
+        });
+        top_of_range_file_loads_and_mints_only_fresh_ids(&file, recorded, case);
+    }
+    let file = patch_manifest(&bytes, |m| {
+        m["components"][0]["sid"] = serde_json::json!(u64::MAX)
+    });
+    top_of_range_file_loads_and_mints_only_fresh_ids(&file, u64::MAX, "component sid u64::MAX");
+
+    let mut with_scene = representative_doc();
+    with_scene
+        .add_scene(None, kernel::SceneProps::ALL, None, None, None)
+        .expect("scene");
+    let file = patch_manifest(&with_scene.save(), |m| {
+        m["scenes"][0]["sid"] = serde_json::json!(u64::MAX)
+    });
+    top_of_range_file_loads_and_mints_only_fresh_ids(&file, u64::MAX, "scene sid u64::MAX");
+}

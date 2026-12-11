@@ -341,6 +341,14 @@ pub const MAX_COMPONENT_DEPTH: usize = 64;
 /// production model observed (a full theater expands to ~1,500).
 pub const MAX_EXPANDED_PLACEMENTS: usize = 1_000_000;
 
+/// The largest stable id the minting counter is seated past (2^53 - 1, the
+/// largest integer JavaScript holds exactly). Ids are minted one at a time
+/// from zero, so no writer comes near it. A file may still record a larger
+/// id: load keeps it as written and holds it aside so no mint ever reuses
+/// it, rather than seating the counter at the top of the range where it
+/// would have no room left (docs/dev/HEW_FILE_FORMAT.md §4.2).
+const MAX_RECORDED_SID: u64 = (1 << 53) - 1;
+
 impl ObjectRecord {
     /// The containing merge group, or `None` (top level, or a definition member
     /// — which has no tree parent).
@@ -5171,6 +5179,12 @@ pub struct Document {
     /// counter-rollback bookkeeping (an undone creation's id simply never
     /// reached the file).
     next_sid: u64,
+    /// Recorded stable ids above [`MAX_RECORDED_SID`] (entities', scenes'
+    /// and opaque entries'), which `next_sid` is not seated past.
+    /// [`Document::mint_sid`] skips every one, so a mint never reuses an id
+    /// a loaded file recorded. Filled by load only and never shrunk: a
+    /// retired id stays retired.
+    held_high_sids: BTreeSet<u64>,
     /// Attribute dictionaries (docs/agents/HEW_API.md §8; manifest v14+):
     /// namespaced client data per entity plus the document's own, stored
     /// and round-tripped, never interpreted. Keyed by [`AttrTarget`];
@@ -5343,10 +5357,31 @@ impl Document {
     /// Mints the next stable id. Monotonic for the document's in-memory
     /// lifetime; see the `next_sid` field for why it is never serialized.
     pub(crate) fn mint_sid(&mut self) -> u64 {
-        let sid = self.next_sid;
-        // Saturating: a loaded file may carry a sid at the top of the range.
-        self.next_sid = self.next_sid.saturating_add(1);
-        sid
+        loop {
+            let sid = self.next_sid;
+            // Unreachable in practice: the counter is seated at or below
+            // 2^53 and advances by one per mint.
+            self.next_sid = self
+                .next_sid
+                .checked_add(1)
+                .expect("stable id space exhausted");
+            if !self.held_high_sids.contains(&sid) {
+                return sid;
+            }
+        }
+    }
+
+    /// Load-path counter seat for a batch of recorded stable ids: an id at
+    /// or below [`MAX_RECORDED_SID`] moves `next_sid` past it; a larger one
+    /// is kept as recorded and held aside for [`Document::mint_sid`] to skip.
+    fn seat_sid_counter(&mut self, recorded: impl IntoIterator<Item = u64>) {
+        for sid in recorded {
+            if sid > MAX_RECORDED_SID {
+                self.held_high_sids.insert(sid);
+            } else {
+                self.next_sid = self.next_sid.max(sid + 1);
+            }
+        }
     }
 
     /// Load-path sid assignment: a v14+ manifest supplies the recorded id;
@@ -5416,7 +5451,14 @@ impl Document {
         id
     }
 
+    /// The one place a material enters the palette from outside a saved
+    /// file. A texture tile size component that is not a finite positive
+    /// length (a file holding it would not reopen, or would divide a UV
+    /// by it) is stored as 1 m, the size an imported texture without one
+    /// has always taken. `Document::load` inserts directly, so a file that
+    /// already holds a zero size loads as it was written.
     fn insert_material_record(&mut self, material: Material) -> MaterialId {
+        let material = clamp_material_world_size(material);
         let id = self.materials.insert(material);
         let sid = self.mint_sid();
         self.sids.insert(EntityRef::Material(id), sid);
@@ -6816,13 +6858,34 @@ impl Document {
         // Patch group members and set up parent pointers.
         for (i, member_dtos) in raw.groups.iter().enumerate() {
             let gid = grp_ids[i];
-            let members: Vec<NodeId> = member_dtos
+            let mut members: Vec<NodeId> = member_dtos
                 .iter()
                 .map(resolve_node)
                 .collect::<Result<_, _>>()?;
+            // Builds up to 1.3.0 could write a group that lists one member
+            // more than once. Read it as listed once, in its first
+            // position.
+            {
+                let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+                members.retain(|m| seen.insert(*m));
+            }
             doc.groups[gid].members = members.clone();
-            // Set child → parent pointers.
+            // Set child → parent pointers. The writer emits a forest, so a
+            // node listed by two different groups has no single parent and
+            // the file is refused rather than repaired.
             for m in &members {
+                let has_parent = match m {
+                    NodeId::Object(oid) => doc.objects[*oid].group_parent().is_some(),
+                    NodeId::Group(child_gid) => doc.groups[*child_gid].parent.is_some(),
+                    NodeId::Instance(iid) => doc.instances[*iid].parent.is_some(),
+                };
+                if has_parent {
+                    return Err(LoadError::MalformedManifest {
+                        what: format!(
+                            "group dense id {i} lists a node another group already lists"
+                        ),
+                    });
+                }
                 match m {
                     NodeId::Object(oid) => {
                         doc.objects[*oid].owner = match doc.objects[*oid].owner {
@@ -6837,6 +6900,31 @@ impl Document {
                         doc.instances[*iid].parent = Some(gid);
                     }
                 }
+            }
+        }
+        // With one parent per node, a group no parentless group reaches
+        // sits on a cycle (a group listing itself, or a ring of groups).
+        {
+            let mut reached: BTreeSet<GroupId> = BTreeSet::new();
+            let mut stack: Vec<GroupId> = grp_ids
+                .iter()
+                .copied()
+                .filter(|&g| doc.groups[g].parent.is_none())
+                .collect();
+            while let Some(g) = stack.pop() {
+                if !reached.insert(g) {
+                    continue;
+                }
+                for m in &doc.groups[g].members {
+                    if let NodeId::Group(child) = m {
+                        stack.push(*child);
+                    }
+                }
+            }
+            if let Some(gi) = grp_ids.iter().position(|g| !reached.contains(g)) {
+                return Err(LoadError::MalformedManifest {
+                    what: format!("group dense id {gi} is part of a group cycle"),
+                });
             }
         }
 
@@ -6993,12 +7081,28 @@ impl Document {
                 }
             }
             // The definition graph must be a DAG: a def-owned instance
-            // whose definition reaches back to its owner is a cycle.
+            // whose definition reaches back to its owner is a cycle. One
+            // pass over the graph labels its strongly connected
+            // components: when the owner's subtree places the definition
+            // (an edge owner -> def), the definition reaches the owner
+            // exactly when the two share a component. Walking the graph
+            // once per instance instead costs the product of their counts.
+            let (scc, children) = doc.def_strong_components();
             for (ii, owner) in derived_inst_owner.iter().enumerate() {
                 if let Some(ci) = owner {
                     let owner_cid = comp_ids[*ci as usize];
                     let inner_def = doc.instances[inst_ids[ii]].def;
-                    if inner_def == owner_cid || doc.def_reaches(inner_def, owner_cid) {
+                    let reaches = if children
+                        .get(&owner_cid)
+                        .is_some_and(|c| c.binary_search(&inner_def).is_ok())
+                    {
+                        scc.get(&inner_def) == scc.get(&owner_cid)
+                    } else {
+                        // Not among the children the walk found (it is
+                        // step-capped): ask the walk directly.
+                        doc.def_reaches(inner_def, owner_cid)
+                    };
+                    if inner_def == owner_cid || reaches {
                         return Err(LoadError::MalformedManifest {
                             what: format!("instance dense id {ii} creates a component cycle"),
                         });
@@ -7241,26 +7345,21 @@ impl Document {
         // other entity's, so theirs are minted past the maximum in use —
         // scenes' included, which share the counter — never at 0, 1, 2…
         // where recorded ids already sit.
-        let past = doc
+        let recorded: Vec<u64> = doc
             .sids
             .values()
             .copied()
             .chain(raw.scenes.iter().map(|s| s.sid))
-            .max()
-            .map_or(0, |m| m.saturating_add(1));
-        doc.next_sid = doc.next_sid.max(past);
+            .collect();
+        doc.seat_sid_counter(recorded);
         for (i, &aid) in annotation_ids.iter().enumerate() {
             doc.restore_sid(
                 EntityRef::Annotation(aid),
                 raw.annotation_sids.get(i).copied(),
             );
         }
-        doc.next_sid = doc
-            .sids
-            .values()
-            .max()
-            .map_or(0, |m| m.saturating_add(1))
-            .max(doc.next_sid);
+        let recorded: Vec<u64> = doc.sids.values().copied().collect();
+        doc.seat_sid_counter(recorded);
 
         // ── Attribute dictionaries (manifest v14+, docs/agents/HEW_API.md §8) ────
         // Decode already validated shapes and values; only non-empty dicts
@@ -7407,9 +7506,8 @@ impl Document {
             }
             doc.scenes = raw.scenes;
             // Scene sids share the entity counter; re-seat it past them too.
-            if let Some(max) = doc.scenes.iter().map(|s| s.sid).max() {
-                doc.next_sid = doc.next_sid.max(max.saturating_add(1));
-            }
+            let recorded: Vec<u64> = doc.scenes.iter().map(|s| s.sid).collect();
+            doc.seat_sid_counter(recorded);
         }
 
         // ── Carried data (future-proof-files D8, D13, D14) ────────────────
@@ -7429,9 +7527,7 @@ impl Document {
                     ),
                 });
             }
-            if let Some(&max) = table.opaque_sids().iter().max() {
-                doc.next_sid = doc.next_sid.max(max.saturating_add(1));
-            }
+            doc.seat_sid_counter(table.opaque_sids().iter().copied());
             if !table.is_empty() {
                 doc.carry = std::sync::Arc::new(table);
                 doc.take_load_fingerprints();
@@ -7484,7 +7580,7 @@ impl Document {
         recipe: crate::import::ImportSceneRecipe,
         keys: &BTreeMap<u64, Vec<NodeId>>,
         placements: &[(ObjectId, Transform)],
-    ) -> Option<u64> {
+    ) -> Result<u64, DocumentError> {
         use crate::scenes::SceneProps;
         let base = if recipe.name.trim().is_empty() {
             "Scene".to_string()
@@ -7509,9 +7605,7 @@ impl Document {
         let camera = recipe
             .camera
             .map(|c| self.camera_retargeted_to_model(c, placements));
-        let Ok(sid) = self.add_scene(Some(name), props, camera, recipe.display, None) else {
-            return None;
-        };
+        let sid = self.add_scene(Some(name), props, camera, recipe.display, None)?;
         // The scene's own look is the recipe's, not the document's at this
         // moment (`add_scene` captured the latter).
         if let Some(scene) = self.scenes.iter_mut().find(|s| s.sid == sid) {
@@ -7544,7 +7638,7 @@ impl Document {
                 scene.section = Some(section);
             }
         }
-        Some(sid)
+        Ok(sid)
     }
 
     // -------------------------------------------------------------- ingest
@@ -7600,6 +7694,8 @@ impl Document {
         let extra = scene.extra;
 
         // ── 1. Insert materials → build dense→MaterialId map ──────────────
+        // (A texture tile size that is not two finite positive lengths
+        // is stored as 1 m; see `insert_material_record`.)
         let mat_ids: Vec<MaterialId> = scene
             .materials
             .into_iter()
@@ -7786,13 +7882,48 @@ impl Document {
             }
         }
 
+        // A guide, sketch or annotation tag path that is empty, or has an
+        // empty or whitespace-only segment (the loader refuses the first
+        // two, and `rename_tag` all three), is dropped and reported, the
+        // entity kept. Each report line names the entity by its index in
+        // the import list and quotes the dropped path.
+        let usable_tags =
+            |tags: Vec<Vec<String>>, owner: &str, index: usize, skipped: &mut Vec<SkippedMesh>| {
+                let (kept, bad): (Vec<_>, Vec<_>) = tags
+                    .into_iter()
+                    .partition(|t| !t.is_empty() && t.iter().all(|seg| !seg.trim().is_empty()));
+                for path in bad {
+                    skipped.push(SkippedMesh {
+                        name: format!("{owner} {} tag", index + 1),
+                        reason: format!(
+                            "tag path [{}] is empty or has an empty or blank segment",
+                            path.iter()
+                                .map(|seg| format!("{seg:?}"))
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        ),
+                    });
+                }
+                kept
+            };
+
+        // An object's own tags get the same screen; the object is kept.
+        for (i, &o) in all_objects.iter().enumerate() {
+            let tags = std::mem::take(&mut self.objects[o].tags);
+            let owner = match self.objects[o].name.as_deref() {
+                Some(n) if !n.is_empty() => n.to_string(),
+                _ => "object".to_string(),
+            };
+            self.objects[o].tags = usable_tags(tags, &owner, i, &mut skipped);
+        }
+
         // ── 4. Construction guides ─────────────────────────────────
         // Inserted directly (not via add_guide_line/point, which would push
         // their own undo steps): the guides belong to the single Imported
         // action below. Degenerate inputs are skipped and reported, never
         // fixed up (DEVELOPMENT.md rule 4).
         let mut all_guides: Vec<GuideId> = Vec::new();
-        for g in guides {
+        for (gi, g) in guides.into_iter().enumerate() {
             match g {
                 crate::import::ImportGuide::Line {
                     origin,
@@ -7814,7 +7945,7 @@ impl Document {
                                 },
                                 dash,
                                 hidden: false,
-                                tags,
+                                tags: usable_tags(tags, "construction guide", gi, &mut skipped),
                             }));
                         }
                         _ => skipped.push(SkippedMesh {
@@ -7831,7 +7962,7 @@ impl Document {
                             guide: Guide::Point { position },
                             dash: GuideDash::default(),
                             hidden: false,
-                            tags,
+                            tags: usable_tags(tags, "construction guide", gi, &mut skipped),
                         }));
                     } else {
                         skipped.push(SkippedMesh {
@@ -7848,8 +7979,12 @@ impl Document {
         // already exists keeps its current hidden flag — an import must not
         // flip visibility the user already chose.
         let mut tags_added: Vec<(Vec<String>, bool)> = Vec::new();
-        for t in tags {
-            if !t.path.is_empty() && !self.tag_meta.contains_key(&t.path) {
+        for (ti, t) in tags.into_iter().enumerate() {
+            // A blank or empty path is dropped and reported, as for entities.
+            if usable_tags(vec![t.path.clone()], "declared", ti, &mut skipped).is_empty() {
+                continue;
+            }
+            if !self.tag_meta.contains_key(&t.path) {
                 self.register_tag(t.path.clone(), t.hidden);
                 tags_added.push((t.path, t.hidden));
             }
@@ -7866,13 +8001,22 @@ impl Document {
         let placements = self.shown_placements();
         if was_empty {
             if let Some(cam) = camera {
-                self.set_camera_state(self.camera_retargeted_to_model(cam, &placements));
+                let cam = self.camera_retargeted_to_model(cam, &placements);
+                if let Some(c) = self.storable_camera(cam) {
+                    self.set_camera_state(c);
+                }
             }
             if let Some(style) = view_style {
                 self.view_style = Some(style);
             }
             if let Some(section) = section {
-                self.section_plane = Some(section);
+                match crate::scenes::validate_section_plane(&section) {
+                    Ok(()) => self.section_plane = Some(section),
+                    Err(e) => skipped.push(SkippedMesh {
+                        name: "section plane".into(),
+                        reason: e.to_string(),
+                    }),
+                }
             }
             if let Some(geo) = geo.filter(|g| g.validate().is_ok()) {
                 self.geo = Some(geo);
@@ -7926,10 +8070,11 @@ impl Document {
                     if let Some(g) = group {
                         self.group_sketches.insert(id, g);
                     }
-                    // Tags ride as given: an import declares the ones it
-                    // uses (`ImportScene::tags`).
-                    if !recipe.tags.is_empty() {
-                        self.sketch_tags.insert(id, recipe.tags.clone());
+                    // Usable tags ride as given: an import declares the
+                    // ones it uses (`ImportScene::tags`).
+                    let tags = usable_tags(recipe.tags.clone(), "sketch", i, &mut skipped);
+                    if !tags.is_empty() {
+                        self.sketch_tags.insert(id, tags);
                     }
                     all_sketches.push(id);
                     sketch_ids.push(Some(id));
@@ -7954,10 +8099,17 @@ impl Document {
         for (ai, a) in extra.annotations.into_iter().enumerate() {
             let finite_anchor = |x: &Anchor| x.node.is_none() && point_is_finite(x.point);
             let ok = match &a {
-                Annotation::LinearDimension { a, b, offset, .. } => {
+                Annotation::LinearDimension {
+                    a,
+                    b,
+                    offset,
+                    plane,
+                    ..
+                } => {
                     finite_anchor(a)
                         && finite_anchor(b)
                         && vec_is_finite(*offset)
+                        && plane.offset().is_finite()
                         && (a.point - b.point).length() > tol::POINT_MERGE
                 }
                 Annotation::LeaderText { anchor, offset, .. } => {
@@ -7972,14 +8124,16 @@ impl Document {
                     finite_anchor(anchor)
                         && vec_is_finite(*leader_dir)
                         && point_is_finite(curve.center)
+                        && curve.plane.offset().is_finite()
                         && curve.radius.is_finite()
                         && curve.radius > tol::POINT_MERGE
                 }
             };
             if ok {
-                // Tags ride as given: an import declares the ones it uses
-                // (`ImportScene::tags`).
+                // Usable tags ride as given: an import declares the ones it
+                // uses (`ImportScene::tags`).
                 let tags = extra.annotation_tags.get(ai).cloned().unwrap_or_default();
+                let tags = usable_tags(tags, "annotation", ai, &mut skipped);
                 let id = self.insert_annotation_record(AnnotationRecord {
                     annotation: a,
                     hidden: false,
@@ -8035,7 +8189,11 @@ impl Document {
             // refused here too (its whole namespace, typed in `skipped`).
             let mut valid = crate::attr::AttrDict::new();
             for (ns, entries) in dict {
-                if !ns.is_empty() && entries.values().all(|v| v.validate().is_ok()) {
+                if !ns.is_empty()
+                    && entries
+                        .iter()
+                        .all(|(k, v)| !k.is_empty() && v.validate().is_ok())
+                {
                     valid.insert(ns, entries);
                 } else {
                     skipped.push(SkippedMesh {
@@ -8065,7 +8223,29 @@ impl Document {
 
         let scene_sids: Vec<Option<u64>> = scenes
             .into_iter()
-            .map(|recipe| self.ingest_scene(recipe, &keys, &placements))
+            .map(|mut recipe| {
+                let name = recipe.name.clone();
+                // A captured cut the document would refuse
+                // (`set_section_plane`'s rule, which the loader re-checks)
+                // is left uncaptured and reported; the scene keeps the rest.
+                if let Some(Some(p)) = &recipe.section
+                    && let Err(e) = crate::scenes::validate_section_plane(p)
+                {
+                    recipe.section = None;
+                    skipped.push(SkippedMesh {
+                        name: format!("scene '{name}' section plane"),
+                        reason: e.to_string(),
+                    });
+                }
+                self.ingest_scene(recipe, &keys, &placements)
+                    .map_err(|e| {
+                        skipped.push(SkippedMesh {
+                            name: format!("scene '{name}'"),
+                            reason: e.to_string(),
+                        });
+                    })
+                    .ok()
+            })
             .collect();
 
         // ── 5. Push action + clear redo ───────────────────────────────────
@@ -8140,6 +8320,79 @@ impl Document {
             }
         }
         false
+    }
+
+    /// The strongly connected components of the definition graph (edges
+    /// as [`Document::def_child_defs`] finds them), as a component label
+    /// per definition, with each definition's children sorted and
+    /// deduplicated. Two definitions share a label exactly when each
+    /// reaches the other. Iterative Tarjan: linear in the graph, no
+    /// recursion.
+    #[allow(clippy::type_complexity)]
+    fn def_strong_components(
+        &self,
+    ) -> (
+        BTreeMap<ComponentId, usize>,
+        BTreeMap<ComponentId, Vec<ComponentId>>,
+    ) {
+        let mut children: BTreeMap<ComponentId, Vec<ComponentId>> = BTreeMap::new();
+        for cid in self.components.keys() {
+            let mut c = self.def_child_defs(cid);
+            c.sort_unstable();
+            c.dedup();
+            children.insert(cid, c);
+        }
+        let mut order: BTreeMap<ComponentId, usize> = BTreeMap::new();
+        let mut low: BTreeMap<ComponentId, usize> = BTreeMap::new();
+        let mut on_stack: BTreeSet<ComponentId> = BTreeSet::new();
+        let mut stack: Vec<ComponentId> = Vec::new();
+        let mut label: BTreeMap<ComponentId, usize> = BTreeMap::new();
+        let mut labels = 0usize;
+        let none: Vec<ComponentId> = Vec::new();
+        for root in children.keys().copied() {
+            if order.contains_key(&root) {
+                continue;
+            }
+            let mut calls: Vec<(ComponentId, usize)> = vec![(root, 0)];
+            order.insert(root, order.len());
+            low.insert(root, order[&root]);
+            stack.push(root);
+            on_stack.insert(root);
+            while let Some(&(v, pos)) = calls.last() {
+                let kids = children.get(&v).unwrap_or(&none);
+                if let Some(&w) = kids.get(pos) {
+                    calls.last_mut().expect("non-empty").1 += 1;
+                    if !order.contains_key(&w) {
+                        let n = order.len();
+                        order.insert(w, n);
+                        low.insert(w, n);
+                        stack.push(w);
+                        on_stack.insert(w);
+                        calls.push((w, 0));
+                    } else if on_stack.contains(&w) {
+                        let lw = order[&w].min(low[&v]);
+                        low.insert(v, lw);
+                    }
+                    continue;
+                }
+                calls.pop();
+                if let Some(&(u, _)) = calls.last() {
+                    let lu = low[&u].min(low[&v]);
+                    low.insert(u, lu);
+                }
+                if low[&v] == order[&v] {
+                    while let Some(w) = stack.pop() {
+                        on_stack.remove(&w);
+                        label.insert(w, labels);
+                        if w == v {
+                            break;
+                        }
+                    }
+                    labels += 1;
+                }
+            }
+        }
+        (label, children)
     }
 
     /// The definitions directly placed by `def`'s OWN subtree: one entry
@@ -8591,6 +8844,113 @@ impl Document {
         self.expand_def_core_with(def, base, out, shown, None);
     }
 
+    /// The definitions `d`'s live member instances place, reached through
+    /// its live member groups: the nested-definition edges both expansions
+    /// walk for a closed definition. Hidden records are left out, as both
+    /// walks leave them out.
+    fn def_member_instance_defs(&self, d: ComponentId) -> Vec<ComponentId> {
+        let mut out = Vec::new();
+        let Some(c) = self.components.get(d).filter(|c| !c.hidden) else {
+            return out;
+        };
+        let mut nodes: Vec<NodeId> = c.members.clone();
+        while let Some(node) = nodes.pop() {
+            match node {
+                NodeId::Object(_) => {}
+                NodeId::Group(gid) => {
+                    if let Some(g) = self.groups.get(gid).filter(|r| !r.hidden) {
+                        nodes.extend(g.members.iter().copied());
+                    }
+                }
+                NodeId::Instance(iid) => {
+                    if let Some(rec) = self.instances.get(iid).filter(|r| !r.hidden) {
+                        out.push(rec.def);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether expanding `root` can emit anything: `direct(d)` says whether
+    /// a definition emits at its own level, and a definition also emits
+    /// when any definition its member instances place does. Memoized in
+    /// `memo` across calls of one expansion, so a definition DAG is checked
+    /// once however many instance paths reach each definition, and an
+    /// expansion can skip a subtree that emits nothing without walking
+    /// every path through it. Conservative: `direct` must answer `true`
+    /// whenever the walk could emit at that level (a definition on loan to
+    /// a session included), and a cycle counts as emitting, so a skipped
+    /// subtree is always one the walk would have found empty. Iterative.
+    fn def_subtree_emits(
+        &self,
+        root: ComponentId,
+        memo: &mut BTreeMap<ComponentId, bool>,
+        direct: &dyn Fn(ComponentId) -> bool,
+    ) -> bool {
+        if let Some(&y) = memo.get(&root) {
+            return y;
+        }
+        if direct(root) {
+            memo.insert(root, true);
+            return true;
+        }
+        let mut on_path = BTreeSet::from([root]);
+        let mut stack = vec![(root, self.def_member_instance_defs(root), 0usize, false)];
+        loop {
+            let top = stack.last_mut().expect("the walk returns at its root");
+            if top.3 || top.2 == top.1.len() {
+                let (d, _, _, emits) = stack.pop().expect("non-empty");
+                memo.insert(d, emits);
+                on_path.remove(&d);
+                match stack.last_mut() {
+                    Some(parent) => parent.3 |= emits,
+                    None => return emits,
+                }
+                continue;
+            }
+            let child = top.1[top.2];
+            top.2 += 1;
+            if let Some(&y) = memo.get(&child) {
+                top.3 |= y;
+            } else if on_path.contains(&child) || direct(child) {
+                top.3 = true;
+            } else {
+                on_path.insert(child);
+                stack.push((child, self.def_member_instance_defs(child), 0, false));
+            }
+        }
+    }
+
+    /// Whether `d` holds a leaf object `expand_def_core_with` places at
+    /// its own level, or is on loan to a session (whose content is
+    /// conservatively counted as placing something).
+    fn def_places_object_directly(&self, d: ComponentId) -> bool {
+        if self.frame_on_loan(d).is_some() {
+            return true;
+        }
+        let Some(c) = self.components.get(d).filter(|c| !c.hidden) else {
+            return false;
+        };
+        let mut nodes: Vec<NodeId> = c.members.clone();
+        while let Some(node) = nodes.pop() {
+            match node {
+                NodeId::Object(oid) => {
+                    if self.objects.get(oid).is_some_and(|r| !r.hidden) {
+                        return true;
+                    }
+                }
+                NodeId::Group(gid) => {
+                    if let Some(g) = self.groups.get(gid).filter(|r| !r.hidden) {
+                        nodes.extend(g.members.iter().copied());
+                    }
+                }
+                NodeId::Instance(_) => {}
+            }
+        }
+        false
+    }
+
     /// [`Document::expand_def_core`], also reporting with `inherited` =
     /// `(start, out)` the material each entry inherits, parallel to `out`:
     /// `start` (the placing instance's own material) overridden by every
@@ -8612,11 +8972,18 @@ impl Document {
         let visible =
             |node: NodeId, parent: bool| parent && !(track && self.member_node_hidden(node));
         let start = inherited.as_ref().and_then(|(m, _)| *m);
+        // A subtree that places no object is skipped whole: otherwise a
+        // DAG of definitions that place nothing costs one visit per
+        // instance path, exponential in its depth.
+        let mut emits = BTreeMap::new();
+        let direct = |d: ComponentId| self.def_places_object_directly(d);
         let mut stack = vec![Item::Def(def, *base, 0, true, start)];
         while let Some(item) = stack.pop() {
             match item {
                 Item::Def(d, pose, depth, vis, mat) => {
-                    if depth > MAX_COMPONENT_DEPTH {
+                    if depth > MAX_COMPONENT_DEPTH
+                        || !self.def_subtree_emits(d, &mut emits, &direct)
+                    {
                         continue;
                     }
                     // A definition ON LOAN to an open session has its
@@ -9016,6 +9383,8 @@ impl Document {
     ///
     /// - [`DocumentError::ExplodeSessionScope`] during a component session.
     /// - [`DocumentError::EmptyGroup`] — `item` has no world content.
+    /// - [`DocumentError::ComponentDepthExceeded`] — wrapping the item would
+    ///   nest definitions beyond [`MAX_COMPONENT_DEPTH`].
     /// - [`DocumentError::ComponentExpansionExceeded`] — the item's own
     ///   placement expansion passes the width bound. The document's total is
     ///   not consulted: the wrapper is unplaced and its member instances live
@@ -9040,6 +9409,19 @@ impl Document {
         }
         if item.expanded_total() > MAX_EXPANDED_PLACEMENTS {
             return Err(DocumentError::ComponentExpansionExceeded);
+        }
+        // The wrapper nests one level above every instance the item places.
+        let mut inner_instances: Vec<InstanceId> = Vec::new();
+        for &root in &roots {
+            item.collect_instances(root, &mut inner_instances);
+        }
+        let depth = 1 + inner_instances
+            .iter()
+            .map(|&i| item.def_depth(item.instances[i].def))
+            .max()
+            .unwrap_or(0);
+        if depth > MAX_COMPONENT_DEPTH {
+            return Err(DocumentError::ComponentDepthExceeded);
         }
 
         let mut ctx = LibraryCopy::new(Some(provenance.clone()));
@@ -9136,6 +9518,7 @@ impl Document {
         incoming
             .into_iter()
             .map(|(item_mid, mat)| {
+                let mat = clamp_material_world_size(mat);
                 let existing = self
                     .materials
                     .iter()
@@ -9168,10 +9551,11 @@ impl Document {
         item.materials
             .values()
             .map(|mat| {
+                let mat = clamp_material_world_size(mat.clone());
                 self.materials
                     .iter()
                     .filter(|(id, _)| !self.deleted_materials.contains(id))
-                    .find(|(_, m)| *m == mat)
+                    .find(|(_, m)| **m == mat)
                     .map(|(id, _)| id)
             })
             .collect()
@@ -12236,12 +12620,6 @@ impl Document {
     ) -> Result<AnnotationId, DocumentError> {
         self.validate_anchor(&a)?;
         self.validate_anchor(&b)?;
-        if !vec_is_finite(offset) {
-            return Err(DocumentError::DegenerateAnnotation);
-        }
-        if a.point.approx_eq(b.point, tol::POINT_MERGE) {
-            return Err(DocumentError::DegenerateAnnotation);
-        }
         let annotation = Annotation::LinearDimension {
             a,
             b,
@@ -12249,6 +12627,7 @@ impl Document {
             plane,
             text_override,
         };
+        check_annotation_geometry(&annotation)?;
         let id = self.insert_annotation_record(AnnotationRecord {
             annotation,
             hidden: false,
@@ -12284,12 +12663,6 @@ impl Document {
         text_override: Option<String>,
     ) -> Result<AnnotationId, DocumentError> {
         self.validate_anchor(&anchor)?;
-        if !vec_is_finite(leader_dir) || !point_is_finite(curve.center) {
-            return Err(DocumentError::DegenerateAnnotation);
-        }
-        if !curve.radius.is_finite() || curve.radius <= 0.0 {
-            return Err(DocumentError::DegenerateAnnotation);
-        }
         let annotation = Annotation::RadialDimension {
             anchor,
             kind,
@@ -12297,6 +12670,7 @@ impl Document {
             leader_dir,
             text_override,
         };
+        check_annotation_geometry(&annotation)?;
         let id = self.insert_annotation_record(AnnotationRecord {
             annotation,
             hidden: false,
@@ -12328,14 +12702,12 @@ impl Document {
         text: String,
     ) -> Result<AnnotationId, DocumentError> {
         self.validate_anchor(&anchor)?;
-        if !vec_is_finite(offset) {
-            return Err(DocumentError::DegenerateAnnotation);
-        }
         let annotation = Annotation::LeaderText {
             anchor,
             offset,
             text,
         };
+        check_annotation_geometry(&annotation)?;
         let id = self.insert_annotation_record(AnnotationRecord {
             annotation,
             hidden: false,
@@ -12369,10 +12741,20 @@ impl Document {
     /// geometry, not any call that happens to go through this method.
     /// Undoable ([`DocAction::UpdatedAnnotation`]), exact in both directions.
     ///
+    /// A geometry-changing edit is held to what the matching `add_*` call
+    /// accepts. An anchor that goes on naming the node it already named
+    /// may keep it even though that node is gone (a detached annotation);
+    /// only a newly named node must be live.
+    ///
     /// # Errors
     /// - [`DocumentError::UnknownAnnotation`] — stale, hidden, or foreign id.
     /// - [`DocumentError::MismatchedAnnotationKind`] — `new` is a different
     ///   [`Annotation`] variant than the current value.
+    /// - [`DocumentError::UnknownObject`] / [`DocumentError::UnknownGroup`] /
+    ///   [`DocumentError::UnknownInstance`] — an anchor newly names a
+    ///   stale/hidden node.
+    /// - [`DocumentError::DegenerateAnnotation`] — a non-finite coordinate,
+    ///   coincident linear-dimension anchors, or a non-positive radius.
     ///
     /// On `Err` the document is untouched.
     pub fn update_annotation(
@@ -12395,6 +12777,14 @@ impl Document {
         let after_detached = if before.geometry_eq(&new) {
             before_detached
         } else {
+            for which in 0..2 {
+                if let Some(anchor) = new.anchor(which)
+                    && before.anchor(which).map(|a| a.node) != Some(anchor.node)
+                {
+                    self.validate_anchor(anchor)?;
+                }
+            }
+            check_annotation_geometry(&new)?;
             false
         };
         let rec = &mut self.annotations[id];
@@ -12909,7 +13299,18 @@ impl Document {
     /// and aspect ratio when the new one gives none (the app records its
     /// view at every save, and an untouched `.skp` Match Photo camera must
     /// survive that); a camera that moved replaces them with `None`.
+    ///
+    /// A camera holding a value no file could load (a non-finite field of
+    /// view or coordinate, or a bad image width or ratio) keeps the held
+    /// camera's value for that field, so a bad field never drops the view.
+    /// A camera no file
+    /// could hold, with none held to take its place, is not stored: the
+    /// document keeps no camera rather than an invented one (a bad image
+    /// width or ratio alone is just dropped).
     pub fn set_camera_state(&mut self, state: CameraState) {
+        let Some(state) = self.storable_camera(state) else {
+            return;
+        };
         let mut state = state.usable();
         if let Some(held) = self.camera
             && state.image_width.is_none()
@@ -12920,6 +13321,23 @@ impl Document {
             state.aspect_ratio = held.aspect_ratio;
         }
         self.camera = Some(state);
+    }
+
+    /// `camera` with every value a saved file could not hold replaced by
+    /// the held camera's. `None` when the camera is not storable and the
+    /// document holds none: no camera is invented. What a Scene captures,
+    /// so a bad camera never refuses a capture.
+    pub(crate) fn storable_camera(&self, camera: CameraState) -> Option<CameraState> {
+        if camera.is_storable() {
+            return Some(camera);
+        }
+        match self.camera {
+            Some(held) => Some(camera.hold_last_good(&held)),
+            // Nothing held: a bad image width or ratio is simply dropped,
+            // but a bad eye, target, up or field of view has nothing to
+            // stand in for it.
+            None => Some(camera.hold_last_good(&camera)).filter(CameraState::is_storable),
+        }
     }
 
     /// How the document asks to be shown (`style.rs`; manifest v19+), or
@@ -25734,11 +26152,18 @@ impl Document {
             Node(NodeId, Transform, usize),
         }
         let mut out = Vec::new();
+        // A subtree that draws nothing is skipped whole, as
+        // `expand_def_core_with` skips one that places nothing.
+        let owners: BTreeSet<ComponentId> = self.def_sketches.values().copied().collect();
+        let direct = |d: ComponentId| owners.contains(&d) || self.frame_on_loan(d).is_some();
+        let mut emits = BTreeMap::new();
         let mut stack = vec![Item::Def(def, Transform::IDENTITY, 0)];
         while let Some(item) = stack.pop() {
             match item {
                 Item::Def(d, pose, depth) => {
-                    if depth > MAX_COMPONENT_DEPTH {
+                    if depth > MAX_COMPONENT_DEPTH
+                        || !self.def_subtree_emits(d, &mut emits, &direct)
+                    {
                         continue;
                     }
                     if let Some((sketches, frame)) = self.def_rendered_sketches(d) {
@@ -34923,7 +35348,7 @@ impl Document {
                 "duplicate stable id {sid} (a copy path cloned instead of minting): {entity:?}"
             );
             debug_assert!(
-                sid < self.next_sid,
+                sid < self.next_sid || self.held_high_sids.contains(&sid),
                 "stable id {sid} at or beyond next_sid {} — counter went backwards: {entity:?}",
                 self.next_sid
             );
@@ -35128,6 +35553,49 @@ impl Document {
                 cursor = self.groups.get(g).and_then(|r| r.parent);
             }
         }
+    }
+}
+
+/// What every stored annotation's own values must satisfy, and what the
+/// file loader checks again: finite coordinates, linear-dimension anchors
+/// farther apart than [`tol::POINT_MERGE`], and a positive radius. Whether
+/// the anchored nodes are live is [`Document::validate_anchor`]'s question.
+fn check_annotation_geometry(annotation: &Annotation) -> Result<(), DocumentError> {
+    let ok = match annotation {
+        Annotation::LinearDimension {
+            a,
+            b,
+            offset,
+            plane,
+            ..
+        } => {
+            point_is_finite(a.point)
+                && point_is_finite(b.point)
+                && vec_is_finite(*offset)
+                && plane.offset().is_finite()
+                && !a.point.approx_eq(b.point, tol::POINT_MERGE)
+        }
+        Annotation::RadialDimension {
+            anchor,
+            curve,
+            leader_dir,
+            ..
+        } => {
+            point_is_finite(anchor.point)
+                && point_is_finite(curve.center)
+                && vec_is_finite(*leader_dir)
+                && curve.plane.offset().is_finite()
+                && curve.radius.is_finite()
+                && curve.radius > 0.0
+        }
+        Annotation::LeaderText { anchor, offset, .. } => {
+            point_is_finite(anchor.point) && vec_is_finite(*offset)
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(DocumentError::DegenerateAnnotation)
     }
 }
 
@@ -35713,7 +36181,7 @@ fn library_remap_material(
     if let Some(&m) = ctx.mat_map.get(&mid) {
         return m;
     }
-    let mat = src.materials[mid].clone();
+    let mat = clamp_material_world_size(src.materials[mid].clone());
     let existing = dst
         .materials
         .iter()
@@ -37683,4 +38151,18 @@ mod count_label_tests {
         assert_eq!(count_label(2, "sketch"), "2 sketches");
         assert_eq!(count_label(0, "face"), "0 faces");
     }
+}
+
+/// `material` with a texture tile size no file could hold (zero, negative
+/// or non-finite) replaced by 1 m, so palette matching and storage see the
+/// same value.
+fn clamp_material_world_size(mut material: Material) -> Material {
+    if let Some(t) = material.texture.as_mut() {
+        for v in &mut t.world_size {
+            if !(v.is_finite() && *v > 0.0) {
+                *v = 1.0;
+            }
+        }
+    }
+    material
 }
