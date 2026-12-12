@@ -476,6 +476,12 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "DanglingReference" => "This file is damaged and can't be opened.",
         "MissingAsset" => "This file is missing some of its data and can't be opened.",
         "Geometry" => "This file's geometry data is damaged and can't be opened.",
+        "TooManyPlacements" => {
+            "This file's nested components repeat past a million parts, which is more than Hew can open."
+        }
+        "NestingTooDeep" => {
+            "This file nests components more than 64 levels deep, which is more than Hew can open."
+        }
         "DegenerateVector" => {
             "That direction is too short to work with. Pick points further apart."
         }

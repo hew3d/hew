@@ -37,6 +37,7 @@ mod cells;
 mod change_sets;
 mod clipboard;
 mod curves;
+mod def_sketches;
 mod draft;
 mod history_budget;
 mod library_link;
@@ -5045,7 +5046,7 @@ pub struct Document {
     /// sketch already consumed into a solid (hidden — Model D's larval-form
     /// husk) on the ORIGINAL definition only: nothing in a copy or an
     /// exploded instance can ever reference it.
-    def_sketches: BTreeMap<SketchId, ComponentId>,
+    def_sketches: def_sketches::DefSketches,
     /// The OBJECT owner of every object-owned sketch (unified-drafting §3):
     /// sketch id → the Object whose faces the sketch's edges lie over. An
     /// owned sketch holds exactly the drawing over the owner's faces that
@@ -7115,33 +7116,11 @@ impl Document {
             // accepted file must never silently truncate its own render.
             for &cid in comp_ids.iter() {
                 if doc.def_depth(cid) > MAX_COMPONENT_DEPTH {
-                    return Err(LoadError::MalformedManifest {
-                        what: format!("definitions nest beyond {MAX_COMPONENT_DEPTH} levels"),
-                    });
+                    return Err(LoadError::NestingTooDeep);
                 }
             }
-            // ... and width-bounded: the graph is a DAG, so WIDTH is what
-            // multiplies (two instances per level for twenty levels is a
-            // million placements). One shared memo keeps the sweep linear.
-            {
-                let mut memo = BTreeMap::new();
-                for &cid in comp_ids.iter() {
-                    if doc.def_placement_count_memo(cid, &mut memo) > MAX_EXPANDED_PLACEMENTS {
-                        return Err(LoadError::MalformedManifest {
-                            what: format!(
-                                "definitions expand beyond {MAX_EXPANDED_PLACEMENTS} placements"
-                            ),
-                        });
-                    }
-                }
-            }
-            if doc.expanded_total() > MAX_EXPANDED_PLACEMENTS {
-                return Err(LoadError::MalformedManifest {
-                    what: format!(
-                        "the document expands beyond {MAX_EXPANDED_PLACEMENTS} placements"
-                    ),
-                });
-            }
+            // Width is bounded below, once every sketch's liveness is
+            // loaded: a definition's drawing counts toward it.
         }
 
         // ── Object-owned sketches (manifest v17+): every node kind and its
@@ -7301,6 +7280,29 @@ impl Document {
                     doc.hidden_sketches.insert(sid);
                 }
             }
+        }
+
+        // ── Width bound: the definition graph is a DAG (checked above), so
+        // WIDTH is what multiplies (two instances per level for twenty
+        // levels is a million placements). A leaf placement is a live
+        // object or a live definition-owned sketch, and a sketch's
+        // liveness reads its object owner, its group and the legacy
+        // tombstones, all filled by now. One shared memo keeps the sweep
+        // linear in the file.
+        {
+            let mut memo = BTreeMap::new();
+            for &cid in comp_ids.iter() {
+                if doc.def_placement_count_memo(cid, &mut memo) > MAX_EXPANDED_PLACEMENTS {
+                    return Err(LoadError::TooManyPlacements {
+                        what: "definitions expand",
+                    });
+                }
+            }
+        }
+        if doc.expanded_total() > MAX_EXPANDED_PLACEMENTS {
+            return Err(LoadError::TooManyPlacements {
+                what: "the document expands",
+            });
         }
 
         // ── Tag metadata registry (manifest v5; empty in v1–v4 files) ─────
@@ -8596,20 +8598,38 @@ impl Document {
         memo.get(&def).copied().unwrap_or(0)
     }
 
-    /// `def`'s OWN live leaf objects (member groups descended, member
-    /// instances NOT followed) — the per-definition term of the placement
-    /// count. Iterative, step-capped like [`Document::def_child_defs`].
+    /// `def`'s OWN leaf placements — the per-definition term of the
+    /// placement count (HEW_FILE_FORMAT.md, "leaf placement"): its live
+    /// leaf objects (member groups descended, member instances NOT
+    /// followed) and its live definition-owned sketches, whoever holds them
+    /// inside the definition (an Object, a group, or the definition
+    /// itself). A sketch is live when [`Document::sketch`] returns it; tags
+    /// are ignored, as for objects. A definition on loan to an open
+    /// component frame also counts the drawing the frame holds on loan
+    /// ([`Document::frame_sketches`]): every placement of it renders that
+    /// drawing for the session's duration, so the count is never below what
+    /// [`Document::expanded_def_sketch_placements`] lists. Iterative and
+    /// step-capped like [`Document::def_child_defs`]; a walk cut short at
+    /// the cap returns the saturated count, never a partial one.
     fn def_own_leaf_count(&self, def: ComponentId) -> usize {
+        const SATURATED: usize = MAX_EXPANDED_PLACEMENTS + 1;
         let Some(d) = self.components.get(def).filter(|c| !c.hidden) else {
             return 0;
         };
-        let mut count = 0usize;
+        let mut count = self
+            .def_sketches
+            .of(def)
+            .filter(|&s| self.sketch(s).is_some())
+            .count();
+        if let Some(k) = self.frame_on_loan(def) {
+            count = count.saturating_add(self.frame_sketches(k).len());
+        }
         let mut stack: Vec<NodeId> = d.members.to_vec();
         let mut steps = 0usize;
         while let Some(node) = stack.pop() {
             steps += 1;
             if steps > 1_000_000 {
-                break;
+                return SATURATED;
             }
             match node {
                 NodeId::Object(o) => {
@@ -8634,7 +8654,9 @@ impl Document {
     /// [`Document::expanded_total`] cannot see (the live sibling placements
     /// it does see, through [`Document::expand_def_core`]'s on-loan rule).
     /// The width gates add this back, or a mid-session op would be measured
-    /// against an artificially small document.
+    /// against an artificially small document. The drawing a frame borrowed
+    /// counts through [`Document::def_own_leaf_count`], at this placement
+    /// and at every live sibling alike.
     fn expanded_on_loan(&self) -> usize {
         let mut memo = BTreeMap::new();
         let mut total = 0usize;
@@ -8700,6 +8722,100 @@ impl Document {
             }
         }
         total
+    }
+
+    /// How many times `def` is placed in the world's expansion: through
+    /// every live world instance, nested definitions followed as the count
+    /// follows them, and through the hidden entered instance of each open
+    /// component frame, whose content renders as world geometry for the
+    /// session's duration. One more leaf in `def` grows
+    /// [`Document::expanded_total`] plus [`Document::expanded_on_loan`] by
+    /// exactly this. Saturates past [`MAX_EXPANDED_PLACEMENTS`].
+    fn def_world_placements(&self, def: ComponentId) -> usize {
+        self.def_world_placements_except(def, &BTreeSet::new())
+    }
+
+    /// [`Document::def_world_placements`] with the world instances in
+    /// `except` left out.
+    fn def_world_placements_except(
+        &self,
+        def: ComponentId,
+        except: &BTreeSet<InstanceId>,
+    ) -> usize {
+        const SATURATED: usize = MAX_EXPANDED_PLACEMENTS + 1;
+        let mut memo = BTreeMap::new();
+        let mut total = 0usize;
+        for iid in self.instance_ids() {
+            if except.contains(&iid) {
+                continue;
+            }
+            let root = self.instances[iid].def;
+            total = total.saturating_add(self.def_placements_within(root, def, &mut memo));
+            if total > MAX_EXPANDED_PLACEMENTS {
+                return SATURATED;
+            }
+        }
+        for frame in &self.sessions {
+            if let SessionFrame::Component(sess) = frame {
+                let per = self.def_placements_within(sess.component, def, &mut memo);
+                let placements = sess
+                    .hidden_instances
+                    .iter()
+                    .filter(|&&i| self.instances.contains_key(i))
+                    .count();
+                total = total.saturating_add(per.saturating_mul(placements.max(1)));
+            }
+        }
+        total.min(SATURATED)
+    }
+
+    /// How many times expanding `root` places `def`: once when `root` is
+    /// `def`, otherwise the sum over the definitions `root`'s live member
+    /// instances place ([`Document::def_child_defs`], the edges the count
+    /// walks). Memoized iterative DP over the definition DAG, saturating
+    /// like [`Document::def_placement_count_memo`].
+    fn def_placements_within(
+        &self,
+        root: ComponentId,
+        def: ComponentId,
+        memo: &mut BTreeMap<ComponentId, usize>,
+    ) -> usize {
+        const SATURATED: usize = MAX_EXPANDED_PLACEMENTS + 1;
+        enum Frame {
+            Enter(ComponentId),
+            Exit(ComponentId),
+        }
+        memo.insert(def, 1);
+        let mut on_path: BTreeSet<ComponentId> = BTreeSet::new();
+        let mut stack = vec![Frame::Enter(root)];
+        while let Some(f) = stack.pop() {
+            match f {
+                Frame::Enter(d) => {
+                    if memo.contains_key(&d) || !on_path.insert(d) {
+                        continue;
+                    }
+                    stack.push(Frame::Exit(d));
+                    for c in self.def_child_defs(d) {
+                        if on_path.contains(&c) {
+                            memo.insert(c, SATURATED);
+                        } else if !memo.contains_key(&c) {
+                            stack.push(Frame::Enter(c));
+                        }
+                    }
+                }
+                Frame::Exit(d) => {
+                    on_path.remove(&d);
+                    let mut count = 0usize;
+                    for c in self.def_child_defs(d) {
+                        count = count.saturating_add(memo.get(&c).copied().unwrap_or(0));
+                    }
+                    let count = count.min(SATURATED);
+                    let prior = memo.get(&d).copied().unwrap_or(0);
+                    memo.insert(d, count.max(prior));
+                }
+            }
+        }
+        memo.get(&root).copied().unwrap_or(0)
     }
 
     /// The op-side width gate: refuses when duplicating `roots` `copies`
@@ -10393,6 +10509,9 @@ impl Document {
     ///   [`Document::transform_instance`] both reject a singular pose), and
     ///   [`Transform::apply_plane_keeping_side`] only fails on a singular
     ///   transform.
+    /// - [`DocumentError::ComponentExpansionExceeded`] — one more drawing in
+    ///   the definition, at every placement it has, would take the document
+    ///   past [`MAX_EXPANDED_PLACEMENTS`].
     ///
     /// The plane maps keeping its side ([`Transform::apply_plane_keeping_side`]):
     /// under a mirrored pose the local normal is the pose-inverse image of
@@ -10424,6 +10543,17 @@ impl Document {
         // A live sibling of an entered instance: its definition's drawing
         // is world geometry for the session (ARCHITECTURE.md 2.11).
         self.refuse_def_on_loan(component)?;
+        // The width bound: the new drawing is one more leaf of the
+        // definition, so it renders once per placement the definition has
+        // in the world's expansion, nested ones included.
+        if self
+            .expanded_total()
+            .saturating_add(self.expanded_on_loan())
+            .saturating_add(self.def_world_placements(component))
+            > MAX_EXPANDED_PLACEMENTS
+        {
+            return Err(DocumentError::ComponentExpansionExceeded);
+        }
 
         let id = self.insert_sketch_record(Sketch::on_plane(local_plane));
         self.fresh_sketches.insert(id);
@@ -11086,13 +11216,7 @@ impl Document {
         if self.components.get(component).is_none_or(|c| c.hidden) {
             return None;
         }
-        Some(
-            self.def_sketches
-                .iter()
-                .filter(|&(_, &c)| c == component)
-                .map(|(&s, _)| s)
-                .collect(),
-        )
+        Some(self.def_sketches.of(component).collect())
     }
 
     /// Delete one free-standing sketch (hide-not-delete; the id stays valid
@@ -14957,6 +15081,15 @@ impl Document {
         }
     }
 
+    /// Test support only: whether the definition-sketch table's reverse
+    /// index (definition → its sketches) holds exactly the pairs of its
+    /// forward map (sketch → definition). The fuzz harness asserts it after
+    /// every step.
+    #[doc(hidden)]
+    pub fn def_sketch_index_agrees(&self) -> bool {
+        self.def_sketches.agrees()
+    }
+
     /// Test support only: stores one live object differently
     /// ([`Object::renumbered_for_test`]), bypassing the undo history, which
     /// finds faces and edges again by their geometry. Anything else holding
@@ -15582,9 +15715,8 @@ impl Document {
     /// is excluded.
     fn live_def_sketches_of(&self, component: ComponentId) -> Vec<SketchId> {
         self.def_sketches
-            .iter()
-            .filter(|&(sid, &c)| c == component && !self.sketch_tombstoned(sid))
-            .map(|(&sid, _)| sid)
+            .of(component)
+            .filter(|sid| !self.sketch_tombstoned(sid))
             .collect()
     }
 
@@ -21551,11 +21683,12 @@ impl Document {
             }
         }
         // ... and the WIDTH bound: the new definition's expansion is the
-        // selection's leaf objects plus every selected instance's inner
-        // count — refuse before any mutation.
+        // selection's leaf objects, the drawing that rides into the
+        // definition with them, and every selected instance's inner count —
+        // refuse before any mutation.
         {
             let mut memo = BTreeMap::new();
-            let mut count = 0usize;
+            let mut count = self.riding_sketch_count(members);
             for &m in members {
                 count = count.saturating_add(self.leaf_objects_under(m).len());
                 for iid in self.leaf_instances_under(m) {
@@ -22236,7 +22369,9 @@ impl Document {
 
     /// The expansion growth of wrapping `roots` (Objects and Groups) and
     /// then placing each `copies` more times: a wrapped world node's
-    /// leaves start rendering through its placement, and every copy
+    /// leaves (its Objects and the drawing they own or its groups hold,
+    /// [`Document::riding_sketch_count`]) start rendering through its
+    /// placement, and every copy
     /// renders the whole new definition. A definition-owned node's wrap
     /// renders nothing new by itself. Before the session multiplier.
     fn wrap_growth(
@@ -22245,7 +22380,14 @@ impl Document {
         copies: usize,
         memo: &mut BTreeMap<ComponentId, usize>,
     ) -> usize {
-        let mut delta = 0usize;
+        // The drawing that rides with the world roots, once for all of them.
+        let world_roots: Vec<NodeId> = roots
+            .iter()
+            .copied()
+            .filter(|&r| self.owner_definition(r).is_none())
+            .collect();
+        let riding = self.riding_sketch_count(&world_roots);
+        let mut delta = riding.saturating_add(riding.saturating_mul(copies));
         for &r in roots {
             let world = self.owner_definition(r).is_none();
             let leaves = if world {
@@ -22264,6 +22406,45 @@ impl Document {
                 .saturating_add(per_copy.saturating_mul(copies));
         }
         delta
+    }
+
+    /// How many live sketches ride into a definition with the world
+    /// subtrees `roots` when they are folded into one: the drawing an
+    /// Object in them owns and the drawing a group in them holds, which the
+    /// fold moves into the definition ([`Document::resync_owned_frames`]).
+    /// Nested placements are not followed; their definitions count their
+    /// own. One scan of the two owner maps.
+    fn riding_sketch_count(&self, roots: &[NodeId]) -> usize {
+        let mut objects: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut groups: BTreeSet<GroupId> = BTreeSet::new();
+        for &r in roots {
+            for n in self.world_subtree_nodes(r) {
+                match n {
+                    NodeId::Object(o) => {
+                        objects.insert(o);
+                    }
+                    NodeId::Group(g) => {
+                        groups.insert(g);
+                    }
+                    NodeId::Instance(_) => {}
+                }
+            }
+        }
+        if objects.is_empty() && groups.is_empty() {
+            return 0;
+        }
+        let mut riding: BTreeSet<SketchId> = BTreeSet::new();
+        for (&s, o) in &self.object_sketches {
+            if objects.contains(o) && self.sketch(s).is_some() {
+                riding.insert(s);
+            }
+        }
+        for (&s, g) in &self.group_sketches {
+            if groups.contains(g) && self.sketch(s).is_some() {
+                riding.insert(s);
+            }
+        }
+        riding.len()
     }
 
     /// [`Document::wrap_growth`] as a refusal against the placement bound.
@@ -23249,9 +23430,8 @@ impl Document {
 
         let def_sketches: Vec<SketchId> = self
             .def_sketches
-            .iter()
-            .filter(|&(s, &c)| c == component && !self.sketch_tombstoned(s))
-            .map(|(&s, _)| s)
+            .of(component)
+            .filter(|s| !self.sketch_tombstoned(s))
             .collect();
         let placing: Vec<InstanceId> = self
             .instances
@@ -24613,9 +24793,8 @@ impl Document {
         // definition, exactly like `make_unique`'s clone skips it).
         let def_owned_sketches: Vec<SketchId> = self
             .def_sketches
-            .iter()
-            .filter(|&(sid, &c)| c == def && !self.sketch_tombstoned(sid))
-            .map(|(&sid, _)| sid)
+            .of(def)
+            .filter(|sid| !self.sketch_tombstoned(sid))
             .collect();
         // A non-similarity pose cannot carry a sketch's curve identity
         // exactly (`Sketch::apply_transform`'s map-or-drop contract would
@@ -25696,9 +25875,8 @@ impl Document {
         // would then mishandle on a later undo/redo pair.
         let source_sketches: Vec<SketchId> = self
             .def_sketches
-            .iter()
-            .filter(|&(sid, &c)| c == prev_def && !self.sketch_tombstoned(sid))
-            .map(|(&sid, _)| sid)
+            .of(prev_def)
+            .filter(|sid| !self.sketch_tombstoned(sid))
             .collect();
         for sid in source_sketches {
             let clone = self.sketches[sid].clone();
@@ -26153,9 +26331,13 @@ impl Document {
         }
         let mut out = Vec::new();
         // A subtree that draws nothing is skipped whole, as
-        // `expand_def_core_with` skips one that places nothing.
-        let owners: BTreeSet<ComponentId> = self.def_sketches.values().copied().collect();
-        let direct = |d: ComponentId| owners.contains(&d) || self.frame_on_loan(d).is_some();
+        // `expand_def_core_with` skips one that places nothing: a
+        // definition draws at its own level when it owns a live sketch, or
+        // is on loan to an open frame.
+        let direct = |d: ComponentId| {
+            self.frame_on_loan(d).is_some()
+                || self.def_sketches.of(d).any(|s| self.sketch(s).is_some())
+        };
         let mut emits = BTreeMap::new();
         let mut stack = vec![Item::Def(def, Transform::IDENTITY, 0)];
         while let Some(item) = stack.pop() {
@@ -26610,9 +26792,8 @@ impl Document {
         }
         let sketches: Vec<SketchId> = self
             .def_sketches
-            .iter()
-            .filter(|&(sid, &c)| c == component && !self.sketch_tombstoned(sid))
-            .map(|(&sid, _)| sid)
+            .of(component)
+            .filter(|sid| !self.sketch_tombstoned(sid))
             .collect();
         // Only the ENTERED instance hides: its geometry is the session's
         // world geometry, so rendering it through the instance path too
@@ -26743,6 +26924,9 @@ impl Document {
         let Some(SessionFrame::Component(session)) = self.sessions.pop() else {
             panic!("exit_explode_session called with no component session innermost — caller bug");
         };
+        // The close gate counts the drawing this close keeps from a pure
+        // reading taken before anything moves; the two must agree.
+        let predicted_sketches = cfg!(debug_assertions).then(|| self.close_fold_sketches(&session));
 
         // Dirty-tracking walk (docs/design/explode-session-prototype.md):
         // every ObjectId/SketchId an intra-session action touched, plus
@@ -26772,6 +26956,7 @@ impl Document {
         let prev_members = self.components[session.component].members.clone();
         let mut folded_objects: Vec<ObjectId> = Vec::new();
         let mut folded_sketches: Vec<SketchId> = Vec::new();
+        let mut restored_sketches: Vec<SketchId> = Vec::new();
         let mut record_drops: Vec<(ObjectId, Object)> = Vec::new();
 
         // Original members: restore (untouched, verbatim) or unbake (touched),
@@ -26933,6 +27118,7 @@ impl Document {
                 self.sketches[s] = session.pristine_sketches[&s].clone();
             }
             self.def_sketches.insert(s, session.component);
+            restored_sketches.push(s);
         }
 
         // Fold-ins: anything CREATED during the session that is still live
@@ -27020,6 +27206,17 @@ impl Document {
             self.def_sketches.insert(s, session.component);
             folded_sketches.push(s);
         }
+        if let Some(predicted) = predicted_sketches {
+            let kept: BTreeSet<SketchId> = restored_sketches
+                .iter()
+                .chain(&folded_sketches)
+                .copied()
+                .collect();
+            debug_assert_eq!(
+                kept, predicted,
+                "the close gate's reading of the drawing a close keeps"
+            );
+        }
 
         // Groups made and instances PLACED during the session nest into the
         // definition — SketchUp's "what you build while editing goes into
@@ -27080,11 +27277,10 @@ impl Document {
         // hidden definition. It stays, empty, for the same reason
         // `delete_definition` refuses (`DefinitionNestedInDefinition`) —
         // the close cannot refuse, so it keeps the definition instead.
-        let holds_drawing = self.def_sketches.iter().any(|(s, &c)| {
-            c == session.component
-                && !self.hidden_sketches.contains(s)
-                && self.sketches.contains_key(*s)
-        });
+        let holds_drawing = self
+            .def_sketches
+            .of(session.component)
+            .any(|s| !self.hidden_sketches.contains(&s) && self.sketches.contains_key(s));
         let nested_in_live_def = self.instances.iter().any(|(_, r)| {
             !r.hidden
                 && r.def == session.component
@@ -27271,6 +27467,92 @@ impl Document {
         )
     }
 
+    /// The sketches the definition holds once `session` closes, read before
+    /// anything moves: the borrowed sketches it restores and the drawing it
+    /// folds in, by the rules [`Document::exit_explode_session`] applies
+    /// after it has re-owned the session's Objects and groups. The close
+    /// gate counts these, so a sketch the close leaves in the world (a fresh
+    /// one no gesture recorded) is not counted against the definition.
+    /// Pure.
+    fn close_fold_sketches(&self, session: &ExplodeSession) -> BTreeSet<SketchId> {
+        let comp = session.component;
+        let mut created_objects: Vec<ObjectId> = Vec::new();
+        let mut created_sketches: Vec<SketchId> = Vec::new();
+        let mut created_groups: BTreeSet<GroupId> = BTreeSet::new();
+        for action in &self.undo.actions[session.undo_len_at_open..] {
+            let (co, cs) = action.created_objects_and_sketches();
+            created_objects.extend(co);
+            created_sketches.extend(cs);
+            for node in action.created_nodes() {
+                if let NodeId::Group(g) = node {
+                    created_groups.insert(g);
+                }
+            }
+        }
+        // The Objects the definition holds after the close: those it owns
+        // now, the live members it gets back, and the live world creations
+        // it folds in.
+        let mut objects: BTreeSet<ObjectId> = session
+            .members
+            .iter()
+            .copied()
+            .filter(|&m| !self.objects[m].hidden && !self.object_left_session(m, comp))
+            .collect();
+        objects.extend(created_objects.into_iter().filter(|&o| {
+            self.objects
+                .get(o)
+                .is_some_and(|r| !r.hidden && r.is_world())
+        }));
+        let in_def =
+            |o: ObjectId| objects.contains(&o) || self.object_owner_component(o) == Some(comp);
+        // A group's definition after the close: the surfaced groups the
+        // close returns to the definition, every other as it is now.
+        let group_def = |g: GroupId| -> Option<ComponentId> {
+            let rec = &self.groups[g];
+            if session.surfaced_groups.contains(&g) && !rec.hidden && rec.owner_def.is_none() {
+                Some(comp)
+            } else {
+                rec.owner_def
+            }
+        };
+
+        let mut out: BTreeSet<SketchId> = BTreeSet::new();
+        for &s in &session.sketches {
+            if !self.sketch_tombstoned(&s) && !self.sketch_left_session(s, comp) {
+                out.insert(s);
+            }
+        }
+        let owned_by_members = self
+            .object_sketches
+            .iter()
+            .filter(|&(s, &o)| {
+                !self.sketch_tombstoned(s)
+                    && in_def(o)
+                    && !self.def_sketches.contains_key(s)
+                    && !out.contains(s)
+            })
+            .map(|(&s, _)| s)
+            .collect::<Vec<_>>();
+        for s in created_sketches.into_iter().chain(owned_by_members) {
+            if self.sketch_tombstoned(&s) || self.def_sketches.contains_key(&s) || out.contains(&s)
+            {
+                continue;
+            }
+            if self.object_sketches.get(&s).is_some_and(|&o| !in_def(o)) {
+                continue;
+            }
+            if self
+                .group_sketches
+                .get(&s)
+                .is_some_and(|&g| !created_groups.contains(&g) && group_def(g) != Some(comp))
+            {
+                continue;
+            }
+            out.insert(s);
+        }
+        out
+    }
+
     /// Closes the open explode session, folding its live members/sketches
     /// back into the definition — see the design doc's module-level
     /// rationale and [`Document::exit_explode_session`] for the mechanics.
@@ -27291,31 +27573,122 @@ impl Document {
         // user can remove what does not fit. Without this, a document
         // built entirely from legal ops could save and then refuse to
         // reopen (adversarial review).
+        //
+        // The projection is the document as the close leaves it: the
+        // definition holds what the close folds (objects, the drawing of
+        // `close_fold_sketches`, and the placements it nests), and renders
+        // that at every placement it has in the world's expansion — the
+        // entered one, each live sibling, and each nested path through
+        // another definition. Everything else counts as it does now, with
+        // the definition's current content left out so no placement of it
+        // is counted twice.
         {
-            let mut memo = BTreeMap::new();
-            let mut leaves = self.explode_session_objects().unwrap_or_default().len();
-            let inner_cost =
-                |doc: &Document, i: InstanceId, memo: &mut BTreeMap<ComponentId, usize>| match doc
-                    .instances
-                    .get(i)
-                    .filter(|r| !r.hidden)
-                {
-                    Some(rec) => doc.def_placement_count_memo(rec.def, memo),
-                    None => 0,
-                };
-            for &i in &sess.surfaced_instances {
-                leaves = leaves.saturating_add(inner_cost(self, i, &mut memo));
-            }
+            let mut created_instances: Vec<InstanceId> = Vec::new();
             for action in &self.undo.actions[sess.undo_len_at_open..] {
                 for n in action.created_nodes() {
                     if let NodeId::Instance(i) = n {
-                        leaves = leaves.saturating_add(inner_cost(self, i, &mut memo));
+                        created_instances.push(i);
                     }
                 }
             }
-            let projected = self
-                .expanded_total()
-                .saturating_add(leaves.saturating_mul(self.session_fold_multiplier()));
+            // The world instances the close nests into the definition.
+            let folded: BTreeSet<InstanceId> = sess
+                .surfaced_instances
+                .iter()
+                .copied()
+                .chain(created_instances)
+                .filter(|&i| {
+                    self.instances
+                        .get(i)
+                        .is_some_and(|r| !r.hidden && r.owner_def.is_none())
+                })
+                .collect();
+            let mut memo = BTreeMap::new();
+            let mut per = self
+                .explode_session_objects()
+                .unwrap_or_default()
+                .len()
+                .saturating_add(self.close_fold_sketches(sess).len());
+            for &i in &folded {
+                per = per.saturating_add(
+                    self.def_placement_count_memo(self.instances[i].def, &mut memo),
+                );
+            }
+            let mut rest_memo = BTreeMap::from([(sess.component, 0usize)]);
+            let mut rest = 0usize;
+            for iid in self.instance_ids() {
+                if !folded.contains(&iid) {
+                    rest = rest.saturating_add(
+                        self.def_placement_count_memo(self.instances[iid].def, &mut rest_memo),
+                    );
+                }
+            }
+            for frame in &self.sessions {
+                if let SessionFrame::Component(f) = frame {
+                    let placements = f
+                        .hidden_instances
+                        .iter()
+                        .filter(|&&i| self.instances.contains_key(i))
+                        .count();
+                    rest = rest.saturating_add(
+                        self.def_placement_count_memo(f.component, &mut rest_memo)
+                            .saturating_mul(placements.max(1)),
+                    );
+                }
+            }
+            // Where the definition renders, counted from the world: every
+            // world instance not folded, plus the closing frame's entered
+            // placement. An outer frame's own entered placement adds
+            // nothing: its member instances are surfaced as world
+            // instances, counted there, or entered by the next frame. Its
+            // live siblings, though, still render the instance the next
+            // frame entered, which the member walk skips as hidden, so each
+            // outer frame's definition is seeded, innermost first, with
+            // that entered content added back.
+            let placements = {
+                let def = sess.component;
+                let mut within = BTreeMap::new();
+                let mut entered: Option<(&ExplodeSession, usize)> = None;
+                for frame in self.sessions.iter().rev() {
+                    let SessionFrame::Component(f) = frame else {
+                        continue;
+                    };
+                    if let Some((inner, inner_count)) = entered {
+                        let carried = inner
+                            .hidden_instances
+                            .iter()
+                            .filter(|&&i| {
+                                self.instances.contains_key(i) && f.surfaced_instances.contains(&i)
+                            })
+                            .count();
+                        let own = self.def_placements_within(f.component, def, &mut within);
+                        within.insert(
+                            f.component,
+                            own.saturating_add(carried.saturating_mul(inner_count))
+                                .min(MAX_EXPANDED_PLACEMENTS + 1),
+                        );
+                    }
+                    let count = self.def_placements_within(f.component, def, &mut within);
+                    entered = Some((f, count));
+                }
+                let mut total = sess
+                    .hidden_instances
+                    .iter()
+                    .filter(|&&i| self.instances.contains_key(i))
+                    .count()
+                    .max(1);
+                for iid in self.instance_ids() {
+                    if !folded.contains(&iid) {
+                        total = total.saturating_add(self.def_placements_within(
+                            self.instances[iid].def,
+                            def,
+                            &mut within,
+                        ));
+                    }
+                }
+                total.min(MAX_EXPANDED_PLACEMENTS + 1)
+            };
+            let projected = rest.saturating_add(per.saturating_mul(placements));
             if projected > MAX_EXPANDED_PLACEMENTS {
                 return Err(DocumentError::ComponentExpansionExceeded);
             }
@@ -35684,12 +36057,19 @@ fn ingest_refuse_expansion(
             }
         }
     }
+    // A drawing a definition owns is a leaf placement of it, as a mesh is.
+    let mut drawings = vec![0usize; scene.defs.len()];
+    for sketch in &scene.extra.sketches {
+        if let Some(n) = sketch.def.and_then(|d| drawings.get_mut(d)) {
+            *n += 1;
+        }
+    }
     let mut counts = vec![0usize; scene.defs.len()];
     for &di in order {
         let c = scene.defs[di]
             .children
             .iter()
-            .fold(0usize, |acc, ch| {
+            .fold(drawings[di], |acc, ch| {
                 acc.saturating_add(node_count(ch, &counts))
             })
             .min(SATURATED);
@@ -36397,16 +36777,14 @@ fn library_fill_def(
     // order).
     let def_sketches: Vec<SketchId> = src
         .def_sketches
-        .iter()
-        .filter(|&(s, &c)| {
+        .of(cid)
+        .filter(|s| {
             // Object-owned sketches were copied with their owner above,
             // group-held ones with their group.
-            c == cid
-                && !src.sketch_tombstoned(s)
+            !src.sketch_tombstoned(s)
                 && !src.object_sketches.contains_key(s)
                 && !src.group_sketches.contains_key(s)
         })
-        .map(|(&s, _)| s)
         .collect();
     for s in def_sketches {
         let new_s = dst.insert_sketch_record(src.sketches[s].clone());

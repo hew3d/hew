@@ -42,6 +42,10 @@ function route(req: IncomingMessage, res: ServerResponse): void {
     const type = name.endsWith('.wasm') ? 'application/wasm' : name.endsWith('.js') ? 'text/javascript' : 'application/octet-stream'
     return send(res, 200, type, readFileSync(file))
   }
+  if (path === '/models/drawings.hew') {
+    const drawings = fileURLToPath(new URL('../fixtures/drawings.hew', import.meta.url))
+    return send(res, 200, 'application/octet-stream', readFileSync(drawings))
+  }
   if (path === '/models/parts.hew') return send(res, 200, 'application/octet-stream', Buffer.from(PARTS_BYTES))
   if (path === '/models/raised.hew') {
     return send(res, 200, 'application/octet-stream', Buffer.from(raiseFormatVersion(new Uint8Array(PARTS_BYTES))))

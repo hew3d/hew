@@ -1958,3 +1958,59 @@ fn a_solid_drawn_into_an_updated_part_survives_a_full_unwind_and_replay() {
         "the drawn solid is listed in its definition"
     );
 }
+
+// ------------------------------------------- drawings and the width bound
+
+/// The part item of [`item_of_height`] with one more leaf in its
+/// definition: a second box, or a drawing.
+fn item_with_one_more(drawing: bool) -> Document {
+    let mut src = Document::new();
+    let (c, i) = part(&mut src, 1.0);
+    if drawing {
+        let (s, _) = src
+            .begin_sketch_on_plane_in_instance(i, ground())
+            .expect("a drawing in the part");
+        let sk = src.sketch_mut(s).expect("sketch is live");
+        sk.add_segment(Point3::new(3.0, 0.0, 0.0), Point3::new(4.0, 0.0, 0.0))
+            .expect("segment");
+    } else {
+        let o = src.def_members(c).expect("live")[0];
+        src.duplicate_def_members_placements(c, &[NodeId::Object(o)], &[shift(3.0)])
+            .expect("a second box");
+    }
+    src.extract_item(&[NodeId::Instance(i)], true)
+        .expect("extract")
+}
+
+/// An update is refused when the new contents, at every placement the model
+/// already has, would pass the width bound.
+fn an_update_past_the_bound_is_skipped(drawing: bool) {
+    let v1 = item_of_height(1.0);
+    let v2 = item_with_one_more(drawing);
+    let mut doc = Document::new();
+    insert(&mut doc, &v1, prov("leg", "h1", &v1), 0.0);
+    let def = doc.component_ids()[0];
+    let inst = doc.instance_ids()[0];
+    crate::common::sketch_ladder::Ladder::from(&mut doc, def, inst, 19);
+
+    let hash = doc.state_hash();
+    let (report, _) = doc
+        .update_definitions_from_items(&[update(def, &v2, prov("leg", "h2", &v2))], digest)
+        .expect("the batch runs");
+    assert_eq!(
+        report.skipped,
+        vec![(def, DocumentError::ComponentExpansionExceeded)]
+    );
+    assert!(report.updated.is_empty());
+    assert_eq!(doc.state_hash(), hash);
+}
+
+#[test]
+fn an_update_adding_a_solid_past_the_bound_is_skipped() {
+    an_update_past_the_bound_is_skipped(false);
+}
+
+#[test]
+fn an_update_adding_a_drawing_past_the_bound_is_skipped() {
+    an_update_past_the_bound_is_skipped(true);
+}

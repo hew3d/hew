@@ -5425,7 +5425,7 @@ export default function App() {
         const ok = applyLoadedBytes(noteless, { name: basenameOf(path), label: OPEN_FILE_LABELS.hew })
         if (ok) setDocSession(afterImport(name ?? t`Library Item`, Date.now()))
       } catch (err) {
-        const message = t`Couldn't open the library item: ${ph({ reason: err instanceof Error ? err.message : String(err) })}`
+        const message = t`Couldn't open the library item: ${ph({ reason: friendlyErrorText(err) })}`
         if (deferOpenFailureRef.current) toastOpenFailure(message, isKernelRefusal(err), parseKernelErrorCode(err))
         else handleToast(message)
       }
@@ -6831,7 +6831,7 @@ export default function App() {
         try {
           ghost = await buildItemGhost(bytes)
         } catch (err) {
-          handleToast(t`Couldn't preview "${ph({ name: item.displayName })}": ${ph({ reason: err instanceof Error ? err.message : String(err) })}`)
+          handleToast(t`Couldn't preview "${ph({ name: item.displayName })}": ${ph({ reason: friendlyErrorText(err) })}`, parseKernelErrorCode(err) ?? undefined)
           return
         }
         const gen = ++insertingGenRef.current
@@ -7952,7 +7952,7 @@ export default function App() {
       try {
         ghost = await buildItemGhost(previewBytes)
       } catch (err) {
-        handleToast(t`Couldn't preview the paste: ${ph({ reason: err instanceof Error ? err.message : String(err) })}`)
+        handleToast(t`Couldn't preview the paste: ${ph({ reason: friendlyErrorText(err) })}`, parseKernelErrorCode(err) ?? undefined)
         return
       }
       viewportApi.current?.armLibraryPlacement({
@@ -8082,7 +8082,7 @@ export default function App() {
         try {
           ghost = await buildItemGhost(bytes)
         } catch (err) {
-          handleToast(t`Couldn't preview "${displayName}": ${ph({ reason: err instanceof Error ? err.message : String(err) })}`)
+          handleToast(t`Couldn't preview "${displayName}": ${ph({ reason: friendlyErrorText(err) })}`, parseKernelErrorCode(err) ?? undefined)
           return
         }
         const contentHash = await sha256Hex(bytes)

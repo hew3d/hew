@@ -925,6 +925,18 @@ pub enum LoadError {
         /// A human-readable description of what was wrong.
         what: String,
     },
+    /// A definition, or the document as a whole, expands beyond
+    /// `MAX_EXPANDED_PLACEMENTS`
+    /// leaf placements (HEW_FILE_FORMAT.md, "leaf placement").
+    TooManyPlacements {
+        /// What expands, as the message names it: `"definitions expand"`
+        /// for one definition past the bound, `"the document expands"` for
+        /// the world's sum.
+        what: &'static str,
+    },
+    /// Definitions nest beyond
+    /// [`MAX_COMPONENT_DEPTH`](crate::MAX_COMPONENT_DEPTH) levels.
+    NestingTooDeep,
     /// A manifest reference (member, def, base material, consumed pair, …)
     /// points at a dense id with no corresponding entry.
     DanglingReference {
@@ -965,6 +977,16 @@ impl std::fmt::Display for LoadError {
                 "this file uses format version {found}, newer than this build reads"
             ),
             LoadError::MalformedManifest { what } => write!(f, "malformed manifest: {what}"),
+            LoadError::TooManyPlacements { what } => write!(
+                f,
+                "{what} beyond {} placements",
+                crate::document::MAX_EXPANDED_PLACEMENTS
+            ),
+            LoadError::NestingTooDeep => write!(
+                f,
+                "definitions nest beyond {} levels",
+                crate::MAX_COMPONENT_DEPTH
+            ),
             LoadError::DanglingReference { what } => write!(f, "dangling reference: {what}"),
             LoadError::MissingAsset { path } => write!(f, "missing container entry: {path}"),
             LoadError::Geometry(e) => write!(f, "{e}"),

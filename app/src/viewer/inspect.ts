@@ -15,7 +15,7 @@ export interface PartCard {
   size: [number, number, number] | null
 }
 
-export type ViewerErrorKind = 'fetch' | 'not-hew' | 'newer' | 'damaged' | 'webgl'
+export type ViewerErrorKind = 'fetch' | 'not-hew' | 'newer' | 'damaged' | 'too-large' | 'webgl'
 
 type FallbackName = (kind: EntityKind, index: number | null) => string
 
@@ -27,13 +27,16 @@ function errorCode(thrown: unknown): string {
 }
 
 /** What kind of failure `Scene.load` reported. */
-export function loadErrorKind(thrown: unknown): 'not-hew' | 'newer' | 'damaged' {
+export function loadErrorKind(thrown: unknown): 'not-hew' | 'newer' | 'damaged' | 'too-large' {
   switch (errorCode(thrown)) {
     case 'NotAContainer':
     case 'MalformedManifest':
       return 'not-hew'
     case 'UnsupportedVersion':
       return 'newer'
+    case 'TooManyPlacements':
+    case 'NestingTooDeep':
+      return 'too-large'
     default:
       return 'damaged'
   }

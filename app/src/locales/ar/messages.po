@@ -12172,6 +12172,10 @@ msgid "This file needs Hew {needs} or later. Update Hew and try again."
 msgstr "يحتاج هذا الملف إلى Hew {needs} أو أحدث. حدّث Hew وحاول مرة أخرى."
 
 #: src/kernelErrors.ts
+msgid "This file nests components more than 64 levels deep, which is more than Hew can open."
+msgstr "يداخل هذا الملف المكوّنات بعمق يزيد على 64 مستوى، وهو أكثر مما يستطيع Hew فتحه."
+
+#: src/kernelErrors.ts
 msgid "This file's geometry data is damaged and can't be opened."
 msgstr "بيانات الهندسة في هذا الملف تالفة ولا يمكن فتحها."
 
@@ -12182,6 +12186,10 @@ msgstr "يحتوي اسم هذا الملف على أحرف لا يمكن وضع
 #: src/App.tsx
 msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
 msgstr "يحتوي اسم هذا الملف على أحرف لا يمكن وضعها بأمان في أمر. أعد تسمية الملف إلى model.skp، ثم انتقل في موجه الأوامر إلى المجلد الذي يحتوي عليه وشغّل الأمر أدناه."
+
+#: src/kernelErrors.ts
+msgid "This file's nested components repeat past a million parts, which is more than Hew can open."
+msgstr "تتكرّر المكوّنات المتداخلة في هذا الملف حتى تتجاوز مليون جزء، وهو أكثر مما يستطيع Hew فتحه."
 
 #: src/tools/fillet/effectsText.ts
 msgid "This fillet becomes plain geometry at this size"
@@ -12314,6 +12322,10 @@ msgstr "هذا النموذج كبير جداً بحيث لا يستطيع Hew �
 #: src/log/kernelStopNote.ts
 msgid "This model is too large for Hew to work on"
 msgstr "هذا النموذج أكبر من أن يعمل عليه Hew"
+
+#: src/viewer/LibraryViewer.tsx
+msgid "This model is too large to show here."
+msgstr "هذا النموذج أكبر من أن يُعرض هنا."
 
 #: src/print/overCeilingText.ts
 msgid "This needs {needed} pages. The most Hew can print at once is {most}. Pick a smaller scale."

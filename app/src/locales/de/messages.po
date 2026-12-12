@@ -12132,6 +12132,10 @@ msgid "This file needs Hew {needs} or later. Update Hew and try again."
 msgstr "Diese Datei braucht Hew {needs} oder neuer. Aktualisieren Sie Hew und versuchen Sie es erneut."
 
 #: src/kernelErrors.ts
+msgid "This file nests components more than 64 levels deep, which is more than Hew can open."
+msgstr "Diese Datei verschachtelt Komponenten auf mehr als 64 Ebenen. Das ist mehr, als Hew öffnen kann."
+
+#: src/kernelErrors.ts
 msgid "This file's geometry data is damaged and can't be opened."
 msgstr "Die Geometriedaten dieser Datei sind beschädigt, daher kann sie nicht geöffnet werden."
 
@@ -12142,6 +12146,10 @@ msgstr "Der Name dieser Datei enthält Zeichen, die sich nicht sicher in einen B
 #: src/App.tsx
 msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
 msgstr "Der Name dieser Datei enthält Zeichen, die sich nicht sicher in einen Befehl einsetzen lassen. Benennen Sie die Datei in model.skp um, wechseln Sie dann in der Eingabeaufforderung in den Ordner, der sie enthält, und führen Sie den folgenden Befehl aus."
+
+#: src/kernelErrors.ts
+msgid "This file's nested components repeat past a million parts, which is more than Hew can open."
+msgstr "Die verschachtelten Komponenten dieser Datei wiederholen sich auf über eine Million Teile. Das ist mehr, als Hew öffnen kann."
 
 #: src/tools/fillet/effectsText.ts
 msgid "This fillet becomes plain geometry at this size"
@@ -12270,6 +12278,10 @@ msgstr "Dieses Modell ist zu groß, um es in Hew zu öffnen"
 #: src/log/kernelStopNote.ts
 msgid "This model is too large for Hew to work on"
 msgstr "Dieses Modell ist zu groß, um in Hew daran zu arbeiten"
+
+#: src/viewer/LibraryViewer.tsx
+msgid "This model is too large to show here."
+msgstr "Dieses Modell ist zu groß, um es hier anzuzeigen."
 
 #: src/print/overCeilingText.ts
 msgid "This needs {needed} pages. The most Hew can print at once is {most}. Pick a smaller scale."

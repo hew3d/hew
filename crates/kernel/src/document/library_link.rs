@@ -462,9 +462,9 @@ impl Document {
         // edges, sorted; a sketch with no edge draws nothing.
         let mut sketches: Vec<Vec<i64>> = self
             .def_sketches
-            .iter()
-            .filter(|&(sid, &owner)| owner == def && !self.sketch_tombstoned(sid))
-            .filter_map(|(&sid, _)| self.sketches.get(sid))
+            .of(def)
+            .filter(|sid| !self.sketch_tombstoned(sid))
+            .filter_map(|sid| self.sketches.get(sid))
             .map(sketch_record)
             .filter(|r| !r.is_empty())
             .collect();
@@ -1598,14 +1598,12 @@ impl Document {
             }
             let retired_sketches: Vec<SketchId> = self
                 .def_sketches
-                .iter()
-                .filter(|&(s, &c)| {
-                    c == x
-                        && !self.sketch_tombstoned(s)
+                .of(x)
+                .filter(|s| {
+                    !self.sketch_tombstoned(s)
                         && !self.object_sketches.contains_key(s)
                         && !self.group_sketches.contains_key(s)
                 })
-                .map(|(&s, _)| s)
                 .collect();
             for &n in &retired {
                 self.set_node_row_hidden(n, true);

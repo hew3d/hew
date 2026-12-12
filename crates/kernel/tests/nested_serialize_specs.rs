@@ -381,6 +381,247 @@ fn over_wide_expansion_is_refused_at_load() {
     });
     assert!(matches!(
         Document::load(&tampered),
-        Err(LoadError::MalformedManifest { .. })
+        Err(LoadError::TooManyPlacements { .. })
     ));
+}
+
+// ───────────────────────── drawings counted as placements ───────────────────
+
+use crate::common::sketch_ladder::{
+    self as ladders, Ladder, Leaf, MAX, add_world_instance, at, drawing, first_world_instance,
+    solid_with_drawing, unit_component,
+};
+
+/// A ladder of `2^levels` leaves with a second world placement of its top
+/// forged in: twice the leaves.
+fn doubled_in_the_manifest(leaf: Leaf, levels: usize) -> Vec<u8> {
+    let mut doc = Document::new();
+    Ladder::build(&mut doc, leaf, levels);
+    ladders::patch_manifest(&doc.save(), |m| {
+        let top = first_world_instance(m);
+        add_world_instance(m, top);
+    })
+}
+
+/// A file whose one unplaced definition places `2^20` leaves, while the
+/// world places half that.
+fn unplaced_over_wide_definition(leaf: Leaf) -> Vec<u8> {
+    let mut doc = Document::new();
+    Ladder::build(&mut doc, leaf, 19);
+    ladders::patch_manifest(&doc.save(), |m| {
+        let top = first_world_instance(m);
+        let def = m["instances"][top]["def"].clone();
+        let pose = m["instances"][top]["pose"].clone();
+        let component = m["components"].as_array().unwrap().len();
+        let mut members = Vec::new();
+        for k in 0..2 {
+            let id = m["instances"].as_array().unwrap().len();
+            let sid = ladders::fresh_sid(m, 0);
+            m["instances"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "id": id, "sid": sid + k, "def": def, "pose": pose, "owner": component
+                }));
+            members.push(serde_json::json!({"kind": "instance", "id": id}));
+        }
+        let sid = ladders::fresh_sid(m, 0);
+        m["components"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"id": component, "sid": sid, "members": members}));
+    })
+}
+
+fn assert_too_many(bytes: &[u8]) {
+    match Document::load(bytes) {
+        Err(LoadError::TooManyPlacements { .. }) => {}
+        other => panic!("expected TooManyPlacements, got {:?}", other.map(|_| ())),
+    }
+}
+
+/// The twin of `over_wide_expansion_is_refused_at_load`.
+#[test]
+fn drawings_placed_past_the_bound_are_refused_at_load() {
+    assert_too_many(&doubled_in_the_manifest(Leaf::Drawing, 19));
+}
+
+#[test]
+fn a_definition_placing_past_the_bound_is_refused_at_load() {
+    assert_too_many(&unplaced_over_wide_definition(Leaf::Solid));
+    assert_too_many(&unplaced_over_wide_definition(Leaf::Drawing));
+}
+
+/// A document exactly full of drawing placements loads, saves and reopens; one placement more is refused.
+fn full_of_drawings() -> Vec<u8> {
+    let mut doc = Document::new();
+    Ladder::totaling(&mut doc, Leaf::Drawing, MAX - 1);
+    let bytes = doc.save();
+    // One more placement of the innermost definition, forged: exactly full.
+    ladders::patch_manifest(&bytes, add_innermost_placement)
+}
+
+fn add_innermost_placement(m: &mut serde_json::Value) {
+    // The innermost definition has no members: its drawing is not listed.
+    let innermost = m["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c["members"].as_array().is_none_or(Vec::is_empty))
+        .expect("the drawing definition") as u64;
+    let like = m["instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|i| {
+            i["def"].as_u64() == Some(innermost)
+                && i.get("owner").is_none_or(serde_json::Value::is_null)
+        })
+        .expect("a world placement of it");
+    add_world_instance(m, like);
+}
+
+#[test]
+fn a_document_exactly_full_of_drawings_loads() {
+    let doc = Document::load(&full_of_drawings()).expect("exactly at the bound");
+    let saved = doc.save();
+    let again = Document::load(&saved).expect("and reopens");
+    assert_eq!(again.save(), saved);
+}
+
+#[test]
+fn one_drawing_placement_past_full_is_refused() {
+    let over = ladders::patch_manifest(&full_of_drawings(), add_innermost_placement);
+    assert_too_many(&over);
+}
+
+/// A drawing an Object owns and a drawing a group holds are definition
+/// drawings like any other: three leaves per placement here.
+#[test]
+fn owned_and_group_held_drawings_count_at_load() {
+    let mut doc = Document::new();
+    let (o, _) = solid_with_drawing(&mut doc, 0.0, 0.0);
+    let (group, _) = doc.group_nodes(&[NodeId::Object(o)]).unwrap();
+    let held = drawing(&mut doc, 0.0, 0.0);
+    doc.set_sketch_group(held, Some(group)).unwrap();
+    let (def, inst, _) = doc.make_component(&[NodeId::Group(group)]).unwrap();
+    assert_eq!(doc.def_member_sketches(def).unwrap().len(), 2);
+    Ladder::from(&mut doc, def, inst, 18);
+
+    // 2^18 placements of three leaves load, and count all three.
+    let legal = doc.save();
+    let loaded = Document::load(&legal).expect("within the bound");
+    assert_eq!(loaded.expanded_total(), 3 << 18);
+
+    // 2^17 more, forged: three leaves each pass the bound, two would not.
+    let over = ladders::patch_manifest(&legal, |m| {
+        let top = first_world_instance(m);
+        let def = m["instances"][top]["def"].as_u64().unwrap() as usize;
+        let half = m["components"][def]["members"][0]["id"].as_u64().unwrap() as usize;
+        add_world_instance(m, half);
+    });
+    assert_too_many(&over);
+}
+
+/// A 65-level chain: the deepest legal one, wrapped once more in the
+/// manifest.
+fn sixty_five_levels() -> Vec<u8> {
+    let mut doc = Document::new();
+    let (_, mut inst) = unit_component(&mut doc, Leaf::Drawing);
+    for _ in 0..63 {
+        let (_, outer, _) = doc.make_component(&[NodeId::Instance(inst)]).unwrap();
+        inst = outer;
+    }
+    let legal = doc.save();
+    Document::load(&legal).expect("64 levels is legal");
+    ladders::patch_manifest(&legal, |m| {
+        let top = first_world_instance(m);
+        let component = m["components"].as_array().unwrap().len();
+        let sid = ladders::fresh_sid(m, 0);
+        m["instances"][top]["owner"] = serde_json::json!(component);
+        let old = m["instances"][top]["id"].clone();
+        m["components"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": component, "sid": sid,
+                "members": [{"kind": "instance", "id": old}]
+            }));
+        let id = m["instances"].as_array().unwrap().len();
+        let pose = m["instances"][top]["pose"].clone();
+        m["instances"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": id, "sid": sid + 1, "def": component, "pose": pose
+            }));
+        m["roots"] = serde_json::json!([{"kind": "instance", "id": id}]);
+    })
+}
+
+#[test]
+fn nesting_past_the_depth_bound_is_nesting_too_deep() {
+    match Document::load(&sixty_five_levels()) {
+        Err(LoadError::NestingTooDeep) => {}
+        other => panic!("expected NestingTooDeep, got {:?}", other.map(|_| ())),
+    }
+}
+
+/// The two bound errors read as the loader's messages always have.
+#[test]
+fn the_bound_errors_name_the_bound() {
+    let wide = LoadError::TooManyPlacements {
+        what: "the document expands",
+    }
+    .to_string();
+    assert!(wide.ends_with("beyond 1000000 placements"), "{wide}");
+    assert_eq!(
+        LoadError::NestingTooDeep.to_string(),
+        "definitions nest beyond 64 levels"
+    );
+}
+
+// ───────────────────────────── files for the playtest ───────────────────────
+
+/// Writes the playtest's files into `$HEW_PLAYTEST_DIR`:
+///
+/// ```text
+/// HEW_PLAYTEST_DIR=/some/dir cargo test -p kernel --test all \
+///     write_playtest_files_for_nested_drawings -- --ignored
+/// ```
+#[test]
+#[ignore = "writes playtest files to $HEW_PLAYTEST_DIR"]
+fn write_playtest_files_for_nested_drawings() {
+    let Some(dir) = std::env::var_os("HEW_PLAYTEST_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).expect("the directory");
+    let write = |name: &str, bytes: &[u8]| {
+        std::fs::write(dir.join(name), bytes).expect("write");
+    };
+    let ladder_of = |levels: usize| {
+        let mut doc = Document::new();
+        Ladder::build(&mut doc, Leaf::Drawing, levels);
+        doc.save()
+    };
+    // Refused on open, import and Library insert.
+    write(
+        "row4-1048576-drawing-placements.hew",
+        &doubled_in_the_manifest(Leaf::Drawing, 19),
+    );
+    write("row5-131072-drawing-placements.hew", &ladder_of(17));
+    // Also the file whose innermost component is edited and closed.
+    write("row6-524288-drawing-placements.hew", &ladder_of(19));
+    write("row7-65-levels.hew", &sixty_five_levels());
+    // One world instance of 393,216 placements: the first copy fits, the
+    // second does not.
+    let mut doc = Document::new();
+    let ladder = Ladder::build(&mut doc, Leaf::Drawing, 18);
+    let (half, _) = doc
+        .place_instance(ladder.defs[17], at(0.0, -2000.0))
+        .unwrap();
+    doc.make_component(&[NodeId::Instance(ladder.top), NodeId::Instance(half)])
+        .unwrap();
+    write("row9-393216-drawing-placements.hew", &doc.save());
 }

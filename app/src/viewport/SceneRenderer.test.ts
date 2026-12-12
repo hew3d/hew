@@ -38,6 +38,8 @@ import { buildSelectionPreview } from '../tools/transformSelection'
 import { ScaleTool } from '../tools/ScaleTool'
 import type { NodeRef } from '../panels/treeModel'
 import { setThemeSetting } from '../settings/theme'
+import { createFatLineContext } from './fatLine'
+import { expandByVisibleObject } from './visibleBounds'
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 
 const SENTINEL = BigInt('18446744073709551615') // u64::MAX — default material group
@@ -201,12 +203,86 @@ function makeScene(opts: {
   return scene as unknown as WasmScene
 }
 
-/** The segment endpoints (start, end per segment, xyz) of a group's fat line. */
-function fatLinePositions(group: THREE.Group): Float32Array {
-  const line = group.children.find((c) => 'isLineSegments2' in c) as unknown as {
-    geometry: { attributes: { instanceStart: { data: { array: Float32Array } } } }
+/** The definition drawing as the shader sees it, read from a renderer's
+ *  batches: what each instance draws, placed by the same arithmetic. */
+interface DefDrawingView {
+  batches: Map<bigint, import('./defDrawing').DefDrawBatch>
+  rows: Map<bigint, { slot: number; ranges: { batch: import('./defDrawing').DefDrawBatch; start: number; count: number }[] }>
+  states: import('./defDrawing').DefInstanceStates | null
+}
+
+function defDrawing(renderer: HostedRenderer): DefDrawingView {
+  const r = renderer as unknown as {
+    defDrawBatches: DefDrawingView['batches']
+    defDrawRows: DefDrawingView['rows']
+    defDrawStates: DefDrawingView['states']
   }
-  return line.geometry.attributes.instanceStart.data.array
+  return { batches: r.defDrawBatches, rows: r.defDrawRows, states: r.defDrawStates }
+}
+
+/** Instance ids that have drawing rows, sorted. */
+function drawnInstances(renderer: HostedRenderer): string[] {
+  return [...defDrawing(renderer).rows.keys()].map(String).sort()
+}
+
+/** The world segment endpoints one instance draws, as the line shader computes
+ *  them from the textures (visible or not). */
+function placedLinePoints(renderer: HostedRenderer, instance: bigint): number[] {
+  const rows = defDrawing(renderer).rows.get(instance)
+  const out: number[] = []
+  for (const range of rows?.ranges ?? []) {
+    for (const part of range.batch.lines) {
+      const segments = part.segments.image.data as Float32Array
+      const placements = part.placements.image.data as Float32Array
+      for (let row = range.start; row < range.start + range.count; row++) {
+        if (row < part.firstRow || row >= part.firstRow + part.rowCount) continue
+        const m = placements.subarray((row - part.firstRow) * 16, (row - part.firstRow) * 16 + 12)
+        const origin = part.mesh.position
+        for (let i = 0; i < part.segmentCount * 2; i++) {
+          const [x, y, z] = [segments[i * 4], segments[i * 4 + 1], segments[i * 4 + 2]]
+          out.push(
+            m[0] * x + m[1] * y + m[2] * z + m[3] + origin.x,
+            m[4] * x + m[5] * y + m[6] * z + m[7] + origin.y,
+            m[8] * x + m[9] * y + m[10] * z + m[11] + origin.z,
+          )
+        }
+      }
+    }
+  }
+  return out
+}
+
+/** One instance's fill rows: each region's matrix in the lit and the dimmed
+ *  mesh, in world space. */
+function fillRows(renderer: HostedRenderer, instance: bigint): { lit: THREE.Matrix4; dim: THREE.Matrix4 }[] {
+  const out: { lit: THREE.Matrix4; dim: THREE.Matrix4 }[] = []
+  for (const range of defDrawing(renderer).rows.get(instance)?.ranges ?? []) {
+    for (const fill of range.batch.fills) {
+      for (let row = range.start; row < range.start + range.count; row++) {
+        const at = (mesh: THREE.InstancedMesh): THREE.Matrix4 => {
+          const m = new THREE.Matrix4()
+          mesh.getMatrixAt(row, m)
+          return m.premultiply(mesh.matrixWorld)
+        }
+        out.push({ lit: at(fill.lit), dim: at(fill.dim) })
+      }
+    }
+  }
+  return out
+}
+
+function instanceState(renderer: HostedRenderer, instance: bigint): { visible: boolean; dim: number } {
+  const { rows, states } = defDrawing(renderer)
+  const slot = rows.get(instance)!.slot
+  return { visible: states!.visible(slot), dim: states!.dim(slot) }
+}
+
+/** Every material of the definition drawing, lines and fills. */
+function defMaterials(renderer: HostedRenderer): THREE.Material[] {
+  return [...defDrawing(renderer).batches.values()].flatMap((b) => [
+    ...b.lines.map((l) => l.mesh.material as THREE.Material),
+    ...b.fills.flatMap((f) => [f.lit.material as THREE.Material, f.dim.material]),
+  ])
 }
 
 /** An `InstanceSketchPlacementsJs` double. */
@@ -1717,39 +1793,42 @@ describe('SceneRenderer — definition-owned sketch rendering (component-edit-pa
     return scene as unknown as WasmScene
   }
 
-  /** Every rendered def-sketch group under the renderer's sketch group. */
-  function defSketchGroups(root: THREE.Group): THREE.Group[] {
-    return root.children.filter((c): c is THREE.Group => c.name.startsWith('DefSketch_'))
-  }
-
-  it('a live def sketch renders one group per instance of its definition, each transformed by that instance\'s own pose', () => {
-    const scene = makeDefSketchScene(true)
-    const renderer = new SceneRenderer(new THREE.Scene(), scene)
+  it('draws one batch for the sketch, with a row for each instance placed at that instance\'s own pose', () => {
+    const renderer = new SceneRenderer(new THREE.Scene(), makeDefSketchScene(true))
     renderer.refresh()
 
-    const groups = defSketchGroups(renderer.sketchGroup)
-    expect(groups.map((g) => g.name).sort()).toEqual(['DefSketch_10', 'DefSketch_11'])
+    expect(drawnInstances(renderer)).toEqual(['10', '11'])
+    const { batches } = defDrawing(renderer)
+    expect([...batches.keys()]).toEqual([500n])
+    const batch = batches.get(500n)!
+    expect(batch.rowCount).toBe(2)
+    expect(batch.lines).toHaveLength(1)
+    expect(batch.lines[0].mesh.geometry.instanceCount).toBe(4 * 2)
+    expect(batch.fills).toHaveLength(1)
 
-    // Each group carries a fat-line (edges) and a fill mesh (the one region) —
-    // the SAME definition-local geometry reused verbatim per instance.
-    for (const g of groups) {
-      expect(g.children.some((c) => (c as THREE.Mesh).isMesh === true)).toBe(true)
-    }
+    // The same definition-local segments, placed by the rows: instance 10 at
+    // the origin, instance 11 translated +5 in X.
+    expect(placedLinePoints(renderer, 10n).slice(0, 6)).toEqual([0, 0, 0, 1, 0, 0])
+    expect(placedLinePoints(renderer, 11n).slice(0, 6)).toEqual([5, 0, 0, 6, 0, 0])
+    expect(fillRows(renderer, 10n)[0].lit.elements[12]).toBe(0)
+    expect(fillRows(renderer, 11n)[0].lit.elements[12]).toBe(5)
+  })
 
-    // The pose difference is on the GROUP's own transform, not baked into
-    // the (shared) geometry: instance 10 sits at the origin, instance 11 is
-    // translated +5 in X.
-    const g10 = renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group
-    const g11 = renderer.sketchGroup.getObjectByName('DefSketch_11') as THREE.Group
-    expect(g10.matrix.elements[12]).toBe(0)
-    expect(g11.matrix.elements[12]).toBe(5)
+  it('asks for the placement list once per definition, not once per instance', () => {
+    const scene = makeDefSketchScene(true) as unknown as Record<string, unknown>
+    const walk = vi.fn(scene.instance_sketch_placements as (id: bigint) => unknown)
+    scene.instance_sketch_placements = walk
+    const renderer = new SceneRenderer(new THREE.Scene(), scene as unknown as WasmScene)
+    renderer.refreshInstances()
+    expect(drawnInstances(renderer)).toEqual(['10', '11'])
+    expect(walk).toHaveBeenCalledTimes(1)
   })
 
   it('a sibling of an open session draws the session\'s world drawing through the inverse session pose (ARCHITECTURE 2.11)', () => {
     // The definition is on loan: the entered placement 11 (at +5 x) is
     // hidden, so only sibling 10 is live. The kernel reports the session's
     // WORLD sketch (drawn where 11 sits, x in [5, 6]) and the inverse
-    // session pose (-5 x) as the frame; the sibling's group matrix must be
+    // session pose (-5 x) as the frame; the sibling's rows compose
     // pose(10) × frame, which brings the drawing back onto 10.
     const instances = {
       '10': { def: 100n, pose: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], memberIds: [1n], memberWatertight: { '1': true } },
@@ -1766,15 +1845,11 @@ describe('SceneRenderer — definition-owned sketch rendering (component-edit-pa
     renderer.refresh()
 
     // The kernel's placements carry the inverse session pose, so the drawing
-    // is already back in the instance's frame: the group stays at the
-    // instance's own pose and the lines start at the origin.
-    const g10 = renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group
-    expect(g10).toBeDefined()
-    expect(g10.matrix.elements[12]).toBe(0)
-    expect(Array.from(fatLinePositions(g10)).slice(0, 3)).toEqual([0, 0, 0])
+    // is already back in the instance's frame: the lines start at the origin.
+    expect(placedLinePoints(renderer, 10n).slice(0, 3)).toEqual([0, 0, 0])
   })
 
-  it('draws the lines of a nested definition at their placement pose inside the instance, and a fill at its own matrix', () => {
+  it('draws the lines and fill of a nested definition at their placement pose inside the instance', () => {
     const instances = {
       '10': { def: 100n, pose: [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0], memberIds: [1n], memberWatertight: { '1': true } },
     }
@@ -1793,12 +1868,11 @@ describe('SceneRenderer — definition-owned sketch rendering (component-edit-pa
     const renderer = new SceneRenderer(new THREE.Scene(), scene as unknown as WasmScene)
     renderer.refresh()
 
-    const g = renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group
-    expect(g.matrix.elements[12]).toBe(2)
     // Both sketches' segments, the nested one carried through its pose.
-    expect(Array.from(fatLinePositions(g))).toEqual([0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 4, 0])
-    const fill = g.children.find((c) => (c as THREE.Mesh).isMesh === true) as THREE.Mesh
-    expect(fill.matrix.elements[13]).toBe(3)
+    expect(placedLinePoints(renderer, 10n)).toEqual([2, 0, 0, 3, 0, 0, 2, 3, 0, 2, 4, 0])
+    const fills = fillRows(renderer, 10n)
+    expect(fills).toHaveLength(1)
+    expect([fills[0].lit.elements[12], fills[0].lit.elements[13]]).toEqual([2, 3])
   })
 
   /** One instance (10n) whose drawing places the SAME sketch (500n, one
@@ -1821,28 +1895,139 @@ describe('SceneRenderer — definition-owned sketch rendering (component-edit-pa
     return scene as unknown as WasmScene
   }
 
-  it('keeps one fill per placement when the same nested sketch is placed twice, and disposes and dims both', () => {
+  it('keeps one row per placement when the same nested sketch is placed twice, and disposes and dims both', () => {
     setThemeSetting('dark')
     const renderer = new SceneRenderer(new THREE.Scene(), makeTwiceNestedScene())
     renderer.refresh()
-    const g = renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group
-    const fills = g.children.filter((c) => (c as THREE.Mesh).isMesh === true && !('isLineSegments2' in c)) as THREE.Mesh[]
-    expect(fills).toHaveLength(2)
-    expect(fills[0].matrix.elements[12]).toBe(0)
-    expect(fills[1].matrix.elements[12]).toBe(4)
+    expect(fillRows(renderer, 10n).map((f) => f.lit.elements[12])).toEqual([0, 4])
 
-    // Both dim with the edit context (sibling of the edited instance).
+    // Both dim with the edit context (sibling of the edited instance): out of
+    // the lit mesh, into the dimmed one.
     renderer.setActiveContext(new Set([2n]), new Set([99n]))
-    for (const f of fills) {
-      expect((f.material as THREE.MeshBasicMaterial).opacity).toBeLessThan(1)
+    expect(instanceState(renderer, 10n).dim).toBeLessThan(1)
+    for (const row of fillRows(renderer, 10n)) {
+      expect(isDegenerate(row.lit)).toBe(true)
+      expect(isDegenerate(row.dim)).toBe(false)
     }
-    const opacities = fills.map((f) => (f.material as THREE.Material).opacity)
-    expect(opacities[0]).toBe(opacities[1])
+    const [batch] = [...defDrawing(renderer).batches.values()]
+    expect(batch.fills[0].dim.material.opacity).toBeLessThan(batch.fills[0].lit.material.opacity)
 
-    // Both dispose on the rebuild.
-    const spies = fills.map((f) => vi.spyOn(f.geometry, 'dispose'))
+    // Everything disposes on the rebuild.
+    const parts = batch.lines
+    const spies = [
+      ...parts.flatMap((p) => [p.mesh.geometry, p.mesh.material as THREE.Material, p.segments, p.placements]),
+      ...batch.fills.flatMap((f) => [f.lit.geometry, f.lit.material, f.dim.material, f.lit, f.dim]),
+      defDrawing(renderer).states!.texture,
+    ].map((o) => vi.spyOn(o as { dispose(): void }, 'dispose'))
     renderer.refreshAllSketches()
     for (const sp of spies) expect(sp).toHaveBeenCalled()
+  })
+
+  it('draws the lines and fills of an instance posed with a mirroring transform', () => {
+    const instances = {
+      '10': { def: 100n, pose: [-1, 0, 0, 8, 0, 1, 0, 0, 0, 0, 1, 0], memberIds: [1n], memberWatertight: { '1': true } },
+    }
+    const scene = makeDefSketchScene(true) as unknown as Record<string, unknown>
+    const mirrored = makeScene({ instances }) as unknown as Record<string, unknown>
+    scene.instance_ids = mirrored.instance_ids
+    scene.instance_def = mirrored.instance_def
+    scene.instance_pose = mirrored.instance_pose
+    scene.instance_expanded_members = mirrored.instance_expanded_members
+    const renderer = new SceneRenderer(new THREE.Scene(), scene as unknown as WasmScene)
+    renderer.refreshAllSketches()
+
+    expect(placedLinePoints(renderer, 10n).slice(0, 6)).toEqual([8, 0, 0, 7, 0, 0])
+    expect(fillRows(renderer, 10n)[0].lit.determinant()).toBeLessThan(0)
+    // The mirroring is in the row, not in the drawn object: three flips the
+    // front face of a mirrored object, which culls a fat line's quad.
+    const [batch] = [...defDrawing(renderer).batches.values()]
+    expect(batch.lines[0].mesh.matrixWorld.determinant()).toBeGreaterThan(0)
+    // A fill is two-sided, so its mirrored rows draw.
+    expect(batch.fills[0].lit.material.side).toBe(THREE.DoubleSide)
+  })
+
+  it('splits a batch whose segments or rows exceed one texture, covering every pair once', () => {
+    const instances = Object.fromEntries(
+      Array.from({ length: 6 }, (_, i) => [
+        String(10 + i),
+        { def: 100n, pose: [1, 0, 0, 10 * i, 0, 1, 0, 0, 0, 0, 1, 0], memberIds: [1n], memberWatertight: { '1': true } },
+      ]),
+    )
+    const scene = makeScene({ instances }) as unknown as Record<string, unknown>
+    const lines = new Float32Array(20 * 6)
+    for (let i = 0; i < 20; i++) lines.set([i, 0, 0, i, 1, 0], i * 6)
+    scene.component_rendered_sketches = () => BigUint64Array.from([500n])
+    scene.sketch_lines = () => lines
+    scene.sketch_regions = () => new BigUint64Array()
+    // A 4×4 texture holds 8 segments or 4 rows.
+    const renderer = new HostedRenderer(new THREE.Scene(), scene as unknown as WasmScene, { maxTextureSize: 4 })
+    renderer.refreshAllSketches()
+
+    const [batch] = [...defDrawing(renderer).batches.values()]
+    expect(batch.lines).toHaveLength(3 * 2)
+    for (const part of batch.lines) {
+      for (const texture of [part.segments, part.placements]) {
+        expect(texture.image.width).toBeLessThanOrEqual(4)
+        expect(texture.image.height).toBeLessThanOrEqual(4)
+      }
+      expect(part.mesh.geometry.instanceCount).toBe(part.segmentCount * part.rowCount)
+    }
+    for (let i = 0; i < 6; i++) {
+      const points = placedLinePoints(renderer, BigInt(10 + i))
+      expect(points).toHaveLength(20 * 6)
+      const xs = new Set<number>()
+      for (let k = 0; k < points.length; k += 6) xs.add(points[k] - 10 * i)
+      expect(xs.size).toBe(20)
+    }
+    renderer.dispose()
+  })
+
+  it('reports the placed drawing as its bounds, without the hidden instances', () => {
+    const renderer = new SceneRenderer(new THREE.Scene(), makeDefSketchScene(true))
+    renderer.refresh()
+    const bounds = (): number[] => {
+      const box = expandByVisibleObject(new THREE.Box3(), renderer.sketchGroup)
+      expect(new THREE.Box3().setFromObject(renderer.sketchGroup)).toEqual(box)
+      return box.isEmpty() ? [] : [...box.min.toArray(), ...box.max.toArray()]
+    }
+    expect(bounds()).toEqual([0, 0, 0, 6, 1, 0])
+    renderer.setHidden([], [11n])
+    expect(bounds()).toEqual([0, 0, 0, 1, 1, 0])
+    renderer.setHidden([], [10n, 11n])
+    expect(bounds()).toEqual([])
+    renderer.setHidden([], [])
+    expect(bounds()).toEqual([0, 0, 0, 6, 1, 0])
+  })
+
+  it('keeps the line width and canvas size of the fat-line context, and a print pass inks and restores them', () => {
+    const context = createFatLineContext()
+    context.updateResolutions(300, 200)
+    const renderer = new HostedRenderer(new THREE.Scene(), makeDefSketchScene(true), { fatLines: context })
+    renderer.refresh()
+    const [batch] = [...defDrawing(renderer).batches.values()]
+    const material = batch.lines[0].mesh.material as LineMaterial
+    expect(material.resolution.toArray()).toEqual([300, 200])
+    context.updateResolutions(640, 480)
+    expect(material.resolution.toArray()).toEqual([640, 480])
+    const width = material.linewidth
+    context.setWidthScale(3)
+    expect(material.linewidth).toBe(width * 3)
+    context.setWidthScale(1)
+
+    const color = material.color.getHex()
+    renderer.beginPrintPass({ style: 'lineart', restrictTo: null, includeGuides: false, sketchLineWidthPx: 7 })
+    expect(material.linewidth).toBe(7)
+    expect(material.color.getHex()).toBe(0)
+    for (const f of batch.fills) expect([f.lit.visible, f.dim.visible]).toEqual([false, false])
+    renderer.endPrintPass()
+    expect(material.linewidth).toBe(width)
+    expect(material.color.getHex()).toBe(color)
+    for (const f of batch.fills) expect([f.lit.visible, f.dim.visible]).toEqual([true, true])
+
+    // Disposal drops the material from the context.
+    renderer.dispose()
+    context.updateResolutions(10, 10)
+    expect(material.resolution.toArray()).toEqual([640, 480])
   })
 
   it('skips the per-instance placement walk when no definition draws anything', () => {
@@ -1854,80 +2039,88 @@ describe('SceneRenderer — definition-owned sketch rendering (component-edit-pa
     expect(walk).not.toHaveBeenCalled()
   })
 
-  it('a targeted refresh leaves the rebuilt def-sketch lines and fills clipped by the active section', () => {
+  it('a targeted refresh leaves the rebuilt drawing\'s lines and fills clipped by the active section', () => {
     const renderer = new SceneRenderer(new THREE.Scene(), makeDefSketchScene(true))
     renderer.refresh()
     renderer.setSectionPlane({ origin: [0.5, 0, 0], normal: [1, 0, 0], active: true })
     renderer.refreshTouched({ instanceIds: [10n] })
-    const g = renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group
-    const mats = g.children.map((c) => (c as THREE.Mesh).material as THREE.Material)
-    expect(mats.length).toBeGreaterThan(1)
+    const mats = defMaterials(renderer)
+    expect(mats.length).toBe(3)
     for (const m of mats) expect(m.clippingPlanes?.length).toBe(1)
   })
 
-  it('an undone/deleted def sketch (component_member_sketches no longer reports it) renders NO group', () => {
-    const scene = makeDefSketchScene(false)
-    const renderer = new SceneRenderer(new THREE.Scene(), scene)
+  it('an undone/deleted def sketch (component_member_sketches no longer reports it) renders nothing', () => {
+    const renderer = new SceneRenderer(new THREE.Scene(), makeDefSketchScene(false))
     renderer.refresh()
 
-    expect(defSketchGroups(renderer.sketchGroup)).toHaveLength(0)
+    expect(drawnInstances(renderer)).toEqual([])
+    expect(defDrawing(renderer).batches.size).toBe(0)
+    expect(renderer.sketchGroup.children).toHaveLength(0)
   })
 
   it('refreshAllSketches rebuilds def sketches too, so a draw/undo inside an instance updates without a separate call', () => {
     const scene = makeDefSketchScene(true) as unknown as Record<string, unknown>
     const renderer = new SceneRenderer(new THREE.Scene(), scene as unknown as WasmScene)
     renderer.refresh()
-    expect(defSketchGroups(renderer.sketchGroup)).toHaveLength(2)
+    expect(drawnInstances(renderer)).toHaveLength(2)
 
     // Simulate the sketch's creation being undone: the wasm accessor now
     // reports no live sketches for the component.
     scene.component_rendered_sketches = () => new BigUint64Array()
     renderer.refreshAllSketches()
 
-    expect(defSketchGroups(renderer.sketchGroup)).toHaveLength(0)
+    expect(drawnInstances(renderer)).toHaveLength(0)
+    expect(renderer.sketchGroup.children).toHaveLength(0)
   })
 
-  it('hiding an instance hides its DefSketch group too, and it stays hidden through a targeted refresh (delta-review Finding 1)', () => {
-    const scene = makeDefSketchScene(true)
-    const renderer = new SceneRenderer(new THREE.Scene(), scene)
+  /** Whether `instance` draws: its state texel and its fill rows. */
+  function drawn(renderer: HostedRenderer, instance: bigint): boolean {
+    const visible = instanceState(renderer, instance).visible
+    for (const row of fillRows(renderer, instance)) {
+      expect(isDegenerate(row.lit)).toBe(!visible)
+      expect(isDegenerate(row.dim)).toBe(true)
+    }
+    return visible
+  }
+
+  it('hiding an instance hides its drawing too, and it stays hidden through a targeted refresh (delta-review Finding 1)', () => {
+    const renderer = new SceneRenderer(new THREE.Scene(), makeDefSketchScene(true))
     renderer.refresh()
-    expect(defSketchGroups(renderer.sketchGroup).map((g) => g.name).sort()).toEqual([
-      'DefSketch_10',
-      'DefSketch_11',
-    ])
+    expect(drawnInstances(renderer)).toEqual(['10', '11'])
 
     renderer.setHidden([], [10n])
+    expect(drawn(renderer, 10n)).toBe(false)
+    expect(drawn(renderer, 11n)).toBe(true)
 
-    const hidden = renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group
-    const visible = renderer.sketchGroup.getObjectByName('DefSketch_11') as THREE.Group
-    expect(hidden.visible).toBe(false)
-    expect(visible.visible).toBe(true)
-
-    // `_refreshDefSketches` rebuilds every def-sketch group from scratch
-    // (fresh THREE.Group, defaults to visible) — a targeted refresh touching
-    // the hidden instance must not let it slip back into view.
+    // The drawing is rebuilt from scratch — a targeted refresh touching the
+    // hidden instance must not let it slip back into view.
     renderer.refreshTouched({ instanceIds: [10n] })
-
-    const rebuilt = renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group
-    expect(rebuilt.visible).toBe(false)
+    expect(drawn(renderer, 10n)).toBe(false)
 
     renderer.setHidden([], [])
-    expect((renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group).visible).toBe(true)
+    expect(drawn(renderer, 10n)).toBe(true)
   })
 
   it('stays hidden through refreshAllSketches and refreshInstances too — every rebuild path reasserts it', () => {
-    const scene = makeDefSketchScene(true)
-    const renderer = new SceneRenderer(new THREE.Scene(), scene)
+    const renderer = new SceneRenderer(new THREE.Scene(), makeDefSketchScene(true))
     renderer.refresh()
     renderer.setHidden([], [10n])
 
     renderer.refreshAllSketches()
-    expect((renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group).visible).toBe(false)
+    expect(drawn(renderer, 10n)).toBe(false)
 
     renderer.refreshInstances()
-    expect((renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group).visible).toBe(false)
+    expect(drawn(renderer, 10n)).toBe(false)
     // The sibling instance was never hidden.
-    expect((renderer.sketchGroup.getObjectByName('DefSketch_11') as THREE.Group).visible).toBe(true)
+    expect(drawn(renderer, 11n)).toBe(true)
+  })
+
+  it('a hide in Shop Mode\'s fade hides the drawing at once', () => {
+    const renderer = new SceneRenderer(new THREE.Scene(), makeDefSketchScene(true))
+    renderer.refresh()
+    renderer.setHiddenFaded([], [10n], 200)
+    expect(drawn(renderer, 10n)).toBe(false)
+    expect(drawn(renderer, 11n)).toBe(true)
   })
 })
 
@@ -2028,12 +2221,18 @@ describe('SceneRenderer — edit-context dimming (component-edit-parity.md Findi
     const worldLineMat = (renderer as unknown as { sketchLines: { material: LineMaterial } | null }).sketchLines?.material
     expect(worldLineMat?.opacity).toBeCloseTo(DIM.dark)
 
-    const editedGroup = renderer.sketchGroup.getObjectByName('DefSketch_10') as THREE.Group
-    const siblingGroup = renderer.sketchGroup.getObjectByName('DefSketch_11') as THREE.Group
-    const editedLine = editedGroup.children.find((c) => 'isLineSegments2' in c) as unknown as { material: LineMaterial }
-    const siblingLine = siblingGroup.children.find((c) => 'isLineSegments2' in c) as unknown as { material: LineMaterial }
-    expect(editedLine.material.opacity).toBe(1)
-    expect(siblingLine.material.opacity).toBeCloseTo(DIM.dark)
+    // The edited instance's lines keep full opacity, its sibling's dim: the
+    // factor is per instance in the shared state texture, and the batch they
+    // share draws blended while any of its rows is dimmed.
+    expect(instanceState(renderer, 10n)).toEqual({ visible: true, dim: 1 })
+    expect(instanceState(renderer, 11n).dim).toBeCloseTo(DIM.dark)
+    const [batch] = [...defDrawing(renderer).batches.values()]
+    expect(batch.lines[0].mesh.material.transparent).toBe(true)
+    expect(batch.lines[0].mesh.material.opacity).toBe(1)
+
+    renderer.setActiveContext(null, null)
+    expect(instanceState(renderer, 11n)).toEqual({ visible: true, dim: 1 })
+    expect(batch.lines[0].mesh.material.transparent).toBe(false)
   })
 })
 

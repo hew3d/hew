@@ -32,7 +32,8 @@ import * as THREE from 'three'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import type { ViewerKernelScene, ViewerMaterialJs, ViewerMeshJs } from '../viewer/kernel'
-import { defaultFatLineContext, type FatLineContext } from './fatLine'
+import { defaultFatLineContext, type FatLineContext, type FatSegmentsOpts } from './fatLine'
+import { DEFAULT_MAX_TEXTURE_SIZE, DefDrawBatch, DefInstanceStates, makeDrawingBounds } from './defDrawing'
 import {
   ctxOfObjectPlane,
   invalidatePlaneUnits,
@@ -483,29 +484,50 @@ interface InstanceMeshGroup {
   tangentLines: (THREE.LineSegments | null)[]
 }
 
-/**
- * One instance's rendered definition-owned sketches (component-edit-
- * parity.md Finding 1): a THREE.Group transformed by the instance's pose —
- * exactly like `InstanceMeshGroup` materializes a member object — holding
- * a merged fat-line for every live def-owned sketch's edges plus one fill
- * mesh per (sketch, region). Absent for an instance whose component has no
- * live def-owned sketches. `sketch_lines`/`region_boundary` already answer
- * in DEFINITION-LOCAL coordinates for a def-owned sketch, same as a member
- * object's mesh — so the SAME geometry is reused verbatim, only the group's
- * pose differs per instance.
- */
-interface DefSketchGroup {
-  group: THREE.Group
-  lines: LineSegments2 | null
-  /** Lines of object-owned (attached, orange) sketches, when any. */
-  linesAttached: LineSegments2 | null
-  /** Lines of imported sketches (plain edge ink), when any. */
-  linesPlain: LineSegments2 | null
-  /** Fill meshes, keyed `${placementIndex}:${sketchHandle}:${regionHandle}`.
-   *  Region handles are per-sketch, and the same nested sketch can be placed
-   *  more than once under one instance (a component holding two instances of
-   *  a drawn component), so the placement index keeps every fill. */
-  regionMeshes: Map<string, THREE.Mesh>
+/** Where one placed instance's rows are in the definition drawing. */
+interface DefDrawRows {
+  /** The instance's texel in the shared state texture. */
+  slot: number
+  /** Its rows, contiguous within each batch. */
+  ranges: { batch: DefDrawBatch; start: number; count: number }[]
+  /** World bounds of everything it draws. */
+  box: THREE.Box3
+  /** The state its fill rows were last written for. */
+  visible: boolean
+  dimmed: boolean
+}
+
+/** One definition's drawing, as every instance of it places it: each sketch
+ *  at its pose into the definition's frame, and the lines' bounds there, per
+ *  draw kind. */
+interface DefDrawLayout {
+  entries: { sketch: bigint; pose: number[] }[]
+  boxes: Map<DrawKind, THREE.Box3>
+}
+
+/** One definition-owned sketch's geometry, before it is placed. */
+interface DefSketchSource {
+  kind: DrawKind
+  segments: Float32Array
+  fills: { region: bigint; positions: Float32Array }[]
+  matrices: number[]
+  slots: number[]
+}
+
+/** Order the batches are made in, so that where two kinds of line coincide
+ *  the same one stays on top. */
+const DEF_DRAW_KIND_ORDER: Record<DrawKind, number> = { free: 0, attached: 1, plain: 2 }
+
+/** `a · b` for row-major 3×4 affines, in double precision. */
+function composeAffine(a: ArrayLike<number>, b: ArrayLike<number>, out: number[]): void {
+  for (let r = 0; r < 12; r += 4) {
+    out.push(
+      a[r] * b[0] + a[r + 1] * b[4] + a[r + 2] * b[8],
+      a[r] * b[1] + a[r + 1] * b[5] + a[r + 2] * b[9],
+      a[r] * b[2] + a[r + 1] * b[6] + a[r + 2] * b[10],
+      a[r] * b[3] + a[r + 1] * b[7] + a[r + 2] * b[11] + a[r + 3],
+    )
+  }
 }
 
 /** Whether a member draws any painted back (see `MemberGeometry.groupBacks`). */
@@ -680,6 +702,7 @@ function rowMajorToMatrix4(a: ArrayLike<number>): THREE.Matrix4 {
 /** Scratch bounds for the live-slots-only batch bounds computation. */
 const _boundsBox = new THREE.Box3()
 const _boundsSphere = new THREE.Sphere()
+const _boundsPoint = new THREE.Vector3()
 
 /** What `SceneRenderer.beginPrintPass` reshapes the live scene into. */
 export interface PrintPassOptions {
@@ -788,6 +811,9 @@ export interface SceneRendererEnv {
   /** Called when a texture image finishes decoding, so a host that renders
    *  on demand can draw it. Default: nothing. */
   onTextureLoaded?: () => void
+  /** The largest texture side to use for the drawings inside components.
+   *  Default: 2048, which every WebGL2 context supports. */
+  maxTextureSize?: number
 }
 
 const DEFAULT_ENV: Required<Omit<SceneRendererEnv, 'fatLines'>> = {
@@ -798,6 +824,7 @@ const DEFAULT_ENV: Required<Omit<SceneRendererEnv, 'fatLines'>> = {
   imprintOverlay: true,
   attachedSketches: true,
   onTextureLoaded: () => {},
+  maxTextureSize: DEFAULT_MAX_TEXTURE_SIZE,
 }
 
 /** The kernel as stored: a targeted refresh, which only an editing host
@@ -911,10 +938,14 @@ export class SceneRenderer {
   /** One fill mesh per sketch region, keyed by `${sketchHandle}:${regionHandle}`
    *  (region handles are per-sketch, so they can collide across sketches). */
   private sketchRegionMeshes: Map<string, THREE.Mesh> = new Map()
-  /** Rendered definition-owned sketches, one `DefSketchGroup` per instance
-   *  whose component has at least one live def-owned sketch, keyed by
-   *  instance id (component-edit-parity.md Finding 1). */
-  private defSketchGroups: Map<bigint, DefSketchGroup> = new Map()
+  /** Rendered definition-owned sketches (component-edit-parity.md Finding 1):
+   *  one batch per sketch, drawn once per placement (see `defDrawing.ts`). */
+  private defDrawBatches: Map<bigint, DefDrawBatch> = new Map()
+  /** The rows each instance has in those batches, keyed by instance id. */
+  private defDrawRows: Map<bigint, DefDrawRows> = new Map()
+  private defDrawStates: DefInstanceStates | null = null
+  /** Carries the placed drawing's extent; the batches report none. */
+  private defDrawBounds: ReturnType<typeof makeDrawingBounds> | null = null
   /** Merged LineSegments for every dashed line guide. */
   private guideLines: THREE.LineSegments | null = null
   /** Per line guide, in `guideLines` segment order: its origin, unit
@@ -1085,6 +1116,7 @@ export class SceneRenderer {
       imprintOverlay: env.imprintOverlay ?? DEFAULT_ENV.imprintOverlay,
       attachedSketches: env.attachedSketches ?? DEFAULT_ENV.attachedSketches,
       onTextureLoaded: env.onTextureLoaded ?? DEFAULT_ENV.onTextureLoaded,
+      maxTextureSize: env.maxTextureSize ?? DEFAULT_ENV.maxTextureSize,
     }
     this.fatLines = env.fatLines ?? defaultFatLineContext
     this.edgeTheme = this.env.theme()
@@ -1470,9 +1502,7 @@ export class SceneRenderer {
     for (const [id, g] of this.instanceGroups) {
       g.group.visible = this._instanceDrawn(id)
     }
-    for (const [id, g] of this.defSketchGroups) {
-      g.group.visible = !this.hiddenInstanceIds.has(id)
-    }
+    this._writeDefDrawingState()
     // Instance geometry/membership may have changed — re-size the section
     // widget to match (D1 staleness fix), after hidden visibility above is
     // in its final state. `refresh()` picks this up for free since it calls
@@ -3122,6 +3152,10 @@ export class SceneRenderer {
    * the wasm boundary, mirroring `component_member_objects`), so nothing
    * further needs filtering here.
    *
+   * A definition's drawing is asked for once, and its geometry built once per
+   * sketch; each instance adds a row per sketch placement, its pose composed
+   * with the placement's in double precision.
+   *
    * Called from `refreshAllSketches` (sketch mutation/undo/redo/extrusion),
    * `refreshInstances` (instance/definition membership or pose changes), and
    * `refreshTouched` (the incremental per-commit path) — sketch geometry is
@@ -3130,34 +3164,210 @@ export class SceneRenderer {
    * "clear and rebuild from scratch" posture.
    */
   private _refreshDefSketches(): void {
-    this._clearDefSketchGroups()
+    this._clearDefDrawing()
     if (!this._mayDrawDefinitionSketches()) {
       this._reassertSectionClip()
       return
     }
+    const sources = new Map<bigint, DefSketchSource | null>()
+    const layouts = new Map<bigint, DefDrawLayout>()
+    const placed: { id: bigint; pose: Float64Array; layout: DefDrawLayout }[] = []
     for (const instanceId of this.wasmScene.instance_ids()) {
       const pose = this.wasmScene.instance_pose(instanceId)
-      if (pose === undefined) continue
-      // `instance_sketch_placements`: the kernel's one walk of what the
-      // instance draws — its definition's own sketches and every nested
-      // definition's, each with the pose into the instance's frame; a
-      // definition on loan to an open session shows the session's live
-      // drawing at the inverse session pose, so a sibling placement shows
-      // lines drawn inside the session as they are drawn (ARCHITECTURE.md
-      // 2.11). The instance's own visibility is applied below, not there.
-      const placements = this.wasmScene.instance_sketch_placements(instanceId)
-      try {
-        if (placements.is_empty()) continue
-        this._buildDefSketchGroup(instanceId, pose, placements.sketches(), placements.poses())
-      } finally {
-        placements.free()
+      const def = this.wasmScene.instance_def(instanceId)
+      if (pose === undefined || def === undefined) continue
+      let layout = layouts.get(def)
+      if (layout === undefined) {
+        layout = this._defDrawLayout(instanceId, sources)
+        layouts.set(def, layout)
       }
+      if (layout.entries.length > 0) placed.push({ id: instanceId, pose, layout })
     }
-    // The groups above were built with fresh, unclipped materials; the
-    // callers' own section-clip reassertion may have run before this rebuild
+    if (placed.length > 0) this._buildDefDrawing(placed, sources)
+    // The batches were built with fresh, unclipped materials; the callers'
+    // own section-clip reassertion may have run before this rebuild
     // (`refreshTouched` syncs materialized instances first), so reassert the
     // active cut onto them here, whichever caller got us here.
     this._reassertSectionClip()
+  }
+
+  /**
+   * One definition's drawing, asked of one of its instances (every instance of
+   * a definition draws the same list). `instance_sketch_placements`: the
+   * kernel's one walk of what the instance draws — its definition's own
+   * sketches and every nested definition's, each with the pose into the
+   * instance's frame; a definition on loan to an open session shows the
+   * session's live drawing at the inverse session pose, so a sibling placement
+   * shows lines drawn inside the session as they are drawn (ARCHITECTURE.md
+   * 2.11). An instance's own visibility is applied at draw time, not here.
+   */
+  private _defDrawLayout(instanceId: bigint, sources: Map<bigint, DefSketchSource | null>): DefDrawLayout {
+    const layout: DefDrawLayout = { entries: [], boxes: new Map() }
+    const placements = this.wasmScene.instance_sketch_placements(instanceId)
+    try {
+      if (placements.is_empty()) return layout
+      const sketches = placements.sketches()
+      const poses = placements.poses()
+      for (let k = 0; k < sketches.length; k++) {
+        const sketch = sketches[k]
+        let source = sources.get(sketch)
+        if (source === undefined) {
+          source = this._defSketchSource(sketch)
+          sources.set(sketch, source)
+        }
+        if (source === null) continue
+        const pose = Array.from({ length: 12 }, (_, j) => poses[k * 12 + j])
+        layout.entries.push({ sketch, pose })
+        let box = layout.boxes.get(source.kind)
+        if (box === undefined) {
+          box = new THREE.Box3()
+          layout.boxes.set(source.kind, box)
+        }
+        for (let i = 0; i + 2 < source.segments.length; i += 3) {
+          const p = applyAffineToPoint(pose, [source.segments[i], source.segments[i + 1], source.segments[i + 2]])
+          box.expandByPoint(_boundsPoint.set(p[0], p[1], p[2]))
+        }
+      }
+    } finally {
+      placements.free()
+    }
+    return layout
+  }
+
+  /** One definition-owned sketch's lines and region fills in its own
+   *  coordinates, or `null` when it draws nothing. */
+  private _defSketchSource(sketch: bigint): DefSketchSource | null {
+    // Read per rebuild, never cached: a kernel edit clears the mark.
+    const kind = this._sketchDrawKind(sketch)
+    if (!this._drawsSketchKind(kind)) return null
+    const lines = this.wasmScene.sketch_lines(sketch)
+    const segments = Float32Array.from(lines.subarray(0, lines.length - (lines.length % 6)))
+    const fills: DefSketchSource['fills'] = []
+    // Imported drawing is plain edge ink: no region fill.
+    if (kind !== 'plain') {
+      for (const region of this.wasmScene.sketch_regions(sketch)) {
+        const boundary = this.wasmScene.region_boundary(sketch, region)
+        const positions = boundary.length < 9 ? null : triangulatePlanarLoop(boundary)
+        if (positions !== null) fills.push({ region, positions: new Float32Array(positions) })
+      }
+    }
+    if (segments.length === 0 && fills.length === 0) return null
+    return { kind, segments, fills, matrices: [], slots: [] }
+  }
+
+  private _buildDefDrawing(
+    placed: { id: bigint; pose: Float64Array; layout: DefDrawLayout }[],
+    sources: Map<bigint, DefSketchSource | null>,
+  ): void {
+    // Rows first: one instance at a time, so its rows in any one batch are
+    // contiguous.
+    const instanceRanges: { sketch: bigint; start: number; count: number }[][] = []
+    for (let slot = 0; slot < placed.length; slot++) {
+      const { pose, layout } = placed[slot]
+      const ranges = new Map<bigint, { sketch: bigint; start: number; count: number }>()
+      for (const entry of layout.entries) {
+        const source = sources.get(entry.sketch)!
+        let range = ranges.get(entry.sketch)
+        if (range === undefined) {
+          range = { sketch: entry.sketch, start: source.slots.length, count: 0 }
+          ranges.set(entry.sketch, range)
+        }
+        range.count++
+        composeAffine(pose, entry.pose, source.matrices)
+        source.slots.push(slot)
+      }
+      instanceRanges.push([...ranges.values()])
+    }
+
+    const states = new DefInstanceStates(placed.length, this.env.maxTextureSize)
+    this.defDrawStates = states
+    const ordered = [...sources]
+      .filter((e): e is [bigint, DefSketchSource] => e[1] !== null && e[1].slots.length > 0)
+      .sort((a, b) => DEF_DRAW_KIND_ORDER[a[1].kind] - DEF_DRAW_KIND_ORDER[b[1].kind])
+    for (const [sketch, source] of ordered) {
+      const batch = new DefDrawBatch({
+        segments: source.segments,
+        fills: source.fills,
+        matrices: source.matrices,
+        slots: source.slots,
+        states,
+        makeLineMaterial: () => this._makeDefLineMaterial(source.kind),
+        makeFillMaterial: () => this._makeRegionFillMaterial(source.kind),
+        maxTextureSize: this.env.maxTextureSize,
+      })
+      for (const o of batch.objects()) {
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- object names
+        o.name = `DefBatch_${sketch}`
+        this.sketchGroup.add(o)
+      }
+      this.defDrawBatches.set(sketch, batch)
+    }
+
+    const pose = new THREE.Matrix4()
+    const box = new THREE.Box3()
+    placed.forEach((p, slot) => {
+      const rows: DefDrawRows = {
+        slot,
+        ranges: instanceRanges[slot].map((r) => ({ batch: this.defDrawBatches.get(r.sketch)!, start: r.start, count: r.count })),
+        box: new THREE.Box3(),
+        // What a new batch is written as.
+        visible: true,
+        dimmed: false,
+      }
+      pose.copy(rowMajorToMatrix4(p.pose))
+      for (const local of p.layout.boxes.values()) {
+        if (!local.isEmpty()) rows.box.union(box.copy(local).applyMatrix4(pose))
+      }
+      this.defDrawRows.set(p.id, rows)
+    })
+    this.defDrawBounds = makeDrawingBounds((target) => this._defDrawingWorldBox(target))
+    this.sketchGroup.add(this.defDrawBounds)
+    this._writeDefDrawingState()
+  }
+
+  /** World bounds of the definition drawing of every instance not hidden. */
+  private _defDrawingWorldBox(target: THREE.Box3): THREE.Box3 {
+    for (const [id, rows] of this.defDrawRows) {
+      if (!this.hiddenInstanceIds.has(id)) target.union(rows.box)
+    }
+    return target
+  }
+
+  /** Carry the hidden set and the editing context into the definition
+   * drawing: each instance's visible flag and dim factor, and which of the
+   * lit or dimmed fill meshes its rows are in. */
+  private _writeDefDrawingState(): void {
+    const states = this.defDrawStates
+    if (states === null) return
+    const anyContextActive = this.activeLitSet !== null || this.activeLitInstanceSet !== null
+    const dim = this._dimOpacity()
+    const dimmedBatches = new Set<DefDrawBatch>()
+    for (const [id, rows] of this.defDrawRows) {
+      const visible = !this.hiddenInstanceIds.has(id)
+      const dimmed = anyContextActive && !(this.activeLitInstanceSet?.has(id) ?? false)
+      states.set(rows.slot, visible, dimmed ? dim : 1)
+      if (dimmed) for (const r of rows.ranges) dimmedBatches.add(r.batch)
+      if (visible === rows.visible && dimmed === rows.dimmed) continue
+      rows.visible = visible
+      rows.dimmed = dimmed
+      for (const r of rows.ranges) r.batch.setFillRows(r.start, r.count, visible, dimmed)
+    }
+    for (const batch of this.defDrawBatches.values()) {
+      for (const part of batch.lines) part.mesh.material.transparent = dimmedBatches.has(batch)
+      for (const fill of batch.fills) {
+        fill.lit.material.opacity = SKETCH_REGION_OPACITY
+        fill.dim.material.opacity = dim * 0.5
+      }
+    }
+    if (this.defDrawBounds !== null) this.defDrawBounds.boundingBox = null
+  }
+
+  private _defLineMaterials(): LineMaterial[] {
+    return [...this.defDrawBatches.values()].flatMap((b) => b.lines.map((l) => l.mesh.material))
+  }
+
+  private _defFillMeshes(): THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] {
+    return [...this.defDrawBatches.values()].flatMap((b) => b.fills.flatMap((f) => [f.lit, f.dim]))
   }
 
   /**
@@ -3177,97 +3387,22 @@ export class SceneRenderer {
     return false
   }
 
-  /** Dispose and clear every rendered def-sketch group. */
-  private _clearDefSketchGroups(): void {
-    for (const g of this.defSketchGroups.values()) {
-      if (g.lines !== null) this.fatLines.disposeSegments(g.lines)
-      if (g.linesAttached !== null) this.fatLines.disposeSegments(g.linesAttached)
-      if (g.linesPlain !== null) this.fatLines.disposeSegments(g.linesPlain)
-      for (const mesh of g.regionMeshes.values()) {
-        mesh.geometry.dispose()
-        ;(mesh.material as THREE.Material).dispose()
-      }
-      this.sketchGroup.remove(g.group)
+  /** Dispose and clear the definition drawing. */
+  private _clearDefDrawing(): void {
+    for (const batch of this.defDrawBatches.values()) {
+      for (const o of batch.objects()) this.sketchGroup.remove(o)
+      batch.dispose((m) => this.fatLines.disposeMaterial(m))
     }
-    this.defSketchGroups.clear()
-  }
-
-  /**
-   * Build one instance's `DefSketchGroup`: a Group transformed by the
-   * instance's `pose` (row-major 3×4, same convention as
-   * `_pullInstanceRecord`) holding a merged fat-line for every live sketch's
-   * edges plus one fill mesh per region. Each sketch sits at its own
-   * placement pose (`sketchPoses`, 12 floats per sketch, into the instance's
-   * frame): identity for the definition's own, the nested placement's for a
-   * nested definition's — lines are carried through it as they merge, and a
-   * fill mesh takes it as its own matrix.
-   */
-  private _buildDefSketchGroup(
-    instanceId: bigint,
-    pose: Float64Array,
-    sketchIds: BigUint64Array | bigint[],
-    sketchPoses: Float64Array | number[],
-  ): void {
-    const group = new THREE.Group()
-    group.name = `DefSketch_${instanceId}`
-    group.matrixAutoUpdate = false
-    group.matrix.set(
-      pose[0], pose[1], pose[2],  pose[3],
-      pose[4], pose[5], pose[6],  pose[7],
-      pose[8], pose[9], pose[10], pose[11],
-      0,       0,       0,        1,
-    )
-    group.matrixWorldNeedsUpdate = true
-
-    const allLinePositions: number[] = []
-    const attachedLinePositions: number[] = []
-    const plainLinePositions: number[] = []
-    const regionMeshes = new Map<string, THREE.Mesh>()
-    for (let k = 0; k < sketchIds.length; k++) {
-      const sketchHandle = sketchIds[k]
-      const placement = Array.from({ length: 12 }, (_, j) => sketchPoses[k * 12 + j])
-      const kind = this._sketchDrawKind(sketchHandle)
-      if (!this._drawsSketchKind(kind)) continue
-      const out = kind === 'plain' ? plainLinePositions : kind === 'attached' ? attachedLinePositions : allLinePositions
-      const linePositions = this.wasmScene.sketch_lines(sketchHandle)
-      for (let i = 0; i + 2 < linePositions.length; i += 3) {
-        const [x, y, z] = applyAffineToPoint(placement, [linePositions[i], linePositions[i + 1], linePositions[i + 2]])
-        out.push(x, y, z)
-      }
-      if (kind === 'plain') continue // imported: edge ink only, no fill
-      const regionHandles = this.wasmScene.sketch_regions(sketchHandle)
-      for (let i = 0; i < regionHandles.length; i++) {
-        const regionHandle = regionHandles[i]
-        const mesh = this._buildRegionFillMesh(sketchHandle, regionHandle, kind)
-        if (mesh === null) continue
-        mesh.matrixAutoUpdate = false
-        mesh.matrix.copy(rowMajorToMatrix4(placement))
-        mesh.matrixWorldNeedsUpdate = true
-        group.add(mesh)
-        regionMeshes.set(`${k}:${sketchHandle}:${regionHandle}`, mesh)
-      }
+    this.defDrawBatches.clear()
+    this.defDrawRows.clear()
+    this.defDrawStates?.dispose()
+    this.defDrawStates = null
+    if (this.defDrawBounds !== null) {
+      this.sketchGroup.remove(this.defDrawBounds)
+      this.defDrawBounds.geometry.dispose()
+      ;(this.defDrawBounds.material as THREE.Material).dispose()
+      this.defDrawBounds = null
     }
-
-    let lines: LineSegments2 | null = null
-    if (allLinePositions.length > 0) {
-      lines = this._drawLine(allLinePositions, 'free')
-      group.add(lines)
-    }
-    let linesAttached: LineSegments2 | null = null
-    if (attachedLinePositions.length > 0) {
-      linesAttached = this._drawLine(attachedLinePositions, 'attached')
-      group.add(linesAttached)
-    }
-    let linesPlain: LineSegments2 | null = null
-    if (plainLinePositions.length > 0) {
-      linesPlain = this._drawLine(plainLinePositions, 'plain')
-      group.add(linesPlain)
-    }
-
-    if (lines === null && linesAttached === null && linesPlain === null && regionMeshes.size === 0) return // nothing to show
-
-    this.sketchGroup.add(group)
-    this.defSketchGroups.set(instanceId, { group, lines, linesAttached, linesPlain, regionMeshes })
   }
 
   /**
@@ -3289,9 +3424,7 @@ export class SceneRenderer {
 
   /**
    * Build one sketch region's translucent fill mesh (not yet added to any
-   * group — shared by `_buildRegionFills` for world sketches and
-   * `_buildDefSketchGroup` for definition-owned ones), or `null` for a
-   * degenerate region (fewer than 3 boundary vertices, or a near-zero
+   * group), or `null` for a degenerate region (fewer than 3 boundary vertices, or a near-zero
    * polygon normal).
    */
   private _buildRegionFillMesh(sketchHandle: bigint, regionHandle: bigint, kind: DrawKind): THREE.Mesh | null {
@@ -3313,6 +3446,11 @@ export class SceneRenderer {
 
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3))
+    return new THREE.Mesh(geo, this._makeRegionFillMaterial(kind))
+  }
+
+  /** The translucent film of a sketch region. */
+  private _makeRegionFillMaterial(kind: DrawKind): THREE.MeshBasicMaterial {
     const mat = new THREE.MeshBasicMaterial({
       color: this._drawColor(kind, true),
       transparent: true,
@@ -3328,7 +3466,7 @@ export class SceneRenderer {
       colorWrite: this._filmsDrawn(),
     })
     mat.userData.drawKind = kind
-    return new THREE.Mesh(geo, mat)
+    return mat
   }
 
   /**
@@ -4456,12 +4594,10 @@ export class SceneRenderer {
 
     this.hiddenObjectIds = nextHiddenObjectIds
     this.hiddenInstanceIds = nextHiddenInstanceIds
-    // Def-sketch groups + every batch slot: instant, identical to
+    // Def drawing + every batch slot: instant, identical to
     // `_applyHidden` (unchanged) — only `objectGroups`/`instanceGroups`
     // above ever get a tween.
-    for (const [id, g] of this.defSketchGroups) {
-      g.group.visible = !this.hiddenInstanceIds.has(id)
-    }
+    this._writeDefDrawingState()
     for (const id of this.instanceRecords.keys()) {
       this._refreshSlots(id)
     }
@@ -4568,12 +4704,11 @@ export class SceneRenderer {
   }
 
   /** Re-apply visibility for all objects, instances, and definition-owned
-   * sketch groups. Batched instances hide by degenerating their slot
+   * drawing. Batched instances hide by degenerating their slot
    * matrices (no materialization needed); materialized ones use
-   * group.visible. A def-sketch group rides its instance's own hidden state
-   * (delta-review finding: hiding an instance left its DefSketch group
-   * rendering at full strength, since this method never touched
-   * `defSketchGroups` — the fat-line/region-fill geometry hides with the
+   * group.visible. The drawing inside a definition rides its instance's own
+   * hidden state (delta-review finding: hiding an instance left it rendering
+   * at full strength — the fat-line/region-fill geometry hides with the
    * solids it's drawn on top of). */
   private _applyHidden(): void {
     this._syncPlacementsShown()
@@ -4583,9 +4718,7 @@ export class SceneRenderer {
     for (const [id, g] of this.instanceGroups) {
       g.group.visible = this._instanceDrawn(id)
     }
-    for (const [id, g] of this.defSketchGroups) {
-      g.group.visible = !this.hiddenInstanceIds.has(id)
-    }
+    this._writeDefDrawingState()
     for (const id of this.instanceRecords.keys()) {
       this._refreshSlots(id)
     }
@@ -4730,9 +4863,7 @@ export class SceneRenderer {
 
     if (opts.sketchLineWidthPx !== undefined) {
       const px = opts.sketchLineWidthPx
-      const setWidth = (line: LineSegments2 | null): void => {
-        if (line === null) return
-        const mat = line.material as LineMaterial
+      const setMaterialWidth = (mat: LineMaterial): void => {
         const was = mat.linewidth
         const wasAbs = mat.userData.absoluteWidth
         mat.linewidth = px
@@ -4744,14 +4875,10 @@ export class SceneRenderer {
           else mat.userData.absoluteWidth = wasAbs
         })
       }
-      setWidth(this.sketchLines)
-      setWidth(this.sketchLinesAttached)
-      setWidth(this.sketchLinesPlain)
-      for (const d of this.defSketchGroups.values()) {
-        setWidth(d.lines)
-        setWidth(d.linesAttached)
-        setWidth(d.linesPlain)
+      for (const line of [this.sketchLines, this.sketchLinesAttached, this.sketchLinesPlain]) {
+        if (line !== null) setMaterialWidth(line.material as LineMaterial)
       }
+      for (const mat of this._defLineMaterials()) setMaterialWidth(mat)
     }
 
     if (opts.style === 'lineart') {
@@ -4790,24 +4917,18 @@ export class SceneRenderer {
       for (const b of this.batches.values()) swap(b.mesh)
       // Sketch fills off, sketch lines to ink.
       for (const m of this.sketchRegionMeshes.values()) hideObj(m)
-      for (const d of this.defSketchGroups.values()) for (const m of d.regionMeshes.values()) hideObj(m)
-      const inkLine = (line: LineSegments2 | null): void => {
-        if (line === null) return
-        const mat = line.material as LineMaterial
+      for (const m of this._defFillMeshes()) hideObj(m)
+      const inkMaterial = (mat: LineMaterial): void => {
         const was = mat.color.getHex()
         mat.color.setHex(0x000000)
         undo.push(() => {
           mat.color.setHex(was)
         })
       }
-      inkLine(this.sketchLines)
-      inkLine(this.sketchLinesAttached)
-      inkLine(this.sketchLinesPlain)
-      for (const d of this.defSketchGroups.values()) {
-        inkLine(d.lines)
-        inkLine(d.linesAttached)
-        inkLine(d.linesPlain)
+      for (const line of [this.sketchLines, this.sketchLinesAttached, this.sketchLinesPlain]) {
+        if (line !== null) inkMaterial(line.material as LineMaterial)
       }
+      for (const mat of this._defLineMaterials()) inkMaterial(mat)
       undo.push(() => {
         for (const m of cache.values()) m.dispose()
       })
@@ -5336,12 +5457,8 @@ export class SceneRenderer {
     if (this.sketchLinesAttached !== null) touch(this.sketchLinesAttached.material)
     if (this.sketchLinesPlain !== null) touch(this.sketchLinesPlain.material)
     for (const mesh of this.sketchRegionMeshes.values()) touch(mesh.material)
-    for (const g of this.defSketchGroups.values()) {
-      if (g.lines !== null) touch(g.lines.material)
-      if (g.linesAttached !== null) touch(g.linesAttached.material)
-      if (g.linesPlain !== null) touch(g.linesPlain.material)
-      for (const mesh of g.regionMeshes.values()) touch(mesh.material)
-    }
+    for (const m of this._defLineMaterials()) fn(m)
+    for (const mesh of this._defFillMeshes()) fn(mesh.material)
     for (const g of this.objectGroups.values()) {
       touch(g.facesMesh.material)
       touch(g.edgesLines.material)
@@ -5988,14 +6105,26 @@ export class SceneRenderer {
     // `linewidth` on WebGL and renders 1px. `transparent: true` so the
     // sketch-isolation fade can animate opacity. Resolution is kept current
     // by the fat-line registry (makeFatSegments registers the material).
-    const line = this.fatLines.makeSegments(new Float32Array(positions), {
+    const line = this.fatLines.makeSegments(new Float32Array(positions), this._sketchLineStyle(kind))
+    ;(line.material as THREE.Material).userData.drawKind = kind
+    return line
+  }
+
+  private _sketchLineStyle(kind: DrawKind): FatSegmentsOpts {
+    return {
       color: this._drawColor(kind, false),
       widthPx: kind === 'plain' ? PLAIN_LINE_WIDTH_PX : SKETCH_LINE_WIDTH_PX,
       transparent: true,
       depthBias: DEPTH_BIAS.SKETCH_LINE,
-    })
-    ;(line.material as THREE.Material).userData.drawKind = kind
-    return line
+    }
+  }
+
+  /** The material of a definition drawing's lines (`defDrawing.ts` patches
+   *  its shaders): `_drawLine`'s style, from the same fat-line context. */
+  private _makeDefLineMaterial(kind: DrawKind): LineMaterial {
+    const mat = this.fatLines.makeMaterial(this._sketchLineStyle(kind))
+    mat.userData.drawKind = kind
+    return mat
   }
 
   /** Whether `sketch`'s edges are owned by an Object (part of a solid's
@@ -6035,11 +6164,11 @@ export class SceneRenderer {
     paint(this.sketchLines)
     paint(this.sketchLinesAttached)
     for (const mesh of this.sketchRegionMeshes.values()) paint(mesh)
-    for (const g of this.defSketchGroups.values()) {
-      paint(g.lines)
-      paint(g.linesAttached)
-      for (const mesh of g.regionMeshes.values()) paint(mesh)
+    for (const mat of this._defLineMaterials()) {
+      const kind = mat.userData.drawKind as DrawKind
+      if (kind !== 'plain') mat.color.setHex(this._drawColor(kind, false))
     }
+    for (const mesh of this._defFillMeshes()) paint(mesh)
     for (const g of this.objectGroups.values()) if (g.imprints !== null) for (const child of g.imprints.children) paint(child)
   }
 
@@ -6050,7 +6179,9 @@ export class SceneRenderer {
       if (line !== null) (line.material as LineMaterial).color.setHex(hex)
     }
     paint(this.sketchLinesPlain)
-    for (const g of this.defSketchGroups.values()) paint(g.linesPlain)
+    for (const mat of this._defLineMaterials()) {
+      if (mat.userData.drawKind === 'plain') mat.color.setHex(hex)
+    }
   }
 
   /** The plain (unselected) edge color right now. */
@@ -6088,7 +6219,7 @@ export class SceneRenderer {
       ;(mesh.material as THREE.Material).colorWrite = on
     }
     for (const mesh of this.sketchRegionMeshes.values()) set(mesh)
-    for (const g of this.defSketchGroups.values()) for (const mesh of g.regionMeshes.values()) set(mesh)
+    for (const mesh of this._defFillMeshes()) set(mesh)
     for (const g of this.objectGroups.values()) {
       if (g.imprints === null) continue
       // LineSegments2 is a Mesh too: the imprint's ink lines stay drawn.
@@ -6180,8 +6311,8 @@ export class SceneRenderer {
   /**
    * Fade WORLD sketch lines + region fills whenever any editing context is
    * active (a world sketch is never itself "the thing being edited" from
-   * inside an object/group/instance context), and fade each definition-owned
-   * sketch group the same way its instance's member objects fade — full
+   * inside an object/group/instance context), and fade each instance's
+   * definition-owned drawing the same way its instance's member objects fade — full
    * contrast for the instance actually being edited, light dim for every
    * other instance's (component-edit-parity.md Finding 2: "sketches inside
    * the context render full-contrast").
@@ -6199,20 +6330,7 @@ export class SceneRenderer {
       const mat = mesh.material as THREE.MeshBasicMaterial
       mat.opacity = anyContextActive ? dim * 0.5 : SKETCH_REGION_OPACITY
     }
-    for (const [instanceId, g] of this.defSketchGroups) {
-      const isLit = this.activeLitInstanceSet !== null && this.activeLitInstanceSet.has(instanceId)
-      const dimmed = anyContextActive && !isLit
-      for (const lines of [g.lines, g.linesAttached, g.linesPlain]) {
-        if (lines === null) continue
-        const mat = lines.material as LineMaterial
-        mat.opacity = dimmed ? dim : 1
-        mat.transparent = dimmed
-      }
-      for (const mesh of g.regionMeshes.values()) {
-        const mat = mesh.material as THREE.MeshBasicMaterial
-        mat.opacity = dimmed ? dim * 0.5 : SKETCH_REGION_OPACITY
-      }
-    }
+    this._writeDefDrawingState()
   }
 
   private _applyObjectColors(objectId: bigint, selected: boolean): void {
@@ -6645,7 +6763,7 @@ export class SceneRenderer {
     this.setHealthOverlay(null)
     this._clearSketchLines()
     this._clearSketchRegions()
-    this._clearDefSketchGroups()
+    this._clearDefDrawing()
     this._clearGuides()
     this._clearAnnotationLines()
     for (const billboard of this.annotationBillboards.values()) {

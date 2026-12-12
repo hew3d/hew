@@ -497,6 +497,8 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
   DanglingReference: msg`This file is damaged and can't be opened.`,
   MissingAsset: msg`This file is missing some of its data and can't be opened.`,
   Geometry: msg`This file's geometry data is damaged and can't be opened.`,
+  TooManyPlacements: msg`This file's nested components repeat past a million parts, which is more than Hew can open.`,
+  NestingTooDeep: msg`This file nests components more than 64 levels deep, which is more than Hew can open.`,
 
   // ----------------------------------------------------- math helpers
   DegenerateVector: msg`That direction is too short to work with. Pick points further apart.`,

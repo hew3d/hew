@@ -336,7 +336,16 @@ fn tessellate_filtered(
         // the analytic paths above take precedence where they apply.
         // One walk per loop gathers the corners (in loop order, as
         // `loop_positions` lists them) and those group normals.
-        let mut soft_at: Vec<(kernel::Point3, kernel::Vec3)> = Vec::new();
+        // Keyed by position, first corner at a position wins; `+ 0.0` makes
+        // -0.0 and 0.0 one key, as `==` on the coordinates does.
+        let position_key = |p: kernel::Point3| {
+            [
+                (p.x + 0.0).to_bits(),
+                (p.y + 0.0).to_bits(),
+                (p.z + 0.0).to_bits(),
+            ]
+        };
+        let mut soft_at: BTreeMap<[u64; 3], kernel::Vec3> = BTreeMap::new();
         let mut outer_3d: Vec<[f64; 3]> = Vec::new();
         let mut holes_3d: Vec<Vec<[f64; 3]>> = Vec::with_capacity(face.inner_loops.len());
         {
@@ -349,8 +358,10 @@ fn tessellate_filtered(
                     let he = &half_edges[h];
                     let a = vertices[he.origin].position;
                     corners.push([a.x, a.y, a.z]);
-                    if let Some(&sum) = soft_sums.get(&h) {
-                        soft_at.push((a, sum));
+                    if let Some(&sum) = soft_sums.get(&h)
+                        && !(a.x.is_nan() || a.y.is_nan() || a.z.is_nan())
+                    {
+                        soft_at.entry(position_key(a)).or_insert(sum);
                     }
                     h = he.next;
                     if h == first {
@@ -453,8 +464,8 @@ fn tessellate_filtered(
                 }
                 None => {
                     let p = kernel::Point3::new(x, y, z);
-                    match soft_at.iter().find(|(q, _)| *q == p) {
-                        Some((_, sum)) => match sum.normalized() {
+                    match soft_at.get(&position_key(p)) {
+                        Some(sum) => match sum.normalized() {
                             Ok(avg) => [avg.x as f32, avg.y as f32, avg.z as f32],
                             Err(_) => n, // opposed normals: honest flat
                         },

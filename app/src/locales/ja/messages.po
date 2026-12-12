@@ -12333,6 +12333,10 @@ msgid "This file needs Hew {needs} or later. Update Hew and try again."
 msgstr "このファイルを開くには Hew {needs} 以降が必要です。Hew を更新してから、もう一度お試しください。"
 
 #: src/kernelErrors.ts
+msgid "This file nests components more than 64 levels deep, which is more than Hew can open."
+msgstr ""
+
+#: src/kernelErrors.ts
 msgid "This file's geometry data is damaged and can't be opened."
 msgstr ""
 
@@ -12342,6 +12346,10 @@ msgstr ""
 
 #: src/App.tsx
 msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
+msgstr ""
+
+#: src/kernelErrors.ts
+msgid "This file's nested components repeat past a million parts, which is more than Hew can open."
 msgstr ""
 
 #: src/tools/fillet/effectsText.ts
@@ -12474,6 +12482,10 @@ msgstr ""
 
 #: src/log/kernelStopNote.ts
 msgid "This model is too large for Hew to work on"
+msgstr ""
+
+#: src/viewer/LibraryViewer.tsx
+msgid "This model is too large to show here."
 msgstr ""
 
 #: src/print/overCeilingText.ts

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::common::format_scan as raw;
 use crate::common::future_file::{Feature, Kit};
+use crate::common::sketch_ladder::{self, Ladder, Leaf};
 use kernel::{Document, Plane, Point3, read_item_summary};
 use serde_json::{Value, json};
 
@@ -321,4 +322,30 @@ fn saving_keys_carried_on_late_entries_costs_what_early_entries_cost() {
          first ({l:?} against {e:?}): each key's owner is found by a scan from the start",
         l.as_secs_f64() / e.as_secs_f64()
     );
+}
+
+// ───────────────────── nested definitions whose drawings are all deleted
+
+/// The drawing twin of
+/// [`nested_definitions_with_empty_leaves_open_without_walking_every_path`]:
+/// a definition whose drawing was deleted draws nothing, so the walk of the
+/// drawn lines skips every path to it.
+#[test]
+fn deleted_drawings_under_nested_definitions_list_without_walking_every_path() {
+    let mut doc = Document::new();
+    let (def, inst) = sketch_ladder::unit_component(&mut doc, Leaf::Drawing);
+    for s in doc.def_member_sketches(def).unwrap() {
+        doc.delete_sketch(s).unwrap();
+    }
+    // 2^27 instance paths and nothing placed.
+    let top = Ladder::from(&mut doc, def, inst, 27).defs[27];
+    assert_eq!(doc.def_placement_count(top), 0);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(doc.expanded_def_sketch_placements(top).len());
+    });
+    let listed = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("still walking the 2^27 instance paths after 10 s");
+    assert_eq!(listed, 0);
 }

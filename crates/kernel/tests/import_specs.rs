@@ -1334,3 +1334,100 @@ fn ingest_hoists_a_linked_sets_root_member_lock_onto_the_set() {
     assert!(!doc.component_locked(def));
     assert!(doc.node_locked(doc.def_member_nodes(def).unwrap()[0]));
 }
+
+/// A doubling recipe over one leaf, which is a box or, with `drawing`, one
+/// drawn line and nothing else: `defs[k]` places `2^k` leaves, and `roots`
+/// places the levels named.
+fn doubling_scene(drawing: bool, levels: usize, roots: &[usize]) -> ImportScene {
+    let inst = |def: usize| ImportNode::Instance {
+        def,
+        pose: Transform::IDENTITY,
+        name: None,
+        tags: Vec::new(),
+        hidden: false,
+        key: None,
+        material: None,
+    };
+    let mut defs = vec![DefRecipe {
+        name: None,
+        children: Vec::new(),
+        locked: false,
+    }];
+    if !drawing {
+        defs[0] = DefRecipe::from_meshes(None, vec![box_recipe("leaf")]);
+    }
+    for k in 1..=levels {
+        defs.push(DefRecipe {
+            name: None,
+            children: vec![inst(k - 1), inst(k - 1)],
+            locked: false,
+        });
+    }
+    let mut extra = kernel::ImportSceneExtra::default();
+    if drawing {
+        extra.sketches.push(kernel::ImportSketch {
+            plane: kernel::Plane::from_polygon(&[
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ])
+            .expect("ground"),
+            def: Some(0),
+            group: None,
+            segments: vec![[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]],
+            curves: Vec::new(),
+            filled: Vec::new(),
+            tags: Vec::new(),
+            imported: false,
+        });
+    }
+    ImportScene {
+        materials: vec![],
+        defs,
+        roots: roots.iter().map(|&k| inst(k)).collect(),
+        guides: Vec::new(),
+        tags: Vec::new(),
+        camera: None,
+        scenes: Vec::new(),
+        section: None,
+        view_style: None,
+        extra,
+        geo: None,
+    }
+}
+
+/// The ingest width bound, over the whole scene and per definition: each
+/// scene past it is refused before any mutation.
+fn over_wide_recipes_are_refused(drawing: bool) {
+    // 2 x 2^19 in the world; then one unplaced definition of 2^20.
+    for scene in [
+        doubling_scene(drawing, 19, &[19, 19]),
+        doubling_scene(drawing, 20, &[0]),
+    ] {
+        let mut doc = Document::new();
+        assert!(matches!(
+            doc.ingest(scene, vec![]),
+            Err(kernel::DocumentError::ComponentExpansionExceeded)
+        ));
+        assert!(doc.component_ids().is_empty(), "refused before mutation");
+    }
+}
+
+#[test]
+fn ingest_refuses_over_wide_recipes_of_solids() {
+    over_wide_recipes_are_refused(false);
+}
+
+#[test]
+fn ingest_refuses_over_wide_recipes_of_drawings() {
+    over_wide_recipes_are_refused(true);
+}
+
+#[test]
+fn ingest_counts_drawings_within_the_bound() {
+    let mut doc = Document::new();
+    doc.ingest(doubling_scene(true, 19, &[19]), vec![])
+        .expect("within the bound");
+    assert_eq!(doc.expanded_total(), 1 << 19);
+    Document::load(&doc.save()).expect("and it reopens");
+}

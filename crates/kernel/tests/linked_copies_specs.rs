@@ -4987,3 +4987,94 @@ fn copies_of_a_wrapped_member_survive_a_full_unwind_and_replay() {
         assert!(listed.contains(n), "a copy left the definition: {n:?}");
     }
 }
+
+// ───────────────────────── drawings counted as placements ───────────────────
+//
+// A drawing that belongs to a definition is one leaf placement per placement
+// of the definition, so a linked copy of an Object that owns a drawing
+// copies two leaves.
+
+use crate::common::sketch_ladder::{Ladder, Leaf, MAX, solid, solid_with_drawing};
+
+/// The twin of the width-bound half of `a_failing_linked_copy_is_atomic`.
+#[test]
+fn a_linked_copy_past_the_bound_through_drawings_is_atomic() {
+    let mut doc = Document::new();
+    let ladder = Ladder::build(&mut doc, Leaf::Drawing, 19);
+    let b = board(&mut doc, 50.0);
+    let hash = doc.state_hash();
+    let generation = doc.history_generation();
+    assert_eq!(
+        doc.duplicate_nodes_array(
+            &[NodeId::Object(b), NodeId::Instance(ladder.top)],
+            &shift(5000.0),
+            NonZeroU32::new(1).unwrap(),
+            Linked
+        )
+        .unwrap_err(),
+        DocumentError::ComponentExpansionExceeded
+    );
+    assert_eq!(doc.state_hash(), hash);
+    assert_eq!(doc.history_generation(), generation);
+    assert!(doc.is_world_object(b));
+}
+
+/// `others` placements already in the world, and a loose box that owns a
+/// drawing.
+fn beside_a_box_with_a_drawing(others: usize) -> (Document, ObjectId) {
+    let mut doc = Document::new();
+    Ladder::totaling(&mut doc, Leaf::Solid, others);
+    let (o, _) = solid_with_drawing(&mut doc, 0.0, 9.0);
+    (doc, o)
+}
+
+#[test]
+fn wrapping_a_box_and_its_drawing_up_to_the_bound_is_allowed() {
+    let (mut doc, o) = beside_a_box_with_a_drawing(MAX - 2);
+    doc.wrap_linked(NodeId::Object(o)).expect("exactly full");
+
+    let (mut doc, o) = beside_a_box_with_a_drawing(MAX - 4);
+    doc.duplicate_node(NodeId::Object(o), &shift(5.0), Linked)
+        .expect("exactly full");
+}
+
+#[test]
+fn wrapping_a_box_counts_the_drawing_it_owns() {
+    let (mut doc, o) = beside_a_box_with_a_drawing(MAX - 1);
+    let hash = doc.state_hash();
+    assert_eq!(
+        doc.wrap_linked(NodeId::Object(o)).unwrap_err(),
+        DocumentError::ComponentExpansionExceeded
+    );
+    assert_eq!(doc.state_hash(), hash);
+}
+
+#[test]
+fn a_linked_copy_counts_the_drawing_the_copied_box_owns() {
+    // The wrap adds two placements and the copy two more.
+    let (mut doc, o) = beside_a_box_with_a_drawing(MAX - 3);
+    let hash = doc.state_hash();
+    assert_eq!(
+        doc.duplicate_node(NodeId::Object(o), &shift(5.0), Linked)
+            .unwrap_err(),
+        DocumentError::ComponentExpansionExceeded
+    );
+    assert_eq!(doc.state_hash(), hash);
+}
+
+#[test]
+fn joining_a_set_counts_the_drawing_in_it() {
+    let mut doc = Document::new();
+    Ladder::totaling(&mut doc, Leaf::Solid, MAX - 3);
+    // The keeper, with its drawing, is the whole set; the joiner is the
+    // same box five meters along.
+    let (keeper, _) = solid_with_drawing(&mut doc, 0.0, 9.0);
+    let joiner = solid(&mut doc, 5.0, 9.0);
+    let (_, set, _) = doc.wrap_linked(NodeId::Object(keeper)).expect("wrap");
+    let hash = doc.state_hash();
+    assert_eq!(
+        doc.join_linked(set, joiner, shift(5.0)).unwrap_err(),
+        DocumentError::ComponentExpansionExceeded
+    );
+    assert_eq!(doc.state_hash(), hash);
+}

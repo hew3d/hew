@@ -84,6 +84,11 @@ export interface FatLineContext {
   makeSegments(positions: ArrayLike<number>, opts: FatSegmentsOpts): LineSegments2
   /** Dispose a line built in this context and drop it from the registry. */
   disposeSegments(obj: THREE.Object3D): void
+  /** A fat-line material of this context on its own, for a caller that
+   * supplies its own geometry (registered like a line's). */
+  makeMaterial(opts: FatSegmentsOpts): LineMaterial
+  /** Dispose a `makeMaterial` material and drop it from the registry. */
+  disposeMaterial(material: LineMaterial): void
   /** Point every registered material in this context at a canvas pixel size. */
   updateResolutions(width: number, height: number): void
   /** The last size handed to `updateResolutions`. */
@@ -106,26 +111,39 @@ export function createFatLineContext(): FatLineContext {
    */
   const registry = new Set<LineMaterial>()
 
+  const makeMaterial = (opts: FatSegmentsOpts): LineMaterial => {
+    const mat = new LineMaterial({
+      color: opts.color,
+      linewidth: opts.widthPx,
+      dashed: opts.dashed ?? false,
+      dashSize: opts.dashSize ?? 0.2,
+      gapSize: opts.gapSize ?? 0.15,
+      transparent: opts.transparent ?? ((opts.opacity ?? 1) < 1 || (opts.dashed ?? false)),
+      opacity: opts.opacity ?? 1,
+      depthTest: opts.depthTest ?? true,
+      polygonOffset: opts.depthBias !== undefined,
+      polygonOffsetFactor: opts.depthBias ?? 0,
+      polygonOffsetUnits: opts.depthBias ?? 0,
+    })
+    mat.resolution.copy(lastRes)
+    registry.add(mat)
+    if (opts.absoluteWidth === true) mat.userData.absoluteWidth = true
+    return mat
+  }
+
+  const disposeMaterial = (mat: LineMaterial): void => {
+    registry.delete(mat)
+    mat.dispose()
+  }
+
   return {
+    makeMaterial,
+    disposeMaterial,
+
     makeSegments(positions, opts) {
       const geo = new LineSegmentsGeometry()
       geo.setPositions(positions instanceof Float32Array ? positions : new Float32Array(positions))
-      const mat = new LineMaterial({
-        color: opts.color,
-        linewidth: opts.widthPx,
-        dashed: opts.dashed ?? false,
-        dashSize: opts.dashSize ?? 0.2,
-        gapSize: opts.gapSize ?? 0.15,
-        transparent: opts.transparent ?? ((opts.opacity ?? 1) < 1 || (opts.dashed ?? false)),
-        opacity: opts.opacity ?? 1,
-        depthTest: opts.depthTest ?? true,
-        polygonOffset: opts.depthBias !== undefined,
-        polygonOffsetFactor: opts.depthBias ?? 0,
-        polygonOffsetUnits: opts.depthBias ?? 0,
-      })
-      mat.resolution.copy(lastRes)
-      registry.add(mat)
-      if (opts.absoluteWidth === true) mat.userData.absoluteWidth = true
+      const mat = makeMaterial(opts)
       const line = new LineSegments2(geo, mat)
       if (opts.dashed ?? false) line.computeLineDistances()
       if (opts.renderOrder !== undefined) line.renderOrder = opts.renderOrder
@@ -135,9 +153,7 @@ export function createFatLineContext(): FatLineContext {
     disposeSegments(obj) {
       if (obj instanceof LineSegments2) {
         obj.geometry.dispose()
-        const mat = obj.material as LineMaterial
-        registry.delete(mat)
-        mat.dispose()
+        disposeMaterial(obj.material as LineMaterial)
       }
     },
 

@@ -1595,13 +1595,21 @@ from winding alone (). A mirrored placement may also exist as a component
 - **Component definitions** (`components[]`) are an ordered list of member
   `NodeRef`s (v15+; pre-v15 files carry bare object dense ids, the only
   member kind that existed), plus an optional name. Members may be
-  objects, groups, or **instances of other definitions** — nesting. The
-  definition graph MUST be acyclic, depth-bounded, and width-bounded: a
-  reader rejects a file whose definitions reach themselves, nest beyond
-  64 levels, or whose expansion exceeds 1,000,000 leaf placements (per
-  definition, and summed over the world instances) — all with typed
-  malformed-manifest errors. A definition may be `locked` (v33+,
-  optional, omitted when `false`): a lock belongs to the shape, not to
+  objects, groups, or **instances of other definitions** — nesting. The definition graph MUST be acyclic, and a reader bounds its depth and
+  its expansion. A reader rejects a file in which a definition reaches
+  itself (a typed malformed-manifest error), in which definitions nest
+  beyond 64 levels (`NestingTooDeep`), or whose expansion exceeds
+  1,000,000 leaf placements (`TooManyPlacements`). The placement bound
+  applies twice: to each definition's own expansion, and to the sum over
+  the world instances. A **leaf placement** is one live object or one live
+  sketch of a definition, counted once for every place the definition
+  appears. A definition's count is its live objects, those inside its
+  member groups included; plus its live sketches (`sketches[].owner`,
+  §4.6), whether the definition, one of its objects or one of its groups
+  holds the sketch; plus the count of each member instance's definition.
+  A deleted object or sketch is not a placement. A hidden one is, whether
+  the user hid it or a tag did. A
+  definition may be `locked` (v33+, optional, omitted when `false`): a lock belongs to the shape, not to
   one copy of it, so **every instance of a locked definition is locked**,
   and its contents are frozen wherever it is placed. An instance has no
   `locked` field of its own; a reader MUST NOT look for one. A lock on a
@@ -1609,11 +1617,19 @@ from winding alone (). A mirrored placement may also exist as a component
   `members` of a definition whose attributes carry `hew` / `linked` =
   `true`) is the set's lock: a reader moves it onto the definition (the
   definition becomes `locked`, the member does not), and a writer never
-  writes one there. The width bound exists because a DAG
-  multiplies: twenty levels of two instances each is a million
-  placements. Writers cannot produce such a file through the ops (the
-  same bound refuses growth at every op), so the reader bound only ever
-  rejects hand-crafted input. A definition is never placed
+  writes one there. The placement bound exists because a DAG multiplies: twenty levels of
+  two instances each is a million placements. Hew checks the bound
+  before these operations and refuses one that would pass it: placing,
+  copying or pasting an instance; wrapping or joining a linked copy;
+  inserting or updating from a library item; closing a component after
+  editing it; and moving or copying a component's loose lines out of
+  their plane. Two more checks are narrower than the bound. Making a
+  component checks the new definition alone, and an import checks the
+  incoming file alone, not its sum with the document. Hew does not check
+  these: saving while a component is open for editing, drawing in a
+  component, and an edit that splits one of a component's parts. A
+  writer can therefore produce a file over the bound, and a reader
+  rejects that file. A definition is never placed
   directly, carries no transform/tags/position, and exists purely to be
   instanced. Its shared geometry may also include not-yet-extruded
   sketches — those are found by scanning `sketches[].owner` (§4.6, v13+)

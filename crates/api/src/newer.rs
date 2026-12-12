@@ -99,6 +99,16 @@ pub fn unsupported_version_text(e: &LoadError) -> Option<String> {
     }
 }
 
+/// Why a file failed to load, for the errors whose own text names the cause:
+/// [`unsupported_version_text`], and the `Display` text of the two nesting
+/// bounds. `None` for every other error.
+pub fn load_failure_text(e: &LoadError) -> Option<String> {
+    match e {
+        LoadError::TooManyPlacements { .. } | LoadError::NestingTooDeep => Some(e.to_string()),
+        _ => unsupported_version_text(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +132,17 @@ mod tests {
             Some("This file needs a newer version of Hew than this one. Update Hew and try again.")
         );
         assert_eq!(unsupported_version_text(&LoadError::NotAContainer), None);
+    }
+
+    #[test]
+    fn the_nesting_bounds_are_named_by_their_own_text() {
+        let deep = load_failure_text(&LoadError::NestingTooDeep).unwrap();
+        assert_eq!(deep, LoadError::NestingTooDeep.to_string());
+        let wide = LoadError::TooManyPlacements {
+            what: "the document expands",
+        };
+        assert_eq!(load_failure_text(&wide), Some(wide.to_string()));
+        assert_eq!(load_failure_text(&LoadError::NotAContainer), None);
     }
 
     #[test]

@@ -304,6 +304,20 @@ vi.mock('./io/libraryStore', async (importOriginal) => {
   }
 })
 
+// library/ghostBuilder — passthrough, except that a test can make the ghost
+// build throw a kernel refusal (the Library insert / paste preview paths).
+const ghostFailure = vi.hoisted(() => ({ message: '' }))
+vi.mock('./library/ghostBuilder', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./library/ghostBuilder')>()
+  return {
+    ...actual,
+    buildItemGhost: vi.fn(async (bytes: Uint8Array) => {
+      if (ghostFailure.message !== '') throw new Error(ghostFailure.message)
+      return actual.buildItemGhost(bytes)
+    }),
+  }
+})
+
 // io/savePanel — the desktop's native save panel. Off by default (every
 // other test here runs the browser path); the native-panel block below
 // switches it on and answers for the panel.
@@ -7428,5 +7442,61 @@ describe('App — the measurement box and the viewport are told', () => {
     })
     act(() => viewportProps().onDocumentChanged())
     expect(documentChanged).toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Library insert of an item the kernel will not open (D41): the Insert toast
+// carries the designed copy for a typed load failure, never the raw
+// `CODE: message` the wasm boundary threw.
+// ---------------------------------------------------------------------------
+
+describe('App — Library insert of an item the kernel will not open (D41)', () => {
+  const TOO_MANY = "This file's nested components repeat past a million parts, which is more than Hew can open."
+  const TOO_DEEP = 'This file nests components more than 64 levels deep, which is more than Hew can open.'
+
+  it.each([
+    ['TooManyPlacements', 'TooManyPlacements: the document expands beyond 1000000 placements', TOO_MANY],
+    ['NestingTooDeep', 'NestingTooDeep: nesting exceeds 64 levels', TOO_DEEP],
+  ])('%s: the Insert toast carries the designed text and no raw code', async (_code, raw, designed) => {
+    ghostFailure.message = raw
+    tauriMode.on = true
+    onTestFinished(() => {
+      ghostFailure.message = ''
+      tauriMode.on = false
+      libraryStandIn.store = null
+      itemSummary.value = null
+    })
+    const none = async () => []
+    libraryStandIn.store = {
+      available: () => true,
+      list: async () => [{ fileName: 'Component 1.hew', size: 4, mtimeMs: 0 }],
+      write: async () => {},
+      read: async () => new Uint8Array([1, 2, 3, 4]),
+      nameForPath: async () => null,
+      folderInfo: async () => ({ path: null, kind: 'folder' }),
+      readThumbnail: async () => null,
+      writeThumbnail: async () => {},
+      readSources: async () => null,
+      readSourceCache: async () => null,
+      editingNames: none,
+      capabilities: () => ({ canReveal: false, canChooseFolder: false, canDownload: false }),
+      subscribe: () => () => {},
+      subscribeSources: () => () => {},
+    }
+    itemSummary.value = {
+      format_version: 1, objects: 0, materials: 0, components: 1, instances: 1, groups: 0,
+      world_sketches: 0, annotations: 0, guides: 0, first_component_name: 'Component 1',
+      first_root_name: null, doc_attrs: {},
+    }
+    await renderAndLoad()
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true })
+    await screen.findByRole('dialog', { name: /command palette/i })
+    fireEvent.change(screen.getByRole('textbox', { name: /search/i }), { target: { value: 'Component 1' } })
+    const entry = await screen.findByText(/Insert .*Component 1/)
+    fireEvent.click(entry)
+    // The reason may sit inside a "Couldn't preview ..." lead-in; the designed text must be in the toast.
+    await waitFor(() => expect(document.body.textContent ?? '').toContain(designed))
+    expect(document.body.textContent ?? '').not.toContain(raw)
   })
 })

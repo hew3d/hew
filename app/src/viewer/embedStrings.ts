@@ -41,6 +41,7 @@ export const EMBED_STRINGS: Record<ShippedLocale, EmbedStrings> = {
     errorNotHew: "This isn't a Hew file.",
     errorNewer: 'This model needs a newer Hew viewer.',
     errorDamaged: "This file is damaged and can't be shown.",
+    errorTooLarge: 'This model is too large to show here.',
     errorWebgl: "3D isn't available in this browser.",
     unnamedObject: 'Object',
     unnamedGroup: 'Group',
@@ -64,6 +65,7 @@ export const EMBED_STRINGS: Record<ShippedLocale, EmbedStrings> = {
     errorNotHew: 'Dies ist keine Hew-Datei.',
     errorNewer: 'Dieses Modell braucht einen neueren Hew-Viewer.',
     errorDamaged: 'Diese Datei ist beschädigt und kann nicht angezeigt werden.',
+    errorTooLarge: 'Dieses Modell ist zu groß, um es hier anzuzeigen.',
     errorWebgl: '3D ist in diesem Browser nicht verfügbar.',
     unnamedObject: 'Objekt',
     unnamedGroup: 'Gruppe',
@@ -87,6 +89,7 @@ export const EMBED_STRINGS: Record<ShippedLocale, EmbedStrings> = {
     errorNotHew: 'هذا ليس ملف Hew.',
     errorNewer: 'يحتاج هذا النموذج إلى عارض Hew أحدث.',
     errorDamaged: 'هذا الملف تالف ولا يمكن عرضه.',
+    errorTooLarge: 'هذا النموذج أكبر من أن يُعرض هنا.',
     errorWebgl: 'ثلاثي الأبعاد غير متاح في هذا المتصفح.',
     unnamedObject: 'كائن',
     unnamedGroup: 'مجموعة',
@@ -173,6 +176,7 @@ export function viewerStringsFrom(strings: EmbedStrings): ViewerStrings {
     errorNotHew: strings.errorNotHew,
     errorNewer: strings.errorNewer,
     errorDamaged: strings.errorDamaged,
+    errorTooLarge: strings.errorTooLarge,
     errorWebgl: strings.errorWebgl,
     // `index` is the position itself, from 0; the label counts from 1.
     unnamed: (kind, index) =>

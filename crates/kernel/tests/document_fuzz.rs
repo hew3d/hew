@@ -2021,6 +2021,14 @@ fn check_doc(doc: &Document, step: usize, what: &str) -> Result<(), TestCaseErro
         }
     }
     check_sketch_regions(doc, step, what)?;
+    // The definition-sketch table keeps its own reverse index; the two
+    // maps must agree after every op, undo and redo.
+    prop_assert!(
+        doc.def_sketch_index_agrees(),
+        "step {} ({}): definition-sketch reverse index disagrees",
+        step,
+        what
+    );
     Ok(())
 }
 

@@ -57,6 +57,7 @@ function viewerStrings(): ViewerStrings {
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- a kernel error code, not copy
     errorNewerAt: (needsHew) => friendlyErrorText(new Error(`UnsupportedVersion: needs Hew ${needsHew}`)),
     errorDamaged: t`This file is damaged and can't be shown.`,
+    errorTooLarge: t`This model is too large to show here.`,
     errorWebgl: t`3D isn't available in this browser.`,
     unnamed: entityLabel,
   }

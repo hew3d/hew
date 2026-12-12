@@ -6,7 +6,7 @@
  * A small fake scene stands in for the kernel: no model is built here.
  */
 import { describe, expect, it } from 'vitest'
-import { partCard } from './inspect'
+import { loadErrorKind, partCard } from './inspect'
 import type { ViewerSelection } from './context'
 import type { ViewerSessionScene } from './kernel'
 
@@ -50,5 +50,11 @@ describe('partCard over kernel errors', () => {
     const scene = sceneThrowing('Corrupt: the frame is damaged')
     expect(() => partCard(scene, objectSelection, fallbackName)).toThrow('Corrupt: the frame is damaged')
     expect(() => partCard(scene, memberSelection, fallbackName)).toThrow('Corrupt: the frame is damaged')
+  })
+})
+
+describe('loadErrorKind over the nesting bounds', () => {
+  it.each(['TooManyPlacements', 'NestingTooDeep'])('classes %s as too large', (code) => {
+    expect(loadErrorKind(new Error(`${code}: detail the viewer does not show`))).toBe('too-large')
   })
 })

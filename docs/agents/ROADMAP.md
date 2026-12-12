@@ -373,7 +373,9 @@ below.
   place, Escape steps back one level at a time), and placing a component
   while editing another folds it in when you step out. The definition
   graph stays acyclic and bounded — a component cannot contain itself,
-  and nesting past 64 levels or a million rendered parts is refused
+  and nesting past 64 levels or a million rendered parts is refused. A
+  drawing in a definition counts as a part. Opening a file over either
+  bound fails with a message that names the bound
 - Make Unique (detach an instance into its own copy, keeping the
   definition's name — or taking the instance's own name if it has one; the copied
   members keep their names, tags, and attributes) and Explode

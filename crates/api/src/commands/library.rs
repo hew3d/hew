@@ -291,7 +291,7 @@ struct UpdateMetaParams {
 fn load_failed(e: kernel::LoadError) -> CmdError {
     CmdError::Refusal(Refusal::api(
         "load_failed",
-        &crate::newer::unsupported_version_text(&e)
+        &crate::newer::load_failure_text(&e)
             .unwrap_or_else(|| format!("this item's bytes are not a valid .hew document: {e:?}")),
     ))
 }
@@ -1002,7 +1002,7 @@ fn update_from_library(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError>
                                     .map_err(|e| {
                                         Some(Refusal::api(
                                     "load_failed",
-                                    &crate::newer::unsupported_version_text(&e).unwrap_or_else(|| {
+                                    &crate::newer::load_failure_text(&e).unwrap_or_else(|| {
                                         format!(
                                             "this item's bytes are not a valid .hew document: {e:?}"
                                         )

@@ -15063,8 +15063,7 @@ impl Scene {
                     |e: LoadError| {
                         ApiError::new(
                             "LoadFailed",
-                            &api::newer::unsupported_version_text(&e)
-                                .unwrap_or_else(|| format!("{e:?}")),
+                            &api::newer::load_failure_text(&e).unwrap_or_else(|| format!("{e:?}")),
                         )
                     },
                 )
@@ -16969,7 +16968,8 @@ impl Scene {
     /// # Errors
     /// Throws a `"CODE: message"` `JsError` on any parse/validation failure,
     /// where CODE is the [`LoadError`] variant name (`NotAContainer`,
-    /// `Incomplete`, `UnsupportedVersion`, `MalformedManifest`, `DanglingReference`,
+    /// `Incomplete`, `UnsupportedVersion`, `MalformedManifest`,
+    /// `TooManyPlacements`, `NestingTooDeep`, `DanglingReference`,
     /// `MissingAsset`, `Geometry`) — the same boundary convention every
     /// other typed error uses, so the UI's plain-language copy table can
     /// key on it.

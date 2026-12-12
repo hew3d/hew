@@ -7,7 +7,7 @@
 
 use crate::math::{Point3, Vec3};
 use crate::trig;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A point carried through triangulation: xyz plus its 2D projection uv.
 pub type Pt5 = [f64; 5];
@@ -51,6 +51,26 @@ fn proj2d(p: [f64; 3], u: Vec3, v: Vec3) -> [f64; 2] {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnbridgeableHole;
 
+/// Work counts of hole bridging, read by the unit tests that hold it to a
+/// near-linear budget. They never change what is built.
+#[derive(Debug, Clone, Copy, Default)]
+struct BridgeCounters {
+    /// Comparisons or lookups made to find a hole vertex that coincides
+    /// with a ring vertex.
+    coincidence_tests: usize,
+    /// Ring entries written or moved to splice holes in.
+    ring_copies: usize,
+    /// Ring edges and vertices examined by the ray cast and its
+    /// refinement.
+    ray_tests: usize,
+    /// Vertices and edges examined to validate candidate bridges, and ring
+    /// positions sorted for the nearest-first fallback.
+    validity_tests: usize,
+    /// Entries placed while building the bridging indexes, nodes touched
+    /// keeping them current, and ring order labels rewritten.
+    index_upkeep: usize,
+}
+
 /// Build a simple polygon (with holes bridged in) for ear clipping.
 ///
 /// Each returned vertex is `[x, y, z, u2d, v2d]` where (u2d, v2d) are the
@@ -74,6 +94,41 @@ pub fn bridge_holes(
     holes_3d: &[Vec<[f64; 3]>],
     u: Vec3,
     v: Vec3,
+) -> Result<Vec<Pt5>, UnbridgeableHole> {
+    bridge_holes_impl(outer_3d, holes_3d, u, v, &mut BridgeCounters::default())
+}
+
+/// [`bridge_holes`], counting its work.
+fn bridge_holes_impl(
+    outer_3d: &[[f64; 3]],
+    holes_3d: &[Vec<[f64; 3]>],
+    u: Vec3,
+    v: Vec3,
+    counters: &mut BridgeCounters,
+) -> Result<Vec<Pt5>, UnbridgeableHole> {
+    bridge_holes_mode(outer_3d, holes_3d, u, v, BridgeMode::Auto, counters)
+}
+
+/// How [`bridge_holes_mode`] finds bridges. Both give the same polygon;
+/// the tests compare them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+enum BridgeMode {
+    /// Indexed from [`BRIDGE_INDEX_MIN_HOLES`] holes up, scanning below.
+    Auto,
+    /// Scan the ring and the holes for every hole.
+    Scan,
+    /// Indexed whenever the coordinates allow it.
+    Indexed,
+}
+
+fn bridge_holes_mode(
+    outer_3d: &[[f64; 3]],
+    holes_3d: &[Vec<[f64; 3]>],
+    u: Vec3,
+    v: Vec3,
+    mode: BridgeMode,
+    counters: &mut BridgeCounters,
 ) -> Result<Vec<Pt5>, UnbridgeableHole> {
     // Build initial poly with 2D coords.
     let mut poly: Vec<[f64; 5]> = outer_3d
@@ -110,12 +165,35 @@ pub fn bridge_holes(
         max_u_b.partial_cmp(&max_u_a).unwrap()
     });
 
+    let indexed = match mode {
+        BridgeMode::Auto => holes.len() >= BRIDGE_INDEX_MIN_HOLES,
+        BridgeMode::Scan => false,
+        BridgeMode::Indexed => true,
+    };
+    if indexed && let Some(band) = bridge_band(&poly, &holes) {
+        return IndexedBridging::new(poly, &holes, band, counters).run(counters);
+    }
+
+    // Every projected position in the ring, so a hole vertex that coincides
+    // with none of them is not compared against the whole ring.
+    let mut ring_keys: BTreeSet<(u64, u64)> = poly.iter().map(position_key).collect();
+    let outer = poly.clone();
+
     for i in 0..holes.len() {
         let (hole, remaining) = holes[i..].split_first().unwrap();
-        poly = bridge_hole_into_polygon(poly, hole, remaining)?;
+        let before = (outer.as_slice(), &holes[..i]);
+        poly = bridge_hole_into_polygon(poly, hole, before, remaining, &ring_keys, counters)?;
+        ring_keys.extend(hole.iter().map(position_key));
     }
 
     Ok(poly)
+}
+
+/// The set key of a vertex's projected position: two vertices whose 2D
+/// coordinates compare equal with `==` have the same key (adding `0.0`
+/// turns `-0.0` into `0.0`).
+fn position_key(p: &[f64; 5]) -> (u64, u64) {
+    ((p[3] + 0.0).to_bits(), (p[4] + 0.0).to_bits())
 }
 
 /// True if the directed segment leaving `apex` toward `q` starts into the
@@ -156,6 +234,7 @@ fn bridge_is_valid(
     hole: &[[f64; 5]],
     m: usize,
     remaining: &[Vec<[f64; 5]>],
+    counters: &mut BridgeCounters,
 ) -> bool {
     let n = ring.len();
     let h = hole.len();
@@ -186,6 +265,7 @@ fn bridge_is_valid(
     // the bridge, and a proper crossing requires strict straddling, so
     // they need no special-casing.
     for i in 0..n {
+        counters.validity_tests += 1;
         if point_on_segment_2d(p, mq, p2r(i)) {
             return false;
         }
@@ -195,6 +275,7 @@ fn bridge_is_valid(
     }
     // Same for the hole's own ring…
     for i in 0..h {
+        counters.validity_tests += 1;
         if i != m && point_on_segment_2d(p, mq, p2h(i)) {
             return false;
         }
@@ -208,6 +289,7 @@ fn bridge_is_valid(
     for other in remaining {
         let oh = other.len();
         for i in 0..oh {
+            counters.validity_tests += 1;
             let a = [other[i][3], other[i][4]];
             if point_on_segment_2d(p, mq, a) {
                 return false;
@@ -231,15 +313,34 @@ fn bridge_is_valid(
 /// leave runs of coincident copies of the point in the ring, so each
 /// wedge is bounded by the nearest neighbours at a different position.
 fn zero_length_splice_fits(ring: &[[f64; 5]], k: usize, hole: &[[f64; 5]], m: usize) -> bool {
+    let (apex, rp, rn) = ring_wedge(ring, k);
+    splice_fits_at(apex, rp, rn, hole, m)
+}
+
+/// `ring[k]` and its nearest ring neighbours before and after it at a
+/// different position, if any.
+#[allow(clippy::type_complexity)]
+fn ring_wedge(ring: &[[f64; 5]], k: usize) -> ([f64; 2], Option<[f64; 2]>, Option<[f64; 2]>) {
     let n = ring.len();
-    let h = hole.len();
     let p2r = |i: usize| [ring[i][3], ring[i][4]];
-    let p2h = |i: usize| [hole[i][3], hole[i][4]];
     let apex = p2r(k);
-    let Some(rp) = (1..n).map(|d| p2r((k + n - d) % n)).find(|&q| q != apex) else {
-        return false;
-    };
-    let Some(rn) = (1..n).map(|d| p2r((k + d) % n)).find(|&q| q != apex) else {
+    let rp = (1..n).map(|d| p2r((k + n - d) % n)).find(|&q| q != apex);
+    let rn = (1..n).map(|d| p2r((k + d) % n)).find(|&q| q != apex);
+    (apex, rp, rn)
+}
+
+/// [`zero_length_splice_fits`] given the ring occurrence's wedge: its
+/// position and nearest neighbours at a different position.
+fn splice_fits_at(
+    apex: [f64; 2],
+    rp: Option<[f64; 2]>,
+    rn: Option<[f64; 2]>,
+    hole: &[[f64; 5]],
+    m: usize,
+) -> bool {
+    let h = hole.len();
+    let p2h = |i: usize| [hole[i][3], hole[i][4]];
+    let (Some(rp), Some(rn)) = (rp, rn) else {
         return false;
     };
     let (hp, hn) = (p2h((m + h - 1) % h), p2h((m + 1) % h));
@@ -247,6 +348,65 @@ fn zero_length_splice_fits(ring: &[[f64; 5]], k: usize, hole: &[[f64; 5]], m: us
         && in_cone_2d(rp, apex, rn, hn)
         && in_cone_2d(hp, apex, hn, rp)
         && in_cone_2d(hp, apex, hn, rn)
+}
+
+/// True if the hole's wedge at the shared point is exactly the ring
+/// occurrence's wedge: the hole's two neighbors there coincide with the
+/// occurrence's nearest neighbors, so the hole shares both edges that
+/// bound the wedge. Splicing anywhere else leaves this occurrence in the
+/// ring as a corner over the hole, its two edges doubled by the hole's
+/// into a bent zero-width corridor, and the ear clipper can clip that
+/// corner as a triangle covering the hole. Spliced here, each shared edge
+/// becomes a straight corridor out of the splice point and back.
+fn zero_length_splice_fills(ring: &[[f64; 5]], k: usize, hole: &[[f64; 5]], m: usize) -> bool {
+    let (apex, rp, rn) = ring_wedge(ring, k);
+    splice_fills_at(apex, rp, rn, hole, m)
+}
+
+/// [`zero_length_splice_fills`] given the ring occurrence's wedge.
+fn splice_fills_at(
+    apex: [f64; 2],
+    rp: Option<[f64; 2]>,
+    rn: Option<[f64; 2]>,
+    hole: &[[f64; 5]],
+    m: usize,
+) -> bool {
+    let h = hole.len();
+    let p2h = |i: usize| [hole[i][3], hole[i][4]];
+    let (Some(rp), Some(rn)) = (rp, rn) else {
+        return false;
+    };
+    let (hp, hn) = (p2h((m + h - 1) % h), p2h((m + 1) % h));
+    hp != apex && hp == rn && hn == rp
+}
+
+/// True if filling the wedge at `hole[m]` leaves the hole no other bend
+/// along a shared chain: the shared edges on either side of `m` are not
+/// continued by a third shared edge, from `m`'s neighbor on to the next
+/// vertex. A hole that shares a chain of three or more edges bends at two
+/// shared points, and a single splice fills only one of them; the other
+/// stays a corner over the hole whichever one is filled, so
+/// [`splice_fills_at`] would only move it. Such a hole is spliced by the
+/// wedge tests instead. A vertex that another loop only touches at a point
+/// shares no edge and leaves the tier open.
+///
+/// `along(p, q)` is true if another loop of the face has a vertex at `p`'s
+/// position with a loop edge running from it along the direction of `q`.
+fn fill_leaves_no_bend(
+    hole: &[[f64; 5]],
+    m: usize,
+    along: impl Fn(&[f64; 5], [f64; 2]) -> bool,
+) -> bool {
+    let h = hole.len();
+    let p2h = |i: usize| [hole[i][3], hole[i][4]];
+    let shared = |a: usize, b: usize| along(&hole[a], p2h(b)) || along(&hole[b], p2h(a));
+    !shared((m + 1) % h, (m + 2) % h) && !shared((m + 2 * h - 2) % h, (m + h - 1) % h)
+}
+
+/// True if the loop edge from `p` to its neighbor `q` runs along the
+/// segment from `p` to `b`: same direction, one ending on the other.
+fn edge_runs_along(p: [f64; 2], b: [f64; 2], q: [f64; 2]) -> bool {
+    q == b || point_on_segment_2d(p, b, q) || point_on_segment_2d(p, q, b)
 }
 
 /// The non-strict form of [`zero_length_splice_fits`]: the hole's wedge at
@@ -260,17 +420,23 @@ fn zero_length_splice_fits(ring: &[[f64; 5]], k: usize, hole: &[[f64; 5]], m: us
 /// tests (no angles), and the hole, clockwise, has its interior
 /// counterclockwise from its incoming neighbour to its outgoing one.
 fn zero_length_splice_touches(ring: &[[f64; 5]], k: usize, hole: &[[f64; 5]], m: usize) -> bool {
+    let (apex, rp, rn) = ring_wedge(ring, k);
+    splice_touches_at(apex, rp, rn, hole, m)
+}
+
+/// [`zero_length_splice_touches`] given the ring occurrence's wedge.
+fn splice_touches_at(
+    apex: [f64; 2],
+    rp: Option<[f64; 2]>,
+    rn: Option<[f64; 2]>,
+    hole: &[[f64; 5]],
+    m: usize,
+) -> bool {
     use std::cmp::Ordering;
-    let n = ring.len();
     let h = hole.len();
-    let p2r = |i: usize| [ring[i][3], ring[i][4]];
     let p2h = |i: usize| [hole[i][3], hole[i][4]];
-    let apex = p2r(k);
     let dir = |q: [f64; 2]| [q[0] - apex[0], q[1] - apex[1]];
-    let Some(rp) = (1..n).map(|d| p2r((k + n - d) % n)).find(|&q| q != apex) else {
-        return false;
-    };
-    let Some(rn) = (1..n).map(|d| p2r((k + d) % n)).find(|&q| q != apex) else {
+    let (Some(rp), Some(rn)) = (rp, rn) else {
         return false;
     };
     let (hp, hn) = (p2h((m + h - 1) % h), p2h((m + 1) % h));
@@ -310,7 +476,10 @@ fn zero_length_splice_touches(ring: &[[f64; 5]], k: usize, hole: &[[f64; 5]], m:
 fn bridge_hole_into_polygon(
     outer: Vec<[f64; 5]>,
     hole_verts: &[[f64; 5]],
+    loops_before: (&[[f64; 5]], &[Vec<[f64; 5]>]),
     remaining: &[Vec<[f64; 5]>],
+    ring_keys: &BTreeSet<(u64, u64)>,
+    counters: &mut BridgeCounters,
 ) -> Result<Vec<[f64; 5]>, UnbridgeableHole> {
     let n_outer = outer.len();
     let n_hole = hole_verts.len();
@@ -323,38 +492,99 @@ fn bridge_hole_into_polygon(
     // at an apex has no valid bridge from the hole's rightmost vertex at
     // all (every candidate runs along a ring edge).
     // Where several holes meet at one point the ring visits it more than
-    // once; the occurrence whose wedge holds the hole is taken. The wedge
-    // tests are strict first; when no occurrence passes them (a hole edge
+    // once; the occurrence whose wedge holds the hole is taken. An
+    // occurrence whose wedge the hole fills exactly, both bounding edges
+    // shared, comes first when no third shared edge continues the chain
+    // into another bend (`fill_leaves_no_bend`); then the wedge tests are
+    // strict; when no occurrence passes them (a hole edge
     // lying along a ring edge direction, as where holes share an edge) the
     // same wedge test with boundaries included picks it, and only when
     // that fails too is the first shared occurrence spliced, as for a
     // single touching hole.
     let ring = &outer;
-    let shared: Vec<(usize, usize)> = hole_verts
+    // Only a hole vertex whose position the ring already holds can share
+    // a ring vertex; the rest are not compared against the ring.
+    let hits: Vec<(usize, &[f64; 5])> = hole_verts
         .iter()
         .enumerate()
-        .flat_map(|(h, hv)| {
+        .filter(|&(_, hv)| ring_keys.contains(&position_key(hv)))
+        .collect();
+    counters.coincidence_tests += n_hole + hits.len() * n_outer;
+    let shared: Vec<(usize, usize)> = hits
+        .iter()
+        .flat_map(|&(h, hv)| {
             (0..n_outer)
                 .filter(move |&k| ring[k][3] == hv[3] && ring[k][4] == hv[4])
                 .map(move |k| (k, h))
         })
         .collect();
+    // The other loops as given (the outer and every other hole), not the
+    // merged ring, whose bridges are not edges of any loop.
+    let along = |p: &[f64; 5], toward: [f64; 2]| {
+        let key = position_key(p);
+        let at = [p[3], p[4]];
+        std::iter::once(loops_before.0)
+            .chain(loops_before.1.iter().map(Vec::as_slice))
+            .chain(remaining.iter().map(Vec::as_slice))
+            .any(|lp| {
+                let n = lp.len();
+                (0..n).any(|j| {
+                    position_key(&lp[j]) == key
+                        && [lp[(j + n - 1) % n], lp[(j + 1) % n]]
+                            .iter()
+                            .any(|q| edge_runs_along(at, toward, [q[3], q[4]]))
+                })
+            })
+    };
+    if let Some(&(k, h)) = shared.iter().find(|&&(k, h)| {
+        zero_length_splice_fills(&outer, k, hole_verts, h)
+            && fill_leaves_no_bend(hole_verts, h, along)
+    }) {
+        return Ok(bridge_at_vertices(&outer, hole_verts, k, h, counters));
+    }
     for fits in [zero_length_splice_fits, zero_length_splice_touches] {
         if let Some(&(k, h)) = shared
             .iter()
             .find(|&&(k, h)| fits(&outer, k, hole_verts, h))
         {
-            return Ok(bridge_at_vertices(&outer, hole_verts, k, h));
+            return Ok(bridge_at_vertices(&outer, hole_verts, k, h, counters));
         }
     }
     let first_shared = shared.first().copied();
     if let Some((k, h)) = first_shared {
-        return Ok(bridge_at_vertices(&outer, hole_verts, k, h));
+        return Ok(bridge_at_vertices(&outer, hole_verts, k, h, counters));
     }
     // Find hole vertex M with maximum u-coordinate (rightmost in 2D).
     let m_idx = (0..n_hole)
         .max_by(|&i, &j| hole_verts[i][3].partial_cmp(&hole_verts[j][3]).unwrap())
         .unwrap();
+    let candidate = scan_ray_candidate(&outer, hole_verts, m_idx, counters);
+    if let Some(p_idx) = candidate
+        && bridge_is_valid(&outer, p_idx, hole_verts, m_idx, remaining, counters)
+    {
+        return Ok(bridge_at_vertices(
+            &outer, hole_verts, p_idx, m_idx, counters,
+        ));
+    }
+
+    match fallback_target(&outer, hole_verts, m_idx, remaining, counters) {
+        Some((p_idx, h_idx)) => Ok(bridge_at_vertices(
+            &outer, hole_verts, p_idx, h_idx, counters,
+        )),
+        None => Err(UnbridgeableHole),
+    }
+}
+
+/// The Eberly candidate ring position for a bridge from `hole_verts[m_idx]`:
+/// the ray cast and its visible-vertex refinement, or `None` when the ray
+/// meets no ring edge.
+fn scan_ray_candidate(
+    outer: &[[f64; 5]],
+    hole_verts: &[[f64; 5]],
+    m_idx: usize,
+    counters: &mut BridgeCounters,
+) -> Option<usize> {
+    let n_outer = outer.len();
     let m = &hole_verts[m_idx];
     let m_u = m[3];
     let m_v = m[4];
@@ -370,6 +600,7 @@ fn bridge_hole_into_polygon(
     let mut best_cross_v = 0.0f64;
 
     for i in 0..n_outer {
+        counters.ray_tests += 1;
         let j = (i + 1) % n_outer;
         let ai_u = outer[i][3];
         let ai_v = outer[i][4];
@@ -402,7 +633,7 @@ fn bridge_hole_into_polygon(
     }
 
     // The Eberly candidate from the ray crossing, when one exists.
-    let candidate = best_edge_idx.map(|ei| {
+    best_edge_idx.map(|ei| {
         // The crossing lands on edge (ei, ei+1). Choose the mutually visible
         // outer vertex P. The candidate is the endpoint of the edge with the
         // larger u-coordinate (or the intersection itself if it is a vertex).
@@ -438,6 +669,7 @@ fn bridge_hole_into_polygon(
             let mut best_angle = f64::INFINITY;
             let mut refined = p_candidate;
             for (k, ov) in outer.iter().enumerate() {
+                counters.ray_tests += 1;
                 let k_u = ov[3];
                 let k_v = ov[4];
                 if !point_in_triangle_2d(m_pt, p_pt, i_pt, [k_u, k_v]) {
@@ -452,14 +684,23 @@ fn bridge_hole_into_polygon(
             }
             refined
         }
-    });
+    })
+}
 
-    if let Some(p_idx) = candidate
-        && bridge_is_valid(&outer, p_idx, hole_verts, m_idx, remaining)
-    {
-        return Ok(bridge_at_vertices(&outer, hole_verts, p_idx, m_idx));
-    }
-
+/// The ring position and hole vertex to bridge when the ray candidate is
+/// blocked or missing: the nearest ring position whose bridge from
+/// `hole_verts[m_idx]` validates, then the same for each other hole vertex.
+fn fallback_target(
+    outer: &[[f64; 5]],
+    hole_verts: &[[f64; 5]],
+    m_idx: usize,
+    remaining: &[Vec<[f64; 5]>],
+    counters: &mut BridgeCounters,
+) -> Option<(usize, usize)> {
+    let n_outer = outer.len();
+    let n_hole = hole_verts.len();
+    let m_u = hole_verts[m_idx][3];
+    let m_v = hole_verts[m_idx][4];
     // The ray candidate is blocked (or no crossing was found): fall back to
     // the nearest ring position whose bridge validates. Nearest-first keeps
     // corridors short; validity does the rest.
@@ -470,9 +711,10 @@ fn bridge_hole_into_polygon(
         du * du + dv * dv
     };
     order.sort_by(|&i, &j| dist2(i).partial_cmp(&dist2(j)).unwrap());
+    counters.validity_tests += n_outer;
     for p_idx in order {
-        if bridge_is_valid(&outer, p_idx, hole_verts, m_idx, remaining) {
-            return Ok(bridge_at_vertices(&outer, hole_verts, p_idx, m_idx));
+        if bridge_is_valid(outer, p_idx, hole_verts, m_idx, remaining, counters) {
+            return Some((p_idx, m_idx));
         }
     }
     // Every bridge from M can be blocked while another hole vertex still
@@ -491,13 +733,14 @@ fn bridge_hole_into_polygon(
         };
         let mut order: Vec<usize> = (0..n_outer).collect();
         order.sort_by(|&i, &j| dist2(i).partial_cmp(&dist2(j)).unwrap());
+        counters.validity_tests += n_outer;
         for p_idx in order {
-            if bridge_is_valid(&outer, p_idx, hole_verts, h_idx, remaining) {
-                return Ok(bridge_at_vertices(&outer, hole_verts, p_idx, h_idx));
+            if bridge_is_valid(outer, p_idx, hole_verts, h_idx, remaining, counters) {
+                return Some((p_idx, h_idx));
             }
         }
     }
-    Err(UnbridgeableHole)
+    None
 }
 
 /// Splice `hole_verts` (starting at `hole_start`) into `outer` (after
@@ -513,6 +756,7 @@ fn bridge_at_vertices(
     hole_verts: &[[f64; 5]],
     outer_idx: usize,
     hole_start: usize,
+    counters: &mut BridgeCounters,
 ) -> Vec<[f64; 5]> {
     let n_outer = outer.len();
     let n_hole = hole_verts.len();
@@ -528,8 +772,978 @@ fn bridge_at_vertices(
     // close back to outer: duplicate outer_idx vertex, then rest of outer
     result.push(outer[outer_idx]);
     result.extend_from_slice(&outer[(outer_idx + 1)..]);
+    counters.ring_copies += result.len();
 
     result
+}
+
+// ──────────────────────────────────────── indexed bridging
+//
+// The scan above costs the whole ring per hole three times over (the ray
+// cast, the validity test, the splice copy), so a wall of h holes costs
+// about h². `IndexedBridging` builds the same polygon, bit for bit, with
+// the ring as a linked list and the geometric questions answered from
+// indexes. "The same" includes the cases where rounding makes
+// `segments_intersect_2d` or `point_in_triangle_2d` report a crossing or a
+// containment for a point far from the query that nearly continues one of
+// its lines: an index only finds what lies near its query box, so each
+// query also visits every vertex within `band` of a line whose computed
+// cross products could have the wrong sign (see [`bridge_band`]).
+
+/// Faces with at least this many holes bridge through [`IndexedBridging`];
+/// for fewer, scanning is cheaper than building the indexes. A size
+/// cutoff, not a geometric tolerance.
+const BRIDGE_INDEX_MIN_HOLES: usize = 16;
+
+const NIL: u32 = u32::MAX;
+
+/// The band of the indexed queries, or `None` (the face scans) when a
+/// coordinate is not finite or the largest magnitude `s` lies outside
+/// `1e-100..1e100`, where products neither overflow nor underflow out of
+/// the relative error bound below.
+///
+/// A cross product `cross(o, e, q)` computed in floating point is within
+/// about `3u·|e − o|·|q − o|` of its exact value (u = ε/2; |x₀y₁| + |x₁y₀|
+/// ≤ |x||y|), so its sign can be wrong only when `q` lies within
+/// `3u·|q − o| ≤ 3u·2√2·s ≈ 4.3ε·s` of the line through `o` and `e`. The ray
+/// cast's crossing `ai + s·(aj − ai)` and its `t` are within `6ε·s` of
+/// exact. The band, `64ε·s`, clears both with room for the rounding of the
+/// queries themselves.
+///
+/// When `o` and `e` share a coordinate exactly, the product holding the
+/// other difference is an exact zero, so the computed sign is the exact
+/// one or zero, and every caller reads zero as "no": such a line needs no
+/// band.
+fn bridge_band(poly: &[[f64; 5]], holes: &[Vec<[f64; 5]>]) -> Option<f64> {
+    if poly.is_empty() {
+        return None;
+    }
+    let mut s = 0.0f64;
+    for p in poly.iter().chain(holes.iter().flatten()) {
+        if !(p[3].is_finite() && p[4].is_finite()) {
+            return None;
+        }
+        s = s.max(p[3].abs()).max(p[4].abs());
+    }
+    (1e-100..1e100)
+        .contains(&s)
+        .then_some(64.0 * f64::EPSILON * s)
+}
+
+/// The cross product of `segments_intersect_2d` and `point_in_triangle_2d`.
+fn cross_2d(o: [f64; 2], e: [f64; 2], q: [f64; 2]) -> f64 {
+    (e[0] - o[0]) * (q[1] - o[1]) - (e[1] - o[1]) * (q[0] - o[0])
+}
+
+/// The bound on `|cross_2d(o, e, q)|` that every `q` within `band` of the
+/// line through `o` and `e` stays under, with the rounding of both sides.
+/// A line too short for the bound to hold takes every point.
+fn line_band(o: [f64; 2], e: [f64; 2], band: f64) -> f64 {
+    let l = trig::hypot(e[0] - o[0], e[1] - o[1]);
+    if l > 1e-150 {
+        2.0 * band * l
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// True if every point of `bb` lies farther than the band from the line
+/// through `o` and `e` (`t` from [`line_band`]): the cross product is affine
+/// in the point, so the corners bound it.
+fn box_clear_of_line(o: [f64; 2], e: [f64; 2], t: f64, bb: &[f64; 4]) -> bool {
+    let c = [
+        cross_2d(o, e, [bb[0], bb[1]]),
+        cross_2d(o, e, [bb[2], bb[1]]),
+        cross_2d(o, e, [bb[0], bb[3]]),
+        cross_2d(o, e, [bb[2], bb[3]]),
+    ];
+    c.iter().all(|&x| x > t) || c.iter().all(|&x| x < -t)
+}
+
+/// True if `bb` misses the box `[lo, hi]` (corners) grown by `g`.
+fn box_misses(bb: &[f64; 4], lo: [f64; 2], hi: [f64; 2], g: f64) -> bool {
+    bb[2] < lo[0] - g || bb[0] > hi[0] + g || bb[3] < lo[1] - g || bb[1] > hi[1] + g
+}
+
+/// Visits the items of `tree` in every leaf reached through nodes `skip`
+/// keeps (and, with `live_only`, that hold a live item), stopping and
+/// returning true when `visit` does. `seen` gains one per node examined.
+fn walk_tree(
+    tree: &BoxTree,
+    live_only: bool,
+    skip: impl Fn(&[f64; 4]) -> bool,
+    mut visit: impl FnMut(u32) -> bool,
+    seen: &mut usize,
+) -> bool {
+    if tree.nodes.is_empty() {
+        return false;
+    }
+    let mut stack = vec![0u32];
+    while let Some(id) = stack.pop() {
+        let node = &tree.nodes[id as usize];
+        *seen += 1;
+        if (live_only && node.live == 0) || skip(&node.bb) {
+            continue;
+        }
+        if node.left == NO_CHILD {
+            for &item in &tree.order[node.lo as usize..node.hi as usize] {
+                if visit(item) {
+                    return true;
+                }
+            }
+        } else {
+            stack.push(node.right);
+            stack.push(node.left);
+        }
+    }
+    false
+}
+
+/// Entries placed building a [`BoxTree`] over `n` items: each item once
+/// per level.
+fn tree_build_work(n: usize) -> usize {
+    n * (usize::BITS - (n / TREE_LEAF + 1).leading_zeros()) as usize + n
+}
+
+/// How full a window of order labels may be before a relabel spreads it.
+const LABEL_DENSITY: f64 = 1.5;
+
+/// The ring being built, as a linked list of nodes with order labels:
+/// labels increase along the ring from node 0, which stays first (holes
+/// are spliced in after a node), so two nodes compare by ring position
+/// without counting. Relabeling is the windowed scheme of Bender et al.,
+/// "Two simplified algorithms for maintaining order in a list".
+struct LinkedRing {
+    vert: Vec<u32>,
+    next: Vec<u32>,
+    prev: Vec<u32>,
+    label: Vec<u64>,
+    /// The edge leaving each node, an index into `IndexedBridging::edges`.
+    edge_of: Vec<u32>,
+    /// The next node that copies the same vertex.
+    next_copy: Vec<u32>,
+    len: usize,
+}
+
+impl LinkedRing {
+    fn new(n: usize) -> LinkedRing {
+        let m = n as u32;
+        let step = u64::MAX / (n as u64 + 1);
+        LinkedRing {
+            vert: (0..m).collect(),
+            next: (0..m).map(|i| (i + 1) % m).collect(),
+            prev: (0..m).map(|i| (i + m - 1) % m).collect(),
+            label: (0..n as u64).map(|i| step * (i + 1)).collect(),
+            edge_of: (0..m).collect(),
+            next_copy: vec![NIL; n],
+            len: n,
+        }
+    }
+
+    /// The label after `x`'s, or the top of the range when `x` is last.
+    fn label_after(&self, x: u32) -> u64 {
+        match self.next[x as usize] {
+            0 => u64::MAX,
+            y => self.label[y as usize],
+        }
+    }
+
+    fn insert_after(&mut self, x: u32, vert: u32, work: &mut usize) -> u32 {
+        if self.label_after(x) - self.label[x as usize] < 2 {
+            self.make_room(x, work);
+        }
+        let (lo, hi) = (self.label[x as usize], self.label_after(x));
+        let id = self.vert.len() as u32;
+        let y = self.next[x as usize];
+        self.vert.push(vert);
+        self.next.push(y);
+        self.prev.push(x);
+        self.label.push(lo + (hi - lo) / 2);
+        self.edge_of.push(NIL);
+        self.next_copy.push(NIL);
+        self.next[x as usize] = id;
+        self.prev[y as usize] = id;
+        self.len += 1;
+        id
+    }
+
+    /// Spreads the labels of the smallest aligned window around `x` that is
+    /// sparse enough, leaving at least 3 between neighbours in it.
+    fn make_room(&mut self, x: u32, work: &mut usize) {
+        let mut density = 1.0;
+        for i in 1..=64u32 {
+            density *= LABEL_DENSITY;
+            let (lo, hi) = if i == 64 {
+                (0, u64::MAX)
+            } else {
+                let lo = self.label[x as usize] & !((1u64 << i) - 1);
+                (lo, lo + ((1u64 << i) - 1))
+            };
+            let mut first = x;
+            while first != 0 {
+                let p = self.prev[first as usize];
+                if self.label[p as usize] < lo {
+                    break;
+                }
+                first = p;
+            }
+            let mut count = 1u64;
+            let mut z = first;
+            loop {
+                let y = self.next[z as usize];
+                if y == 0 || self.label[y as usize] > hi {
+                    break;
+                }
+                count += 1;
+                z = y;
+            }
+            *work += count as usize;
+            let span = (hi - lo) as f64 + 1.0;
+            if i == 64 || (count + 1) as f64 <= span / density {
+                let step = (hi - lo) / (count + 1);
+                let mut z = first;
+                for j in 0..count {
+                    self.label[z as usize] = lo + step * j;
+                    z = self.next[z as usize];
+                }
+                return;
+            }
+        }
+    }
+}
+
+/// A directed edge of the ring: a loop edge (outer ring or hole, in its
+/// stored direction) or one direction of a bridge.
+#[derive(Debug, Clone, Copy)]
+struct RingEdge {
+    a: u32,
+    b: u32,
+    /// The ring node it leaves from; `NIL` while its hole waits.
+    start: u32,
+}
+
+/// An entry of the ray cast's nearest-first queue: a tree node and a lower
+/// bound on the ray parameter of every edge below it.
+struct RayEntry {
+    lb: f64,
+    tree: u32,
+    node: u32,
+}
+
+impl PartialEq for RayEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == std::cmp::Ordering::Equal
+    }
+}
+
+impl Eq for RayEntry {}
+
+impl PartialOrd for RayEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RayEntry {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.lb
+            .total_cmp(&other.lb)
+            .then(self.tree.cmp(&other.tree))
+            .then(self.node.cmp(&other.node))
+    }
+}
+
+/// [`bridge_holes`] for many holes: the scan's decisions in the scan's
+/// order, each answered from indexes. Vertex ids are the outer ring's
+/// `0..n`, then each hole's in processing order.
+///
+/// What makes the indexes enough: the scan's validity test looks at the
+/// current ring, the hole and the holes still waiting, which together are
+/// every loop vertex and every loop edge in its stored direction, plus both
+/// directions of every bridge made so far (the splice keeps each loop edge
+/// whole). So validity reads static indexes over the loops and a growing
+/// one over the bridges, and never which holes are in.
+struct IndexedBridging<'h> {
+    holes: &'h [Vec<[f64; 5]>],
+    full: Vec<[f64; 5]>,
+    pts: Vec<[f64; 2]>,
+    /// Hole `i` holds vertex ids `hole_base[i]..hole_base[i + 1]`.
+    hole_base: Vec<u32>,
+    /// The first and one-past-last vertex id of each vertex's loop.
+    loop_of: Vec<(u32, u32)>,
+    ring: LinkedRing,
+    /// The first ring node that copies each vertex.
+    first_copy: Vec<u32>,
+    in_ring: Vec<bool>,
+    /// Loop edges by start vertex id, then both directions of each bridge.
+    edges: Vec<RingEdge>,
+    /// Per vertex, the first slot of its list of bridges (slot `2b` is
+    /// bridge `b` at its ring end, `2b + 1` at its hole end).
+    bridge_head: Vec<u32>,
+    bridge_link: Vec<u32>,
+    /// Every vertex; live while in the ring.
+    points: BoxTree,
+    /// Every loop edge by start vertex; live while in the ring.
+    loop_edges: BoxTree,
+    /// The bridges of nonzero length, in trees of doubling size.
+    bridges: Vec<Option<(BoxTree, Vec<u32>)>>,
+    by_u: Vec<u32>,
+    by_v: Vec<u32>,
+    at_position: BTreeMap<(u64, u64), Vec<u32>>,
+    band: f64,
+}
+
+impl<'h> IndexedBridging<'h> {
+    fn new(
+        poly: Vec<[f64; 5]>,
+        holes: &'h [Vec<[f64; 5]>],
+        band: f64,
+        counters: &mut BridgeCounters,
+    ) -> IndexedBridging<'h> {
+        let n0 = poly.len();
+        let mut full = poly;
+        let mut hole_base = Vec::with_capacity(holes.len() + 1);
+        let mut loop_of = vec![(0, n0 as u32); n0];
+        for hole in holes {
+            let base = full.len() as u32;
+            hole_base.push(base);
+            full.extend_from_slice(hole);
+            loop_of.extend(std::iter::repeat_n((base, full.len() as u32), hole.len()));
+        }
+        hole_base.push(full.len() as u32);
+        let nv = full.len();
+        let pts: Vec<[f64; 2]> = full.iter().map(|p| [p[3], p[4]]).collect();
+        let succ = |v: u32| {
+            let (lo, hi) = loop_of[v as usize];
+            if v + 1 == hi { lo } else { v + 1 }
+        };
+        let edges: Vec<RingEdge> = (0..nv as u32)
+            .map(|v| RingEdge {
+                a: v,
+                b: succ(v),
+                start: if (v as usize) < n0 { v } else { NIL },
+            })
+            .collect();
+        let point_boxes: Vec<[f64; 4]> = pts.iter().map(|p| [p[0], p[1], p[0], p[1]]).collect();
+        let edge_boxes: Vec<[f64; 4]> = edges
+            .iter()
+            .map(|e| segment_box(pts[e.a as usize], pts[e.b as usize]))
+            .collect();
+        let mut points = BoxTree::build(&point_boxes);
+        let mut loop_edges = BoxTree::build(&edge_boxes);
+        counters.index_upkeep += 2 * tree_build_work(nv);
+        for v in n0..nv {
+            counters.index_upkeep += points.retire(v as u32) + loop_edges.retire(v as u32);
+        }
+        let sorted_by = |axis: usize| {
+            let mut ids: Vec<u32> = (0..nv as u32).collect();
+            ids.sort_by(|&x, &y| {
+                (pts[x as usize][axis] + 0.0).total_cmp(&(pts[y as usize][axis] + 0.0))
+            });
+            ids
+        };
+        let (by_u, by_v) = (sorted_by(0), sorted_by(1));
+        counters.index_upkeep += 2 * tree_build_work(nv);
+        let mut at_position: BTreeMap<(u64, u64), Vec<u32>> = BTreeMap::new();
+        for (v, p) in full.iter().enumerate() {
+            at_position
+                .entry(position_key(p))
+                .or_default()
+                .push(v as u32);
+        }
+        counters.index_upkeep += nv;
+        IndexedBridging {
+            holes,
+            full,
+            pts,
+            hole_base,
+            loop_of,
+            ring: LinkedRing::new(n0),
+            first_copy: (0..nv as u32)
+                .map(|v| if (v as usize) < n0 { v } else { NIL })
+                .collect(),
+            in_ring: (0..nv).map(|v| v < n0).collect(),
+            edges,
+            bridge_head: vec![NIL; nv],
+            bridge_link: Vec::new(),
+            points,
+            loop_edges,
+            bridges: Vec::new(),
+            by_u,
+            by_v,
+            at_position,
+            band,
+        }
+    }
+
+    fn run(mut self, counters: &mut BridgeCounters) -> Result<Vec<Pt5>, UnbridgeableHole> {
+        for i in 0..self.holes.len() {
+            self.bridge_hole(i, counters)?;
+        }
+        let out: Vec<Pt5> = self
+            .in_order()
+            .into_iter()
+            .map(|k| self.full[self.ring.vert[k as usize] as usize])
+            .collect();
+        counters.ring_copies += out.len();
+        Ok(out)
+    }
+
+    fn in_order(&self) -> Vec<u32> {
+        let mut order = Vec::with_capacity(self.ring.len);
+        let mut z = 0u32;
+        loop {
+            order.push(z);
+            z = self.ring.next[z as usize];
+            if z == 0 {
+                return order;
+            }
+        }
+    }
+
+    fn pos(&self, node: u32) -> [f64; 2] {
+        self.pts[self.ring.vert[node as usize] as usize]
+    }
+
+    fn copies(&self, v: u32) -> impl Iterator<Item = u32> + '_ {
+        std::iter::successors(
+            Some(self.first_copy[v as usize]).filter(|&k| k != NIL),
+            |&k| Some(self.ring.next_copy[k as usize]).filter(|&k| k != NIL),
+        )
+    }
+
+    fn pred(&self, v: u32) -> u32 {
+        let (lo, hi) = self.loop_of[v as usize];
+        if v == lo { hi - 1 } else { v - 1 }
+    }
+
+    /// [`ring_wedge`] on the linked ring.
+    #[allow(clippy::type_complexity)]
+    fn wedge(&self, k: u32) -> ([f64; 2], Option<[f64; 2]>, Option<[f64; 2]>) {
+        let apex = self.pos(k);
+        let walk = |step: &[u32]| {
+            let mut z = k;
+            for _ in 1..self.ring.len {
+                z = step[z as usize];
+                let q = self.pos(z);
+                if q != apex {
+                    return Some(q);
+                }
+            }
+            None
+        };
+        (apex, walk(&self.ring.prev), walk(&self.ring.next))
+    }
+
+    /// [`bridge_hole_into_polygon`] for hole `i`.
+    fn bridge_hole(
+        &mut self,
+        i: usize,
+        counters: &mut BridgeCounters,
+    ) -> Result<(), UnbridgeableHole> {
+        let holes = self.holes;
+        let hole = &holes[i];
+        let n_hole = hole.len();
+
+        // Every ring occurrence of a hole vertex's position, hole vertex by
+        // hole vertex, each in ring order.
+        counters.coincidence_tests += n_hole;
+        let mut shared: Vec<(u32, usize)> = Vec::new();
+        for (h, hv) in hole.iter().enumerate() {
+            let Some(vs) = self.at_position.get(&position_key(hv)) else {
+                continue;
+            };
+            let mut nodes: Vec<u32> = vs
+                .iter()
+                .filter(|&&v| self.in_ring[v as usize])
+                .flat_map(|&v| self.copies(v))
+                .collect();
+            counters.coincidence_tests += nodes.len();
+            nodes.sort_unstable_by_key(|&k| self.ring.label[k as usize]);
+            shared.extend(nodes.into_iter().map(|k| (k, h)));
+        }
+        let (lo, hi) = (self.hole_base[i], self.hole_base[i + 1]);
+        let along = |p: &[f64; 5], toward: [f64; 2]| {
+            let at = [p[3], p[4]];
+            self.at_position.get(&position_key(p)).is_some_and(|vs| {
+                vs.iter().filter(|&&v| v < lo || v >= hi).any(|&v| {
+                    let (vlo, vhi) = self.loop_of[v as usize];
+                    let succ = if v + 1 == vhi { vlo } else { v + 1 };
+                    [self.pred(v), succ]
+                        .iter()
+                        .any(|&q| edge_runs_along(at, toward, self.pts[q as usize]))
+                })
+            })
+        };
+        if let Some(&(k, h)) = shared.iter().find(|&&(k, h)| {
+            let (apex, rp, rn) = self.wedge(k);
+            splice_fills_at(apex, rp, rn, hole, h) && fill_leaves_no_bend(hole, h, along)
+        }) {
+            self.splice(k, i, h, counters);
+            return Ok(());
+        }
+        for fits in [splice_fits_at, splice_touches_at] {
+            if let Some(&(k, h)) = shared.iter().find(|&&(k, h)| {
+                let (apex, rp, rn) = self.wedge(k);
+                fits(apex, rp, rn, hole, h)
+            }) {
+                self.splice(k, i, h, counters);
+                return Ok(());
+            }
+        }
+        if let Some(&(k, h)) = shared.first() {
+            self.splice(k, i, h, counters);
+            return Ok(());
+        }
+
+        let m_idx = (0..n_hole)
+            .max_by(|&a, &b| hole[a][3].partial_cmp(&hole[b][3]).unwrap())
+            .unwrap();
+        if let Some(p) = self.ray_candidate(i, m_idx, counters)
+            && self.valid(p, i, m_idx, counters)
+        {
+            self.splice(p, i, m_idx, counters);
+            return Ok(());
+        }
+
+        let order = self.in_order();
+        let ring: Vec<[f64; 5]> = order
+            .iter()
+            .map(|&k| self.full[self.ring.vert[k as usize] as usize])
+            .collect();
+        counters.ring_copies += ring.len();
+        match fallback_target(&ring, hole, m_idx, &holes[i + 1..], counters) {
+            Some((p_idx, h_idx)) => {
+                self.splice(order[p_idx], i, h_idx, counters);
+                Ok(())
+            }
+            None => Err(UnbridgeableHole),
+        }
+    }
+
+    /// The scan's Eberly candidate for hole `i` from its vertex `m_idx`: the
+    /// first ring edge, in ring order, at the smallest ray parameter, then
+    /// the vertex hit or the visible-vertex refinement.
+    fn ray_candidate(&self, i: usize, m_idx: usize, counters: &mut BridgeCounters) -> Option<u32> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let hole = &self.holes[i];
+        let (m_u, m_v) = (hole[m_idx][3], hole[m_idx][4]);
+        let band = self.band;
+        let nv = self.pts.len() as u32;
+        let tree_at = |t: u32| -> Option<&BoxTree> {
+            if t == 0 {
+                Some(&self.loop_edges)
+            } else {
+                self.bridges[t as usize - 1].as_ref().map(|(tree, _)| tree)
+            }
+        };
+        // A crossing lies within the band of its edge's box, so its `t` is at
+        // least the box's left side less `m_u` and the band.
+        let lb = |bb: &[f64; 4]| bb[0] - m_u - band;
+        let mut queue = BinaryHeap::new();
+        for t in 0..=self.bridges.len() as u32 {
+            if let Some(tree) = tree_at(t)
+                && !tree.nodes.is_empty()
+            {
+                queue.push(Reverse(RayEntry {
+                    lb: lb(&tree.nodes[0].bb),
+                    tree: t,
+                    node: 0,
+                }));
+            }
+        }
+        let mut best_t = f64::INFINITY;
+        let mut best_label = u64::MAX;
+        let mut best_rec = NIL;
+        let mut best_cross_u = f64::INFINITY;
+        let mut recs: Vec<u32> = Vec::with_capacity(2 * TREE_LEAF);
+        while let Some(Reverse(entry)) = queue.pop() {
+            counters.ray_tests += 1;
+            if entry.lb > best_t {
+                break;
+            }
+            let tree = tree_at(entry.tree).unwrap();
+            let node = &tree.nodes[entry.node as usize];
+            let bb = &node.bb;
+            if (entry.tree == 0 && node.live == 0)
+                || bb[1] - band > m_v
+                || bb[3] + band < m_v
+                || bb[2] + band < m_u
+            {
+                continue;
+            }
+            if node.left != NO_CHILD {
+                for child in [node.left, node.right] {
+                    queue.push(Reverse(RayEntry {
+                        lb: lb(&tree.nodes[child as usize].bb),
+                        tree: entry.tree,
+                        node: child,
+                    }));
+                }
+                continue;
+            }
+            recs.clear();
+            for &item in &tree.order[node.lo as usize..node.hi as usize] {
+                if entry.tree == 0 {
+                    if self.edges[item as usize].start != NIL {
+                        recs.push(item);
+                    }
+                } else {
+                    let ids = &self.bridges[entry.tree as usize - 1].as_ref().unwrap().1;
+                    let pair = ids[item as usize];
+                    recs.extend([nv + 2 * pair, nv + 2 * pair + 1]);
+                }
+            }
+            for &rec in &recs {
+                counters.ray_tests += 1;
+                let e = self.edges[rec as usize];
+                let (ai, aj) = (self.pts[e.a as usize], self.pts[e.b as usize]);
+                // The scan's crossing, expression for expression.
+                let dv = aj[1] - ai[1];
+                if dv.abs() < crate::tol::TRIANGULATE_FLAT_EDGE {
+                    continue;
+                }
+                let s = (m_v - ai[1]) / dv;
+                if !(0.0..=1.0).contains(&s) {
+                    continue;
+                }
+                let cross_u = ai[0] + s * (aj[0] - ai[0]);
+                if cross_u <= m_u {
+                    continue;
+                }
+                let t = cross_u - m_u;
+                let label = self.ring.label[e.start as usize];
+                if t < best_t || (t == best_t && label < best_label) {
+                    best_t = t;
+                    best_label = label;
+                    best_rec = rec;
+                    best_cross_u = cross_u;
+                }
+            }
+        }
+        if best_rec == NIL {
+            return None;
+        }
+
+        let ei = self.edges[best_rec as usize].start;
+        let ej = self.ring.next[ei as usize];
+        let (pi, pj) = (self.pos(ei), self.pos(ej));
+        let best_cross_v = m_v;
+        if (pi[0] - best_cross_u).abs() < crate::tol::TRIANGULATE_VERTEX_HIT
+            && (pi[1] - best_cross_v).abs() < crate::tol::TRIANGULATE_VERTEX_HIT
+        {
+            return Some(ei);
+        }
+        if (pj[0] - best_cross_u).abs() < crate::tol::TRIANGULATE_VERTEX_HIT
+            && (pj[1] - best_cross_v).abs() < crate::tol::TRIANGULATE_VERTEX_HIT
+        {
+            return Some(ej);
+        }
+        let p_candidate = if pi[0] >= pj[0] { ei } else { ej };
+        let m_pt = [m_u, m_v];
+        let p_pt = self.pos(p_candidate);
+        let i_pt = [best_cross_u, best_cross_v];
+
+        // The ring vertex strictly inside (M, P, I) at the smallest angle
+        // from M's ray, the first in ring order on a tie. Inside by the
+        // computed test means inside the box, or within the band of a side
+        // whose sign could be wrong (sides along an axis have exact signs).
+        let mut best_angle = f64::INFINITY;
+        let mut refined = p_candidate;
+        let mut refined_label = u64::MAX;
+        let mut seen = 0usize;
+        let mut consider = |v: u32| {
+            if !self.in_ring[v as usize] {
+                return false;
+            }
+            seen += 1;
+            let q = self.pts[v as usize];
+            if !point_in_triangle_2d(m_pt, p_pt, i_pt, q) {
+                return false;
+            }
+            let angle = trig::atan2(q[1] - m_v, q[0] - m_u).abs();
+            for k in self.copies(v) {
+                let label = self.ring.label[k as usize];
+                if angle < best_angle || (angle == best_angle && label < refined_label) {
+                    best_angle = angle;
+                    refined = k;
+                    refined_label = label;
+                }
+            }
+            false
+        };
+        let lo = [
+            m_pt[0].min(p_pt[0]).min(i_pt[0]),
+            m_pt[1].min(p_pt[1]).min(i_pt[1]),
+        ];
+        let hi = [
+            m_pt[0].max(p_pt[0]).max(i_pt[0]),
+            m_pt[1].max(p_pt[1]).max(i_pt[1]),
+        ];
+        let mut nodes_seen = 0usize;
+        walk_tree(
+            &self.points,
+            true,
+            |bb| box_misses(bb, lo, hi, band),
+            &mut consider,
+            &mut nodes_seen,
+        );
+        for (o, e) in [(m_pt, p_pt), (p_pt, i_pt), (i_pt, m_pt)] {
+            if o[0] == e[0] || o[1] == e[1] {
+                continue;
+            }
+            let t = line_band(o, e, band);
+            walk_tree(
+                &self.points,
+                true,
+                |bb| box_clear_of_line(o, e, t, bb),
+                |v| cross_2d(o, e, self.pts[v as usize]).abs() <= t && consider(v),
+                &mut nodes_seen,
+            );
+        }
+        counters.ray_tests += nodes_seen + seen;
+        Some(refined)
+    }
+
+    /// [`bridge_is_valid`] for a bridge from ring node `k` to vertex `m`
+    /// of hole `i`.
+    ///
+    /// A bridge `p → mq` fails on a vertex strictly on it or an edge
+    /// properly crossing it. The first needs a vertex in the bridge's box
+    /// grown by the collinear tolerance's band. For the second, an edge
+    /// `cd` whose box misses the bridge's (grown by the band) cannot
+    /// cross it exactly, so a computed crossing needs a wrong sign: either
+    /// of `c` or `d` against the bridge's line, which puts that endpoint
+    /// within the band of the line; or of `p` or `mq` against the edge's
+    /// line while `c` and `d` truly straddle the bridge's line at some X.
+    /// Then that bridge end lies within the band of the line `cd` but
+    /// beyond the segment (else the boxes meet), so the endpoint of `cd`
+    /// between X and it is no farther from the bridge's line than the
+    /// bridge end is from `cd`'s: within the band again. So the edges to
+    /// test are those near the box and those with an endpoint within the
+    /// band of the bridge's line. Along an axis the bridge's own signs are
+    /// exact, so `c` and `d` straddle it truly and only endpoints off the
+    /// line, within the band, count.
+    fn valid(&self, k: u32, i: usize, m: usize, counters: &mut BridgeCounters) -> bool {
+        let hole = &self.holes[i];
+        let h = hole.len();
+        let p2h = |j: usize| [hole[j][3], hole[j][4]];
+        let p = self.pos(k);
+        let mq = p2h(m);
+        if p == mq {
+            let (apex, rp, rn) = self.wedge(k);
+            return splice_fits_at(apex, rp, rn, hole, m);
+        }
+        let (prev, next) = (self.ring.prev[k as usize], self.ring.next[k as usize]);
+        if !in_cone_2d(self.pos(prev), p, self.pos(next), mq) {
+            return false;
+        }
+        if !in_cone_2d(p2h((m + h - 1) % h), mq, p2h((m + 1) % h), p) {
+            return false;
+        }
+        let band = self.band;
+        let nv = self.pts.len() as u32;
+        let lo = [p[0].min(mq[0]), p[1].min(mq[1])];
+        let hi = [p[0].max(mq[0]), p[1].max(mq[1])];
+        let crosses = |rec: u32| {
+            let e = self.edges[rec as usize];
+            segments_intersect_2d(p, mq, self.pts[e.a as usize], self.pts[e.b as usize])
+        };
+        let mut nodes_seen = 0usize;
+        let mut items = 0usize;
+
+        // Vertices strictly on the open bridge.
+        let l = trig::hypot(mq[0] - p[0], mq[1] - p[1]);
+        let g = if l > 1e-150 {
+            2.0 * segment_collinear_tol(p, mq) / l + band
+        } else {
+            f64::INFINITY
+        };
+        let blocked = walk_tree(
+            &self.points,
+            false,
+            |bb| box_misses(bb, lo, hi, g),
+            |v| {
+                items += 1;
+                point_on_segment_2d(p, mq, self.pts[v as usize])
+            },
+            &mut nodes_seen,
+        );
+        // Edges near the bridge's box: loop edges, then bridges.
+        let blocked = blocked
+            || walk_tree(
+                &self.loop_edges,
+                false,
+                |bb| box_misses(bb, lo, hi, band),
+                |e| {
+                    items += 1;
+                    crosses(e)
+                },
+                &mut nodes_seen,
+            )
+            || self.bridges.iter().flatten().any(|(tree, ids)| {
+                walk_tree(
+                    tree,
+                    false,
+                    |bb| box_misses(bb, lo, hi, band),
+                    |b| {
+                        items += 2;
+                        let pair = ids[b as usize];
+                        crosses(nv + 2 * pair) || crosses(nv + 2 * pair + 1)
+                    },
+                    &mut nodes_seen,
+                )
+            });
+        // Edges with an endpoint within the band of the bridge's line.
+        let at_vertex = |v: u32, items: &mut usize| {
+            *items += 2;
+            if crosses(v) || crosses(self.pred(v)) {
+                return true;
+            }
+            let mut slot = self.bridge_head[v as usize];
+            while slot != NIL {
+                *items += 2;
+                let pair = slot / 2;
+                if crosses(nv + 2 * pair) || crosses(nv + 2 * pair + 1) {
+                    return true;
+                }
+                slot = self.bridge_link[slot as usize];
+            }
+            false
+        };
+        let blocked = blocked
+            || if p[0] == mq[0] || p[1] == mq[1] {
+                let (axis, ids) = if p[1] == mq[1] {
+                    (1, &self.by_v)
+                } else {
+                    (0, &self.by_u)
+                };
+                let c = p[axis];
+                let key = |v: &u32| self.pts[*v as usize][axis];
+                let from = ids.partition_point(|v| key(v) < c - band);
+                let below = ids.partition_point(|v| key(v) < c);
+                let above = ids.partition_point(|v| key(v) <= c);
+                let to = ids.partition_point(|v| key(v) <= c + band);
+                nodes_seen += 4;
+                ids[from..below]
+                    .iter()
+                    .chain(&ids[above..to])
+                    .any(|&v| at_vertex(v, &mut items))
+            } else {
+                let t = line_band(p, mq, band);
+                walk_tree(
+                    &self.points,
+                    false,
+                    |bb| box_clear_of_line(p, mq, t, bb),
+                    |v| {
+                        items += 1;
+                        cross_2d(p, mq, self.pts[v as usize]).abs() <= t && at_vertex(v, &mut items)
+                    },
+                    &mut nodes_seen,
+                )
+            };
+        counters.validity_tests += nodes_seen + items;
+        !blocked
+    }
+
+    /// [`bridge_at_vertices`] on the linked ring: hole `i` from its vertex
+    /// `s`, after node `k`.
+    fn splice(&mut self, k: u32, i: usize, s: usize, counters: &mut BridgeCounters) {
+        let base = self.hole_base[i];
+        let h = self.holes[i].len() as u32;
+        let s = s as u32;
+        let nv = self.pts.len() as u32;
+        let pv = self.ring.vert[k as usize];
+        let mv = base + s;
+        let rec_p = self.ring.edge_of[k as usize];
+        let mut last = k;
+        for d in 0..=h {
+            let v = base + (s + d) % h;
+            let node = self.ring.insert_after(last, v, &mut counters.index_upkeep);
+            self.add_copy(v, node);
+            if d < h {
+                self.ring.edge_of[node as usize] = v;
+                self.edges[v as usize].start = node;
+            }
+            last = node;
+        }
+        let second_m = last;
+        let pd = self
+            .ring
+            .insert_after(second_m, pv, &mut counters.index_upkeep);
+        self.add_copy(pv, pd);
+        self.ring.edge_of[pd as usize] = rec_p;
+        self.edges[rec_p as usize].start = pd;
+        let rec = self.edges.len() as u32;
+        self.edges.push(RingEdge {
+            a: pv,
+            b: mv,
+            start: k,
+        });
+        self.edges.push(RingEdge {
+            a: mv,
+            b: pv,
+            start: second_m,
+        });
+        self.ring.edge_of[k as usize] = rec;
+        self.ring.edge_of[second_m as usize] = rec + 1;
+        let pair = (rec - nv) / 2;
+        self.bridge_link.push(self.bridge_head[pv as usize]);
+        self.bridge_head[pv as usize] = 2 * pair;
+        self.bridge_link.push(self.bridge_head[mv as usize]);
+        self.bridge_head[mv as usize] = 2 * pair + 1;
+        if self.pts[pv as usize] != self.pts[mv as usize] {
+            self.add_bridge(pair, counters);
+        }
+        for v in base..base + h {
+            self.in_ring[v as usize] = true;
+            counters.index_upkeep += self.points.revive(v) + self.loop_edges.revive(v);
+        }
+        counters.ring_copies += h as usize + 2;
+    }
+
+    fn add_copy(&mut self, v: u32, node: u32) {
+        self.ring.next_copy[node as usize] = self.first_copy[v as usize];
+        self.first_copy[v as usize] = node;
+    }
+
+    /// Adds bridge `pair` to the bridge trees: the smallest empty level
+    /// takes it with every level below.
+    fn add_bridge(&mut self, pair: u32, counters: &mut BridgeCounters) {
+        let nv = self.pts.len();
+        let mut carry = vec![pair];
+        let mut level = 0;
+        loop {
+            if level == self.bridges.len() {
+                self.bridges.push(None);
+            }
+            match self.bridges[level].take() {
+                Some((_, ids)) => carry.extend(ids),
+                None => break,
+            }
+            level += 1;
+        }
+        let boxes: Vec<[f64; 4]> = carry
+            .iter()
+            .map(|&b| {
+                let e = self.edges[nv + 2 * b as usize];
+                segment_box(self.pts[e.a as usize], self.pts[e.b as usize])
+            })
+            .collect();
+        counters.index_upkeep += tree_build_work(carry.len());
+        self.bridges[level] = Some((BoxTree::build(&boxes), carry));
+    }
+}
+
+/// The bounding box `[min x, min y, max x, max y]` of a segment.
+fn segment_box(a: [f64; 2], b: [f64; 2]) -> [f64; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+    ]
 }
 
 // ──────────────────────────────────────── ear clipping
@@ -568,7 +1782,7 @@ fn segments_intersect_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> 
 }
 
 /// Cross-product tolerance `point_on_segment_2d` accepts as "collinear with
-/// AB". Shared with the grid pruning stage, which must expand its query box
+/// AB". Shared with the index query, which must expand its query box
 /// by the band of points this admits (the tolerance divided by |AB|) so it
 /// never skips a vertex the exact test could accept.
 fn segment_collinear_tol(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -646,10 +1860,10 @@ fn must_containment_test(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
     signed_area_2d(a, b, c) <= 0.5 * crate::tol::POINT_MERGE * chord
 }
 
-/// Below this many ring vertices the flat list scan wins over grid upkeep,
-/// so the grid stage is skipped. A size cutoff, not a geometric tolerance;
-/// typical faces (quads, simple profiles) never reach it.
-const GRID_MIN_RING: usize = 16;
+/// Rings shorter than this scan the ring itself instead of keeping an
+/// index. A size cutoff, not a geometric tolerance; typical faces (quads,
+/// simple profiles) never reach it.
+const INDEX_MIN_RING: usize = 16;
 
 /// Relative slack for the enclosed-area budget guard in [`clip_ring`]: the
 /// running budget accumulates one rounding error per clipped ear, so a
@@ -661,89 +1875,827 @@ const GRID_MIN_RING: usize = 16;
 /// length (mirrors `segment_collinear_tol`'s crate-local cross tolerance).
 const RING_AREA_BUDGET_REL_SLACK: f64 = 1e-9;
 
-/// Uniform grid over the remaining ring vertices' (u2d, v2d) positions —
-/// the second pruning stage. A vertex can block an ear candidate only if it
-/// lies in the closed candidate triangle (a subset of the triangle's
-/// bounding box) or inside `point_on_segment_2d`'s collinearity band around
-/// the diagonal, so scanning just the cells overlapping the padded box
-/// (see `grid_query_pad`) skips only vertices that cannot block. The grid
-/// indexes EVERY remaining ring vertex — not just the interior-test set —
-/// because the on-diagonal half of the blocked predicate applies to all of
-/// them; positions never change, so a vertex's cell is recomputable at
-/// removal time.
-struct RingGrid {
-    min: [f64; 2],
-    /// Cells per unit length on each axis (0-width axes collapse to 1 cell;
-    /// the query clamp handles the resulting non-finite cell coordinates).
-    inv_cell: [f64; 2],
-    cols: usize,
-    rows: usize,
-    cells: Vec<Vec<usize>>,
+// ──────────────────────────────────────── ear-clip spatial indexes
+
+/// Items per leaf of a [`BoxTree`].
+const TREE_LEAF: usize = 4;
+const NO_CHILD: u32 = u32::MAX;
+
+struct TreeNode {
+    /// `[min x, min y, max x, max y]` over every item below.
+    bb: [f64; 4],
+    lo: u32,
+    hi: u32,
+    left: u32,
+    right: u32,
+    parent: u32,
+    /// Items below this node not yet retired.
+    live: u32,
 }
 
-impl RingGrid {
-    /// Builds a grid sized for `members` (~1 occupant per cell, apportioned
-    /// by the polygon's aspect ratio). `members` is the ring being clipped —
-    /// possibly a sub-ring of the whole polygon — and the bounds cover every
-    /// polygon vertex, so each member lands inside. Vertices only ever leave
-    /// the grid (when clipped off the ring); membership in the interior-test
-    /// set is a per-vertex flag consulted at query time, not mirrored here.
-    fn build(poly: &[[f64; 5]], members: &[usize]) -> RingGrid {
-        let count = members.len();
-        let mut min = [f64::INFINITY, f64::INFINITY];
-        let mut max = [f64::NEG_INFINITY, f64::NEG_INFINITY];
-        for v in poly {
-            min[0] = min[0].min(v[3]);
-            min[1] = min[1].min(v[4]);
-            max[0] = max[0].max(v[3]);
-            max[1] = max[1].max(v[4]);
+/// A static bounding-box tree over items `0..n` (median split on the wider
+/// axis of the item centers, small leaves). It never decides anything: a
+/// query hands the caller every item of every leaf whose node boxes the
+/// caller's `skip` did not reject, and `skip` may only reject a box that
+/// cannot hold an item the caller's own test would pass.
+struct BoxTree {
+    nodes: Vec<TreeNode>,
+    order: Vec<u32>,
+    /// The leaf holding each item.
+    leaf_of: Vec<u32>,
+}
+
+impl BoxTree {
+    fn build(boxes: &[[f64; 4]]) -> BoxTree {
+        let n = boxes.len();
+        let mut order: Vec<u32> = (0..n as u32).collect();
+        let mut nodes = Vec::with_capacity(2 * n / TREE_LEAF + 2);
+        let mut leaf_of = vec![NO_CHILD; n];
+        if n > 0 {
+            Self::build_node(boxes, &mut order, 0, n, NO_CHILD, &mut nodes, &mut leaf_of);
         }
-        let width = (max[0] - min[0]).max(0.0);
-        let height = (max[1] - min[1]).max(0.0);
-        // cols·rows ≈ count with cols/rows ≈ width/height.
-        let cols = if height > 0.0 {
-            ((count as f64 * width / height).sqrt().ceil() as usize).max(1)
+        BoxTree {
+            nodes,
+            order,
+            leaf_of,
+        }
+    }
+
+    /// Takes `item` out of the tree's live count, so a query passes over any
+    /// node whose items are all retired. Returns the nodes touched.
+    fn retire(&mut self, item: u32) -> usize {
+        let mut node = self.leaf_of[item as usize];
+        let mut touched = 0;
+        while node != NO_CHILD {
+            let n = &mut self.nodes[node as usize];
+            n.live = n.live.saturating_sub(1);
+            touched += 1;
+            node = n.parent;
+        }
+        touched
+    }
+
+    /// Puts a retired `item` back into the tree's live count. Returns the
+    /// nodes touched.
+    fn revive(&mut self, item: u32) -> usize {
+        let mut node = self.leaf_of[item as usize];
+        let mut touched = 0;
+        while node != NO_CHILD {
+            let n = &mut self.nodes[node as usize];
+            n.live += 1;
+            touched += 1;
+            node = n.parent;
+        }
+        touched
+    }
+
+    fn build_node(
+        boxes: &[[f64; 4]],
+        order: &mut [u32],
+        lo: usize,
+        hi: usize,
+        parent: u32,
+        nodes: &mut Vec<TreeNode>,
+        leaf_of: &mut [u32],
+    ) -> u32 {
+        let mut bb = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        let mut cmin = [f64::INFINITY; 2];
+        let mut cmax = [f64::NEG_INFINITY; 2];
+        for &i in &order[lo..hi] {
+            let b = &boxes[i as usize];
+            bb[0] = bb[0].min(b[0]);
+            bb[1] = bb[1].min(b[1]);
+            bb[2] = bb[2].max(b[2]);
+            bb[3] = bb[3].max(b[3]);
+            let center = [0.5 * (b[0] + b[2]), 0.5 * (b[1] + b[3])];
+            for k in 0..2 {
+                cmin[k] = cmin[k].min(center[k]);
+                cmax[k] = cmax[k].max(center[k]);
+            }
+        }
+        let id = nodes.len() as u32;
+        nodes.push(TreeNode {
+            bb,
+            lo: lo as u32,
+            hi: hi as u32,
+            left: NO_CHILD,
+            right: NO_CHILD,
+            parent,
+            live: (hi - lo) as u32,
+        });
+        if hi - lo <= TREE_LEAF {
+            for &i in &order[lo..hi] {
+                leaf_of[i as usize] = id;
+            }
         } else {
-            count.max(1)
-        };
-        let rows = (count / cols).max(1);
-        let mut grid = RingGrid {
-            min,
-            inv_cell: [cols as f64 / width, rows as f64 / height],
-            cols,
-            rows,
-            cells: vec![Vec::new(); cols * rows],
-        };
-        for &v in members {
-            let cell = grid.cell_of([poly[v][3], poly[v][4]]);
-            grid.cells[cell].push(v);
+            let axis = if cmax[0] - cmin[0] >= cmax[1] - cmin[1] {
+                0
+            } else {
+                1
+            };
+            let mid = (lo + hi) / 2;
+            order[lo..hi].select_nth_unstable_by(mid - lo, |&x, &y| {
+                let (bx, by) = (&boxes[x as usize], &boxes[y as usize]);
+                (bx[axis] + bx[axis + 2]).total_cmp(&(by[axis] + by[axis + 2]))
+            });
+            let left = Self::build_node(boxes, order, lo, mid, id, nodes, leaf_of);
+            let right = Self::build_node(boxes, order, mid, hi, id, nodes, leaf_of);
+            nodes[id as usize].left = left;
+            nodes[id as usize].right = right;
         }
-        grid
+        id
     }
 
-    /// Clamped cell coordinates of a point (Rust's saturating f64→usize cast
-    /// maps NaN/negative to 0 and +∞ past the clamp, so degenerate axes and
-    /// padded query corners outside the bounds stay in range).
-    fn cell_coords(&self, p: [f64; 2]) -> [usize; 2] {
-        let col = (((p[0] - self.min[0]) * self.inv_cell[0]) as usize).min(self.cols - 1);
-        let row = (((p[1] - self.min[1]) * self.inv_cell[1]) as usize).min(self.rows - 1);
-        [col, row]
+    /// Visits every item of every leaf reached through nodes `skip` keeps
+    /// and that still hold an item not retired, stopping (returning true) when `visit` returns true. `nodes_seen`
+    /// gains one per node examined.
+    fn query(
+        &self,
+        skip: &impl Fn(&[f64; 4]) -> bool,
+        visit: &mut impl FnMut(u32) -> bool,
+        nodes_seen: &mut usize,
+    ) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        // A median split is balanced, so the depth stays far below this.
+        let mut stack = [0u32; 128];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let node = &self.nodes[stack[top] as usize];
+            *nodes_seen += 1;
+            if node.live == 0 || skip(&node.bb) {
+                continue;
+            }
+            if node.left == NO_CHILD {
+                for &item in &self.order[node.lo as usize..node.hi as usize] {
+                    if visit(item) {
+                        return true;
+                    }
+                }
+            } else {
+                stack[top] = node.left;
+                stack[top + 1] = node.right;
+                top += 2;
+            }
+        }
+        false
+    }
+}
+
+/// A set of `0..capacity` that answers "the smallest member at or after x"
+/// in a few word reads: a 64-ary tree of bit words. The ear search walks the
+/// convex vertices of a ring in ring order with it.
+struct OrderedSet {
+    levels: Vec<Vec<u64>>,
+}
+
+impl OrderedSet {
+    fn new(capacity: usize) -> OrderedSet {
+        let mut levels = Vec::new();
+        let mut words = capacity.div_ceil(64).max(1);
+        loop {
+            levels.push(vec![0u64; words]);
+            if words == 1 {
+                break;
+            }
+            words = words.div_ceil(64);
+        }
+        OrderedSet { levels }
     }
 
-    fn cell_of(&self, p: [f64; 2]) -> usize {
-        let [col, row] = self.cell_coords(p);
-        row * self.cols + col
+    fn contains(&self, x: usize) -> bool {
+        self.levels[0][x >> 6] >> (x & 63) & 1 == 1
     }
 
-    fn remove(&mut self, vertex: usize, p: [f64; 2]) {
-        let cell = self.cell_of(p);
-        if let Some(pos) = self.cells[cell].iter().position(|&v| v == vertex) {
-            self.cells[cell].swap_remove(pos);
+    /// Adds `x`; returns the words touched.
+    fn insert(&mut self, x: usize) -> usize {
+        let mut pos = x;
+        let mut touched = 0;
+        for level in &mut self.levels {
+            let word = &mut level[pos >> 6];
+            let was_empty = *word == 0;
+            *word |= 1u64 << (pos & 63);
+            touched += 1;
+            if !was_empty {
+                break;
+            }
+            pos >>= 6;
+        }
+        touched
+    }
+
+    /// Removes `x`; returns the words touched.
+    fn remove(&mut self, x: usize) -> usize {
+        let mut pos = x;
+        let mut touched = 0;
+        for level in &mut self.levels {
+            let word = &mut level[pos >> 6];
+            *word &= !(1u64 << (pos & 63));
+            touched += 1;
+            if *word != 0 {
+                break;
+            }
+            pos >>= 6;
+        }
+        touched
+    }
+
+    /// The smallest member that is at least `x`.
+    fn at_or_after(&self, x: usize) -> Option<usize> {
+        let mut level = 0;
+        let mut pos = x;
+        loop {
+            let words = self.levels.get(level)?;
+            let w = pos >> 6;
+            if w >= words.len() {
+                return None;
+            }
+            let bits = words[w] & (!0u64 << (pos & 63));
+            if bits != 0 {
+                pos = (w << 6) | bits.trailing_zeros() as usize;
+                break;
+            }
+            pos = w + 1;
+            level += 1;
+        }
+        while level > 0 {
+            level -= 1;
+            pos = (pos << 6) | self.levels[level][pos].trailing_zeros() as usize;
+        }
+        Some(pos)
+    }
+
+    fn first(&self) -> Option<usize> {
+        self.at_or_after(0)
+    }
+}
+
+/// The ring being clipped, as a doubly linked list over local ids. A local
+/// id is a vertex's position in the sequence `clip_ring` received, so
+/// ascending id order is ring order and survives every removal.
+struct Links {
+    next: Vec<u32>,
+    prev: Vec<u32>,
+    alive: Vec<bool>,
+    len: usize,
+    /// The first vertex in ring order (the smallest live id).
+    head: u32,
+}
+
+impl Links {
+    fn new(m: usize) -> Links {
+        Links {
+            next: (0..m as u32).map(|i| (i + 1) % m as u32).collect(),
+            prev: (0..m as u32)
+                .map(|i| (i + m as u32 - 1) % m as u32)
+                .collect(),
+            alive: vec![true; m],
+            len: m,
+            head: 0,
+        }
+    }
+
+    /// The live ids in ring order.
+    fn in_order(&self) -> Vec<u32> {
+        let mut out = Vec::with_capacity(self.len);
+        let mut v = self.head;
+        for _ in 0..self.len {
+            out.push(v);
+            v = self.next[v as usize];
+        }
+        out
+    }
+}
+
+/// Is the vertex `v` of `links` convex by the loop's own test.
+fn is_convex(pt: &[[f64; 2]], links: &Links, v: u32) -> bool {
+    let v = v as usize;
+    signed_area_2d(
+        pt[links.prev[v] as usize],
+        pt[v],
+        pt[links.next[v] as usize],
+    ) > 0.0
+}
+
+/// The distance prefilter of the blocked-vertex scan: a vertex outside the
+/// ear triangle padded by `slack` never blocks it, whatever the predicate's
+/// rounding would say. It is part of the definition of the output, so the
+/// expressions are exactly the frozen oracle's.
+///
+/// `slack` is twice the scan's pad (the largest [`grid_query_pad`] of the
+/// three sides). The pad argument: a vertex `point_on_segment_2d` accepts
+/// lies strictly between the side's ends along the side's major axis and
+/// within its collinear band, `segment_collinear_tol / |side|`, of the line,
+/// and `grid_query_pad` is at least that band. The band is measured
+/// perpendicular to the line, so a point just past the end of a 45 degree
+/// side, still inside the major-axis range, sits up to `sqrt(2)` times the
+/// band beyond the end of the side's bounding box. One pad would lose that
+/// point; two keep it. The triangle test accepts only points inside the
+/// triangle, within its box, and the half-plane tests below reject only
+/// points more than `slack * |side|` outside a side, which is beyond the
+/// band for every side. A looser prefilter would only cost tests; a tighter
+/// one would change the result.
+struct PaddedTriangle {
+    a: [f64; 2],
+    b: [f64; 2],
+    c: [f64; 2],
+    lo: [f64; 2],
+    hi: [f64; 2],
+    /// `slack * |side|` for the sides `ab`, `bc` and `ac`.
+    margin: [f64; 3],
+}
+
+impl PaddedTriangle {
+    fn new(a: [f64; 2], b: [f64; 2], c: [f64; 2], slack: f64) -> PaddedTriangle {
+        let side = |o: [f64; 2], e: [f64; 2]| slack * trig::hypot(e[0] - o[0], e[1] - o[1]);
+        PaddedTriangle {
+            a,
+            b,
+            c,
+            lo: [
+                a[0].min(b[0]).min(c[0]) - slack,
+                a[1].min(b[1]).min(c[1]) - slack,
+            ],
+            hi: [
+                a[0].max(b[0]).max(c[0]) + slack,
+                a[1].max(b[1]).max(c[1]) + slack,
+            ],
+            margin: [side(a, b), side(b, c), side(a, c)],
+        }
+    }
+
+    /// True if `p` is inside the padded triangle: its padded bounding box
+    /// and the three padded side half-planes (each side's cross product
+    /// taken from the same origin as `point_on_segment_2d`'s for it).
+    fn admits(&self, p: [f64; 2]) -> bool {
+        for k in 0..2 {
+            if p[k] < self.lo[k] || p[k] > self.hi[k] {
+                return false;
+            }
+        }
+        let cross = |o: [f64; 2], e: [f64; 2]| {
+            (e[0] - o[0]) * (p[1] - o[1]) - (e[1] - o[1]) * (p[0] - o[0])
+        };
+        !(cross(self.a, self.b) < -self.margin[0]
+            || cross(self.b, self.c) < -self.margin[1]
+            || cross(self.a, self.c) > self.margin[2])
+    }
+
+    /// True if no point of the box `bb` can pass [`Self::admits`]. A box is
+    /// skipped only when every point of it fails one test by more than the
+    /// rounding of that test's cross product (see [`box_cross_range`]), so
+    /// the answer never rejects a point `admits` accepts.
+    fn rejects_box(&self, bb: &[f64; 4]) -> bool {
+        if bb[2] < self.lo[0] || bb[0] > self.hi[0] || bb[3] < self.lo[1] || bb[1] > self.hi[1] {
+            return true;
+        }
+        let (_, hi_ab, err_ab) = box_cross_range(self.a, self.b, bb);
+        if hi_ab + err_ab < -self.margin[0] {
+            return true;
+        }
+        let (_, hi_bc, err_bc) = box_cross_range(self.b, self.c, bb);
+        if hi_bc + err_bc < -self.margin[1] {
+            return true;
+        }
+        let (lo_ac, _, err_ac) = box_cross_range(self.a, self.c, bb);
+        lo_ac - err_ac > self.margin[2]
+    }
+}
+
+/// The smallest and largest value the cross product
+/// `(e.x - o.x) * (q.y - o.y) - (e.y - o.y) * (q.x - o.x)`, as the loop
+/// evaluates it, takes over the corners of `bb`, and a bound on how far the
+/// evaluation at any point of `bb` can lie from those corner values: the
+/// cross product is linear in `q`, so its extremes over the box are at the
+/// corners, and each evaluation is off by a few units of rounding times the
+/// size of its two products. 16 epsilons covers the two products, the
+/// subtraction, the corner's own rounding and the point's, with room.
+fn box_cross_range(o: [f64; 2], e: [f64; 2], bb: &[f64; 4]) -> (f64, f64, f64) {
+    let dx = e[0] - o[0];
+    let dy = e[1] - o[1];
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for qx in [bb[0], bb[2]] {
+        for qy in [bb[1], bb[3]] {
+            let v = dx * (qy - o[1]) - dy * (qx - o[0]);
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    let reach_x = (bb[0] - o[0]).abs().max((bb[2] - o[0]).abs());
+    let reach_y = (bb[1] - o[1]).abs().max((bb[3] - o[1]).abs());
+    let err = 16.0 * f64::EPSILON * (dx.abs() * reach_y + dy.abs() * reach_x);
+    (lo, hi, err)
+}
+
+/// The distance prefilter of the diagonal-crossing test: an edge whose
+/// closed bounding box misses the diagonal's never crosses it.
+fn segment_boxes_touch(a: [f64; 2], c: [f64; 2], d: [f64; 2], e: [f64; 2]) -> bool {
+    (0..2).all(|k| d[k].min(e[k]) <= a[k].max(c[k]) && d[k].max(e[k]) >= a[k].min(c[k]))
+}
+
+/// One static tree of ring edges.
+struct EdgeLevel {
+    tree: BoxTree,
+    edges: Vec<(u32, u32)>,
+}
+
+/// Edges held in the unsorted buffer before they are merged into a tree.
+const EDGE_BUFFER: usize = 8;
+
+/// Where an edge sits in the ladder: no tree (a buffer entry, or none).
+const NOT_IN_TREE: (u32, u32) = (u32::MAX, u32::MAX);
+
+/// Bounding-box trees over the ring's live vertices and live edges, kept
+/// current as ears leave. A vertex or edge that leaves is retired in its
+/// tree, so a query passes over a node whose items are all gone; a tree is
+/// rebuilt when dead entries outnumber live ones. Edges enter too: the new
+/// edge of each clip goes to a small buffer and merges into a logarithmic
+/// ladder of static trees, and an edge is live when its tail is alive and
+/// still points at its head. Both trees only narrow the candidates; the
+/// predicates decide.
+struct ClipIndex {
+    points: BoxTree,
+    /// Item of `points` to local id.
+    point_ids: Vec<u32>,
+    /// Local id to its item of `points`.
+    point_item: Vec<u32>,
+    levels: Vec<Option<EdgeLevel>>,
+    buffer: Vec<(u32, u32)>,
+    /// Entries held in `levels` and `buffer`, stale ones included.
+    edges_held: usize,
+    /// The ladder level and item of the edge leaving each local id.
+    edge_slot: Vec<(u32, u32)>,
+}
+
+impl ClipIndex {
+    fn build(pt: &[[f64; 2]], links: &Links, work: &mut usize) -> ClipIndex {
+        let m = pt.len();
+        let mut ix = ClipIndex {
+            points: BoxTree {
+                nodes: Vec::new(),
+                order: Vec::new(),
+                leaf_of: Vec::new(),
+            },
+            point_ids: Vec::new(),
+            point_item: vec![u32::MAX; m],
+            levels: Vec::new(),
+            buffer: Vec::new(),
+            edges_held: 0,
+            edge_slot: vec![NOT_IN_TREE; m],
+        };
+        *work += 2 * m;
+        ix.rebuild_points(pt, links, work);
+        ix.rebuild_edges(pt, links, work);
+        ix
+    }
+
+    fn rebuild_points(&mut self, pt: &[[f64; 2]], links: &Links, work: &mut usize) {
+        let ids = links.in_order();
+        let boxes: Vec<[f64; 4]> = ids
+            .iter()
+            .map(|&v| {
+                let p = pt[v as usize];
+                [p[0], p[1], p[0], p[1]]
+            })
+            .collect();
+        self.points = BoxTree::build(&boxes);
+        *work += ids.len() + self.points.nodes.len();
+        self.point_item.fill(u32::MAX);
+        for (item, &id) in ids.iter().enumerate() {
+            self.point_item[id as usize] = item as u32;
+        }
+        self.point_ids = ids;
+    }
+
+    fn edge_box(pt: &[[f64; 2]], t: u32, h: u32) -> [f64; 4] {
+        let (a, b) = (pt[t as usize], pt[h as usize]);
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        ]
+    }
+
+    /// Builds the tree for `edges` as ladder level `level` and records where
+    /// each one sits.
+    fn make_level(
+        &mut self,
+        pt: &[[f64; 2]],
+        level: usize,
+        edges: Vec<(u32, u32)>,
+        work: &mut usize,
+    ) {
+        let boxes: Vec<[f64; 4]> = edges
+            .iter()
+            .map(|&(t, h)| Self::edge_box(pt, t, h))
+            .collect();
+        let tree = BoxTree::build(&boxes);
+        *work += edges.len() + tree.nodes.len();
+        for (item, &(t, _)) in edges.iter().enumerate() {
+            self.edge_slot[t as usize] = (level as u32, item as u32);
+        }
+        self.levels[level] = Some(EdgeLevel { tree, edges });
+    }
+
+    fn rebuild_edges(&mut self, pt: &[[f64; 2]], links: &Links, work: &mut usize) {
+        let edges: Vec<(u32, u32)> = links
+            .in_order()
+            .into_iter()
+            .map(|t| (t, links.next[t as usize]))
+            .collect();
+        self.levels.clear();
+        self.buffer.clear();
+        self.edge_slot.fill(NOT_IN_TREE);
+        self.edges_held = edges.len();
+        let mut level = 0;
+        while EDGE_BUFFER << level < edges.len() {
+            level += 1;
+        }
+        self.levels.resize_with(level + 1, || None);
+        self.make_level(pt, level, edges, work);
+    }
+
+    fn live(links: &Links, t: u32, h: u32) -> bool {
+        links.alive[t as usize] && links.next[t as usize] == h
+    }
+
+    /// Retires the edge leaving `tail`, if a tree holds it.
+    fn retire_edge(&mut self, tail: u32, work: &mut usize) {
+        let (level, item) = self.edge_slot[tail as usize];
+        if level != u32::MAX {
+            if let Some(l) = self.levels[level as usize].as_mut() {
+                *work += l.tree.retire(item);
+            }
+            self.edge_slot[tail as usize] = NOT_IN_TREE;
+        }
+    }
+
+    /// The ear's vertex `curr` has left the ring (`links` is already
+    /// updated) and the edge `prev -> next` replaced the two edges at it.
+    fn on_remove(
+        &mut self,
+        pt: &[[f64; 2]],
+        links: &Links,
+        (prev, curr, next): (u32, u32, u32),
+        work: &mut usize,
+    ) {
+        let item = self.point_item[curr as usize];
+        if item != u32::MAX {
+            *work += self.points.retire(item);
+        }
+        self.retire_edge(prev, work);
+        self.retire_edge(curr, work);
+        self.buffer.push((prev, next));
+        self.edges_held += 1;
+        *work += 1;
+        if self.buffer.len() >= EDGE_BUFFER {
+            let mut gather: Vec<(u32, u32)> = std::mem::take(&mut self.buffer)
+                .into_iter()
+                .filter(|&(t, h)| Self::live(links, t, h))
+                .collect();
+            let mut level = 0;
+            loop {
+                if level == self.levels.len() {
+                    self.levels.push(None);
+                }
+                match self.levels[level].take() {
+                    None => break,
+                    Some(l) => {
+                        gather.extend(
+                            l.edges
+                                .into_iter()
+                                .filter(|&(t, h)| Self::live(links, t, h)),
+                        );
+                        level += 1;
+                    }
+                }
+            }
+            *work += gather.len();
+            self.make_level(pt, level, gather, work);
+            self.edges_held = self.buffer.len()
+                + self
+                    .levels
+                    .iter()
+                    .flatten()
+                    .map(|l| l.edges.len())
+                    .sum::<usize>();
+        }
+        if self.point_ids.len() > 2 * links.len + 64 {
+            self.rebuild_points(pt, links, work);
+        }
+        if self.edges_held > 2 * links.len + 64 {
+            self.rebuild_edges(pt, links, work);
+        }
+    }
+
+    /// Offers `visit` every live vertex that can pass `tri.admits`; stops
+    /// when it returns true. `work` gains the nodes examined and the dead
+    /// entries passed over.
+    fn visit_near(
+        &self,
+        tri: &PaddedTriangle,
+        links: &Links,
+        visit: &mut impl FnMut(u32) -> bool,
+        work: &mut usize,
+    ) -> bool {
+        let mut passed_over = 0;
+        let found = self.points.query(
+            &|bb| tri.rejects_box(bb),
+            &mut |item| {
+                let id = self.point_ids[item as usize];
+                if !links.alive[id as usize] {
+                    passed_over += 1;
+                    return false;
+                }
+                visit(id)
+            },
+            work,
+        );
+        *work += passed_over;
+        found
+    }
+
+    /// The tail of a live ring edge not touching `prev`, `curr` or `next`
+    /// whose box touches the diagonal `a -> c`'s and which properly crosses
+    /// it, if there is one.
+    /// `work` gains the edges offered and the nodes examined.
+    fn diagonal_crossed(
+        &self,
+        pt: &[[f64; 2]],
+        links: &Links,
+        diagonal: [[f64; 2]; 2],
+        skip_ids: [u32; 3],
+        work: &mut usize,
+    ) -> Option<u32> {
+        let [a, c] = diagonal;
+        let lo = [a[0].min(c[0]), a[1].min(c[1])];
+        let hi = [a[0].max(c[0]), a[1].max(c[1])];
+        // A box whose every point lies strictly on one side of the
+        // diagonal's line, by more than the rounding of the side test, holds
+        // no edge with endpoints on both sides.
+        let skip = |bb: &[f64; 4]| {
+            if bb[2] < lo[0] || bb[0] > hi[0] || bb[3] < lo[1] || bb[1] > hi[1] {
+                return true;
+            }
+            let (low, high, err) = box_cross_range(a, c, bb);
+            low - err > 0.0 || high + err < 0.0
+        };
+        let hit = |t: u32, h: u32, work: &mut usize| -> bool {
+            *work += 1;
+            if !Self::live(links, t, h) || skip_ids.contains(&t) || skip_ids.contains(&h) {
+                return false;
+            }
+            let (d, e) = (pt[t as usize], pt[h as usize]);
+            segment_boxes_touch(a, c, d, e) && segments_intersect_2d(a, c, d, e)
+        };
+        for &(t, h) in &self.buffer {
+            if hit(t, h, work) {
+                return Some(t);
+            }
+        }
+        for level in self.levels.iter().flatten() {
+            let mut offered = 0;
+            let mut crossing = None;
+            level.tree.query(
+                &skip,
+                &mut |item| {
+                    let (t, h) = level.edges[item as usize];
+                    let crossed = hit(t, h, &mut offered);
+                    if crossed {
+                        crossing = Some(t);
+                    }
+                    crossed
+                },
+                work,
+            );
+            *work += offered;
+            if crossing.is_some() {
+                return crossing;
+            }
+        }
+        None
+    }
+}
+
+/// Everything `clip_ring` keeps current for the ring it clips: the linked
+/// ring, the local coordinates, the set of convex vertices, the interior-test
+/// flags and, for a large ring, the [`ClipIndex`].
+struct ClipRing {
+    pt: Vec<[f64; 2]>,
+    links: Links,
+    /// Convex by the loop's own test: `signed_area_2d(prev, v, next) > 0.0`.
+    convex: OrderedSet,
+    /// The reflex (and near-degenerate) vertices that need the interior test
+    /// when pruning; empty when the ring was never pruned.
+    in_test: Vec<bool>,
+    index: Option<ClipIndex>,
+    /// For each vertex, the vertex that last blocked its ear and the tail of
+    /// the edge that last crossed its diagonal (`u32::MAX`: none). A
+    /// candidate is blocked when ANY vertex or edge blocks it, so testing
+    /// the last witness first changes no answer; it only spares the index
+    /// query when the same blocker still stands, as it does for a convex
+    /// vertex tried again after every clip.
+    blocker_vertex: Vec<u32>,
+    blocker_edge: Vec<u32>,
+}
+
+impl ClipRing {
+    fn new(
+        poly: &[[f64; 5]],
+        indices: &[usize],
+        prune: bool,
+        counters: &mut ClipCounters,
+    ) -> ClipRing {
+        let m = indices.len();
+        let pt: Vec<[f64; 2]> = indices.iter().map(|&i| [poly[i][3], poly[i][4]]).collect();
+        let links = Links::new(m);
+        counters.ring_setup += 2 * m;
+        let mut convex = OrderedSet::new(m);
+        for v in 0..m as u32 {
+            if is_convex(&pt, &links, v) {
+                convex.insert(v as usize);
+            }
+        }
+        counters.ring_setup += m;
+        let mut in_test = Vec::new();
+        let mut index = None;
+        if prune {
+            in_test = (0..m)
+                .map(|k| must_containment_test(pt[(k + m - 1) % m], pt[k], pt[(k + 1) % m]))
+                .collect();
+            counters.ring_setup += m;
+            if m >= INDEX_MIN_RING {
+                index = Some(ClipIndex::build(&pt, &links, &mut counters.ring_setup));
+            }
+        }
+        let witnesses = if index.is_some() { m } else { 0 };
+        counters.ring_setup += 2 * witnesses;
+        ClipRing {
+            pt,
+            links,
+            convex,
+            in_test,
+            index,
+            blocker_vertex: vec![u32::MAX; witnesses],
+            blocker_edge: vec![u32::MAX; witnesses],
+        }
+    }
+
+    /// Takes the vertex `v` out of the ring and updates everything that
+    /// depends on its neighbours. `prune` says whether the interior-test
+    /// flags are still in use.
+    fn remove(&mut self, v: u32, prune: bool, counters: &mut ClipCounters) {
+        let (p, n) = (self.links.prev[v as usize], self.links.next[v as usize]);
+        self.links.next[p as usize] = n;
+        self.links.prev[n as usize] = p;
+        self.links.alive[v as usize] = false;
+        self.links.len -= 1;
+        if self.links.head == v {
+            self.links.head = n;
+        }
+        counters.ring_moves += 2;
+        counters.convex_upkeep += 1 + self.convex.remove(v as usize);
+        for u in [p, n] {
+            let want = is_convex(&self.pt, &self.links, u);
+            let has = self.convex.contains(u as usize);
+            counters.convex_upkeep += 1;
+            if want && !has {
+                counters.convex_upkeep += self.convex.insert(u as usize);
+            } else if !want && has {
+                counters.convex_upkeep += self.convex.remove(u as usize);
+            }
+        }
+        if prune {
+            // The clipped vertex leaves the interior-test set; the removal
+            // changes the interior angle of exactly its two neighbours, so
+            // only they are reclassified.
+            self.in_test[v as usize] = false;
+            counters.convex_upkeep += 3;
+            for u in [p, n] {
+                let (vp, vn) = (self.links.prev[u as usize], self.links.next[u as usize]);
+                self.in_test[u as usize] = must_containment_test(
+                    self.pt[vp as usize],
+                    self.pt[u as usize],
+                    self.pt[vn as usize],
+                );
+            }
+        }
+        if let Some(ix) = &mut self.index {
+            ix.on_remove(&self.pt, &self.links, (p, v, n), &mut counters.index_upkeep);
         }
     }
 }
 
-/// Padding for the grid query box contributed by one triangle side
+/// Padding for the index query box contributed by one triangle side
 /// `a → c` (the caller takes the max over all three sides): the
 /// closed-triangle containment is covered by the box itself with
 /// [`crate::tol::POINT_MERGE`] of slack for round-off, and the on-side
@@ -762,7 +2714,11 @@ fn grid_query_pad(a: [f64; 2], c: [f64; 2]) -> f64 {
 }
 
 /// Work counters returned by [`ear_clip_impl`], consumed by the executable
-/// specs: `containment_tests` feeds the pruning perf spec
+/// specs. They count work done, never results, so whoever replaces a
+/// structure counts the same kind of work in its replacement: a scan, shift
+/// or allocation left uncounted is invisible to the ratio tests.
+///
+/// `containment_tests` feeds the pruning perf spec
 /// (`wall_with_holes_prunes_containment_tests`) and `fallback_passes` makes
 /// the no-ear recovery observable, so a reintroduced no-progress spin fails
 /// its O(n) bound instead of silently draining the safety counter.
@@ -773,6 +2729,31 @@ pub struct ClipCounters {
     containment_tests: usize,
     /// Full ring passes that found no valid ear and entered the fallback.
     fallback_passes: usize,
+    /// Work of the diagonal-crossing test: one per ring edge it is offered,
+    /// plus one per index node it visits to find them.
+    edge_tests: usize,
+    /// Work of the blocked-vertex scan: one per vertex it is offered, plus
+    /// one per index node it visits and dead entry it passes over to find
+    /// them.
+    vertex_tests: usize,
+    /// Ring positions the ear search examines.
+    ear_search_steps: usize,
+    /// Ring entries shifted or copied to keep the ring after a removal (the
+    /// two links written) or a split.
+    ring_moves: usize,
+    /// Work to keep the vertex and edge indexes current as ears leave: one
+    /// per entry examined, moved or inserted and per node visited on an
+    /// insert or a removal, rebuilds included.
+    index_upkeep: usize,
+    /// Work to keep the per-vertex sets current (the interior-test flags,
+    /// and any set of convex candidates): one per flag written and per
+    /// element inserted or removed, plus one per element shifted or node
+    /// visited to do it.
+    convex_upkeep: usize,
+    /// Work done once per ring or sub-ring before its first ear: one per
+    /// entry of every array, list or index filled or scanned, whether sized
+    /// by the ring or by the whole polygon.
+    ring_setup: usize,
 }
 
 /// Shared body of `ear_clip`/`ear_clip_reference`: with `prune` set, the
@@ -781,9 +2762,12 @@ pub struct ClipCounters {
 /// predicate, every other remaining vertex only the on-side
 /// `point_on_segment_2d` half (a strictly convex vertex cannot lie strictly
 /// inside the candidate triangle, but can lie exactly on one of its open
-/// sides) — and, for large rings, only the [`RingGrid`] cells near the
-/// candidate are visited. Without `prune`, every remaining vertex gets the full
-/// predicate. Pruning only skips interior tests that cannot return true,
+/// sides) — and, for large rings, only the vertices a [`ClipIndex`] finds
+/// near the candidate are visited. Without `prune`, every remaining vertex
+/// gets the full predicate. Both paths apply the two exact distance
+/// prefilters ([`PaddedTriangle`], [`segment_boxes_touch`]): a vertex or edge
+/// beyond them never blocks, which an index can honor and a scan of every
+/// pair cannot tell from a rounding artifact. Pruning only skips interior tests that cannot return true,
 /// so both paths emit identical triangulations on any weakly simple input —
 /// which bridging kernel-valid loops produces, and which clipping a
 /// validated ear preserves (the no-ear fallbacks in [`clip_ring`] are also
@@ -924,18 +2908,18 @@ fn valid_split_diagonal(poly: &[[f64; 5]], ring: &[usize], i: usize, j: usize) -
 /// `point_touching_holes_are_area_honest`).
 fn clip_ring(
     poly: &[[f64; 5]],
-    mut indices: Vec<usize>,
+    indices: Vec<usize>,
     prune: bool,
     triangles: &mut Vec<[usize; 3]>,
     pending: &mut Vec<Vec<usize>>,
     counters: &mut ClipCounters,
 ) {
-    let n = poly.len();
     let p2 = |i: usize| [poly[i][3], poly[i][4]];
-    if indices.len() < 3 {
+    let m0 = indices.len();
+    if m0 < 3 {
         return;
     }
-    if indices.len() == 3 {
+    if m0 == 3 {
         // Single triangle — emit only if CCW (non-degenerate).
         if signed_area_2d(p2(indices[0]), p2(indices[1]), p2(indices[2])) > 0.0 {
             triangles.push([indices[0], indices[1], indices[2]]);
@@ -948,88 +2932,64 @@ fn clip_ring(
     // the ring's own area, so a zero-area bowtie ring gets zero slack and
     // every positive ear is rejected outright.
     let mut area_budget = ring_area_2d(poly, &indices);
+    counters.ring_setup += m0;
     let area_slack = RING_AREA_BUDGET_REL_SLACK * area_budget.abs();
 
-    // Interior-test set for the pruned path: the reflex (and conservatively,
-    // near-degenerate) vertices of the remaining ring. Vertices outside the
-    // set still get the on-diagonal half of the blocked predicate — the
-    // flag only downgrades the test, never skips the vertex.
+    // The ring as a linked list over local ids (positions in `indices`),
+    // with the set of convex vertices, the interior-test set for the pruned
+    // path (the reflex and, conservatively, near-degenerate vertices; the
+    // flag only downgrades the test of a vertex, never skips it) and, for a
+    // large pruned ring, the spatial index. `prune` stays true only while
+    // the ring is weakly simple; the index outlives it.
     let mut prune = prune;
-    let mut in_test_set: Vec<bool> = vec![false; n];
-    let mut grid: Option<RingGrid> = None;
-    if prune {
-        let m = indices.len();
-        for k in 0..m {
-            let i = indices[k];
-            in_test_set[i] = must_containment_test(
-                p2(indices[(k + m - 1) % m]),
-                p2(i),
-                p2(indices[(k + 1) % m]),
-            );
-        }
-        if m >= GRID_MIN_RING {
-            grid = Some(RingGrid::build(poly, &indices));
-        }
-    }
+    let mut ring = ClipRing::new(poly, &indices, prune, counters);
 
-    // Ear clipping with two-stage pruning. Stage 1 (interior-test set):
-    // each candidate's scan runs the O(1)-per-vertex full blocked predicate
-    // only on the O(r) reflex vertices, and the cheaper on-diagonal half on
-    // the rest; the set updates in O(1) per clip (an ear removal changes
-    // only its two neighbours' angles). Stage 2 (`RingGrid`, for large
-    // rings such as bridged walls full of window holes, where r stays
-    // proportional to n): only the grid cells overlapping the candidate
-    // triangle's padded bounding box are scanned, so local ears test O(1)
-    // vertices of either tier. Together they replace the previous O(n²)
-    // containment tests with near-linear work on convex- and hole-dominated
-    // polygons alike; the diagonal-crossing sweep below stays O(n) per
-    // clipped ear, so the loop is O(n²) in cheap segment tests but no
-    // longer in containment tests.
-    let mut safety = indices.len() * indices.len() + indices.len(); // iteration bound
-    while indices.len() > 3 {
+    // Ear clipping. The ear is the first convex vertex in ring order that
+    // fits the area budget, whose triangle no vertex blocks and whose
+    // diagonal crosses no edge, exactly as a walk over every ring position
+    // from the start would find it. The walk visits only the convex
+    // vertices, and the blocked-vertex and diagonal-crossing questions go to
+    // the index: only the vertices and edges whose boxes meet the padded
+    // triangle or the diagonal are asked. Removing an ear is constant work
+    // plus the upkeep of the sets and the index.
+    let mut safety = m0 * m0 + m0; // iteration bound
+    while ring.links.len > 3 {
         safety = safety.saturating_sub(1);
         if safety == 0 {
             break; // degenerate / non-simple polygon guard
         }
 
-        let m = indices.len();
         let mut ear_found = false;
+        let mut cursor = ring.convex.first();
+        while let Some(curr_at) = cursor {
+            cursor = ring.convex.at_or_after(curr_at + 1);
+            counters.ear_search_steps += 1;
+            let curr = curr_at as u32;
+            let prev = ring.links.prev[curr_at];
+            let next = ring.links.next[curr_at];
 
-        for idx in 0..m {
-            let prev = indices[(idx + m - 1) % m];
-            let curr = indices[idx];
-            let next = indices[(idx + 1) % m];
+            let a = ring.pt[prev as usize];
+            let b = ring.pt[curr_at];
+            let c = ring.pt[next as usize];
 
-            let a = p2(prev);
-            let b = p2(curr);
-            let c = p2(next);
-
-            // Is the vertex at `curr` a convex (ear) vertex?
-            // In a CCW polygon, a vertex is convex if cross(b-a, c-a) > 0.
+            // `curr` is a convex (ear) vertex: cross(b-a, c-a) > 0.
             let ear_area = signed_area_2d(a, b, c);
-            if ear_area <= 0.0 {
-                continue; // reflex or degenerate
-            }
+            debug_assert!(ear_area > 0.0);
             // Enclosed-area budget guard (see the doc comment above): an
             // honest ear never exceeds what the ring still encloses.
             if ear_area > area_budget + area_slack {
                 continue;
             }
 
-            // Sliver candidates disable pruning for THIS candidate: when the
-            // ear's own apex sits within [`must_containment_test`]'s band of
-            // its chord, the triangle is numerically degenerate and the
-            // strict cross-product signs `point_in_triangle_2d` computes are
-            // rounding noise — a vertex nowhere near the true triangle (even
-            // beyond its hull, so outside the grid's padded query box) can
-            // test "strictly inside". The reference path consults that noisy
-            // test for every vertex; equality of outputs therefore requires
-            // scanning exactly the same set with the same predicate, so the
-            // scan below falls back to the reference behavior: every
-            // remaining vertex, full predicate, no grid. Exact-collinear
-            // lattice walls are where this fires (the proptest seed in
-            // proptest-regressions/lib.txt pinned a convex far-off blocker
-            // that reflex-only pruning skipped).
+            // Sliver candidates test every vertex with the full predicate:
+            // when the ear's own apex sits within [`must_containment_test`]'s
+            // band of its chord, the triangle is numerically degenerate and
+            // the strict cross-product signs `point_in_triangle_2d` computes
+            // are rounding noise, so a vertex that is not a reflex one can
+            // test "strictly inside". Exact-collinear lattice walls are where
+            // this fires (the proptest seed in proptest-regressions/lib.txt
+            // pinned a convex far-off blocker that reflex-only pruning
+            // skipped).
             let sliver = prune && must_containment_test(a, b, c);
 
             // Is any other polygon vertex strictly inside the triangle
@@ -1042,56 +3002,69 @@ fn clip_ring(
             // prev→curr or curr→next edge (imported point-touching holes),
             // where clipping the ear would cover non-region area. Strict
             // on-segment tests keep coordinate-duplicates of the ear's own
-            // corners (zero-width corridor hubs) from blocking. The grid
-            // narrows both tiers to the vertices near the triangle; the
-            // reference path runs the full predicate on everything.
-            let mut test_one = |other: usize, full: bool| -> bool {
+            // corners (zero-width corridor hubs) from blocking.
+            //
+            // A vertex outside the triangle padded by twice the scan's pad
+            // never blocks (`PaddedTriangle`); that is the exact prefilter
+            // the output is defined with, on every path. The index hands
+            // over a superset of the vertices that pass it.
+            let slack = 2.0
+                * grid_query_pad(a, c)
+                    .max(grid_query_pad(a, b))
+                    .max(grid_query_pad(b, c));
+            let tri = PaddedTriangle::new(a, b, c, slack);
+            let pt = &ring.pt;
+            let in_test = &ring.in_test;
+            let mut test_one = |other: u32, full: bool| -> bool {
+                counters.vertex_tests += 1;
                 if other == prev || other == curr || other == next {
                     return false;
                 }
-                let p = p2(other);
+                let p = pt[other as usize];
                 counters.containment_tests += 1;
+                if !tri.admits(p) {
+                    return false;
+                }
                 (full && point_in_triangle_2d(a, b, c, p))
                     || point_on_segment_2d(a, c, p)
                     || point_on_segment_2d(a, b, p)
                     || point_on_segment_2d(b, c, p)
             };
             let mut blocked = false;
-            if sliver {
-                for &other in &indices {
-                    if test_one(other, true) {
-                        blocked = true;
-                        break;
-                    }
+            if let Some(index) = &ring.index {
+                let full = |other: u32| sliver || !prune || in_test[other as usize];
+                let witness = ring.blocker_vertex[curr_at];
+                if witness != u32::MAX && ring.links.alive[witness as usize] {
+                    blocked = test_one(witness, full(witness));
                 }
-            } else if let (true, Some(grid)) = (prune, &grid) {
-                let pad = grid_query_pad(a, c)
-                    .max(grid_query_pad(a, b))
-                    .max(grid_query_pad(b, c));
-                let lo = grid.cell_coords([
-                    a[0].min(b[0]).min(c[0]) - pad,
-                    a[1].min(b[1]).min(c[1]) - pad,
-                ]);
-                let hi = grid.cell_coords([
-                    a[0].max(b[0]).max(c[0]) + pad,
-                    a[1].max(b[1]).max(c[1]) + pad,
-                ]);
-                'cells: for row in lo[1]..=hi[1] {
-                    for col in lo[0]..=hi[0] {
-                        for &other in &grid.cells[row * grid.cols + col] {
-                            if test_one(other, in_test_set[other]) {
-                                blocked = true;
-                                break 'cells;
+                if !blocked {
+                    let mut work = 0;
+                    let mut blocker = u32::MAX;
+                    blocked = index.visit_near(
+                        &tri,
+                        &ring.links,
+                        &mut |other| {
+                            let blocks = test_one(other, full(other));
+                            if blocks {
+                                blocker = other;
                             }
-                        }
+                            blocks
+                        },
+                        &mut work,
+                    );
+                    counters.vertex_tests += work;
+                    if blocked {
+                        ring.blocker_vertex[curr_at] = blocker;
                     }
                 }
             } else {
-                for &other in &indices {
-                    if test_one(other, !prune || in_test_set[other]) {
+                let mut other = ring.links.head;
+                for _ in 0..ring.links.len {
+                    if test_one(other, sliver || !prune || in_test[other as usize]) {
                         blocked = true;
                         break;
                     }
+                    other = ring.links.next[other as usize];
                 }
             }
 
@@ -1099,49 +3072,68 @@ fn clip_ring(
             // cross any non-adjacent polygon edge. This catches the case where
             // an edge passes through the ear triangle even when no vertex is
             // strictly inside (degenerate near-collinear configurations).
+            // An edge whose box misses the diagonal's never crosses it.
             if !blocked {
-                'diag: for edge_idx in 0..m {
-                    let ei = indices[edge_idx];
-                    let ej = indices[(edge_idx + 1) % m];
-                    // Skip the two edges adjacent to curr: (prev→curr) and
-                    // (curr→next), and their reverses.
-                    if ei == prev
-                        || ej == prev
-                        || ei == next
-                        || ej == next
-                        || ei == curr
-                        || ej == curr
-                    {
-                        continue;
+                if let Some(index) = &ring.index {
+                    let links = &ring.links;
+                    let witness = ring.blocker_edge[curr_at];
+                    if witness != u32::MAX && links.alive[witness as usize] {
+                        let head = links.next[witness as usize];
+                        counters.edge_tests += 1;
+                        let (d, e) = (ring.pt[witness as usize], ring.pt[head as usize]);
+                        blocked = ![witness, head]
+                            .iter()
+                            .any(|&v| v == prev || v == curr || v == next)
+                            && segment_boxes_touch(a, c, d, e)
+                            && segments_intersect_2d(a, c, d, e);
                     }
-                    if segments_intersect_2d(a, c, p2(ei), p2(ej)) {
-                        blocked = true;
-                        break 'diag;
+                    if !blocked {
+                        let mut work = 0;
+                        let crossing = index.diagonal_crossed(
+                            &ring.pt,
+                            links,
+                            [a, c],
+                            [prev, curr, next],
+                            &mut work,
+                        );
+                        counters.edge_tests += work;
+                        if let Some(tail) = crossing {
+                            blocked = true;
+                            ring.blocker_edge[curr_at] = tail;
+                        }
+                    }
+                } else {
+                    let mut tail = ring.links.head;
+                    for _ in 0..ring.links.len {
+                        let head = ring.links.next[tail as usize];
+                        let this = tail;
+                        tail = head;
+                        counters.edge_tests += 1;
+                        // Skip the edges at prev, curr and next.
+                        if [this, head]
+                            .iter()
+                            .any(|&v| v == prev || v == curr || v == next)
+                        {
+                            continue;
+                        }
+                        let (d, e) = (ring.pt[this as usize], ring.pt[head as usize]);
+                        if segment_boxes_touch(a, c, d, e) && segments_intersect_2d(a, c, d, e) {
+                            blocked = true;
+                            break;
+                        }
                     }
                 }
             }
 
             if !blocked {
                 // This is an ear.
-                triangles.push([prev, curr, next]);
+                triangles.push([
+                    indices[prev as usize],
+                    indices[curr_at],
+                    indices[next as usize],
+                ]);
                 area_budget -= ear_area;
-                indices.remove(idx);
-                if prune {
-                    // The clipped vertex leaves the ring (and so the grid);
-                    // the removal changes the interior angle of exactly its
-                    // two neighbours, so only they are reclassified.
-                    in_test_set[curr] = false;
-                    if let Some(grid) = &mut grid {
-                        grid.remove(curr, p2(curr));
-                    }
-                    let m = indices.len();
-                    for pos in [(idx + m - 1) % m, idx % m] {
-                        let vp = indices[(pos + m - 1) % m];
-                        let vc = indices[pos];
-                        let vn = indices[(pos + 1) % m];
-                        in_test_set[vc] = must_containment_test(p2(vp), p2(vc), p2(vn));
-                    }
-                }
+                ring.remove(curr, prune, counters);
                 ear_found = true;
                 break;
             }
@@ -1153,44 +3145,32 @@ fn clip_ring(
             // degenerate. Recover per the doc comment above — degenerate
             // vertex removal, then pinch split, then force removal, then
             // give up — each option strictly shrinking the problem so the
-            // loop never re-scans an unchanged ring.
-            let m = indices.len();
+            // loop never re-scans an unchanged ring. These passes flatten
+            // the ring to a vector and scan it; they are not indexed.
+            let order = ring.links.in_order();
+            let m = order.len();
+            let at = |idx: usize| ring.pt[order[idx] as usize];
 
             // 1. Remove one exactly-degenerate vertex (no triangle emitted).
             let degenerate = (0..m).find(|&idx| {
-                let a = p2(indices[(idx + m - 1) % m]);
-                let b = p2(indices[idx]);
-                let c = p2(indices[(idx + 1) % m]);
-                signed_area_2d(a, b, c) == 0.0
+                signed_area_2d(at((idx + m - 1) % m), at(idx), at((idx + 1) % m)) == 0.0
             });
             if let Some(idx) = degenerate {
-                let curr = indices[idx];
-                indices.remove(idx);
-                if prune {
-                    in_test_set[curr] = false;
-                    if let Some(grid) = &mut grid {
-                        grid.remove(curr, p2(curr));
-                    }
-                    let m = indices.len();
-                    for pos in [(idx + m - 1) % m, idx % m] {
-                        let vp = indices[(pos + m - 1) % m];
-                        let vc = indices[pos];
-                        let vn = indices[(pos + 1) % m];
-                        in_test_set[vc] = must_containment_test(p2(vp), p2(vc), p2(vn));
-                    }
-                }
+                let curr = order[idx];
+                ring.remove(curr, prune, counters);
                 continue;
             }
 
             // 2. Split along a valid interior diagonal and clip the two
             // sub-rings independently.
+            let flat: Vec<usize> = order.iter().map(|&l| indices[l as usize]).collect();
             let mut split: Option<(usize, usize)> = None;
             'pairs: for i in 0..m {
                 for j in (i + 2)..m {
                     if i == 0 && j == m - 1 {
                         continue; // adjacent around the wrap
                     }
-                    if valid_split_diagonal(poly, &indices, i, j) {
+                    if valid_split_diagonal(poly, &flat, i, j) {
                         split = Some((i, j));
                         break 'pairs;
                     }
@@ -1199,8 +3179,9 @@ fn clip_ring(
             if let Some((i, j)) = split {
                 // Both sub-rings keep copies of the diagonal's endpoints;
                 // the diagonal becomes the closing edge of each.
-                let ring_a = indices[i..=j].to_vec();
-                let ring_b = [&indices[j..], &indices[..=i]].concat();
+                let ring_a = flat[i..=j].to_vec();
+                let ring_b = [&flat[j..], &flat[..=i]].concat();
+                counters.ring_moves += ring_a.len() + ring_b.len();
                 pending.push(ring_a);
                 pending.push(ring_b);
                 return;
@@ -1208,24 +3189,27 @@ fn clip_ring(
 
             // 3. Force-remove the first convex vertex. The remainder is no
             // longer guaranteed weakly simple, so the reflex-only argument
-            // stops holding: demote to the full (reference) containment
-            // scan for the rest of this ring.
+            // stops holding: demote to the full containment scan for the
+            // rest of this ring.
             prune = false;
-            grid = None;
             let forced = (0..m).find(|&idx| {
-                let a = p2(indices[(idx + m - 1) % m]);
-                let b = p2(indices[idx]);
-                let c = p2(indices[(idx + 1) % m]);
-                signed_area_2d(a, b, c) > 0.0
+                signed_area_2d(at((idx + m - 1) % m), at(idx), at((idx + 1) % m)) > 0.0
             });
             match forced {
                 Some(idx) => {
-                    let prev = indices[(idx + m - 1) % m];
-                    let curr = indices[idx];
-                    let next = indices[(idx + 1) % m];
-                    triangles.push([prev, curr, next]);
-                    area_budget -= signed_area_2d(p2(prev), p2(curr), p2(next));
-                    indices.remove(idx);
+                    let (prev, curr, next) =
+                        (order[(idx + m - 1) % m], order[idx], order[(idx + 1) % m]);
+                    triangles.push([
+                        indices[prev as usize],
+                        indices[curr as usize],
+                        indices[next as usize],
+                    ]);
+                    area_budget -= signed_area_2d(
+                        ring.pt[prev as usize],
+                        ring.pt[curr as usize],
+                        ring.pt[next as usize],
+                    );
+                    ring.remove(curr, prune, counters);
                 }
                 // 4. No convex vertex at all: nothing honest remains.
                 None => return,
@@ -1236,13 +3220,20 @@ fn clip_ring(
     // Last triangle — CCW and within the remaining budget (the budget
     // guard's bowtie case can leave a positive-area chord triangle here
     // whose region was already emitted).
-    if indices.len() == 3 {
-        let prev = indices[0];
-        let curr = indices[1];
-        let next = indices[2];
-        let area = signed_area_2d(p2(prev), p2(curr), p2(next));
+    if ring.links.len == 3 {
+        let order = ring.links.in_order();
+        let (prev, curr, next) = (order[0], order[1], order[2]);
+        let area = signed_area_2d(
+            ring.pt[prev as usize],
+            ring.pt[curr as usize],
+            ring.pt[next as usize],
+        );
         if area > 0.0 && area <= area_budget + area_slack {
-            triangles.push([prev, curr, next]);
+            triangles.push([
+                indices[prev as usize],
+                indices[curr as usize],
+                indices[next as usize],
+            ]);
         }
     }
 }
@@ -1300,8 +3291,14 @@ pub fn triangulate_face(
         .collect())
 }
 
+/// Shared with the integration tests' equality specs.
+#[cfg(test)]
+#[path = "../tests/common/triangulate_shapes.rs"]
+mod shapes;
+
 #[cfg(test)]
 mod tests {
+    use super::shapes::{self, Face};
     use super::*;
 
     /// Test epsilon for area comparisons — generous enough for f64 arithmetic
@@ -1655,13 +3652,14 @@ mod tests {
         );
     }
 
-    /// Executable perf spec for the two-stage pruning (a containment-test
-    /// count, not a wall-clock assertion): on the profiled pathological
-    /// input — a wall whose window holes are bridged into one big polygon —
-    /// the pruned path must emit the identical triangulation while doing a
-    /// fraction of the reference's vertex containment tests. Measured ratio
-    /// at 32 holes is ~4.4×; the 3× bound leaves slack while still catching
-    /// either pruning stage silently degrading to a full scan.
+    /// Executable perf spec for the pruning (a work count, not a wall-clock
+    /// assertion): on the profiled pathological input — a wall whose window
+    /// holes are bridged into one big polygon — the pruned path must emit
+    /// the identical triangulation while doing a fraction of the reference's
+    /// blocked-vertex work. `vertex_tests` counts every vertex a scan offers
+    /// the predicate plus every index node it visits, so the index's own
+    /// walking is charged. The 3× bound is the one the spec always had; it
+    /// still catches either stage silently degrading to a full scan.
     #[test]
     fn wall_with_holes_prunes_containment_tests() {
         let poly = wall_polygon_with_n_holes(32);
@@ -1671,13 +3669,96 @@ mod tests {
             tris_pruned, tris_reference,
             "pruning changed the triangulation"
         );
-        let tests_pruned = counters_pruned.containment_tests;
-        let tests_reference = counters_reference.containment_tests;
+        let work_pruned = counters_pruned.vertex_tests;
+        let work_reference = counters_reference.vertex_tests;
+        println!("vertex work: pruned {work_pruned} vs reference {work_reference}");
         assert!(
-            tests_pruned * 3 < tests_reference,
-            "expected pruning to cut containment tests at least 3×: \
-             pruned {tests_pruned} vs reference {tests_reference}"
+            work_pruned * 3 < work_reference,
+            "expected pruning to cut blocked-vertex work at least 3×: \
+             pruned {work_pruned} vs reference {work_reference}"
         );
+        // The predicate itself runs only on what the index hands over.
+        assert!(counters_pruned.containment_tests * 3 < counters_reference.containment_tests);
+    }
+
+    /// The pad argument of `PaddedTriangle`: a vertex `point_on_segment_2d`
+    /// accepts just past the end of a 45 degree side lies up to `sqrt(2)`
+    /// pads beyond the triangle's bounding box. One pad would reject it;
+    /// the scan's slack of two keeps it.
+    #[test]
+    fn padded_triangle_keeps_the_point_just_past_the_end_of_a_diagonal_side() {
+        let a = [0.0, 0.0];
+        let b = [2e-4, 0.0];
+        let c = [1e-4, 1e-4];
+        let pad = grid_query_pad(a, c)
+            .max(grid_query_pad(a, b))
+            .max(grid_query_pad(b, c));
+        // On the line through `a` and `c` within the collinear band, strictly
+        // inside the side's range on the major axis, and past `c` in y by
+        // more than one pad but less than `sqrt(2)` of them.
+        let p = [c[0] - 1e-9, c[1] + 9e-9];
+        assert!(point_on_segment_2d(a, c, p), "the predicate accepts p");
+        assert!(p[1] - c[1] > pad && p[1] - c[1] < std::f64::consts::SQRT_2 * pad);
+        assert!(
+            !PaddedTriangle::new(a, b, c, pad).admits(p),
+            "one pad would have lost it"
+        );
+        assert!(PaddedTriangle::new(a, b, c, 2.0 * pad).admits(p));
+    }
+
+    /// `rejects_box` may only reject a box none of whose points `admits`
+    /// accepts: sampled over random triangles, slacks and boxes, including
+    /// boxes far from the origin and needle triangles.
+    #[test]
+    fn padded_triangle_box_rejection_never_loses_an_admitted_point() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut rejected = 0;
+        for _ in 0..4000 {
+            let origin = [next() * 2000.0 - 1000.0, next() * 2000.0 - 1000.0];
+            let scale = [1e-3, 1.0, 100.0][(next() * 3.0) as usize % 3];
+            let mut at = |s: f64| [origin[0] + next() * s, origin[1] + next() * s];
+            let (a, b, c) = (at(scale), at(scale), at(scale * 1e-3));
+            if signed_area_2d(a, b, c) <= 0.0 {
+                continue;
+            }
+            let slack = [0.0, 1e-9, 1e-3, 0.05][(next() * 4.0) as usize % 4] * scale;
+            let tri = PaddedTriangle::new(a, b, c, slack);
+            let lo = [
+                origin[0] + next() * scale * 2.0,
+                origin[1] + next() * scale * 2.0,
+            ];
+            let size = next() * scale;
+            let bb = [lo[0], lo[1], lo[0] + size, lo[1] + size * next()];
+            if !tri.rejects_box(&bb) {
+                continue;
+            }
+            rejected += 1;
+            for _ in 0..50 {
+                let p = [
+                    bb[0] + next() * (bb[2] - bb[0]),
+                    bb[1] + next() * (bb[3] - bb[1]),
+                ];
+                assert!(
+                    !tri.admits(p),
+                    "{a:?} {b:?} {c:?} slack {slack} box {bb:?} p {p:?}"
+                );
+            }
+            for p in [
+                [bb[0], bb[1]],
+                [bb[2], bb[1]],
+                [bb[0], bb[3]],
+                [bb[2], bb[3]],
+            ] {
+                assert!(!tri.admits(p));
+            }
+        }
+        assert!(rejected > 200, "the sampler must reject boxes: {rejected}");
     }
 
     /// Property-based oracle tests that need the clipper's private counters
@@ -1747,5 +3828,745 @@ mod tests {
                 assert_area_honest(&outer, &holes_3d);
             }
         }
+    }
+
+    // ─────────────────────────────── work budgets
+    //
+    // Counts, never seconds: each count at 40,000 vertices stays under 2.6
+    // times its value at 20,000. n·log n doubles to about 2.15.
+
+    const BUDGET_N: usize = 20_000;
+    const BUDGET_RATIO: f64 = 2.6;
+
+    /// Bridges `face` (on z = 0) and returns the polygon with the bridging
+    /// work.
+    fn bridged(face: &Face) -> (Vec<Pt5>, BridgeCounters) {
+        let mut counters = BridgeCounters::default();
+        let poly = bridge_holes_impl(
+            &face.outer,
+            &face.holes,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            &mut counters,
+        )
+        .expect("bridgeable");
+        (poly, counters)
+    }
+
+    /// Checks every `(name, at n, at 2n)` count against the ratio, printing
+    /// all of them.
+    fn assert_near_linear(what: &str, counts: &[(&str, usize, usize)]) {
+        let counts: Vec<_> = counts
+            .iter()
+            .map(|&(n, a, b)| (n, a, b, BUDGET_RATIO))
+            .collect();
+        assert_ratios(what, &counts);
+    }
+
+    /// Like [`assert_near_linear`], with a bound of its own per count.
+    fn assert_ratios(what: &str, counts: &[(&str, usize, usize, f64)]) {
+        let mut over = Vec::new();
+        for &(name, small, large, bound) in counts {
+            let line = format!(
+                "{what}: {name} {small} -> {large} ({:.2}x)",
+                large as f64 / small.max(1) as f64
+            );
+            println!("{line}");
+            if large > 0 && large as f64 >= bound * small as f64 {
+                over.push(line);
+            }
+        }
+        assert!(over.is_empty(), "over budget:\n{}", over.join("\n"));
+    }
+
+    fn assert_clip_budget(what: &str, shape: fn(usize) -> Face) {
+        assert_clip_budget_with(what, shape, BUDGET_RATIO);
+    }
+
+    /// `search_bound` is the ratio bound for edge and vertex tests; every
+    /// other count keeps [`BUDGET_RATIO`]. Returns the counts at twice
+    /// [`BUDGET_N`].
+    fn assert_clip_budget_with(
+        what: &str,
+        shape: fn(usize) -> Face,
+        search_bound: f64,
+    ) -> ClipCounters {
+        let work = |n: usize| {
+            let (poly, _) = bridged(&shape(n));
+            ear_clip_impl(&poly, true).1
+        };
+        let (a, b) = (work(BUDGET_N), work(2 * BUDGET_N));
+        assert!(b.edge_tests > 0 && b.vertex_tests > 0 && b.ear_search_steps > 0);
+        assert!(b.index_upkeep > 0 && b.convex_upkeep > 0 && b.ring_setup > 0);
+        assert_ratios(
+            what,
+            &[
+                ("edge tests", a.edge_tests, b.edge_tests, search_bound),
+                ("vertex tests", a.vertex_tests, b.vertex_tests, search_bound),
+                (
+                    "ear search steps",
+                    a.ear_search_steps,
+                    b.ear_search_steps,
+                    BUDGET_RATIO,
+                ),
+                ("ring moves", a.ring_moves, b.ring_moves, BUDGET_RATIO),
+                ("index upkeep", a.index_upkeep, b.index_upkeep, BUDGET_RATIO),
+                (
+                    "convex upkeep",
+                    a.convex_upkeep,
+                    b.convex_upkeep,
+                    BUDGET_RATIO,
+                ),
+                ("ring setup", a.ring_setup, b.ring_setup, BUDGET_RATIO),
+            ],
+        );
+        b
+    }
+
+    #[test]
+    fn clip_work_is_near_linear_on_a_circle() {
+        assert_clip_budget("circle", shapes::circle);
+    }
+
+    #[test]
+    fn clip_work_is_near_linear_on_a_star() {
+        assert_clip_budget("star", shapes::star);
+    }
+
+    #[test]
+    fn clip_work_is_near_linear_on_a_comb() {
+        assert_clip_budget("comb", shapes::comb);
+    }
+
+    #[test]
+    fn clip_work_is_near_linear_on_a_rectangle_with_a_hole() {
+        assert_clip_budget("rect with hole", shapes::rect_with_hole);
+    }
+
+    #[test]
+    fn clip_work_is_near_linear_on_a_circle_with_a_hole() {
+        assert_clip_budget("circle with hole", |n| shapes::circle_with_hole(n, 10.0));
+    }
+
+    #[test]
+    fn clip_work_is_near_linear_on_a_grid_of_holes() {
+        // Fan ears along a row of holes make strips whose length grows as
+        // sqrt(n), so the edge tree does n^1.5 work: observed 2.65x edge and
+        // 2.75x vertex (28,277,258 and 20,874,680 at 40,000 vertices).
+        let b = assert_clip_budget_with("hole grid", shapes::hole_grid, 3.0);
+        assert!(b.edge_tests <= 42_000_000, "edge tests {}", b.edge_tests);
+        assert!(
+            b.vertex_tests <= 31_000_000,
+            "vertex tests {}",
+            b.vertex_tests
+        );
+    }
+
+    #[test]
+    fn clip_work_is_near_linear_on_a_crescent() {
+        assert_clip_budget("crescent", shapes::crescent);
+    }
+
+    /// The upkeep that is already linear, on one ring.
+    #[test]
+    fn convex_upkeep_and_ring_setup_are_near_linear() {
+        let work = |n: usize| {
+            let (poly, _) = bridged(&shapes::circle(n));
+            ear_clip_impl(&poly, true).1
+        };
+        let (a, b) = (work(BUDGET_N), work(2 * BUDGET_N));
+        assert!(b.convex_upkeep > 0 && b.ring_setup > 0);
+        assert_near_linear(
+            "circle",
+            &[
+                ("convex upkeep", a.convex_upkeep, b.convex_upkeep),
+                ("ring setup", a.ring_setup, b.ring_setup),
+            ],
+        );
+    }
+
+    /// A polygon clipped as many small sub-rings, as repeated splits leave
+    /// it: setting each up must cost its own size, not the polygon's.
+    #[test]
+    fn setup_work_is_near_linear_over_many_sub_rings() {
+        const SUB: usize = 64;
+        let work = |n: usize| {
+            let (poly, _) = bridged(&shapes::circle(n));
+            let mut triangles = Vec::new();
+            let mut pending = Vec::new();
+            let mut counters = ClipCounters::default();
+            for k in 0..poly.len() / SUB {
+                let ring: Vec<usize> = (k * SUB..(k + 1) * SUB).collect();
+                clip_ring(
+                    &poly,
+                    ring,
+                    true,
+                    &mut triangles,
+                    &mut pending,
+                    &mut counters,
+                );
+            }
+            assert_eq!(triangles.len(), poly.len() / SUB * (SUB - 2));
+            counters.ring_setup
+        };
+        let (a, b) = (work(BUDGET_N), work(2 * BUDGET_N));
+        assert!(b > 0);
+        assert_near_linear("sub-rings", &[("ring setup", a, b)]);
+    }
+
+    #[test]
+    fn bridging_coincidence_work_is_near_linear() {
+        let work = |n: usize| bridged(&shapes::circle_with_hole(n, 10.0)).1;
+        let (a, b) = (work(BUDGET_N), work(2 * BUDGET_N));
+        assert!(b.coincidence_tests > 0);
+        assert_near_linear(
+            "circle with hole",
+            &[(
+                "coincidence tests",
+                a.coincidence_tests,
+                b.coincidence_tests,
+            )],
+        );
+    }
+
+    #[test]
+    fn bridging_work_is_near_linear_in_the_number_of_holes() {
+        let work = |n: usize| bridged(&shapes::hole_grid(n)).1;
+        let (a, b) = (work(BUDGET_N), work(2 * BUDGET_N));
+        assert_near_linear(
+            "hole grid",
+            &[
+                (
+                    "coincidence tests",
+                    a.coincidence_tests,
+                    b.coincidence_tests,
+                ),
+                ("ring copies", a.ring_copies, b.ring_copies),
+                ("ray tests", a.ray_tests, b.ray_tests),
+                ("validity tests", a.validity_tests, b.validity_tests),
+            ],
+        );
+    }
+
+    #[test]
+    fn bridging_index_upkeep_is_near_linear_in_the_number_of_holes() {
+        let work = |n: usize| bridged(&shapes::hole_grid(n)).1;
+        let (a, b) = (work(BUDGET_N), work(2 * BUDGET_N));
+        assert!(b.index_upkeep > 0);
+        assert_near_linear(
+            "hole grid",
+            &[("index upkeep", a.index_upkeep, b.index_upkeep)],
+        );
+    }
+
+    /// The bridged polygon of `face` turned by `angle`, by `mode`, as bits.
+    fn bridged_bits(face: &Face, mode: BridgeMode) -> Option<Vec<[u64; 5]>> {
+        bridge_holes_mode(
+            &face.outer,
+            &face.holes,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            mode,
+            &mut BridgeCounters::default(),
+        )
+        .ok()
+        .map(|p| p.iter().map(|q| q.map(f64::to_bits)).collect())
+    }
+
+    fn assert_indexed_equals_scan(what: &str, face: &Face) {
+        let scan = bridged_bits(face, BridgeMode::Scan);
+        let indexed = bridged_bits(face, BridgeMode::Indexed);
+        assert!(
+            scan == indexed,
+            "{what}: indexed bridging differs from the scan"
+        );
+    }
+
+    /// The families with holes, upright and turned, including the turns
+    /// that separate the frozen copies' clippers (collinear runs at an
+    /// angle, where rounded signs decide).
+    #[test]
+    fn indexed_bridging_equals_the_scan_on_the_hole_families() {
+        let angles = [
+            0.0,
+            0.7,
+            1.71,
+            2.14,
+            4.16,
+            4.51,
+            std::f64::consts::FRAC_PI_2,
+        ];
+        for n in [40, 106, 400, 1_500] {
+            for seed in [1, 7, 42] {
+                let faces = [
+                    ("hole grid", shapes::hole_grid(n)),
+                    ("touching holes", shapes::touching_holes(n)),
+                    ("lattice wall", shapes::lattice_wall_seeded(n, seed)),
+                    ("rect with hole", shapes::rect_with_hole(n)),
+                    ("circle with hole r=10", shapes::circle_with_hole(n, 10.0)),
+                    ("circle with hole r=0.05", shapes::circle_with_hole(n, 0.05)),
+                ];
+                for (name, face) in &faces {
+                    for &angle in &angles {
+                        assert_indexed_equals_scan(
+                            &format!("{name} n={n} seed={seed} angle={angle}"),
+                            &face.rotated(angle),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Three holes meeting at a point, two pairs of them sharing an edge
+    /// as well, in every order and start vertex (the cases of
+    /// `tests/triangulate_shared_edge_specs.rs`), upright and turned: the
+    /// filled-wedge splice picks the same occurrence in both.
+    #[test]
+    fn indexed_bridging_equals_the_scan_on_holes_sharing_an_edge() {
+        let outer = vec![[0., 0., 0.], [10., 0., 0.], [10., 10., 0.], [0., 10., 0.]];
+        let holes = [
+            [[5., 5., 0.], [5., 8., 0.], [8., 8., 0.], [8., 5., 0.]],
+            [[5., 5., 0.], [2., 5., 0.], [2., 8., 0.], [5., 8., 0.]],
+            [[5., 5., 0.], [5., 2., 0.], [2., 2., 0.], [2., 5., 0.]],
+        ];
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for order in orders {
+            for turns in 0..64usize {
+                let turn = [turns % 4, turns / 4 % 4, turns / 16];
+                let face = Face {
+                    outer: outer.clone(),
+                    holes: order
+                        .iter()
+                        .map(|&h| (0..4).map(|i| holes[h][(i + turn[h]) % 4]).collect())
+                        .collect(),
+                };
+                for angle in [0.0, 0.7, std::f64::consts::FRAC_PI_2] {
+                    assert_indexed_equals_scan(
+                        &format!("order {order:?} turns {turn:?} angle={angle}"),
+                        &face.rotated(angle),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Walls of 1,000 and 2,000 holes, upright and turned.
+    #[test]
+    fn indexed_bridging_equals_the_scan_on_large_walls() {
+        for count in [1_000, 2_000] {
+            let face = shapes::wall_with_square_holes(count);
+            for angle in [0.0, 0.3, 2.14] {
+                assert_indexed_equals_scan(
+                    &format!("{count} holes angle={angle}"),
+                    &face.rotated(angle),
+                );
+            }
+        }
+    }
+
+    /// Walls of 5,000 to 20,000 holes. The scan is quadratic: run with
+    /// `--release`.
+    #[test]
+    #[ignore = "slow: the scan it compares against is quadratic; run with --release"]
+    fn indexed_bridging_equals_the_scan_on_very_large_walls() {
+        for count in [5_000, 20_000] {
+            let face = shapes::wall_with_square_holes(count);
+            for angle in [0.0, 2.14] {
+                assert_indexed_equals_scan(
+                    &format!("{count} holes angle={angle}"),
+                    &face.rotated(angle),
+                );
+            }
+        }
+        for n in [20_000, 80_000] {
+            for (name, face) in [
+                ("lattice wall", shapes::lattice_wall_seeded(n, 3)),
+                ("touching holes", shapes::touching_holes(n)),
+            ] {
+                for angle in [0.0, 4.16] {
+                    assert_indexed_equals_scan(
+                        &format!("{name} n={n} angle={angle}"),
+                        &face.rotated(angle),
+                    );
+                }
+            }
+        }
+    }
+
+    mod indexed_bridging_props {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// Holes on a small integer lattice: rectangles that may touch at
+        /// corners, share edges and run in collinear rows.
+        fn arb_lattice_holes() -> impl Strategy<Value = Vec<[u32; 4]>> {
+            prop::collection::vec((0u32..12, 0u32..12, 1u32..3, 1u32..3), 1..60).prop_map(|cells| {
+                let mut taken = BTreeSet::new();
+                let mut holes = Vec::new();
+                for (x, y, w, h) in cells {
+                    let cells: Vec<(u32, u32)> = (x..x + w)
+                        .flat_map(|i| (y..y + h).map(move |j| (i, j)))
+                        .collect();
+                    if cells.iter().all(|c| !taken.contains(c)) {
+                        taken.extend(cells);
+                        holes.push([x, y, x + w, y + h]);
+                    }
+                }
+                holes
+            })
+        }
+
+        fn lattice_face(holes: &[[u32; 4]], step: f64) -> Face {
+            let w = 14.0 * step;
+            let at = |i: u32| step * (i as f64 + 1.0);
+            Face {
+                outer: vec![[0.0, 0.0, 0.0], [w, 0.0, 0.0], [w, w, 0.0], [0.0, w, 0.0]],
+                holes: holes
+                    .iter()
+                    .map(|&[x0, y0, x1, y1]| {
+                        vec![
+                            [at(x0), at(y0), 0.0],
+                            [at(x0), at(y1), 0.0],
+                            [at(x1), at(y1), 0.0],
+                            [at(x1), at(y0), 0.0],
+                        ]
+                    })
+                    .collect(),
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(512))]
+
+            #[test]
+            fn indexed_bridging_equals_the_scan_on_lattice_holes(
+                holes in arb_lattice_holes(),
+                step in prop::sample::select(vec![1.0, 0.3, 0.1, 7.0 / 3.0]),
+                angle in prop::sample::select(vec![0.0, 0.25, 1.71, 2.14, 4.16, 4.51]),
+                spin in 0.0f64..std::f64::consts::TAU,
+                turn_by_spin in any::<bool>(),
+            ) {
+                let face = lattice_face(&holes, step);
+                let angle = if turn_by_spin { spin } else { angle };
+                assert_indexed_equals_scan(
+                    &format!("{holes:?} step={step} angle={angle}"),
+                    &face.rotated(angle),
+                );
+            }
+
+            #[test]
+            fn indexed_bridging_equals_the_scan_on_random_holes(
+                holes in prop::collection::vec(
+                    (0.0f64..20.0, 0.0f64..20.0, 0.05f64..3.0, 0.05f64..3.0, 3usize..9),
+                    1..40,
+                ),
+                angle in 0.0f64..std::f64::consts::TAU,
+            ) {
+                // Small polygons inside a square; overlapping ones may make
+                // the face unbridgeable, which both must agree on.
+                let outer = vec![[-1.0, -1.0, 0.0], [24.0, -1.0, 0.0], [24.0, 24.0, 0.0], [-1.0, 24.0, 0.0]];
+                let holes: Vec<Vec<[f64; 3]>> = holes
+                    .iter()
+                    .map(|&(x, y, rx, ry, k)| {
+                        (0..k)
+                            .map(|j| {
+                                let a = -std::f64::consts::TAU * j as f64 / k as f64;
+                                [x + rx * trig::cos(a), y + ry * trig::sin(a), 0.0]
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let face = Face { outer, holes };
+                assert_indexed_equals_scan(&format!("angle={angle}"), &face.rotated(angle));
+            }
+        }
+    }
+
+    /// True if an edge whose box misses the bridge `ring[k] → hole[m]`'s
+    /// box (grown by `band`) still computes as crossing it: a rounded sign
+    /// along a nearly collinear run, which only the band of the bridge's
+    /// line lets an index see.
+    fn far_crossing(
+        ring: &[Pt5],
+        k: usize,
+        hole: &[Pt5],
+        m: usize,
+        remaining: &[Vec<Pt5>],
+        band: f64,
+    ) -> bool {
+        let p = [ring[k][3], ring[k][4]];
+        let mq = [hole[m][3], hole[m][4]];
+        if p == mq {
+            return false;
+        }
+        let lo = [p[0].min(mq[0]), p[1].min(mq[1])];
+        let hi = [p[0].max(mq[0]), p[1].max(mq[1])];
+        let far = |r: &[Pt5]| {
+            (0..r.len()).any(|i| {
+                let c = [r[i][3], r[i][4]];
+                let d = [r[(i + 1) % r.len()][3], r[(i + 1) % r.len()][4]];
+                box_misses(&segment_box(c, d), lo, hi, band) && segments_intersect_2d(p, mq, c, d)
+            })
+        };
+        far(ring) || far(hole) || remaining.iter().any(|r| far(r))
+    }
+
+    /// Steps the indexed bridging hole by hole and, before each hole,
+    /// holds its ray candidate and its validity test to the scan's for
+    /// every vertex of the hole and every ring node, not only the pairs
+    /// bridging reaches. Returns the pairs the scan blocks through a far
+    /// edge ([`far_crossing`]).
+    fn assert_indexed_queries_equal_the_scan(what: &str, face: &Face) -> usize {
+        let proj = |p: &[f64; 3]| [p[0], p[1], p[2], p[0], p[1]];
+        let poly: Vec<Pt5> = face.outer.iter().map(proj).collect();
+        let mut holes: Vec<Vec<Pt5>> = face
+            .holes
+            .iter()
+            .map(|h| h.iter().map(proj).collect())
+            .collect();
+        holes.sort_by(|a, b| {
+            let max_u_a = a.iter().map(|p| p[3]).fold(f64::NEG_INFINITY, f64::max);
+            let max_u_b = b.iter().map(|p| p[3]).fold(f64::NEG_INFINITY, f64::max);
+            max_u_b.partial_cmp(&max_u_a).unwrap()
+        });
+        let band = bridge_band(&poly, &holes).expect("finite");
+        let c = &mut BridgeCounters::default();
+        let mut ib = IndexedBridging::new(poly, &holes, band, c);
+        let mut far = 0;
+        for (i, hole) in holes.iter().enumerate() {
+            let order = ib.in_order();
+            let ring: Vec<Pt5> = order
+                .iter()
+                .map(|&k| ib.full[ib.ring.vert[k as usize] as usize])
+                .collect();
+            let remaining = &holes[i + 1..];
+            for m in 0..hole.len() {
+                let want = scan_ray_candidate(&ring, hole, m, c).map(|p| order[p]);
+                assert_eq!(
+                    ib.ray_candidate(i, m, c),
+                    want,
+                    "{what}: ray candidate, hole {i} vertex {m}"
+                );
+                for (pos, &k) in order.iter().enumerate() {
+                    let want = bridge_is_valid(&ring, pos, hole, m, remaining, c);
+                    assert_eq!(
+                        ib.valid(k, i, m, c),
+                        want,
+                        "{what}: validity, hole {i} vertex {m} ring {pos}"
+                    );
+                    far += usize::from(far_crossing(&ring, pos, hole, m, remaining, band));
+                }
+            }
+            if ib.bridge_hole(i, c).is_err() {
+                break;
+            }
+        }
+        far
+    }
+
+    /// The queries themselves, on faces with collinear runs at an angle.
+    /// Some bridges there are blocked only by an edge far along the
+    /// bridge's line (a rounded crossing); the count shows the test
+    /// reaches them.
+    #[test]
+    fn indexed_bridging_queries_equal_the_scan_for_every_pair() {
+        let mut far = 0;
+        for angle in [0.0, 0.7, 1.71, 2.14, 4.16, 4.51] {
+            for (name, face) in [
+                ("hole grid", shapes::hole_grid(80)),
+                ("touching holes", shapes::touching_holes(90)),
+                ("lattice wall", shapes::lattice_wall_seeded(120, 5)),
+                ("lattice wall", shapes::lattice_wall_seeded(120, 11)),
+            ] {
+                far += assert_indexed_queries_equal_the_scan(
+                    &format!("{name} angle={angle}"),
+                    &face.rotated(angle),
+                );
+            }
+        }
+        println!("pairs blocked by a far rounded crossing: {far}");
+        assert!(far > 0, "no far rounded crossing reached");
+    }
+
+    /// A small deterministic generator for the constructed cases below.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn unit(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    fn clockwise(mut ring: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
+        let area: f64 = (0..ring.len())
+            .map(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum();
+        if area > 0.0 {
+            ring.reverse();
+        }
+        ring
+    }
+
+    /// A square whose corner `p` sees a triangular hole's corner `mq` along
+    /// an oblique line, with a second hole's edge `cd` lying on the same
+    /// line far past `mq`. Rounding makes `segments_intersect_2d(p, mq, c,
+    /// d)` true for about one placement in four, and nothing else blocks
+    /// that bridge, so the scan's validity turns on a far edge.
+    fn far_crossing_face(rng: &mut Lcg) -> Option<Face> {
+        let phi = std::f64::consts::TAU * rng.unit();
+        let dir = [trig::cos(phi), trig::sin(phi)];
+        let perp = [-dir[1], dir[0]];
+        let p = [2.0 * rng.unit() - 1.0, 16.0 * rng.unit() - 8.0];
+        let at = |t: f64, side: f64| {
+            [
+                p[0] + t * dir[0] + side * perp[0],
+                p[1] + t * dir[1] + side * perp[1],
+                0.0,
+            ]
+        };
+        let (t1, t2, t3) = (
+            1.5 + rng.unit(),
+            4.0 + 1.5 * rng.unit(),
+            5.5 + 1.5 * rng.unit(),
+        );
+        let (mq, c, d) = (at(t1, 0.0), at(t2, 0.0), at(t3, 0.0));
+        let crosses = |a: [f64; 3], b: [f64; 3]| {
+            segments_intersect_2d(p, [mq[0], mq[1]], [a[0], a[1]], [b[0], b[1]])
+        };
+        if !(crosses(c, d) || crosses(d, c)) {
+            return None;
+        }
+        // A square with its corner at `p` and its diagonal along the line.
+        let mut outer = clockwise(vec![
+            [p[0], p[1], 0.0],
+            at(10.0, 10.0),
+            at(20.0, 0.0),
+            at(10.0, -10.0),
+        ]);
+        outer.reverse();
+        Some(Face {
+            outer,
+            holes: vec![
+                clockwise(vec![mq, at(t1 + 0.1, 0.3), at(t1 - 0.1, 0.3)]),
+                clockwise(vec![c, d, at(0.5 * (t2 + t3), 0.3)]),
+            ],
+        })
+    }
+
+    /// A hole corner `M` on an oblique run of the outer ring: the ray from
+    /// `M` meets the run's edge just past `M`, so the triangle `(M, P, I)`
+    /// is a needle along the run and rounding can put the run's next
+    /// vertices, far past `P`, strictly inside it. Returns the face when
+    /// the scan's refinement picks such a vertex.
+    fn far_refinement_face(rng: &mut Lcg) -> Option<Face> {
+        let alpha = 0.2 + 0.6 * rng.unit();
+        let on = |u: f64| [u, alpha * u, 0.0];
+        let us = [-5.0, 6.0 + rng.unit(), 10.0 + rng.unit(), 14.0 + rng.unit()];
+        let mut outer: Vec<[f64; 3]> = us.iter().map(|&u| on(u)).collect();
+        outer.extend([[us[3], 40.0, 0.0], [us[0], 40.0, 0.0]]);
+        let m = on(2.0 + rng.unit());
+        let hole = clockwise(vec![
+            m,
+            [m[0] - 1.0, m[1] + 2.0, 0.0],
+            [m[0] + 1.0, m[1] + 2.0, 0.0],
+        ]);
+        let m_idx = hole.iter().position(|q| *q == m).unwrap();
+        let proj = |p: &[f64; 3]| [p[0], p[1], p[2], p[0], p[1]];
+        let ring: Vec<Pt5> = outer.iter().map(proj).collect();
+        let hole5: Vec<Pt5> = hole.iter().map(proj).collect();
+        let picked = scan_ray_candidate(&ring, &hole5, m_idx, &mut BridgeCounters::default())?;
+        (2..=3).contains(&picked).then_some(Face {
+            outer,
+            holes: vec![hole],
+        })
+    }
+
+    /// The constructed far cases: found, and reproduced by the indexes.
+    #[test]
+    fn indexed_bridging_reproduces_rounded_answers_far_along_a_line() {
+        let mut rng = Lcg(0x5eed);
+        let mut crossings = 0;
+        for _ in 0..2_000_000 {
+            if let Some(face) = far_crossing_face(&mut rng) {
+                let far = assert_indexed_queries_equal_the_scan("far crossing", &face);
+                crossings += usize::from(far > 0);
+                assert_indexed_equals_scan("far crossing", &face);
+            }
+        }
+        let mut refinements = 0;
+        for _ in 0..20_000 {
+            if let Some(face) = far_refinement_face(&mut rng) {
+                refinements += 1;
+                assert_indexed_queries_equal_the_scan("far refinement", &face);
+                assert_indexed_equals_scan("far refinement", &face);
+            }
+        }
+        println!("far crossings {crossings}, far refinements {refinements}");
+        assert!(crossings > 0 && refinements > 0);
+    }
+
+    /// A vertex off a bridge by less than the collinear tolerance blocks
+    /// it, far outside the band: the vertex query's box is grown by the
+    /// tolerance's band too.
+    #[test]
+    fn indexed_bridging_sees_a_vertex_within_the_collinear_tolerance() {
+        let face = Face {
+            outer: vec![
+                [-10.0, -10.0, 0.0],
+                [10.0, -10.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [-10.0, 10.0, 0.0],
+                [-10.0, 0.0, 0.0],
+            ],
+            holes: vec![
+                clockwise(vec![[0.0, 0.0, 0.0], [1.0, 0.5, 0.0], [1.0, -0.5, 0.0]]),
+                clockwise(vec![[-5.0, 5e-13, 0.0], [-5.1, 1.0, 0.0], [-4.9, 1.0, 0.0]]),
+            ],
+        };
+        let ring: Vec<Pt5> = face
+            .outer
+            .iter()
+            .map(|p| [p[0], p[1], p[2], p[0], p[1]])
+            .collect();
+        let hole = face.holes[0].clone();
+        let m = hole.iter().position(|q| q[0] == 0.0).unwrap();
+        let hole: Vec<Pt5> = hole
+            .iter()
+            .map(|p| [p[0], p[1], p[2], p[0], p[1]])
+            .collect();
+        let q = [-5.0, 5e-13];
+        assert!(point_on_segment_2d(
+            [-10.0, 0.0],
+            [hole[m][3], hole[m][4]],
+            q
+        ));
+        assert!(!bridge_is_valid(
+            &ring,
+            4,
+            &hole,
+            m,
+            &[face.holes[1]
+                .iter()
+                .map(|p| [p[0], p[1], p[2], p[0], p[1]])
+                .collect()],
+            &mut BridgeCounters::default(),
+        ));
+        assert_indexed_queries_equal_the_scan("tolerance", &face);
+        assert_indexed_equals_scan("tolerance", &face);
     }
 }

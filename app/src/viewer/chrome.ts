@@ -37,6 +37,8 @@ export interface ViewerStrings {
    *  app's own viewers give it; the embed viewer keeps `errorNewer`. */
   errorNewerAt?: (needsHew: string) => string
   errorDamaged: string
+  /** A file past the limits of nested components. */
+  errorTooLarge: string
   errorWebgl: string
   /** The name of an unnamed part: "Object 3" for position `index` 2, and
    *  "Object" when `index` is null. */
@@ -254,11 +256,12 @@ function button(className: string, onClick: () => void): HTMLButtonElement {
   return node
 }
 
-const ERROR_TEXT: Record<ViewerErrorKind, 'errorFetch' | 'errorNotHew' | 'errorNewer' | 'errorDamaged' | 'errorWebgl'> = {
+const ERROR_TEXT: Record<ViewerErrorKind, 'errorFetch' | 'errorNotHew' | 'errorNewer' | 'errorDamaged' | 'errorTooLarge' | 'errorWebgl'> = {
   fetch: 'errorFetch',
   'not-hew': 'errorNotHew',
   newer: 'errorNewer',
   damaged: 'errorDamaged',
+  'too-large': 'errorTooLarge',
   webgl: 'errorWebgl',
 }
 

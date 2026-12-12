@@ -636,7 +636,7 @@ fn import_definition(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         kernel::Document::load(&bytes).map_err(|e| {
             CmdError::Refusal(Refusal::api(
                 "load_failed",
-                &crate::newer::unsupported_version_text(&e)
+                &crate::newer::load_failure_text(&e)
                     .unwrap_or_else(|| format!("the bytes are not a valid .hew document: {e:?}")),
             ))
         })?

@@ -7,3 +7,7 @@ pub mod curves;
 pub mod format_scan;
 pub mod future_file;
 pub mod replay;
+pub mod sketch_ladder;
+pub mod triangulate_frozen;
+pub mod triangulate_shapes;
+pub mod triangulate_validity;

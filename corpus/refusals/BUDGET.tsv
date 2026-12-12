@@ -2,11 +2,11 @@
 # the change that removes a refusal from it. Raising one needs the maintainer's
 # decision.
 class	count
-unbuilt	188
+unbuilt	189
 late	106
 justified	0
 prevented	6
 internal	16
-environment	40
+environment	41
 api-only	221
 unreviewed	0

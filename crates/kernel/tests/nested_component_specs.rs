@@ -919,3 +919,637 @@ fn outside_groups_stay_out_of_scope_during_a_component_session() {
         Err(kernel::DocumentError::ExplodeSessionScope)
     ));
 }
+
+// ───────────────────────── drawings counted as placements ───────────────────
+//
+// A leaf placement is one live object or one live definition-owned drawing,
+// per placement. Every scenario below that takes a `Leaf` reads the same for
+// both: the solid form checks the arithmetic against what objects already
+// do, the drawing form is the spec.
+
+use crate::common::sketch_ladder::{
+    Ladder, Leaf, MAX, at, drawing, solid, solid_with_drawing, unit, unit_component,
+};
+use kernel::{DocumentError, InstanceId};
+
+const REFUSED: Result<(), DocumentError> = Err(DocumentError::ComponentExpansionExceeded);
+
+/// `op` is refused at the width bound and leaves the document as it was.
+fn assert_refused_unchanged<T: std::fmt::Debug>(
+    doc: &mut Document,
+    op: impl FnOnce(&mut Document) -> Result<T, DocumentError>,
+) {
+    let hash = doc.state_hash();
+    let generation = doc.history_generation();
+    assert_eq!(op(doc).map(|_| ()), REFUSED);
+    assert_eq!(doc.state_hash(), hash);
+    assert_eq!(doc.history_generation(), generation);
+}
+
+#[test]
+fn a_definition_counts_each_live_drawing_per_placement() {
+    let mut doc = Document::new();
+    let (def, inst) = unit_component(&mut doc, Leaf::Drawing);
+    assert_eq!(doc.def_placement_count(def), 1);
+    assert_eq!(doc.expanded_total(), 1);
+
+    let ladder = Ladder::from(&mut doc, def, inst, 3);
+    assert_eq!(doc.def_placement_count(ladder.defs[3]), 8);
+    assert_eq!(doc.expanded_total(), 8);
+
+    // A solid and the drawing it owns count one each.
+    let mut doc = Document::new();
+    let (o, _) = solid_with_drawing(&mut doc, 0.0, 0.0);
+    let (def, _, _) = doc.make_component(&[NodeId::Object(o)]).unwrap();
+    assert_eq!(doc.def_placement_count(def), 2);
+    assert_eq!(doc.expanded_total(), 2);
+}
+
+#[test]
+fn a_deleted_drawing_is_not_a_placement_until_it_returns() {
+    let mut doc = Document::new();
+    let (def, _) = unit_component(&mut doc, Leaf::Drawing);
+    let s = doc.def_member_sketches(def).unwrap()[0];
+    doc.delete_sketch(s).unwrap();
+    assert_eq!(doc.def_placement_count(def), 0);
+    assert_eq!(doc.expanded_total(), 0);
+    doc.undo().unwrap();
+    assert_eq!(doc.def_placement_count(def), 1);
+    assert_eq!(doc.expanded_total(), 1);
+}
+
+#[test]
+fn hidden_drawings_still_count_as_placements() {
+    // Eye-hidden placements keep their drawings in the count.
+    let mut doc = Document::new();
+    let (def, inst) = unit_component(&mut doc, Leaf::Drawing);
+    doc.set_node_user_hidden(NodeId::Instance(inst), true);
+    assert_eq!(doc.def_placement_count(def), 1);
+    assert_eq!(doc.expanded_total(), 1);
+
+    // So do tag-hidden drawings (an import is how a drawing gets a tag).
+    let mut doc = Document::new();
+    let scene = kernel::ImportScene {
+        materials: vec![],
+        defs: vec![kernel::DefRecipe {
+            name: None,
+            children: vec![],
+            locked: false,
+        }],
+        roots: vec![kernel::ImportNode::Instance {
+            def: 0,
+            pose: Transform::IDENTITY,
+            name: None,
+            tags: Vec::new(),
+            hidden: false,
+            key: None,
+            material: None,
+        }],
+        guides: Vec::new(),
+        tags: Vec::new(),
+        camera: None,
+        scenes: Vec::new(),
+        section: None,
+        view_style: None,
+        extra: kernel::ImportSceneExtra {
+            sketches: vec![kernel::ImportSketch {
+                plane: ground(),
+                def: Some(0),
+                group: None,
+                segments: vec![[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]],
+                curves: Vec::new(),
+                filled: Vec::new(),
+                tags: vec![vec!["notes".to_string()]],
+                imported: false,
+            }],
+            ..Default::default()
+        },
+        geo: None,
+    };
+    doc.ingest(scene, vec![]).expect("import");
+    doc.set_tag_hidden(vec!["notes".to_string()], true);
+    let def = doc.component_ids()[0];
+    assert_eq!(doc.def_placement_count(def), 1);
+    assert_eq!(doc.expanded_total(), 1);
+}
+
+/// The width bound at the op, with a drawing in the leaf: the twin of
+/// `expansion_width_is_bounded_at_the_op`.
+#[test]
+fn drawing_expansion_width_is_bounded_at_the_op() {
+    let mut doc = Document::new();
+    let ladder = Ladder::build(&mut doc, Leaf::Drawing, 19);
+    assert_eq!(doc.expanded_total(), 1 << 19);
+
+    let def = ladder.defs[19];
+    assert_refused_unchanged(&mut doc, |d| d.place_instance(def, Transform::IDENTITY));
+    assert_refused_unchanged(&mut doc, |d| {
+        d.duplicate_node(
+            NodeId::Instance(ladder.top),
+            &at(2.0, 0.0),
+            kernel::LinkPolicy::Independent,
+        )
+    });
+
+    let re = Document::load(&doc.save()).expect("a within-bound document reopens");
+    assert_eq!(re.expanded_total(), 1 << 19);
+}
+
+/// Copying a definition's member instance renders once per placement of the
+/// definition it is copied into.
+fn copying_a_member_placement_past_the_bound_is_refused(leaf: Leaf) {
+    let mut doc = Document::new();
+    let ladder = Ladder::build(&mut doc, leaf, 19);
+    let (outer, _, _) = doc.make_component(&[NodeId::Instance(ladder.top)]).unwrap();
+    let member = doc.def_member_nodes(outer).unwrap()[0];
+    assert_refused_unchanged(&mut doc, |d| {
+        d.duplicate_def_members_placements(outer, &[member], &[at(5000.0, 0.0)])
+    });
+}
+
+#[test]
+fn copying_a_member_placement_past_the_bound_is_refused_for_solids() {
+    copying_a_member_placement_past_the_bound_is_refused(Leaf::Solid);
+}
+
+#[test]
+fn copying_a_member_placement_past_the_bound_is_refused_for_drawings() {
+    copying_a_member_placement_past_the_bound_is_refused(Leaf::Drawing);
+}
+
+/// Make Component counts the drawings its selection's Objects and groups
+/// carry into the new definition. `extra` adds one leaf to the selection
+/// beside a loose box, and returns the nodes to select.
+fn make_component_at_the_bound(
+    extra: impl FnOnce(&mut Document) -> Vec<NodeId>,
+) -> Result<usize, DocumentError> {
+    let mut doc = Document::new();
+    // Every world instance, together: one short of the bound with one more
+    // loose box.
+    Ladder::totaling(&mut doc, Leaf::Solid, MAX - 1);
+    let mut selection: Vec<NodeId> = doc
+        .instance_ids()
+        .into_iter()
+        .map(NodeId::Instance)
+        .collect();
+    selection.extend(extra(&mut doc));
+    let hash = doc.state_hash();
+    match doc.make_component(&selection) {
+        Ok((def, _, _)) => Ok(doc.def_placement_count(def)),
+        Err(e) => {
+            assert_eq!(doc.state_hash(), hash, "refused, so unchanged");
+            Err(e)
+        }
+    }
+}
+
+#[test]
+fn make_component_stops_at_the_bound_for_solids() {
+    let fits = make_component_at_the_bound(|d| vec![NodeId::Object(solid(d, 0.0, 9.0))]);
+    assert_eq!(fits, Ok(MAX));
+    let over = make_component_at_the_bound(|d| {
+        vec![
+            NodeId::Object(solid(d, 0.0, 9.0)),
+            NodeId::Object(solid(d, 3.0, 9.0)),
+        ]
+    });
+    assert_eq!(over, Err(DocumentError::ComponentExpansionExceeded));
+}
+
+#[test]
+fn make_component_counts_the_drawing_a_folded_object_owns() {
+    let over =
+        make_component_at_the_bound(|d| vec![NodeId::Object(solid_with_drawing(d, 0.0, 9.0).0)]);
+    assert_eq!(over, Err(DocumentError::ComponentExpansionExceeded));
+}
+
+#[test]
+fn make_component_counts_the_drawing_a_folded_group_holds() {
+    let over = make_component_at_the_bound(|d| {
+        let o = solid(d, 0.0, 9.0);
+        let (g, _) = d.group_nodes(&[NodeId::Object(o)]).unwrap();
+        let s = drawing(d, 5.0, 9.0);
+        d.set_sketch_group(s, Some(g)).unwrap();
+        vec![NodeId::Group(g)]
+    });
+    assert_eq!(over, Err(DocumentError::ComponentExpansionExceeded));
+}
+
+/// Inserting a document adds its whole expansion to this one's.
+fn inserting_past_the_bound_is_refused(leaf: Leaf) {
+    let mut doc = Document::new();
+    let ladder = Ladder::build(&mut doc, leaf, 19);
+    let item = doc
+        .extract_item(&[NodeId::Instance(ladder.top)], true)
+        .expect("extract");
+    assert_refused_unchanged(&mut doc, |d| {
+        d.insert_document(
+            &item,
+            &kernel::InsertOptions {
+                pose: at(0.0, 5000.0),
+                provenance: None,
+                origin: None,
+                drawing: kernel::DrawingInsert::Skip,
+                hidden_objects: Default::default(),
+            },
+        )
+    });
+}
+
+#[test]
+fn inserting_past_the_bound_is_refused_for_solids() {
+    inserting_past_the_bound_is_refused(Leaf::Solid);
+}
+
+#[test]
+fn inserting_past_the_bound_is_refused_for_drawings() {
+    inserting_past_the_bound_is_refused(Leaf::Drawing);
+}
+
+/// An item already past the bound is refused as a whole definition. Folding
+/// loose Objects is bounded per definition only, which is how an item gets
+/// past the document's bound here.
+fn an_over_wide_item_is_refused_as_a_definition(second: impl FnOnce(&mut Document) -> Vec<NodeId>) {
+    let mut item = Document::new();
+    Ladder::totaling(&mut item, Leaf::Solid, MAX - 1);
+    let selection = second(&mut item);
+    item.make_component(&selection)
+        .expect("per definition: two");
+    assert!(item.expanded_total() > MAX);
+
+    let mut doc = Document::new();
+    assert_refused_unchanged(&mut doc, |d| {
+        d.insert_as_definition(
+            &item,
+            None,
+            kernel::LibraryProvenance {
+                source_id: "wide".to_string(),
+                content_hash: "h1".to_string(),
+                prints: Default::default(),
+            },
+        )
+    });
+}
+
+#[test]
+fn an_over_wide_item_is_refused_as_a_definition_for_solids() {
+    an_over_wide_item_is_refused_as_a_definition(|d| {
+        vec![
+            NodeId::Object(solid(d, 0.0, 9.0)),
+            NodeId::Object(solid(d, 3.0, 9.0)),
+        ]
+    });
+}
+
+#[test]
+fn an_over_wide_item_is_refused_as_a_definition_for_drawings() {
+    an_over_wide_item_is_refused_as_a_definition(|d| {
+        vec![NodeId::Object(solid_with_drawing(d, 0.0, 9.0).0)]
+    });
+}
+
+// ── drawing in a component placement ────────────────────────────────────────
+
+/// A definition-owned placement of the one-leaf definition.
+fn nested_leaf_placement(doc: &Document, ladder: &Ladder) -> InstanceId {
+    match doc.def_member_nodes(ladder.defs[1]).unwrap()[0] {
+        NodeId::Instance(i) => i,
+        other => panic!("a ladder level holds placements, got {other:?}"),
+    }
+}
+
+/// A drawing started in a component adds one placement per placement of its
+/// definition, through every level that nests it.
+fn a_new_drawing_past_the_bound_is_refused(leaf: Leaf) {
+    let mut doc = Document::new();
+    let ladder = Ladder::totaling(&mut doc, leaf, MAX / 2 + 1);
+    let inner = nested_leaf_placement(&doc, &ladder);
+    assert_refused_unchanged(&mut doc, |d| {
+        d.begin_sketch_on_plane_in_instance(inner, ground())
+    });
+}
+
+#[test]
+fn a_new_drawing_past_the_bound_is_refused_in_a_solid_definition() {
+    a_new_drawing_past_the_bound_is_refused(Leaf::Solid);
+}
+
+#[test]
+fn a_new_drawing_past_the_bound_is_refused_in_a_drawing_definition() {
+    a_new_drawing_past_the_bound_is_refused(Leaf::Drawing);
+}
+
+#[test]
+fn a_new_drawing_reaching_the_bound_exactly_is_allowed() {
+    for leaf in [Leaf::Solid, Leaf::Drawing] {
+        let mut doc = Document::new();
+        let ladder = Ladder::totaling(&mut doc, leaf, MAX / 2);
+        let inner = nested_leaf_placement(&doc, &ladder);
+        doc.begin_sketch_on_plane_in_instance(inner, ground())
+            .expect("exactly at the bound");
+    }
+}
+
+/// The new drawing is measured by how often its own definition is placed,
+/// on top of everything else in the document.
+#[test]
+fn a_new_drawing_adds_its_definitions_placements_to_the_total() {
+    for (others, fits) in [(MAX - 16, true), (MAX - 15, false)] {
+        let mut doc = Document::new();
+        Ladder::totaling(&mut doc, Leaf::Solid, others);
+        let (def, inst) = unit_component(&mut doc, Leaf::Solid);
+        for k in 1..8 {
+            doc.place_instance(def, at(3.0 * k as f64, 40.0)).unwrap();
+        }
+        let got = doc
+            .begin_sketch_on_plane_in_instance(inst, ground())
+            .map(|_| ());
+        assert_eq!(got, if fits { Ok(()) } else { REFUSED }, "{others} others");
+    }
+}
+
+// ── closing a component ─────────────────────────────────────────────────────
+
+/// A document holding `others` placements and, beside them, `host`: a
+/// one-solid definition with `placements` world placements. Returns the
+/// first.
+fn host_beside(doc: &mut Document, others: usize, placements: usize) -> InstanceId {
+    Ladder::totaling(doc, Leaf::Solid, others);
+    let (def, inst) = unit_component(doc, Leaf::Solid);
+    for k in 1..placements {
+        doc.place_instance(def, at(3.0 * k as f64, 40.0)).unwrap();
+    }
+    inst
+}
+
+/// Adding one leaf while the component is open takes the document past the
+/// bound: the close refuses, the session and its edit stay, and undoing the
+/// edit lets it close.
+fn assert_close_refused(doc: &mut Document) {
+    let saved = doc.save();
+    assert_eq!(doc.close_explode_session().map(|_| ()), REFUSED);
+    assert_eq!(doc.session_stack().len(), 1, "the session stays open");
+    assert_eq!(doc.save(), saved, "the edit stays");
+    doc.undo().expect("undo the edit");
+    doc.close_explode_session().expect("now it fits");
+}
+
+/// A leaf added inside the open component.
+fn close_counts_what_was_added(leaf: Leaf) {
+    let mut doc = Document::new();
+    let host = host_beside(&mut doc, MAX - 1, 1);
+    doc.open_explode_session(host).expect("open");
+    unit(&mut doc, leaf, 10.0, 40.0);
+    assert_close_refused(&mut doc);
+}
+
+#[test]
+fn closing_after_adding_past_the_bound_is_refused_for_solids() {
+    close_counts_what_was_added(Leaf::Solid);
+}
+
+#[test]
+fn closing_after_adding_past_the_bound_is_refused_for_drawings() {
+    close_counts_what_was_added(Leaf::Drawing);
+}
+
+/// The drawing the definition already held is borrowed by the session and
+/// still counts at the close.
+fn close_counts_what_was_borrowed(leaf: Leaf) {
+    let mut doc = Document::new();
+    let host = host_beside(&mut doc, MAX - 2, 1);
+    doc.open_explode_session(host).expect("open");
+    unit(&mut doc, leaf, 7.0, 40.0);
+    doc.close_explode_session().expect("exactly at the bound");
+
+    doc.open_explode_session(host).expect("open again");
+    doc.close_explode_session()
+        .expect("unchanged, still closes");
+    doc.open_explode_session(host).expect("open again");
+    unit(&mut doc, leaf, 10.0, 40.0);
+    assert_close_refused(&mut doc);
+}
+
+#[test]
+fn closing_counts_what_the_definition_already_held_for_solids() {
+    close_counts_what_was_borrowed(Leaf::Solid);
+}
+
+#[test]
+fn closing_counts_what_the_definition_already_held_for_drawings() {
+    close_counts_what_was_borrowed(Leaf::Drawing);
+}
+
+/// A leaf added to a definition placed eight times counts eight times.
+fn close_multiplies_by_the_placements(leaf: Leaf) {
+    let mut doc = Document::new();
+    let host = host_beside(&mut doc, MAX - 15, 8);
+    doc.open_explode_session(host).expect("open");
+    unit(&mut doc, leaf, 40.0, 60.0);
+    assert_close_refused(&mut doc);
+}
+
+#[test]
+fn closing_multiplies_what_was_added_by_the_placements_for_solids() {
+    close_multiplies_by_the_placements(Leaf::Solid);
+}
+
+#[test]
+fn closing_multiplies_what_was_added_by_the_placements_for_drawings() {
+    close_multiplies_by_the_placements(Leaf::Drawing);
+}
+
+/// A one-leaf definition placed twice, in a document exactly full: opening
+/// one placement and closing it with no edit changes nothing, so the close
+/// is allowed. What the definition holds counts once per placement, the
+/// live sibling included, not once more for the session.
+fn close_unchanged_beside_a_sibling_at_the_bound(leaf: Leaf) {
+    let mut doc = Document::new();
+    let (def, host) = unit_component(&mut doc, leaf);
+    doc.place_instance(def, at(0.0, 5.0)).unwrap();
+    Ladder::totaling(&mut doc, Leaf::Solid, MAX - 2);
+    assert_eq!(doc.expanded_total(), MAX);
+    doc.open_explode_session(host).expect("open");
+    doc.close_explode_session()
+        .expect("unchanged, still closes");
+    assert_eq!(doc.expanded_total(), MAX);
+}
+
+#[test]
+fn closing_unchanged_beside_a_sibling_at_the_bound_is_allowed_for_solids() {
+    close_unchanged_beside_a_sibling_at_the_bound(Leaf::Solid);
+}
+
+#[test]
+fn closing_unchanged_beside_a_sibling_at_the_bound_is_allowed_for_drawings() {
+    close_unchanged_beside_a_sibling_at_the_bound(Leaf::Drawing);
+}
+
+/// A definition placed once in the world and 2^18 times through nesting:
+/// what is added to it multiplies by every one of those, not by the world
+/// placements alone. Three added leaves make four per placement, past the
+/// bound.
+fn close_of_a_nested_definition_counts_every_placement(leaf: Leaf, levels: usize) {
+    let mut doc = Document::new();
+    let ladder = Ladder::build(&mut doc, leaf, levels);
+    let (world, _) = doc
+        .place_instance(ladder.defs[0], at(0.0, -50.0))
+        .expect("one world placement of the innermost definition");
+    doc.open_explode_session(world).expect("open");
+    for k in 0..3 {
+        unit(&mut doc, leaf, 4.0 * k as f64 + 8.0, -50.0);
+    }
+    let fits = 4 * ((1usize << levels) + 1) <= MAX;
+    let got = doc.close_explode_session().map(|_| ());
+    assert_eq!(got, if fits { Ok(()) } else { REFUSED });
+    if fits {
+        Document::load(&doc.save()).expect("whatever saves reopens");
+    }
+}
+
+#[test]
+fn closing_a_nested_definition_counts_every_placement_of_its_solids() {
+    close_of_a_nested_definition_counts_every_placement(Leaf::Solid, 17);
+    close_of_a_nested_definition_counts_every_placement(Leaf::Solid, 18);
+}
+
+#[test]
+fn closing_a_nested_definition_counts_every_placement_of_its_drawings() {
+    close_of_a_nested_definition_counts_every_placement(Leaf::Drawing, 17);
+    close_of_a_nested_definition_counts_every_placement(Leaf::Drawing, 18);
+}
+
+// ── what a session has on loan ──────────────────────────────────────────────
+
+/// While a definition is open its content still renders at every placement,
+/// so a mid-session placement is measured against it: `host` holds two
+/// leaves, `placements` times, and the document is exactly full.
+fn a_mid_session_placement_counts_what_is_on_loan(leaf: Leaf, placements: usize) {
+    let mut doc = Document::new();
+    let (part, part_inst) = unit_component(&mut doc, Leaf::Solid);
+    doc.delete_node(NodeId::Instance(part_inst)).unwrap();
+    let (host_def, host) = unit_component(&mut doc, Leaf::Solid);
+    doc.open_explode_session(host).expect("open");
+    unit(&mut doc, leaf, 7.0, 0.0);
+    doc.close_explode_session().expect("close");
+    for k in 1..placements {
+        doc.place_instance(host_def, at(0.0, 5.0 * k as f64))
+            .unwrap();
+    }
+    Ladder::totaling(&mut doc, Leaf::Solid, MAX - 2 * placements);
+
+    doc.open_explode_session(host).expect("open");
+    assert_refused_unchanged(&mut doc, |d| d.place_instance(part, Transform::IDENTITY));
+}
+
+#[test]
+fn a_mid_session_placement_counts_the_solids_on_loan() {
+    a_mid_session_placement_counts_what_is_on_loan(Leaf::Solid, 1);
+    a_mid_session_placement_counts_what_is_on_loan(Leaf::Solid, 2);
+}
+
+#[test]
+fn a_mid_session_placement_counts_the_drawing_on_loan() {
+    a_mid_session_placement_counts_what_is_on_loan(Leaf::Drawing, 1);
+}
+
+#[test]
+fn a_mid_session_placement_counts_the_drawing_on_loan_to_every_placement() {
+    a_mid_session_placement_counts_what_is_on_loan(Leaf::Drawing, 2);
+}
+
+/// The fold-aware placement gate with a drawing in the placed definition:
+/// the twin of `mid_session_placement_width_gate_accounts_for_the_fold`.
+#[test]
+fn mid_session_drawing_placement_width_gate_accounts_for_the_fold() {
+    let mut doc = Document::new();
+    let big = Ladder::build(&mut doc, Leaf::Drawing, 15);
+    let (host_def, host) = unit_component(&mut doc, Leaf::Solid);
+    for k in 1..50 {
+        doc.place_instance(host_def, at(3.0 * k as f64, 20.0))
+            .unwrap();
+    }
+    doc.open_explode_session(host).expect("open");
+    // 2^15 x 50 once folded, although outside a session it fits.
+    let def = big.defs[15];
+    assert_refused_unchanged(&mut doc, |d| d.place_instance(def, Transform::IDENTITY));
+}
+
+// ── what stays ungated ──────────────────────────────────────────────────────
+
+/// Undo and redo are never refused, with the document exactly full.
+#[test]
+fn undo_and_redo_at_the_bound_are_never_refused() {
+    let mut doc = Document::new();
+    let host = host_beside(&mut doc, MAX - 2, 1);
+    doc.open_explode_session(host).expect("open");
+    unit(&mut doc, Leaf::Drawing, 7.0, 40.0);
+    doc.close_explode_session().expect("close");
+    let full = doc.save();
+    for _ in 0..4 {
+        doc.undo().expect("undo");
+    }
+    for _ in 0..4 {
+        doc.redo().expect("redo");
+    }
+    assert_eq!(doc.save(), full);
+}
+
+/// Save with a session open, Explode, and slicing a part of a component are
+/// not gated, for drawings as for solids.
+#[test]
+fn saving_exploding_and_slicing_a_part_are_not_refused_at_the_bound() {
+    let mut doc = Document::new();
+    let host = host_beside(&mut doc, MAX - 1, 1);
+    doc.open_explode_session(host).expect("open");
+    unit(&mut doc, Leaf::Drawing, 7.0, 40.0);
+    assert!(!doc.save().is_empty(), "save with a session open");
+    doc.undo().expect("undo the drawing");
+    doc.close_explode_session().expect("close");
+
+    let def = doc.instance_def(host).unwrap();
+    let part = doc.def_members(def).unwrap()[0];
+    let cut = Plane::from_polygon(&[
+        Point3::new(0.5, 0.0, 0.0),
+        Point3::new(0.5, 1.0, 0.0),
+        Point3::new(0.5, 0.0, 1.0),
+    ])
+    .unwrap();
+    doc.slice_through_placement(&[host], part, &cut)
+        .expect("slice a part at the bound");
+
+    let first = doc.instance_ids()[0];
+    doc.explode_instance(first).expect("explode");
+}
+
+// ── the count and the drawn list ────────────────────────────────────────────
+
+/// The count of a definition is never below the number of drawings it lists
+/// for drawing, whatever is hidden, deleted or open.
+#[test]
+fn the_count_is_never_below_the_length_of_the_drawn_list() {
+    fn check(doc: &Document, when: &str) {
+        for def in doc.component_ids() {
+            let listed = doc.expanded_def_sketch_placements(def).len();
+            let counted = doc.def_placement_count(def);
+            assert!(counted >= listed, "{when}: {counted} < {listed}");
+        }
+    }
+    let mut doc = Document::new();
+    let ladder = Ladder::build(&mut doc, Leaf::Drawing, 3);
+    check(&doc, "nested drawings");
+
+    let (world, _) = doc.place_instance(ladder.defs[0], at(0.0, -50.0)).unwrap();
+    doc.open_explode_session(world).expect("open");
+    check(&doc, "open, borrowed");
+    drawing(&mut doc, 8.0, -50.0);
+    check(&doc, "open, drawn in");
+    doc.close_explode_session().expect("close");
+    check(&doc, "closed");
+
+    let s = doc.def_member_sketches(ladder.defs[0]).unwrap()[0];
+    doc.delete_sketch(s).unwrap();
+    check(&doc, "one deleted");
+    doc.set_node_user_hidden(NodeId::Instance(world), true);
+    check(&doc, "one eye-hidden");
+}

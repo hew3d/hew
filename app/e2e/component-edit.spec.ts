@@ -26,7 +26,9 @@ import {
  *      this phase, plane-mode drawing inside a component ignored the
  *      instance context entirely and landed in a WORLD sketch
  *      (`begin_ground_sketch`/`begin_sketch_on_plane`) instead of the
- *      definition (`begin_sketch_on_plane_in_instance`).
+ *      definition (`draft_begin_*_in_instance`, which the expansion cap does
+ *      not gate; only `begin_sketch_on_plane_in_instance`, used by copies
+ *      of loose lines, is gated).
  *   4. Draw a small standing profile as its own def-owned sketch (another
  *      idle-locked plane, same gesture as step 3) straddling the box's own
  *      TOP-face rim.
