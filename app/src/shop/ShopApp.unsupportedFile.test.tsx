@@ -165,6 +165,7 @@ vi.mock('../preview/loaderRoots', () => ({
   },
   PluginsPane: null,
   ProbeRoot: null,
+  shopPluginManager: null,
 }))
 vi.mock('../preview', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../preview')>()

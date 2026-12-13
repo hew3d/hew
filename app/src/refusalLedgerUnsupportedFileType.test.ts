@@ -25,8 +25,8 @@ describe('UnsupportedFileType ledger row', () => {
     expect(surfaces).toEqual(['Drop:toast', 'Import:toast', 'Open:toast', 'Shop Open:toast'])
   })
 
-  it('raises the environment budget by one, on top of the Place Image row (37 to 38)', () => {
+  it('counts in the environment budget, which the plugin index later raised by two (38 to 40)', () => {
     const row = lines(read('corpus/refusals/BUDGET.tsv')).find((c) => c[0] === 'environment')
-    expect(row?.[1]).toBe('38')
+    expect(row?.[1]).toBe('40')
   })
 })

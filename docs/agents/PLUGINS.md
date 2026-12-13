@@ -12,7 +12,8 @@ enforcement in the dispatcher (HEW_API.md §10), plugin-provided commands
 with forwarding (below, and HEW_API.md §10.2), and compounds with
 coalescing and compare-and-swap (below, and HEW_API.md §6.1, §6.5) are
 implemented. A person can install, switch off, roll back, and remove a
-plugin from Settings (see "Installing"). A plugin that is turned on runs
+plugin from Settings, from a file or from the Hew plugin list (see
+"Installing"). A plugin that is turned on runs
 in a sandbox in each document window, in a preview build with the
 Plugins switch on (see "How a plugin runs"). A command forwarded to a
 plugin that is not running is answered `plugin_unavailable`, and the
@@ -2520,15 +2521,18 @@ request ("Developer mode and folder plugins" below), and
 `hew.plugin.reload` only asks the windows to reload a developer-folder
 plugin that is already running ("Plugin data" below). A plugin package is never opened by File ▸ Open or by dropping
 it on the window, and Hew registers no `.hewplugin` file type or link
-handler. The one door is the Settings pane
-(`app/src/plugins/installer.ts`).
+handler. The doors are the Settings pane and, in Shop Mode, the Plugins
+sheet, both through `app/src/plugins/installer.ts`.
 
 ### What can be installed
 
 | Tier | Sources |
 |---|---|
-| Desktop | a `.hewplugin` file, or (with developer mode on) a developer folder, each chosen with the native picker |
-| Web | a `.hewplugin` file chosen in the pane's file input, or a copy of a folder chosen with the browser's folder picker where it has one |
+| Desktop | a plugin on the Hew plugin list; a `.hewplugin` file, or (with developer mode on) a developer folder, each chosen with the native picker |
+| Web | a plugin on the Hew plugin list; a `.hewplugin` file chosen in the pane's file input, or a copy of a folder chosen with the browser's folder picker where it has one |
+| Shop Mode | a plugin on the Hew plugin list that has something for Shop Mode, or one such a plugin requires; a `.hewplugin` file |
+
+"The Hew plugin list" below covers the first source.
 
 **A folder on the web is a copy.** There is no developer mode and no
 live folder on the web. Where the browser has a folder picker
@@ -2581,6 +2585,141 @@ a matching version (`dependency_missing`), or one that would make a cycle
 
 A folder install reads the folder in place, so its files can change
 after the install; the sheet says so.
+
+### The Hew plugin list
+
+The Hew plugin list is one file, `plugin-list.json`, that the
+`hew3d/catalog` repository's build publishes. Hew reads it from
+`https://raw.githubusercontent.com/hew3d/catalog/data/plugin-list.json`.
+The file names every listed plugin, up to ten versions of each, and for
+every version its source, the commit it was read at, the package's path,
+SHA-256 and size, what it asks for, and a status. It also carries the
+blocks. Packages stay on the author's host; Hew hosts none. The types
+and the parser are `plugin_host::index`, and the catalog's README
+describes how the file is built.
+
+**Hew installs the version the list recorded, not what the author's
+source holds now.** A package is fetched from its recorded place (for a
+git source, at the recorded commit), capped at the recorded size, and
+refused when its size or SHA-256 differs (`install_hash_mismatch`) or
+when its own manifest names another id or version
+(`install_entry_mismatch`). It then goes through the same package reader,
+consent sheet and, on the desktop, native confirmation as a file. Only a
+version with the status `ok` that no block names is ever installed; a
+`held` version waits for a catalog maintainer and Hew ignores it.
+
+**One function decides what a plugin's row offers**,
+`plugin_host::index::offer`, from the list, the running Hew and the
+installed records:
+
+| Offer | When | The row or card shows |
+|---|---|---|
+| `install` | not installed, and a version this Hew can run has its requirements met | Install |
+| `update` | installed, and a higher such version exists | "Update to <version>" |
+| `replace` | the installed version is blocked and another can be installed | the blocked line and "Install <version>" |
+| `blocked` | a block names the plugin, or the installed version with nothing to replace it | the blocked line |
+| `needsHew` | not installed, and no version runs on this Hew | Install disabled, with the Hew it needs |
+| `needsPlugin` | the version requires a plugin that is not installed, is the wrong version, or is blocked | disabled, naming what to install first |
+| `current` | installed and nothing higher can be installed | nothing, or "Version <v> needs a newer Hew." |
+| `unlisted` | installed from the list, and no longer on it | "No longer on the Hew plugin list." |
+| `unreadable` | the installed copy does not read | Install disabled; remove it first |
+
+A developer-folder plugin gets no offer, and on the web neither does a
+copy installed from a folder. The list never installs a
+version lower than the installed one, except to replace a blocked one;
+a file install still can.
+
+**A press on Install adapts before it refuses.** Staging takes an id and
+a version, works the offer out again from the cached list, and stages
+what the offer names now, even when that differs from the version the
+row showed; the consent sheet names the version. It refuses
+`install_blocked` when the id is blocked and `install_not_on_list`
+("This version is no longer available.") when nothing is left to
+install or the package's host answers 404 or 410. The pane and the Shop
+Mode sheet answer `install_not_on_list` with one request for the list,
+whatever the check-sources setting says, and compare the plugin's offer
+before and after it. An offer that changed and can be installed is
+staged once more, and only once. If the offer is the same, or the
+request failed, the button is disabled with "This version is no longer
+available." for that id and version, until a later list changes the
+offer or the person presses Refresh; a second press never fails the way
+the first did.
+
+**A block turns an installed plugin off.** For every installed plugin
+that is not a developer folder (on the web, a copy installed from a
+folder counts as one), a matching block is written into its
+record as `blocked: {reason, link?, version?}`, and removed again when
+the list drops the block. A blocked plugin does not run (reason
+`blocked` under "Not startable"), cannot be turned on, takes no grant
+change, and is not rolled back to (`install_blocked` for each); turning
+it off and removing it still work. The pane shows "The Hew plugin list
+blocked this plugin: <reason>" with the block's link, and a new block
+is announced once with the toast "Hew turned off <name>." and the
+reason (`hew.plugin.blocked-announced` in `localStorage` remembers it,
+once the toast is on screen; Shop Mode, with one toast slot, shows its
+block and update notices one after another). Picking the `.hewplugin` file of a blocked id or version is
+refused `install_blocked` too. A plugin that requires a blocked one
+keeps running.
+
+**When Hew asks for the list.** The setting is the check-sources switch
+the Library uses, shown in the pane as "Check the plugin list when Hew
+starts and when you open this page".
+
+| When | Request |
+|---|---|
+| Hew starts | First the cached list's blocks are applied, with no request, and only then do plugins start. Then one request in the background when all hold: the setting is on, at least one installed plugin came from the list, and the cached list is older than six hours |
+| Settings > Plugins or the Shop Mode Plugins sheet opens | one request when the setting is on and the cached list is older than ten minutes |
+| Refresh, or "Check now" with no cached list | one request, whatever the setting |
+| Install, Update, or the replacing Install | the package, and nothing else |
+| a row's icon comes into use, with the setting on or after Refresh | the icon, once; it is cached under its hash |
+
+After a request that succeeded the blocks are applied again and every
+window is told to read its view again (the shell's `plugins-changed`
+event; the web store's `hew-plugins` channel). A listener only reads; it
+never fetches. Because the background request at start comes after
+plugins have started, a newly blocked plugin that starts with Hew can
+run for the seconds that request takes, once. With no plugin installed
+from the list, Hew makes no request at start, so new blocks arrive only
+when the pane or sheet is opened or Refresh is pressed.
+
+**A list Hew cannot use changes nothing.** One that is not JSON, has no
+`plugins` array, is over 4 MiB, or was written for a newer format is
+`plugin_list_invalid` ("Hew could not read the plugin list."), and the
+cached list stays in use. When the host cannot be reached the pane shows
+the cached rows with "Could not reach the plugin list. Showing the list
+from <time>." A build whose content security policy lets the page reach
+no outside host, or whose list address is empty, has the list off: the
+pane says "This copy of Hew does not reach the plugin list. Install
+from a file." and file install works as before.
+
+**Updates are marked and announced once.** The count of installed
+plugins with an `update` or `replace` offer is kept in `localStorage`
+(`hew.plugin.updates`) and shown as a dot on the Plugins tab, the
+Plugins header of the Fluent settings page, the gear button, and Shop
+Mode's menu button and Plugins row. The first time a version is seen as
+an update, the editor or Shop Mode toasts "<name> <version> is
+available. Update in Settings > Plugins."; one toast names at most
+three plugins, and `hew.plugin.updates-announced` remembers what was
+said.
+
+**The desktop page passes an id and a version, never an address.** The
+shell fetches, verifies and stages through five commands in
+`preview_only/plugin_index.rs`, each checking the calling window:
+`plugin_index_view` (the view from the cached list, no request),
+`plugin_index_refresh`, `plugin_index_start_check {allowed}`,
+`plugin_index_icon {id, fetch}` and `plugin_stage_index {id, version}`.
+`allowed` and `fetch` are the values the shell takes on the page's word,
+because the setting lives in `localStorage`; without `fetch` only a
+cached icon is answered. On the web the page fetches
+(`app/src/plugins/pluginIndex.ts`) and the kernel decides, through the
+wasm exports `plugin_list_view` and `plugin_list_stage`; a Web Lock,
+`hew-plugins-index`, keeps tabs from fetching at once. For tests the
+address is replaced by `HEW_PLUGIN_LIST_URL` on the desktop and by the
+build-time `VITE_HEW_PLUGIN_LIST_URL` on the web; an empty value turns
+the list off.
+
+Nothing on the bus, in `hew-cli` or over MCP installs from the list.
+`hew.plugin.list` reports a blocked plugin with the state `blocked`.
 
 ### Developer mode and folder plugins
 
@@ -2748,8 +2887,8 @@ developer_mode, request_waiting}`: `name` is the cleaned display name, `source` 
 source kind, and `state` one of `needs_developer_mode` (a folder plugin
 while developer mode is off), `needs_review`, `checking` (an enabled
 folder plugin whose folder has not been compared yet), `plugins_off`
-(the same while no window runs a plugin host), `unreadable` or
-`installed`; `request_waiting` is whether a live API request still waits. The list is read from the store, so
+(the same while no window runs a plugin host), `unreadable`, `blocked`
+(the Hew plugin list blocked it) or `installed`; `request_waiting` is whether a live API request still waits. The list is read from the store, so
 it names every installed plugin whether or not any window has its Plugins
 switch on. Whether a plugin is running is the page's to know and is
 not in it, nor is any path. `hew.plugin.dev {path}` keeps at most one
@@ -2979,7 +3118,14 @@ plugins/
     files/...            the package's files (none for a folder install)
     previous/            the version before, with the same layout
   .staging/<id>-<token>/ an install being written
+  .index/                the cached Hew plugin list
+    plugin-list.json     the list as fetched
+    state.json           when it was fetched (`fetchedAt`, milliseconds)
+    icons/<sha256>.png   icons, each named by its hash
 ```
+
+`.index` is not a valid plugin id, so no plugin's folder can take its
+place.
 
 An install is written whole into `.staging/` and moved into place; a
 failure part way leaves a staging entry, which listing ignores and the
@@ -3158,7 +3304,7 @@ socket.
 |---|---|
 | `schema` | record format, first in the file; `1` |
 | `id`, `version` | the plugin and the installed version |
-| `source` | `{"kind":"file","name"}` or `{"kind":"dir","path"}` |
+| `source` | `{"kind":"file","name"}`, `{"kind":"dir","path"}`, or for an install from the Hew plugin list `{"kind":"index","id","url"}`, where `url` is the source's canonical reference |
 | `installed_at_ms` | when it was installed |
 | `grant` | the permissions the person accepted (the manifest's `permissions`) |
 | `optional_granted` | optional permissions granted later |
@@ -3169,7 +3315,15 @@ socket.
 | `needs_consent` | present and `true` while a folder plugin's manifest change waits for review; anything there but `false` counts as set |
 | `needs_consent_reason` | why: `permissions_changed`, `startup_added`, `manifest_unreadable`, `id_changed`, `requirements_unmet`, `consent_text_changed`, `authority_changed` or `command_name_taken` |
 
-The last two ride as unknown fields, so they need no new record format.
+Three more are written with the Hew plugin list: `blocked` (`{reason,
+link?, version?}`, present while the list blocks the plugin; any value
+there counts as blocked), `package_sha256` (the hash of the package a
+file or list install came from) and `index_commit` (the commit a git
+source was read at). An update or a rollback never carries any of the
+three over from the record it replaces, and nothing reads the last two
+yet.
+
+These five ride as unknown fields, so they need no new record format.
 Fields Hew does not know are kept and written back. A record with a
 higher `schema`, or one that does not read, is listed as unreadable with
 only a removal offered, and is never rewritten.
@@ -3189,7 +3343,9 @@ record keeps `enabled`, `data_version`, unknown fields, and the optional
 grants the new manifest still declares, and the sheet shows what is new
 since the accepted grant. "Roll back to <version>" appears when
 `previous/` exists and swaps the two, so a second rollback goes forward
-again. The version coming back follows the install rules, checked
+again. Roll back is disabled, with "The Hew plugin list blocked version
+<v>.", while the list blocks the previous version. The version coming
+back follows the install rules, checked
 against what is installed now before anything moves (on the desktop
 before the person is asked): its `hew` range (`hew_version_unsupported`),
 what it requires (`dependency_missing`, `dependency_cycle`), and no
@@ -3235,14 +3391,18 @@ is confirmed is what Rust holds, not what the page sent. The sheet shows,
 in order:
 
 - the plugin's name and version, its id in small type, and where it came
-  from ("From file", or
+  from ("From file", "From the Hew plugin list. Published at <source
+  reference>.", or
   the folder path with a line that its files can change after install).
   A name or reason written as a catalog key shows the message from the
   package's `en` catalog, else from its default catalog, whatever
   language Hew is in ("Languages"); a key in neither shows the plugin's
   id for the name;
-- "Unsigned. Hew cannot tell who made this." for every package, until
-  signing exists;
+- "Unsigned. Hew cannot tell who made this." for every package that did
+  not come from the Hew plugin list, until signing exists. For one from
+  the list, while the check-sources setting is on, the sheet says "Hew
+  checks the plugin list when it starts. You can turn that off in
+  Settings > Plugins.";
 - for an update, "Replaces <name> v<version>. Hew cannot check it is the
   same author."; for the installed version again, "Replaces the installed
   copy of v<version>." under the title "Install this plugin again?";
@@ -3563,6 +3723,7 @@ not exist; a realm it had is stopped as when it is turned off (`unload`
 
 | Reason | When | Lifted by |
 |---|---|---|
+| `blocked` | a record that carries `blocked`, written from the Hew plugin list; checked before every other reason | the next sync after the list drops the block, or after a version the block does not name is installed |
 | `needs_developer_mode` | a folder plugin while developer mode is off (the host asks the shell, `plugin_dev_mode`, at every sync; off when it cannot say), or a read refused `developer_mode_off` | the store saying otherwise at the next sync (developer mode turned on) |
 | `needs_review` | a record whose `needs_consent` is anything but absent or `false`, or a read refused `dev_consent_pending` | the next sync after the marker is cleared (a review accepted) |
 | `folder_missing` | a folder plugin's start whose read of `main` is refused `folder_missing` | the next start: a call to one of its commands, or a reload |

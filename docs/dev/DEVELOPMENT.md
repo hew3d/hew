@@ -879,8 +879,15 @@ production and strict policies and the desktop capability files are pinned to co
 under `shells/csp/baseline/`, so changing one takes an edit in both
 places. Hew sets no cross-origin isolation header on any tier.
 
-Library sources are the one feature that makes outside requests from
-the page. The app never reads `HEW_WEB_SOURCES`: at run time
+Two features make outside requests: Library sources and, in a preview
+build, the Hew plugin list (`docs/agents/PLUGINS.md`, "The Hew plugin
+list"). On the web the plugin list is fetched by the page
+(`app/src/plugins/pluginIndex.ts`) with the Library's fetcher and its
+rule for Off; on the desktop the shell fetches it
+(`shells/tauri/src-tauri/src/preview_only/plugin_index.rs`) and the page
+passes only a plugin id and a version. A preview build asks for the
+list when it starts, but only while a plugin installed from the list is
+present and the check-sources setting is on. The app never reads `HEW_WEB_SOURCES`: at run time
 `webSourcesOff` in `app/src/library/remoteFetcher.ts` reads the page's
 own CSP `<meta>` and turns Sources off when `connect-src` allows neither
 `https:` nor `*`. A page with no CSP `<meta>` (the dev server, the E2E
@@ -894,8 +901,13 @@ catalog address is `DEFAULT_CATALOG_URL` in
 view. `crates/sources` is on the `CRATES` list of
 `crates/wasm-api/tests/no_wasm_panics.rs`. The `hew-cli` subcommands
 `library index`, `catalog check` and `catalog build` (production, not
-Preview) live in `crates/hew-cli/src/library_index.rs` and `catalog.rs`;
-their tests run against a loopback server, and the loopback allowance
+Preview) live in `crates/hew-cli/src/library_index.rs` and `catalog.rs`.
+Their plugin halves are Preview: only a preview `hew-cli` writes
+`plugins` entries, runs the plugin checks and builds `plugin-list.json`
+(`crates/hew-cli/src/catalog/plugins.rs`). A production one keeps an
+index's `plugins` entries as it found them, and its `catalog` commands
+skip plugin entries and say so on stderr. The
+tests run against a loopback server, and the loopback allowance
 sits behind the `test-loopback` feature, which only the crate's own
 tests enable.
 
