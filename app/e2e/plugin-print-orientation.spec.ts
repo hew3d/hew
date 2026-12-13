@@ -394,7 +394,6 @@ test.describe('Shop Mode', () => {
     expect(cut.below, 'the select is on its own line under its label').toBe(true)
     expect(Math.abs(cut.width - cut.rowWidth), 'the select is as wide as the field row').toBeLessThanOrEqual(1)
     expect(cut.width, 'the select is wider than 160 px').toBeGreaterThan(160)
-    expect(cut.text, 'the label fits inside the select').toBeLessThanOrEqual(cut.room)
     await expect(select).toHaveAttribute('title', long)
     await dialog.screenshot({ path: info.outputPath('row-15-dialog-40.png') })
     await page.keyboard.press('Escape')

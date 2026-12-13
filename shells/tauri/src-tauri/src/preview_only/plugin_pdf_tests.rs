@@ -542,6 +542,26 @@ fn a_file_of_another_name_shape_is_kept_even_when_old() {
     }
 }
 
+/// A folder opened so its modified time can be set. Windows refuses a plain
+/// open of a folder: it needs the backup-semantics flag, and write access to
+/// its attributes.
+#[cfg(windows)]
+fn open_folder_for_times(folder: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)
+        .unwrap()
+}
+
+#[cfg(not(windows))]
+fn open_folder_for_times(folder: &Path) -> std::fs::File {
+    std::fs::File::open(folder).unwrap()
+}
+
 /// Only regular files: a folder of the shell's naming, however old, stays,
 /// with what is in it.
 #[test]
@@ -550,8 +570,7 @@ fn a_folder_of_the_writers_naming_is_kept_with_its_contents() {
     let folder = dir.0.join(format!("{OLD_TOKEN}-dir.pdf"));
     std::fs::create_dir(&folder).unwrap();
     let inside = made(&folder, &format!("{OLD_TOKEN}-inner.pdf"), 30 * 24 * HOUR);
-    std::fs::File::open(&folder)
-        .unwrap()
+    open_folder_for_times(&folder)
         .set_modified(SystemTime::now() - 30 * 24 * HOUR)
         .unwrap();
     sweep_old_pdfs_in(&dir.0, SystemTime::now());
