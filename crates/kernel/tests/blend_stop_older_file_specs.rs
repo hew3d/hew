@@ -50,6 +50,7 @@ fn made(seed: u64, primary: Vec3) -> (Document, ObjectId, BlendId, [Point3; 2]) 
         .find(|&f| obj.faces()[f].plane.normal().approx_eq(primary, 1e-9))
         .expect("a face beside the edge facing that way");
     let spec = BlendSpec {
+        pick: None,
         edges: vec![e],
         profile: chamfer(2.0, 6.0),
         primary: Some(face),

@@ -69,6 +69,7 @@ fn upright_spec(doc: &Document, o: ObjectId) -> BlendSpec {
         })
         .expect("side A");
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Chamfer {
             setback_a: 0.0018865301194349927,
@@ -262,6 +263,7 @@ fn follow_sweep_with_chamfer() -> (Document, ObjectId) {
         .fold(f64::INFINITY, f64::min);
     let size = 0.05 * 0.3 * shortest;
     let spec = BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile: BlendProfile::Chamfer {
             setback_a: size,

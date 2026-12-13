@@ -99,6 +99,7 @@ fn both_chamfers_build(long: [[f64; 3]; 2], facet: [[f64; 3]; 2], want: f64) {
     // The same second chamfer on the object alone, which holds no other
     // blend to account.
     let spec = BlendSpec {
+        pick: None,
         edges: before.picked_edge(edge_through(&before, mid), false),
         profile: BlendProfile::Chamfer {
             setback_a: 0.5 * MM,

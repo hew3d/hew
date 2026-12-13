@@ -81,6 +81,7 @@ fn a_round_ending_on_a_step_takes_its_section_up_to_the_steps_wall() {
         let obj = pushed_octagon(d);
         let (v1, v2) = (corner(1, 0.030), corner(2, 0.030));
         let spec = BlendSpec {
+            pick: None,
             edges: vec![edge_between(&obj, v1, v2)],
             profile: BlendProfile::Round {
                 radius: R,

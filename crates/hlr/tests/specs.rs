@@ -588,6 +588,7 @@ fn filleted_box_rail_draws_only_with_include_soft() {
         })
         .unwrap();
     let spec = kernel::BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile: kernel::BlendProfile::Round {
             radius: 0.2,

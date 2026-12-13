@@ -144,6 +144,7 @@ fn signed_area(ring: &[(f64, f64)]) -> f64 {
 
 fn round(edges: Vec<EdgeId>) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Round {
             radius: MM,

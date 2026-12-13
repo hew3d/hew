@@ -147,6 +147,7 @@ fn round(size: f64) -> BlendProfile {
 
 fn blend(doc: &mut Document, o: ObjectId, edges: Vec<EdgeId>, profile: BlendProfile) {
     let s = BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: None,
@@ -647,6 +648,7 @@ fn a_tapered_round_whose_record_does_not_fit_still_restores() {
         let obj = unit_box();
         let edge = edge_between(&obj, p3(0.0, 0.0, 1.0), p3(1.0, 0.0, 1.0));
         let s = BlendSpec {
+            pick: None,
             edges: vec![edge],
             profile: round(radius),
             primary: None,

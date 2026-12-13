@@ -1696,6 +1696,7 @@ fn fillet_front_top(doc: &mut Document, o: ObjectId, y0: f64, h: f64) {
     doc.blend_edges(
         o,
         &kernel::BlendSpec {
+            pick: None,
             edges: vec![e],
             profile: kernel::BlendProfile::Round {
                 radius: 0.05,

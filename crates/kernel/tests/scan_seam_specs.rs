@@ -45,6 +45,7 @@ fn scan_at(amp: f64, z: f64, union: bool) -> (Object, Vec<EdgeId>) {
 
 fn round(edges: Vec<EdgeId>, r: f64) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Round {
             radius: r,

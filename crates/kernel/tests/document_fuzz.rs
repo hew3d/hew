@@ -4673,6 +4673,7 @@ fn apply_doc_op(
                 vec![edge]
             };
             let spec = kernel::BlendSpec {
+                pick: None,
                 edges,
                 profile: kernel::BlendProfile::Round {
                     radius: radius_frac * 0.3 * shortest,

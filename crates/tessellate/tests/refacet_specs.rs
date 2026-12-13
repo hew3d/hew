@@ -1217,6 +1217,7 @@ fn unit_box() -> Object {
 
 fn round(edges: Vec<kernel::EdgeId>, r: f64, n: u32) -> kernel::BlendSpec {
     kernel::BlendSpec {
+        pick: None,
         edges,
         profile: kernel::BlendProfile::Round {
             radius: r,
@@ -1388,6 +1389,7 @@ fn creases_inside_one_fillet_draw_as_hard_edges() {
     assert_eq!(rim.len(), 4);
     let (rounded, _) = obj
         .blend_edges(&kernel::BlendSpec {
+            pick: None,
             edges: rim,
             profile: kernel::BlendProfile::Round {
                 radius: 0.01,

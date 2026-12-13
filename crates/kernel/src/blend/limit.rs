@@ -114,7 +114,7 @@ impl Object {
     /// `BlendDegenerate`, or `Obstructed`), else `UnsupportedEdge`: never a
     /// limit of zero.
     pub fn max_blend_size(&self, spec: &BlendSpec) -> Result<BlendLimit, BlendError> {
-        self.max_blend_size_sided(&Sided::from(spec.clone()))
+        self.max_blend_size_sided(&Sided::fresh(self, spec))
     }
 
     /// [`Object::max_blend_size`] with a stored record's sides.
@@ -1165,6 +1165,7 @@ mod tests {
             })
             .collect();
         let spec = BlendSpec {
+            pick: None,
             edges: deck,
             profile: BlendProfile::Round {
                 radius: 0.05,
@@ -1233,6 +1234,7 @@ mod nothing_builds_tests {
         for (name, window, swept) in SEARCHES {
             for s0 in ASKED {
                 let spec = BlendSpec {
+                    pick: None,
                     edges: Vec::new(),
                     profile: BlendProfile::Round {
                         radius: s0,
@@ -1360,6 +1362,7 @@ mod search_cost_tests {
 
     fn spec(radius: f64) -> BlendSpec {
         BlendSpec {
+            pick: None,
             edges: Vec::new(),
             profile: BlendProfile::Round {
                 radius,
@@ -1456,6 +1459,7 @@ mod scaled_radius_point_tests {
         )
         .unwrap();
         let spec = BlendSpec {
+            pick: None,
             edges: Vec::new(),
             profile: BlendProfile::Round {
                 radius: 5e-3,

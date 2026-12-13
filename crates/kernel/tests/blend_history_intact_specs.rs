@@ -119,6 +119,7 @@ pub(crate) fn try_blend(doc: &mut Document, o: ObjectId, c: &Cmd) -> Result<(), 
             .unwrap_or_else(|| panic!("no face facing {n:?} beside the edge at {:?}", c.at))
     });
     let spec = BlendSpec {
+        pick: None,
         edges: obj.picked_edge(clicked, c.propagate),
         profile: c.profile.clone(),
         primary,

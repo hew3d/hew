@@ -708,6 +708,7 @@ fn fillet_then_twist_stays_smooth() {
         })
         .expect("the (+x, +y) vertical edge");
     let spec = kernel::BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile: kernel::BlendProfile::Round {
             radius: 0.03,
@@ -762,6 +763,7 @@ fn fillet_face_loop(o: &Object, normal: Vec3, r: f64) -> Object {
         .unwrap();
     let near = o.loop_positions(f.outer_loop).next().unwrap();
     let spec = kernel::BlendSpec {
+        pick: None,
         edges: o.face_loop_edges(fid, near),
         profile: kernel::BlendProfile::Round {
             radius: r,
@@ -1207,6 +1209,7 @@ fn k7_still_builds_with_a_tiny_chamfer_elsewhere() {
         })
         .expect("the bottom edge of the fixed end");
     let spec = kernel::BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile: kernel::BlendProfile::Chamfer {
             setback_a: 5e-6,

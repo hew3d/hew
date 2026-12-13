@@ -103,6 +103,7 @@ fn v0() -> f64 {
 
 fn round(edges: Vec<EdgeId>, r: f64) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Round {
             radius: r,

@@ -423,7 +423,7 @@ export class PreviewStage {
     clamped: boolean,
     own: number | null = null,
   ): void {
-    this.c.effects.set(object, effectsOf(r.removedBlends, r.convertedBlends, own))
+    this.c.effects.set(object, effectsOf(r.removedBlends, r.convertedBlends, r.extendedBlends, own))
     const masked = frame.instance === null ? this.c.hooks.setFaceMask(object, r.replacedFaces, FACE_MASK_MAX_TRIANGLES) : false
     if (masked) this.c.maskedObjects.add(object)
     this.drawPatch(frame, r.positions, r.normals, r.indices, !masked)

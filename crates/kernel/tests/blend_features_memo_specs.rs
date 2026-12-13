@@ -30,6 +30,7 @@ fn build_box(doc: &mut Document, x: f64) -> ObjectId {
 
 fn round(edges: Vec<EdgeId>, radius: f64) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Round {
             radius,

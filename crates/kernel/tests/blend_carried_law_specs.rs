@@ -18,6 +18,7 @@ use kernel::{BlendId, BlendProfile, BlendSpec, CornerStyle, EdgeId, Object, Poin
 
 fn spec(edges: Vec<EdgeId>, profile: BlendProfile) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: None,

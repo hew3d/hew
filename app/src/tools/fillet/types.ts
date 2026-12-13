@@ -80,6 +80,12 @@ export interface Pick {
    *  edge, or a face pick's loop edges. Empty for a pick that takes exactly
    *  `chain`. */
   seeds: bigint[]
+  /** An edge clicked with propagation off (Ctrl/Cmd held): the kernel is
+   *  told the pick is exactly `chain`, not to be followed again when a
+   *  neighboring blend changes. False for every other pick. */
+  exact: boolean
+  /** A face pick: `chain` is the face's loop, all of it picked. */
+  face: boolean
   /** For one edge picked with propagation off, the smooth run it is only
    *  part of: the pick takes this where `chain` alone does not build (see
    *  `ChainPlans.widenPicks`). */

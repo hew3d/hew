@@ -164,6 +164,7 @@ fn top_edges(o: &Object) -> Vec<EdgeId> {
 
 fn spec(o: &Object, d: f64, round: Option<u32>) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges: top_edges(o),
         profile: match round {
             Some(segments) => BlendProfile::Round {

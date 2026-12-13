@@ -4,8 +4,10 @@
 //! face: the end's outline is smooth into the edges either side of it. The
 //! outline's bend limits how large a ball rolls along the whole chain, so
 //! such a click also offers shorter chains, cut just before an outline, and
-//! the size asked decides among them. Nothing here is stored: a blend takes
-//! exactly the edges of the chain chosen.
+//! the size asked decides among them. A blend takes exactly the edges of the
+//! chain chosen; what was clicked is stored apart from them, as the blend's
+//! pick ([`super::BlendSpec::pick`]), and the limits here are searched with
+//! the pick the caller's `like` carries.
 
 use super::{BlendProfile, BlendSpec, PickCandidate};
 use crate::ids::EdgeId;
@@ -22,8 +24,8 @@ impl Object {
     /// The chains a click on `clicked` can take, longest first; the size
     /// asked decides among them: the first whose largest size reaches it,
     /// and the last where none does. `like` supplies the profile, primary
-    /// face and corner style the limits are searched with; its edges, stops
-    /// and radius handles are ignored.
+    /// face, corner style and pick the limits are searched with; its edges,
+    /// stops and radius handles are ignored.
     ///
     /// With `propagate` false, where the chain [`Object::picked_edge`] gives
     /// runs along no blend's end, or where the clicked edge is itself on
@@ -68,7 +70,10 @@ impl Object {
         let start = self.size_past_any(clicked, &like.profile);
         let mut out: Vec<PickCandidate> = Vec::new();
         for edges in chains {
+            // The click as the commit records it, so the limit is the
+            // commit's.
             let spec = BlendSpec {
+                pick: like.pick.clone(),
                 edges,
                 profile: like.profile.clone(),
                 primary: like.primary,
@@ -77,7 +82,9 @@ impl Object {
                 handles: Vec::new(),
             };
             let max = match spec.profile.size() {
-                Some(_) => self.largest_blend_size(&super::Sided::from(spec.at_size(start))),
+                Some(_) => {
+                    self.largest_blend_size(&super::Sided::fresh(self, &spec.at_size(start)))
+                }
                 // Sizeless: the chain's own radius, where it blends at all.
                 None => self
                     .blend_edges(&spec)

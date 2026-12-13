@@ -66,6 +66,7 @@ impl K {
 fn blend(doc: &mut Document, o: ObjectId, a: Point3, b: Point3, k: K) {
     let edge = edge_between(doc.object(o).unwrap(), a, b);
     let spec = BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile: k.profile(),
         primary: None,
@@ -240,6 +241,7 @@ fn single_edge(pts: &[(f64, f64)], a: (f64, f64), b: (f64, f64), k: K) -> Result
     let obj = doc.object(o).unwrap();
     let edge = edge_between(obj, mm(a.0, a.1, 20.0), mm(b.0, b.1, 20.0));
     let spec = BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile: k.profile(),
         primary: None,
@@ -393,6 +395,7 @@ fn assert_as_fresh(
         };
         let e = edge_through(&fresh, moved);
         let spec = BlendSpec {
+            pick: None,
             edges: vec![e],
             profile: k.profile(),
             primary: None,

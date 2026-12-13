@@ -2154,13 +2154,21 @@ below.
     same solid stored another way, so it can be refused before a save
     and work after reopening. `document_fuzz` counts these differences
     on a renumbered and a reopened copy and does not fail on them
-  - a record does not say which of its edges were picked and which the
-    blend reached by following tangent edges, so a rebuilt blend keeps
-    every edge it once reached. Resizing a round down can remove a
-    chamfer that had run over the round's end (3 mm to 1 mm under a
-    chamfer with a 2 mm setback), where the chamfer on its picked edge
-    alone would build. Removing that round leaves the chamfer on an
-    edge nobody picked, and a new round beside it is then refused
+  - a record holds the edges that were picked and whether each was
+    followed along tangent edges, and a rebuilt blend starts again from
+    those. Three cases still rebuild from every edge the blend once
+    reached: a record with no pick (a file saved before picks were
+    recorded, a caller that sends none, a blend restored by
+    derivation), a blend with stops or radius handles, and any blend
+    put back by a Push/Pull. For those, resizing a round down can
+    remove a chamfer that had run over the round's end (3 mm to 1 mm
+    under a chamfer with a 2 mm setback), and removing that round
+    leaves the chamfer on an edge nobody picked, where a new round
+    beside it is refused
+  - a blend picked without following still grows along a neighbor that
+    leaves it no place to end (a chamfer beside a round larger than its
+    setback). The command lists it in `extended` and the app says so.
+    A new blend that grows this way as it is made is not listed
   - a fillet or chamfer made beside an earlier one can turn the earlier
     one into plain geometry where the two cannot be solved together
     (seen on the end facets of a slot)

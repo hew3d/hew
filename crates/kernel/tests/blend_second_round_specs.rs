@@ -506,6 +506,7 @@ fn base_edge(obj: &Object, side: usize) -> EdgeId {
 
 fn spec(edges: Vec<EdgeId>, primary: FaceId, profile: &BlendProfile) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: profile.clone(),
         primary: Some(primary),

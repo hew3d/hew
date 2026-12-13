@@ -463,6 +463,7 @@ fn twin_two_box_runs_with_one_named() {
                 edges.reverse();
             }
             let spec = BlendSpec {
+                pick: None,
                 edges,
                 profile: from.clone(),
                 primary: Some(top_face),
@@ -494,6 +495,7 @@ fn rim_arc(named: Option<Option<usize>>, profile: BlendProfile) -> (Document, Ob
         Some(i) => named::rim_edge(obj, i).1,
     });
     let spec = BlendSpec {
+        pick: None,
         edges: (0..named::N).map(|i| named::rim_edge(obj, i).0).collect(),
         profile,
         primary,
@@ -863,6 +865,7 @@ fn stopped(
             .expect("a face beside the edge")
     });
     let spec = BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile,
         primary,
@@ -1079,6 +1082,7 @@ fn right_and_far(
         .map(|(f, _)| f)
         .expect("the top");
     let spec = BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: Some(top),
@@ -1158,6 +1162,7 @@ fn a_merging_command_gives_its_far_edge_the_side_the_edge_alone_takes() {
         let mut alone = start.clone();
         let obj = alone.object(o).unwrap();
         let spec = BlendSpec {
+            pick: None,
             edges: vec![intact::edge_through(obj, sides::box_edges()[far])],
             profile: chamfer(2.0, 4.0),
             primary: None,

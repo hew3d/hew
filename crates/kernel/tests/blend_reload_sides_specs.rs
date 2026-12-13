@@ -107,6 +107,7 @@ pub(crate) fn blend_edges_at(
         }
     }
     let spec = BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: Some(primary),

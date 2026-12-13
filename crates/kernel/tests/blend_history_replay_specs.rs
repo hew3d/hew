@@ -107,6 +107,7 @@ fn apply(doc: &mut Document, o: ObjectId, op: Op) {
                 },
             };
             let spec = BlendSpec {
+                pick: None,
                 edges: obj.picked_edge(edge, propagate),
                 profile,
                 primary: None,

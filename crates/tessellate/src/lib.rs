@@ -982,6 +982,7 @@ mod tests {
             .unwrap();
         let (rounded, report) = cube
             .blend_edges(&kernel::BlendSpec {
+                pick: None,
                 edges: vec![top_front],
                 profile: kernel::BlendProfile::Round {
                     radius: 0.1,
@@ -1043,6 +1044,7 @@ mod tests {
             .unwrap();
         let (rounded, report) = cube
             .blend_edges(&kernel::BlendSpec {
+                pick: None,
                 edges: vec![top_front],
                 profile,
                 primary: None,

@@ -74,6 +74,7 @@ fn fillet_spec(obj: &Object, c: &Cmd) -> BlendSpec {
             .expect("a face facing the named side")
     });
     BlendSpec {
+        pick: None,
         edges: obj.picked_edge(clicked, c.propagate),
         profile: c.profile.clone(),
         primary,
@@ -105,6 +106,7 @@ fn commit(doc: &Document, o: ObjectId, cmd: &Command) -> Result<(BlendEffects, D
         Command::Resize(id, p) => {
             let (r, _) = d.resize_blend(o, *id, p).map_err(e)?;
             BlendEffects {
+                extended: Vec::new(),
                 removed: r.removed,
                 converted: r.converted,
             }
@@ -118,6 +120,7 @@ fn commit(doc: &Document, o: ObjectId, cmd: &Command) -> Result<(BlendEffects, D
             let spec = fillet_spec(doc.object(o).unwrap(), c);
             let (r, _) = d.blend_edges(o, &spec).map_err(e)?;
             BlendEffects {
+                extended: Vec::new(),
                 removed: r.removed,
                 converted: r.converted,
             }
@@ -147,7 +150,14 @@ fn preview(doc: &Document, o: ObjectId, cmd: &Command) -> Option<(BlendEffects, 
             (v.removed, v.converted, v.clamped.is_some())
         }
     };
-    Some((BlendEffects { removed, converted }, clamped))
+    Some((
+        BlendEffects {
+            extended: Vec::new(),
+            removed,
+            converted,
+        },
+        clamped,
+    ))
 }
 
 // ───────────────────────────────────────────────────────────── the oracle

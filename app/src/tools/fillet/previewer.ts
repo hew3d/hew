@@ -54,6 +54,8 @@ export type BlendPreviewResult =
        *  leaves it plain). Absent: none. */
       removedBlends?: number[]
       convertedBlends?: number[]
+      /** Ids of the blends the edit extends along the next edge. Absent: none. */
+      extendedBlends?: number[]
       /** How long the kernel call took. */
       elapsedMs: number
     }
@@ -149,6 +151,7 @@ export class SyncBlendPreviewer implements BlendPreviewer {
         threeWayCorners: preview.three_way_corners(),
         removedBlends: Array.from(preview.removed_blends()),
         convertedBlends: Array.from(preview.converted_blends()),
+        extendedBlends: Array.from(preview.extended_blends()),
         elapsedMs,
       }
     } finally {

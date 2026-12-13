@@ -105,6 +105,7 @@ fn try_round(
 ) -> Result<(), String> {
     let obj = doc.object(o).unwrap();
     let mut spec = BlendSpec {
+        pick: None,
         edges: Vec::new(),
         profile: BlendProfile::Round {
             radius: radius * MM,

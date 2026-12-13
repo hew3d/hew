@@ -189,6 +189,7 @@ impl Take {
 fn blend(doc: &mut Document, o: ObjectId, e: EdgeId, take: Take) -> bool {
     let obj = doc.object(o).unwrap();
     let spec = BlendSpec {
+        pick: None,
         edges: obj.picked_edge(e, true),
         profile: take.profile(),
         primary: None,

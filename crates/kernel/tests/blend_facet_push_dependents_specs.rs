@@ -59,6 +59,7 @@ fn four_blends() -> (Document, ObjectId) {
             })
             .unwrap_or_else(|| panic!("no edge through {at:?}"));
         let spec = BlendSpec {
+            pick: None,
             edges: obj.picked_edge(edge, propagate),
             profile,
             primary: None,

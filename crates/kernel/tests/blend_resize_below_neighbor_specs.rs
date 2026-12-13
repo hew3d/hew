@@ -84,6 +84,7 @@ fn round(millimeters: f64) -> BlendProfile {
 fn pick(doc: &mut Document, o: ObjectId, at: Click, propagate: bool, millimeters: f64) {
     let obj = doc.object(o).unwrap();
     let spec = BlendSpec {
+        pick: None,
         edges: obj.picked_edge(edge_through(obj, at), propagate),
         profile: round(millimeters),
         primary: None,

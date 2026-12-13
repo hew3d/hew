@@ -1,0 +1,72 @@
+1x2 back | d19, remove row 0	ok Fillet:2000000,Fillet:3000000
+1x2 back | d19, remove row 1	ok Chamfer:1000000,Fillet:2000000
+1x2 back | d19, remove row 2	ok Chamfer:1000000,Fillet:3000000
+1x2 back | d19, resize 3 to 1	ok Fillet:1000000,Fillet:2000000
+1x2 back | d19, resize 3 to 1.5	ok Chamfer:1000000,Fillet:1500000,Fillet:2000000
+1x2 back | d19, resize 3 to 2.5	ok Chamfer:1000000,Fillet:2000000,Fillet:2500000
+1x2 back | round 0.5	ok Chamfer:1000000,Fillet:500000
+1x2 back | round 0.5, upright	ok Chamfer:1000000,Fillet:2000000,Fillet:500000
+1x2 back | round 1	ok Chamfer:1000000,Fillet:1000000
+1x2 back | round 1, upright	ok Chamfer:1000000,Fillet:1000000,Fillet:2000000
+1x2 back | round 1, upright, resize to 0.5	ok Chamfer:1000000,Fillet:2000000,Fillet:500000
+1x2 back | round 1, upright, resize to 1.5	err Blend(RadiusTooLarge
+1x2 back | round 1, upright, resize to 2	err Blend(RadiusTooLarge
+1x2 back | round 1, upright, resize to 2.5	err Blend(RadiusTooLarge
+1x2 back | round 1, upright, resize to 3	err Blend(RadiusTooLarge
+1x2 back | round 1, upright, resize to 5	err Blend(RadiusTooLarge
+1x2 back | round 1.5	ok Chamfer:1000000,Fillet:1500000
+1x2 back | round 1.5, upright	ok Chamfer:1000000,Fillet:1500000,Fillet:2000000
+1x2 back | round 2	ok Chamfer:1000000,Fillet:2000000
+1x2 back | round 2, upright	ok Chamfer:1000000,Fillet:2000000,Fillet:2000000
+1x2 back | round 2.5	ok Chamfer:1000000,Fillet:2500000
+1x2 back | round 2.5, upright	ok Chamfer:1000000,Fillet:2000000,Fillet:2500000
+1x2 back | round 3	ok Chamfer:1000000,Fillet:3000000
+1x2 back | round 3, upright	ok Chamfer:1000000,Fillet:2000000,Fillet:3000000
+1x2 top | d19, remove row 0	ok Fillet:2000000,Fillet:3000000
+1x2 top | d19, remove row 1	ok Chamfer:1000000,Fillet:2000000
+1x2 top | d19, remove row 2	ok Chamfer:1000000,Fillet:3000000
+1x2 top | d19, resize 3 to 1	ok Fillet:1000000,Fillet:2000000
+1x2 top | d19, resize 3 to 1.5	ok Fillet:1500000,Fillet:2000000
+1x2 top | d19, resize 3 to 2.5	ok Chamfer:1000000,Fillet:2000000,Fillet:2500000
+1x2 top | round 0.5	ok Chamfer:1000000,Fillet:500000
+1x2 top | round 0.5, upright	ok Chamfer:1000000,Fillet:2000000,Fillet:500000
+1x2 top | round 1	ok Chamfer:1000000,Fillet:1000000
+1x2 top | round 1, upright	ok Chamfer:1000000,Fillet:1000000,Fillet:2000000
+1x2 top | round 1, upright, resize to 0.5	ok Chamfer:1000000,Fillet:2000000,Fillet:500000
+1x2 top | round 1, upright, resize to 1.5	ok Chamfer:1000000,Fillet:1500000,Fillet:2000000
+1x2 top | round 1, upright, resize to 2	ok Chamfer:1000000,Fillet:2000000,Fillet:2000000
+1x2 top | round 1, upright, resize to 2.5	ok Chamfer:1000000,Fillet:2000000,Fillet:2500000
+1x2 top | round 1, upright, resize to 3	ok Chamfer:1000000,Fillet:2000000,Fillet:3000000
+1x2 top | round 1, upright, resize to 5	ok Chamfer:1000000,Fillet:2000000,Fillet:5000000
+1x2 top | round 1.5	ok Chamfer:1000000,Fillet:1500000
+1x2 top | round 1.5, upright	err Blend(RadiusTooLarge
+1x2 top | round 2	ok Chamfer:1000000,Fillet:2000000
+1x2 top | round 2, upright	err Blend(RadiusTooLarge
+1x2 top | round 2.5	ok Chamfer:1000000,Fillet:2500000
+1x2 top | round 2.5, upright	ok Chamfer:1000000,Fillet:2000000,Fillet:2500000
+1x2 top | round 3	ok Chamfer:1000000,Fillet:3000000
+1x2 top | round 3, upright	ok Chamfer:1000000,Fillet:2000000,Fillet:3000000
+even 2 | d19, remove row 0	ok Fillet:2000000,Fillet:3000000
+even 2 | d19, remove row 1	ok Chamfer:2000000,Fillet:2000000
+even 2 | d19, remove row 2	ok Chamfer:2000000,Fillet:3000000
+even 2 | d19, resize 3 to 1	ok Fillet:1000000,Fillet:2000000
+even 2 | d19, resize 3 to 1.5	ok Fillet:1500000,Fillet:2000000
+even 2 | d19, resize 3 to 2.5	ok Chamfer:2000000,Fillet:2000000,Fillet:2500000
+even 2 | round 0.5	ok Chamfer:2000000,Fillet:500000
+even 2 | round 0.5, upright	ok Chamfer:2000000,Fillet:2000000,Fillet:500000
+even 2 | round 1	ok Chamfer:2000000,Fillet:1000000
+even 2 | round 1, upright	ok Chamfer:2000000,Fillet:1000000,Fillet:2000000
+even 2 | round 1, upright, resize to 0.5	ok Chamfer:2000000,Fillet:2000000,Fillet:500000
+even 2 | round 1, upright, resize to 1.5	ok Chamfer:2000000,Fillet:1500000,Fillet:2000000
+even 2 | round 1, upright, resize to 2	ok Chamfer:2000000,Fillet:2000000,Fillet:2000000
+even 2 | round 1, upright, resize to 2.5	ok Chamfer:2000000,Fillet:2000000,Fillet:2500000
+even 2 | round 1, upright, resize to 3	ok Chamfer:2000000,Fillet:2000000,Fillet:3000000
+even 2 | round 1, upright, resize to 5	ok Chamfer:2000000,Fillet:2000000,Fillet:5000000
+even 2 | round 1.5	ok Chamfer:2000000,Fillet:1500000
+even 2 | round 1.5, upright	ok Chamfer:2000000,Fillet:1500000,Fillet:2000000
+even 2 | round 2	ok Chamfer:2000000,Fillet:2000000
+even 2 | round 2, upright	ok Chamfer:2000000,Fillet:2000000,Fillet:2000000
+even 2 | round 2.5	ok Chamfer:2000000,Fillet:2500000
+even 2 | round 2.5, upright	ok Chamfer:2000000,Fillet:2000000,Fillet:2500000
+even 2 | round 3	ok Chamfer:2000000,Fillet:3000000
+even 2 | round 3, upright	ok Chamfer:2000000,Fillet:2000000,Fillet:3000000

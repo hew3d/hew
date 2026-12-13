@@ -8,7 +8,7 @@ import { getFilletSettings, type FilletProfile } from '../filletSettings'
 import { MIN_FILLET_SIZE, chamferFromAngle, clampBlendSegments, customArcSegments, roundRadiusFromSetback, type ProfileShapeJson } from '../filletMath'
 import { cornerMaxSetback, cornerRadiusFromSetback } from '../filletCorner2d'
 import { gripStateIsActive, handlesForSpec, type GripState } from '../filletGrips'
-import type { Amount, SolidTarget, CornerArm, ArmTarget, Sized, Resolved, ArmedStage, EditStage } from './types'
+import type { Amount, SolidTarget, CornerArm, ArmTarget, Pick, Sized, Resolved, ArmedStage, EditStage } from './types'
 import { sizeOf, scaledSized } from './helpers'
 
 /** Turns an amount into a size for the profile, or says why not. */
@@ -136,9 +136,35 @@ export function limitKey(t: SolidTarget, sized: Sized, profile: FilletProfile): 
   return [sized.kind, ratio, shape, settings.corners, settings.segmentsOverride ?? ''].join('|')
 }
 
+/** The spec's `pick`: what the person picked, which the kernel records and
+ *  starts from again when a neighboring blend changes. `follow` edges are
+ *  followed along their smooth runs; `exact` ones are taken as they are. */
+export interface BlendPick {
+  follow?: string[]
+  exact?: string[]
+}
+
+/** The `pick` of `picks`: an exact pick's chain as `exact`; any other's seeds
+ *  as `follow`, or its chain where it has none or is a face pick (a face
+ *  made of facets has loop edges that no seed's run reaches). Each list is
+ *  left out when empty, and the whole where both are. */
+export function blendPickOf(picks: readonly Pick[]): BlendPick | undefined {
+  const follow = new Set<string>()
+  const exact = new Set<string>()
+  for (const p of picks) {
+    if (p.exact) for (const e of p.chain.edges) exact.add(String(e))
+    else for (const e of p.face || p.seeds.length === 0 ? p.chain.edges : p.seeds) follow.add(String(e))
+  }
+  if (follow.size === 0 && exact.size === 0) return undefined
+  return { ...(follow.size > 0 ? { follow: [...follow] } : {}), ...(exact.size > 0 ? { exact: [...exact] } : {}) }
+}
+
 /** What a blend spec reads of its target. */
 export interface SpecTarget {
   edges: readonly bigint[]
+  /** The picks behind `edges`; a `SolidTarget` and every view of it has
+   *  them. */
+  picks?: readonly Pick[]
   frame: { scale: number }
   primaryFace: bigint | null
   anchor: { theta: number; faceA: bigint }
@@ -198,6 +224,8 @@ export function specJson(
     corners: settings.corners,
   }
   if (primary !== null) spec.primary = String(primary)
+  const pick = blendPickOf(target.picks ?? [])
+  if (pick !== undefined) spec.pick = pick
   if (grips !== null && gripStateIsActive(grips)) {
     // Grips are kept in the object's own frame, the sizes in world units:
     // `k` turns world units into the call's, so object units take

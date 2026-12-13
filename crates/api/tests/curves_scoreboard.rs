@@ -908,6 +908,7 @@ fn a_clean_swept_round_reads_its_rails_as_tangent() {
     assert_eq!(seam.len(), 12);
     for r in [0.0005, 0.001, 0.002] {
         let spec = kernel::BlendSpec {
+            pick: None,
             edges: seam.clone(),
             profile: kernel::BlendProfile::Round {
                 radius: r,
@@ -1009,6 +1010,7 @@ fn twisted_boss() -> (kernel::Object, Vec<kernel::ids::EdgeId>) {
 
 fn round_spec(edges: Vec<kernel::ids::EdgeId>, r: f64) -> kernel::BlendSpec {
     kernel::BlendSpec {
+        pick: None,
         edges,
         profile: kernel::BlendProfile::Round {
             radius: r,
@@ -1178,6 +1180,7 @@ fn boss_on_plate(
 fn rounds_read_clean(obj: &kernel::Object, seam: &[kernel::ids::EdgeId], sizes: &[f64]) {
     for &r in sizes {
         let spec = kernel::BlendSpec {
+            pick: None,
             edges: seam.to_vec(),
             profile: kernel::BlendProfile::Round {
                 radius: r,
@@ -1433,6 +1436,7 @@ fn a_profile_other_than_a_round_keeps_its_refusal_past_a_leaning_notch() {
     // corner at (10, -10) mm the catalogue cannot build), with no search.
     let (obj, seam) = boss_on_plate(&NOTCH, 0.85);
     let spec = |profile: kernel::BlendProfile| kernel::BlendSpec {
+        pick: None,
         edges: seam.clone(),
         profile,
         primary: None,
@@ -1827,6 +1831,7 @@ fn wall_fixtures() -> Vec<WallFixture> {
 
 fn round_of(seam: &[kernel::ids::EdgeId], r: f64) -> kernel::BlendSpec {
     kernel::BlendSpec {
+        pick: None,
         edges: seam.to_vec(),
         profile: kernel::BlendProfile::Round {
             radius: r,

@@ -103,6 +103,7 @@ fn profile(kind: Kind, size: f64) -> BlendProfile {
 
 fn spec(edges: Vec<EdgeId>, profile: BlendProfile) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: None,

@@ -146,6 +146,7 @@ export class FilletContext {
     return effectsPreviewText({
       removed: all.flatMap((e) => e.removed),
       converted: all.flatMap((e) => e.converted),
+      extended: all.flatMap((e) => e.extended),
       ownConverted: all.some((e) => e.ownConverted),
     })
   }

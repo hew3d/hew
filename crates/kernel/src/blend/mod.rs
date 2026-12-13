@@ -34,8 +34,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use edit::{
-    BlendFeature, NeighborPushError, blend_feature_scans_for_test, blend_verifications_for_test,
-    locate_work_for_test, same_geometry_for_test,
+    BlendFeature, NeighborPushError, blend_feature_scans_for_test, blend_put_back_forms_for_test,
+    blend_verifications_for_test, locate_work_for_test, same_geometry_for_test,
 };
 pub use error::{BlendError, LimitFeature};
 pub use limit::{limit_attempts_for_test, limit_probes_for_test, limit_searches_for_test};
@@ -59,7 +59,7 @@ pub fn swept_balls_for_test<T>(f: impl FnOnce() -> T) -> (T, swept::StationRecor
 }
 pub use profile::{ProfileSample, bundled};
 pub use query::{PickCandidate, adjacency_builds_for_test, chain_query_work_for_test};
-pub use record::{BlendRecord, LoopEdit, StoredFace, StoredMark, StoredSpec};
+pub use record::{BlendRecord, LoopEdit, StoredFace, StoredMark, StoredPick, StoredSpec};
 
 use crate::ids::{EdgeId, FaceId};
 use crate::tol;
@@ -81,6 +81,33 @@ thread_local! {
     /// Whether an attempt takes the facet planners alone, without the swept
     /// retry (test support: the catalog's own refusal).
     static CATALOG_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a blend with a pick is put back as today, from its recorded
+    /// edges alone (a Push/Pull builds so), rather than by the forms of
+    /// [`Object::put_back_by_pick`].
+    static PICK_FORMS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with every put-back built from its recorded edges, as before
+/// picks were stored: the Push/Pull paths (D9 of the picked-edges design).
+pub(crate) fn without_pick_forms<T>(f: impl FnOnce() -> T) -> T {
+    let before = PICK_FORMS_OFF.with(|c| c.replace(true));
+    let out = f();
+    PICK_FORMS_OFF.with(|c| c.set(before));
+    out
+}
+
+/// Runs `f` with put-backs built by their picks again (a verification
+/// inside a Push/Pull decides "intact" as everywhere else).
+pub(crate) fn with_pick_forms<T>(f: impl FnOnce() -> T) -> T {
+    let before = PICK_FORMS_OFF.with(|c| c.replace(false));
+    let out = f();
+    PICK_FORMS_OFF.with(|c| c.set(before));
+    out
+}
+
+/// Whether a put-back tries the forms of its pick.
+pub(crate) fn pick_forms_on() -> bool {
+    !PICK_FORMS_OFF.with(std::cell::Cell::get)
 }
 
 /// Runs `f` with blends recorded even in a preview (see `RECORD_IN_PREVIEW`).
@@ -143,6 +170,41 @@ pub(crate) fn with_forced_blend_id<T>(id: Option<BlendId>, f: impl FnOnce() -> T
     let out = f();
     FORCED_ID.with(|c| c.set(before));
     out
+}
+
+/// The blends of `before` listed as extended by a command that left
+/// `after` (D7 of the picked-edges design): a blend whose record before
+/// has a pick with `exact` segments, still on `after` (`now`), in neither
+/// `removed` nor `converted`, whose record after holds an edge lying along
+/// none of the edges its record before held.
+pub(crate) fn extended_blends(
+    before: &Object,
+    after: &Object,
+    now: &std::collections::BTreeSet<BlendId>,
+    removed: &[BlendId],
+    converted: &[BlendId],
+) -> Vec<BlendId> {
+    before
+        .blend_records()
+        .iter()
+        .filter(|(id, rec)| {
+            rec.spec.pick.as_ref().is_some_and(|p| !p.exact.is_empty())
+                && now.contains(id)
+                && !removed.contains(id)
+                && !converted.contains(id)
+        })
+        .filter(|(id, rec)| {
+            after.blend_records().get(id).is_some_and(|later| {
+                later.spec.edges.iter().any(|&(p, q)| {
+                    !rec.spec
+                        .edges
+                        .iter()
+                        .any(|&seg| edit::segment_holds(seg, p, q))
+                })
+            })
+        })
+        .map(|(&id, _)| id)
+        .collect()
 }
 
 impl Object {
@@ -253,6 +315,28 @@ pub struct BlendSpec {
     /// Variable radius handles.
     #[serde(default)]
     pub handles: Vec<RadiusHandle>,
+    /// The edges the person picked, split by whether they were picked with
+    /// following on. `None` for a blend with no pick. Ids are valid only
+    /// against the object the spec is applied to, and are read once, where
+    /// the spec first meets that object: the blend's record stores the pick
+    /// as segments ([`StoredPick`]), and a blend put back after a neighbor
+    /// is resized or removed starts again from it, following its `follow`
+    /// edges on the shape it is put back on. Only edges also in `edges`
+    /// count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<BlendPick>,
+}
+
+/// The edges a person picked for one blend: those picked with following on
+/// and those picked exactly. Both lists may be empty.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct BlendPick {
+    /// Edges picked with following on.
+    #[serde(default, with = "crate::ids::serde_ffi_vec")]
+    pub follow: Vec<EdgeId>,
+    /// Edges picked exactly.
+    #[serde(default, with = "crate::ids::serde_ffi_vec")]
+    pub exact: Vec<EdgeId>,
 }
 
 impl BlendSpec {
@@ -359,11 +443,22 @@ pub(crate) struct Sided {
     /// for afresh, whose stops are measured from each chain's start as
     /// built.
     pub ways: Vec<edit::Segment>,
+    /// The pick in segment form, in this object's frame (see
+    /// [`StoredPick`]): made from the caller's spec where it first meets
+    /// its object ([`Sided::fresh`]), read from the record of a blend put
+    /// back, and carried into the record the build makes. Never recomputed.
+    pub pick: Option<StoredPick>,
+    /// Segments of this build whose edges do not propagate along their
+    /// tangent run in a corner re-solve: a pick's `exact` segments, in the
+    /// first form of a put-back ([`Object::put_back_by_pick`]).
+    pub no_follow: Vec<edit::Segment>,
 }
 
 impl From<BlendSpec> for Sided {
     fn from(spec: BlendSpec) -> Sided {
         Sided {
+            no_follow: Vec::new(),
+            pick: None,
             spec,
             sides: Sides::default(),
             keep_off: None,
@@ -387,9 +482,20 @@ impl std::ops::DerefMut for Sided {
 }
 
 impl Sided {
+    /// A caller's `spec` as it first meets `obj`: its pick turned into
+    /// segments of `obj` ([`StoredPick::of`]). The only place
+    /// [`BlendSpec::pick`] is read.
+    pub(crate) fn fresh(obj: &Object, spec: &BlendSpec) -> Sided {
+        let mut out = Sided::from(spec.clone());
+        out.pick = StoredPick::of(obj, spec);
+        out
+    }
+
     /// [`BlendSpec::at_size`], the sides kept.
     pub(crate) fn at_size(&self, size: f64) -> Sided {
         Sided {
+            no_follow: self.no_follow.clone(),
+            pick: self.pick.clone(),
             spec: self.spec.at_size(size),
             sides: self.sides.clone(),
             keep_off: self.keep_off.clone(),
@@ -401,6 +507,8 @@ impl Sided {
     /// `spec` with these sides.
     pub(crate) fn with_spec(&self, spec: BlendSpec) -> Sided {
         Sided {
+            no_follow: Vec::new(),
+            pick: self.pick.clone(),
             spec,
             sides: self.sides.clone(),
             keep_off: self.keep_off.clone(),
@@ -593,9 +701,15 @@ pub struct BlendReport {
     /// after it: faces kept, tags and record gone. Includes the blend the
     /// command resized when it was left plain by its own resize.
     pub converted: Vec<BlendId>,
+    /// Blends picked exactly (in part) that the command grew onto an edge
+    /// lying along none of the edges they had before: their pick could not
+    /// be kept to beside a neighbor. Filled for Fillet, Resize and Remove,
+    /// never by a Push/Pull; never the blend the command made, nor one
+    /// merged under a fresh id.
+    pub extended: Vec<BlendId>,
 }
 
-/// What a blend command did to the blends it did not make: the two lists
+/// What a blend command did to the blends it did not make: the lists
 /// every report and preview of Fillet, Resize, Remove and Push/Pull
 /// carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -604,6 +718,8 @@ pub struct BlendEffects {
     pub removed: Vec<BlendId>,
     /// As [`BlendReport::converted`].
     pub converted: Vec<BlendId>,
+    /// As [`BlendReport::extended`].
+    pub extended: Vec<BlendId>,
 }
 
 /// The largest size that fits and what limits it.
@@ -638,7 +754,7 @@ impl Object {
     /// re-solve, WP08 §4), so the result does not depend on the order the
     /// blends were made in.
     pub fn blend_edges(&self, spec: &BlendSpec) -> Result<(Object, BlendReport), BlendError> {
-        self.blend_edges_sided(&Sided::from(spec.clone()))
+        self.blend_edges_sided(&Sided::fresh(self, spec))
     }
 
     /// [`Object::blend_edges`] with a stored record's sides.
@@ -1296,6 +1412,7 @@ impl Object {
         Ok((
             o2,
             BlendReport {
+                extended: Vec::new(),
                 blends,
                 new_faces,
                 profile: spec.profile.clone(),
@@ -1454,6 +1571,7 @@ impl Object {
         Ok(Ok((
             applied.object,
             BlendReport {
+                extended: Vec::new(),
                 blends: vec![planned.blend],
                 new_faces,
                 profile: spec.profile.clone(),
@@ -1657,6 +1775,7 @@ mod tests {
 
     fn round(edges: Vec<EdgeId>) -> BlendSpec {
         BlendSpec {
+            pick: None,
             edges,
             profile: BlendProfile::Round {
                 radius: 0.01,

@@ -23,6 +23,7 @@ pub const REF_FEATURE: &str = "format-probe-ref";
 
 /// The released entries, then the probe entries, in ascending name order.
 pub static FEATURES: &[FeatureDef] = &[
+    crate::carry::BLEND_PICKS,
     crate::carry::BLEND_SIDES,
     // `approx` (D7): a `tied` feature that a build ignoring it draws
     // differently.

@@ -3378,6 +3378,7 @@ fn a_carried_block_survives_a_drifting_session_close() {
         flip,
         side: 0,
         logical: false,
+        picked: 0,
     };
     let ops = vec![
         Op::AddGuide {
@@ -4501,6 +4502,7 @@ fn undoing_a_mirrored_session_close_brings_back_the_blend_records() {
         flip: false,
         side: 0,
         logical: false,
+        picked: 0,
     };
     blend_ops::apply_uneven_chamfer(&mut doc, member, &chamfer).expect("chamfer");
     let inside = saved_blend_sides(&doc);
@@ -4544,6 +4546,7 @@ fn mirrored_session_chamfer_survives_the_close_round_trip() {
                 flip: false,
                 side: 0,
                 logical: false,
+                picked: 0,
             },
         },
     ];
@@ -4568,6 +4571,7 @@ fn a_component_edit_close_leaves_the_seed_drawing_unmoved_through_undo() {
                 flip: false,
                 side: 0,
                 logical: false,
+                picked: 0,
             },
         },
         Op::Line3D {

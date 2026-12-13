@@ -53,6 +53,7 @@ fn fillet(doc: &mut Document, o: ObjectId) {
     doc.blend_edges(
         o,
         &BlendSpec {
+            pick: None,
             edges: vec![e],
             profile: BlendProfile::Round {
                 radius: 0.1,

@@ -2417,6 +2417,8 @@ export interface SolidChamferResult {
   blend_ids?: number[]
   /** ids of blends the command left as plain geometry, a resized blend that its own resize left plain included */
   converted_blends?: number[]
+  /** ids of blends the command grew past an exact pick onto an edge they did not have before (empty when none) */
+  extended_blends?: number[]
   /** new blend faces */
   faces?: number
   object_id?: string
@@ -2541,6 +2543,8 @@ export interface SolidFilletResult {
   blend_ids?: number[]
   /** ids of blends the command left as plain geometry, a resized blend that its own resize left plain included */
   converted_blends?: number[]
+  /** ids of blends the command grew past an exact pick onto an edge they did not have before (empty when none) */
+  extended_blends?: number[]
   /** new blend faces */
   faces?: number
   object_id?: string
@@ -2816,6 +2820,8 @@ export interface SolidRemoveBlendParams {
 export interface SolidRemoveBlendResult {
   /** ids of blends the removal left as plain geometry */
   converted_blends?: number[]
+  /** ids of blends the removal grew past an exact pick onto an edge they did not have before */
+  extended_blends?: number[]
   object_id: string
   /** ids of other blends the removal took with it */
   removed_blends?: number[]
@@ -2858,6 +2864,8 @@ export interface SolidResizeBlendResult {
   blend_ids?: number[]
   /** ids of blends the command left as plain geometry, a resized blend that its own resize left plain included */
   converted_blends?: number[]
+  /** ids of blends the command grew past an exact pick onto an edge they did not have before (empty when none) */
+  extended_blends?: number[]
   /** new blend faces */
   faces?: number
   object_id?: string

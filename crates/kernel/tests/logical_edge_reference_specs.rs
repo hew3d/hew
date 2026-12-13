@@ -536,6 +536,7 @@ fn ref_logical_face_loop_edges(obj: &Object, logical: &[FaceId], near: Point3) -
 
 fn round(edges: Vec<EdgeId>, r: f64, n: u32) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Round {
             radius: r,

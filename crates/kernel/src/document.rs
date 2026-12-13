@@ -33,6 +33,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
+#[cfg(test)]
+mod blend_picks_tests;
 mod cells;
 mod change_sets;
 mod clipboard;
@@ -8059,7 +8061,14 @@ impl Document {
                 doc.carry = std::sync::Arc::new(table);
                 doc.take_load_fingerprints();
                 doc.validate_carried()?;
-                doc.adopt_blend_sides();
+                let picks = doc.adopt_blend_picks();
+                let sides = doc.adopt_blend_sides();
+                // An empty table keeps the file's declarations: a save that
+                // writes the data again writes the declaration as the file
+                // had it. The rows that are left are fingerprinted again.
+                if (picks || sides) && !doc.carry.is_empty() {
+                    doc.take_load_fingerprints();
+                }
             }
         }
 
@@ -8070,11 +8079,31 @@ impl Document {
     /// Moves the blend sides that passed their check out of the carried
     /// data and into the records of the objects that own them: this build
     /// reads the `blend-sides` feature, so the records own it and a save
-    /// writes it from them. The rows that are left are fingerprinted again.
-    fn adopt_blend_sides(&mut self) {
+    /// writes it from them. Whether anything was taken.
+    fn adopt_blend_sides(&mut self) -> bool {
         let taken = crate::carry::CarryTable::take_blend_sides(self.carry_mut());
+        self.adopt_into_records(taken, |r, a| r.spec.sides = Some(a))
+    }
+
+    /// Moves the blend picks that passed their check out of the carried
+    /// data and into the records of the objects that own them, as
+    /// [`Document::adopt_blend_sides`] does for the sides. Whether anything
+    /// was taken.
+    fn adopt_blend_picks(&mut self) -> bool {
+        let taken = crate::carry::CarryTable::take_blend_picks(self.carry_mut());
+        self.adopt_into_records(taken, |r, p| r.spec.pick = Some(p))
+    }
+
+    /// Gives each record named in `taken` (by object `sid`, then record id)
+    /// its value through `set`. A record id the object no longer has is
+    /// passed over.
+    fn adopt_into_records<T>(
+        &mut self,
+        taken: Vec<(u64, Vec<(u32, T)>)>,
+        set: impl Fn(&mut crate::blend::BlendRecord, T),
+    ) -> bool {
         if taken.is_empty() {
-            return;
+            return false;
         }
         let objects = crate::carry::SidObjects::of(self);
         for (sid, list) in taken {
@@ -8085,18 +8114,14 @@ impl Document {
                 continue;
             };
             let mut records = rec.object.blend_records().clone();
-            for (id, a) in list {
+            for (id, v) in list {
                 if let Some(r) = records.get_mut(&crate::topo::BlendId(id)) {
-                    r.spec.sides = Some(a);
+                    set(r, v);
                 }
             }
             rec.object.set_blend_records(records);
         }
-        // An empty table keeps the file's declarations: a save that writes
-        // the sides again writes the declaration as the file had it.
-        if !self.carry.is_empty() {
-            self.take_load_fingerprints();
-        }
+        true
     }
 
     /// One imported scene (`ImportSceneRecipe`): a `Scene` whose captured

@@ -4033,7 +4033,8 @@ pub(crate) struct BlendRecordDto {
 /// A blend's spec with its edges as segments.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct StoredSpecDto {
-    /// Each picked edge's two ends.
+    /// Each edge the blend was built on, as its two ends (the edges a
+    /// person picked are `objects[].blend_picks`, when they differ).
     pub edges: Vec<[[f64; 3]; 2]>,
     /// The cross-section, as the Hew API spells it.
     pub profile: crate::blend::BlendProfile,
@@ -4639,6 +4640,8 @@ pub(crate) fn blend_records_from_dtos(
         let rec = BlendRecord {
             seq: dto.seq,
             spec: StoredSpec {
+                // Read from `objects[].blend_picks` once the model is built.
+                pick: None,
                 edges: dto
                     .spec
                     .edges

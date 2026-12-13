@@ -67,6 +67,7 @@ fn edge_through(obj: &Object, at: Click) -> EdgeId {
 
 fn spec(edges: Vec<EdgeId>, radius: f64) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Round {
             radius,

@@ -540,6 +540,7 @@ fn a_fillet_or_chamfer_of_an_edge_through_the_pinch_holds() {
                 let spec = BlendSpec {
                     edges: vec![edge],
                     profile,
+                    pick: None,
                     primary: None,
                     corners: CornerStyle::Default,
                     stops: None,

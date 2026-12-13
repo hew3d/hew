@@ -1886,6 +1886,7 @@ pub struct BlendReportJs {
     size: f64,
     removed: Vec<u32>,
     converted: Vec<u32>,
+    extended: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -1914,6 +1915,13 @@ impl BlendReportJs {
         self.converted.clone()
     }
     // --- end removed and converted blends ---
+    // --- extended blends (additive, awaiting approval) ---
+    /// Ids of the blends the command grew past an exact pick onto an edge
+    /// they did not have before.
+    pub fn extended_blends(&self) -> Vec<u32> {
+        self.extended.clone()
+    }
+    // --- end extended blends ---
 }
 
 /// What a Remove did to the other blends.
@@ -1922,6 +1930,7 @@ impl BlendReportJs {
 pub struct BlendEffectsJs {
     removed: Vec<u32>,
     converted: Vec<u32>,
+    extended: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -1936,12 +1945,20 @@ impl BlendEffectsJs {
         self.converted.clone()
     }
     // --- end removed and converted blends ---
+    // --- extended blends (additive, awaiting approval) ---
+    /// Ids of the blends the command grew past an exact pick onto an edge
+    /// they did not have before.
+    pub fn extended_blends(&self) -> Vec<u32> {
+        self.extended.clone()
+    }
+    // --- end extended blends ---
 }
 
 fn effects_js(e: &kernel::BlendEffects) -> BlendEffectsJs {
     BlendEffectsJs {
         removed: e.removed.iter().map(|b| b.0).collect(),
         converted: e.converted.iter().map(|b| b.0).collect(),
+        extended: e.extended.iter().map(|b| b.0).collect(),
     }
 }
 
@@ -1957,6 +1974,7 @@ pub struct BlendPreviewJs {
     corners: u32,
     removed: Vec<u32>,
     converted: Vec<u32>,
+    extended: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -2014,6 +2032,13 @@ impl BlendPreviewJs {
         self.converted.clone()
     }
     // --- end removed and converted blends ---
+    // --- extended blends (additive, awaiting approval) ---
+    /// Ids of the blends the command grew past an exact pick onto an edge
+    /// they did not have before.
+    pub fn extended_blends(&self) -> Vec<u32> {
+        self.extended.clone()
+    }
+    // --- end extended blends ---
 }
 
 /// The ordinary-case shape every blend preview shares.
@@ -2080,6 +2105,7 @@ fn blend_preview_js(
         corners,
         removed: preview.removed.iter().map(|b| b.0).collect(),
         converted: preview.converted.iter().map(|b| b.0).collect(),
+        extended: preview.extended.iter().map(|b| b.0).collect(),
     })
 }
 
@@ -2107,6 +2133,7 @@ fn report_js(report: &kernel::BlendReport, world_scale: f64) -> BlendReportJs {
         size: report.profile.size().map_or(f64::NAN, |v| v * world_scale),
         removed: report.removed.iter().map(|b| b.0).collect(),
         converted: report.converted.iter().map(|b| b.0).collect(),
+        extended: report.extended.iter().map(|b| b.0).collect(),
     }
 }
 
@@ -3008,6 +3035,7 @@ pub fn render_profile_thumbnail(shape_json: &str, px: u32) -> Result<Vec<u8>, Ap
     // the picture; the view scales with it.
     let s = (3.5 / shape.b.max(1e-6)).min(1.0);
     let spec = kernel::BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile: kernel::BlendProfile::Custom {
             shape,

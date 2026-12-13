@@ -10,6 +10,7 @@ use kernel::{BlendError, BlendProfile, BlendSpec, CornerStyle, EdgeId, Object, P
 
 fn chamfer(edges: Vec<EdgeId>, d: f64) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Chamfer {
             setback_a: d,

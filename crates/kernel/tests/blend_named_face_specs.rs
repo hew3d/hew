@@ -87,6 +87,7 @@ fn fault(named: Named) -> Option<String> {
         Named::Facet(i) => rim_edge(obj, i).1,
     };
     let spec = BlendSpec {
+        pick: None,
         edges: (0..N).map(|i| rim_edge(obj, i).0).collect(),
         profile: BlendProfile::Chamfer {
             setback_a: NEAR,

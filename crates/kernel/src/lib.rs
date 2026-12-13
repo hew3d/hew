@@ -75,13 +75,13 @@ pub use attr::{AttrDict, AttrValue, AttrValueError};
 pub use axes::{AxesFrame, AxesFrameError};
 pub use blend::{BallAt, Bridge, StationRecord};
 pub use blend::{
-    BlendEffects, BlendError, BlendFeature, BlendLimit, BlendProfile, BlendReport, BlendSpec,
-    BlendStops, Convexity, CornerStyle, LimitFeature, NeighborPushError, PickCandidate,
+    BlendEffects, BlendError, BlendFeature, BlendLimit, BlendPick, BlendProfile, BlendReport,
+    BlendSpec, BlendStops, Convexity, CornerStyle, LimitFeature, NeighborPushError, PickCandidate,
     ProfileSample, ProfileSeg, ProfileShape, RadiusHandle, adjacency_builds_for_test,
-    blend_feature_scans_for_test, blend_verifications_for_test, bundled as bundled_profiles,
-    chain_query_work_for_test, limit_attempts_for_test, limit_probes_for_test,
-    limit_searches_for_test, locate_work_for_test, same_geometry_for_test, swept_balls_for_test,
-    swept_rail_check_for_test,
+    blend_feature_scans_for_test, blend_put_back_forms_for_test, blend_verifications_for_test,
+    bundled as bundled_profiles, chain_query_work_for_test, limit_attempts_for_test,
+    limit_probes_for_test, limit_searches_for_test, locate_work_for_test, same_geometry_for_test,
+    swept_balls_for_test, swept_rail_check_for_test,
 };
 pub use camera::{CameraProjection, CameraState};
 pub use changes::{

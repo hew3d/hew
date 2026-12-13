@@ -25,6 +25,7 @@ fn chamfer(s: f64) -> BlendProfile {
 
 fn spec(edges: Vec<EdgeId>, profile: BlendProfile, corners: CornerStyle) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: None,

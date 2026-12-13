@@ -19,9 +19,11 @@ declare global {
  * keyboard events on a 100 x 60 x 40 mm box drawn with the Rectangle and
  * Push/Pull tools.
  *
- *  - removed chamfer: chamfer 1,2 on the back top edge, round 3 on the top-right edge,
- *    round 2 on the back-left upright; then round 3 is resized to 1 by
- *    dragging its handle. The chamfer no longer fits. While the drag is up
+ *  - removed chamfer: the legacy file chamfer_and_two_rounds.hew (saved before
+ *    picks were recorded, so no blend has a pick): chamfer 1,2 on the back top
+ *    edge, round 3 on the top-right edge, round 2 on the back-left upright;
+ *    then round 3 is resized to 1 by dragging its handle. The chamfer no
+ *    longer fits. While the drag is up
  *    the text beside the cursor says so; after the release a notice says
  *    so; Undo brings three intact fillets back.
  *  - own blend plain: chamfer 3,9 on the front top edge, round 2 on the left top edge,
@@ -159,20 +161,20 @@ test('Fillet: resizing round 3 to 1 says it also removes the chamfer, notes it a
   page,
 }, info) => {
   test.setTimeout(180_000)
-  const id = await drawBox(page)
-
-  // The removed-chamfer history. Back top edge first: a chamfer 1,2 (Alt swaps to it).
+  // The removed-chamfer history, as a file saved before picks were recorded:
+  // its chamfer on the back top edge has no pick, so resizing round 3 still
+  // removes it. A history built in the app now records the pick and keeps
+  // the chamfer (fillet-picked-edges.spec.ts, playtest line 1).
+  await page.goto('/')
+  await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 60_000 })
+  await page.evaluate(() => window.__hew_test!.setLengthUnit('mm'))
+  const bytes = Array.from(
+    readFileSync(resolve(process.cwd(), '../crates/kernel/tests/golden/blend_records_sides/chamfer_and_two_rounds.hew')),
+  )
+  await page.evaluate((b) => window.__hew_test!.load(b), bytes)
+  await settleFrame(page)
   await page.keyboard.press('Shift+F')
-  await page.keyboard.press('Alt')
-  await look(page, m(50, 170, 130), m(50, 40, 35), 40)
-  await blend(page, m(50, 59.6, 40), '1,2')
-  await page.keyboard.press('Alt') // back to Round
-  // The top-right edge: round 3.
-  await look(page, m(190, 30, 120), m(90, 30, 35), 40)
-  await blend(page, m(99.6, 30, 40), '3')
-  // The back-left upright: round 2.
-  await look(page, m(-80, 150, 80), m(0, 50, 25), 40)
-  await blend(page, m(0.3, 59.7, 20), '2')
+  const [id] = await page.evaluate(() => window.__hew_test!.getObjectIds())
   const built = await blends(page, id)
   expect(built).toHaveLength(3)
   expect(built.every((b) => b.endsWith(' intact')), built.join(', ')).toBe(true)

@@ -17,6 +17,7 @@ use kernel::{
 
 fn spec(edges: Vec<kernel::EdgeId>, profile: BlendProfile) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: None,

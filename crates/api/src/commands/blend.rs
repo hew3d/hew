@@ -17,8 +17,8 @@ use crate::locate;
 use crate::refusal::Refusal;
 use kernel::trig;
 use kernel::{
-    BlendProfile, BlendSpec, BlendStops, CornerProfile, CornerStyle, EdgeId, EntityRef, ObjectId,
-    ProfileShape, RadiusHandle,
+    BlendPick, BlendProfile, BlendSpec, BlendStops, CornerProfile, CornerStyle, EdgeId, EntityRef,
+    ObjectId, ProfileShape, RadiusHandle,
 };
 use serde_json::{Value, json};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -133,6 +133,23 @@ fn expand_by(
         }
     }
     Ok(out)
+}
+
+/// The pick a fillet or chamfer sends for its located edges, as they stand
+/// before `expand_edges`: followed for `"tangent"` (or absent), exact for
+/// `"none"`.
+fn pick_of(located: &[EdgeId], propagate: bool) -> BlendPick {
+    if propagate {
+        BlendPick {
+            follow: located.to_vec(),
+            exact: Vec::new(),
+        }
+    } else {
+        BlendPick {
+            follow: Vec::new(),
+            exact: located.to_vec(),
+        }
+    }
 }
 
 /// The located edges expanded to the whole chain a click on each picks,
@@ -351,6 +368,7 @@ fn blend_result(ctx: &Ctx, object: ObjectId, report: &kernel::BlendReport) -> Va
         "blend_ids": report.blends.iter().map(|b| b.0).collect::<Vec<_>>(),
         "removed_blends": report.removed.iter().map(|b| b.0).collect::<Vec<_>>(),
         "converted_blends": report.converted.iter().map(|b| b.0).collect::<Vec<_>>(),
+        "extended_blends": report.extended.iter().map(|b| b.0).collect::<Vec<_>>(),
         "faces": report.new_faces.len(),
         "size": report.profile.size(),
     })
@@ -484,6 +502,7 @@ fn fillet(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         .ok_or_else(|| CmdError::Params("fillet needs edges or corner".into()))?;
     let propagate = propagate_flag(p.propagate.as_deref())?;
     let (object, located) = locate::resolve_edge_set(ctx, locators)?;
+    let pick = pick_of(&located, propagate);
     let edges = expand_edges(ctx, object, &located, propagate)?;
     let theta = first_dihedral(ctx, object, &edges);
     let corners = corner_style("fillet", p.corners.as_deref())?;
@@ -491,6 +510,7 @@ fn fillet(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let handles = handles_of(&p.handles)?;
 
     let mut spec = BlendSpec {
+        pick: Some(pick),
         edges,
         profile: BlendProfile::Bullnose { segments: 12 },
         primary: None,
@@ -583,6 +603,7 @@ fn chamfer(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         .ok_or_else(|| CmdError::Params("chamfer needs edges or corner".into()))?;
     let propagate = propagate_flag(p.propagate.as_deref())?;
     let (object, located) = locate::resolve_edge_set(ctx, locators)?;
+    let pick = pick_of(&located, propagate);
     let edges = expand_edges(ctx, object, &located, propagate)?;
     let theta = first_dihedral(ctx, object, &edges);
     let (setback_a, setback_b) = match (p.distance, p.distances, p.angle) {
@@ -618,6 +639,7 @@ fn chamfer(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         }
     };
     let mut spec = BlendSpec {
+        pick: Some(pick),
         edges,
         profile: BlendProfile::Chamfer {
             setback_a,
@@ -735,5 +757,6 @@ fn remove_blend(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         "object_id": public_id_of(ctx, EntityRef::Object(object)),
         "removed_blends": effects.removed.iter().map(|b| b.0).collect::<Vec<_>>(),
         "converted_blends": effects.converted.iter().map(|b| b.0).collect::<Vec<_>>(),
+        "extended_blends": effects.extended.iter().map(|b| b.0).collect::<Vec<_>>(),
     }))
 }

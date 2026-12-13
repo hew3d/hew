@@ -40,6 +40,7 @@ fn upright(obj: &Object) -> EdgeId {
 
 fn chamfer(a: f64, b: f64) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges: Vec::new(),
         profile: BlendProfile::Chamfer {
             setback_a: a,

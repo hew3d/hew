@@ -576,6 +576,7 @@ fn a_blend_from_a_preview_build_can_be_resized_and_removed_in_this_build() {
     doc.blend_edges(
         object,
         &kernel::BlendSpec {
+            pick: None,
             edges: vec![edge],
             profile: kernel::BlendProfile::Round {
                 radius: 0.1,

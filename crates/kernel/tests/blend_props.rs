@@ -11,6 +11,7 @@ use proptest::prelude::*;
 
 fn round(edges: Vec<EdgeId>, radius: f64, segments: u32) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Round { radius, segments },
         primary: None,
@@ -196,7 +197,7 @@ proptest! {
         } else {
             BlendProfile::Round { radius: r, segments: n }
         };
-        let s = BlendSpec { edges, profile, primary: None, corners: CornerStyle::Default, stops: None, handles: Vec::new() };
+        let s = BlendSpec { pick: None, edges, profile, primary: None, corners: CornerStyle::Default, stops: None, handles: Vec::new() };
         if let Ok((blended, report)) = obj.blend_edges(&s) {
             let mut cur = blended;
             for &id in report.blends.iter().rev() {

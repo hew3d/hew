@@ -61,6 +61,7 @@ fn round_edge_through(doc: &mut Document, o: ObjectId, at: Point3) {
         })
         .unwrap_or_else(|| panic!("no edge through {at:?}"));
     let spec = BlendSpec {
+        pick: None,
         edges: obj.picked_edge(edge, false),
         profile: BlendProfile::Round {
             radius: 5.0 * MM,

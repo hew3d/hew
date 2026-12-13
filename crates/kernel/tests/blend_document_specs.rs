@@ -34,6 +34,7 @@ fn front_top(doc: &Document, o: ObjectId) -> EdgeId {
 
 fn round(radius: f64) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges: Vec::new(),
         profile: BlendProfile::Round {
             radius,

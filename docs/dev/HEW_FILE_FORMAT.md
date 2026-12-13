@@ -603,8 +603,8 @@ by itself make the file 34.
 
 Hew 1.5.1 defines no feature of its own, so it writes container 34 only
 when it saves a file that arrived with data from a newer Hew. The first
-defined feature is `blend-sides`, from Hew 1.6.0 (Defined features,
-below).
+defined features are `blend-picks` and `blend-sides`, both from Hew
+1.6.0 (Defined features, below).
 
 #### The order of a reader's checks
 
@@ -758,6 +758,7 @@ data. Saving to `.skp` and every export write none of it.
 
 | Name | `since` | `rule` | `approx` | Claims |
 |---|---|---|---|---|
+| `blend-picks` | `1.6.0` | `tied` | false | `objects.blend_picks` |
 | `blend-sides` | `1.6.0` | `tied` | false | `objects.blend_sides` |
 
 `blend-sides` records which face each edge of an asymmetric chamfer or a
@@ -769,9 +770,24 @@ it is container 34 with `needs_hew` `"1.5.1"` and this declaration:
                                "claims": ["objects.blend_sides"] } }
 ```
 
-Hew 1.5.1 keeps the key while the object is unchanged and drops it when
-the object is edited; the file then reads as one written without it. Hew
-1.5.0 and older refuse the container.
+`blend-picks` records which edges of a fillet or chamfer were picked,
+and whether each was followed along tangent edges (§4.3, `blend_picks`).
+A file that holds it is container 34 with `needs_hew` `"1.5.1"` too,
+whether or not it holds sides, and declares:
+
+```json
+"features": { "blend-picks": { "since": "1.6.0", "rule": "tied",
+                               "claims": ["objects.blend_picks"] } }
+```
+
+A file that holds both declares both, `blend-picks` first.
+
+A build that knows the container but not the feature keeps the key
+while the object is unchanged and drops it when the object is edited;
+the file then reads as one written without it. For `blend-sides` that
+is Hew 1.5.1. For `blend-picks` it is Hew 1.5.1, 1.5.2 and the 1.6.0
+pre-releases that came before it. Hew 1.5.0 and older refuse the
+container.
 
 #### Data no feature claims
 
@@ -1408,7 +1424,7 @@ geometry buffer (§3.1), what that blend replaced, ascending `id`:
 { "id": 1,                 // the blend id the faces carry
   "seq": 0,                // the order the object's blends were made in
   "spec": {                // the blend as it was asked for
-    "edges": [ [[0,0,1],[1,0,1]] ],     // each picked edge's two ends
+    "edges": [ [[0,0,1],[1,0,1]] ],     // the two ends of each edge it was built on
     "profile": { "kind": "round", "radius": 0.1, "segments": 6 },
                                         // as hew.solid.fillet spells it:
                                         // round | chamfer | cove | bullnose | custom
@@ -1489,10 +1505,73 @@ MUST be at most 2^30, a `primary` normal MUST be unit length (within
 anything else with a typed error (reject-not-repair). A record for an id
 no face carries is dropped on save, and one in a file is dropped on load.
 
+**`blend_picks`** (container 34, feature `blend-picks`, optional, omitted
+when no record has a pick to write) follows `blends` and says, for a
+blend, which edges were picked and how, ascending `id`:
+
+```jsonc
+"blend_picks": [ { "id": 3,
+                   "f": [ [[0,0,1],[1,0,1]] ],     // picked, following tangent edges
+                   "x": [ [[1,0,1],[1,1,1]] ] } ]  // picked exactly, no following
+```
+
+An entry has `id` and one or both of `f` and `x`, and no other member.
+`f` lists the edges a rebuild follows along their tangent runs: a plain
+click in the app, `"propagate": "tangent"` or no `propagate` in the API,
+where the blend was built on the whole run. `x` lists the edges a
+rebuild takes as they are. That is a Ctrl/Cmd-click or
+`"propagate": "none"`, and also a followed pick whose blend was built
+on part of its run because the size did not fit the rest: the edges of
+that run the blend was built on are listed in `x`, and the clicked edge
+is not in `f`. A list that would be empty is not written. Each segment is the two ends of an
+edge, in meters in the object's frame like `spec.edges`; the order of
+the two ends means nothing.
+
+`spec.edges` is where the blend is. The pick is what was asked for, and
+the two differ whenever the blend followed a tangent run, wrapped beside
+a neighbor, or was grown by a rebuild. A writer rebuilds a blend from
+its pick: it locates each segment's edge on the solid as it then stands,
+follows the `f` edges along their tangent runs again, and leaves the `x`
+edges as they are. Where that does not build, it rebuilds from
+`spec.edges`. It also rebuilds from `spec.edges`, and leaves the pick
+as it is, for a blend with `stops` or `handles` and whenever a
+Push/Pull puts a blend back. So there is no tie between the number of
+segments and the number of `spec.edges`, and a segment need not match
+any of them. A
+segment that locates no edge at a rebuild is skipped and stays in the
+pick.
+
+A record gets an entry when a face carries its id, it has a pick, and
+the pick is not redundant. A pick is redundant when `x` is empty and `f`
+is the same set of segments as `spec.edges`, in either end order, within
+1e-9 m, repeats ignored. A record with no entry reads as every older
+file's records do: each edge in `spec.edges` counts as picked with
+following on. A redundant pick and no pick rebuild alike, which is why
+the first is not written. Unlike `blend_sides`, the profile plays no
+part.
+
+Ids MUST ascend strictly, each MUST name a record of the same object
+that is present in `blends`, an entry MUST have `f` or `x`, a list that
+is present MUST be non-empty, and each segment MUST be two points of
+three numbers. A `blend_picks` that breaks any of these, or holds a
+member not named here, is not an error and is not partly used. The
+reader sets the whole key aside as data it could not use, exactly as for
+`blend_sides` below: it stays with the object, the reader reports it,
+and it is written back until the user discards it. The object's records
+read with no pick. When the writer holds picks of its own for that
+object, a save writes its list under the key and the set-aside one is
+not written again.
+
+A reader that knows the feature moves a valid key into the records at
+load, and the records own the picks from then on: an edit to the object
+does not drop them, a transform of the object moves them with it, and
+a reflection drops the record and its pick together.
+Library items use the same writer and reader.
+
 **`blend_sides`** (container 34, feature `blend-sides`, optional, omitted
-when empty) follows `blends` and says, for each blend whose profile is
-not its own mirror image, which face every picked edge treats as side A,
-ascending `id`:
+when empty) follows `blends`, and `blend_picks` when the object has one,
+and says, for each blend whose profile is not its own mirror image,
+which face every edge of the blend treats as side A, ascending `id`:
 
 ```jsonc
 "blend_sides": [ { "id": 3, "a": [1, 0, 1] } ]

@@ -59,6 +59,7 @@ fn a_convex_swept_chamfer_ends_its_setback_along_the_end_face_edge() {
     let edges: Vec<EdgeId> = chains.iter().flatten().copied().collect();
     let (after, _) = obj
         .blend_edges(&BlendSpec {
+            pick: None,
             edges,
             profile: BlendProfile::Chamfer {
                 setback_a: D,

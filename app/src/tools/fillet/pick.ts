@@ -296,6 +296,8 @@ export class PickStage {
       frame: h.frame,
       chain: h.chain,
       seeds: seedsOfHover(this.c.wasmScene, h, this.c.ctrlHeld),
+      exact: h.kind === 'edge' && this.c.ctrlHeld,
+      face: h.kind === 'face',
       hitFace: h.kind === 'edge' ? h.hitFace : h.face,
       point: h.point,
     }
@@ -339,7 +341,7 @@ export class PickStage {
         }
       }
       const t = this.buildSolidTarget(
-        chains.map((chain) => ({ object, frame, chain, seeds: [], hitFace: null, point: [0, 0, 0] as V3 })),
+        chains.map((chain) => ({ object, frame, chain, seeds: [], exact: false, face: false, hitFace: null, point: [0, 0, 0] as V3 })),
       )
       if (t !== null) targets.push(t)
     }

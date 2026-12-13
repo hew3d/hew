@@ -179,7 +179,10 @@ command after the first on the sketch the first one made:
 This transaction draws a 0.4 by 0.2 m plate with 0.04 m rounded corners,
 extrudes it 0.05 m, and rounds the top rim with a 0.01 m fillet. The
 fillet's edge is the whole rim of the top face, named by a face locator;
-the corner arcs and the straight runs are rounded as one chain.
+the corner arcs and the straight runs are rounded as one chain. The
+fillet records the edges the locator named, and whether `propagate` let
+it follow them, so a later command that rebuilds the fillet starts from
+the same edges.
 
 ```json
 {"jsonrpc": "2.0", "id": 3, "method": "hew.doc.transact",
@@ -225,8 +228,15 @@ closing arc answers with the one `region_id` that `extrude` takes. The
 fillet's result names the new blend and its size:
 
 ```json
-{"blend_ids": [1], "faces": 312, "object_id": "obj_1", "size": 0.01}
+{"blend_ids": [1], "converted_blends": [], "extended_blends": [],
+ "faces": 312, "object_id": "obj_1", "removed_blends": [], "size": 0.01}
 ```
+
+The three empty lists name other blends the command changed while
+rebuilding a shared corner: `removed_blends` it took off,
+`converted_blends` it left as plain geometry, and `extended_blends` it
+grew onto a further edge although they were made with
+`"propagate": "none"`.
 
 ## Every request is JSON-RPC 2.0
 

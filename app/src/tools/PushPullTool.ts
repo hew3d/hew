@@ -966,7 +966,7 @@ export class PushPullTool implements Tool {
       const local = this._localDistance(target.instance, distance)
       const preview = this.wasmScene.push_pull_blend_preview(target.objectHandle, target.faceHandle, local)
       try {
-        const e = effectsOf(preview.removed_blends(), preview.converted_blends(), null)
+        const e = effectsOf(preview.removed_blends(), preview.converted_blends(), [], null)
         return e.removed.length === 0 && e.converted.length === 0 ? null : e
       } finally {
         preview.free()
@@ -1894,7 +1894,7 @@ export class PushPullTool implements Tool {
           } else {
             this.onCommit(target.objectHandle)
           }
-          const effects = effectsOf(report.removed_blends(), report.converted_blends(), null)
+          const effects = effectsOf(report.removed_blends(), report.converted_blends(), [], null)
           const notice = effectsNoticeText(effects)
           if (notice !== null) this.onToast(notice)
         } finally {

@@ -382,6 +382,7 @@ fn crease_on_a_blends_soft_joint_refused() {
     doc.blend_edges(
         o,
         &kernel::BlendSpec {
+            pick: None,
             edges,
             profile: kernel::BlendProfile::Round {
                 radius: 0.1,

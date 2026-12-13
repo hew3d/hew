@@ -3205,7 +3205,7 @@ fn d28_the_probes_cover_the_claim_forms_and_rule_cells() {
         .iter()
         .partition(|d| d.name.starts_with("format-probe"));
     let released: Vec<_> = released.iter().map(|d| d.name).collect();
-    assert_eq!(released, ["blend-sides"]);
+    assert_eq!(released, ["blend-picks", "blend-sides"]);
     let claims: Vec<&str> = defs.iter().flat_map(|d| d.claims.iter().copied()).collect();
     let any = |f: &dyn Fn(&str) -> bool| claims.iter().any(|c| f(c));
     assert!(any(&|c| c.starts_with("objects.")), "entry key");

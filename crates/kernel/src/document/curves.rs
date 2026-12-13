@@ -339,6 +339,9 @@ pub struct BlendPreview {
     /// The blends the commit would leave plain (as
     /// [`BlendReport::converted`]).
     pub converted: Vec<crate::topo::BlendId>,
+    /// The blends the commit would grow by following (as
+    /// [`BlendReport::extended`]); always empty for a Push/Pull.
+    pub extended: Vec<crate::topo::BlendId>,
 }
 
 /// What is remembered of one object's blends: the object, the stamp of its
@@ -574,6 +577,7 @@ impl Document {
                     Ok((after, report, effects))
                 })
                 .map(|(after, report, effects)| BlendPreview {
+                    extended: effects.extended,
                     after,
                     new_faces: report.new_faces,
                     replaced: obj
@@ -685,6 +689,7 @@ impl Document {
             .map(|(fid, _)| fid)
             .collect();
         Ok(BlendPreview {
+            extended: Vec::new(),
             after,
             new_faces,
             replaced,
@@ -962,6 +967,7 @@ impl Document {
             info!(target: "kernel::op", op = "push_pull_near_blend", removed = %ids.join(","), converted = "");
         }
         crate::blend::BlendEffects {
+            extended: Vec::new(),
             removed,
             converted: Vec::new(),
         }
@@ -1104,7 +1110,7 @@ impl Document {
         let obj = &self.objects[object].object;
         let preview = |s: &BlendSpec, clamped: Option<BlendLimit>| {
             crate::blend::with_records(|| {
-                obj.blend_preview_resolved(&crate::blend::Sided::from(s.clone()))
+                obj.blend_preview_resolved(&crate::blend::Sided::fresh(obj, s))
             })
             .and_then(|(mut after, report, replaced)| {
                 // The commit's own judgment of which blends stay
@@ -1120,6 +1126,7 @@ impl Document {
                 Ok((after, report, replaced, effects))
             })
             .map(|(after, report, replaced, effects)| BlendPreview {
+                extended: effects.extended,
                 after,
                 new_faces: report.new_faces,
                 replaced,
@@ -1284,8 +1291,12 @@ impl Document {
             r.blends.retain(|b| present.contains(b));
             r.removed.clone_from(&effects.removed);
             r.converted.clone_from(&effects.converted);
+            r.extended.clone_from(&effects.extended);
         }
-        if !effects.removed.is_empty() || !effects.converted.is_empty() {
+        if !effects.removed.is_empty()
+            || !effects.converted.is_empty()
+            || !effects.extended.is_empty()
+        {
             let ids = |v: &[crate::topo::BlendId]| {
                 v.iter()
                     .map(|b| b.0.to_string())
@@ -1297,6 +1308,7 @@ impl Document {
                 op = spec.label(),
                 removed = %ids(&effects.removed),
                 converted = %ids(&effects.converted),
+                extended = %ids(&effects.extended),
             );
         }
         let rec = &mut self.objects[object];
@@ -1458,16 +1470,30 @@ impl Document {
         // geometry now, and those that are gone. Blends that were not intact
         // before had nothing to lose.
         let now = tagged(after);
-        let removed = intact_before
+        let removed: Vec<crate::topo::BlendId> = intact_before
             .iter()
             .copied()
             .filter(|id| !now.contains(id) && !converted.contains(id) && Some(*id) != target)
             .collect();
-        let converted = converted
+        let converted: Vec<crate::topo::BlendId> = converted
             .into_iter()
             .filter(|id| intact_before.contains(id))
             .collect();
-        Ok(crate::blend::BlendEffects { removed, converted })
+        // A blend picked exactly in part that now holds an edge along none
+        // of its edges before: its pick could not be kept to, and it grew
+        // along the next edge (D7 of the picked-edges design). A Push/Pull
+        // never says so: it builds as before picks.
+        let extended = match spec {
+            ReshapeSpec::Blend(_) | ReshapeSpec::ResizeBlend(..) | ReshapeSpec::RemoveBlend(_) => {
+                crate::blend::extended_blends(obj, after, &now, &removed, &converted)
+            }
+            _ => Vec::new(),
+        };
+        Ok(crate::blend::BlendEffects {
+            extended,
+            removed,
+            converted,
+        })
     }
 
     /// [`Document::reshape`] with the test spec, for the executable specs.

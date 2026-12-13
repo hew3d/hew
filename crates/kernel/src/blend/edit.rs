@@ -25,6 +25,29 @@ thread_local! {
     /// [`Object::blend_feature`] have verified on this thread (test
     /// support).
     static FEATURE_VERIFICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many put-backs each form (1 to 4, at index form - 1) has built
+    /// on this thread (test support, and how a rewind tells whether a
+    /// put-back went back by its pick).
+    static PUT_BACK_FORMS: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+
+/// How many times each put-back form built on the calling thread, form 1 at
+/// index 0 through form 4 at index 3. Test support, and read by a rewind
+/// ([`Object::rewind_blends`]).
+#[doc(hidden)]
+pub fn blend_put_back_forms_for_test() -> [usize; 4] {
+    PUT_BACK_FORMS.with(std::cell::Cell::get)
+}
+
+/// Records that put-back form `form` (1 to 4) built.
+pub(crate) fn note_blend_put_back_form(form: u8) {
+    PUT_BACK_FORMS.with(|c| {
+        let mut counts = c.get();
+        if let Some(n) = counts.get_mut(usize::from(form).wrapping_sub(1)) {
+            *n += 1;
+        }
+        c.set(counts);
+    });
 }
 
 /// How many times [`Object::blend_features`] has run on the calling thread:
@@ -126,7 +149,7 @@ impl Restored {
         let _reserved = super::ReservedBlendIds::new(self.dependents.iter().map(|d| d.id));
         let go = || {
             let (after, report) =
-                super::with_forced_blend_id(Some(id), || self.object.blend_edges_sided(spec))?;
+                super::with_forced_blend_id(Some(id), || self.object.put_back_by_pick(spec))?;
             let put_back = after.rewind_report(report.clone(), &self.dependents);
             if put_back.is_ok() {
                 return put_back;
@@ -210,6 +233,7 @@ impl Restored {
             _ => 1.0,
         };
         let mut out = self.spec.with_spec(BlendSpec {
+            pick: None,
             edges: self.edges.clone(),
             profile: profile.clone(),
             primary: self.spec.primary,
@@ -524,13 +548,17 @@ impl Object {
     fn verified_feature(&self, id: BlendId, kind: BlendKind, faces: Vec<FaceId>) -> BlendFeature {
         FEATURE_VERIFICATIONS.with(|c| c.set(c.get() + 1));
         // Intact means the whole edit works: the restoration and, with
-        // later blends taken off ahead of it, putting them back.
-        let restored = self.restore_blend(id).and_then(|r| {
-            if r.dependents.is_empty() {
-                Ok(r)
-            } else {
-                r.rewind().map(|_| r)
-            }
+        // later blends taken off ahead of it, putting them back, each by
+        // its pick as a Resize or Remove puts it back (also inside a
+        // Push/Pull, which builds its own put-backs as before picks).
+        let restored = super::with_pick_forms(|| {
+            self.restore_blend(id).and_then(|r| {
+                if r.dependents.is_empty() {
+                    Ok(r)
+                } else {
+                    r.rewind().map(|_| r)
+                }
+            })
         });
         let size = match &restored {
             Ok(r) => Some(r.size),
@@ -785,6 +813,7 @@ impl Object {
         // tapered fillet's stops and end radii are read back too.
         let mut candidates: Vec<BlendSpec> = Vec::new();
         let base = BlendSpec {
+            pick: None,
             edges: edges.clone(),
             profile: profile.clone(),
             primary: None,
@@ -1350,6 +1379,161 @@ impl Object {
         (object, edges)
     }
 
+    /// Puts back the blend `located` (its record located on `self`) by
+    /// its pick, D5 of the picked-edges design: the first of these forms
+    /// that builds, each as [`Object::blend_edges_sided`] builds it unless
+    /// said otherwise. (1) The located `follow` edges, each with its
+    /// tangent run on `self` (stopping before the segments `located` keeps
+    /// off), and the located `exact` edges, whose run does not propagate.
+    /// (2) Where there are `exact` segments: as (1) with them followed too.
+    /// (3) The located picked edges alone, unexpanded, built plainly on
+    /// `self` as it stands (no corner re-solve): a mitered end. (4) The
+    /// record's edges, as every put-back was built before picks.
+    ///
+    /// A record without a pick, one with stops or radius handles (measured
+    /// along the chain as recorded), one whose pick locates no edge, and
+    /// any put-back inside a Push/Pull use form 4 alone.
+    ///
+    /// # Errors
+    /// Form 4's refusal when every form fails.
+    pub(crate) fn put_back_by_pick(
+        &self,
+        located: &super::Sided,
+    ) -> Result<(Object, BlendReport), BlendError> {
+        let today = || {
+            let out = self.blend_edges_sided(located);
+            if out.is_ok() {
+                note_blend_put_back_form(4);
+            }
+            out
+        };
+        let Some(pick) = located.pick.as_ref().filter(|_| {
+            super::pick_forms_on() && located.stops.is_none() && located.handles.is_empty()
+        }) else {
+            return today();
+        };
+        let (follow, exact) = pick.locate(self);
+        if follow.is_empty() && exact.is_empty() {
+            return today();
+        }
+        let built = |form: u8, out: Result<(Object, BlendReport), BlendError>| {
+            let out = out.ok();
+            if out.is_some() {
+                note_blend_put_back_form(form);
+            }
+            out
+        };
+        if let Some(out) = built(1, self.by_pick(located, &follow, &exact, false)) {
+            return Ok(out);
+        }
+        if !exact.is_empty()
+            && let Some(out) = built(2, self.by_pick(located, &follow, &exact, true))
+        {
+            return Ok(out);
+        }
+        let picked: Vec<EdgeId> = follow.iter().chain(&exact).copied().collect();
+        let plain = located.with_spec(BlendSpec {
+            edges: picked,
+            ..located.spec.clone()
+        });
+        if let Some(out) = built(3, self.blend_edges_plain(&plain)) {
+            return Ok(out);
+        }
+        today()
+    }
+
+    /// Form 1 (or with `all_follow`, form 2) of [`Object::put_back_by_pick`].
+    /// Where the picked edges meet another blend, the corner is solved
+    /// again with it ([`CornerResolve`]) from the picked edges, which
+    /// follow their tangent runs there as every put-back's edges do, on the
+    /// object with that blend taken off, short of the edges of the blends
+    /// in the re-solve and of those kept off; an `exact` one only along its
+    /// own run unless `all_follow`. No plain build is tried there: that is
+    /// form 3. Elsewhere, the picked edges, each followed one with its
+    /// tangent run on `self` short of the edges kept off, are built as
+    /// [`Object::blend_edges_sided`] builds them.
+    fn by_pick(
+        &self,
+        located: &super::Sided,
+        follow: &[EdgeId],
+        exact: &[EdgeId],
+        all_follow: bool,
+    ) -> Result<(Object, BlendReport), BlendError> {
+        let pick = located.pick.as_ref().expect("a put-back by its pick");
+        let mut picked = located.with_spec(BlendSpec {
+            edges: follow.iter().chain(exact).copied().collect(),
+            ..located.spec.clone()
+        });
+        if !all_follow {
+            picked.no_follow.clone_from(&pick.exact);
+        }
+        if let Some(corners) = CornerResolve::prepare(self, &picked) {
+            return corners
+                .run(&picked, |o, s| o.blend_pass(s))
+                .map_err(|f| match f {
+                    PlanFail::Hard(e) => e,
+                    PlanFail::Size(limited_by) => BlendError::RadiusTooLarge {
+                        max: 0.0,
+                        limited_by,
+                    },
+                    PlanFail::Obstructed(at) => BlendError::Obstructed { at },
+                });
+        }
+        self.blend_edges_sided(&self.pick_form(located, follow, exact, all_follow))
+    }
+
+    /// `located` on the located picked edges `follow` and `exact`, each
+    /// followed one along its tangent run on `self` short of the segments
+    /// `located` keeps off (an `exact` one too where `all_follow`).
+    fn pick_form(
+        &self,
+        located: &super::Sided,
+        follow: &[EdgeId],
+        exact: &[EdgeId],
+        all_follow: bool,
+    ) -> super::Sided {
+        let pick = located.pick.as_ref().expect("a put-back by its pick");
+        let own: Vec<SegmentTest> = pick
+            .follow
+            .iter()
+            .chain(&pick.exact)
+            .filter_map(|&x| SegmentTest::new(x))
+            .collect();
+        let fences: Vec<SegmentTest> = located
+            .keep_off
+            .iter()
+            .flatten()
+            .filter_map(|&x| SegmentTest::new(x))
+            .collect();
+        let stop = |x: EdgeId| {
+            !fences.is_empty()
+                && self.edge_endpoints(x).is_some_and(|(p, q)| {
+                    fences.iter().any(|t| t.holds(p, q)) && !own.iter().any(|t| t.holds(p, q))
+                })
+        };
+        let mut edges: Vec<EdgeId> = Vec::new();
+        let mut query = super::query::ChainQuery::new(self);
+        let seeds = follow
+            .iter()
+            .map(|&e| (e, true))
+            .chain(exact.iter().map(|&e| (e, all_follow)));
+        for (e, propagate) in seeds {
+            for x in query.logical_edge_short_of(e, propagate, &stop) {
+                if !edges.contains(&x) {
+                    edges.push(x);
+                }
+            }
+        }
+        let mut out = located.with_spec(BlendSpec {
+            edges,
+            ..located.spec.clone()
+        });
+        if !all_follow {
+            out.no_follow.clone_from(&pick.exact);
+        }
+        out
+    }
+
     /// Test hook for [`Object::resize_blend`].
     #[doc(hidden)]
     pub fn resize_blend_for_test(
@@ -1542,6 +1726,13 @@ impl Object {
         face: FaceId,
         distance: f64,
     ) -> Result<Object, BlendError> {
+        // A Push/Pull builds every blend as before picks; each keeps its
+        // pick in its record.
+        super::without_pick_forms(|| self.push_pull_blend_built(face, distance))
+    }
+
+    /// The body of [`Object::push_pull_blend`].
+    fn push_pull_blend_built(&self, face: FaceId, distance: f64) -> Result<Object, BlendError> {
         let pushed = self.blend_of_face(face).ok_or(BlendError::UnknownBlend)?;
         let first = self.push_pull_blend_alone(face, distance)?;
         let mut lift: BTreeSet<BlendId> = self.blends_broken_by(&first);
@@ -1836,8 +2027,12 @@ impl Object {
                 continue;
             };
             let remap = |f: FaceId| r.face_map.get(&f).copied().unwrap_or(f);
-            for (pairs, _, _, _) in &mut kept {
-                for p in pairs.iter_mut() {
+            for (pairs, _, _, _, picks) in &mut kept {
+                for p in pairs.iter_mut().chain(
+                    picks
+                        .iter_mut()
+                        .flat_map(|(f, x)| f.iter_mut().chain(x.iter_mut())),
+                ) {
                     *p = (remap(p.0), remap(p.1));
                 }
             }
@@ -1848,7 +2043,8 @@ impl Object {
                 .iter()
                 .filter_map(|&e| r.object.edge_faces(e))
                 .collect();
-            kept.push((pairs, r.spec.clone(), id, seq));
+            let picks = pick_pairs(&r.object, &r.spec);
+            kept.push((pairs, r.spec.clone(), id, seq, picks));
             dependents.extend(r.dependents);
             cur = r.object;
         }
@@ -1879,15 +2075,23 @@ impl Object {
                 .iter()
                 .filter_map(|&e| cur.edge_faces(e))
                 .collect();
-            kept.push((pairs, spec, d.id, d.seq));
+            let picks = pick_pairs(&cur, &spec);
+            kept.push((pairs, spec, d.id, d.seq, picks));
         }
         // An edge of a later blend's chain that ran along an earlier blend's
         // faces (its run-out over that blend) is gone with the earlier blend
         // taken off: the later blend, made again after the earlier one is
         // back, runs out over it again as a fresh blend there does. Only
         // the face pairs standing on the sharp object say where it goes.
-        for (pairs, _, _, _) in &mut kept {
-            pairs.retain(|&(a, b)| cur.faces().get(a).is_some() && cur.faces().get(b).is_some());
+        let standing = |&(a, b): &(FaceId, FaceId)| {
+            cur.faces().get(a).is_some() && cur.faces().get(b).is_some()
+        };
+        for (pairs, _, _, _, picks) in &mut kept {
+            pairs.retain(standing);
+            if let Some((f, x)) = picks {
+                f.retain(standing);
+                x.retain(standing);
+            }
         }
         // All go back in the order they were made.
         kept.sort_by_key(|k| (k.3, k.2));
@@ -2130,9 +2334,13 @@ impl Object {
         face: FaceId,
         distance: f64,
     ) -> Result<Object, NeighborPushError> {
-        self.carry_until_intact(|also, drop| {
-            self.push_pull_with_blends_lifting(face, distance, also, drop)
-                .map(|(o, lifted)| Some((o, lifted, ())))
+        // A Push/Pull builds every blend as before picks (D9 of the
+        // picked-edges design).
+        super::without_pick_forms(|| {
+            self.carry_until_intact(|also, drop| {
+                self.push_pull_with_blends_lifting(face, distance, also, drop)
+                    .map(|(o, lifted)| Some((o, lifted, ())))
+            })
         })
         .map(|o| o.expect("a carry always gives an object").0)
     }
@@ -2199,7 +2407,7 @@ impl Object {
         // face that two of its edges share (the cap a rim goes round).
         let runs: Vec<BTreeSet<FaceId>> = kept
             .iter()
-            .map(|(pairs, _, _, _)| {
+            .map(|(pairs, _, _, _, _)| {
                 let mut count: BTreeMap<FaceId, usize> = BTreeMap::new();
                 for &(a, b) in pairs {
                     *count.entry(a).or_default() += 1;
@@ -2216,7 +2424,7 @@ impl Object {
         // of its edges meet there: two where it ran through, one at an end.
         let corners: Vec<Vec<(Point3, usize)>> = kept
             .iter()
-            .map(|(pairs, _, _, _)| {
+            .map(|(pairs, _, _, _, _)| {
                 let mut count: Vec<(Point3, usize)> = Vec::new();
                 let chain = cur.edges().keys().filter(|&e| {
                     cur.edge_faces(e).is_some_and(|(x, y)| {
@@ -2277,7 +2485,7 @@ impl Object {
         // where it meets one of these.
         let pair_points: Vec<Vec<Vec<Point3>>> = kept
             .iter()
-            .map(|(pairs, _, _, _)| {
+            .map(|(pairs, _, _, _, _)| {
                 pairs
                     .iter()
                     .map(|&(a, b)| {
@@ -2308,8 +2516,12 @@ impl Object {
             .push_pull(target, distance)
             .map_err(NeighborPushError::Push)?;
         if report.face != target {
-            for (pairs, _, _, _) in &mut kept {
-                for p in pairs.iter_mut() {
+            for (pairs, _, _, _, picks) in &mut kept {
+                for p in pairs.iter_mut().chain(
+                    picks
+                        .iter_mut()
+                        .flat_map(|(f, x)| f.iter_mut().chain(x.iter_mut())),
+                ) {
                     for f in [&mut p.0, &mut p.1] {
                         if *f == target {
                             *f = report.face;
@@ -2327,6 +2539,7 @@ impl Object {
         // those still waiting are found again along their segments.
         struct Plan {
             spec: super::Sided,
+            pick: Option<super::StoredPick>,
             id: BlendId,
             edges: Vec<Segment>,
             end_steps: Vec<Segment>,
@@ -2334,7 +2547,7 @@ impl Object {
             candidates: Vec<Segment>,
         }
         let mut plans: Vec<Plan> = Vec::new();
-        for ((((pairs, spec, id, _), run), (through, moved_ends)), pair_points) in
+        for ((((pairs, spec, id, _, picks), run), (through, moved_ends)), pair_points) in
             kept.into_iter().zip(runs).zip(corners).zip(pair_points)
         {
             if drop.contains(&id) {
@@ -2465,8 +2678,14 @@ impl Object {
                 continue;
             }
             let segs = |es: &[EdgeId]| es.iter().filter_map(|&e| seg_of(&cur, e)).collect();
+            // The pick goes with the blend to where the push moved its
+            // edges: those of its edges whose faces are a picked edge's.
+            let pick = picks
+                .as_ref()
+                .and_then(|picks| pick_from_pairs(&cur, &edges, picks));
             plans.push(Plan {
                 spec,
+                pick,
                 id,
                 edges: segs(&edges),
                 end_steps: segs(&end_steps),
@@ -2480,6 +2699,7 @@ impl Object {
         for plan in plans {
             let Plan {
                 spec,
+                pick,
                 id,
                 edges: edge_segs,
                 end_steps,
@@ -2506,12 +2726,15 @@ impl Object {
             let build = |edges: Vec<EdgeId>,
                          asked: &[Segment]|
              -> Result<(Object, BlendReport), BlendError> {
-                let built = super::with_forced_blend_id(Some(id), || {
-                    cur.blend_edges_sided(&spec.with_spec(BlendSpec {
-                        edges: edges.clone(),
-                        ..spec.spec.clone()
-                    }))
-                })?;
+                let mut asked_spec = spec.with_spec(BlendSpec {
+                    edges: edges.clone(),
+                    ..spec.spec.clone()
+                });
+                if spec.pick.is_some() {
+                    asked_spec.pick.clone_from(&pick);
+                }
+                let built =
+                    super::with_forced_blend_id(Some(id), || cur.blend_edges_sided(&asked_spec))?;
                 // The built blend took exactly the edges asked: each of them
                 // is gone from the result, and every step not asked for is
                 // still there (perhaps shortened where the blend ends on it).
@@ -2602,8 +2825,10 @@ impl Object {
         distance: f64,
         tidy: &mut crate::BooleanTidy,
     ) -> Result<Option<Object>, NeighborPushError> {
-        let Some((out, local)) = self.carry_until_intact(|also, drop| {
-            self.push_through_with_blends_lifting(face, distance, also, drop)
+        let Some((out, local)) = super::without_pick_forms(|| {
+            self.carry_until_intact(|also, drop| {
+                self.push_through_with_blends_lifting(face, distance, also, drop)
+            })
         })?
         else {
             return Ok(None);
@@ -2639,7 +2864,7 @@ impl Object {
         let outer = cur.faces()[target].outer_loop;
         let segments: Vec<Vec<(Segment, Segment)>> = kept
             .iter()
-            .map(|(pairs, _, _, _)| {
+            .map(|(pairs, _, _, _, _)| {
                 cur.edges()
                     .keys()
                     .filter_map(|e| {
@@ -2665,6 +2890,37 @@ impl Object {
                     .collect()
             })
             .collect();
+        // The same of each picked edge, followed and exact.
+        let carried = |pairs: &[(FaceId, FaceId)]| -> Vec<Segment> {
+            cur.edges()
+                .keys()
+                .filter_map(|e| {
+                    let (x, y) = cur.edge_faces(e)?;
+                    if !pairs
+                        .iter()
+                        .any(|&(a, b)| (a == x && b == y) || (a == y && b == x))
+                    {
+                        return None;
+                    }
+                    let (p, q) = cur.edge_endpoints(e)?;
+                    let he = cur.edges()[e].half_edge;
+                    let on_outer = [Some(he), cur.half_edges()[he].twin]
+                        .into_iter()
+                        .flatten()
+                        .any(|h| cur.half_edges()[h].loop_id == outer);
+                    Some(if on_outer {
+                        vec![(p, q), (p + shift, q + shift)]
+                    } else {
+                        vec![(p, q)]
+                    })
+                })
+                .flatten()
+                .collect()
+        };
+        let pick_segments: Vec<Option<(Vec<Segment>, Vec<Segment>)>> = kept
+            .iter()
+            .map(|(_, _, _, _, picks)| picks.as_ref().map(|(f, x)| (carried(f), carried(x))))
+            .collect();
         let mut local = crate::BooleanTidy::default();
         let mut out = cur
             .push_through_reported(target, distance, &mut local)
@@ -2676,8 +2932,17 @@ impl Object {
         // is left of them (an edge the cut shortened at its new length), as
         // a fresh blend there is made; one with stops or radius handles
         // cannot be measured out on part of its run, and is removed.
-        let mut back: Vec<(super::Sided, BlendId, Vec<Segment>, bool)> = Vec::new();
-        for ((_, spec, id, _), pairs) in kept.into_iter().zip(segments) {
+        type Back = (
+            super::Sided,
+            BlendId,
+            Vec<Segment>,
+            bool,
+            Option<(Vec<Segment>, Vec<Segment>)>,
+        );
+        let mut back: Vec<Back> = Vec::new();
+        for (((_, spec, id, _, _), pairs), picked) in
+            kept.into_iter().zip(segments).zip(pick_segments)
+        {
             if drop.contains(&id) {
                 continue;
             }
@@ -2695,18 +2960,18 @@ impl Object {
                 }
             }
             if whole.len() == pairs.len() && !pairs.is_empty() {
-                back.push((spec, id, whole, true));
+                back.push((spec, id, whole, true, picked));
             } else if segs
                 .iter()
                 .all(|&s| !edges_on(&out, s).into_iter().any(|e| is_crease(&out, e)))
             {
                 continue;
             } else if spec.stops.is_none() && spec.handles.is_empty() {
-                back.push((spec, id, segs, false));
+                back.push((spec, id, segs, false, picked));
             }
         }
         let _reserved = super::ReservedBlendIds::new(back.iter().map(|b| b.1));
-        for (spec, id, segs, whole) in back {
+        for (spec, id, segs, whole, picked) in back {
             let mut edges: Vec<EdgeId> = Vec::new();
             for &s in &segs {
                 for e in edges_on(&out, s) {
@@ -2715,13 +2980,31 @@ impl Object {
                     }
                 }
             }
+            // The pick goes with the blend: the edges built along where a
+            // picked edge was or where the push carried it.
+            let mut asked = spec.with_spec(BlendSpec {
+                edges,
+                ..spec.spec.clone()
+            });
+            if let Some((f, x)) = &picked {
+                let along = |segs: &[Segment]| -> Vec<Segment> {
+                    asked
+                        .edges
+                        .iter()
+                        .filter_map(|&e| out.edge_endpoints(e))
+                        .filter(|&(p, q)| segs.iter().any(|&s| segment_holds(s, p, q)))
+                        .collect()
+                };
+                let pick = super::StoredPick {
+                    follow: along(f),
+                    exact: along(x),
+                };
+                asked.pick = (!pick.follow.is_empty() || !pick.exact.is_empty()).then_some(pick);
+            }
             // A fresh blend that refuses there cannot go back: removed.
-            if let Ok((next, _)) = super::with_forced_blend_id(Some(id), || {
-                out.blend_edges_sided(&spec.with_spec(BlendSpec {
-                    edges,
-                    ..spec.spec.clone()
-                }))
-            }) {
+            if let Ok((next, _)) =
+                super::with_forced_blend_id(Some(id), || out.blend_edges_sided(&asked))
+            {
                 out = next;
             }
         }
@@ -2780,8 +3063,52 @@ fn first_or_retry<T>(
 }
 
 /// A blend taken off ahead of a Push/Pull beside it: the face pairs of its
-/// edges on the sharp object, its spec, its id and its place in the order.
-type Kept = (Vec<(FaceId, FaceId)>, super::Sided, BlendId, u32);
+/// edges on the sharp object, its spec, its id, its place in the order, and
+/// the face pairs of its picked edges there ([`pick_pairs`]).
+type Kept = (
+    Vec<(FaceId, FaceId)>,
+    super::Sided,
+    BlendId,
+    u32,
+    Option<PickPairs>,
+);
+
+/// The face pairs of a pick's followed and exact edges.
+type PickPairs = (Vec<(FaceId, FaceId)>, Vec<(FaceId, FaceId)>);
+
+/// The face pairs on `obj` of the edges `spec`'s pick locates there, its
+/// followed edges' and its exact edges' apart; `None` without a pick. A
+/// push moves the picked edges, so the pick is followed by its faces, as
+/// the blend's own edges are (D9 of the picked-edges design).
+fn pick_pairs(obj: &Object, spec: &super::Sided) -> Option<PickPairs> {
+    let (follow, exact) = spec.pick.as_ref()?.locate(obj);
+    let pairs = |es: &[EdgeId]| es.iter().filter_map(|&e| obj.edge_faces(e)).collect();
+    Some((pairs(&follow), pairs(&exact)))
+}
+
+/// The pick of a blend made again on `edges` of `obj` after a push: those
+/// of its edges whose two faces are a pair in `picks`, as segments, apart
+/// as `picks` holds them. `None` where none is.
+fn pick_from_pairs(obj: &Object, edges: &[EdgeId], picks: &PickPairs) -> Option<super::StoredPick> {
+    let along = |pairs: &[(FaceId, FaceId)]| -> Vec<Segment> {
+        edges
+            .iter()
+            .filter(|&&e| {
+                obj.edge_faces(e).is_some_and(|(x, y)| {
+                    pairs
+                        .iter()
+                        .any(|&(a, b)| (a == x && b == y) || (a == y && b == x))
+                })
+            })
+            .filter_map(|&e| obj.edge_endpoints(e))
+            .collect()
+    };
+    let pick = super::StoredPick {
+        follow: along(&picks.0),
+        exact: along(&picks.1),
+    };
+    (!pick.follow.is_empty() || !pick.exact.is_empty()).then_some(pick)
+}
 
 /// Why a Push/Pull of a face beside blends failed: a blend that could not
 /// be restored or rebuilt, or the push of the face itself.
@@ -3643,8 +3970,9 @@ impl CornerResolve {
     /// convex edge goes ahead of the groups holding the concave ones,
     /// whatever the sizes, when every edge of that group is convex. A
     /// concave loop built first would leave the convex round nothing to
-    /// end on at its corner. The rest keep their order.
-    fn promote_square_convex(&self, groups: &mut Vec<Group>) {
+    /// end on at its corner. The rest keep their order. Returns the new
+    /// order of `groups` by index, `None` where it does not change.
+    fn square_convex_order(&self, groups: &[Group]) -> Option<Vec<usize>> {
         let obj = &self.restored;
         let mut group_of: BTreeMap<EdgeId, usize> = BTreeMap::new();
         for (gi, (segs, _, _, _)) in groups.iter().enumerate() {
@@ -3655,7 +3983,7 @@ impl CornerResolve {
             }
         }
         if group_of.is_empty() {
-            return;
+            return None;
         }
         let convex = |e: EdgeId| -> Option<bool> {
             let (a, _) = obj.edge_faces(e)?;
@@ -3707,7 +4035,7 @@ impl CornerResolve {
             ahead.push((go, concave));
         }
         if ahead.is_empty() {
-            return;
+            return None;
         }
         // Each convex group moves to just ahead of the first of its concave
         // groups, where it is not ahead of both already.
@@ -3722,28 +4050,132 @@ impl CornerResolve {
                 order.insert(first, go);
             }
         }
-        let mut taken: Vec<Option<Group>> = groups.drain(..).map(Some).collect();
-        groups.extend(
-            order
-                .into_iter()
-                .map(|i| taken[i].take().expect("each once")),
-        );
+        Some(order)
+    }
+
+    /// The form each group starts in (D5 of the picked-edges design): a
+    /// restored blend whose record has a pick that locates an edge on the
+    /// restored object, and that has no stops or radius handles (measured
+    /// along the chain as recorded), is built from its pick (form 1); the
+    /// new blend asked for afresh with `exact` picked segments keeps them
+    /// from propagating (form 1); everything else as before picks (form 4).
+    /// Inside a Push/Pull every group is in form 4.
+    fn initial_forms(&self, spec: &super::Sided) -> Vec<u8> {
+        let on = super::pick_forms_on();
+        self.groups
+            .iter()
+            .enumerate()
+            .map(|(i, (_, s, _, _))| {
+                let picked = if i == 0 {
+                    spec.keep_off.is_none()
+                        && spec.pick.as_ref().is_some_and(|p| !p.exact.is_empty())
+                } else {
+                    s.stops.is_none()
+                        && s.handles.is_empty()
+                        && s.pick.as_ref().is_some_and(|p| {
+                            p.follow
+                                .iter()
+                                .chain(&p.exact)
+                                .any(|&sg| !edges_on(&self.restored, sg).is_empty())
+                        })
+                };
+                if on && picked { 1 } else { 4 }
+            })
+            .collect()
+    }
+
+    /// The form group `i` moves to after its pass failed in `form`: a
+    /// restored blend's pick with `exact` segments is tried again with
+    /// every picked segment followed (form 2), then as before picks (form
+    /// 4). The new blend has no form 2: without its `exact` segments held
+    /// it is as before picks.
+    fn next_form(&self, i: usize, form: u8) -> u8 {
+        let exact = self.groups[i]
+            .1
+            .pick
+            .as_ref()
+            .is_some_and(|p| !p.exact.is_empty());
+        match form {
+            1 if i > 0 && exact => 2,
+            _ => 4,
+        }
     }
 
     /// Re-applies everything with the new blend as `spec` (the prepared
     /// spec, or the same edges at another size), each blend by `pass`, in
     /// passes of descending size. Fails with the first pass's failure; a
     /// pass whose edges a larger one took entirely fails as too large.
+    ///
+    /// A blend with a pick goes through the forms of D5 of the
+    /// picked-edges design: where the pass of a group not yet in form 4
+    /// fails, that group moves to its next form and the whole run is made
+    /// again. A failure of a pass whose groups are all in form 4, while
+    /// some other group is not, moves every group to form 4 and makes the
+    /// run once more: that run is the run before picks, and its failure is
+    /// the run's failure.
     pub(crate) fn run(
         &self,
         spec: &super::Sided,
         mut pass: impl FnMut(&Object, &super::Sided) -> Result<(Object, BlendReport), PlanFail>,
     ) -> Result<(Object, BlendReport), PlanFail> {
+        let mut forms = self.initial_forms(spec);
+        loop {
+            match self.run_in(spec, &mut pass, &forms) {
+                Ok(out) => {
+                    for (i, &form) in forms.iter().enumerate() {
+                        if i > 0 && self.groups[i].1.pick.is_some() && super::pick_forms_on() {
+                            note_blend_put_back_form(form);
+                        }
+                    }
+                    return Ok(out);
+                }
+                Err((_, Some(g))) if forms[g] < 4 => forms[g] = self.next_form(g, forms[g]),
+                Err(_) if forms.iter().any(|&f| f < 4) => forms.fill(4),
+                Err((f, _)) => return Err(f),
+            }
+        }
+    }
+
+    /// One run of [`CornerResolve::run`] with each group in `forms[i]`.
+    /// A failure names the first group of the failing pass that is not
+    /// yet in form 4, `None` where all its groups are.
+    fn run_in(
+        &self,
+        spec: &super::Sided,
+        pass: &mut impl FnMut(&Object, &super::Sided) -> Result<(Object, BlendReport), PlanFail>,
+        forms: &[u8],
+    ) -> Result<(Object, BlendReport), (PlanFail, Option<usize>)> {
         let mut groups = self.groups.clone();
         groups[0].1 = spec.clone();
         if self.stops_short {
             groups[0].3 = false;
         }
+        // What each group is built from in its form, and which of those
+        // segments hold edges that do not propagate: the recorded edges
+        // (form 4), or the picked segments (forms 1 and 2, a restored
+        // blend). A new blend's `exact` segments keep its edges along them
+        // from propagating (its form 1).
+        let builds: Vec<(Vec<Segment>, Vec<Segment>)> = groups
+            .iter()
+            .enumerate()
+            .map(|(i, (segs, s, _, _))| {
+                let exact = || s.pick.as_ref().map(|p| p.exact.clone()).unwrap_or_default();
+                match (i, forms[i]) {
+                    (0, 1) => {
+                        let mut nf = s.no_follow.clone();
+                        nf.extend(exact());
+                        (segs.clone(), nf)
+                    }
+                    (0, _) | (_, 4) => (segs.clone(), s.no_follow.clone()),
+                    (_, form) => {
+                        let p = s.pick.as_ref().expect("a group in a pick form has a pick");
+                        let build: Vec<Segment> =
+                            p.follow.iter().chain(&p.exact).copied().collect();
+                        (build, if form == 1 { exact() } else { Vec::new() })
+                    }
+                }
+            })
+            .collect();
         // Every blend put back owns the edges it was made on: its edges
         // spread over edges no blend holds (a neighbour's end arc) but not
         // onto a segment of another group, nor of a blend that is off while
@@ -3759,31 +4191,49 @@ impl CornerResolve {
         // keeps to its edges: they follow the edges earlier passes split
         // but do not propagate past them (an edge picked alone beside a
         // rounded corner stays alone). Every other group's edges propagate,
-        // so a loop follows a corner rounded first.
+        // so a loop follows a corner rounded first, except those along a
+        // segment picked exactly.
         let picked_as_made: Vec<Segment> = if self.stops_short {
             groups[0].0.clone()
         } else {
             Vec::new()
         };
         // Passes by descending size; equal sizes of one profile kind merge
-        // (into one blend under a fresh id).
+        // (into one blend under a fresh id). Each group keeps its index.
         let size = |s: &BlendSpec| s.profile.size().unwrap_or(0.0);
+        let mut indexed: Vec<(usize, Group)> = groups.into_iter().enumerate().collect();
         // A concave pick stopped short beside a rounded corner also goes
         // last: the corner is built first and the pick ends against it, as
         // it was picked, rather than the corner being rebuilt over the
         // pick's flat end.
         let riding = (self.rides || self.stops_short).then(|| {
-            let mut g = groups.remove(0);
-            g.3 = false;
+            let mut g = indexed.remove(0);
+            g.1.3 = false;
             g
         });
-        groups.sort_by(|x, y| size(&y.1).total_cmp(&size(&x.1)));
-        self.promote_square_convex(&mut groups);
-        groups.extend(riding);
-        let mut passes: Vec<Group> = Vec::new();
-        for (segs, s, id, merge) in groups {
+        indexed.sort_by(|x, y| size(&y.1.1).total_cmp(&size(&x.1.1)));
+        let order = self.square_convex_order(
+            &indexed
+                .iter()
+                .map(|(_, g)| g.clone())
+                .collect::<Vec<Group>>(),
+        );
+        if let Some(order) = order {
+            let mut taken: Vec<Option<(usize, Group)>> = indexed.drain(..).map(Some).collect();
+            indexed.extend(
+                order
+                    .into_iter()
+                    .map(|i| taken[i].take().expect("each once")),
+            );
+        }
+        indexed.extend(riding);
+        // (group, built from, no follow, members) per pass.
+        type Pass = (Group, Vec<Segment>, Vec<Segment>, Vec<usize>);
+        let mut passes: Vec<Pass> = Vec::new();
+        for (gi, (segs, s, id, merge)) in indexed {
+            let (build, no_follow) = builds[gi].clone();
             match passes.last_mut() {
-                Some((psegs, ps, pid, pmerge))
+                Some(((psegs, ps, pid, pmerge), pbuild, pnf, members))
                     if merge
                         && *pmerge
                         && same_profile(&ps.profile, &s.profile)
@@ -3794,7 +4244,12 @@ impl CornerResolve {
                         && s.handles.is_empty() =>
                 {
                     psegs.extend(segs);
+                    pbuild.extend(build);
+                    pnf.extend(no_follow);
+                    members.push(gi);
                     ps.sides = ps.sides.joined(&s.sides);
+                    // The merged pick is made once the pass's edges are
+                    // known ([`merged_pick`]).
                     // A fresh blend merged with one put back: chains of
                     // its edges, which no record names, follow its
                     // primary face (the same plane as every side A of the
@@ -3804,13 +4259,27 @@ impl CornerResolve {
                     }
                     *pid = None;
                 }
-                _ => passes.push((segs, s, id, merge)),
+                _ => passes.push(((segs, s, id, merge), build, no_follow, vec![gi])),
             }
         }
+        let blame = |members: &[usize]| members.iter().copied().find(|&g| forms[g] < 4);
+        let picks: Vec<Option<super::StoredPick>> = self
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                if i == 0 {
+                    spec.pick.clone()
+                } else {
+                    g.1.pick.clone()
+                }
+            })
+            .collect();
         let mut blends = Vec::new();
         // A merged pass takes a fresh id clear of every id a later pass
         // puts back.
-        let _reserved = super::ReservedBlendIds::new(passes.iter().filter_map(|(_, _, id, _)| *id));
+        let _reserved =
+            super::ReservedBlendIds::new(passes.iter().filter_map(|((_, _, id, _), _, _, _)| *id));
         let mut cur = self.restored.clone();
         // The segments blended after each pass: by a later pass, or by a
         // blend the same rewind puts back after this one.
@@ -3818,13 +4287,15 @@ impl CornerResolve {
             .map(|i| {
                 passes[i + 1..]
                     .iter()
-                    .flat_map(|p| p.0.iter().copied())
+                    .flat_map(|p| p.0.0.iter().copied())
                     .chain(spec.put_back_later.iter().copied())
                     .filter_map(SegmentTest::new)
                     .collect()
             })
             .collect();
-        for (i, (segs, s, id, _)) in passes.into_iter().enumerate() {
+        for (i, ((segs, mut s, id, _), build, no_follow, members)) in passes.into_iter().enumerate()
+        {
+            let fail = |f: PlanFail| (f, blame(&members));
             let mut edges: Vec<EdgeId> = Vec::new();
             let primary = s.primary.and_then(|_| self.primary_on(&cur, &segs));
             let start = self
@@ -3838,10 +4309,21 @@ impl CornerResolve {
                 .filter(|x| fenced && !segs.contains(x))
                 .filter_map(|&x| SegmentTest::new(x))
                 .collect();
-            let own: Vec<SegmentTest> = segs.iter().filter_map(|&x| SegmentTest::new(x)).collect();
+            let own: Vec<SegmentTest> = segs
+                .iter()
+                .chain(build.iter().filter(|x| !segs.contains(x)))
+                .filter_map(|&x| SegmentTest::new(x))
+                .collect();
+            let held_exact: Vec<SegmentTest> = no_follow
+                .iter()
+                .filter_map(|&x| SegmentTest::new(x))
+                .collect();
             // The edges a walk stopped short of: each carries the chain on
             // past the vertex where it ends.
             let stopped: std::cell::RefCell<Vec<Segment>> = std::cell::RefCell::new(Vec::new());
+            // (group, edge): the edges of `edges` each member's segments
+            // reached.
+            let mut given: Vec<(usize, EdgeId)> = Vec::new();
             let stop = |x: EdgeId| {
                 let held_off = !others.is_empty()
                     && cur.edge_endpoints(x).is_some_and(|(p, q)| {
@@ -3854,35 +4336,70 @@ impl CornerResolve {
             };
             {
                 let mut query = super::query::ChainQuery::new(&cur);
-                for sg in segs {
+                // Edges kept from propagating for lying along a segment
+                // picked exactly.
+                let mut pinned: Vec<EdgeId> = Vec::new();
+                // The group each segment of `build` comes from, and the
+                // edges each group's segments reach.
+                let owner: Vec<usize> = members
+                    .iter()
+                    .flat_map(|&g| std::iter::repeat_n(g, builds[g].0.len()))
+                    .collect();
+                for (k, sg) in build.into_iter().enumerate() {
                     let propagate = !picked_as_made.contains(&sg);
                     for e in edges_on(&cur, sg) {
-                        for x in query.logical_edge_short_of(e, propagate, &stop) {
+                        let pin = propagate
+                            && !held_exact.is_empty()
+                            && cur
+                                .edge_endpoints(e)
+                                .is_some_and(|(p, q)| held_exact.iter().any(|t| t.holds(p, q)));
+                        if pin {
+                            pinned.push(e);
+                        }
+                        for x in query.logical_edge_short_of(e, propagate && !pin, &stop) {
                             if !edges.contains(&x) {
                                 edges.push(x);
                             }
+                            if let Some(&g) = owner.get(k) {
+                                given.push((g, x));
+                            }
+                        }
+                    }
+                }
+                // A chain held to such an edge ends where its tangent run
+                // carries on, as one stopped at a fence does.
+                for e in pinned {
+                    for x in query.logical_edge_short_of(e, true, &stop) {
+                        if let Some(pq) = cur.edge_endpoints(x) {
+                            stopped.borrow_mut().push(pq);
                         }
                     }
                 }
             }
             if edges.is_empty() {
-                return Err(PlanFail::Size(super::LimitFeature::Unknown));
+                return Err(fail(PlanFail::Size(super::LimitFeature::Unknown)));
+            }
+            if members.len() > 1 {
+                s.pick = merged_pick(&cur, &edges, &members, &picks, &given);
             }
             // Each edge a chain stopped short of that stays sharp (no later
             // pass or put-back blends it), with the chain's end vertex on it.
+            // An edge of the chain itself, or one that does not reach it, is
+            // no such edge.
             let ends: Vec<(SegmentTest, Point3)> = stopped
                 .borrow()
                 .iter()
                 .filter(|&&(p, q)| !blended_after[i].iter().any(|t| t.holds(p, q)))
                 .filter_map(|&(p, q)| {
-                    let on_chain = |x: Point3| {
-                        edges.iter().any(|&e| {
-                            cur.edge_endpoints(e).is_some_and(|(a, b)| {
-                                a.approx_eq(x, tol::POINT_MERGE) || b.approx_eq(x, tol::POINT_MERGE)
-                            })
-                        })
-                    };
-                    let end = if on_chain(p) { p } else { q };
+                    let same = |a: Point3, b: Point3| a.approx_eq(b, tol::POINT_MERGE);
+                    let chain = || edges.iter().filter_map(|&e| cur.edge_endpoints(e));
+                    if chain()
+                        .any(|(a, b)| (same(a, p) && same(b, q)) || (same(a, q) && same(b, p)))
+                    {
+                        return None;
+                    }
+                    let on_chain = |x: Point3| chain().any(|(a, b)| same(a, x) || same(b, x));
+                    let end = [p, q].into_iter().find(|&x| on_chain(x))?;
                     Some((SegmentTest::new((p, q))?, end))
                 })
                 .collect();
@@ -3894,6 +4411,8 @@ impl CornerResolve {
                 pass(
                     &cur,
                     &super::Sided {
+                        no_follow,
+                        pick: s.pick,
                         spec: BlendSpec {
                             edges,
                             primary,
@@ -3906,7 +4425,8 @@ impl CornerResolve {
                         ways: s.ways,
                     },
                 )
-            })?;
+            })
+            .map_err(fail)?;
             // The planner has no end for a chain stopped where such an edge
             // carries it on: where the end it builds does not land on the end
             // vertex, the rail ran on and cut into the edge, which belongs to
@@ -3922,7 +4442,7 @@ impl CornerResolve {
                 })
             };
             if !ends.iter().all(intact_from_end) {
-                return Err(RUNS_PAST_ITS_END);
+                return Err(fail(RUNS_PAST_ITS_END));
             }
             blends.extend(report.blends);
             cur = next;
@@ -3936,6 +4456,7 @@ impl CornerResolve {
         Ok((
             cur,
             BlendReport {
+                extended: Vec::new(),
                 blends,
                 new_faces,
                 profile: spec.profile.clone(),
@@ -3945,6 +4466,94 @@ impl CornerResolve {
             },
         ))
     }
+}
+
+/// The pick of a blend a corner re-solve merges from the groups `members`
+/// (D4b of the picked-edges design), built on `edges` of `cur`, the object
+/// without the merging groups and with every other blend as it stands in
+/// that pass. Each group gives its pick, plus as `follow` every edge of
+/// `given` it reached that following from its pick on `cur` does not reach:
+/// an edge it reached through another of the merging groups (whose end arc
+/// is not on `cur`). A group without a pick gives all its edges so. Every
+/// segment is stated as the edge of `edges` it lies along, as the merged
+/// record states its edges; one along none is kept as it is. `None` only
+/// where no group has a pick.
+fn merged_pick(
+    cur: &Object,
+    edges: &[EdgeId],
+    members: &[usize],
+    picks: &[Option<super::StoredPick>],
+    given: &[(usize, EdgeId)],
+) -> Option<super::StoredPick> {
+    if members.iter().all(|&g| picks[g].is_none()) {
+        return None;
+    }
+    let restate = |segs: &[Segment]| -> Vec<Segment> {
+        let mut out = Vec::new();
+        for &sg in segs {
+            let along: Vec<Segment> = edges
+                .iter()
+                .filter_map(|&e| cur.edge_endpoints(e))
+                .filter(|&(p, q)| segment_holds(sg, p, q))
+                .collect();
+            if along.is_empty() {
+                out.push(sg);
+            } else {
+                out.extend(along);
+            }
+        }
+        out
+    };
+    let mut out: Option<super::StoredPick> = None;
+    for &g in members {
+        let pick = picks[g].clone().unwrap_or(super::StoredPick {
+            follow: Vec::new(),
+            exact: Vec::new(),
+        });
+        let mut reached: BTreeSet<EdgeId> = BTreeSet::new();
+        for &sg in &pick.follow {
+            for e in edges_on(cur, sg) {
+                reached.extend(cur.logical_edge(e, true));
+            }
+        }
+        for &sg in &pick.exact {
+            reached.extend(edges_on(cur, sg));
+        }
+        let mut follow = restate(&pick.follow);
+        follow.extend(
+            given
+                .iter()
+                .filter(|&&(h, e)| h == g && !reached.contains(&e))
+                .filter_map(|&(_, e)| cur.edge_endpoints(e)),
+        );
+        let part = super::StoredPick {
+            follow,
+            exact: restate(&pick.exact),
+        };
+        out = super::StoredPick::union(out.as_ref(), Some(&part));
+    }
+    // `union` keeps the first of two equal segments; one side may repeat
+    // its own.
+    out.map(|mut p| {
+        dedup_segments(&mut p.follow);
+        dedup_segments(&mut p.exact);
+        p
+    })
+}
+
+/// `segs` without a segment equal (either way round) to one before it.
+fn dedup_segments(segs: &mut Vec<Segment>) {
+    let same = |p: &Segment, q: &Segment| {
+        (p.0.approx_eq(q.0, tol::POINT_MERGE) && p.1.approx_eq(q.1, tol::POINT_MERGE))
+            || (p.0.approx_eq(q.1, tol::POINT_MERGE) && p.1.approx_eq(q.0, tol::POINT_MERGE))
+    };
+    let mut out: Vec<Segment> = Vec::new();
+    for s in segs.drain(..) {
+        if !out.iter().any(|t| same(&s, t)) {
+            out.push(s);
+        }
+    }
+    *segs = out;
 }
 
 #[cfg(test)]
@@ -4073,6 +4682,7 @@ mod tests {
 
     fn round(edges: Vec<EdgeId>, radius: f64) -> BlendSpec {
         BlendSpec {
+            pick: None,
             edges,
             profile: BlendProfile::Round {
                 radius,

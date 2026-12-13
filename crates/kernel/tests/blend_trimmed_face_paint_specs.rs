@@ -106,6 +106,7 @@ fn end_facet(obj: &Object) -> FaceId {
 
 fn straight_base_spec(obj: &Object, profile: BlendProfile) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges: vec![edge_between(obj, mm(-10.0, 0.0, 4.0), mm(10.0, 0.0, 4.0))],
         profile,
         primary: None,

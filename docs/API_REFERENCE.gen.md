@@ -15772,6 +15772,13 @@ Chamfer the edges of a solid, or chamfer a 2D corner, as the Fillet tool's Chamf
       },
       "type": "array"
     },
+    "extended_blends": {
+      "description": "ids of blends the command grew past an exact pick onto an edge they did not have before (empty when none)",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "faces": {
       "description": "new blend faces",
       "type": "integer"
@@ -16298,6 +16305,13 @@ Round, cove, bullnose or profile the edges of a solid, or round a 2D corner, as 
     },
     "converted_blends": {
       "description": "ids of blends the command left as plain geometry, a resized blend that its own resize left plain included",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
+    "extended_blends": {
+      "description": "ids of blends the command grew past an exact pick onto an edge they did not have before (empty when none)",
       "items": {
         "type": "integer"
       },
@@ -17776,6 +17790,13 @@ Remove a fillet or chamfer, restoring the sharp edges, by naming any face of it.
       },
       "type": "array"
     },
+    "extended_blends": {
+      "description": "ids of blends the removal grew past an exact pick onto an edge they did not have before",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "object_id": {
       "type": "string"
     },
@@ -17935,6 +17956,13 @@ Resize a fillet or chamfer (or switch it between round and chamfer) by naming an
     },
     "converted_blends": {
       "description": "ids of blends the command left as plain geometry, a resized blend that its own resize left plain included",
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
+    "extended_blends": {
+      "description": "ids of blends the command grew past an exact pick onto an edge they did not have before (empty when none)",
       "items": {
         "type": "integer"
       },

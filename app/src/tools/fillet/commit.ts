@@ -36,7 +36,11 @@ export class CommitStage {
   constructor(private readonly c: FilletContext) {}
 
   /** What the blends of the commit under way removed or converted. */
-  private gathered: { removed: number[]; converted: number[] } = { removed: [], converted: [] }
+  private gathered: { removed: number[]; converted: number[]; extended: number[] } = {
+    removed: [],
+    converted: [],
+    extended: [],
+  }
 
   commitArmed(amount: Amount): void {
     const s = this.c.stage
@@ -148,7 +152,7 @@ export class CommitStage {
       return { t, view, grips: gripsFor(t, view, set.chain, set.grips), cap: plan.cap }
     })
     const step = (): void => {
-      this.gathered = { removed: [], converted: [] }
+      this.gathered = { removed: [], converted: [], extended: [] }
       for (const w of works) {
         refusing = w
         this.commitOne(w.view ?? w.t, profile, resolved, w.grips, facetsFor, handleScale)
@@ -203,7 +207,7 @@ export class CommitStage {
     const objects = targets.flatMap((t) => (t.kind === 'solid' ? [t.object] : []))
     if (objects.length > 0) this.c.hooks.onCommit(objects)
     if (targets.some((t) => t.kind === 'corner')) this.c.hooks.onSketchChange()
-    this.tellEffects(effectsOf(this.gathered.removed, this.gathered.converted, null))
+    this.tellEffects(effectsOf(this.gathered.removed, this.gathered.converted, this.gathered.extended, null))
     return { resolved, fit }
   }
 
@@ -288,6 +292,7 @@ export class CommitStage {
         : this.c.wasmScene.blend_edges_in_component(t.frame.instance, t.object, json)
     this.gathered.removed.push(...report.removed_blends())
     this.gathered.converted.push(...report.converted_blends())
+    this.gathered.extended.push(...report.extended_blends())
     report.free()
   }
 

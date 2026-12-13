@@ -1,0 +1,2 @@
+resize 3 to 1	ok removed [BlendId(1)] converted [] rows [2:Fillet:Some(1000000):true 3:Fillet:Some(2000000):true] volume 239950.821 vertices 32 hash 82bb1afc368b5db9
+resize 3 to 2.5	ok removed [] converted [] rows [1:Chamfer:Some(1000000):true 2:Fillet:Some(2500000):true 3:Fillet:Some(2000000):true] volume 239683.969 vertices 48 hash 55bf25ec3d154f2d

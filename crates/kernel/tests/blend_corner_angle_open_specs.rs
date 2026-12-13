@@ -98,6 +98,7 @@ fn round(r: f64) -> BlendProfile {
 fn blend(doc: &mut Document, o: ObjectId, at: Point3, profile: &BlendProfile, propagate: bool) {
     let obj = doc.object(o).unwrap();
     let spec = BlendSpec {
+        pick: None,
         edges: obj.picked_edge(edge_through(obj, at), propagate),
         profile: profile.clone(),
         primary: None,

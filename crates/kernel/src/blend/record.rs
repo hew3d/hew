@@ -42,7 +42,9 @@ const PM: f64 = tol::POINT_MERGE;
 /// found again on restored geometry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredSpec {
-    /// Each picked edge's two ends.
+    /// The two ends of each edge the blend was built on: the edges it was
+    /// asked for and any its build reached by following them. The edges
+    /// the person picked are [`StoredSpec::pick`].
     pub edges: Vec<(Point3, Point3)>,
     /// The cross-section.
     pub profile: BlendProfile,
@@ -64,6 +66,139 @@ pub struct StoredSpec {
     pub stops: Option<BlendStops>,
     /// Variable radius handles.
     pub handles: Vec<RadiusHandle>,
+    /// The pick the spec was made with, as segments. `None` for a blend with
+    /// no pick, and for every record written before picks were stored.
+    pub pick: Option<StoredPick>,
+}
+
+/// The pick of a stored blend: its picked edges as segments, so they can be
+/// found again on restored geometry. Edge ids do not survive a reload, so
+/// the record keeps the segments instead.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredPick {
+    /// Edges picked with following on, each as its two ends.
+    pub follow: Vec<(Point3, Point3)>,
+    /// Edges picked exactly, each as its two ends.
+    pub exact: Vec<(Point3, Point3)>,
+}
+
+impl StoredPick {
+    /// What a fresh blend's record stores of `spec.pick` on `obj`, the
+    /// object the spec is applied to (D4 of the picked-edges design): ids
+    /// outside `spec.edges` are ignored; a followed edge whose tangent run
+    /// lies wholly inside `spec.edges` is stored as followed; one whose run
+    /// the caller cut short stores the edges of its run inside `spec.edges`
+    /// as exact, so following again never lengthens what the person saw; an
+    /// exact edge is stored as exact. `None` without a pick, or where no
+    /// picked id is inside `spec.edges`. `None` too where a followed edge's
+    /// click takes another chain than its tangent run (an imported mesh's
+    /// seam, [`Object::picked_edge`]): following again would ask for less
+    /// than the click did, so the blend is rebuilt from its edges.
+    pub(crate) fn of(obj: &Object, spec: &BlendSpec) -> Option<StoredPick> {
+        let pick = spec.pick.as_ref()?;
+        let inside: BTreeSet<EdgeId> = spec.edges.iter().copied().collect();
+        let runs: Vec<(EdgeId, Vec<EdgeId>)> = pick
+            .follow
+            .iter()
+            .filter(|e| inside.contains(e))
+            .map(|&e| (e, obj.logical_edge(e, true)))
+            .collect();
+        for (e, run) in &runs {
+            let click: BTreeSet<EdgeId> = obj.picked_edge(*e, true).into_iter().collect();
+            if click != run.iter().copied().collect::<BTreeSet<EdgeId>>() {
+                return None;
+            }
+        }
+        let mut follow: Vec<EdgeId> = Vec::new();
+        let mut exact: Vec<EdgeId> = Vec::new();
+        for (e, run) in runs {
+            if run.iter().all(|x| inside.contains(x)) {
+                if !follow.contains(&e) {
+                    follow.push(e);
+                }
+            } else {
+                for x in std::iter::once(e).chain(run) {
+                    if inside.contains(&x) && !exact.contains(&x) {
+                        exact.push(x);
+                    }
+                }
+            }
+        }
+        for &e in pick.exact.iter().filter(|e| inside.contains(e)) {
+            if !exact.contains(&e) {
+                exact.push(e);
+            }
+        }
+        let segs = |es: &[EdgeId]| -> Option<Vec<(Point3, Point3)>> {
+            es.iter().map(|&e| obj.edge_endpoints(e)).collect()
+        };
+        let out = StoredPick {
+            follow: segs(&follow)?,
+            exact: segs(&exact)?,
+        };
+        (!out.follow.is_empty() || !out.exact.is_empty()).then_some(out)
+    }
+
+    /// The edges of `obj` along the followed and along the exact segments,
+    /// each list in segment order without repeats. A segment no edge lies
+    /// along finds none and is skipped.
+    pub(crate) fn locate(&self, obj: &Object) -> (Vec<EdgeId>, Vec<EdgeId>) {
+        let all: Vec<(Point3, Point3)> = self.follow.iter().chain(&self.exact).copied().collect();
+        let cells = EdgeCells::new(obj, &all);
+        let mut seen: BTreeSet<EdgeId> = BTreeSet::new();
+        let mut along = |segs: &[(Point3, Point3)]| -> Vec<EdgeId> {
+            let mut out = Vec::new();
+            for &seg in segs {
+                for e in cells.edges_on(seg) {
+                    if seen.insert(e) {
+                        out.push(e);
+                    }
+                }
+            }
+            out
+        };
+        let exact = along(&self.exact);
+        let follow = along(&self.follow);
+        (follow, exact)
+    }
+
+    /// Both picks as one: the union of their segments (a corner re-solve
+    /// merging two blends of one profile). `None` only when both are.
+    pub(crate) fn union(a: Option<&StoredPick>, b: Option<&StoredPick>) -> Option<StoredPick> {
+        let mut out = match (a, b) {
+            (None, None) => return None,
+            (Some(x), None) | (None, Some(x)) => return Some(x.clone()),
+            (Some(x), Some(_)) => x.clone(),
+        };
+        let y = b.expect("both picks");
+        let same = |p: &(Point3, Point3), q: &(Point3, Point3)| {
+            (p.0.approx_eq(q.0, PM) && p.1.approx_eq(q.1, PM))
+                || (p.0.approx_eq(q.1, PM) && p.1.approx_eq(q.0, PM))
+        };
+        for s in &y.follow {
+            if !out.follow.iter().any(|t| same(s, t)) {
+                out.follow.push(*s);
+            }
+        }
+        for s in &y.exact {
+            if !out.exact.iter().any(|t| same(s, t)) {
+                out.exact.push(*s);
+            }
+        }
+        Some(out)
+    }
+
+    fn transformed(&self, t: &Transform) -> StoredPick {
+        let map = |segs: &[(Point3, Point3)]| {
+            segs.iter()
+                .map(|&(a, b)| (t.apply_point(a), t.apply_point(b)))
+                .collect()
+        };
+        StoredPick {
+            follow: map(&self.follow),
+            exact: map(&self.exact),
+        }
+    }
 }
 
 /// One loop of a face the blend trimmed: the ring it left and the ring it
@@ -437,6 +572,7 @@ pub(crate) fn edge_runs(
     profile: &BlendProfile,
 ) -> Vec<Vec<EdgeInfo>> {
     let unnamed = Sided::from(BlendSpec {
+        pick: None,
         edges: edges.to_vec(),
         profile: profile.clone(),
         primary: None,
@@ -741,6 +877,8 @@ impl StoredSpec {
             }
         }
         Some(StoredSpec {
+            // Carried, never recomputed: the build's own pick.
+            pick: spec.pick.clone(),
             edges,
             profile: spec.profile.clone(),
             primary,
@@ -864,7 +1002,10 @@ impl StoredSpec {
             Vec::new()
         };
         let located = Sided {
+            no_follow: Vec::new(),
+            pick: self.pick.clone(),
             spec: BlendSpec {
+                pick: None,
                 edges,
                 profile: self.profile.clone(),
                 primary,
@@ -927,6 +1068,7 @@ impl StoredSpec {
 
     fn transformed(&self, t: &Transform, k: f64) -> StoredSpec {
         StoredSpec {
+            pick: self.pick.as_ref().map(|p| p.transformed(t)),
             edges: self
                 .edges
                 .iter()
@@ -1344,6 +1486,13 @@ impl Object {
                 .map(|(&(p, q), &runs)| if runs { (p, q) } else { (q, p) })
                 .collect(),
         )
+    }
+
+    /// Test support only: the pick blend `id`'s record holds; `None` where
+    /// there is no record, `Some(None)` for a record without a pick.
+    #[doc(hidden)]
+    pub fn blend_record_pick_for_test(&self, id: BlendId) -> Option<Option<StoredPick>> {
+        self.blend_records.get(&id).map(|r| r.spec.pick.clone())
     }
 
     /// The stored records, by blend id.
@@ -1914,10 +2063,17 @@ impl Object {
         let mut off = off.to_vec();
         let mut kept: Vec<&Dependent> = dependents.iter().collect();
         loop {
-            match self.rewind_once(&kept, &off) {
+            // One that fails after an earlier one went back by its pick (a
+            // form below 4) may go back where they all go back as before
+            // picks: the rewind is made once more so before failing.
+            let out = match self.rewind_once(&kept, &off) {
+                Err((_, true)) => super::without_pick_forms(|| self.rewind_once(&kept, &off)),
+                out => out,
+            };
+            match out {
                 Ok(cur) => return Ok(cur),
                 Err(_) if !drop_failed => return Err(BlendError::DependentBlend),
-                Err(i) => {
+                Err((i, _)) => {
                     off.extend(kept[i].spec.edges.iter().copied());
                     kept.remove(i);
                 }
@@ -1926,15 +2082,21 @@ impl Object {
     }
 
     /// One pass of [`Object::rewind_blends`] over `dependents`, or the
-    /// index of the first that cannot be put back.
+    /// index of the first that cannot be put back, with whether one before
+    /// it went back by a form of its pick (1 to 3).
     fn rewind_once(
         &self,
         dependents: &[&Dependent],
         off: &[super::edit::Segment],
-    ) -> Result<Object, usize> {
+    ) -> Result<Object, (usize, bool)> {
         let mut cur = self.clone();
+        let mut by_pick = false;
+        let by_pick_forms = || {
+            let n = super::edit::blend_put_back_forms_for_test();
+            n[0] + n[1] + n[2]
+        };
         for (i, d) in dependents.iter().enumerate() {
-            let mut spec = d.spec.locate(&cur).map_err(|_| i)?;
+            let mut spec = d.spec.locate(&cur).map_err(|_| (i, by_pick))?;
             spec.keep_off = Some(
                 off.iter()
                     .copied()
@@ -1950,9 +2112,11 @@ impl Object {
                 .iter()
                 .flat_map(|o| o.spec.edges.iter().copied())
                 .collect();
-            cur = super::with_forced_blend_id(Some(d.id), || cur.blend_edges_sided(&spec))
-                .map_err(|_| i)?
+            let before = by_pick_forms();
+            cur = super::with_forced_blend_id(Some(d.id), || cur.put_back_by_pick(&spec))
+                .map_err(|_| (i, by_pick))?
                 .0;
+            by_pick |= by_pick_forms() != before;
         }
         Ok(cur)
     }
@@ -2050,6 +2214,7 @@ mod tests {
         let after = before.apply_patch(&patch).unwrap().object;
         let edge = before.edges().keys().next().unwrap();
         let spec = BlendSpec {
+            pick: None,
             edges: vec![edge],
             profile: BlendProfile::Round {
                 radius: 0.1,

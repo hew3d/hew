@@ -23,6 +23,7 @@ fn blend_of(outline: &[(f64, f64)], profile: BlendProfile) -> (Object, BlendSpec
         p3(100.0 * MM, 0.0, 20.0 * MM),
     );
     let spec = BlendSpec {
+        pick: None,
         edges: vec![edge],
         profile,
         primary: None,

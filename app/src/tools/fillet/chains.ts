@@ -23,7 +23,7 @@ import { readChain } from '../filletPick'
 import type { FilletProfile } from '../filletSettings'
 import type { GripState } from '../filletGrips'
 import { scaledSized, sizeOf } from './helpers'
-import { facetsOf, limitKey, resolve, specJson, type SpecTarget } from './spec'
+import { blendPickOf, facetsOf, limitKey, resolve, specJson, type SpecTarget } from './spec'
 import type { Pick, Sized, SolidTarget } from './types'
 
 /** The size the kernel is asked about: it must be a valid one, and the
@@ -159,12 +159,18 @@ function edgesOf(picks: readonly Pick[]): bigint[] {
 function wholeRun(p: Pick): Pick {
   if (p.run === undefined) return p
   const { run, ...rest } = p
-  return { ...rest, chain: run.chain, seeds: [run.edge] }
+  return { ...rest, chain: run.chain, seeds: [run.edge], exact: false }
+}
+
+/** The pick `picks` sends, as part of a key an answer is kept under. */
+function pickKey(picks: readonly Pick[]): string {
+  return JSON.stringify(blendPickOf(picks) ?? null)
 }
 
 /** What `ChainPlans.builds` keeps its answer under. */
-function buildKey(p: Pick, edges: bigint[], profile: FilletProfile): string {
-  return `${p.object}|${p.frame.instance ?? ''}|${p.frame.scale}|${edges.join(',')}|${profile.kind}|${profile.kind === 'shape' ? profile.id : ''}`
+function buildKey(picks: readonly Pick[], edges: bigint[], profile: FilletProfile): string {
+  const p = picks[0]
+  return `${p.object}|${p.frame.instance ?? ''}|${p.frame.scale}|${edges.join(',')}|${pickKey(picks)}|${profile.kind}|${profile.kind === 'shape' ? profile.id : ''}`
 }
 
 export class ChainPlans {
@@ -191,14 +197,16 @@ export class ChainPlans {
     this.takenAt = now
   }
 
-  /** Whether blending exactly `edges` of `p`'s object with `profile` builds
-   *  at some size. */
-  private builds(p: Pick, edges: bigint[], profile: FilletProfile): boolean {
-    const key = buildKey(p, edges, profile)
+  /** Whether blending exactly the edges of `picks` (one object's) with
+   *  `profile` builds at some size. */
+  private builds(picks: readonly Pick[], profile: FilletProfile): boolean {
+    const p = picks[0]
+    const edges = edgesOf(picks)
+    const key = buildKey(picks, edges, profile)
     let known = this.buildable.get(key)
     if (known !== undefined) return known
     // Only the facet count reads the angle, and no refusal turns on it.
-    const target: SpecTarget = { edges, frame: p.frame, primaryFace: null, anchor: { theta: Math.PI / 2, faceA: 0n } }
+    const target: SpecTarget = { edges, picks, frame: p.frame, primaryFace: null, anchor: { theta: Math.PI / 2, faceA: 0n } }
     known = PROBE_SIZES.some((size) => {
       const r = resolve({ kind: 'solid', anchor: target.anchor } as SolidTarget, { src: 'handle', size }, profile)
       if ('error' in r) return false
@@ -224,10 +232,10 @@ export class ChainPlans {
   knownWidening(p: Pick, profile: FilletProfile): Pick | null {
     if (p.run === undefined) return p
     this.refresh()
-    const part = this.buildable.get(buildKey(p, edgesOf([p]), profile))
+    const part = this.buildable.get(buildKey([p], edgesOf([p]), profile))
     if (part !== false) return part === true ? p : null
     const whole = wholeRun(p)
-    const run = this.buildable.get(buildKey(whole, edgesOf([whole]), profile))
+    const run = this.buildable.get(buildKey([whole], edgesOf([whole]), profile))
     return run === undefined ? null : run ? whole : p
   }
 
@@ -249,7 +257,7 @@ export class ChainPlans {
   widenPicks(picks: Pick[], profile: FilletProfile): Pick[] {
     if (!picks.some((p) => p.run !== undefined)) return picks
     this.refresh()
-    const ok = (ps: Pick[]): boolean => this.builds(ps[0], edgesOf(ps), profile)
+    const ok = (ps: Pick[]): boolean => this.builds(ps, profile)
     if (ok(picks)) return picks
     const alone = picks.map((p) => (p.run !== undefined && !ok([p]) && ok([wholeRun(p)]) ? wholeRun(p) : p))
     const changed = alone.some((p, i) => p !== picks[i])
@@ -293,7 +301,7 @@ export class ChainPlans {
     const nominal = nominalOf(sized)
     const count = this.facets(t, nominal, profile, facetsFor ?? nominal)
     const profileKey = `${profile.kind}|${limitKey(t, sized, profile)}|${facetsFor === null ? '' : count}`
-    const picks = t.picks.map((p) => `${p.seeds.join(',')}/${p.chain.edges.join(',')}`).join(';')
+    const picks = `${t.picks.map((p) => `${p.seeds.join(',')}/${p.chain.edges.join(',')}`).join(';')}|${pickKey(t.picks)}`
     const key = `${t.object}|${t.frame.instance ?? ''}|${t.frame.scale}|${t.anchorEdge}|${picks}|${profileKey}`
     let built = this.plans.get(key)
     if (built === undefined) {
@@ -356,7 +364,7 @@ export class ChainPlans {
     profileKey: string,
     facetsFor: Sized | null,
   ): Candidate[] {
-    const key = `${t.object}|${t.frame.instance ?? ''}|${t.frame.scale}|${seed}|${profileKey}`
+    const key = `${t.object}|${t.frame.instance ?? ''}|${t.frame.scale}|${seed}|${pickKey(t.picks)}|${profileKey}`
     const known = this.candidates.get(key)
     if (known !== undefined) return known
     const nominal = nominalOf(sized)

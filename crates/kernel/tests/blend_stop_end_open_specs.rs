@@ -65,6 +65,7 @@ fn stopped(
     stops: (f64, f64),
 ) -> BlendId {
     let spec = BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: None,

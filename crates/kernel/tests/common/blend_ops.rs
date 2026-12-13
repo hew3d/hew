@@ -1,8 +1,12 @@
 //! The uneven-chamfer fuzz ops shared by `document_fuzz` and
 //! `session_fuzz`: the one kind of blend whose two sides differ, so its
 //! record carries a side for every edge and its file the `blend_sides` key.
+//! A chamfer may also be made with a pick, so its record keeps one and its
+//! file can carry the `blend_picks` key.
 
-use kernel::{BlendKind, BlendProfile, BlendSpec, CornerStyle, Document, DocumentError, ObjectId};
+use kernel::{
+    BlendKind, BlendPick, BlendProfile, BlendSpec, CornerStyle, Document, DocumentError, ObjectId,
+};
 use proptest::prelude::*;
 
 /// Selectors and sizes of one uneven chamfer.
@@ -20,6 +24,9 @@ pub struct UnevenChamfer {
     pub side: u8,
     /// Expand the pick to its logical edge, as the tool picks.
     pub logical: bool,
+    /// The pick the spec carries: 0 none, 1 the clicked edge picked with
+    /// following on, 2 the clicked edge picked exactly.
+    pub picked: u8,
 }
 
 pub fn arb_uneven_chamfer() -> impl Strategy<Value = UnevenChamfer> {
@@ -30,15 +37,17 @@ pub fn arb_uneven_chamfer() -> impl Strategy<Value = UnevenChamfer> {
         any::<bool>(),
         0u8..3,
         any::<bool>(),
+        0u8..3,
     )
         .prop_map(
-            |(pick, size_frac, ratio, flip, side, logical)| UnevenChamfer {
+            |(pick, size_frac, ratio, flip, side, logical, picked)| UnevenChamfer {
                 pick,
                 size_frac,
                 ratio,
                 flip,
                 side,
                 logical,
+                picked,
             },
         )
 }
@@ -104,7 +113,19 @@ pub fn apply_uneven_chamfer(
     } else {
         vec![edge]
     };
+    let pick = match op.picked {
+        1 => Some(BlendPick {
+            follow: vec![edge],
+            exact: Vec::new(),
+        }),
+        2 => Some(BlendPick {
+            follow: Vec::new(),
+            exact: vec![edge],
+        }),
+        _ => None,
+    };
     let spec = BlendSpec {
+        pick,
         edges,
         profile: profile(op.size_frac * 0.3 * shortest, op.ratio, op.flip),
         primary,

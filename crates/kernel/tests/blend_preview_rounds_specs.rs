@@ -17,6 +17,7 @@ fn round(r: f64) -> BlendProfile {
 
 fn spec(edges: Vec<EdgeId>, profile: BlendProfile) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile,
         primary: None,
@@ -89,6 +90,7 @@ fn a_swept_push_that_needs_a_later_round_previews_as_it_commits() {
                 let preview = doc
                     .push_pull_blend_preview(o, face, d)
                     .map(|p| BlendEffects {
+                        extended: Vec::new(),
                         removed: p.removed,
                         converted: p.converted,
                     })
@@ -112,6 +114,7 @@ fn a_swept_resize_that_needs_a_later_round_previews_as_it_commits() {
             let commit = c
                 .resize_blend(o, id, &p)
                 .map(|(r, _)| BlendEffects {
+                    extended: Vec::new(),
                     removed: r.removed,
                     converted: r.converted,
                 })
@@ -119,6 +122,7 @@ fn a_swept_resize_that_needs_a_later_round_previews_as_it_commits() {
             let preview = doc
                 .resize_blend_preview(o, id, &p)
                 .map(|v| BlendEffects {
+                    extended: Vec::new(),
                     removed: v.removed,
                     converted: v.converted,
                 })

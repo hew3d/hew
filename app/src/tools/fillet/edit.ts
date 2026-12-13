@@ -214,13 +214,13 @@ export class EditStageOps {
       this.drawEditPreview()
       return
     }
-    let effects = effectsOf(undefined, undefined, null)
+    let effects = effectsOf(undefined, undefined, undefined, null)
     try {
       const report =
         s.frame.instance === null
           ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
           : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
-      effects = effectsOf(report.removed_blends(), report.converted_blends(), s.blendId)
+      effects = effectsOf(report.removed_blends(), report.converted_blends(), report.extended_blends(), s.blendId)
       report.free()
     } catch (err) {
       this.c.hooks.onToast(this.c.preview.refusalText(err, s.frame.scale), parseKernelErrorCode(err) ?? undefined)
@@ -268,7 +268,7 @@ export class EditStageOps {
       }
       size = fit.max
     }
-    let effects = effectsOf(undefined, undefined, null)
+    let effects = effectsOf(undefined, undefined, undefined, null)
     // The second try is for a limit that is off in its last bits.
     for (let tries = 2; ; tries--) {
       // The resize takes world lengths, through an instance too.
@@ -282,7 +282,7 @@ export class EditStageOps {
           s.frame.instance === null
             ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
             : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
-        effects = effectsOf(report.removed_blends(), report.converted_blends(), s.blendId)
+        effects = effectsOf(report.removed_blends(), report.converted_blends(), report.extended_blends(), s.blendId)
         report.free()
         break
       } catch (err) {
@@ -334,13 +334,13 @@ export class EditStageOps {
       this.c.showBlocked('', blocked)
       return
     }
-    let effects = effectsOf(undefined, undefined, null)
+    let effects = effectsOf(undefined, undefined, undefined, null)
     try {
       const done =
         frame.instance === null
           ? this.c.wasmScene.remove_blend(object, blendId)
           : this.c.wasmScene.remove_blend_in_component(frame.instance, object, blendId)
-      effects = effectsOf(done.removed_blends(), done.converted_blends(), blendId)
+      effects = effectsOf(done.removed_blends(), done.converted_blends(), done.extended_blends(), blendId)
       done.free()
     } catch (err) {
       const code = parseKernelErrorCode(err)
@@ -398,7 +398,7 @@ export class EditStageOps {
       return
     }
     const toChamfer = s.kindOfBlend !== 'chamfer'
-    let effects = effectsOf(undefined, undefined, null)
+    let effects = effectsOf(undefined, undefined, undefined, null)
     // World meters, as the resize takes them through an instance too.
     const json = toChamfer
       ? JSON.stringify({ kind: 'chamfer', setback_a: size, setback_b: size })
@@ -412,7 +412,7 @@ export class EditStageOps {
         s.frame.instance === null
           ? this.c.wasmScene.resize_blend(s.object, s.blendId, json)
           : this.c.wasmScene.resize_blend_in_component(s.frame.instance, s.object, s.blendId, json)
-      effects = effectsOf(report.removed_blends(), report.converted_blends(), s.blendId)
+      effects = effectsOf(report.removed_blends(), report.converted_blends(), report.extended_blends(), s.blendId)
       report.free()
     } catch (err) {
       this.c.hooks.onToast(this.c.preview.refusalText(err, s.frame.scale), parseKernelErrorCode(err) ?? undefined)

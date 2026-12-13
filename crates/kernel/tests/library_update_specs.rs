@@ -1671,6 +1671,7 @@ fn plate(doc: &mut Document, color: Rgba8, name: &str) -> ComponentId {
     doc.blend_edges(
         o,
         &kernel::BlendSpec {
+            pick: None,
             edges,
             profile: kernel::BlendProfile::Bullnose { segments: 8 },
             primary: None,

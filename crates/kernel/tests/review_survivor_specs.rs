@@ -423,6 +423,7 @@ fn blended(chamfer: bool) -> (Wall, Vec<FaceId>) {
     let spec = BlendSpec {
         edges,
         profile,
+        pick: None,
         primary: None,
         corners: CornerStyle::Default,
         stops: None,

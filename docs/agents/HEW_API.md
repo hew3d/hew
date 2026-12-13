@@ -605,6 +605,14 @@ edge on its own, the longest of the chain and the chain cut before such
 an end (on either side of the edge, or both) that fits the size asked.
 Where none fits, the refusal names the largest size the shortest takes.
 
+The blend records the located edges as its pick, together with
+`propagate`. A later command that rebuilds the blend (a blend made
+beside it, a neighbor resized or removed, its own resize) starts again
+from those edges, and follows tangent edges again only when `propagate`
+was `"tangent"`. A blend made with `"propagate": "none"` can still be
+grown onto a further edge where a rebuilt corner leaves it no place to
+end; the command that did it lists the blend in `extended_blends`.
+
 Additional predicate locators (e.g. "the face with normal +Z of greatest
 area") are *Reserved*: the shapes above are sufficient for the first
 release, and predicates can be added additively.
@@ -1570,7 +1578,13 @@ Semantics notes, normative:
   put back (if that later blend cannot be put back after the change, the
   call refuses `dependent_blend`); a blend whose own region was edited
   since (a face pushed through it, a boolean across it) refuses
-  `blend_modified`.
+  `blend_modified`. The results of `fillet`, `chamfer`, `resize_blend`
+  and `remove_blend` carry three lists of blend ids, each empty when
+  nothing happened: `removed_blends` (other blends the command took
+  off), `converted_blends` (blends it left as plain geometry) and
+  `extended_blends` (blends picked with `"propagate": "none"` that it
+  grew onto an edge they did not have before, the resized blend
+  included). A blend the command itself makes is in none of them.
 - `hew.solid.deform` mirrors the Deform tool on a world object: `twist`,
   `bend` and `taper` work about the object's world bounding box — `end`
   names the moving face, the opposite face stays fixed, and `toward`

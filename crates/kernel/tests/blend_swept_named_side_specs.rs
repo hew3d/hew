@@ -115,6 +115,7 @@ fn wrong_setbacks(doc: &Document, o: ObjectId, at: usize, side: usize) -> Option
         })
         .collect();
     let spec = BlendSpec {
+        pick: None,
         edges: (0..4).map(|i| stretch(obj, i).unwrap()).collect(),
         profile: BlendProfile::Chamfer {
             setback_a: A,

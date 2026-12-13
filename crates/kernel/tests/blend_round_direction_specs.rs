@@ -196,6 +196,7 @@ fn command(doc: &mut Document, o: ObjectId, s: &Step, reversed: bool) -> Result<
         edges.reverse();
     }
     let spec = BlendSpec {
+        pick: None,
         edges,
         profile: s.profile.clone(),
         primary,

@@ -314,6 +314,7 @@ fn on_every_corpus_model_a_click_offers_exactly_the_picked_chain() {
                         },
                     ] {
                         let like = BlendSpec {
+                            pick: None,
                             edges: Vec::new(),
                             profile,
                             primary: None,

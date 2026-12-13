@@ -96,6 +96,7 @@ impl Site {
             hits[0]
         });
         BlendSpec {
+            pick: None,
             edges: vec![edge],
             profile: ask.profile(),
             primary,
@@ -390,6 +391,7 @@ fn unnamed_resize_equals_fresh(
     let spec = |doc: &Document, o: ObjectId, ask: Ask| {
         let obj = doc.object(o).unwrap();
         BlendSpec {
+            pick: None,
             edges: edges
                 .iter()
                 .map(|v| edge_between(obj, v[0], v[1]))
@@ -453,6 +455,7 @@ fn unnamed_facet_push_equals_fresh(
     let spec = |doc: &Document, o: ObjectId, k: f64| {
         let obj = doc.object(o).unwrap();
         BlendSpec {
+            pick: None,
             edges: edges
                 .iter()
                 .map(|v| edge_between(obj, v[0], v[1]))
@@ -728,7 +731,6 @@ fn assert_apart() {
 }
 
 #[test]
-#[ignore = "several separate chains cannot name each side A in the record"]
 fn a_chamfer_on_two_separate_edges_resizes_keeping_each_edges_sides() {
     assert_apart();
     for edges in [[top_front(), bottom_back()], [bottom_back(), top_front()]] {
@@ -737,7 +739,6 @@ fn a_chamfer_on_two_separate_edges_resizes_keeping_each_edges_sides() {
 }
 
 #[test]
-#[ignore = "several separate chains cannot name each side A in the record"]
 fn an_ogee_on_two_separate_edges_resizes_keeping_each_edges_sides() {
     assert_apart();
     unnamed_resize_equals_fresh("apart", plain_block, &[top_front(), bottom_back()], &OGEE);
@@ -782,6 +783,7 @@ fn spec_on(
     });
     let obj = doc.object(o).unwrap();
     BlendSpec {
+        pick: None,
         edges: edges
             .iter()
             .map(|v| edge_between(obj, v[0], v[1]))
@@ -898,7 +900,6 @@ fn a_two_separate_edge_chamfer_resizes_keeping_the_named_edges_setbacks() {
 }
 
 #[test]
-#[ignore = "several separate chains cannot name each side A in the record"]
 fn a_two_separate_edge_chamfer_named_on_the_high_edge_resizes_to_the_fresh_blend() {
     assert_none_differ(resized_apart_chamfer(None));
 }
@@ -943,7 +944,6 @@ fn a_facet_push_on_a_two_separate_edge_chamfer_keeps_the_named_edges_setbacks() 
 }
 
 #[test]
-#[ignore = "several separate chains cannot name each side A in the record"]
 fn a_facet_push_on_a_two_separate_edge_chamfer_named_on_the_high_edge_equals_the_fresh_blend() {
     assert_none_differ(pushed_apart_chamfer(None));
 }
@@ -1023,7 +1023,7 @@ fn a_two_separate_edge_chamfer_is_put_back_keeping_the_named_edges_setbacks() {
 }
 
 #[test]
-#[ignore = "several separate chains cannot name each side A in the record"]
+#[ignore = "default side A of an unnamed chain follows the stored edge direction, which an earlier blend changes"]
 fn a_two_separate_edge_chamfer_named_on_the_high_edge_is_put_back_as_the_fresh_blend() {
     assert_none_differ(put_back_apart_chamfer(None));
 }
@@ -1124,7 +1124,6 @@ fn an_ogee_resizes_keeping_a_faceted_wall_edges_profile_beside_a_plain_edge() {
 }
 
 #[test]
-#[ignore = "several separate chains cannot name each side A in the record"]
 fn an_ogee_on_a_plain_edge_and_a_faceted_wall_edge_resizes_to_the_fresh_blend() {
     assert_none_differ(resized_wall_ogee(None));
 }
@@ -1156,7 +1155,7 @@ fn an_ogee_is_put_back_keeping_a_faceted_wall_edges_profile_beside_a_plain_edge(
 }
 
 #[test]
-#[ignore = "several separate chains cannot name each side A in the record"]
+#[ignore = "default side A of an unnamed chain follows the stored edge direction, which an earlier blend changes"]
 fn an_ogee_on_a_plain_edge_and_a_faceted_wall_edge_is_put_back_as_the_fresh_blend() {
     assert_none_differ(put_back_wall_ogee(None));
 }

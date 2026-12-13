@@ -978,6 +978,14 @@ msgstr ""
 msgid "{nc, plural, one {# fillet is now plain geometry and can't be edited as a fillet. Undo brings it back.} other {# fillets are now plain geometry and can't be edited as fillets. Undo brings them back.}}"
 msgstr ""
 
+#: src/tools/fillet/effectsText.ts
+msgid "{ne, plural, one {Also extends # fillet along the next edge} other {Also extends # fillets along the next edge}}"
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{ne, plural, one {Extended # fillet along the next edge.} other {Extended # fillets along the next edge.}}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{needing} mending: Mend can merge points, separate parts and fill gaps."
 msgstr "{needing} إلى ترميم: يستطيع «ترميم» دمج النقاط وفصل القطع وسدّ الفجوات."

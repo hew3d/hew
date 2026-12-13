@@ -963,6 +963,14 @@ msgstr "{nc, plural, one {# скругление рядом становится
 msgid "{nc, plural, one {# fillet is now plain geometry and can't be edited as a fillet. Undo brings it back.} other {# fillets are now plain geometry and can't be edited as fillets. Undo brings them back.}}"
 msgstr "{nc, plural, one {# скругление теперь является простой геометрией и не может редактироваться как скругление. Отмена возвращает его.} few {# скругления теперь являются простой геометрией и не могут редактироваться как скругления. Отмена возвращает их.} many {# скруглений теперь являются простой геометрией и не могут редактироваться как скругления. Отмена возвращает их.} other {# скругления теперь является простой геометрией и не может редактироваться как скругление. Отмена возвращает его.}}"
 
+#: src/tools/fillet/effectsText.ts
+msgid "{ne, plural, one {Also extends # fillet along the next edge} other {Also extends # fillets along the next edge}}"
+msgstr ""
+
+#: src/tools/fillet/effectsText.ts
+msgid "{ne, plural, one {Extended # fillet along the next edge.} other {Extended # fillets along the next edge.}}"
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{needing} mending: Mend can merge points, separate parts and fill gaps."
 msgstr "Требуют исправления: {needing}. Инструмент «Исправление» может объединить точки, разделить части и заполнить разрывы."

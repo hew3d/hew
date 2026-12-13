@@ -5056,6 +5056,7 @@ mod tests {
             })
             .collect();
         let spec = BlendSpec {
+            pick: None,
             edges: deck,
             profile: BlendProfile::Round {
                 radius: 0.03,
@@ -5164,6 +5165,7 @@ mod tests {
             .collect();
         assert_eq!(seam.len(), n, "the seam is the boss's foot");
         let spec = BlendSpec {
+            pick: None,
             edges: seam,
             profile: BlendProfile::Round {
                 radius: 0.001,
@@ -5216,6 +5218,7 @@ mod tests {
 
     fn round(edges: Vec<crate::ids::EdgeId>, r: f64) -> BlendSpec {
         BlendSpec {
+            pick: None,
             edges,
             profile: BlendProfile::Round {
                 radius: r,

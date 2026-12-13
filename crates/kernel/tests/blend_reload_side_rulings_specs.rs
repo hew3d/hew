@@ -119,6 +119,7 @@ fn post_blend(
             .expect("a flat face and a cylinder facet beside the edge")
     };
     let spec = BlendSpec {
+        pick: None,
         edges: vec![e],
         profile,
         primary: side.map(|s| pick(matches!(s, Side::Cylinder))),
@@ -762,6 +763,7 @@ pub(crate) fn blend_both_uprights(
 ) -> BlendId {
     let obj = doc.object(o).unwrap();
     let spec = BlendSpec {
+        pick: None,
         edges: angles
             .iter()
             .map(|&a| edge_through(obj, rim(a, 0.5)))
@@ -954,6 +956,7 @@ fn unreached_box_run_faults(from: BlendProfile, then: Option<BlendProfile>) -> V
                 edges.reverse();
             }
             let spec = BlendSpec {
+                pick: None,
                 edges,
                 profile: from.clone(),
                 primary: Some(top_face),

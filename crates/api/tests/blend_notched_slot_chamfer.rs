@@ -104,6 +104,7 @@ fn chamfer_removes_the_analytic_volume(o: &Object, which: &[usize]) {
         .map(|&i| analytic_removal(&loops[i].1, D))
         .sum();
     let spec = BlendSpec {
+        pick: None,
         edges,
         profile: BlendProfile::Chamfer {
             setback_a: D,

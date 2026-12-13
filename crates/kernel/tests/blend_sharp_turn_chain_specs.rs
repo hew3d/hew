@@ -102,6 +102,7 @@ fn mitered_removal(ring: &[Point3], band: &[(f64, f64)]) -> f64 {
 
 fn spec(edges: Vec<EdgeId>, d: f64, round: Option<u32>) -> BlendSpec {
     BlendSpec {
+        pick: None,
         edges,
         profile: match round {
             Some(segments) => BlendProfile::Round {

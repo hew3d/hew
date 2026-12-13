@@ -984,6 +984,7 @@ fn fresh_blend(
             kernel::BlendKind::Profile => return "fresh=n/a:profile_blend".into(),
         };
         let spec = kernel::BlendSpec {
+            pick: None,
             edges: live,
             profile,
             primary: None,

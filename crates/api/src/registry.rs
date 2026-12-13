@@ -7670,6 +7670,7 @@ impl Registry {
                     "blend_ids": { "type": "array", "items": { "type": "integer" } },
                     "removed_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of other blends the command removed" },
                     "converted_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the command left as plain geometry, a resized blend that its own resize left plain included" },
+                    "extended_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the command grew past an exact pick onto an edge they did not have before (empty when none)" },
                     "faces": { "type": "integer", "description": "new blend faces" },
                     "sketch_id": { "type": "string", "description": "a corner of a world sketch: the sketch" }
                 },
@@ -7817,7 +7818,8 @@ impl Registry {
                 "properties": {
                     "object_id": { "type": "string" },
                     "removed_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of other blends the removal took with it" },
-                    "converted_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the removal left as plain geometry" }
+                    "converted_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the removal left as plain geometry" },
+                    "extended_blends": { "type": "array", "items": { "type": "integer" }, "description": "ids of blends the removal grew past an exact pick onto an edge they did not have before" }
                 },
                 "required": ["object_id"]
             });
