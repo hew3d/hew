@@ -17,7 +17,7 @@
 import { useCallback, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { FloatingWindow } from '../panels/FloatingWindow'
 import type { PluginWindowLayerProps, PluginWindowView } from '../preview/pluginUiTypes'
-import { cleanText, MAX_NAME_CHARS } from './pluginText'
+import { blockedLine, cleanText, MAX_NAME_CHARS } from './pluginText'
 import { windowStateKey } from './pluginUiState'
 import { buttonStyle } from './styles'
 
@@ -29,6 +29,7 @@ const COMPACT_BELOW = 160
 type BlockReason = Extract<PluginWindowView['state'], { kind: 'blocked' }>['reason']
 
 const BLOCKED: Record<BlockReason, string> = {
+  blocked: blockedLine(''),
   needs_developer_mode: 'This plugin runs from a folder. To run it, turn on developer mode in Settings > Plugins.',
   needs_review: "This plugin's folder changed. Review the change in Settings > Plugins.",
   folder_missing: "Hew can't find this plugin's folder.",
@@ -134,7 +135,7 @@ export function PluginWindow({ view, zIndex, passDrops, onRaise, onClose, onRelo
       <StoppedNotice reloading={state.reloading} notice={state.notice} onReload={() => onReload(plugin)} />
     ) : state.kind === 'blocked' ? (
       <div data-plugin-window-overlay="" role="status" style={noticeStyle}>
-        {BLOCKED[state.reason] ?? "Hew can't run this plugin right now."}
+        {state.line ?? BLOCKED[state.reason] ?? "Hew can't run this plugin right now."}
       </div>
     ) : null
 

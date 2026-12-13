@@ -16,6 +16,9 @@ const NAMES = [
   'plugin_install_check',
   // What a widened grant would add, for the web's grant sheet.
   'plugin_grant_lines',
+  // The plugin list.
+  'plugin_list_view',
+  'plugin_list_stage',
 ] as const
 
 export async function pluginWasm(): Promise<PluginWasm> {

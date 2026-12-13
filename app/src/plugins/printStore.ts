@@ -27,7 +27,7 @@ import { getPrintPrefs, setPrintPrefs } from '../settings/print'
 
 export type SetState = 'running' | 'crashed' | 'blocked'
 export interface PrintOptionSource { id: string; kind: OptionKind; label: string; default?: boolean | string | number | null; min?: number | null; max?: number | null; step?: number | null; choices?: { value: string; label: string; limits?: Record<string, OptionLimit> }[] }
-export interface PrintSetSource { plugin: string; pluginName: string; id: string; label: string; area: 'drawing' | 'paper'; orientation?: 'portrait' | 'landscape'; count: string; page: string; state: SetState; options: PrintOptionSource[] }
+export interface PrintSetSource { plugin: string; pluginName: string; id: string; label: string; area: 'drawing' | 'paper'; orientation?: 'portrait' | 'landscape'; count: string; page: string; state: SetState; blockedLine?: string; options: PrintOptionSource[] }
 export type PrintHostChange = 'sets' | 'units' | 'language'
 export interface PrintHostFacade {
   sets(): PrintSetSource[]
@@ -91,6 +91,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
     if (now !== paperLive || !sets.some(checkedAndRunning)) drawingChoice = null
     paperLive = now
   }
+  const stoppedWords = (s: PrintSetSource) => (s.state === 'running' ? null : (s.blockedLine ?? STOPPED_WORDS[s.state]))
   const dflt = (o: PrintOptionSource): Val => {
     const d = o.default
     switch (o.kind) {
@@ -230,7 +231,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       if (sv.on && !stopped) any = true
       let status = ''
       // A stopped set says why on its row, in the title's words (review M15).
-      if (s.state !== 'running') status = STOPPED_WORDS[s.state]
+      if (s.state !== 'running') status = stoppedWords(s) ?? ''
       else if (st === 'pending') status = 'Getting pages…'
       else if (st === 'ready') status = r.n === 0 ? 'No pages' : plural(r.n)
       else if (st === 'unavailable') status = `${cleanText(s.pluginName, 64)} could not make these pages`
@@ -242,7 +243,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       }) : []
       const overruled = orientation !== null && sv.on && !stopped && s.orientation !== undefined && s.orientation !== orientation.value
       const note = overruled ? `Prints in ${orientation.value}, set by ${orientation.by}` : null
-      rows.push({ key: k, text: nameOf(s), checked: sv.on, disabled: stopped, title: s.state === 'running' ? null : STOPPED_WORDS[s.state], status, spinner: st === 'pending', note, fields })
+      rows.push({ key: k, text: nameOf(s), checked: sv.on, disabled: stopped, title: stoppedWords(s), status, spinner: st === 'pending', note, fields })
     }
     return { rows, pages, blocking, drawingPagesBox: !any ? 'hidden' : (drawingChoice ?? !paperLive) ? 'on' : 'off', orientation }
   }

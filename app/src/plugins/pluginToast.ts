@@ -50,7 +50,7 @@ export function pluginToast({ pluginName, text, kind, reload }: PluginToastInput
  * which runs once.
  */
 export function hostToast(message: string, options: PluginToastOptions = {}): [string, PluginToastLook] {
-  const { from, kind, action } = options
+  const { from, kind, action, announcement } = options
   if (from !== undefined) {
     const toast = pluginToast({ pluginName: from, text: message, kind, reload: action === undefined ? undefined : () => action.run() })
     return [toast.message, { isError: toast.isError, actions: toast.actions }]
@@ -61,6 +61,6 @@ export function hostToast(message: string, options: PluginToastOptions = {}): [s
     done = true
     action.run()
   } }]
-  return [message, { isError: kind === 'error', actions: once }]
+  return [message, { isError: kind === 'error', actions: once, ...(announcement === true ? { announcement } : {}) }]
 }
 

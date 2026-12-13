@@ -283,7 +283,7 @@ export function createPluginSheetStore(deps: SheetStoreDeps): PluginSheetStoreHa
       if (!deps.hasDocument()) return []
       return plugins().flatMap((p) => {
         const name = nameOf(p)
-        const title = p.state === 'crashed' ? CRASHED_TITLE : p.state === 'blocked' ? BLOCKED_TITLE : null
+        const title = p.state === 'crashed' ? CRASHED_TITLE : p.state === 'blocked' ? (p.blockedLine ?? BLOCKED_TITLE) : null
         return sheetsOf(p).map((s) => ({ id: `sheet:${p.id}:${s.id}`, text: `${titleOf(p, s)} (${name})`, disabled: title !== null, title }))
       })
     },

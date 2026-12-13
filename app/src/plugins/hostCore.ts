@@ -103,7 +103,7 @@ import type {
   UnitsMessage,
   UnloadReason,
 } from '../../../sdk/plugin/src/protocol'
-import type { ActionOutcome, PluginToastOptions } from '../preview/pluginUiTypes'
+import type { ActionOutcome, PluginToastOptions, ToastShown } from '../preview/pluginUiTypes'
 import type { ContributionStore } from './contributionStore'
 import { formatForName, isExecutableName, sanitizeSuggestedName, withPdfExtension } from './fileRules'
 import { MAX_OPEN_FILE_BYTES, MAX_OPEN_FILES, MAX_OPEN_PICK_BYTES, type OpenFilesAnswer, type PluginClipboard, type PluginFiles, type SaveTargetAnswer, type ViewPdfAnswer } from './fileTypes'
@@ -111,11 +111,12 @@ import { findAction, hiddenInShop, iconDataUrl, isToolCommand, isWindowCommand, 
 import { toPluginError } from './pluginError'
 import { loadPluginLang } from './pluginLangLoad'
 import { isLocaleTag, MAX_CATALOG_BYTES, type LocalesDecl, type Messages } from './pluginLocale'
-import { cleanText, compareCodePoints, displayName } from './pluginText'
+import { blockedLine, cleanText, compareCodePoints, displayName, MAX_BLOCK_REASON_CHARS } from './pluginText'
+import { blockKey, blocksChanged, blockShown, newBlocks } from './blockAnnounce'
 import { checkBootMessage, checkRealmMessage, checkSurfaceMessage, LIMITS, RateMeter, SURFACE_LIMITS, wellFormed } from './realm/validate'
 import type { PluginStorageBackend } from './storageBackend'
 import type { GrantDecider, PluginStoreAccess } from './storeAccess'
-import { needsConsent, type Installed, type Listed, type LocalizableString, type PluginManifest, type WindowContribution } from './types'
+import { blockOf, needsConsent, type Installed, type Listed, type LocalizableString, type PluginManifest, type WindowContribution } from './types'
 import type { WhenContext } from './when'
 import type { ForwardedKey } from '../keymap/forwarded'
 
@@ -124,15 +125,17 @@ export type { ActionOutcome }
 /** Where a plugin stands in this window. */
 export type RealmState = 'enabled' | 'activating' | 'activated' | 'crashed' | 'blocked'
 
-/** Why a plugin is `blocked`. The first two come from the store and last
- *  until it says otherwise; the last two come from a start that could not
- *  read the plugin's code, and the next start tries again. */
-export type BlockReason = 'needs_developer_mode' | 'needs_review' | 'folder_missing' | 'main_missing'
+/** Why a plugin is `blocked`. The first three come from the store and last
+ *  until it says otherwise (`blocked`: the plugin list blocked it); the last
+ *  two come from a start that could not read the plugin's code, and the next
+ *  start tries again. */
+export type BlockReason = 'blocked' | 'needs_developer_mode' | 'needs_review' | 'folder_missing' | 'main_missing'
 
-const STORE_BLOCKS: ReadonlySet<BlockReason> = new Set(['needs_developer_mode', 'needs_review'])
+const STORE_BLOCKS: ReadonlySet<BlockReason> = new Set(['blocked', 'needs_developer_mode', 'needs_review'])
 
 /** What the store says keeps a plugin from running now, or null. */
 export function storeBlock(installed: Installed, devMode: boolean): BlockReason | null {
+  if (blockOf(installed) !== null) return 'blocked'
   if (installed.source.kind === 'dir' && !devMode) return 'needs_developer_mode'
   if (needsConsent(installed)) return 'needs_review'
   return null
@@ -376,6 +379,8 @@ export interface PluginWindowRow {
   title: string
   state: 'starting' | 'running' | 'stopped' | 'blocked'
   blocked: BlockReason | null
+  /** What a window of a plugin the list blocked says. */
+  blockedLine?: string
   /** Why a stopped window's plugin stopped, where its notice says so
    *  (R50); absent otherwise. */
   notice?: string
@@ -441,7 +446,12 @@ export interface HostEnv {
    *  Scene writes may run: the plugin's grant holds `model.write`, read at
    *  this key. Absent where there is no keymap: such keys are dropped. */
   forwardKey?(key: ForwardedKey, options: { allowHistory: boolean }): void
-  toast(message: string, options?: ToastOptions): void
+  toast(message: string, options?: ToastOptions): void | ToastShown
+  /** Web Locks across this origin's windows; absent: the browser's own, if
+   *  it has them. */
+  locks?: { request<T>(name: string, fn: () => Promise<T>): Promise<T> } | null
+  /** Resolves when the plugins may first be read. Absent: at once. */
+  ready?: Promise<unknown>
   /** A plugin called `hew.ui.sheet.refresh` for one of the sheets its
    *  manifest declares (`sheet` is the manifest's own id): Shop Mode's list
    *  store asks that list's rows again. Absent where nothing draws lists
@@ -1696,7 +1706,11 @@ export function createPluginHost(
     showWindows()
     guardedHost(() =>
       env.contributions?.publish({
-        plugins: [...plugins.values()].map(({ id, manifest, state, blocked, icons }) => ({ id, manifest, state, blocked, icons, lang: langOf(id) })),
+        plugins: [...plugins.values()].map((p) => {
+          const { id, manifest, state, blocked, icons } = p
+          const line = listBlockLine(p)
+          return { id, manifest, state, blocked, icons, lang: langOf(id), ...(line === undefined ? {} : { blockedLine: line }) }
+        }),
         names: installedNames,
         langs: new Map([...langs].map(([id, st]) => [id, st.lang])),
       }),
@@ -3622,6 +3636,7 @@ export function createPluginHost(
       if (p === undefined) continue
       for (const entry of list.values()) {
         const state = rowState(p, entry)
+        const line = listBlockLine(p)
         rows.push({
           order: entry.order,
           row: {
@@ -3631,6 +3646,7 @@ export function createPluginHost(
             title: windowTitle(p, entry),
             state,
             blocked: state === 'blocked' ? p.blocked : null,
+            ...(line === undefined ? {} : { blockedLine: line }),
             ...(state === 'stopped' && p.state === 'crashed' && stopNotices.has(p) ? { notice: stopNotices.get(p) } : {}),
           },
         })
@@ -5017,9 +5033,9 @@ export function createPluginHost(
     // only when asked.
     stopWindows(p.id)
     closeListener(p)
-    // Stopped by a review mark, it starts again if the mark clears; any
-    // other block forgets that it ran.
-    if (reason === 'needs_review') p.resume = p.resume || running
+    // Stopped by a review mark or the plugin list, it starts again if that
+    // lifts; any other block forgets that it ran.
+    if (reason === 'needs_review' || reason === 'blocked') p.resume = p.resume || running
     else if (STORE_BLOCKS.has(reason)) p.resume = false
     if (p.state !== 'blocked' || p.blocked !== reason) log('info', `Plugin ${p.id} ${p.version} cannot run now (${reason}).`)
     p.blocked = reason
@@ -5037,7 +5053,11 @@ export function createPluginHost(
     }
   }
 
-  let syncing: Promise<boolean> = Promise.resolve(true)
+  // Nothing is read before the host may (`env.ready`).
+  let syncing: Promise<boolean> = (env.ready ?? Promise.resolve()).then(
+    () => true,
+    () => true,
+  )
   /** How often a reload is tried again after the list could not be read,
    *  and how long the first wait is (each wait is longer). */
   const MAX_LIST_RETRIES = 3
@@ -5179,7 +5199,7 @@ export function createPluginHost(
         if (blockedBy !== null) block(p, blockedBy)
         else if (storeBlocked(p)) {
           // The store lets it run again: it starts if it starts with Hew,
-          // or if a review mark stopped it while it ran.
+          // or if a review mark or a block stopped it while it ran.
           const resume = p.resume
           p.resume = false
           p.blocked = null
@@ -5275,10 +5295,63 @@ export function createPluginHost(
     }
     // Every plugin that should listen for its events and does not yet.
     for (const p of plugins.values()) ensureListener(p)
+    announceBlocks(listed)
     flushLangNotes()
     publish()
     return true
   }
+
+  /** The blocks said and still waiting to be on screen. */
+  const announcing = new Set<string>()
+
+  const blockRows = (listed: readonly Listed[]) =>
+    listed.flatMap((l) =>
+      l.kind === 'installed' ? [{ id: l.installed.id, version: l.installed.version, blocked: blockOf(l.installed) !== null, installed: l.installed, manifest: l.manifest }] : [],
+    )
+
+  /** Tells the person of each block the plugin list has newly put on an
+   *  installed plugin, turned on or not (INDEX-PLAN I47). Another window may
+   *  have announced and recorded one since `listed` was read, so where there
+   *  are Web Locks the records are read again under one: two windows then
+   *  neither say a block twice nor forget each other's keys. */
+  function announceBlocks(listed: readonly Listed[]): void {
+    const locks = env.locks !== undefined ? env.locks : typeof navigator !== 'undefined' && navigator.locks ? (navigator.locks as unknown as NonNullable<HostEnv['locks']>) : null
+    if (locks === null) {
+      sayBlocks(listed)
+      return
+    }
+    if (!blocksChanged(blockRows(listed))) return
+    locks
+      .request('hew-plugins-blocked', async () => {
+        const now = await env.store.list()
+        if (!disposed) sayBlocks(now)
+      })
+      .catch((e: unknown) => log('warn', `The blocked plugins could not be announced: ${String(e)}`))
+  }
+
+  function sayBlocks(listed: readonly Listed[]): void {
+    for (const row of newBlocks(blockRows(listed))) {
+      const key = blockKey(row)
+      if (announcing.has(key)) continue
+      announcing.add(key)
+      const { id, installed, manifest } = row
+      const reason = cleanText(blockOf(installed)?.reason ?? '', MAX_BLOCK_REASON_CHARS)
+      const said = `Hew turned off ${pluginName(id, manifest.name, langOf(id))}.`
+      const mark = (): void => {
+        announcing.delete(key)
+        blockShown(key)
+      }
+      guardedHost(() => {
+        const later = env.toast(reason === '' ? said : `${said} ${reason}`, { announcement: true })
+        if (later) later(mark)
+        else mark()
+      })
+    }
+  }
+
+  /** What the surfaces of a plugin the list blocked say, else undefined. */
+  const listBlockLine = (p: Tracked): string | undefined =>
+    p.state === 'blocked' && p.blocked === 'blocked' ? blockedLine(blockOf(p.installed)?.reason ?? '') : undefined
 
   function startUp(p: Tracked): void {
     // The start itself waits while a command holds the document.

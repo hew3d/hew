@@ -14,9 +14,10 @@
 
 import { isTauri } from '../io/fileHost'
 import { toPluginError } from './pluginError'
+import { makePluginIndex } from './pluginIndex'
 import { removePluginUiState } from './pluginUiState'
 import { devChangeNotice, devRequestNotice } from './storeAccess'
-import type { DevChange, DevRequest, Installed, Listed, PendingView, PermissionLine, PluginInstaller } from './types'
+import type { DevChange, DevRequest, IndexView, Installed, Listed, PendingView, PermissionLine, PluginInstaller } from './types'
 import { makeWebPluginStore, type WebPluginDeps } from './webPluginStore'
 
 /** An installer that can change a plugin's grant (`PluginInstaller`'s
@@ -122,6 +123,25 @@ export function makeDesktopInstaller(deps: DesktopDeps = {}): PluginInstaller & 
       }
     },
     onChanged: (fn) => subscribe(listen, 'plugins-changed', () => fn()),
+    indexView: () => call<IndexView>('plugin_index_view'),
+    // The shell refuses a failed fetch with its cause, cache or no cache,
+    // as the browser does.
+    indexRefresh: () => call<IndexView>('plugin_index_refresh'),
+    async indexIcon(id, mayFetch) {
+      try {
+        const bytes = await invoke<ArrayBuffer | number[] | null>('plugin_index_icon', { id, fetch: mayFetch })
+        if (bytes === null) return null
+        const icon = new Uint8Array(bytes)
+        return icon.length === 0 ? null : iconBlobUrl('icon.png', icon)
+      } catch {
+        return null
+      }
+    },
+    stageIndex: (id, version) => call<PendingView>('plugin_stage_index', { id, version }),
+    async indexStartCheck(allowed) {
+      // A failed check must not keep the plugin host from starting.
+      await invoke<void>('plugin_index_start_check', { allowed }).catch(() => undefined)
+    },
     onDevChanged: (fn: (change: DevChange) => void) =>
       subscribe(listen, 'plugins-dev-changed', (e) => {
         const change = devChangeNotice(e.payload)
@@ -151,6 +171,14 @@ function subscribe(listen: Listen, event: string, fn: (event: { payload: unknown
 /** The browser installer, over the OPFS store. */
 export function makeWebInstaller(deps: WebPluginDeps): PluginInstaller & GrantCapable {
   const store = makeWebPluginStore(deps)
+  const list = makePluginIndex({ ...deps, store })
+  const named = async <T>(answer: Promise<T>): Promise<T> => {
+    try {
+      return await answer
+    } catch (e) {
+      throw toPluginError(e)
+    }
+  }
   return {
     tier: 'web',
     list: () => store.list(),
@@ -179,6 +207,16 @@ export function makeWebInstaller(deps: WebPluginDeps): PluginInstaller & GrantCa
       }
     },
     onChanged: (fn) => store.onChanged(fn),
+    indexView: () => named(list.view()),
+    indexRefresh: () => named(list.refresh()),
+    async indexIcon(id, mayFetch) {
+      const bytes = await list.icon(id, mayFetch)
+      return bytes === null ? null : iconBlobUrl('icon.png', bytes)
+    },
+    stageIndex: (id, version) => store.stageIndex(id, version),
+    async indexStartCheck(allowed) {
+      await list.startCheck(allowed)
+    },
   }
 }
 
@@ -195,4 +233,10 @@ export function pluginInstaller(): PluginInstaller {
         })
   }
   return shared
+}
+
+/** The start check on this window's installer, for the plugin host: await it
+ *  before the first `list()`. `allowed` is the check-sources setting. */
+export function startPluginListCheck(allowed: boolean): Promise<void> {
+  return pluginInstaller().indexStartCheck?.(allowed) ?? Promise.resolve()
 }

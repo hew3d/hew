@@ -55,6 +55,7 @@ function setSource(p: ContributedPlugin, page: PrintPageContribution): PrintSetS
     count: page.count,
     page: page.page,
     state: stateOf(p),
+    ...(p.blockedLine === undefined ? {} : { blockedLine: p.blockedLine }),
     options: (page.options ?? []).map((o) => optionSource(o, lang)),
   }
 }

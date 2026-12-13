@@ -25,7 +25,7 @@ import { i18n } from '@lingui/core'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { setForwardRouter } from '../api/forwardRouter'
-import type { ActionOutcome, ContributionsView, PluginSheetStore, PluginToastLook, PluginUi, PluginWindows, SurfaceEdit, WhenAppState } from '../preview/pluginUiTypes'
+import type { ActionOutcome, ContributionsView, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, PluginWindows, SurfaceEdit, WhenAppState } from '../preview/pluginUiTypes'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { ExtraPagesStore, ExtraPagesView } from '../print/extraRows'
 import { isTauri } from '../io/fileHost'
@@ -54,7 +54,7 @@ import {
 import { noteConsole, noteHostState, resetHostState } from './hostState'
 import { hostUnits } from './hostUnits'
 import { toPluginError } from './pluginError'
-import { pluginInstaller } from './installer'
+import { pluginInstaller, startPluginListCheck } from './installer'
 import { hostToast } from './pluginToast'
 import { createPluginUi } from './pluginUi'
 import { createPrintHostFacade } from './printHostFacade'
@@ -64,17 +64,19 @@ import type { PluginSheetStoreHandle } from './sheetStore'
 import { sweepPluginUiState } from './pluginUiState'
 import { createRealmFrame, createSurfaceFrame } from './realm/frame'
 import { createPluginSheets } from './sheetLayer'
+import { getCheckSources } from '../settings/checkSources'
 import { readThemeTokens } from './themeTokens'
 import { desktopStorage, webStorage } from './storageBackend'
 import { webGrantDecider } from './grantSheet'
 import { invokeShell, storeAccessForWindow, storeGrantDecider } from './storeAccess'
+import { watchPluginUpdates } from './updateMark'
 import { createWindowStore } from './windowStore'
 import { allowPluginWindowsForSession, checkLinuxPreconnect, onPluginWindowsGate, windowGateFor, windowTier } from './windowsGate'
 
 export interface PluginHostOptions {
   bridge: LiveBridgeDeps
   /** A toast for a plugin; the message already carries its name. */
-  toast(message: string, look?: PluginToastLook): void
+  toast(message: string, look?: PluginToastLook): void | ToastShown
   /** Given the plugin windows to draw when the host starts, and null when
    *  it stops. Absent where there is no window layer. */
   onPluginWindows?(windows: PluginWindows | null): void
@@ -281,6 +283,9 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
   let sheetStore: PluginSheetStoreHandle | null = null
   const wantsSheets = platform === 'shop' && opts.onPluginSheets !== undefined
   const host: PluginHost = createPluginHost({
+    // The plugin list's cached blocks are applied before the plugins are
+    // read (INDEX-PLAN I41).
+    ready: startPluginListCheck(getCheckSources()),
     scene: () => opts.bridge.getScene(),
     ...(wantsSheets ? { onSheetRefresh: (plugin: string, sheet: string) => sheetStore?.refresh(plugin, sheet) } : {}),
     bridge: opts.bridge,
@@ -320,6 +325,8 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
   setForwardRouter(host)
   if (windowStore !== null) opts.onPluginWindows?.(windowStore.windows)
   void host.sync()
+  // The update mark and its notice, from the cached list (INDEX-PLAN I54).
+  const stopUpdates = watchPluginUpdates(pluginInstaller(), (message) => opts.toast(message, { isError: false, announcement: true }))
   const plainUi = createPluginUi({
     store: contributions,
     host,
@@ -431,6 +438,7 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
     sheetStore = null
     opts.onSurfaceEdit?.(null)
     stopNotice?.()
+    stopUpdates()
     opts.onPluginWindows?.(null)
     host.dispose()
     windowStore?.dispose()

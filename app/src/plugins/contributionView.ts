@@ -204,7 +204,7 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
   const shop = env.when.platform === 'shop'
   const lang = p.lang ?? NO_LANG
   const name = pluginName(p.id, p.manifest.name, lang)
-  const stopped = p.state === 'crashed' ? CRASHED_TITLE : p.state === 'blocked' ? BLOCKED_TITLE : null
+  const stopped = p.state === 'crashed' ? CRASHED_TITLE : p.state === 'blocked' ? (p.blockedLine ?? BLOCKED_TITLE) : null
   const text = (value: LocalizableString | null | undefined, max: number, fallback = ''): string => cleanText(localText(value, lang, fallback), max)
   const base = { kind: 'item' as const, plugin: p.id, pluginName: name }
 

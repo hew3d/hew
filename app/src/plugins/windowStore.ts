@@ -132,7 +132,7 @@ export function createWindowStore(deps: WindowStoreDeps): WindowStore {
 
   const stateOf = (row: PluginWindowRow): PluginWindowView['state'] => {
     if (row.state === 'stopped') return { kind: 'stopped', reloading: reloading.has(row.plugin), ...(row.notice === undefined ? {} : { notice: row.notice }) }
-    if (row.state === 'blocked') return { kind: 'blocked', reason: row.blocked ?? 'main_missing' }
+    if (row.state === 'blocked') return { kind: 'blocked', reason: row.blocked ?? 'main_missing', ...(row.blockedLine === undefined ? {} : { line: row.blockedLine }) }
     return { kind: row.state }
   }
 

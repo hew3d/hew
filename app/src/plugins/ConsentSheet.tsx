@@ -30,9 +30,10 @@
 
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useCheckSources } from '../settings/checkSources'
 import { permissionText } from './permissionCopy'
 import { PathText } from './pathText'
-import { cleanText, MAX_NAME_CHARS } from './pluginText'
+import { cleanText, listedLine, MAX_NAME_CHARS } from './pluginText'
 import { buttonStyle } from './styles'
 import type { ConsentPayload, PermissionLine } from './types'
 import { useSheetZ } from '../panels/sheetZ'
@@ -112,6 +113,7 @@ function Section({ heading, children }: { heading: string; children: ReactNode }
 
 export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error = null, grant }: ConsentSheetProps) {
   const zIndex = useSheetZ()
+  const checks = useCheckSources()
   const sheet = useRef<HTMLDivElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const onCancelRef = useRef(onCancel)
@@ -204,7 +206,15 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
   const removedOptional = update?.removed_optional ?? []
   // A folder copied in on the web is a file the store marks as a folder.
   const copied = source.kind === 'file' && source.origin === 'folder'
-  const sourceText = copied ? 'Copied from a folder' : source.kind === 'file' ? 'From file' : source.kind === 'dir' ? 'Developer folder' : `From ${source.kind}`
+  const sourceText = copied
+    ? 'Copied from a folder'
+    : source.kind === 'file'
+      ? 'From file'
+      : source.kind === 'dir'
+        ? 'Developer folder'
+        : source.kind === 'index'
+          ? listedLine(consent.listed ?? source.url)
+          : `From ${source.kind}`
   const granting = grant !== undefined
   const title = granting
     ? 'Allow more for this plugin?'
@@ -297,7 +307,14 @@ export function ConsentSheet({ consent, onInstall, onCancel, busy = false, error
           )}
           {!granting && (<>
           <div style={{ marginTop: '10px' }}>
-            <div data-consent="source">{sourceText}</div>
+            <div data-consent="source" style={{ overflowWrap: 'anywhere' }}>
+              {sourceText}
+            </div>
+            {source.kind === 'index' && checks && (
+              <div data-consent="start-check" style={{ color: 'var(--text-faint, #888)', fontSize: '12px' }}>
+                Hew checks the plugin list when it starts. You can turn that off in Settings &gt; Plugins.
+              </div>
+            )}
             {copied && source.name !== '' && <PathText label="Folder name" value={source.name} />}
             {source.kind === 'file' && !copied && source.name !== '' && (
               <div style={{ color: 'var(--text-faint, #888)', fontSize: '12px' }}>{cleanText(source.name, 128)}</div>

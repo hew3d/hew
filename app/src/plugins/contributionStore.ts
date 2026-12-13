@@ -15,6 +15,8 @@ export interface ContributedPlugin {
   manifest: PluginManifest
   state: RealmState
   blocked: BlockReason | null
+  /** What the surfaces of a plugin the list blocked say. */
+  blockedLine?: string
   /** `data:` URLs by package path, as far as they have been read. */
   icons: ReadonlyMap<string, string>
   /** The language its texts are shown in (D35). Absent: no catalogs. */

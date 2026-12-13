@@ -21,7 +21,7 @@ import type { LiveBridgeDeps } from '../api/liveBridge'
 import * as LogStore from '../log/LogStore'
 import { loaderEnabled } from '../preview'
 import { loadPluginHost } from '../preview/loaderRoots'
-import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi } from '../preview/loaderRoots'
+import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown } from '../preview/loaderRoots'
 import type { Scene } from '../wasm/loader'
 
 export interface ShopPluginHostOptions {
@@ -30,7 +30,7 @@ export interface ShopPluginHostOptions {
    *  hooks. Selection, isolate and entering are absent on purpose: those
    *  directives are no-ops in Shop. */
   bridge: LiveBridgeDeps
-  toast: (message: string, look?: PluginToastLook) => void
+  toast: (message: string, look?: PluginToastLook) => void | ToastShown
   /** The title of the open document, for the lifecycle frames. */
   title: () => string
   /** The window's test harness object (`__hew_shop_test`), when it exists. */

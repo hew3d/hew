@@ -28,7 +28,7 @@ import { activityText, visibleActivity, runLines, type ActivityEntry, type Conso
 import { errorText, PluginError, toPluginError } from './pluginError'
 import { permissionText } from './permissionCopy'
 import type { PluginLang } from './contributionView'
-import { displayName } from './pluginText'
+import { cleanText, displayName, listedLine } from './pluginText'
 import { buttonStyle } from './styles'
 import type { InstallSource, Listed, PluginInstaller } from './types'
 
@@ -65,6 +65,7 @@ export function sourceLine(source: InstallSource): ReactNode {
       </>
     )
   }
+  if (source.kind === 'index') return listedLine(source.url)
   return `From ${source.kind}`
 }
 

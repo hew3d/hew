@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import * as LogStore from '../log/LogStore'
 import { requiresPreview } from '../test/requiresPreview'
 import { PluginsPane } from './PluginsPane'
 import type { ActivityEntry, ConsoleLine, HostEntry, PaneData } from './paneData'
@@ -9,7 +10,9 @@ import type { ConsentPayload, Installed, Listed, PendingView, PluginInstaller } 
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
 
 beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+beforeEach(() => LogStore.clear())
 afterEach(() => vi.restoreAllMocks())
+const pluginLines = () => LogStore.getEntries().filter((e) => e.source === 'plugins').map((e) => e.message)
 
 function installed(id: string, over: Partial<Installed> = {}): Installed {
   return {
@@ -384,6 +387,16 @@ describe('PluginsPane', () => {
         expect(screen.queryByRole('alert')).toBeNull()
         unmount()
       }
+    })
+
+    it('a rollback refused after Roll back writes one log line, with the plugin id', async () => {
+      const { inst } = withPrevious()
+      inst.rollback.mockRejectedValue(new PluginError('plugin_changed', 'raw text'))
+      render(<PluginsPane installer={inst} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
+      fireEvent.click(within(await screen.findByRole('group', { name: 'Go back to 1.0.0?' })).getByRole('button', { name: 'Roll back' }))
+      expect(await screen.findByRole('status')).toHaveTextContent('This plugin changed while you were deciding.')
+      expect(pluginLines()).toEqual(['[plugin_changed] com.example.one'])
     })
 
     it('the web confirmation has the sheet keys: Keep has focus, Enter does nothing, Escape keeps the version, focus stays inside', async () => {
@@ -761,6 +774,15 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
       expect(screen.queryByRole('alert')).toBeNull()
       expect(screen.queryByRole('dialog')).toBeNull()
     }
+  })
+
+  it('a review refused as a notice writes one log line, with the plugin id', async () => {
+    const { inst } = devFake([folderRow({ needs_consent: true })])
+    render(<PluginsPane installer={inst} />)
+    inst.review.mockRejectedValueOnce(new PluginError('no_review_pending', '"com.example.dev" has no change waiting for review.'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('"com.example.dev" has no change waiting for review.')
+    expect(pluginLines()).toEqual(['[no_review_pending] com.example.dev'])
   })
 
   it("shows a folder's watch problem in plain words until a later notice clears it", async () => {

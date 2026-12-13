@@ -24,7 +24,8 @@ export interface PluginWindowView {
     | { kind: 'starting' | 'running' }
     /** `reloading` is true while a reload is in progress. */
     | { kind: 'stopped'; reloading: boolean; notice?: string }
-    | { kind: 'blocked'; reason: 'needs_developer_mode' | 'needs_review' | 'folder_missing' | 'main_missing' }
+    /** `line` is what a plugin the list blocked says, with its reason. */
+    | { kind: 'blocked'; reason: 'blocked' | 'needs_developer_mode' | 'needs_review' | 'folder_missing' | 'main_missing'; line?: string }
   /** `[width, height]` from the manifest. */
   min: [number, number] | null
   defaultSize: [number, number] | null
@@ -68,13 +69,21 @@ export interface PluginToastOptions {
   from?: string
   kind?: 'info' | 'warning' | 'error'
   action?: { label: string; run(): void }
+  /** Said once and never repeated, so it has to be seen: see `ToastShown`. */
+  announcement?: boolean
 }
 
 /** How a toast the plugin host asks for looks, beyond its words. */
 export interface PluginToastLook {
   isError: boolean
   actions?: { label: string; run(): void }[]
+  announcement?: boolean
 }
+
+/** What a window answers for an announcement it cannot put up at once: it is
+ *  handed `shown`, and calls it when the words are on screen. A window that
+ *  answers nothing has already shown them. */
+export type ToastShown = (shown: () => void) => void
 
 /** The open plugin windows, for the window to draw its layer from. */
 export interface PluginWindows {
@@ -240,4 +249,12 @@ export interface PluginSheetStore {
   current(): OpenSheet | null
   /** A tap on a plain row (an entity row is the window's own). */
   rowTapped(row: string): void
+}
+
+/** What Shop Mode gives its Plugins sheet. */
+export interface ShopPluginManagerProps {
+  orientation: import('../shop/orientation').ShopOrientation
+  /** The viewport container the sheet floats over (`shop/Sheet.tsx`). */
+  containerRef: import('react').RefObject<HTMLDivElement | null>
+  onClose: () => void
 }

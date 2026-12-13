@@ -269,3 +269,35 @@ describe('the web\'s data', () => {
     off()
   })
 })
+
+describe('what a row of a plugin the list blocked says (I46)', () => {
+  const blocked = { blocked: { reason: 'It sends your model to a server.' } }
+  const line = 'The Hew plugin list blocked this plugin: It sends your model to a server.'
+  const lines = (l: Row, host?: Parameters<typeof runView>[1]) => {
+    const view = runView(l, host)
+    return view === null ? null : runLines(view)
+  }
+
+  it('says why, instead of that Hew is not running it: the web host', () => {
+    expect(lines(row(blocked), { state: 'blocked', reason: 'blocked', at: 1 })).toEqual([line])
+  })
+
+  it('says why, instead of that Hew is not running it: the desktop counts', () => {
+    expect(lines(row(blocked, { running_in: 0, stopped_in: 0, blocked_in: 2 }))).toEqual([line])
+  })
+
+  it('reads the reason from the record, whatever the host says the code was', () => {
+    expect(lines(row({ blocked: { reason: 'Withdrawn.' } }), { state: 'blocked', reason: 'needs_review', at: 1 })).toEqual([
+      'The Hew plugin list blocked this plugin: Withdrawn.',
+    ])
+  })
+
+  it('still names a damaged block as a block', () => {
+    expect(lines(row({ blocked: true }), { state: 'blocked', reason: 'blocked', at: 1 })?.join(' ')).toContain('The Hew plugin list blocked this plugin')
+  })
+
+  it('keeps the old line for a plugin held back for another reason, and says nothing for one that is off', () => {
+    expect(lines(row({}), { state: 'blocked', reason: 'needs_review', at: 1 })).toEqual(['Hew is not running this plugin right now.'])
+    expect(lines(row({ ...blocked, enabled: false }))).toBeNull()
+  })
+})

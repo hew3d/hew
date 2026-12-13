@@ -249,6 +249,12 @@ impl PluginState {
         }
     }
 
+    /// Developer mode's epoch, as a stage takes it when it begins (see
+    /// [`hold_staged`]).
+    pub(super) fn dev_epoch(&self) -> u64 {
+        self.dev_epoch.load(Ordering::Acquire)
+    }
+
     /// The state with developer mode read from `file` (see
     /// [`read_dev_mode`]) and kept there.
     pub fn with_dev_mode_file(mut self, file: Option<PathBuf>) -> PluginState {
@@ -434,7 +440,7 @@ pub fn now_ms() -> u64 {
 /// else the package's own ([`crate::version::VERSION`]). A stamp that is
 /// not a semantic version falls back to the package's version rather than
 /// taking the app down at the first plugin check.
-fn running_version() -> &'static plugin_host::semver::Version {
+pub(super) fn running_version() -> &'static plugin_host::semver::Version {
     static RUNNING: OnceLock<plugin_host::semver::Version> = OnceLock::new();
     RUNNING.get_or_init(|| {
         plugin_host::semver::Version::parse(crate::version::VERSION).unwrap_or_else(|_| {
@@ -1136,10 +1142,32 @@ fn hold(
     now_ms: u64,
     epoch: u64,
 ) -> Result<PendingView, String> {
+    // No origin: a folder is read in place, so there are no package bytes
+    // to name.
+    hold_from(
+        state,
+        package,
+        source,
+        store::Origin::default(),
+        now_ms,
+        epoch,
+    )
+}
+
+/// [`hold`] for a package whose bytes have an origin for the record.
+pub(super) fn hold_from(
+    state: &PluginState,
+    package: plugin_host::Package,
+    source: InstallSource,
+    origin: store::Origin,
+    now_ms: u64,
+    epoch: u64,
+) -> Result<PendingView, String> {
     let dir = state.dir()?;
     let staged = {
         let _store = state.store_lock();
-        store::stage(dir, package, source, running_version(), now_ms).map_err(install_error)?
+        store::stage(dir, package, source, origin, running_version(), now_ms)
+            .map_err(install_error)?
     };
     hold_staged(state, staged, now_ms, epoch)
 }
@@ -1316,17 +1344,23 @@ pub fn stage_file(
     if !is_package {
         return Err(not_a_package());
     }
-    state.dir()?;
+    let dir = state.dir()?;
     let bytes = read_package_file(&path)?;
     let package = plugin_host::read_package_zip(&bytes).map_err(install_error)?;
+    super::plugin_index::check_listed_block(dir, &package.manifest.id, &package.manifest.version)?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    hold(
+    let origin = store::Origin {
+        package_sha256: Some(plugin_host::package_sha256(&bytes)),
+        index_commit: None,
+    };
+    hold_from(
         state,
         package,
         InstallSource::File { name },
+        origin,
         now_ms,
         state.dev_epoch.load(Ordering::Acquire),
     )
@@ -1728,7 +1762,7 @@ pub(crate) fn bus_refusal(e: String) -> BusRefusal {
 /// `{id, name, version, source, enabled, state}` and whether developer
 /// mode is on. `name` is the cleaned display name; `source` the source
 /// kind (`file`, `dir`, …); `state` what this side can know:
-/// `needs_developer_mode` (a folder plugin while developer mode is off),
+/// `blocked` (the plugin list blocked it), `needs_developer_mode` (a folder plugin while developer mode is off),
 /// `needs_review` (marked `needs_consent`), `unreadable`, `checking` (an
 /// enabled folder plugin whose folder has not been compared yet, so
 /// nothing of it is read), `plugins_off` (the same, while no window runs a
@@ -1768,7 +1802,9 @@ pub fn bus_list(
                 ..
             } => {
                 let folder = matches!(installed.source, InstallSource::Dir { .. });
-                let state = if folder && dev == DevMode::Off {
+                let state = if installed.extra.contains_key("blocked") {
+                    "blocked"
+                } else if folder && dev == DevMode::Off {
                     "needs_developer_mode"
                 } else if store::needs_consent(&installed) {
                     "needs_review"
@@ -2340,6 +2376,7 @@ pub fn set_grant_cancellable(
                 id.to_string(),
             )));
         }
+        check_not_blocked(&current)?;
         let added = grant_added(&current, &manifest, &grant, &optional)?;
         if added.is_empty() {
             let installed = store::set_grant(dir, id, grant, optional).map_err(install_error)?;
@@ -2449,6 +2486,7 @@ pub fn set_enabled(
         let _store = state.store_lock();
         store::installed(dir, id).map_err(install_error)?
     };
+    check_not_blocked(&current)?;
     if current.enabled && current.startup_allowed {
         return Ok(Vec::new());
     }
@@ -2483,6 +2521,21 @@ pub fn set_enabled(
     let settled: &[&str] = if compared { &[id] } else { &[] };
     after_change_with(state, ui, found, settled);
     Ok(also)
+}
+
+/// Refuses `install_blocked`, before any question, for a record the plugin
+/// list blocked. The store refuses the same writes.
+fn check_not_blocked(installed: &Installed) -> Result<(), String> {
+    match installed.extra.get("blocked") {
+        None => Ok(()),
+        Some(block) => Err(install_error(InstallError::Blocked(
+            block
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        ))),
+    }
 }
 
 fn plugin_changed() -> String {
@@ -2569,7 +2622,9 @@ pub fn rollback(
         let _store = state.store_lock();
         let (current, _) = store::installed(dir, id).map_err(install_error)?;
         let previous = store::previous(dir, id).map_err(install_error)?;
-        // Refused by the install rules before the person is asked.
+        // Refused by the plugin list or the install rules before the person
+        // is asked.
+        check_rollback_block(dir, &previous.0)?;
         store::check_rollback(dir, id, running_version()).map_err(install_error)?;
         (current, previous)
     };
@@ -2596,6 +2651,8 @@ pub fn rollback(
         {
             return Err(plugin_changed());
         }
+        // The list may have changed while the dialog was open.
+        check_rollback_block(dir, previous)?;
         store::rollback(dir, id, running_version()).map_err(install_error)?;
         let compared = compare_ahead(state, dir, id, ahead, epoch, &mut found);
         let (installed, _) = store::installed(dir, id).map_err(install_error)?;
@@ -2604,6 +2661,15 @@ pub fn rollback(
     let settled: &[&str] = if compared { &[id] } else { &[] };
     after_change_with(state, ui, found, settled);
     Ok(installed)
+}
+
+/// Refuses `install_blocked` when the cached list blocks the version a roll
+/// back would bring. A developer folder is not checked (I43).
+fn check_rollback_block(dir: &PluginDir, previous: &Installed) -> Result<(), String> {
+    if matches!(previous.source, InstallSource::Dir { .. }) {
+        return Ok(());
+    }
+    super::plugin_index::check_listed_block(dir, &previous.id, &previous.version)
 }
 
 fn rollback_declined() -> String {
@@ -3729,6 +3795,34 @@ mod tests {
             ),
             "pending_unknown"
         );
+    }
+
+    #[test]
+    fn a_file_install_records_the_hash_of_the_picked_bytes() {
+        let (temp, state) = setup("origin");
+        let pkg = package(
+            &temp.0,
+            "a.hewplugin",
+            &manifest("com.example.a", "1.0.0", &["model.read"], &[]),
+        );
+        let picked = record_pick(&state, &pkg, PickKind::Package).unwrap();
+        let view = stage_file("main", &state, &picked, NOW).unwrap();
+        let installed = commit(
+            "main",
+            &state,
+            &view.token,
+            true,
+            &Stub::answering(true),
+            NOW,
+        )
+        .unwrap()
+        .expect("installed");
+        let hash = plugin_host::package_sha256(&std::fs::read(&pkg).unwrap());
+        assert_eq!(
+            installed.extra.get("package_sha256"),
+            Some(&serde_json::Value::String(hash))
+        );
+        assert!(!installed.extra.contains_key("index_commit"));
     }
 
     #[test]

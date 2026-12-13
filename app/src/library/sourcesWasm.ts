@@ -47,8 +47,10 @@ export interface PluginEntry {
   sha256: string
   bytes: number
   hew: number
-  signature: string
-  key: string
+  signature: string | null
+  key: string | null
+  /** A relative path to a PNG, or null. */
+  icon: string | null
 }
 
 /** A parsed, validated `hew.json` (6.1). */

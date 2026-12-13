@@ -1810,6 +1810,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sources",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
@@ -3326,6 +3327,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "zip",
 ]
 
@@ -4270,6 +4272,16 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
+]
+
+[[package]]
+name = "sources"
+version = "1.5.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "url",
 ]
 
 [[package]]

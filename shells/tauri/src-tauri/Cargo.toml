@@ -31,6 +31,9 @@ library = { path = "../../../crates/library" }
 # plugin id grammar every command checks first.
 plugin-host = { path = "../../../crates/plugin-host", features = ["fs"] }
 plugin-manifest = { path = "../../../crates/plugin-manifest" }
+# The plugin list's source references and file URLs (preview only, like
+# plugin-host).
+sources = { path = "../../../crates/sources" }
 tauri = { version = "2.11.2", features = [] }
 tauri-plugin-dialog = "~2.8.4"
 tauri-plugin-clipboard-manager = "~2.5.0"

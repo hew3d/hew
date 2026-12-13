@@ -23,67 +23,24 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { createPortal } from 'react-dom'
-import { ConsentSheet, WINDOWS_LINE } from './ConsentSheet'
-import { useSheetZ } from '../panels/sheetZ'
+import { CardChanges, CardControls, cardState, cardStyle, ManifestPermissions, OfferLines, UnreadableCard } from './cardParts'
+import { noteStyle, TurnOnSheet } from './confirmSheets'
+import { ConsentSheet } from './ConsentSheet'
 import { DevRequestNotice } from './DevRequestNotice'
+import { GenericGlyph } from './GenericGlyph'
+import { ListedRow, ListSection } from './GetPlugins'
+import { NOTICES, usePluginRows } from './pluginRows'
 import { devProblems, pageProblems, pruneDevProblems, seedDevProblems, setPageProblems, watchDevProblems } from './devProblems'
 import { checkPluginPage } from './pageCheck'
 import { PathText } from './pathText'
 import { paneDataFor, runLines, runView, type PaneData } from './paneData'
 import { PluginDetail, sourceLine } from './PluginDetail'
 import { pluginInstaller } from './installer'
-import { errorText, toPluginError } from './pluginError'
-import { permissionText } from './permissionCopy'
-import { cleanText, displayName } from './pluginText'
-import type { PluginLang } from './contributionView'
-import { defaultLangEnv, LANG_OVERRIDE_KEY, type LangEnv } from './langEnv'
-import { loadPluginLang } from './pluginLangLoad'
-import { isLocaleTag, MAX_CATALOG_BYTES, type LocalesDecl, type Messages } from './pluginLocale'
+import { errorText, logRefusal, toPluginError } from './pluginError'
+import { displayName } from './pluginText'
+import { defaultLangEnv, type LangEnv } from './langEnv'
 import { buttonStyle } from './styles'
-import { needsConsent, type Installed, type Listed, type PendingView, type PluginInstaller, type PluginManifest } from './types'
-import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
-
-/** The desktop shell's refusals for a "no" in its own confirmation. */
-const DECLINED: ReadonlySet<string> = new Set(['rollback_declined', 'enable_declined', 'uninstall_declined', 'developer_mode_declined'])
-
-/** Refusals that are advice, not failures: shown as a plain notice. */
-const NOTICES: Readonly<Record<string, string>> = {
-  confirmation_open: 'Another confirmation is already open. Answer it first, then try again.',
-  plugin_changed: 'This plugin changed while you were deciding. Check it, then try again.',
-}
-
-const noteStyle: CSSProperties = { fontSize: '11px', lineHeight: 1.5, color: 'var(--text-faint, #888)', maxWidth: '36em' }
-
-const cardStyle: CSSProperties = {
-  display: 'flex',
-  gap: '12px',
-  alignItems: 'flex-start',
-  padding: '10px 12px',
-  border: '1px solid var(--border-hairline, rgba(128,128,128,0.25))',
-  borderRadius: '8px',
-  background: 'var(--surface-bar, #202020)',
-}
-
-/** The stand-in when a plugin has no icon. */
-function GenericGlyph() {
-  return (
-    <svg
-      width={32}
-      height={32}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      style={{ color: 'var(--text-faint, #888)', flexShrink: 0 }}
-    >
-      <path d="M9.5 4.5a2 2 0 0 1 4 0V6h3.5v3.5h1.5a2 2 0 0 1 0 4H17V17h-3.5v-1.5a2 2 0 0 0-4 0V17H6v-3.5H4.5a2 2 0 0 1 0-4H6V6h3.5z" />
-    </svg>
-  )
-}
+import { blockOf, needsConsent, type Listed, type PluginInstaller } from './types'
 
 /** What a plugin's row depends on, as one string: a notice raised for the
  *  plugin lasts while this stays the same. */
@@ -149,7 +106,9 @@ function folderState(
 function optionalLock(l: Extract<Listed, { kind: 'installed' }>, devMode: boolean | null, host: Parameters<typeof runView>[1]): string | null {
   if (l.installed.source.kind === 'dir' && devMode === false) return 'Turn on developer mode to change what this plugin may ask for.'
   if (needsConsent(l.installed)) return "This plugin's folder changed. Review the change in the plugin list before changing what it may ask for."
-  if (runView(l, host)?.kind === 'held_back') return 'Hew is holding this plugin back, so what it may ask for cannot change right now.'
+  if (blockOf(l.installed) !== null) return 'The Hew plugin list blocked this plugin, so what it may ask for cannot change.'
+  const run = runView(l, host)?.kind
+  if (run === 'held_back') return 'Hew is holding this plugin back, so what it may ask for cannot change right now.'
   return null
 }
 
@@ -181,27 +140,14 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
   // A host's change of state does not change the list the web store holds:
   // this makes the rows read it again.
   const [, setStateTick] = useState(0)
-  const [items, setItems] = useState<Listed[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [notice, setNoticeText] = useState<string | null>(null)
-  // A notice about one plugin's review or folder is tied to that plugin and
-  // the state it was raised in; a change of either ends it.
-  const [noticeScope, setNoticeScope] = useState<{ id: string; sig: string } | null>(null)
-  const setNotice = useCallback((text: string | null, scope?: { id: string; sig: string }): void => {
-    setNoticeText(text)
-    setNoticeScope(text === null ? null : (scope ?? null))
-  }, [])
+  const rows = usePluginRows(inst, langEnv, () => setMenuOpen(false))
+  const {
+    items, refresh, icons, langs, list, working, busy, setBusy, error, setError, notice, setNotice, noticeScope,
+    pending, setPending, sheetBusy, sheetError, setSheetError, turningOn, setTurningOn, stage, stageListed, install, cancel, run, toggle,
+  } = rows
   const itemsRef = useRef<Listed[] | null>(null)
   const problemsRef = useRef<Record<string, string>>({})
-  const [busy, setBusy] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [pending, setPending] = useState<PendingView | null>(null)
-  const [sheetBusy, setSheetBusy] = useState(false)
-  const [sheetError, setSheetError] = useState<string | null>(null)
-  const [confirming, setConfirming] = useState<string | null>(null)
-  const [turningOn, setTurningOn] = useState<{ id: string; name: string; lines: string[]; showsWindows: boolean; shown: string } | null>(null)
-  const [rollingBack, setRollingBack] = useState<{ id: string; version: string; lines: string[]; showsWindows: boolean; shown: string } | null>(null)
-  const [icons, setIcons] = useState<Record<string, string>>({})
   // Developer mode as the shell last said; display only. Null until known,
   // and on the web.
   const [devMode, setDevMode] = useState<boolean | null>(null)
@@ -210,27 +156,7 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
   const [problems, setProblems] = useState<Record<string, string>>(() => devProblems(inst))
   // What the page check found pointing outside each package.
   const [pages, setPages] = useState<Record<string, string[]>>(() => pageProblems(inst))
-  const iconsRef = useRef<Record<string, string>>({})
   const fileInput = useRef<HTMLInputElement>(null)
-
-  // Lists can finish out of order; only the answer to the latest request is
-  // applied, so an earlier, slower one never lands over a newer one.
-  const latest = useRef(0)
-  const refresh = useCallback(async (): Promise<void> => {
-    const mine = ++latest.current
-    try {
-      const listed = await inst.list()
-      if (mine === latest.current) {
-        pruneDevProblems(inst, listed.map((l) => (l.kind === 'installed' ? l.installed.id : l.id)))
-        seedDevProblems(inst, listed)
-        setItems(listed)
-      }
-    } catch (e) {
-      if (mine !== latest.current) return
-      setError(errorText(e))
-      setItems((cur) => cur ?? [])
-    }
-  }, [inst])
 
   const latestMode = useRef(0)
   const readDevMode = useCallback(async (): Promise<void> => {
@@ -245,13 +171,9 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
   }, [inst])
 
   useEffect(() => {
-    void refresh()
     void readDevMode()
-    return inst.onChanged(() => {
-      void refresh()
-      void readDevMode()
-    })
-  }, [inst, refresh, readDevMode])
+    return inst.onChanged(() => void readDevMode())
+  }, [inst, readDevMode])
 
   // What a plugin is doing: on the desktop the shell says the list changed
   // (`plugins-state`); on the web the host's own state is read again.
@@ -337,134 +259,11 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
     })
   }, [inst, scopedId, setNotice])
 
-  // Icons are blob URLs the pane makes and revokes; they go only into <img>.
+  const errorBox = useRef<HTMLDivElement>(null)
+  // A refusal is said at the top; the button pressed may be far below it.
   useEffect(() => {
-    if (items === null) return
-    let cancelled = false
-    void (async () => {
-      const next: Record<string, string> = {}
-      for (const l of items) {
-        if (l.kind !== 'installed' || typeof l.manifest.icon !== 'string' || l.manifest.icon === '') continue
-        const url = await inst.iconUrl(l.installed.id, l.manifest.icon)
-        if (url !== null) next[l.installed.id] = url
-      }
-      if (cancelled) {
-        Object.values(next).forEach((u) => URL.revokeObjectURL(u))
-        return
-      }
-      Object.values(iconsRef.current).forEach((u) => URL.revokeObjectURL(u))
-      iconsRef.current = next
-      setIcons(next)
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [items, inst])
-  useEffect(
-    () => () => {
-      Object.values(iconsRef.current).forEach((u) => URL.revokeObjectURL(u))
-    },
-    [],
-  )
-
-  // Each installed plugin's language, turned-off ones too: the host tracks
-  // only the plugins that are on, so the pane reads the catalogs itself
-  // (`loadPluginLang`), again when the list or Hew's language changes.
-  const [langs, setLangs] = useState<Record<string, PluginLang>>({})
-  const [localeTick, setLocaleTick] = useState(0)
-  const catalogCache = useRef(new Map<string, { key: string; cache: Map<string, Messages | null> }>())
-  useEffect(() => langEnv.onLocaleChange(() => setLocaleTick((n) => n + 1)), [langEnv])
-  useEffect(() => {
-    if (items === null) return
-    let cancelled = false
-    void (async () => {
-      const next: Record<string, PluginLang> = {}
-      for (const l of items) {
-        if (l.kind !== 'installed') continue
-        const id = l.installed.id
-        const locales = (l.manifest as { locales?: LocalesDecl }).locales
-        if (typeof locales?.default !== 'string' || typeof locales.catalogs !== 'string') continue
-        const key = JSON.stringify([l.installed.version, l.installed.installed_at_ms, locales])
-        let kept = catalogCache.current.get(id)
-        if (kept === undefined || kept.key !== key) {
-          kept = { key, cache: new Map() }
-          catalogCache.current.set(id, kept)
-        }
-        let override: string | null = null
-        try {
-          const stored = await langEnv.storageGet(id, LANG_OVERRIDE_KEY)
-          override = isLocaleTag(stored) ? stored : null
-        } catch {
-          /* no override */
-        }
-        const hew = langEnv.locale()
-        const loaded = await loadPluginLang({
-          locales,
-          override,
-          hew,
-          readFile: (path) => (inst.readFile === undefined ? Promise.reject(new Error('no readFile')) : inst.readFile(id, path, MAX_CATALOG_BYTES)),
-          cache: kept.cache,
-          hewLocale: () => langEnv.locale(),
-        })
-        next[id] = loaded.lang
-      }
-      if (!cancelled) setLangs(next)
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [items, inst, langEnv, localeTick])
-
-  const nameOf = (id: string): string => {
-    const found = items?.find((l) => l.kind === 'installed' && l.installed.id === id)
-    return found?.kind === 'installed' ? displayName(found.manifest, langs[id]) : id
-  }
-
-  const stage = async (run: () => Promise<PendingView | null>): Promise<void> => {
-    setError(null)
-    setNotice(null)
-    setMenuOpen(false)
-    setBusy(true)
-    try {
-      const view = await run()
-      if (view !== null) {
-        setSheetError(null)
-        setPending(view)
-      }
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const install = async (): Promise<void> => {
-    if (pending === null) return
-    setSheetBusy(true)
-    setSheetError(null)
-    try {
-      const record = await inst.commit(pending.token, true)
-      const review = pending.consent.review === true
-      setPending(null)
-      // The desktop asks once more in a native dialog; a "no" there installs nothing.
-      if (record === null) setNotice(review ? 'Nothing was changed.' : 'Nothing was installed.')
-      await refresh()
-    } catch (e) {
-      setSheetError(errorText(e))
-    } finally {
-      setSheetBusy(false)
-    }
-  }
-
-  const cancel = (): void => {
-    // Once the install has started it cannot be taken back from here: the
-    // answer is the install's own.
-    if (sheetBusy) return
-    const token = pending?.token
-    setPending(null)
-    setSheetError(null)
-    if (token !== undefined) inst.commit(token, false).catch(() => undefined)
-  }
+    if (error !== null) errorBox.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
 
   // A review's refusals (nothing waiting, the folder names another plugin,
   // a manifest that does not read) are told as notices: the person can fix
@@ -479,6 +278,7 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
       setSheetError(null)
       setPending(view)
     } catch (e) {
+      logRefusal(e, id)
       setNotice(NOTICES[toPluginError(e).refusal] ?? errorText(e), { id, sig: pluginSig(itemsRef.current, problemsRef.current, id) })
       await refresh()
     } finally {
@@ -504,79 +304,6 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
     const stageFolder = inst.stageFolder.bind(inst)
     await stage(() => stageFolder(dir))
   }
-
-  const run = async (work: () => Promise<void>): Promise<void> => {
-    setError(null)
-    setNotice(null)
-    try {
-      await work()
-    } catch (e) {
-      // A "no" in the shell's own confirmation is an answer, not a failure.
-      const refusal = toPluginError(e).refusal
-      if (NOTICES[refusal] !== undefined) setNotice(NOTICES[refusal])
-      else if (!DECLINED.has(refusal)) setError(errorText(e))
-    }
-    await refresh()
-  }
-
-  // On the web the pane asks before turning a plugin on, as the desktop shell
-  // does in its own dialog; turning one off asks nothing.
-  const askToggle = (l: Extract<Listed, { kind: 'installed' }>, enabled: boolean): Promise<void> => {
-    if (enabled && inst.tier === 'web') {
-      setConfirming(null)
-      setRollingBack(null)
-      setTurningOn({
-        id: l.installed.id,
-        name: displayName(l.manifest, langs[l.installed.id]),
-        lines: (l.manifest.permissions ?? []).map((p) => permissionText(p)),
-        showsWindows: declaresWindow(l.manifest),
-        shown: recordFingerprint(l.installed),
-      })
-      return Promise.resolve()
-    }
-    return toggle(l.installed.id, enabled)
-  }
-
-  const toggle = (id: string, enabled: boolean, shown?: string): Promise<void> =>
-    run(async () => {
-      const also = shown === undefined ? await inst.setEnabled(id, enabled) : await inst.setEnabled(id, enabled, shown)
-      if (also.length > 0) {
-        setNotice(`Turning off ${nameOf(id)} also turned off ${also.map(nameOf).join(', ')}, because they need it.`)
-      }
-    })
-
-  // On the web the pane asks first and lists what the earlier version can do;
-  // on the desktop the shell asks in its own dialog.
-  const askRollback = (current: Installed): Promise<void> =>
-    run(async () => {
-      const id = current.id
-      if (inst.previous === undefined) {
-        await inst.rollback(id)
-        return
-      }
-      const prev = await inst.previous(id)
-      setConfirming(null)
-      setTurningOn(null)
-      setRollingBack({
-        id,
-        version: prev.installed.version,
-        lines: (prev.manifest.permissions ?? []).map((p) => permissionText(p)),
-        showsWindows: declaresWindow(prev.manifest),
-        shown: rollbackFingerprint(current, prev.installed),
-      })
-    })
-
-  const askRemove = (id: string): void => {
-    setTurningOn(null)
-    setRollingBack(null)
-    setConfirming(id)
-  }
-
-  const remove = (id: string): Promise<void> =>
-    run(async () => {
-      setConfirming(null)
-      await inst.uninstall(id)
-    })
 
   const detailRow = detailId === null ? undefined : items?.find((x) => x.kind === 'installed' && x.installed.id === detailId)
   if (detailRow !== undefined && detailRow.kind === 'installed') {
@@ -675,7 +402,7 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
       </div>
 
       {error !== null && (
-        <div role="alert" style={{ color: 'var(--danger-base, #e0574f)' }}>
+        <div ref={errorBox} role="alert" style={{ color: 'var(--danger-base, #e0574f)' }}>
           {error}
         </div>
       )}
@@ -687,25 +414,10 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
         <div style={noteStyle}>No plugins are installed.</div>
       ) : (
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {items.map((l) =>
-            l.kind === 'unreadable' ? (
-              <li key={l.id} data-plugin-row={l.id} style={cardStyle}>
-                <GenericGlyph />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ color: 'var(--text-primary, #eee)', overflowWrap: 'anywhere' }}>{l.id}</div>
-                  <div style={noteStyle}>
-                    Hew cannot read this plugin ({cleanText(l.reason, 200)}). It is left as it is. You can remove it.
-                  </div>
-                </div>
-                <RemoveControls
-                  id={l.id}
-                  label={l.id}
-                  confirming={confirming === l.id}
-                  onAsk={() => (inst.tier === 'web' ? askRemove(l.id) : void remove(l.id))}
-                  onKeep={() => setConfirming(null)}
-                  onRemove={() => void remove(l.id)}
-                />
-              </li>
+          {items.map((l) => {
+            const state = cardState(list.view, l)
+            return l.kind === 'unreadable' ? (
+              <UnreadableCard key={l.id} rows={rows} installer={inst} id={l.id} reason={l.reason} />
             ) : (
               <li key={l.installed.id} data-plugin-row={l.installed.id} style={cardStyle}>
                 {icons[l.installed.id] !== undefined ? (
@@ -761,6 +473,12 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
                       </div>
                     )
                   })()}
+                  <OfferLines
+                    state={state}
+                    fromList={l.installed.source.kind === 'index'}
+                    // A running plugin's lines above may already say it.
+                    said={folderState(l, devMode, problems[l.installed.id]) === null && runView(l, data.hostStates()?.[l.installed.id])?.kind === 'blocked'}
+                  />
                   {pages[l.installed.id] !== undefined && (
                     <div data-plugin-page-problems="" style={{ marginTop: '4px' }}>
                       <div style={{ color: 'var(--text-primary, #eee)' }}>
@@ -774,40 +492,8 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
                       )}
                     </div>
                   )}
-                  <details style={{ marginTop: '6px' }}>
-                    <summary style={{ cursor: 'pointer' }}>What it can do</summary>
-                    <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
-                      {(l.manifest.permissions ?? []).map((p) => (
-                        <li key={p}>{permissionText(p)}</li>
-                      ))}
-                    </ul>
-                    {(l.manifest.permissions ?? []).length === 0 && <div style={noteStyle}>It asks for no permissions.</div>}
-                    {(l.manifest.optionalPermissions ?? []).length > 0 && (
-                      <>
-                        <div style={{ ...noteStyle, marginTop: '4px' }}>May ask for later:</div>
-                        <ul style={{ margin: 0, paddingInlineStart: '18px', lineHeight: 1.5 }}>
-                          {(l.manifest.optionalPermissions ?? []).map((p) => (
-                            <li key={p}>{permissionText(p)}</li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                  </details>
-                  {rollingBack !== null && rollingBack.id === l.installed.id && (
-                    <RollbackConfirm
-                      id={rollingBack.id}
-                      version={rollingBack.version}
-                      lines={rollingBack.lines}
-                      showsWindows={rollingBack.showsWindows}
-                      onKeep={() => setRollingBack(null)}
-                      onRollBack={() => {
-                        const { id, shown } = rollingBack
-                        setRollingBack(null)
-                        void run(async () => void (await inst.rollback(id, shown)))
-                      }}
-                    />
-                  )}
-                  <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
+                  <ManifestPermissions manifest={l.manifest} />
+                  <CardChanges rows={rows} row={l} state={state}>
                     <button
                       type="button"
                       data-plugin-details={l.installed.id}
@@ -820,42 +506,23 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
                     >
                       Details
                     </button>
-                    {l.previous_version !== null && (
-                      <button
-                        type="button"
-                        style={buttonStyle()}
-                        onClick={() => void askRollback(l.installed)}
-                      >
-                        Roll back to {l.previous_version}
-                      </button>
-                    )}
-                  </div>
+                  </CardChanges>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-label={`Turn ${displayName(l.manifest, langs[l.installed.id])} on or off`}
-                      checked={l.installed.enabled}
-                      onChange={(e) => void askToggle(l, e.target.checked)}
-                    />
-                    <span>{l.installed.enabled ? 'On' : 'Off'}</span>
-                  </label>
-                  <RemoveControls
-                    id={l.installed.id}
-                    label={displayName(l.manifest, langs[l.installed.id])}
-                    confirming={confirming === l.installed.id}
-                    onAsk={() => (inst.tier === 'web' ? askRemove(l.installed.id) : void remove(l.installed.id))}
-                    onKeep={() => setConfirming(null)}
-                    onRemove={() => void remove(l.installed.id)}
-                  />
-                </div>
+                <CardControls rows={rows} installer={inst} row={l} name={displayName(l.manifest, langs[l.installed.id])} state={state} />
               </li>
-            ),
-          )}
+            )
+          })}
         </ul>
       )}
+
+      <ListSection list={list} working={working} empty="Every listed plugin is installed.">
+        {(items === null || list.view === null ? [] : list.view.plugins)
+          // An unreadable folder keeps its row, which says to remove it.
+          .filter((p) => !items?.some((l) => l.kind === 'installed' && l.installed.id === p.id))
+          .map((p) => (
+            <ListedRow key={p.id} installer={inst} plugin={p} working={working} fetchIcons={list.fetchIcons} gone={list.isGone(p.id, p.offer)} onInstall={(id, version) => void stageListed(id, version)} />
+          ))}
+      </ListSection>
 
       {turningOn !== null && (
         <TurnOnSheet
@@ -879,231 +546,3 @@ export function PluginsPane({ installer, data: dataProp, langEnv: langEnvProp }:
   )
 }
 
-/** The keys of a confirmation: focus starts on its safe button (Cancel),
- *  Escape cancels, Enter does nothing so a stray key never accepts, Tab stays
- *  inside the confirmation, and focus goes back to what had it (or to
- *  `restore`'s element, when that one has since been replaced). */
-function useConfirmKeys(
-  box: React.RefObject<HTMLElement | null>,
-  safe: React.RefObject<HTMLElement | null>,
-  onCancel: () => void,
-  restore?: () => HTMLElement | null,
-): void {
-  const onCancelRef = useRef(onCancel)
-  onCancelRef.current = onCancel
-  const restoreRef = useRef(restore)
-  restoreRef.current = restore
-  useEffect(() => {
-    const before = document.activeElement
-    safe.current?.focus()
-    // Escape is this confirmation's while it is open: Settings' own
-    // handler, which runs first, leaves it alone (`settingsEscape.ts`).
-    const marked = box.current
-    marked?.setAttribute('data-settings-escape-child', '')
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
-        onCancelRef.current()
-      } else if (e.key === 'Enter') {
-        e.preventDefault()
-        e.stopPropagation()
-      } else if (e.key === 'Tab' && box.current !== null) {
-        const items = Array.from(box.current.querySelectorAll<HTMLElement>('button:not([disabled])'))
-        if (items.length === 0) return
-        const first = items[0]
-        const last = items[items.length - 1]
-        const at = document.activeElement
-        if (!box.current.contains(at) || (e.shiftKey && at === first)) {
-          e.preventDefault()
-          ;(e.shiftKey ? last : first).focus()
-        } else if (!e.shiftKey && at === last) {
-          e.preventDefault()
-          first.focus()
-        }
-      }
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      marked?.removeAttribute('data-settings-escape-child')
-      const kept = before instanceof HTMLElement && before.isConnected && before !== document.body ? before : null
-      const back = kept ?? restoreRef.current?.() ?? null
-      back?.focus()
-    }
-  }, [box, safe])
-}
-
-/** Whether a manifest declares a window, which needs no permission, so the
- *  web's questions say it in a line of its own, as the desktop's do. */
-function declaresWindow(manifest: PluginManifest): boolean {
-  return (manifest.contributes?.windows?.length ?? 0) > 0
-}
-
-/** The web's in-pane "Go back to ...?": the same keys as the turn-on sheet. */
-function RollbackConfirm({
-  id,
-  version,
-  lines,
-  showsWindows,
-  onKeep,
-  onRollBack,
-}: {
-  id: string
-  version: string
-  lines: string[]
-  showsWindows: boolean
-  onKeep: () => void
-  onRollBack: () => void
-}) {
-  const box = useRef<HTMLDivElement>(null)
-  const keep = useRef<HTMLButtonElement>(null)
-  useConfirmKeys(box, keep, onKeep)
-  return (
-    <div ref={box} role="group" aria-label={`Go back to ${version}?`} style={{ marginTop: '8px' }}>
-      <div>Go back to {version}? It will be able to:</div>
-      <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
-      {showsWindows && <div data-consent="windows">{WINDOWS_LINE}</div>}
-      <ul style={{ margin: '4px 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
-        {lines.length === 0 ? <li>Nothing. It asks for no permissions.</li> : lines.map((t) => <li key={t}>{t}</li>)}
-      </ul>
-      <div style={{ display: 'flex', gap: '6px' }}>
-        <button ref={keep} type="button" style={buttonStyle()} onClick={onKeep}>
-          Keep this version
-        </button>
-        <button type="button" style={buttonStyle(false, true)} onClick={onRollBack}>
-          Roll back
-        </button>
-      </div>
-    </div>
-  )
-}
-
-/** The web's "Turn on this plugin?": Cancel has focus, Escape cancels and
- *  Enter does nothing, so a stray key never turns a plugin on. */
-function TurnOnSheet({
-  id,
-  name,
-  lines,
-  showsWindows,
-  onAccept,
-  onCancel,
-}: {
-  id: string
-  name: string
-  lines: string[]
-  showsWindows: boolean
-  onAccept: () => void
-  onCancel: () => void
-}) {
-  const box = useRef<HTMLDivElement>(null)
-  const cancelButton = useRef<HTMLButtonElement>(null)
-  const zIndex = useSheetZ()
-  useConfirmKeys(box, cancelButton, onCancel)
-
-  return createPortal(
-    <div
-      onClick={(e) => e.stopPropagation()}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex,
-        background: 'var(--backdrop-dim, rgba(8,10,13,0.45))',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      <div
-        ref={box}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="plugin-turn-on-title"
-        style={{
-          width: 'min(420px, calc(100vw - 32px))',
-          padding: '16px 18px',
-          background: 'var(--surface-window, #1a1a1a)',
-          color: 'var(--text-secondary, #ddd)',
-          border: '1px solid var(--border-hairline, #333)',
-          borderRadius: '10px',
-          boxShadow: 'var(--shadow-palette, 0 8px 32px rgba(0,0,0,0.6))',
-          fontFamily: 'var(--font-family-ui, system-ui, sans-serif)',
-          fontSize: '13px',
-        }}
-      >
-        <h2 id="plugin-turn-on-title" style={{ margin: 0, fontSize: '15px', color: 'var(--text-primary, #eee)' }}>
-          Turn on this plugin?
-        </h2>
-        <div style={{ marginTop: '8px', overflowWrap: 'anywhere' }}>
-          {name} will run in a sandbox. It will be able to:
-        </div>
-        <div data-consent="id" style={{ marginTop: '2px', fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
-        {showsWindows && (
-          <div data-consent="windows" style={{ marginTop: '4px' }}>
-            {WINDOWS_LINE}
-          </div>
-        )}
-        <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }}>
-          {lines.length === 0 ? <li>Nothing. It asks for no permissions.</li> : lines.map((t) => <li key={t}>{t}</li>)}
-        </ul>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
-          <button ref={cancelButton} type="button" onClick={onCancel} style={buttonStyle()}>
-            Cancel
-          </button>
-          <button type="button" onClick={onAccept} style={buttonStyle(false, true)}>
-            Turn On
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  )
-}
-
-/** "Uninstall", which asks before it does anything. */
-function RemoveControls({
-  id,
-  label,
-  confirming,
-  onAsk,
-  onKeep,
-  onRemove,
-}: {
-  id: string
-  label: string
-  confirming: boolean
-  onAsk: () => void
-  onKeep: () => void
-  onRemove: () => void
-}) {
-  if (!confirming) {
-    return (
-      <button type="button" data-uninstall={id} style={buttonStyle()} onClick={onAsk}>
-        Uninstall
-      </button>
-    )
-  }
-  return <RemoveConfirm id={id} label={label} onKeep={onKeep} onRemove={onRemove} />
-}
-
-/** The web's "Remove ...?": the same keys as the turn-on sheet; focus goes
- *  back to the Uninstall button, which comes back in this one's place. */
-function RemoveConfirm({ id, label, onKeep, onRemove }: { id: string; label: string; onKeep: () => void; onRemove: () => void }) {
-  const box = useRef<HTMLDivElement>(null)
-  const keep = useRef<HTMLButtonElement>(null)
-  useConfirmKeys(box, keep, onKeep, () => document.querySelector<HTMLElement>(`[data-uninstall="${CSS.escape(id)}"]`))
-  return (
-    <div ref={box} role="group" aria-label={`Uninstall ${label}?`} style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
-      <div style={noteStyle}>Remove {label} and its settings?</div>
-      <div data-consent="id" style={{ fontSize: '12px', color: 'var(--text-faint, #888)', overflowWrap: 'anywhere' }}>{`ID: ${id}`}</div>
-      <div style={{ display: 'flex', gap: '6px' }}>
-        <button ref={keep} type="button" style={buttonStyle()} onClick={onKeep}>
-          Keep it
-        </button>
-        <button type="button" data-uninstall-confirm={id} style={buttonStyle(false, true)} onClick={onRemove}>
-          Uninstall
-        </button>
-      </div>
-    </div>
-  )
-}

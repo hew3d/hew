@@ -479,7 +479,8 @@ export function extractSdkRefusalNames(source: string): string[] {
  */
 export function extractPluginCodes(installErrorSource: string, manifestSource: string): string[] {
   return [
-    ...nameArms(installErrorSource, 'InstallError').map((n) => `INSTALL_${n.toUpperCase()}`),
+    // A name that already carries the prefix (`install_blocked`) keeps it once.
+    ...nameArms(installErrorSource, 'InstallError').map((n) => `INSTALL_${n.replace(/^install_/, '').toUpperCase()}`),
     ...nameArms(manifestSource, 'ManifestError').map((n) => `MANIFEST_${n.toUpperCase()}`),
   ]
 }

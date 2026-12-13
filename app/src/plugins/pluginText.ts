@@ -102,3 +102,19 @@ export function compareCodePoints(a: string, b: string): number {
   }
   return Number(i < a.length) - Number(j < b.length)
 }
+
+/** What a surface of a plugin the plugin list blocked says (INDEX-PLAN I46),
+ *  with the list's own reason; a damaged block has none. */
+export function blockedLine(reason: string): string {
+  const why = cleanText(reason, MAX_BLOCK_REASON_CHARS)
+  return why === '' ? 'The Hew plugin list blocked this plugin.' : `The Hew plugin list blocked this plugin: ${why}`
+}
+
+/** Where a plugin from the plugin list is published (INDEX-PLAN I52). */
+export function listedLine(reference: string): string {
+  return `From the Hew plugin list. Published at ${cleanText(reference, 256)}.`
+}
+
+/** The longest block reason shown (`MAX_BLOCK_REASON_CHARS` in
+ *  `plugin-host`). */
+export const MAX_BLOCK_REASON_CHARS = 500

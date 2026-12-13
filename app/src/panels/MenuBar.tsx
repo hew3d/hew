@@ -27,6 +27,7 @@ import { useBusyReason } from './busyReason'
 import { toolLabel, toolSpec, type ToolName } from '../tools/toolRegistry'
 import { DRAW_MENU, TOOLS_MENU, type MenuEntry } from './toolsMenuModel'
 import { isPreviewAction, isPreviewTool, previewBuild } from '../preview'
+import { UpdateDot } from '../preview/loaderRoots'
 import { PreviewMark } from '../preview/PreviewMark'
 import { PREVIEW_TAG } from '../preview/copy'
 import { BAKE_SMOOTH_ACTION, SMOOTH_LEVEL_ACTIONS, SOFTEN_EDGES_ACTION, actionOffered } from '../curveActions'
@@ -331,6 +332,8 @@ export interface MenuBarProps {
    *  Settings through its native app menu instead (this bar renders nothing
    *  there). */
   onOpenSettings?: () => void
+  /** A dot on the gear button. */
+  settingsMark?: boolean
   /** Assemble and write a "Report Bug" bundle (Help → Report Bug…). */
   onReportBug?: () => void
   /** Open Help → Sent Reports… (docs/design/follow-a-report.md §2.2). */
@@ -659,7 +662,7 @@ function MenuTrigger({
 /** Gear button at the far right of the bar — opens the Settings surface
  *  (the Fluent settings page on Windows), per the modern convention of a
  *  settings gear on the menu bar's trailing edge. */
-function GearButton({ onClick, shortcutHint }: { onClick: () => void; shortcutHint: string | undefined }) {
+function GearButton({ onClick, shortcutHint, marked }: { onClick: () => void; shortcutHint: string | undefined; marked: boolean }) {
   const { t } = useLingui()
   const [hovered, setHovered] = useState(false)
   return (
@@ -681,8 +684,10 @@ function GearButton({ onClick, shortcutHint }: { onClick: () => void; shortcutHi
         cursor: 'pointer',
         padding: 0,
         flexShrink: 0,
+        ...(marked ? { position: 'relative' as const } : {}),
       }}
     >
+      {marked && UpdateDot !== null && <UpdateDot style={{ position: 'absolute', top: '4px', insetInlineEnd: '6px' }} />}
       <svg
         width="15"
         height="15"
@@ -1018,6 +1023,7 @@ export function MenuBar({
   flyChecked,
   onToggleFly,
   onOpenSettings,
+  settingsMark = false,
   onReportBug,
   onSentReports,
   sentReportsNew = 0,
@@ -2040,7 +2046,7 @@ export function MenuBar({
       {/* Settings gear on the trailing edge — the modern menu-bar convention
           for reaching Settings (macOS reaches it via the app menu). */}
       {onOpenSettings !== undefined && (
-        <GearButton onClick={onOpenSettings} shortcutHint={sc('open-settings')} />
+        <GearButton onClick={onOpenSettings} shortcutHint={sc('open-settings')} marked={settingsMark} />
       )}
     </div>
   )

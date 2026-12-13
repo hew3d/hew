@@ -28,7 +28,7 @@ import { DebugPane } from './DebugPane'
 import { FoldersPane } from './FoldersPane'
 import { AdvancedPane } from './AdvancedPane'
 import { paneAllowed, previewBuild } from '../preview'
-import { PluginsPane } from '../preview/loaderRoots'
+import { PluginsPane, UpdateDot, useUpdateCount } from '../preview/loaderRoots'
 import { PREVIEW_SETTINGS } from '../preview/copy'
 import { PreviewPane } from '../preview/PreviewPane'
 import { useTextFieldMenuActions } from '../clipboard/useTextFieldMenuActions'
@@ -217,6 +217,7 @@ export function SettingsWindow() {
   const { t, i18n } = useLingui()
   const [active, setActive] = useState<Category>('units')
   useTextFieldMenuActions()
+  const pluginUpdates = useUpdateCount()
 
   return (
     <div
@@ -256,6 +257,7 @@ export function SettingsWindow() {
       >
         {TABS.map((tab) => {
           const selected = active === tab.id
+          const marked = tab.id === 'plugins' && pluginUpdates > 0 && UpdateDot !== null
           return (
             <button
               key={tab.id}
@@ -265,8 +267,9 @@ export function SettingsWindow() {
               aria-selected={selected}
               aria-controls={`settings-pane-${tab.id}`}
               onClick={() => setActive(tab.id)}
-              style={selected ? activeTabStyle : tabStyle}
+              style={{ ...(selected ? activeTabStyle : tabStyle), ...(marked ? { position: 'relative' as const } : {}) }}
             >
+              {marked && UpdateDot !== null && <UpdateDot style={{ position: 'absolute', top: '5px', insetInlineEnd: '14px' }} />}
               {tab.icon}
               <span>{typeof tab.label === 'string' ? tab.label : i18n._(tab.label)}</span>
             </button>

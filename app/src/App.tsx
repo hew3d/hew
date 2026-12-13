@@ -266,7 +266,7 @@ import { UpdateReadyBar } from './updater/UpdateReadyBar'
 import { getFollowHost, totalUnread } from './io/followHost'
 import { startWebLaunchCheck } from './io/webFollowHost'
 import { actionAllowed, behaviorEnabled, loaderEnabled, previewBuild } from './preview'
-import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, type ExtraPagesStore, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState } from './preview/loaderRoots'
+import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, useUpdateCount, type ExtraPagesStore, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState } from './preview/loaderRoots'
 import { extraItemFrom, extraMenuFrom } from './panels/extraItems'
 import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from './settings/theme'
 import { PREVIEW_TAG } from './preview/copy'
@@ -2873,6 +2873,8 @@ export default function App() {
 
   // The plugin windows the running host asks this window to draw.
   const [pluginWindows, setPluginWindows] = useState<PluginWindows | null>(null)
+  // Installed plugins with an update, as the plugin host or Settings last said.
+  const pluginUpdates = useUpdateCount()
   const pluginWindowProps = useSyncExternalStore(
     pluginWindows?.subscribe ?? subscribeToNothing,
     pluginWindows?.snapshot ?? noPluginWindows,
@@ -10158,6 +10160,7 @@ export default function App() {
         flyChecked={fly.mode === 'latched'}
         onToggleFly={() => viewportApi.current?.toggleFlyLatched()}
         onOpenSettings={openSettings}
+        settingsMark={loaderEnabled('plugins') && pluginUpdates > 0}
         onOpenGuide={handleOpenGuide}
         onOpenPalette={() => openPalette()}
         onHelpSearch={(q) => openPalette(q)}

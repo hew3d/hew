@@ -178,6 +178,7 @@ vi.mock('../preview/loaderRoots', () => ({
   },
   PluginsPane: null,
   ProbeRoot: null,
+  shopPluginManager: null,
 }))
 vi.mock('../preview', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../preview')>()
@@ -2366,7 +2367,7 @@ describe('ShopApp — plugin menus', () => {
 })
 
 describe('ShopApp — a plugin’s toasts', () => {
-  type Options = { toast(message: string, look?: { isError: boolean; actions?: { label: string; run(): void }[] }): void }
+  type Options = { toast(message: string, look?: { isError: boolean; announcement?: boolean; actions?: { label: string; run(): void }[] }): void | ((shown: () => void) => void) }
   let options: Options | null
 
   beforeEach((ctx) => {
@@ -2390,6 +2391,39 @@ describe('ShopApp — a plugin’s toasts', () => {
     act(() => options!.toast(...hostToast('Cut list saved', { from: 'Wombat List' })))
     expect(screen.getByText('Wombat List: Cut list saved')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+  })
+
+  it('shows every announcement in turn, and says each one is shown only then', async () => {
+    await renderAndLoad()
+    await waitFor(() => expect(options).not.toBeNull())
+    vi.useFakeTimers()
+    try {
+      const announce = (text: string) => options!.toast(text, { isError: false, announcement: true })
+      const first = vi.fn()
+      const second = vi.fn()
+      act(() => {
+        announce('Hew turned off Alpha.')?.(first)
+        announce('Hew turned off Beta.')?.(second)
+      })
+      expect(screen.getByText('Hew turned off Alpha.')).toBeInTheDocument()
+      expect(screen.queryByText('Hew turned off Beta.')).toBeNull()
+      expect(first).toHaveBeenCalledTimes(1)
+      expect(second).not.toHaveBeenCalled()
+      // Something else Hew says goes in front; Alpha comes back after it.
+      act(() => void options!.toast(...hostToast('Cut list saved', { from: 'Wombat List' })))
+      expect(screen.getByText('Wombat List: Cut list saved')).toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(4000))
+      act(() => vi.advanceTimersByTime(160))
+      expect(screen.getByText('Hew turned off Alpha.')).toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(4000))
+      act(() => vi.advanceTimersByTime(160))
+      expect(screen.getByText('Hew turned off Beta.')).toBeInTheDocument()
+      expect(second).toHaveBeenCalledTimes(1)
+      act(() => vi.advanceTimersByTime(4160))
+      expect(screen.queryByText('Hew turned off Beta.')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('draws the toast’s button, which takes taps, runs once and closes the toast', async () => {

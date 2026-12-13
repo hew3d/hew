@@ -14,6 +14,13 @@ export type InstallSource =
   | { kind: 'git'; url: string; reference: string }
   | { kind: 'url'; url: string }
 
+/** A developer folder (I43): one read in place on the desktop, and on the web
+ *  a folder copied in, which is the author's own work. The list never blocks
+ *  one and offers nothing over it. */
+export function isDeveloperFolder(source: InstallSource): boolean {
+  return source.kind === 'dir' || (source.kind === 'file' && source.origin === 'folder')
+}
+
 /** `installed.json`. */
 export interface Installed {
   schema: number
@@ -30,6 +37,12 @@ export interface Installed {
   startup_allowed: boolean
   data_version: number
   signer?: string | null
+  /** A block from the plugin list; read it with `blockOf`. */
+  blocked?: unknown
+  /** SHA-256 of the package this was installed from. */
+  package_sha256?: string
+  /** The commit the plugin list pinned. */
+  index_commit?: string
   /** Set by the desktop shell when a folder plugin's manifest changed in a
    *  way the person must review; anything but absent or `false` means it
    *  is waiting. While it waits nothing is read from the folder. */
@@ -212,6 +225,9 @@ export interface ConsentPayload {
   signer: string | null
   unsigned: boolean
   source: InstallSource
+  /** For an index install, the source reference the package is published
+   *  at, cleaned. */
+  listed?: string | null
   replaces: { name: string; version: string } | null
   update: UpdateDiff | null
   /** A review of a folder plugin whose manifest changed (desktop). */
@@ -265,6 +281,93 @@ export interface DevChange {
   /** The folder cannot be watched right now (`folder_missing`,
    *  `package_path_invalid`, `package_too_large`). */
   problem: string | null
+}
+
+/** A block the plugin list put on an installed plugin, as its record keeps
+ *  it under `blocked`. `version` is absent when the whole id is blocked. */
+export interface Blocked {
+  reason: string
+  link?: string
+  version?: string
+}
+
+/** The record's block, or null. Anything under `blocked` counts as one, as
+ *  `check_not_blocked` in `plugin-host` reads it. */
+export function blockOf(installed: Installed): Blocked | null {
+  const block = installed.blocked
+  if (block === undefined) return null
+  const o = (typeof block === 'object' && block !== null ? block : {}) as { reason?: unknown; link?: unknown; version?: unknown }
+  return {
+    reason: typeof o.reason === 'string' ? o.reason : '',
+    ...(typeof o.link === 'string' ? { link: o.link } : {}),
+    ...(typeof o.version === 'string' ? { version: o.version } : {}),
+  }
+}
+
+export type IndexOfferKind =
+  | 'install'
+  | 'update'
+  | 'replace'
+  | 'current'
+  | 'needsHew'
+  | 'needsPlugin'
+  | 'blocked'
+  | 'unlisted'
+  | 'unreadable'
+
+/** What the plugin list offers for one plugin. Absent members are omitted,
+ *  never null. */
+export interface IndexOffer {
+  kind: IndexOfferKind
+  /** `install`, `update`, `replace`, `needsPlugin`. */
+  version?: string
+  /** `needsHew`, when a range excludes this Hew. */
+  needsHew?: string
+  needsPlugins: { id: string; name: string; range: string }[]
+  /** `current`: the highest listed version this Hew cannot run. */
+  newer?: string
+  /** `blocked`, `replace`. */
+  reason?: string
+  link?: string
+}
+
+/** One plugin of the list that has a row. */
+export interface IndexPlugin {
+  id: string
+  name: string
+  description: string
+  author: { name: string; url?: string }
+  homepage?: string
+  license: string
+  shop: boolean
+  iconSha256?: string
+  version: string
+  requires: string[]
+  offer: IndexOffer
+  permissions: PermissionLine[]
+  optional: PermissionLine[]
+  warnings: string[]
+}
+
+/** One installed plugin that is not a developer folder. */
+export interface IndexInstalled {
+  id: string
+  offer: IndexOffer
+  /** A block names the version a roll back would bring. */
+  previousBlocked: boolean
+}
+
+/** What the desktop shell and the web page both hand the UI. */
+export interface IndexView {
+  /** Milliseconds; omitted when there is no cached list. */
+  fetchedAt?: number
+  /** The last fetch failed. */
+  stale: boolean
+  state: 'ready' | 'none' | 'off'
+  plugins: IndexPlugin[]
+  installed: IndexInstalled[]
+  /** Installed plugins whose offer is `update` or `replace`. */
+  updates: number
 }
 
 /** The pane's only door to the install store. */
@@ -325,6 +428,27 @@ export interface PluginInstaller {
   iconUrl(id: string, rel: string): Promise<string | null>
   /** Calls `fn` when the store changed, here or in another window. */
   onChanged(fn: () => void): () => void
+  /** The view of the cached plugin list; makes no request. */
+  indexView(): Promise<IndexView>
+  /** Fetches the list, caches it, applies its blocks and answers the view.
+   *  Rejects with a `PluginError` when the fetch or the list fails, and the
+   *  cached list stays. After a list that could not be reached, `indexView`
+   *  says `stale`; after one that does not read (`plugin_list_invalid`) it
+   *  does not. */
+  indexRefresh(): Promise<IndexView>
+  /** A blob URL for a listed plugin's icon, for an `<img>` and nothing
+   *  else; null when it has none or it cannot be had. The caller revokes
+   *  it. */
+  indexIcon(id: string, mayFetch: boolean): Promise<string | null>
+  /** Stages listed plugin `id` for the consent sheet, to be finished with
+   *  `commit`. `version` is what the row showed; the offer's version is
+   *  what gets staged. */
+  stageIndex(id: string, version: string): Promise<PendingView>
+  /** The plugin host's start check, before its first `list()`: resolves once
+   *  the cached list's blocks are applied; the request, if one is due, runs
+   *  behind it and arrives as an `onChanged`. Never rejects. Both installers
+   *  have it; call it through `startPluginListCheck`. */
+  indexStartCheck?(allowed: boolean): Promise<void>
   /** Replaces `id`'s grant (`grant` from the manifest's permissions,
    *  `optional` from its optional ones). Desktop: a widening is put to the
    *  person in the shell's native confirmation, and a no leaves the record

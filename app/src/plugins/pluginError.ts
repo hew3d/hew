@@ -6,6 +6,8 @@
  * branching and shows only the text.
  */
 
+import * as LogStore from '../log/LogStore'
+
 export class PluginError extends Error {
   /** The refusal name, snake_case (`reserved_id`, `package_not_store_only`). */
   readonly refusal: string
@@ -34,4 +36,16 @@ export function toPluginError(e: unknown): PluginError {
 /** The sentence to show a person: the text after the `name:` prefix. */
 export function errorText(e: unknown): string {
   return toPluginError(e).message
+}
+
+/**
+ * Writes the one `plugins` log line for a refusal the pane or the Shop sheet
+ * shows: the code, and the plugin id where the screen knows it. Nothing else
+ * goes in, no address, block reason or list or package text. A `*_declined`
+ * answer is an answer, not a refusal, and writes nothing.
+ */
+export function logRefusal(e: unknown, id?: string): void {
+  const { refusal } = toPluginError(e)
+  if (refusal.endsWith('_declined')) return
+  LogStore.log.warn('plugins', id === undefined ? `[${refusal}]` : `[${refusal}] ${id}`)
 }

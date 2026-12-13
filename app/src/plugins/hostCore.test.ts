@@ -19,7 +19,7 @@ import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { ForwardRequestJson } from '../api/dispatchResult'
 import type { Scene } from '../wasm/loader'
 import type { UnitsState } from '../units/unitsApi'
-import { BYTES_COMMANDS, createPluginHost, DEFAULT_TIMINGS, FOCUS_GRACE_MS, FOCUS_THEFT_REASON, FOCUS_THEFTS_TO_STOP, FOCUS_POINTER_MS, MAX_FORWARD_TIMEOUT_MS, MAX_PENDING_BUS, surfaceKeyPlatform, type HostScheduler, type HostTimings, forwardTimeoutMs, packagePath, readForwardReply, type FocusEntry, type HostEnv, type PluginHost, type PortLike, type RealmChannel, type SurfaceChannel } from './hostCore'
+import { storeBlock, BYTES_COMMANDS, createPluginHost, DEFAULT_TIMINGS, FOCUS_GRACE_MS, FOCUS_THEFT_REASON, FOCUS_THEFTS_TO_STOP, FOCUS_POINTER_MS, MAX_FORWARD_TIMEOUT_MS, MAX_PENDING_BUS, surfaceKeyPlatform, type HostScheduler, type HostTimings, forwardTimeoutMs, packagePath, readForwardReply, type FocusEntry, type HostEnv, type PluginHost, type PortLike, type RealmChannel, type SurfaceChannel } from './hostCore'
 import type { PluginStorageBackend } from './storageBackend'
 import type { ForwardedKey } from '../keymap/forwarded'
 import type { PluginStoreAccess } from './storeAccess'
@@ -29,6 +29,14 @@ import { compareCodePoints } from './pluginText'
 import { isExecutableName } from './fileRules'
 import { webGrantDecider } from './grantSheet'
 import { createContributionStore, type ContributionStore } from './contributionStore'
+import { createElement } from 'react'
+import { cleanup, render } from '@testing-library/react'
+import { PluginWindowLayer } from './PluginWindowLayer'
+import { createPluginUi } from './pluginUi'
+import { createPrintHostFacade } from './printHostFacade'
+import { createPluginPrintStore } from './printStore'
+import { createHostSheetStore } from './sheetHostFacade'
+import { createWindowStore } from './windowStore'
 import type { WhenContext } from './when'
 import { ALL_PURE_READ, NOT_ALL_PURE_READ, refreshCounts, transactAnswer, transactFrame } from '../test/pureReadCases'
 
@@ -11476,4 +11484,313 @@ describe('the plugin host, hew.ui.sheet.refresh (D48)', () => {
     expect(h.toasts).toEqual([])
     expect(h.surfaces).toHaveLength(0)
   })
+})
+
+// ----------------------------------------- a block from the plugin list (I46, I47)
+
+const BLOCK_REASON = 'It sends your model to a server.'
+const BLOCKED_LINE = `The Hew plugin list blocked this plugin: ${BLOCK_REASON}`
+const ANNOUNCED = 'hew.plugin.blocked-announced'
+
+/** `uiRow` with the block the plugin list writes to the record. */
+const blockedRow = (id = ID, reason = BLOCK_REASON, inst: Partial<Installed> = {}, man: Partial<Record<string, unknown>> = {}) =>
+  uiRow(id, { blocked: { reason }, ...inst }, { name: 'Hello', ...man })
+const freeRow = (id = ID, inst: Partial<Installed> = {}, man: Partial<Record<string, unknown>> = {}) => uiRow(id, inst, { name: 'Hello', ...man })
+/** A plugin that starts with Hew. */
+const STARTUP = { inst: { startup_allowed: true }, man: { activation: ['on_startup'] } }
+
+describe('storeBlock for a plugin the list blocked', () => {
+  beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
+
+  it("says 'blocked' for a record carrying `blocked`, however damaged", () => {
+    expect(storeBlock(installed({ blocked: { reason: 'x' } }), false)).toBe('blocked')
+    expect(storeBlock(installed({ blocked: { reason: 'x', version: '0.1.0', link: 'https://example.com/' } }), true)).toBe('blocked')
+    expect(storeBlock(installed({ blocked: true }), false)).toBe('blocked')
+    expect(storeBlock(installed({ blocked: {} }), false)).toBe('blocked')
+    expect(storeBlock(installed(), false)).toBeNull()
+  })
+
+  it('is checked first, before a review mark and developer mode', () => {
+    expect(storeBlock(installed({ blocked: { reason: 'x' }, needs_consent: true }), false)).toBe('blocked')
+    expect(storeBlock(installed({ blocked: { reason: 'x' }, source: { kind: 'dir', path: '/p' } } as never), false)).toBe('blocked')
+  })
+})
+
+describe('the plugin host and a blocked plugin (I46)', () => {
+  const kit = useUiKit()
+  beforeEach(() => localStorage.clear())
+
+  const sync = async (h: Harness, list: Listed[]): Promise<void> => {
+    h.list = list
+    await h.host.sync()
+    await kit().settle()
+  }
+
+  it('does not start it, answers unavailable, and reports it blocked', async () => {
+    const reports: [string, string, string | null][] = []
+    const h = await kit().begin({
+      list: [blockedRow(ID, BLOCK_REASON, STARTUP.inst, STARTUP.man)],
+      report: (id, state, reason) => void reports.push([id, state, reason]),
+    })
+    await kit().settleLong()
+    expect(h.host.states()).toEqual({ [ID]: 'blocked' })
+    expect(h.host.reasons()).toEqual({ [ID]: 'blocked' })
+    expect(await h.host.serve(forward(), new AbortController().signal)).toEqual({ failed: 'unavailable' })
+    await h.host.runAction(ID, 'go', whenAt())
+    await kit().settle()
+    expect(h.realms).toHaveLength(0)
+    expect(reports.at(-1)).toEqual([ID, 'blocked', 'blocked'])
+  })
+
+  it('stops a running plugin, and starts it again when the block lifts', async () => {
+    const h = await kit().begin({ list: [freeRow()] })
+    await kit().running()
+    expect(h.host.states()[ID]).toBe('activated')
+    await sync(h, [blockedRow()])
+    expect(h.host.reasons()).toEqual({ [ID]: 'blocked' })
+    expect(h.realms[0].channel.remove).toHaveBeenCalled()
+    // Repeated syncs of the blocked record do not forget that it ran.
+    await sync(h, [blockedRow(ID, BLOCK_REASON, { optional_granted: ['view'] })])
+    await sync(h, [blockedRow(ID, BLOCK_REASON, { optional_granted: ['view'] })])
+    expect(h.realms).toHaveLength(1)
+    await sync(h, [freeRow(ID, { optional_granted: ['view'] })])
+    await kit().settleLong()
+    expect(h.host.states()[ID]).toBe('activated')
+    expect(h.host.reasons()).toEqual({})
+    expect(h.realms).toHaveLength(2)
+  })
+
+  it('leaves a plugin that was not running stopped when the block lifts', async () => {
+    const h = await kit().begin({ list: [freeRow()] })
+    await sync(h, [blockedRow()])
+    expect(h.host.states()[ID]).toBe('blocked')
+    await sync(h, [freeRow()])
+    expect(h.host.states()[ID]).toBe('enabled')
+    expect(h.realms).toHaveLength(0)
+  })
+
+  it('starts a plugin that starts with Hew once the block it started under lifts', async () => {
+    const h = await kit().begin({ list: [blockedRow(ID, BLOCK_REASON, STARTUP.inst, STARTUP.man)] })
+    await kit().settle()
+    expect(h.realms).toHaveLength(0)
+    await sync(h, [freeRow(ID, STARTUP.inst, STARTUP.man)])
+    await kit().settleLong()
+    expect(h.host.states()[ID]).toBe('activated')
+  })
+
+  it("picks up a block that arrives as the store's change notice", async () => {
+    const h = await kit().begin({ list: [freeRow()] })
+    await kit().running()
+    h.list = [blockedRow()]
+    h.changed()
+    await vi.waitFor(() => expect(h.host.states()[ID]).toBe('blocked'))
+  })
+
+  it('keeps a dependent running; the blocked plugin alone is unavailable', async () => {
+    const requires = { requires: [{ id: ID, range: '^0.1' }] }
+    const h = await kit().begin({ list: [freeRow(), freeRow(OTHER_ID, {}, requires)] })
+    await kit().running(ID)
+    await kit().running(OTHER_ID)
+    await sync(h, [blockedRow(), freeRow(OTHER_ID, {}, requires)])
+    expect(h.host.states()).toEqual({ [ID]: 'blocked', [OTHER_ID]: 'activated' })
+    expect((await call(h, `${ID}.greet`)).error?.data?.refusal).toBe('plugin_unavailable')
+    expect((await call(h, `${OTHER_ID}.greet`)).result).toEqual({ done: true })
+  })
+})
+
+describe('a block is announced once (I47)', () => {
+  const kit = useUiKit()
+  beforeEach(() => localStorage.clear())
+
+  const TOAST = `Hew turned off Hello. ${BLOCK_REASON}`
+  const sync = async (h: Harness, list: Listed[]): Promise<void> => {
+    h.list = list
+    await h.host.sync()
+    await kit().settle()
+  }
+
+  it.each(['desktop', 'web', 'shop'] as const)('toasts the name and the reason once on %s, however often it syncs', async (platform) => {
+    const h = await kit().begin({ platform, list: [blockedRow()] })
+    await sync(h, [blockedRow()])
+    await sync(h, [blockedRow()])
+    expect(h.toasts).toEqual([TOAST])
+    // Hew speaks, not the plugin.
+    expect(h.toastCalls[0].options?.from).toBeUndefined()
+    expect(localStorage.getItem(ANNOUNCED)).toContain(`${ID}@0.1.0`)
+  })
+
+  it('toasts a block applied while the plugin runs', async () => {
+    const h = await kit().begin({ list: [freeRow()] })
+    await kit().running()
+    expect(h.toasts).toEqual([])
+    h.list = [blockedRow()]
+    h.changed()
+    await vi.waitFor(() => expect(h.toasts).toEqual([TOAST]))
+  })
+
+  it('announces a blocked plugin that is turned off too', async () => {
+    const h = await kit().begin({ list: [blockedRow(ID, BLOCK_REASON, { enabled: false })] })
+    await kit().settle()
+    expect(h.toasts).toEqual([TOAST])
+  })
+
+  it('does not toast again after a restart', async () => {
+    const first = await kit().begin({ list: [blockedRow()] })
+    expect(first.toasts).toEqual([TOAST])
+    first.host.dispose()
+    const next = await kit().begin({ list: [blockedRow()] })
+    await kit().settle()
+    expect(next.toasts).toEqual([])
+  })
+
+  it('toasts again for another blocked version', async () => {
+    const h = await kit().begin({ list: [blockedRow()] })
+    await sync(h, [blockedRow(ID, BLOCK_REASON, { version: '0.2.0', installed_at_ms: 1 }, { version: '0.2.0' })])
+    expect(h.toasts).toEqual([TOAST, TOAST])
+  })
+
+  it('keeps the key another window wrote while this one held an older list (a Web Lock)', async () => {
+    let kit_: Harness | null = null
+    const locks = {
+      request: async <T,>(_name: string, fn: () => Promise<T>): Promise<T> => {
+        // The other window's apply landed while this one waited for the lock.
+        if (kit_ !== null) kit_.list = [blockedRow()]
+        return fn()
+      },
+    }
+    const h = await kit().begin({ list: [freeRow()] }, { locks })
+    // The other window announces the block and records it.
+    localStorage.setItem(ANNOUNCED, JSON.stringify([`${ID}@0.1.0`]))
+    kit_ = h
+    await sync(h, [freeRow()])
+    await sync(h, [blockedRow()])
+    expect(localStorage.getItem(ANNOUNCED)).toContain(`${ID}@0.1.0`)
+    expect(h.toasts).toEqual([])
+  })
+
+  it('marks a block announced only once the window says it was shown', async () => {
+    const shown: (() => void)[] = []
+    const h = await kit().begin({ list: [blockedRow()] }, { toast: () => (mark: () => void) => void shown.push(mark) })
+    await sync(h, [blockedRow()])
+    await sync(h, [blockedRow()])
+    expect(shown).toHaveLength(1)
+    expect(localStorage.getItem(ANNOUNCED) ?? '').not.toContain(`${ID}@0.1.0`)
+    shown[0]()
+    expect(localStorage.getItem(ANNOUNCED)).toContain(`${ID}@0.1.0`)
+  })
+
+  it('forgets a record that loses its block, so a new block is announced', async () => {
+    const h = await kit().begin({ list: [blockedRow()] })
+    await sync(h, [freeRow()])
+    expect(localStorage.getItem(ANNOUNCED) ?? '').not.toContain(`${ID}@0.1.0`)
+    await sync(h, [blockedRow()])
+    expect(h.toasts).toEqual([TOAST, TOAST])
+  })
+})
+
+describe("a blocked plugin's surfaces show the list's reason (I46)", () => {
+  const kit = useUiKit()
+  beforeEach(() => localStorage.clear())
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  const APP = { platform: 'web' as const, selectionMirror: '[]', sessionStack: [], inContext: [], activeTool: 'Select', documentSaved: true }
+
+  const menuRow = (reason = BLOCK_REASON) =>
+    blockedRow(ID, reason, {}, {
+      contributes: {
+        commands: [{ id: 'greet', class: 'read_only', summary: 'Greets.' }],
+        actions: [{ id: 'go', label: 'Go', command: 'greet' }],
+        menus: { plugin: ['go'], context: ['go'] },
+        toolbars: [{ id: 'bar', label: 'Bar', items: ['go'] }],
+      },
+    })
+
+  it('menus, the dock and toolbars: the item is off and titled with the blocked line, which follows the record', async () => {
+    const contributions = createContributionStore()
+    const h = await kit().begin({ contributions, list: [menuRow()] })
+    await kit().settle()
+    const ui = createPluginUi({ store: contributions, host: h.host })
+    const items = () => {
+      const view = ui.view({ app: APP, locale: 'en', theme: 'light' })
+      return [view.pluginMenus[0]?.items[0], view.dockVerbs[0], view.toolbars[0]?.items[0]]
+    }
+    for (const item of items()) expect(item).toMatchObject({ enabled: false, title: BLOCKED_LINE })
+    h.list = [menuRow('It was withdrawn.')]
+    await h.host.sync()
+    await kit().settle()
+    for (const item of items()) expect(item).toMatchObject({ title: 'The Hew plugin list blocked this plugin: It was withdrawn.' })
+  })
+
+  it("a Shop sheet's menu row is off and titled with the blocked line", async () => {
+    const contributions = createContributionStore()
+    const h = await kit().begin({
+      platform: 'shop',
+      contributions,
+      list: [blockedRow(ID, BLOCK_REASON, {}, { contributes: { commands: [{ id: 'rows', class: 'read_only', summary: 'Rows.' }], sheets: [{ id: 'list', title: 'Label list', rows: 'rows' }] } })],
+    })
+    await kit().settle()
+    const store = createHostSheetStore({
+      contributions,
+      callCommand: (plugin, command, params) => h.host.callCommand(plugin, command, params),
+      hostConsole: () => {},
+      scene: () => h.scene,
+      hasDocument: () => true,
+      onUnitsChange: () => () => {},
+      onLocaleChange: () => () => {},
+      hewLocale: () => 'en',
+    })
+    expect(store.menuRows()).toEqual([expect.objectContaining({ disabled: true, title: BLOCKED_LINE })])
+    store.dispose()
+  })
+
+  it('a print page row is off and says the blocked line', async () => {
+    const contributions = createContributionStore()
+    const h = await kit().begin({
+      contributions,
+      list: [blockedRow(ID, BLOCK_REASON, {}, { contributes: { commands: [{ id: 'pages', class: 'read_only', summary: 'Pages.' }], printPages: [{ id: 'parts', label: 'Parts', area: 'paper', count: 'pages', page: 'pages' }] } })],
+    })
+    await kit().settle()
+    const facade = createPrintHostFacade({
+      contributions,
+      callCommand: (plugin, command, params) => h.host.callCommand(plugin, command, params),
+      hostConsole: () => {},
+      onUnitsChange: () => () => {},
+      onLocaleChange: () => () => {},
+      hewLocale: () => 'en',
+    })
+    const store = createPluginPrintStore(facade)
+    expect(store.snapshot().rows).toEqual([expect.objectContaining({ disabled: true, title: BLOCKED_LINE, status: BLOCKED_LINE })])
+    facade.dispose()
+  })
+
+  it('an open plugin window says the blocked line over the frame', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700)
+    const contributions = createContributionStore()
+    const h = await kit().begin({ contributions, list: [freeRow()] })
+    await kit().openReady()
+    await sync2(h, [blockedRow()])
+    expect(kit().rows()).toEqual([expect.objectContaining({ state: 'blocked', blocked: 'blocked' })])
+    const store = createWindowStore({
+      contributions,
+      readFile: async () => new ArrayBuffer(0),
+      closeWindow: () => {},
+      restartPlugin: async () => {},
+      createFrame: async () => ({}) as SurfaceChannel,
+      log: () => {},
+    })
+    store.layer.show(kit().rows() as never)
+    render(createElement(PluginWindowLayer, store.windows.snapshot()))
+    expect(document.querySelector('[data-plugin-window-overlay]')?.textContent).toBe(BLOCKED_LINE)
+    store.dispose()
+  })
+
+  async function sync2(h: Harness, list: Listed[]): Promise<void> {
+    h.list = list
+    await h.host.sync()
+    await kit().settle()
+  }
 })

@@ -117,6 +117,7 @@ export function ExtraMenuRow({ item, last, onRun }: { item: ExtraItem; last: boo
     >
       <ExtraIcon icon={item.icon} size={19} />
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
+      {item.mark}
       <span style={{ flexShrink: 0, fontSize: '12px', color: 'var(--shop-text-muted)' }}>{item.note}</span>
     </button>
   )

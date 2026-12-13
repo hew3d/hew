@@ -19,7 +19,8 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { ExtraPagesStore } from '../print/extraRows'
-import type { NativeMenuPush, NativeMenuPushStart, PluginSheetStore, PluginToastLook, PluginUi, PluginWindowLayerProps, PluginWindows, SurfaceEdit } from './pluginUiTypes'
+import { StoredUpdateDot, useStoredUpdateCount } from '../settings/pluginUpdateMark'
+import type { NativeMenuPush, NativeMenuPushStart, PluginSheetStore, PluginToastLook, PluginUi, PluginWindowLayerProps, ToastShown, PluginWindows, ShopPluginManagerProps, SurfaceEdit } from './pluginUiTypes'
 
 export type { ExtraPagesStore }
 export type {
@@ -31,6 +32,7 @@ export type {
   PluginMenuView,
   PluginToastLook,
   PluginToastOptions,
+  ToastShown,
   PluginSheetStore,
   OpenSheet,
   PluginUi,
@@ -38,6 +40,7 @@ export type {
   PluginWindowLayerProps,
   PluginWindows,
   PluginWindowView,
+  ShopPluginManagerProps,
   ToolbarView,
   WhenAppState,
 } from './pluginUiTypes'
@@ -52,6 +55,29 @@ export const PluginsPane: Root = __HEW_PREVIEW__
   ? lazy(() => import('../plugins/PluginsPane.tsx').then((m) => ({ default: m.PluginsPane })))
   : null
 
+/** How many installed plugins have an update; 0 in a production build. */
+export const useUpdateCount: () => number = __HEW_PREVIEW__ ? useStoredUpdateCount : () => 0
+
+/** The dot that says an update waits. */
+export const UpdateDot: typeof StoredUpdateDot | null = __HEW_PREVIEW__ ? StoredUpdateDot : null
+
+/** Shop Mode's Plugins row and sheet: the row's label, the component behind
+ *  it, and the update mark that the Shop menu button and the row carry. */
+export const shopPluginManager: {
+  label: string
+  Manager: LazyExoticComponent<ComponentType<ShopPluginManagerProps>>
+  useUpdateCount: () => number
+  UpdateDot: typeof StoredUpdateDot
+} | null = __HEW_PREVIEW__
+  ? {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates.
+      label: 'Plugins',
+      Manager: lazy(() => import('../plugins/ShopPluginManager.tsx').then((m) => ({ default: m.ShopPluginManager }))),
+      useUpdateCount: useStoredUpdateCount,
+      UpdateDot: StoredUpdateDot,
+    }
+  : null
+
 /** The plugin windows over the viewport. */
 export const PluginWindowLayer: LazyExoticComponent<ComponentType<PluginWindowLayerProps>> | null = __HEW_PREVIEW__
   ? lazy(() => import('../plugins/PluginWindowLayer.tsx').then((m) => ({ default: m.PluginWindowLayer })))
@@ -61,7 +87,7 @@ export const PluginWindowLayer: LazyExoticComponent<ComponentType<PluginWindowLa
 export interface PluginHostStart {
   bridge: LiveBridgeDeps
   /** A toast for a plugin; the message already carries its name. */
-  toast(message: string, look?: PluginToastLook): void
+  toast(message: string, look?: PluginToastLook): void | ToastShown
   /** Given the plugin windows to draw when the host starts, and null when
    *  it stops. Absent where there is no window layer (Shop Mode). */
   onPluginWindows?(windows: PluginWindows | null): void

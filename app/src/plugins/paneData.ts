@@ -16,8 +16,8 @@
  * against a fixed table and never shown itself.
  */
 
-import { cleanText } from './pluginText'
-import type { Listed } from './types'
+import { blockedLine, cleanText } from './pluginText'
+import { blockOf, type Listed } from './types'
 
 /** The most console lines kept for the view, and the most characters of one. */
 export const MAX_CONSOLE_LINES = 500
@@ -167,11 +167,16 @@ export type RunView =
   | { kind: 'asleep' }
   | { kind: 'stopped'; reason: string | null; stopped: number; windows: number }
   | { kind: 'held_back' }
+  /** The plugin list blocked it; `line` says why. */
+  | { kind: 'blocked'; line: string }
 
 /** What the row of an enabled plugin says it is doing, or null when there is
  *  nothing to say (it is off). `host` is the web host's entry for it. */
 export function runView(l: Extract<Listed, { kind: 'installed' }>, host: HostEntry | undefined): RunView | null {
   if (!l.installed.enabled) return null
+  // The record says why, whatever a window or the host reports.
+  const block = blockOf(l.installed)
+  if (block !== null) return { kind: 'blocked', line: blockedLine(block.reason) }
   // The shell's counts are what it wrote, but a row is still read with care:
   // anything that is not a count counts as none.
   const count = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
@@ -214,6 +219,8 @@ export function runLines(view: RunView): string[] {
       return ['Not running right now. It starts again when it is needed.']
     case 'held_back':
       return ['Hew is not running this plugin right now.']
+    case 'blocked':
+      return [view.line]
     case 'stopped': {
       const why = stopReasonText(view.reason)
       const where = view.windows > view.stopped ? `Stopped in ${view.stopped} of ${view.windows} windows` : 'Stopped'

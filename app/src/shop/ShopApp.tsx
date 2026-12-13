@@ -28,7 +28,7 @@
  * inert, and why.
  */
 import { buildFrameThumbnail } from '../viewport/frameThumbnail'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createElement, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { msg } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { Trans, useLingui } from '@lingui/react/macro'
@@ -74,8 +74,9 @@ import { seedLocaleLengthUnit } from './localeUnits'
 import { isBetaBuild } from '../buildInfo'
 import { buildPartsSheetSections, totalPartCount } from './partsSheetModel'
 import { DocumentMenu } from './DocumentMenu'
-import { behaviorEnabled } from '../preview'
-import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, WhenAppState } from '../preview/loaderRoots'
+import { behaviorEnabled, loaderEnabled } from '../preview'
+import { shopPluginManager } from '../preview/loaderRoots'
+import type { ExtraPagesStore, PluginSheetStore, PluginToastLook, PluginUi, ToastShown, WhenAppState } from '../preview/loaderRoots'
 import { ACTION_TOAST_MS } from '../toastActions'
 import { extraMenuFrom, flattenExtra, type ExtraItem } from '../panels/extraItems'
 import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from '../settings/theme'
@@ -284,6 +285,11 @@ function shopPluginApp(activeTool: ShopToolName, activeContext: readonly NodeRef
     documentSaved: true,
   }
 }
+
+/** The settings menu's row that opens the Plugins sheet. */
+const PLUGINS_ROW_ID = 'shop:plugins'
+/** The updates waiting; none where there is no Plugins sheet. */
+const useShopUpdateCount: () => number = shopPluginManager?.useUpdateCount ?? (() => 0)
 
 export function ShopApp() {
   const { t, i18n } = useLingui()
@@ -677,15 +683,44 @@ export function ShopApp() {
   // `-out` class) for the 160ms fade before the timer clears it for real.
   const [toast, setToast] = useState<{ message: string; leaving: boolean; look?: PluginToastLook } | null>(null)
   const toastTimersRef = useRef<{ hide: ReturnType<typeof setTimeout> | null; remove: ReturnType<typeof setTimeout> | null }>({ hide: null, remove: null })
-  const showToast = useCallback((message: string, look?: PluginToastLook) => {
+  // What is on screen, and the announcements waiting for the slot: one is
+  // never overwritten unseen. Another toast goes in front of it, and it comes
+  // back after.
+  const shownToastRef = useRef<ShopToast | null>(null)
+  const waitingToastsRef = useRef<ShopToast[]>([])
+  const putUpToast = useCallback(function putUp(next: ShopToast | null): void {
     if (toastTimersRef.current.hide !== null) clearTimeout(toastTimersRef.current.hide)
     if (toastTimersRef.current.remove !== null) clearTimeout(toastTimersRef.current.remove)
+    shownToastRef.current = next
+    if (next === null) {
+      setToast(null)
+      return
+    }
+    const { message, look } = next
     setToast({ message, leaving: false, look })
+    next.marks.splice(0).forEach((mark) => mark())
+    next.seen = true
     toastTimersRef.current.hide = setTimeout(() => {
       setToast((cur) => (cur === null ? null : { ...cur, leaving: true }))
-      toastTimersRef.current.remove = setTimeout(() => setToast(null), 160)
+      toastTimersRef.current.remove = setTimeout(() => putUp(waitingToastsRef.current.shift() ?? null), 160)
     }, look?.actions !== undefined ? ACTION_TOAST_MS : 4000)
   }, [])
+  const dismissToast = useCallback(() => putUpToast(waitingToastsRef.current.shift() ?? null), [putUpToast])
+  const showToast = useCallback((message: string, look?: PluginToastLook): void | ToastShown => {
+    const next: ShopToast = { message, look, marks: [], seen: false }
+    const current = shownToastRef.current
+    if (look?.announcement !== true) {
+      if (current?.look?.announcement === true) waitingToastsRef.current.unshift(current)
+      putUpToast(next)
+      return
+    }
+    if (current === null) putUpToast(next)
+    else waitingToastsRef.current.push(next)
+    return (shown) => {
+      if (next.seen) shown()
+      else next.marks.push(shown)
+    }
+  }, [putUpToast])
 
   // Two independent top-strip menus (maintainer-approved "Idea 2" split of
   // the old combined `OverflowMenu.tsx`) — the document pill's `DocumentMenu`
@@ -842,6 +877,15 @@ export function ShopApp() {
   useEffect(() => {
     if (openSheetId !== null && shownPluginSheet === null) setOpenSheetId(null)
   }, [openSheetId, shownPluginSheet])
+
+  // ---------------------------------------------------------------- the Plugins sheet (preview)
+  // Reached from the settings menu. While it is open it takes the place of
+  // the dock and the Parts sheet (or a plugin's list): portrait only hides
+  // them, so the dock's wrapper keeps its layout; landscape drops its sheet.
+  const [pluginManagerOpen, setPluginManagerOpen] = useState(false)
+  const pluginManager = shopPluginManager !== null && loaderEnabled('plugins') ? shopPluginManager : null
+  const pluginUpdates = useShopUpdateCount()
+  const pluginDot = pluginManager !== null && pluginUpdates > 0 ? pluginManager.UpdateDot : null
 
   // ---------------------------------------------------------------- gesture-discoverability hints (Wave 5)
   // `hints.ts`'s module doc for the full state machine — one `HintEngine`
@@ -1369,6 +1413,8 @@ export function ShopApp() {
     (id: string) => {
       setDocumentMenuOpen(false)
       setSettingsMenuOpen(false)
+      setPluginManagerOpen(id === PLUGINS_ROW_ID)
+      if (id === PLUGINS_ROW_ID) return
       if (id.startsWith('sheet:')) {
         openPluginSheet(id)
         return
@@ -2027,7 +2073,7 @@ export function ShopApp() {
   // menu/picker/sheet-half-or-full is covering the viewport (task's own
   // gating list) — reusing state this file already tracks for other
   // reasons rather than adding new props/flags for it.
-  const hintsAllowed = hasDocument && !hintsSuppressedForTest && !documentMenuOpen && !settingsMenuOpen && !unitPickerOpen && !viewsSheetOpen && !scanSheetOpen && !arBusy && sheetAtRest
+  const hintsAllowed = hasDocument && !hintsSuppressedForTest && !documentMenuOpen && !settingsMenuOpen && !unitPickerOpen && !viewsSheetOpen && !scanSheetOpen && !arBusy && !pluginManagerOpen && sheetAtRest
 
   // The periodic re-evaluation `HintEngine.tick()` needs for the 8s
   // no-orbit delay and hint (b)'s own one-shot play-through to end on their
@@ -2435,6 +2481,7 @@ export function ShopApp() {
             <div style={{ pointerEvents: 'auto' }}>
               <button type="button" aria-label={t`Settings`} className="shop-press" onClick={openSettingsMenu} style={ellipsisButtonStyle}>
                 <EllipsisIcon size={20} />
+                {pluginDot !== null && createElement(pluginDot, { style: { position: 'absolute', top: '6px', right: '6px' } })}
               </button>
             </div>
           )}
@@ -2492,7 +2539,15 @@ export function ShopApp() {
           orientation={orientation}
           onClose={() => setSettingsMenuOpen(false)}
           onOpenUnitPicker={openUnitPicker}
-          extraRows={shopPluginExtras('shop.settings')}
+          extraRows={[
+            ...(pluginManager === null
+              ? []
+              : [{
+                  id: PLUGINS_ROW_ID, label: pluginManager.label, note: '', icon: null, enabled: true, title: null,
+                  mark: pluginDot === null ? null : createElement(pluginDot),
+                }]),
+            ...shopPluginExtras('shop.settings'),
+          ]}
           onRunExtra={runShopPluginItem}
         />
 
@@ -2593,6 +2648,7 @@ export function ShopApp() {
             style={{
               position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 25,
               display: 'flex', flexDirection: 'column',
+              visibility: pluginManagerOpen ? 'hidden' : undefined,
               boxShadow: '0 -10px 34px -12px rgba(27,26,23,.55)',
             }}
           >
@@ -2726,7 +2782,7 @@ export function ShopApp() {
             PartsSheet.tsx's own module doc for its root-style split).
             Dockless: unlike portrait, there is no toolbar row fused above
             it (the rail above already carries every tool). */}
-        {isLandscape && hasDocument && scene !== null && (
+        {isLandscape && hasDocument && scene !== null && !pluginManagerOpen && (
           pluginListSheet ?? (
             <PartsSheet
               scene={scene}
@@ -2746,6 +2802,12 @@ export function ShopApp() {
               onHeightChange={setSheetHeightPx}
             />
           )
+        )}
+
+        {pluginManager !== null && pluginManagerOpen && (
+          <Suspense fallback={null}>
+            <pluginManager.Manager orientation={orientation} containerRef={sheetAreaRef} onClose={() => setPluginManagerOpen(false)} />
+          </Suspense>
         )}
 
         {/* Toast (design §9): single slot. Portrait: bottom-center above
@@ -2768,7 +2830,7 @@ export function ShopApp() {
             >
               <div className={toast.leaving ? 'shop-toast-out' : 'shop-toast-in'} style={{ ...toastContentStyle, ...toastLookStyle(toast.look) }}>
                 {toast.message}
-                <ToastButtons look={toast.look} onDone={() => setToast(null)} />
+                <ToastButtons look={toast.look} onDone={dismissToast} />
               </div>
             </div>
           ) : (
@@ -2783,7 +2845,7 @@ export function ShopApp() {
               }}
             >
               {toast.message}
-              <ToastButtons look={toast.look} onDone={() => setToast(null)} />
+              <ToastButtons look={toast.look} onDone={dismissToast} />
             </div>
           )
         )}
@@ -2826,6 +2888,7 @@ const topStripPillStyle: React.CSSProperties = {
 }
 
 const ellipsisButtonStyle: React.CSSProperties = {
+  position: 'relative',
   width: '44px', height: '44px', borderRadius: 'var(--radius-hud, 15px)', border: '1px solid var(--shop-dock-border, transparent)', cursor: 'pointer',
   background: 'color-mix(in srgb, var(--shop-dock) 88%, transparent)', boxShadow: '0 6px 18px -8px rgba(27,26,23,.6)',
   display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--shop-dock-text)',
@@ -2886,6 +2949,14 @@ const isolateShowAllStyle: React.CSSProperties = {
   // which needs the darker, ≥4.5:1 terracotta.
   background: 'var(--shop-accent-fill)', color: 'var(--shop-on-accent)', border: 'none',
   borderRadius: '11px', padding: '9px 14px', cursor: 'pointer',
+}
+
+/** A toast asked for. `marks` are told when it is first on screen. */
+interface ShopToast {
+  message: string
+  look?: PluginToastLook
+  marks: (() => void)[]
+  seen: boolean
 }
 
 /** A toast that brings its own look may be long, so it wraps; one with

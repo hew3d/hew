@@ -10,6 +10,7 @@
  * item for a tooltip, or null when there is none to say.
  */
 
+import type { ReactNode } from 'react'
 import type { ItemView, MenuNodeView } from '../preview/loaderRoots'
 
 export interface ExtraItem {
@@ -19,6 +20,8 @@ export interface ExtraItem {
   icon: string | null
   enabled: boolean
   title: string | null
+  /** A small mark drawn after the label (a dot); no words. */
+  mark?: ReactNode
 }
 
 export type ExtraMenuNode = (ExtraItem & { kind: 'item' }) | { kind: 'separator' } | { kind: 'submenu'; label: string; items: ExtraMenuNode[] }

@@ -61,12 +61,24 @@
 
 import { appVersionString } from '../buildInfo'
 import { readFileIn, subdir, writeFileIn } from '../io/opfs'
+import { sha256Hex } from '../library/itemFiles'
+import { RemoteFetchError, type RemoteFetcher } from '../library/remoteFetcher'
 import { PluginError, toPluginError } from './pluginError'
+import {
+  blockedError,
+  blockFor,
+  CACHE_DIR,
+  fetchRefusal,
+  installedStates,
+  listedFileUrl,
+  listSource,
+  readCachedList,
+} from './pluginIndex'
 import { catalogPath } from './pluginLangLoad'
 import { isLocaleTag, MAX_CATALOG_BYTES, readCatalog, type Messages } from './pluginLocale'
 import { cleanText, compareCodePoints } from './pluginText'
 import { storedZip, storedZipSize } from './storedZip'
-import type { ConsentPayload, InstallSource, Installed, Listed, PendingView, PermissionLine, PluginManifest } from './types'
+import { blockOf, isDeveloperFolder, type Blocked, ConsentPayload, InstallSource, Installed, Listed, PendingView, PermissionLine, PluginManifest } from './types'
 
 /** The package's `en` and default catalogs for the consent sheet, as the
  *  JSON the kernel takes, or undefined when there are none. One that is
@@ -105,6 +117,14 @@ export interface PluginWasm {
   /** What changing a plugin's grant would add and warn of: `{ added:
    *  [{ name, text }], warnings: [text] }`. Absent from a kernel without it. */
   plugin_grant_lines?(manifestJson: string, installedJson: string, grantJson: string, optionalJson: string): string
+  /** The view of a plugin list (`IndexView` without `fetchedAt`, `stale`
+   *  false); `listJson` undefined when nothing is cached. A list that does
+   *  not parse throws `plugin_list_invalid: ...`. */
+  plugin_list_view?(listJson: string | undefined, installedJson: string, running: string): string
+  /** The version a stage request takes: `{ id, version, source, commit?,
+   *  package, sha256, bytes }`, or throws `install_blocked: ...` or
+   *  `install_not_on_list: ...`. */
+  plugin_list_stage?(listJson: string, installedJson: string, running: string, id: string, version: string): string
 }
 
 export interface WebPluginDeps {
@@ -126,6 +146,12 @@ export interface WebPluginDeps {
   /** Where the store says what it removed on its own (production: the
    *  console). */
   log?: (message: string) => void
+  /** How the plugin list and its packages are fetched (production:
+   *  `webFetcher()`). */
+  fetcher?: RemoteFetcher
+  /** The plugin list's address; empty turns the list off (production:
+   *  `pluginListUrlFor(import.meta.env)`). */
+  listUrl?: string
 }
 
 /** The part of `navigator.locks` the store uses. */
@@ -184,6 +210,16 @@ export interface WebPluginStore {
    *  refused `package_too_large` by its size, without being read. */
   readFile(id: string, rel: string, maxBytes?: number): Promise<Uint8Array>
   onChanged(fn: () => void): () => void
+  /** Stages the listed version of `id` that the cached list offers: fetched,
+   *  checked against its size, hash, id and version, then staged like a
+   *  file. Finished with `commit`. */
+  stageIndex(id: string, version: string): Promise<PendingView>
+  /** Writes (a block) or clears (null) the record's `blocked`. Answers
+   *  whether the record changed, and tells every window when it did. */
+  setBlocked(id: string, blocked: Blocked | null): Promise<boolean>
+  /** Says that something this store's readers show has changed, here and in
+   *  other tabs, as a change of its own does: a newly fetched plugin list. */
+  announce(): void
   /** The same four calls the module exports, on this store's file system,
    *  channel and lock. */
   storage: WebPluginStorage
@@ -243,6 +279,11 @@ const KNOWN_RECORD_KEYS = new Set([
   'startup_allowed',
   'data_version',
   'signer',
+  // Where this version came from and what the list said of it: never the
+  // next version's.
+  'blocked',
+  'package_sha256',
+  'index_commit',
 ])
 
 /** True when this browser can host the store at all. */
@@ -612,7 +653,42 @@ interface Pending {
   /** The installed record as it was at stage time, to notice a change. */
   previousJson: string | null
   createdAt: number
+  /** What the record says this version was installed from. */
+  origin: { package_sha256?: string; index_commit?: string }
 }
+
+/** Where a package being staged came from. */
+type Origin =
+  | { kind: 'file'; name: string }
+  | { kind: 'folder'; name: string }
+  | { kind: 'index'; id: string; url: string; version: string; commit?: string }
+
+/** What `plugin_list_stage` answers. */
+interface StageTarget {
+  id: string
+  version: string
+  source: string
+  commit?: string
+  package: string
+  sha256: string
+  bytes: number
+}
+
+/** A record as the stale check compares it: a block that arrived while the
+ *  sheet was open does not make the install stale. */
+function comparable(record: Installed): string {
+  const rest = { ...record }
+  delete rest.blocked
+  return JSON.stringify(rest)
+}
+
+const notOnList = (): PluginError => new PluginError('install_not_on_list', 'This version is no longer available.')
+
+const hashMismatch = (): PluginError =>
+  new PluginError('install_hash_mismatch', 'The download did not match the plugin list. Try again later.')
+
+const entryMismatch = (): PluginError =>
+  new PluginError('install_entry_mismatch', 'The plugin list has a mistake for this plugin. Try again later.')
 
 /** Names Windows keeps for devices, with any extension; the package
  *  reader's `DEVICE_NAMES`. */
@@ -1056,8 +1132,12 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       const root = await opfsRoot()
       const plugins = await dirIfPresent(root, PLUGINS_DIR)
       if (plugins === null) return
+      // The plugin list's cache can make `plugins/` before anything is
+      // installed; that is no more a store than a folder that is not there.
+      const entries = await entriesOf(plugins)
+      if (entries.length === 1 && entries[0][0] === CACHE_DIR) return
       const present = new Set<string>()
-      for (const [name, handle] of await entriesOf(plugins)) {
+      for (const [name, handle] of entries) {
         if (!validPluginId(name)) continue
         present.add(name)
         if (handle.kind !== 'directory') continue
@@ -1120,12 +1200,14 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       data_version: prev === null ? (data?.version ?? 1) : prev.data_version,
       signer: null,
       ...extra,
+      ...p.origin,
     }
   }
 
-  /** Reads a stored zip with the kernel's package reader and stages it
-   *  under the file source `name`. Called inside `serial`. */
-  async function stagePackage(bytes: Uint8Array, name: string, fromFolder = false): Promise<PendingView> {
+  /** Reads a stored zip with the kernel's package reader and stages it as
+   *  coming from `from`. Called inside `serial`. */
+  async function stagePackage(bytes: Uint8Array, from: Origin): Promise<PendingView> {
+    const fromFolder = from.kind === 'folder'
     const wasm = await deps.wasm()
     let parsed: { manifest: PluginManifest; files: { path: string; offset: number; size: number }[] }
     try {
@@ -1162,13 +1244,29 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
     if (!sameJson(manifest, parsed.manifest)) {
       throw new PluginError('package_unreadable', 'This file is not a plugin package Hew can read (its manifest is not the one it lists).')
     }
+    if (from.kind === 'index' && (manifest.id !== from.id || manifest.version !== from.version)) {
+      throw entryMismatch()
+    }
     const id = checkedId(manifest.id)
+    // A picked file is checked against the cached list; a listed one was by
+    // the stage call, and a folder copy is the author's own work.
+    if (from.kind === 'file') {
+      const list = await readCachedList(await opfsRoot())
+      const block = list === null ? null : blockFor(list, id, manifest.version)
+      if (block !== null) throw blockedError(block.reason)
+    }
     const manifestJson = JSON.stringify(manifest)
     // The kernel is told the source it knows. A folder copy also carries
     // `origin` in the stored record, a field the kernel reader ignores and
     // the app reads back, so the row can say it was copied from a folder.
-    const sourceJson = JSON.stringify({ kind: 'file', name })
-    const source = (fromFolder ? { kind: 'file', name, origin: 'folder' } : { kind: 'file', name }) as InstallSource
+    const told: InstallSource =
+      from.kind === 'index' ? { kind: 'index', id: from.id, url: from.url } : { kind: 'file', name: from.name }
+    const sourceJson = JSON.stringify(told)
+    const source: InstallSource = from.kind === 'folder' ? { kind: 'file', name: from.name, origin: 'folder' } : told
+    const origin: Pending['origin'] = {
+      ...(fromFolder ? {} : { package_sha256: await sha256Hex(bytes) }),
+      ...(from.kind === 'index' && from.commit !== undefined ? { index_commit: from.commit } : {}),
+    }
 
     const all = await listNow()
     const rows = all.flatMap((l) => (l.kind === 'installed' ? [{ installed: l.installed, manifest: l.manifest }] : []))
@@ -1210,13 +1308,85 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       consent,
       manifest,
       previous,
-      previousJson: previous === null ? null : JSON.stringify(previous),
+      previousJson: previous === null ? null : comparable(previous),
       createdAt: now(),
+      origin,
     })
     return { token, consent }
   }
 
   return {
+    async stageIndex(id, version) {
+      const list = listSource(deps)
+      // What to fetch is decided under the lock; the download is not made
+      // under it, so other changes need not wait for the network.
+      const target = await reading(async () => {
+        if (list.off()) throw notOnList()
+        const cached = await readCachedList(await opfsRoot())
+        if (cached === null) throw notOnList()
+        const wasm = await deps.wasm()
+        if (wasm.plugin_list_stage === undefined) {
+          throw new PluginError('unsupported', 'This build of Hew cannot read the plugin list.')
+        }
+        const installed = JSON.stringify(installedStates(await listNow()))
+        return JSON.parse(wasm.plugin_list_stage(cached.text, installed, hewVersion(), id, version)) as StageTarget
+      })
+      let bytes: Uint8Array
+      try {
+        let url: string
+        try {
+          url = listedFileUrl(target.source, target.package, target.commit)
+        } catch {
+          throw entryMismatch()
+        }
+        bytes = await list.fetcher.fetchBytes(url, target.bytes)
+      } catch (e) {
+        if (e instanceof PluginError) throw e
+        if (e instanceof RemoteFetchError) {
+          if (e.code === 'too_large') throw hashMismatch()
+          if (e.code === 'http_status' && (e.status === 404 || e.status === 410)) throw notOnList()
+        }
+        throw fetchRefusal(e)
+      }
+      if (bytes.length !== target.bytes || (await sha256Hex(bytes)) !== target.sha256) throw hashMismatch()
+      return serial(() =>
+        stagePackage(bytes, {
+          kind: 'index',
+          id: target.id,
+          url: target.source,
+          version: target.version,
+          // A web source has no commit to pin.
+          commit: target.source.startsWith('web:') ? undefined : target.commit,
+        }),
+      )
+    },
+
+    announce: notify,
+
+    setBlocked: (id, blocked) =>
+      serial(async () => {
+        checkedId(id)
+        const plugins = await pluginsDir(false)
+        const folder = plugins === null ? null : await subdir(plugins, id, false)
+        const bytes = folder === null ? null : await readOptional(folder, INSTALLED_FILE)
+        if (folder === null || bytes === null) throw notInstalled(id)
+        // Only the record is read, so a plugin whose manifest this Hew
+        // refuses is blocked too; a newer Hew's record is never rewritten.
+        try {
+          parseRecord(id, bytes)
+        } catch (e) {
+          if (e instanceof Unreadable) throw unreadableError(id, e.message)
+          throw e
+        }
+        const record = JSON.parse(decoder.decode(bytes)) as Installed
+        if (blocked === null ? record.blocked === undefined : sameJson(record.blocked, blocked)) return false
+        if (blocked === null) delete record.blocked
+        else record.blocked = blocked
+        await writeFileIn(folder, INSTALLED_FILE, recordBytes(record))
+        notify()
+        return true
+      }),
+
     list: () =>
       reading(async (recovered) => {
         const rows = await listNow()
@@ -1232,13 +1402,13 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         if (file.size > MAX_PACKAGE_BYTES) {
           throw new PluginError('package_too_large', 'This package is too large.')
         }
-        return stagePackage(new Uint8Array(await file.arrayBuffer()), file.name)
+        return stagePackage(new Uint8Array(await file.arrayBuffer()), { kind: 'file', name: file.name })
       }),
 
     stageFolder: (dir) =>
       serial(async () => {
         const bytes = await packFolder(dir)
-        return stagePackage(bytes, folderSourceName(dir), true)
+        return stagePackage(bytes, { kind: 'folder', name: folderSourceName(dir) })
       }),
 
     commit: (token, accept) =>
@@ -1265,7 +1435,7 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
           throw unreadableError(p.id, nowRow.reason)
         }
         const nowRecord = nowRow?.kind === 'installed' ? nowRow.installed : refusedManifest.get(p.id)
-        const nowJson = nowRecord === undefined ? null : JSON.stringify(nowRecord)
+        const nowJson = nowRecord === undefined ? null : comparable(nowRecord)
         if (nowJson !== p.previousJson) {
           throw new PluginError('pending_stale', 'This plugin changed while the install was waiting. Start the install again.')
         }
@@ -1307,6 +1477,8 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         const plugins = (await pluginsDir(false)) as FileSystemDirectoryHandle | null
         const { installed } = await installedNow(id)
         if (enabled && shown !== undefined && recordFingerprint(installed) !== shown) throw pluginChanged()
+        const block = enabled ? blockOf(installed) : null
+        if (block !== null) throw blockedError(block.reason)
         const write = async (record: Installed): Promise<void> => {
           const folder = await subdir(plugins as FileSystemDirectoryHandle, record.id, false)
           if (folder === null) throw notInstalled(record.id)
@@ -1383,6 +1555,9 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
         }
         // What was shown is what comes back, or nothing does.
         if (shown !== undefined && rollbackFingerprint(cur.installed, before) !== shown) throw pluginChanged()
+        const list = await readCachedList(await opfsRoot())
+        const blocked = list === null || isDeveloperFolder(before.source) ? null : blockFor(list, id, before.version)
+        if (blocked !== null) throw blockedError(blocked.reason)
         // The version coming back follows the install rules, checked
         // against what is installed now, before anything moves: its Hew
         // version and what it requires, and no command name another plugin
@@ -1405,6 +1580,13 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
           await removeIn(staging, name)
           const swap = await mkdir(staging, name)
           await copyTree(previous, swap, { last: INSTALLED_FILE })
+          // A block it carried when it was replaced does not come back with
+          // it; the next apply of the list decides.
+          const returning = JSON.parse(decoder.decode(await readFileIn(swap, INSTALLED_FILE))) as Installed
+          if (returning.blocked !== undefined) {
+            delete returning.blocked
+            await writeFileIn(swap, INSTALLED_FILE, recordBytes(returning))
+          }
           await putStorage(swap, await readOptional(current, STORAGE_FILE))
           await copyTree(current, await mkdir(swap, PREVIOUS), { skip: PREVIOUS, last: INSTALLED_FILE })
           await swapIn(plugins, staging, id, swap, token)
@@ -1421,6 +1603,8 @@ export function makeWebPluginStore(deps: WebPluginDeps): WebPluginStore {
       serial(async () => {
         const plugins = (await pluginsDir(false)) as FileSystemDirectoryHandle | null
         const { installed, manifest } = await installedNow(id)
+        const block = blockOf(installed)
+        if (block !== null) throw blockedError(block.reason)
         const names = (list: unknown, declared: readonly string[] | undefined): string[] => {
           if (!Array.isArray(list) || list.some((n) => typeof n !== 'string')) {
             throw new PluginError('unknown_permission', 'A permission must be named as the plugin declares it.')

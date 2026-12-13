@@ -4065,6 +4065,16 @@ fn main() {
             preview_only::plugin_files::plugin_clipboard_write,
             #[cfg(hew_preview)]
             preview_only::plugin_pdf::plugin_view_pdf,
+            #[cfg(hew_preview)]
+            preview_only::plugin_index::plugin_index_view,
+            #[cfg(hew_preview)]
+            preview_only::plugin_index::plugin_index_refresh,
+            #[cfg(hew_preview)]
+            preview_only::plugin_index::plugin_index_start_check,
+            #[cfg(hew_preview)]
+            preview_only::plugin_index::plugin_index_icon,
+            #[cfg(hew_preview)]
+            preview_only::plugin_index::plugin_stage_index,
         ])
         // Build and attach the native menu bar; wire menu-item clicks to
         // `menu-action` events emitted to the webview.
@@ -5739,6 +5749,9 @@ fn main() {
             app.manage(Mutex::new(
                 preview_only::plugin_menus::PluginMenus::default(),
             ));
+            // The plugin list: its address and what this launch has done.
+            #[cfg(hew_preview)]
+            app.manage(preview_only::plugin_index::PluginIndex::for_app());
             // The developer-folder watcher, once the state is there.
             #[cfg(hew_preview)]
             preview_only::plugins::start_watching(handle);
