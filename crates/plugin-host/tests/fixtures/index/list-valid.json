@@ -1,0 +1,147 @@
+{
+  "hew": 1,
+  "built": "2026-12-10T09:00:00Z",
+  "plugins": [
+    {
+      "id": "com.example.cutlist",
+      "source": "github:example/cutlist",
+      "listed": true,
+      "name": "Cut List",
+      "description": "Adds a cut list sheet to Shop Mode.",
+      "author": { "name": "Example Author", "url": "https://example.com" },
+      "homepage": "https://example.com/cutlist",
+      "license": "MIT",
+      "icon": {
+        "path": "icons/cutlist.png",
+        "commit": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "bytes": 2048
+      },
+      "shop": true,
+      "highest": "1.2.0",
+      "versions": [
+        {
+          "version": "1.3.0",
+          "commit": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+          "package": "plugins/cutlist-1.3.0.hewplugin",
+          "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "bytes": 150000,
+          "hewRange": ">=1.5, <2",
+          "api": 1,
+          "permissions": ["model.read", "model.write"],
+          "optionalPermissions": [],
+          "startup": false,
+          "windows": false,
+          "requires": [],
+          "authority": {
+            "permissions": ["model.read", "model.write"],
+            "optionalPermissions": [],
+            "startup": false,
+            "windows": false,
+            "name": "Cut List",
+            "activationReason": null,
+            "commands": [],
+            "contributes": ["sheets"]
+          },
+          "status": "held",
+          "heldFor": "gains model.write",
+          "seen": "2026-12-09T18:00:00Z"
+        },
+        {
+          "version": "1.2.0",
+          "commit": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+          "package": "plugins/cutlist-1.2.0.hewplugin",
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "bytes": 123456,
+          "hewRange": ">=1.5, <2",
+          "api": 1,
+          "permissions": ["model.read"],
+          "optionalPermissions": ["model.write"],
+          "startup": false,
+          "windows": false,
+          "requires": [{ "id": "com.example.units", "range": ">=1.0.0" }],
+          "authority": {
+            "permissions": ["model.read"],
+            "optionalPermissions": ["model.write"],
+            "startup": false,
+            "windows": false,
+            "name": "Cut List",
+            "activationReason": "The sheet opens from the Shop menu.",
+            "commands": [
+              { "id": "cutlist.open", "class": "read_only", "permission": "model.read" }
+            ],
+            "contributes": ["sheets"]
+          },
+          "status": "ok",
+          "seen": "2026-12-08T10:00:00Z"
+        },
+        {
+          "version": "1.0.0",
+          "commit": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+          "package": "plugins/cutlist-1.0.0.hewplugin",
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "bytes": 90000,
+          "api": 1,
+          "permissions": ["model.read"],
+          "optionalPermissions": [],
+          "startup": false,
+          "windows": false,
+          "requires": [],
+          "authority": {
+            "permissions": ["model.read"],
+            "optionalPermissions": [],
+            "startup": false,
+            "windows": false,
+            "name": "Cut List",
+            "activationReason": null,
+            "commands": [],
+            "contributes": []
+          },
+          "status": "gone",
+          "seen": "2026-11-01T08:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "com.example.units",
+      "source": "web:https://example.com/units/hew.json",
+      "listed": true,
+      "name": "Units",
+      "description": "Unit labels for dimensions.",
+      "author": { "name": "Example Author" },
+      "license": "LicenseRef-Example-Proprietary",
+      "shop": false,
+      "highest": "1.0.0",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "package": "units-1.0.0.hewplugin",
+          "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "bytes": 4096,
+          "api": 1,
+          "permissions": [],
+          "optionalPermissions": [],
+          "startup": false,
+          "windows": true,
+          "requires": [],
+          "authority": {
+            "permissions": [],
+            "optionalPermissions": [],
+            "startup": false,
+            "windows": true,
+            "name": "Units",
+            "activationReason": null,
+            "commands": [],
+            "contributes": []
+          },
+          "status": "ok",
+          "seen": "2026-12-01T12:00:00Z"
+        }
+      ]
+    }
+  ],
+  "blocked": [
+    { "id": "com.example.malware", "reason": "Reads files it should not.", "link": "https://example.com/advisory" },
+    { "id": "com.example.cutlist", "version": "1.0.0", "reason": "Crashes on save." }
+  ]
+}

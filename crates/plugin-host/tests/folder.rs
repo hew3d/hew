@@ -74,7 +74,15 @@ fn install(dir: &PluginDir, src: &Path) {
     let source = InstallSource::Dir {
         path: src.to_string_lossy().into_owned(),
     };
-    let pending = store::stage(dir, package, source, &running(), 1_000).unwrap();
+    let pending = store::stage(
+        dir,
+        package,
+        source,
+        store::Origin::default(),
+        &running(),
+        1_000,
+    )
+    .unwrap();
     store::commit(dir, pending, true, 2_000).unwrap().unwrap();
 }
 
@@ -648,7 +656,15 @@ fn a_command_name_another_plugin_holds_is_refused_at_install_and_at_refresh() {
     let source = InstallSource::Dir {
         path: other.to_string_lossy().into_owned(),
     };
-    let pending = store::stage(&dir, package, source, &running(), 1_000).unwrap();
+    let pending = store::stage(
+        &dir,
+        package,
+        source,
+        store::Origin::default(),
+        &running(),
+        1_000,
+    )
+    .unwrap();
     store::commit(&dir, pending, true, 2_000).unwrap().unwrap();
 
     // Installing a plugin whose `tool.run` is the same name is refused.
@@ -663,9 +679,16 @@ fn a_command_name_another_plugin_holds_is_refused_at_install_and_at_refresh() {
         path: src.to_string_lossy().into_owned(),
     };
     assert_eq!(
-        store::stage(&dir, package, source, &running(), 1_000)
-            .unwrap_err()
-            .name(),
+        store::stage(
+            &dir,
+            package,
+            source,
+            store::Origin::default(),
+            &running(),
+            1_000
+        )
+        .unwrap_err()
+        .name(),
         "command_name_taken"
     );
     // Installed without it, then the folder adds it: marked, not refreshed.

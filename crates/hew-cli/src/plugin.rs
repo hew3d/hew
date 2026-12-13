@@ -493,6 +493,7 @@ fn state_words(state: &str) -> &str {
         "checking" => "being checked",
         "plugins_off" => "not running: Plugins are turned off in Hew",
         "unreadable" => "unreadable",
+        "blocked" => "blocked by the Hew plugin list",
         "installed" => "installed",
         other => other,
     }

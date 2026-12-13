@@ -79,7 +79,15 @@ fn install(dir: &PluginDir, id: &str, version: &str) {
     let source = InstallSource::File {
         name: "fixture.hewplugin".into(),
     };
-    let pending = store::stage(dir, package(id, version), source, &running(), 1_000).unwrap();
+    let pending = store::stage(
+        dir,
+        package(id, version),
+        source,
+        store::Origin::default(),
+        &running(),
+        1_000,
+    )
+    .unwrap();
     store::commit(dir, pending, true, 2_000).unwrap().unwrap();
 }
 
@@ -634,7 +642,15 @@ fn installs_updates_and_rollbacks_never_touch_the_tree() {
     );
     // A pending install that is turned down or has expired changes nothing.
     let source = InstallSource::File { name: "x".into() };
-    let pending = store::stage(&dir, package(ID, "3.0.0"), source, &running(), 1_000).unwrap();
+    let pending = store::stage(
+        &dir,
+        package(ID, "3.0.0"),
+        source,
+        store::Origin::default(),
+        &running(),
+        1_000,
+    )
+    .unwrap();
     assert!(store::commit(&dir, pending, true, 1_000 + store::PENDING_TTL_MS + 1).is_err());
     assert_eq!(snapshot(&scratch.0.join("plugin-data")), before);
     // The data stays the plugin's.

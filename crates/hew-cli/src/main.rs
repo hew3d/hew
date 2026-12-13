@@ -673,8 +673,11 @@ fn library_subcommand(args: &[String]) -> i32 {
     }
 }
 
-/// `hew-cli catalog --help`.
-const USAGE_CATALOG: &str = r#"hew-cli catalog — check a source for listing, or build the catalog files.
+/// `hew-cli catalog --help`; `$plugins` is the preview build's addition.
+macro_rules! usage_catalog {
+    ($plugins:literal) => {
+        concat!(
+            r#"hew-cli catalog — check a source for listing, or build the catalog files.
 
 USAGE
     hew-cli catalog check [--] <source reference>
@@ -693,7 +696,9 @@ writes catalog.json and sources/<slug>.json into --out. A source that fails
 its checks keeps its snapshot from --previous (default: --out, when it
 exists) and is marked stale; with none to keep it is left out and named. A
 removed source is never requested.
-
+"#,
+            $plugins,
+            r#"
 Requests carry an Origin header as the web app's do, wait between requests to
 one host, and use https only. GITHUB_TOKEN, when set, is sent to
 api.github.com and nowhere else.
@@ -704,7 +709,26 @@ ENVIRONMENT
 EXAMPLE
     hew-cli catalog check github:owner/repo
     hew-cli catalog build ./catalog --out ./data
-"#;
+"#
+        )
+    };
+}
+
+#[cfg(not(hew_preview))]
+const USAGE_CATALOG: &str = usage_catalog!("");
+#[cfg(hew_preview)]
+const USAGE_CATALOG: &str = usage_catalog!(
+    r#"
+PLUGINS (this preview build)
+check also runs the plugin checks on each plugins entry and prints what each
+plugin may do. build also writes plugin-list.json, and held.json while a
+version waits for accepted.json; it reads accepted.json and blocked.json, and
+needs the plugin-list.json of --previous. --first-plugin-list starts a new one.
+check --catalog <catalog checkout> [<source reference>] first validates the
+checkout's accepted.json and blocked.json as build does; with no reference it
+does only that.
+"#
+);
 
 /// Spacing between two requests to one host, and the time one request may take.
 const CATALOG_REQUEST_GAP: std::time::Duration = std::time::Duration::from_millis(250);
@@ -750,6 +774,25 @@ fn catalog_subcommand(args: &[String]) -> i32 {
             if rest.first().map(String::as_str) == Some("--") {
                 rest = &rest[1..];
             }
+            // `--catalog <checkout>` validates the checkout's list files
+            // first, and may stand alone: a change to those files adds no
+            // reference.
+            #[cfg(hew_preview)]
+            if let [flag, checkout, after @ ..] = rest
+                && flag == "--catalog"
+            {
+                let code = catalog::run_check_lists(
+                    std::path::Path::new(checkout),
+                    &mut std::io::stdout(),
+                );
+                if code != 0 || after.is_empty() {
+                    return code;
+                }
+                rest = after;
+                if rest.first().map(String::as_str) == Some("--") {
+                    rest = &rest[1..];
+                }
+            }
             let token = std::env::var("GITHUB_TOKEN").ok();
             let fetcher = catalog::HttpFetcher::new(&policy, token);
             let code = catalog::run_check(rest, &fetcher, &policy, &mut std::io::stdout());
@@ -766,9 +809,18 @@ fn catalog_subcommand(args: &[String]) -> i32 {
             let mut checkout: Option<PathBuf> = None;
             let mut out: Option<PathBuf> = None;
             let mut previous: Option<PathBuf> = None;
+            #[cfg(hew_preview)]
+            let mut first_plugin_list = false;
+            #[cfg(not(hew_preview))]
+            let first_plugin_list = false;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
+                    #[cfg(hew_preview)]
+                    "--first-plugin-list" => {
+                        first_plugin_list = true;
+                        i += 1;
+                    }
                     flag @ ("--out" | "--previous") => {
                         let Some(value) = rest.get(i + 1) else {
                             usage_error(&format!("hew-cli catalog build: {flag} needs a folder"));
@@ -799,13 +851,14 @@ fn catalog_subcommand(args: &[String]) -> i32 {
             let previous = catalog::resolve_previous(previous.as_deref(), &out);
             let token = std::env::var("GITHUB_TOKEN").ok();
             let fetcher = catalog::HttpFetcher::new(&policy, token);
-            match catalog::build_catalog(
+            match catalog::build_catalog_with(
                 &checkout,
                 &out,
                 &fetcher,
                 &policy,
                 previous.as_deref(),
                 &iso_utc_now(),
+                first_plugin_list,
             ) {
                 Ok(report) => {
                     print(format_args!(
@@ -820,6 +873,9 @@ fn catalog_subcommand(args: &[String]) -> i32 {
                     }
                     for s in &report.failed {
                         eprintln!("failed (left out, no earlier snapshot): {s}");
+                    }
+                    for f in &report.plugin_failures {
+                        eprintln!("plugin refused: {}: {}", f.code, f.message);
                     }
                     0
                 }

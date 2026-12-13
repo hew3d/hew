@@ -355,13 +355,19 @@ fn catalog_build_exits_quietly_when_stdout_is_closed() {
     for file in ["library.json", "plugins.json", "removed.json"] {
         std::fs::write(checkout.join(file), "[]\n").unwrap();
     }
-    assert_quiet_with_closed_stdout(&[
+    let out = dir.join("out");
+    let mut args = vec![
         "catalog",
         "build",
         checkout.to_str().unwrap(),
         "--out",
-        dir.join("out").to_str().unwrap(),
-    ]);
+        out.to_str().unwrap(),
+    ];
+    // A preview build starts a plugin list only when told to.
+    if cfg!(hew_preview) {
+        args.push("--first-plugin-list");
+    }
+    assert_quiet_with_closed_stdout(&args);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

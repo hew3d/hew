@@ -274,8 +274,8 @@ fn a_well_shaped_plugin_entry_is_kept() {
     assert_eq!(p.sha256, SHA);
     assert_eq!(p.bytes, 1234);
     assert_eq!(p.hew, 1);
-    assert_eq!(p.signature, "c2ln");
-    assert_eq!(p.key, "a2V5");
+    assert_eq!(p.signature.as_deref(), Some("c2ln"));
+    assert_eq!(p.key.as_deref(), Some("a2V5"));
 }
 
 #[test]

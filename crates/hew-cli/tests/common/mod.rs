@@ -5,6 +5,10 @@
 //! `web:https://127.0.0.1:<port>/fixture/hew.json`. The server speaks plain
 //! `http`; the specs run it with `FetchPolicy { allow_http_loopback: true }`,
 //! under which a loopback `https` reference is requested over `http`.
+//!
+//! [`PluginSource`] serves plugin packages, as a `web:` source or as a
+//! `forgejo:` one on the same loopback server (the only git kind whose API,
+//! raw files and commits can all be answered there).
 #![allow(dead_code)]
 
 use sha2::{Digest, Sha256};
@@ -387,4 +391,206 @@ pub fn checkout(library: &[String], plugins: &[String], removed: serde_json::Val
     )
     .unwrap();
     dir
+}
+
+// ----------------------------------------------------------- plugin source
+
+/// A stored (uncompressed) zip, as a `.hewplugin` is.
+pub fn stored_zip(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in entries {
+        w.start_file(*name, options).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+/// The smallest bytes that pass for a PNG.
+pub fn png() -> Vec<u8> {
+    b"\x89PNG\r\n\x1a\nrest of an icon".to_vec()
+}
+
+/// A manifest that passes every listing check. `extra` replaces or adds
+/// top-level keys; a `null` value removes the key.
+pub fn plugin_manifest_json(
+    id: &str,
+    version: &str,
+    extra: serde_json::Value,
+) -> serde_json::Value {
+    let mut m = serde_json::json!({
+        "manifest": 1, "id": id, "name": "Fixture", "version": version, "api": 1,
+        "main": "main.js", "license": "MIT", "permissions": ["model.read"],
+    });
+    if let Some(extra) = extra.as_object() {
+        let obj = m.as_object_mut().unwrap();
+        for (k, v) in extra {
+            if v.is_null() {
+                obj.remove(k);
+            } else {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    m
+}
+
+/// One published package: its bytes, where the source serves it and the
+/// `plugins` entry that names it. Change `entry` to make the entry lie.
+#[derive(Clone)]
+pub struct Package {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub entry: serde_json::Value,
+    /// The entry's icon: its path and bytes.
+    pub icon: Option<(String, Vec<u8>)>,
+}
+
+impl Package {
+    pub fn new(id: &str, version: &str) -> Package {
+        Package::with(id, version, serde_json::json!({}))
+    }
+
+    /// With the manifest changes of [`plugin_manifest_json`].
+    pub fn with(id: &str, version: &str, extra: serde_json::Value) -> Package {
+        let manifest = plugin_manifest_json(id, version, extra);
+        let bytes = stored_zip(&[
+            ("hew-plugin.json", serde_json::to_vec(&manifest).unwrap()),
+            ("main.js", b"// plugin".to_vec()),
+            ("window.html", b"<p>window</p>".to_vec()),
+        ]);
+        Package::from_bytes(id, version, bytes)
+    }
+
+    /// Any bytes under an entry that describes them truthfully.
+    pub fn from_bytes(id: &str, version: &str, bytes: Vec<u8>) -> Package {
+        let path = format!("{id}-{version}.hewplugin");
+        let entry = serde_json::json!({
+            "id": id, "version": version, "package": path,
+            "sha256": sha256_hex(&bytes), "bytes": bytes.len(), "hew": 1,
+        });
+        Package {
+            path,
+            bytes,
+            entry,
+            icon: None,
+        }
+    }
+
+    pub fn icon(mut self, path: &str, bytes: Vec<u8>) -> Package {
+        self.entry["icon"] = path.into();
+        self.icon = Some((path.into(), bytes));
+        self
+    }
+
+    /// Serves the package under another file name.
+    pub fn at(mut self, path: &str) -> Package {
+        self.path = path.into();
+        self.entry["package"] = path.into();
+        self
+    }
+
+    pub fn sha256(&self) -> String {
+        sha256_hex(&self.bytes)
+    }
+}
+
+const RESOLVE: &str =
+    "/api/v1/repos/owner/repo/git/commits/HEAD?stat=false&verification=false&files=false";
+
+/// A source with plugins and no Library items.
+pub struct PluginSource {
+    pub server: Server,
+    git: bool,
+    commit: std::cell::RefCell<String>,
+    served: std::cell::RefCell<Vec<Package>>,
+}
+
+impl PluginSource {
+    /// A `web:` source (a pin is the hash alone).
+    pub fn web() -> PluginSource {
+        PluginSource::start(false)
+    }
+
+    /// A `forgejo:` source, whose head is commit [`PluginSource::commit`].
+    pub fn git() -> PluginSource {
+        PluginSource::start(true)
+    }
+
+    fn start(git: bool) -> PluginSource {
+        let source = PluginSource {
+            server: Server::start(BTreeMap::new()),
+            git,
+            commit: std::cell::RefCell::new("1".repeat(40)),
+            served: Default::default(),
+        };
+        source.publish(&[]);
+        source
+    }
+
+    pub fn reference(&self) -> String {
+        let port = self.server.port;
+        if self.git {
+            format!("forgejo:https://127.0.0.1:{port}/owner/repo")
+        } else {
+            format!("web:https://127.0.0.1:{port}/fixture/hew.json")
+        }
+    }
+
+    /// The commit the head resolves to now.
+    pub fn commit(&self) -> String {
+        self.commit.borrow().clone()
+    }
+
+    /// Moves the head. What was served at an earlier commit stays there.
+    pub fn move_head(&self, commit: &str) {
+        *self.commit.borrow_mut() = commit.into();
+        let served = self.served.borrow().clone();
+        self.publish(&served);
+    }
+
+    /// The served path of `rel`, at the current head for a git source.
+    pub fn path(&self, rel: &str) -> String {
+        if self.git {
+            format!("/api/v1/repos/owner/repo/raw/{rel}?ref={}", self.commit())
+        } else {
+            format!("/fixture/{rel}")
+        }
+    }
+
+    fn file(&self, rel: &str, bytes: Vec<u8>) {
+        self.server.set(&self.path(rel), Route::ok(bytes));
+    }
+
+    /// Writes `hew.json` with exactly these entries and serves their files.
+    /// Files published earlier stay served.
+    pub fn publish(&self, packages: &[Package]) {
+        *self.served.borrow_mut() = packages.to_vec();
+        if self.git {
+            let body = serde_json::json!({ "sha": self.commit() });
+            self.server
+                .set(RESOLVE, Route::ok(serde_json::to_vec(&body).unwrap()));
+        }
+        for p in packages {
+            self.file(&p.path, p.bytes.clone());
+            if let Some((path, bytes)) = &p.icon {
+                self.file(path, bytes.clone());
+            }
+        }
+        let index = serde_json::json!({
+            "hew": 1, "name": "Plugins", "license": "MIT", "items": [],
+            "plugins": packages.iter().map(|p| p.entry.clone()).collect::<Vec<_>>(),
+        });
+        self.file("hew.json", serde_json::to_vec(&index).unwrap());
+    }
+
+    /// How many requests asked for exactly `path`.
+    pub fn requests_for(&self, path: &str) -> usize {
+        self.server
+            .requests()
+            .iter()
+            .filter(|r| r.path == path)
+            .count()
+    }
 }

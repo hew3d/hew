@@ -25,6 +25,18 @@ pub const UNSIGNED_LINE: &str = "Unsigned. Hew cannot tell who made this.";
 /// The fixed line for a plugin whose manifest declares a window.
 pub const WINDOWS_LINE: &str = "Shows its own windows and panels";
 
+/// The fixed line for a plugin from the plugin list, in place of
+/// [`UNSIGNED_LINE`]; the source reference follows on its own line.
+const LISTED_LINE: &str = "From the Hew plugin list. Published at:";
+
+/// Appends [`LISTED_LINE`] and `reference`.
+fn push_listed_line(out: &mut String, reference: &str) {
+    out.push_str(&format!(
+        "{LISTED_LINE}\n{}\n",
+        value_line(reference, MAX_VALUE_LINE_CHARS)
+    ));
+}
+
 /// Appends [`WINDOWS_LINE`] when `manifest` declares a window.
 fn push_windows_line(out: &mut String, shows_windows: bool) {
     if shows_windows {
@@ -93,12 +105,15 @@ pub struct ConsentPayload {
     /// Hew's lines.
     pub activation_reason: Option<String>,
     pub signer: Option<String>,
-    /// True whenever `signer` is none; the sheet then shows
-    /// [`UNSIGNED_LINE`].
+    /// True when `signer` is none and the package is not from the plugin
+    /// list; the sheet then shows [`UNSIGNED_LINE`].
     pub unsigned: bool,
     /// Where the package came from; file names and paths cleaned like
     /// plugin text.
     pub source: InstallSource,
+    /// For an index install, the source reference the package is published
+    /// at, cleaned; `None` for every other source.
+    pub listed: Option<String>,
     /// Present when this install replaces an installed plugin with the
     /// same id; the sheet shows [`replaces_line`].
     pub replaces: Option<Replaces>,
@@ -388,20 +403,16 @@ pub fn permission_warnings(permissions: &[PermissionName]) -> Vec<String> {
     warnings
 }
 
-/// Whether `manifest.hew` admits `running`. No range admits every version.
-/// A preview build of X.Y.Z counts as X.Y.Z: the range is checked against
-/// the running version with its pre-release and build metadata stripped
-/// (`1.5.0-pre.2+beta.ab12` satisfies `>=1.5.0`). Under strict semver no
-/// pre-release satisfies `>=1.5.0`, so no plugin could ever target the
-/// build that first carries an API. A range that names a pre-release of
-/// the running X.Y.Z itself (`>=1.5.0-pre.3`) is honored as written, so
-/// an earlier preview of the same release does not pass it. This is the
-/// one place the rule lives; every host check goes through here.
-pub fn hew_version_ok(manifest: &Manifest, running: &semver::Version) -> bool {
-    let Some(req) = &manifest.hew else {
-        return true;
-    };
-    if req.matches(running) {
+/// Whether `range` admits `running`, with the one pre-release rule every
+/// host follows. A preview build of X.Y.Z counts as X.Y.Z: the range is
+/// checked against the running version with its pre-release and build
+/// metadata stripped (`1.5.0-pre.2+beta.ab12` satisfies `>=1.5.0`). Under
+/// strict semver no pre-release satisfies `>=1.5.0`, so no plugin could ever
+/// target the build that first carries an API. A range that names a
+/// pre-release of the running X.Y.Z itself (`>=1.5.0-pre.3`) is honored as
+/// written, so an earlier preview of the same release does not pass it.
+pub fn hew_range_ok(range: &semver::VersionReq, running: &semver::Version) -> bool {
+    if range.matches(running) {
         return true;
     }
     if running.pre.is_empty() && running.build.is_empty() {
@@ -409,7 +420,7 @@ pub fn hew_version_ok(manifest: &Manifest, running: &semver::Version) -> bool {
     }
     // A comparator that names a pre-release of this very X.Y.Z asked for a
     // particular preview: strict matching above already answered it.
-    let names_this_preview = req.comparators.iter().any(|c| {
+    let names_this_preview = range.comparators.iter().any(|c| {
         !c.pre.is_empty()
             && c.major == running.major
             && c.minor == Some(running.minor)
@@ -421,7 +432,16 @@ pub fn hew_version_ok(manifest: &Manifest, running: &semver::Version) -> bool {
     let mut release = running.clone();
     release.pre = semver::Prerelease::EMPTY;
     release.build = semver::BuildMetadata::EMPTY;
-    req.matches(&release)
+    range.matches(&release)
+}
+
+/// Whether `manifest.hew` admits `running` ([`hew_range_ok`]). No range
+/// admits every version.
+pub fn hew_version_ok(manifest: &Manifest, running: &semver::Version) -> bool {
+    manifest
+        .hew
+        .as_ref()
+        .is_none_or(|range| hew_range_ok(range, running))
 }
 
 /// The fixed line for a replacement: Hew cannot tell whether the new
@@ -583,6 +603,10 @@ pub fn consent_in(
     let signer = signer
         .map(|s| clean_text(s, MAX_NAME_CHARS))
         .filter(|s| !s.is_empty());
+    let listed = match source {
+        InstallSource::Index { url, .. } => Some(clean_text(url, MAX_SOURCE_CHARS)),
+        _ => None,
+    };
     ConsentPayload {
         id: manifest.id.clone(),
         name: display_name_in(manifest, catalogs),
@@ -593,9 +617,10 @@ pub fn consent_in(
         on_startup,
         shows_windows: shows_windows(manifest),
         activation_reason,
-        unsigned: signer.is_none(),
+        unsigned: signer.is_none() && listed.is_none(),
         signer,
         source: cleaned_source(source),
+        listed,
         replaces,
         update,
         review: false,
@@ -687,7 +712,8 @@ fn texts(lines: &[PermissionLine]) -> Vec<&str> {
 /// anything the page sends. It carries what the consent sheet shows, in
 /// this order: name and version; the plugin's id ([`id_line`]); the source
 /// line; for a folder,
-/// [`FOLDER_LINE`]; [`UNSIGNED_LINE`]; the replacement line
+/// [`FOLDER_LINE`]; [`UNSIGNED_LINE`], or for a plugin from the plugin list
+/// the line that says so and where it is published; the replacement line
 /// ([`reinstall_line`] for the installed version again, [`REVIEW_LINE`]
 /// for a review); the warnings; on an update, "New since vX:" with the
 /// added and newly optional permissions, then "No longer asks for:" with
@@ -712,6 +738,9 @@ pub fn consent_summary(payload: &ConsentPayload) -> String {
             out.push('\n');
         }
         _ => {}
+    }
+    if let Some(reference) = &payload.listed {
+        push_listed_line(&mut out, reference);
     }
     if payload.unsigned {
         out.push_str(UNSIGNED_LINE);
@@ -871,8 +900,9 @@ pub fn uninstall_summary(installed: &Installed, manifest: &Manifest) -> String {
 }
 
 /// What turning a plugin on allows, as plain text for the host's own
-/// confirmation: the cleaned name and version; [`UNSIGNED_LINE`] when no
-/// signer is recorded; the warnings of what it holds; "Starts with Hew."
+/// confirmation: the cleaned name and version; for a plugin from the plugin
+/// list the line that says so, else [`UNSIGNED_LINE`] when no signer is
+/// recorded; the warnings of what it holds; "Starts with Hew."
 /// when its manifest asks to; [`WINDOWS_LINE`] when it declares a window;
 /// then "It can:" with a line per permission
 /// the record holds (its grant, then its optional grants), at most
@@ -883,9 +913,13 @@ pub fn enable_summary(installed: &Installed, manifest: &Manifest) -> String {
         name_version(installed, manifest),
         id_line(&installed.id)
     );
-    if installed.signer.is_none() {
-        out.push_str(UNSIGNED_LINE);
-        out.push('\n');
+    match &installed.source {
+        InstallSource::Index { url, .. } => push_listed_line(&mut out, url),
+        _ if installed.signer.is_none() => {
+            out.push_str(UNSIGNED_LINE);
+            out.push('\n');
+        }
+        _ => {}
     }
     let held: Vec<PermissionName> = installed
         .grant

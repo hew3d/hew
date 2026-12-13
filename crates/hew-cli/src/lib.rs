@@ -24,6 +24,10 @@ pub mod stdout;
 
 pub use host::CliHost;
 
+// Preview code is all that uses it, and plugin-host is empty without it.
+#[cfg(not(hew_preview))]
+use plugin_host as _;
+
 // This crate's own `cfg(hew_preview)` (build.rs) and the API crate's are set
 // from the same variable by two build scripts; a build where they disagree
 // would compile a Preview subcommand into a binary whose API refuses

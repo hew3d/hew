@@ -1,4 +1,5 @@
-//! The plugin path across the wasm boundary: reading a `.hewplugin`,
+//! The plugin path across the wasm boundary: reading the plugin list,
+//! reading a `.hewplugin`,
 //! validating a manifest, building the consent payload, checking the Hew
 //! version range, and checking an install against what is already
 //! installed (the web build's store lives in the page, in OPFS; these are
@@ -16,6 +17,7 @@
 //! when an argument is not the JSON or version text it should be.
 
 use crate::{ApiError, Scene};
+use plugin_host::index::{self, InstalledState};
 use plugin_host::{InstallError, InstallSource, Installed, semver};
 use wasm_bindgen::prelude::*;
 
@@ -195,6 +197,90 @@ pub fn plugin_install_check(
         }));
     }
     plugin_host::check_requires(&manifest, &installed).map_err(|e| install_error(&e))
+}
+
+/// The installed plugins as the list exports take them (`InstalledState`,
+/// a JSON array). A version that is not a version is left out of its row,
+/// so one damaged record cannot fail the whole list.
+fn installed_states(text: &str) -> Result<Vec<InstalledState>, ApiError> {
+    let mut rows: Vec<serde_json::Value> =
+        serde_json::from_str(text).map_err(|e| bad_input("installed", e))?;
+    for row in &mut rows {
+        for key in ["version", "previousVersion"] {
+            let damaged = row
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|v| semver::Version::parse(v).is_err());
+            if damaged && let Some(object) = row.as_object_mut() {
+                object.remove(key);
+            }
+        }
+    }
+    serde_json::from_value(serde_json::Value::Array(rows)).map_err(|e| bad_input("installed", e))
+}
+
+fn plugin_list(text: &str) -> Result<index::PluginList, ApiError> {
+    index::parse_list(text.as_bytes())
+        .map_err(|e| ApiError::new(e.name(), "Hew could not read the plugin list."))
+}
+
+/// What the plugin list offers (`plugin_host::index::build_view`) as JSON:
+/// `fetchedAt` omitted and `stale` false, which the page fills in.
+/// `list_json` is the cached `plugin-list.json`, absent when there is none;
+/// one that does not parse is `plugin_list_invalid`.
+#[wasm_bindgen]
+pub fn plugin_list_view(
+    list_json: Option<String>,
+    installed_json: &str,
+    running: &str,
+) -> Result<String, ApiError> {
+    let list = list_json.as_deref().map(plugin_list).transpose()?;
+    let installed = installed_states(installed_json)?;
+    let running = semver::Version::parse(running).map_err(|e| bad_input("running", e))?;
+    Ok(to_json(&index::build_view(
+        list.as_ref(),
+        &installed,
+        &running,
+    )))
+}
+
+/// The version a stage request for `id` takes
+/// (`plugin_host::index::stage_target`): `{ "id", "version", "source",
+/// "commit"?, "package", "sha256", "bytes" }`, for the page to fetch and
+/// check. Refused `install_blocked` or `install_not_on_list`.
+#[wasm_bindgen]
+pub fn plugin_list_stage(
+    list_json: &str,
+    installed_json: &str,
+    running: &str,
+    id: &str,
+    version: &str,
+) -> Result<String, ApiError> {
+    let list = plugin_list(list_json)?;
+    let installed = installed_states(installed_json)?;
+    let running = semver::Version::parse(running).map_err(|e| bad_input("running", e))?;
+    let (plugin, record) =
+        index::stage_target(&list, id, version, &running, &installed).map_err(|e| {
+            let text = match &e {
+                index::StageError::Blocked(reason) => {
+                    format!("The Hew plugin list blocked this plugin: {reason}")
+                }
+                index::StageError::NotOnList => "This version is no longer available.".to_string(),
+            };
+            ApiError::new(e.name(), &text)
+        })?;
+    let mut target = serde_json::json!({
+        "id": plugin.id,
+        "version": record.version,
+        "source": plugin.source,
+        "package": record.package,
+        "sha256": record.sha256,
+        "bytes": record.bytes,
+    });
+    if let Some(commit) = &record.commit {
+        target["commit"] = serde_json::Value::from(commit.as_str());
+    }
+    Ok(to_json(&target))
 }
 
 /// The most permission names [`plugin_grant_json`] takes: a record's

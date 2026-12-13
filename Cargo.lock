@@ -786,6 +786,7 @@ dependencies = [
  "mesh-export",
  "miniz_oxide 0.9.1",
  "pdfwrite",
+ "plugin-host",
  "plugin-manifest",
  "reqwest",
  "rustls",
@@ -1432,6 +1433,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "zip",
 ]
 

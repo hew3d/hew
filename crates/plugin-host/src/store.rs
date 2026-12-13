@@ -41,6 +41,7 @@
 //! no folder in the store is removed when a host opens the store
 //! ([`sweep_stranded`]).
 
+use crate::index::command_permission;
 use crate::installed::{INSTALLED_SCHEMA, InstallSource, Installed};
 use crate::package::{MANIFEST_FILE, MAX_ENTRY_BYTES, Package};
 use crate::{ConsentPayload, InstallError};
@@ -74,6 +75,13 @@ pub const NEEDS_CONSENT: &str = "needs_consent";
 /// The record field that says why [`NEEDS_CONSENT`] was set, one of
 /// [`FOLDER_CHANGE_REASONS`].
 pub const NEEDS_CONSENT_REASON: &str = "needs_consent_reason";
+/// The record field that holds a block from the plugin list
+/// ([`crate::Blocked`]).
+const BLOCKED: &str = "blocked";
+/// The record field that holds [`Origin::package_sha256`].
+const PACKAGE_SHA256: &str = "package_sha256";
+/// The record field that holds [`Origin::index_commit`].
+const INDEX_COMMIT: &str = "index_commit";
 /// Why a folder plugin waits for review: its permissions or optional
 /// permissions differ; it newly asks to start with Hew; its manifest no
 /// longer reads; it names another plugin; it now needs a Hew version or
@@ -119,6 +127,29 @@ pub fn needs_consent_reason(installed: &Installed) -> Option<&'static str> {
 fn clear_marker(extra: &mut BTreeMap<String, serde_json::Value>) {
     extra.remove(NEEDS_CONSENT);
     extra.remove(NEEDS_CONSENT_REASON);
+}
+
+/// `record` without its block, for comparing what a person consented to: a
+/// block applied or lifted while they answer changes nothing they were
+/// shown.
+fn without_block(mut record: Installed) -> Installed {
+    record.extra.remove(BLOCKED);
+    record
+}
+
+/// `install_blocked` when the record carries a block. Anything under the
+/// field counts, so a damaged block still blocks.
+fn check_not_blocked(installed: &Installed) -> Result<(), InstallError> {
+    match installed.extra.get(BLOCKED) {
+        None => Ok(()),
+        Some(block) => Err(InstallError::Blocked(
+            block
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        )),
+    }
 }
 
 /// The store's root folder.
@@ -198,6 +229,18 @@ pub fn app_data_dir() -> Option<PathBuf> {
     base.map(|b| b.join(APP_IDENTIFIER))
 }
 
+/// Where a staged package's bytes came from, beyond its
+/// [`InstallSource`]: written into the new record's `extra` as
+/// `package_sha256` and `index_commit`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// SHA-256 of the package, 64 lowercase hex digits, when it came from
+    /// a file or the index.
+    pub package_sha256: Option<String>,
+    /// The pinned commit, for a git source of the index.
+    pub index_commit: Option<String>,
+}
+
 /// An install waiting for the user's answer. The package's bytes stay
 /// here; only the token and the consent payload go to the page.
 #[derive(Debug, Clone)]
@@ -205,6 +248,7 @@ pub struct Pending {
     pub token: String,
     pub package: Package,
     pub source: InstallSource,
+    pub origin: Origin,
     pub consent: ConsentPayload,
     pub previous: Option<Installed>,
     pub created_at_ms: u64,
@@ -693,6 +737,7 @@ pub fn stage(
     dir: &PluginDir,
     package: Package,
     source: InstallSource,
+    origin: Origin,
     running: &semver::Version,
     now_ms: u64,
 ) -> Result<Pending, InstallError> {
@@ -724,6 +769,7 @@ pub fn stage(
         token: new_token(),
         package,
         source,
+        origin,
         consent,
         previous: previous.map(|(i, _)| i),
         created_at_ms: now_ms,
@@ -735,7 +781,9 @@ pub fn stage(
 /// no optional grants, and startup not yet allowed. An update keeps the
 /// installed `enabled`, `data_version` (its data has not been migrated
 /// yet) and the optional grants the new manifest still declares; it keeps
-/// `startup_allowed` unless the update newly asks to start with Hew.
+/// `startup_allowed` unless the update newly asks to start with Hew. The
+/// block and the origin of the replaced version are never carried over; the
+/// origin written is this install's.
 fn record_for(pending: &Pending, now_ms: u64) -> Installed {
     let manifest = &pending.package.manifest;
     let startup_newly = pending
@@ -766,20 +814,31 @@ fn record_for(pending: &Pending, now_ms: u64) -> Installed {
         signer: None,
         // A fresh consent to the whole manifest answers any review that
         // was waiting.
-        extra: previous
-            .map(|p| {
-                let mut extra = p.extra.clone();
-                clear_marker(&mut extra);
-                extra
-            })
-            .unwrap_or_default(),
+        extra: {
+            let mut extra = previous.map(|p| p.extra.clone()).unwrap_or_default();
+            clear_marker(&mut extra);
+            for key in [BLOCKED, PACKAGE_SHA256, INDEX_COMMIT] {
+                extra.remove(key);
+            }
+            let origin = &pending.origin;
+            for (key, value) in [
+                (PACKAGE_SHA256, &origin.package_sha256),
+                (INDEX_COMMIT, &origin.index_commit),
+            ] {
+                if let Some(value) = value {
+                    extra.insert(key.to_string(), value.clone().into());
+                }
+            }
+            extra
+        },
     }
 }
 
 /// `accept: false` drops the pending install and writes nothing.
 /// `accept: true` refuses `pending_expired` after [`PENDING_TTL_MS`],
 /// refuses `pending_stale` when the installed record of the id is not the
-/// one `stage` saw (`pending.previous`, none included), checks `requires`
+/// one `stage` saw (`pending.previous`, none included; a block is not
+/// compared), checks `requires`
 /// again against what is installed now
 /// (`dependency_missing`, `dependency_cycle`), then writes `plugins/.staging/<id>-<token>/{hew-plugin.json, installed.json,
 /// files/…}`, moves an existing `plugins/<id>/` to the new install's
@@ -827,7 +886,7 @@ fn commit_with(
     // changed (installed, removed, updated, rewritten), what the user
     // agreed to is no longer what this would do.
     let now_installed = replaceable(dir, &id)?.map(|(record, _)| record);
-    if now_installed != pending.previous {
+    if now_installed.map(without_block) != pending.previous.clone().map(without_block) {
         return Err(InstallError::PendingStale);
     }
     // What else is installed may have changed too: a dependency
@@ -1156,16 +1215,6 @@ fn sorted(names: &[PermissionName]) -> std::collections::BTreeSet<&str> {
     names.iter().map(PermissionName::as_str).collect()
 }
 
-/// The permission a caller needs to run a declared command, as the
-/// registry decides it: the declaration's own, or its class's default.
-fn command_permission(c: &plugin_manifest::CommandContribution) -> &str {
-    match (&c.permission, c.class) {
-        (Some(p), _) => p.as_str(),
-        (None, plugin_manifest::CommandContributionClass::Mutating) => "model.write",
-        (None, plugin_manifest::CommandContributionClass::ReadOnly) => "model.read",
-    }
-}
-
 /// Whether what the folder's commands may do changed: a command kept under
 /// the same id now has another class or needs another permission, or an
 /// added command carries a permission other than its class's default.
@@ -1451,7 +1500,7 @@ pub fn stage_review(
     if record.source != source || !needs_consent(&record) {
         return Err(InstallError::NoReviewPending(id));
     }
-    let mut pending = stage(dir, package, source, running, now_ms)?;
+    let mut pending = stage(dir, package, source, Origin::default(), running, now_ms)?;
     pending.consent.review = true;
     // A taken command name is refused at `stage` above, so a staged review
     // never has one to name.
@@ -1484,7 +1533,7 @@ pub fn commit_review(
     }
     let manifest = &pending.package.manifest;
     let (current, _) = installed(dir, &manifest.id)?;
-    if Some(&current) != pending.previous.as_ref()
+    if Some(without_block(current.clone())) != pending.previous.clone().map(without_block)
         || current.source != pending.source
         || !needs_consent(&current)
     {
@@ -1534,13 +1583,17 @@ pub fn dependents_of(dir: &PluginDir, id: &str) -> Vec<String> {
 /// Turns a plugin on or off. Turning one on allows it to start with Hew
 /// from then on (`startup_allowed`). Turning one off also turns off every
 /// enabled plugin that requires it, directly or through others; those ids
-/// are returned beside the record, in the order they were turned off.
+/// are returned beside the record, in the order they were turned off. A
+/// blocked plugin cannot be turned on (`install_blocked`).
 pub fn set_enabled(
     dir: &PluginDir,
     id: &str,
     enabled: bool,
 ) -> Result<(Installed, Vec<String>), InstallError> {
     let (mut installed, _) = installed(dir, id)?;
+    if enabled {
+        check_not_blocked(&installed)?;
+    }
     installed.enabled = enabled;
     if enabled {
         installed.startup_allowed = true;
@@ -1565,7 +1618,8 @@ pub fn set_enabled(
 /// Replaces the plugin's grant. Every permission must be one its manifest
 /// declares, `grant` from `permissions` and `optional_granted` from
 /// `optionalPermissions`; anything else is `unknown_permission`, so a grant
-/// can never hold what the user was not shown.
+/// can never hold what the user was not shown. A blocked plugin's grant is
+/// not changed at all (`install_blocked`).
 pub fn set_grant(
     dir: &PluginDir,
     id: &str,
@@ -1573,6 +1627,7 @@ pub fn set_grant(
     optional_granted: Vec<PermissionName>,
 ) -> Result<Installed, InstallError> {
     let (mut installed, manifest) = installed(dir, id)?;
+    check_not_blocked(&installed)?;
     let undeclared = grant
         .iter()
         .find(|p| !manifest.permissions.contains(p))
@@ -1590,6 +1645,27 @@ pub fn set_grant(
     installed.optional_granted = optional_granted;
     write_record(dir, &installed)?;
     Ok(installed)
+}
+
+/// Writes (`Some`) or clears (`None`) the `blocked` field of an installed
+/// plugin's record. Answers whether the record changed. Only the record is
+/// read, so a plugin whose stored manifest this Hew refuses is blocked too.
+pub fn set_blocked(
+    dir: &PluginDir,
+    id: &str,
+    blocked: Option<crate::Blocked>,
+) -> Result<bool, InstallError> {
+    let mut record = read_record(&dir.plugin(id)?, id)?;
+    let value = blocked.map(|b| serde_json::to_value(b).expect("a block serializes"));
+    if record.extra.get(BLOCKED) == value.as_ref() {
+        return Ok(false);
+    }
+    match value {
+        Some(value) => record.extra.insert(BLOCKED.to_string(), value),
+        None => record.extra.remove(BLOCKED),
+    };
+    write_record(dir, &record)?;
+    Ok(true)
 }
 
 /// Removes everything the store holds for `id`: `plugin-data/<id>/`
@@ -1804,8 +1880,9 @@ pub fn check_rollback(
 }
 
 /// Swaps `previous/` into place; the current version becomes its
-/// `previous/`, so a second rollback goes forward again. Refused, with
-/// nothing moved, as [`check_rollback`] refuses.
+/// `previous/`, so a second rollback goes forward again. The record coming
+/// back carries no block, whatever it held when it was replaced. Refused,
+/// with nothing moved, as [`check_rollback`] refuses.
 pub fn rollback(
     dir: &PluginDir,
     id: &str,
@@ -1827,6 +1904,10 @@ fn rollback_with(
     // The saved data stays the plugin's: the version coming back gets the
     // current copy, not the one it had when it was replaced.
     carry_storage(&current, &previous)?;
+    let mut returning = read_record(&previous, id)?;
+    if returning.extra.remove(BLOCKED).is_some() {
+        write_atomic(&previous.join(INSTALLED_FILE), &returning.to_json())?;
+    }
     let staging = dir.staging();
     std::fs::create_dir_all(&staging).map_err(io)?;
     // Named `.old` while it holds the version before, so an interrupted
@@ -2011,6 +2092,7 @@ mod tests {
             dir,
             package(version),
             InstallSource::File { name: "u".into() },
+            Origin::default(),
             &semver::Version::new(1, 4, 0),
             0,
         )

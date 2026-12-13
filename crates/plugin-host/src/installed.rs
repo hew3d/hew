@@ -22,12 +22,24 @@ pub enum InstallSource {
     File { name: String },
     /// An unpacked folder, read in place (desktop only).
     Dir { path: String },
-    /// Declared for the plugin index; nothing installs from it yet.
+    /// The plugin list: the plugin id and the canonical reference of the
+    /// source the package is published at.
     Index { id: String, url: String },
     /// Declared for git sources; nothing installs from it yet.
     Git { url: String, reference: String },
     /// Declared for URL sources; nothing installs from it yet.
     Url { url: String },
+}
+
+/// A block on an installed plugin, as its record holds it under `blocked`.
+/// `version` is absent for a block of the whole id.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Blocked {
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// `installed.json`.
@@ -94,8 +106,8 @@ impl Installed {
 }
 
 /// A file or folder install may not claim an id under
-/// [`RESERVED_ID_PREFIX`] (`reserved_id`). Index installs, which do not
-/// exist yet, are the only way such an id will arrive.
+/// [`RESERVED_ID_PREFIX`] (`reserved_id`). An install from the plugin list
+/// is the only way such an id arrives.
 pub fn check_source_id(manifest: &Manifest, source: &InstallSource) -> Result<(), InstallError> {
     let from_user = matches!(
         source,

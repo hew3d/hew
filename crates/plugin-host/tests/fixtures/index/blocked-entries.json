@@ -1,0 +1,43 @@
+{
+  "hew": 1,
+  "built": "2026-12-10T09:00:00Z",
+  "plugins": [],
+  "blocked": [
+    {
+      "id": "com.example.whole",
+      "reason": "Whole id.",
+      "link": "https://example.com/a"
+    },
+    {
+      "id": "com.example.one",
+      "version": "1.0.0",
+      "reason": "One version."
+    },
+    {
+      "id": "com.example.badver",
+      "version": "1.0",
+      "reason": "Bad version."
+    },
+    {
+      "id": "com.example.badlink",
+      "reason": "Bad link.",
+      "link": 5
+    },
+    {
+      "id": "com.example.badreason",
+      "reason": 7
+    },
+    {
+      "id": "Bad.Id",
+      "reason": "Dropped: uppercase id."
+    },
+    {
+      "id": "hew.tools",
+      "reason": "Dropped: reserved id."
+    },
+    {
+      "reason": "Dropped: no id."
+    },
+    "Dropped: not an object"
+  ]
+}

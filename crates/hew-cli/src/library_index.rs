@@ -20,6 +20,14 @@ pub const THUMBNAIL_SIZE: u32 = 256;
 
 const INDEX_FILE: &str = "hew.json";
 const THUMBNAIL_DIR: &str = "thumbnails";
+/// Suffix of a plugin package, the `.hewplugin` file a `plugins` entry names.
+#[cfg(hew_preview)]
+const PLUGIN_SUFFIX: &str = ".hewplugin";
+/// Largest icon a `plugins` entry may name, in bytes (INDEX-PLAN I9).
+#[cfg(hew_preview)]
+const MAX_ICON_BYTES: u64 = 256 * 1024;
+#[cfg(hew_preview)]
+const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// Parsed command line of `library index`.
 #[derive(Debug, Default, PartialEq)]
@@ -163,13 +171,19 @@ fn header_for(opts: &Options, existing: Option<&SourceIndex>) -> Result<IndexHea
     Ok(h)
 }
 
-/// Every `.hew` under `folder`, as `/`-separated relative paths. Skips any
-/// path segment that starts with `.`, the root `thumbnails/` folder, and
-/// symlinks. Sorted by byte order so the walk never decides the output.
-fn find_items(folder: &Path, warnings: &mut Vec<String>) -> Result<Vec<String>, String> {
+/// Every file under `folder` whose name ends in `suffix`, as `/`-separated
+/// relative paths. Skips any path segment that starts with `.`, the root
+/// `thumbnails/` folder, and symlinks. Sorted by byte order so the walk never
+/// decides the output.
+fn find_files(
+    folder: &Path,
+    suffix: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
     fn walk(
         dir: &Path,
         prefix: &str,
+        suffix: &str,
         out: &mut Vec<String>,
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
@@ -194,15 +208,15 @@ fn find_items(folder: &Path, warnings: &mut Vec<String>) -> Result<Vec<String>, 
                 if prefix.is_empty() && name == THUMBNAIL_DIR {
                     continue;
                 }
-                walk(&entry.path(), &format!("{rel}/"), out, warnings)?;
-            } else if kind.is_file() && name.ends_with(".hew") {
+                walk(&entry.path(), &format!("{rel}/"), suffix, out, warnings)?;
+            } else if kind.is_file() && name.ends_with(suffix) {
                 out.push(rel);
             }
         }
         Ok(())
     }
     let mut out = Vec::new();
-    walk(folder, "", &mut out, warnings)?;
+    walk(folder, "", suffix, &mut out, warnings)?;
     out.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     Ok(out)
 }
@@ -261,7 +275,7 @@ fn local_meta(m: library::ItemMeta) -> LocalMeta {
 }
 
 fn read_items(folder: &Path, warnings: &mut Vec<String>) -> Result<Vec<LocalItem>, String> {
-    find_items(folder, warnings)?
+    find_files(folder, ".hew", warnings)?
         .iter()
         .map(|rel| read_item(folder, rel))
         .collect()
@@ -276,6 +290,68 @@ fn render_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     })
     .ok()
     .flatten()
+}
+
+/// One `plugins` entry per `.hewplugin` under `folder`, sorted by path
+/// (INDEX-PLAN I26). The id and version come from the package's manifest;
+/// `icon` names a PNG with the package's base name beside it. A package that
+/// does not read, a bad icon, or two packages with one id is an error that
+/// names the file, so nothing is written.
+#[cfg(hew_preview)]
+fn plugin_entries(folder: &Path) -> Result<Vec<sources::PluginEntry>, String> {
+    // Unreadable names are reported by the items walk; this walk is silent.
+    let files = find_files(folder, PLUGIN_SUFFIX, &mut Vec::new())?;
+    let mut entries: Vec<sources::PluginEntry> = Vec::new();
+    let mut owner: std::collections::BTreeMap<String, String> = Default::default();
+    for rel in files {
+        let bytes = std::fs::read(folder.join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
+        let package = plugin_host::package::read_package_zip(&bytes)
+            .map_err(|e| format!("{rel}: not a readable plugin package ({e})"))?;
+        let id = package.manifest.id.clone();
+        if let Some(first) = owner.get(&id) {
+            return Err(format!(
+                "{rel}: plugin id {id} is also in {first}; a folder may hold one package per plugin id"
+            ));
+        }
+        owner.insert(id.clone(), rel.clone());
+        entries.push(sources::PluginEntry {
+            id,
+            version: package.manifest.version.to_string(),
+            icon: plugin_icon(folder, &rel)?,
+            package: rel,
+            sha256: plugin_host::package_sha256(&bytes),
+            bytes: bytes.len() as u64,
+            hew: 1,
+            signature: None,
+            key: None,
+        });
+    }
+    Ok(entries)
+}
+
+/// The icon of the package at `package_rel`: `<base>.png` beside it, when
+/// one exists as a regular file. A link is not followed. A PNG over 256 KiB,
+/// or a file that is not a PNG, is an error.
+#[cfg(hew_preview)]
+fn plugin_icon(folder: &Path, package_rel: &str) -> Result<Option<String>, String> {
+    let Some(base) = package_rel.strip_suffix(PLUGIN_SUFFIX) else {
+        return Ok(None);
+    };
+    let icon = format!("{base}.png");
+    let Ok(meta) = std::fs::symlink_metadata(folder.join(&icon)) else {
+        return Ok(None);
+    };
+    if !meta.file_type().is_file() {
+        return Ok(None);
+    }
+    if meta.len() > MAX_ICON_BYTES {
+        return Err(format!("{icon}: the icon is over 256 KiB"));
+    }
+    let bytes = std::fs::read(folder.join(&icon)).map_err(|e| format!("{icon}: {e}"))?;
+    if !bytes.starts_with(PNG_SIGNATURE) {
+        return Err(format!("{icon}: the icon is not a PNG"));
+    }
+    Ok(Some(icon))
 }
 
 fn write_index(
@@ -303,6 +379,11 @@ fn write_index(
             )),
         }
     }
+    #[cfg(hew_preview)]
+    {
+        index.plugins = plugin_entries(folder)?;
+    }
+    #[cfg(not(hew_preview))]
     if let Some(x) = existing {
         index.plugins = x.plugins.clone();
     }
@@ -424,6 +505,8 @@ fn check(folder: &Path, index: &SourceIndex) -> Result<(), String> {
             }
         }
     }
+    #[cfg(hew_preview)]
+    check_plugins(folder, &index.plugins, &mut problems);
     if problems.is_empty() {
         print(format_args!(
             "{INDEX_FILE} is up to date ({} item(s))\n",
@@ -435,6 +518,50 @@ fn check(folder: &Path, index: &SourceIndex) -> Result<(), String> {
             "{INDEX_FILE} is out of date; run `hew-cli library index` again"
         ));
         Err(problems.join("\n"))
+    }
+}
+
+/// `--check` for the `plugins` entries: every package and icon in the folder
+/// against what the index holds. A folder `library index` would refuse is a
+/// problem too.
+#[cfg(hew_preview)]
+fn check_plugins(folder: &Path, indexed: &[sources::PluginEntry], problems: &mut Vec<String>) {
+    let on_disk = match plugin_entries(folder) {
+        Ok(entries) => entries,
+        Err(why) => return problems.push(why),
+    };
+    for entry in indexed {
+        let Some(now) = on_disk.iter().find(|d| d.package == entry.package) else {
+            problems.push(format!(
+                "missing: {} is in {INDEX_FILE} but not on disk",
+                entry.package
+            ));
+            continue;
+        };
+        if (&now.id, &now.version, &now.sha256, now.bytes)
+            != (&entry.id, &entry.version, &entry.sha256, entry.bytes)
+        {
+            problems.push(format!(
+                "changed: {} differs from {INDEX_FILE}",
+                entry.package
+            ));
+        }
+        if now.icon != entry.icon {
+            if let Some(icon) = &entry.icon {
+                problems.push(format!(
+                    "changed: {icon} is no longer the icon of {}",
+                    entry.package
+                ));
+            }
+            if let Some(icon) = &now.icon {
+                problems.push(format!("added: the icon {icon} is not in {INDEX_FILE}"));
+            }
+        }
+    }
+    for now in &on_disk {
+        if !indexed.iter().any(|e| e.package == now.package) {
+            problems.push(format!("added: {} is not in {INDEX_FILE}", now.package));
+        }
     }
 }
 

@@ -366,7 +366,8 @@ fn output_is_deterministic_apart_from_built() {
     build(&co, &o2, None, &policy(0), "2030-01-01T00:00:00Z");
     let strip = |mut v: Vec<(String, Vec<u8>)>| {
         for (name, bytes) in &mut v {
-            if name == "catalog.json" {
+            // A preview build's plugin list carries `built` too.
+            if name == "catalog.json" || name == "plugin-list.json" {
                 let mut j: serde_json::Value = serde_json::from_slice(bytes).unwrap();
                 j["built"] = "".into();
                 *bytes = serde_json::to_vec(&j).unwrap();
@@ -490,6 +491,12 @@ fn a_token_is_never_sent_to_a_source_server() {
 fn the_binary_builds_an_empty_catalog() {
     let co: PathBuf = common::checkout(&[], &[], serde_json::json!([]));
     let out = common::scratch("out");
+    // A preview build starts a plugin list only when told to.
+    let first: &[&str] = if cfg!(hew_preview) {
+        &["--first-plugin-list"]
+    } else {
+        &[]
+    };
     let result = std::process::Command::new(env!("CARGO_BIN_EXE_hew-cli"))
         .args([
             "catalog",
@@ -498,6 +505,7 @@ fn the_binary_builds_an_empty_catalog() {
             "--out",
             &out.to_string_lossy(),
         ])
+        .args(first)
         .output()
         .unwrap();
     assert!(

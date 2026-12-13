@@ -125,8 +125,10 @@ pub struct PluginEntry {
     pub sha256: String,
     pub bytes: u64,
     pub hew: u64,
-    pub signature: String,
-    pub key: String,
+    pub signature: Option<String>,
+    pub key: Option<String>,
+    /// A relative path to a PNG, when the entry names a usable one.
+    pub icon: Option<String>,
 }
 
 /// A parsed, validated `hew.json` (6.1). Serializes (camelCase, e.g.

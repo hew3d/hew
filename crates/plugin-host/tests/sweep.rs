@@ -85,7 +85,15 @@ fn install(dir: &PluginDir, id: &str) {
         name: "fixture.hewplugin".into(),
     };
     let running = semver::Version::new(1, 4, 0);
-    let pending = store::stage(dir, package(id), source, &running, 1_000).unwrap();
+    let pending = store::stage(
+        dir,
+        package(id),
+        source,
+        store::Origin::default(),
+        &running,
+        1_000,
+    )
+    .unwrap();
     store::commit(dir, pending, true, 2_000).unwrap().unwrap();
 }
 

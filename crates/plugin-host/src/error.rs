@@ -91,6 +91,11 @@ pub enum InstallError {
     /// (`<plugin-id>.<command-id>`) of another installed plugin's command;
     /// carries the name.
     CommandNameTaken(String),
+    /// The plugin list blocked this plugin or its installed version;
+    /// carries the block's reason. A blocked plugin cannot be turned on or
+    /// have its grant changed. Its name is `install_blocked` in full: it is
+    /// the one every host and the plugin list's rules use.
+    Blocked(String),
     Io(String),
 }
 
@@ -126,6 +131,7 @@ impl InstallError {
             InstallError::NoReviewPending(_) => "no_review_pending",
             InstallError::FolderIdChanged(_) => "folder_id_changed",
             InstallError::CommandNameTaken(_) => "command_name_taken",
+            InstallError::Blocked(_) => "install_blocked",
             InstallError::Io(_) => "io",
         }
     }
@@ -247,6 +253,10 @@ impl InstallError {
             InstallError::CommandNameTaken(name) => format!(
                 "Another installed plugin already has a command named \"{}\". Rename this plugin's command.",
                 crate::clean_text(name, 256)
+            ),
+            InstallError::Blocked(reason) => format!(
+                "The Hew plugin list blocked this plugin: {}",
+                crate::clean_text(reason, 500)
             ),
             InstallError::Io(why) => format!("The plugin folder could not be changed: {why}."),
         }

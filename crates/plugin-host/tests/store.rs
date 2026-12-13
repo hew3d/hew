@@ -70,7 +70,15 @@ fn file_source() -> InstallSource {
 }
 
 fn install(dir: &PluginDir, package: Package) -> Installed {
-    let pending = store::stage(dir, package, file_source(), &running(), 1_000).expect("stages");
+    let pending = store::stage(
+        dir,
+        package,
+        file_source(),
+        store::Origin::default(),
+        &running(),
+        1_000,
+    )
+    .expect("stages");
     store::commit(dir, pending, true, 2_000)
         .expect("commits")
         .expect("accepted")
@@ -118,6 +126,7 @@ fn stage_then_commit_writes_the_layout() {
         &dir,
         package(ID, "1.0.0", json!({}), &[("icon.svg", b"<svg/>")]),
         file_source(),
+        store::Origin::default(),
         &running(),
         10,
     )
@@ -174,6 +183,7 @@ fn declining_leaves_nothing() {
         &dir,
         package(ID, "1.0.0", json!({}), &[]),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     )
@@ -191,6 +201,7 @@ fn an_expired_pending_install_is_refused() {
         &dir,
         package(ID, "1.0.0", json!({}), &[]),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     )
@@ -248,6 +259,7 @@ fn an_update_shows_what_changed_and_keeps_the_users_choices() {
             &[],
         ),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     )
@@ -512,6 +524,7 @@ fn unknown_fields_survive_a_rewrite_and_a_newer_record_is_never_rewritten() {
             &dir,
             package(ID, "9.0.0", json!({}), &[]),
             file_source(),
+            store::Origin::default(),
             &running(),
             0
         )
@@ -550,6 +563,7 @@ fn installing_over_a_refused_stored_manifest_keeps_the_record_and_the_data() {
             &dir,
             package(ID, "1.0.0", optional.clone(), &[]),
             source.clone(),
+            store::Origin::default(),
             &running(),
             1_000,
         )
@@ -572,6 +586,7 @@ fn installing_over_a_refused_stored_manifest_keeps_the_record_and_the_data() {
             &dir,
             package(ID, "1.0.1", optional.clone(), &[]),
             source.clone(),
+            store::Origin::default(),
             &running(),
             3_000,
         )
@@ -614,6 +629,7 @@ fn a_newer_record_beside_a_refused_manifest_is_still_never_replaced() {
         &dir,
         package(ID, "2.0.0", json!({}), &[]),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     );
@@ -636,6 +652,7 @@ fn an_interrupted_install_is_ignored_and_then_cleared() {
         &dir,
         package(ID, "1.0.0", json!({}), &[]),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     )
@@ -651,9 +668,16 @@ fn installs_that_must_not_happen_do_not() {
     let scratch = Scratch::new("refused");
     let dir = scratch.store();
     let refused = |p: Package| {
-        store::stage(&dir, p, file_source(), &running(), 0)
-            .unwrap_err()
-            .name()
+        store::stage(
+            &dir,
+            p,
+            file_source(),
+            store::Origin::default(),
+            &running(),
+            0,
+        )
+        .unwrap_err()
+        .name()
     };
     assert_eq!(
         refused(package("org.hew3d.cutlist", "1.0.0", json!({}), &[])),
@@ -693,7 +717,15 @@ fn a_folder_install_reads_in_place() {
     let source = InstallSource::Dir {
         path: src.to_string_lossy().into_owned(),
     };
-    let pending = store::stage(&dir, package, source.clone(), &running(), 0).unwrap();
+    let pending = store::stage(
+        &dir,
+        package,
+        source.clone(),
+        store::Origin::default(),
+        &running(),
+        0,
+    )
+    .unwrap();
     let record = store::commit(&dir, pending, true, 1).unwrap().unwrap();
     assert_eq!(record.source, source);
     assert!(
@@ -858,7 +890,15 @@ fn commit_checks_requires_again_and_writes_nothing_when_they_fail() {
         )
     };
     // The dependency is removed between stage and commit.
-    let pending = store::stage(&dir, needs_base(), file_source(), &running(), 0).unwrap();
+    let pending = store::stage(
+        &dir,
+        needs_base(),
+        file_source(),
+        store::Origin::default(),
+        &running(),
+        0,
+    )
+    .unwrap();
     store::uninstall(&dir, "com.example.base").unwrap();
     assert_eq!(
         store::commit(&dir, pending, true, 1),
@@ -875,7 +915,15 @@ fn commit_checks_requires_again_and_writes_nothing_when_they_fail() {
     // updated to need this plugin.
     install(&dir, package("com.example.base", "1.0.0", json!({}), &[]));
     install(&dir, package(ID, "0.9.0", json!({}), &[]));
-    let pending = store::stage(&dir, needs_base(), file_source(), &running(), 0).unwrap();
+    let pending = store::stage(
+        &dir,
+        needs_base(),
+        file_source(),
+        store::Origin::default(),
+        &running(),
+        0,
+    )
+    .unwrap();
     install(
         &dir,
         package(
@@ -953,6 +1001,7 @@ fn a_pending_install_goes_stale_when_what_is_installed_changes() {
         &dir,
         package(ID, "2.0.0", json!({}), &[]),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     )
@@ -973,6 +1022,7 @@ fn a_pending_install_goes_stale_when_what_is_installed_changes() {
         &dir,
         package(ID, "2.0.0", json!({}), &[]),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     )
@@ -987,6 +1037,7 @@ fn a_pending_install_goes_stale_when_what_is_installed_changes() {
         &dir,
         package(ID, "2.0.0", json!({}), &[]),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     )
@@ -1004,6 +1055,7 @@ fn a_pending_install_goes_stale_when_what_is_installed_changes() {
         &dir,
         package(ID, "2.0.0", json!({}), &[]),
         file_source(),
+        store::Origin::default(),
         &running(),
         0,
     )

@@ -25,6 +25,7 @@ api.workspace = true
 plugin-manifest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 semver.workspace = true
 # Store-only reading needs no compression feature; a deflated entry is
 # refused before its bytes are read.

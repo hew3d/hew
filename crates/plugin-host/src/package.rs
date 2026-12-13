@@ -23,6 +23,16 @@ pub const MAX_PACKAGE_BYTES: usize = 64 << 20;
 pub const MAX_ENTRY_BYTES: usize = 32 << 20;
 /// Longest path inside a package, in bytes.
 pub const MAX_PATH_BYTES: usize = 1024;
+/// SHA-256 of a package's bytes as 64 lowercase hex digits, the form a
+/// record's `package_sha256` and the plugin list use.
+pub fn package_sha256(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// Most permissions a package may declare, `permissions` and
 /// `optionalPermissions` together, so a consent sheet stays readable.
 pub const MAX_PERMISSIONS: usize = 64;
@@ -466,6 +476,14 @@ pub fn package_from_files(files: BTreeMap<String, Vec<u8>>) -> Result<Package, I
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_package_hash_is_sha_256_in_lowercase_hex() {
+        assert_eq!(
+            package_sha256(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn invisible_characters_include_the_bidi_controls() {

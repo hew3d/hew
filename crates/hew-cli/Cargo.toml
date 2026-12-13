@@ -56,6 +56,12 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] 
 # `document_id`): the same version `hew-relay` already uses, so the lock
 # gains no new crate.
 getrandom = "0.4"
+# `catalog check` / `catalog build` for plugins and the `plugins` entries of
+# `library index` (docs/design/plugins/impl/INDEX-PLAN.md): the package
+# reader, the plugin list's types and the authority comparison. Preview only;
+# a production build of plugin-host is an empty crate.
+plugin-host = { workspace = true }
+plugin-manifest = { workspace = true }
 
 # Windows named-pipe transport for `--live` (docs/agents/HEW_API.md §11.2, §12):
 # CreateFileW/ReadFile/WriteFile/WaitNamedPipeW/OpenProcess, all synchronous
@@ -80,8 +86,6 @@ windows-sys = { version = "0.101", features = [
 zip = { workspace = true }
 # Enables `test-loopback` for this package's own tests and nothing else.
 hew-cli = { path = ".", features = ["test-loopback"] }
-# Plugin command declarations for the MCP provider-labeling tests.
-plugin-manifest = { workspace = true }
 # Inflates a snapshot PNG so the stability pin hashes pixels, not the
 # encoder's compressed bytes. The version softrender already pins.
 miniz_oxide = "0.9.0"

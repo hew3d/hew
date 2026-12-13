@@ -201,6 +201,12 @@ fn parse_plugin(v: &Value) -> Option<PluginEntry> {
     let obj = v.as_object()?;
     let s = |k: &str| obj.get(k)?.as_str().map(str::to_owned);
     let n = |k: &str| obj.get(k)?.as_u64();
+    // Absent and `null` are the same; any other type is the wrong shape.
+    let opt = |k: &str| match obj.get(k) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) => Some(Some(s.clone())),
+        Some(_) => None,
+    };
     Some(PluginEntry {
         id: s("id")?,
         version: s("version")?,
@@ -208,8 +214,11 @@ fn parse_plugin(v: &Value) -> Option<PluginEntry> {
         sha256: s("sha256")?,
         bytes: n("bytes")?,
         hew: n("hew")?,
-        signature: s("signature")?,
-        key: s("key")?,
+        signature: opt("signature")?,
+        key: opt("key")?,
+        // A string that is not a safe relative PNG path costs the entry its
+        // icon, not the entry.
+        icon: opt("icon")?.filter(|p| check_rel_path_with_suffix(p, ".png").is_ok()),
     })
 }
 
