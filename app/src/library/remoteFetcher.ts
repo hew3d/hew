@@ -95,6 +95,28 @@ function rateLimited(res: Response): boolean {
   return remaining !== null && remaining.trim() === '0'
 }
 
+const GITHUB_SHA_MEDIA_TYPE = 'application/vnd.github.sha'
+
+/** The `Accept` a request to `url` carries, if any: the same rule as
+ * `sources::request_accept`. GitHub's default answer to a commit lookup
+ * holds the commit's file patches and has no bound; with this media type it
+ * is the 40-byte SHA. `Accept` is a CORS-safelisted request header, so
+ * there is no preflight. */
+export function requestAccept(url: string): string | undefined {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return undefined
+  }
+  if (u.protocol !== 'https:' || u.hostname !== 'api.github.com' || u.port !== '' || u.search !== '' || u.href.split('#')[0].endsWith('?'))
+    return undefined
+  const seg = u.pathname.split('/').slice(1)
+  return seg.length === 5 && seg[0] === 'repos' && seg[1] !== '' && seg[2] !== '' && seg[3] === 'commits' && seg[4] !== ''
+    ? GITHUB_SHA_MEDIA_TYPE
+    : undefined
+}
+
 export function webFetcher(deps: WebFetcherDeps = {}): RemoteFetcher {
   const doFetch = (...a: Parameters<typeof fetch>) => (deps.fetch ?? fetch)(...a)
   const onLine = () => (deps.onLine ? deps.onLine() : typeof navigator === 'undefined' || navigator.onLine !== false)
@@ -111,7 +133,15 @@ export function webFetcher(deps: WebFetcherDeps = {}): RemoteFetcher {
       try {
         let res: Response
         try {
-          res = await doFetch(url, { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'follow', signal: ctl.signal })
+          const accept = requestAccept(url)
+          res = await doFetch(url, {
+            method: 'GET',
+            credentials: 'omit',
+            referrerPolicy: 'no-referrer',
+            redirect: 'follow',
+            signal: ctl.signal,
+            ...(accept !== undefined ? { headers: { Accept: accept } } : {}),
+          })
         } catch {
           throw new RemoteFetchError(timedOut ? 'timeout' : onLine() ? 'network' : 'offline')
         }

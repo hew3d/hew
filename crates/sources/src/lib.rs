@@ -21,7 +21,10 @@ pub use build::build_index;
 pub use host::is_public_host;
 pub use index::{parse_catalog, parse_index};
 pub use refs::{parse_source_ref, same_source_ignoring_ref};
-pub use urls::{commit_from_response, file_url, index_url, resolve_url};
+pub use urls::{
+    GITHUB_SHA_MEDIA_TYPE, accept_for_hop, commit_from_response, file_url, index_url,
+    request_accept, resolve_url, same_host,
+};
 
 /// The newest index/catalog `hew` version this build understands.
 pub const SUPPORTED_HEW: u64 = 1;

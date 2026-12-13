@@ -49,6 +49,7 @@ pub struct Req {
     pub path: String,
     pub origin: Option<String>,
     pub authorization: Option<String>,
+    pub accept: Option<String>,
     pub at: Instant,
 }
 
@@ -175,6 +176,7 @@ fn serve(mut c: TcpStream, routes: &Mutex<BTreeMap<String, Route>>, log: &Mutex<
         path: path.clone(),
         origin: header("origin"),
         authorization: header("authorization"),
+        accept: header("accept"),
         at,
     });
     let route = routes.lock().unwrap().get(&path).cloned();
@@ -186,6 +188,7 @@ fn serve(mut c: TcpStream, routes: &Mutex<BTreeMap<String, Route>>, log: &Mutex<
     });
     let reason = match route.status {
         200 => "OK",
+        301 => "Moved Permanently",
         404 => "Not Found",
         429 => "Too Many Requests",
         _ => "Status",

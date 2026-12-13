@@ -648,7 +648,7 @@ fn pinned(
     fetcher: &dyn Fetcher,
 ) -> Option<(Status, Option<Vec<u8>>)> {
     let url = sources::file_url(source, &v.package, v.commit.as_deref()).ok()?;
-    match fetcher.get(url.as_str(), v.bytes as usize, WEB_ORIGIN) {
+    match fetcher.get(url.as_str(), v.bytes as usize, WEB_ORIGIN, None) {
         Ok(r) if r.body.len() as u64 == v.bytes && library::sha256_hex(&r.body) == v.sha256 => {
             Some((Status::Ok, Some(r.body)))
         }

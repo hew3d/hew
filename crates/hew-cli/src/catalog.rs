@@ -89,9 +89,16 @@ pub enum FetchError {
 }
 
 pub trait Fetcher {
-    /// GET `url`, sending `Origin: origin`, reading at most `max_bytes`.
-    /// 429, or 403 with a rate-limit header, is `FetchError::RateLimited`.
-    fn get(&self, url: &str, max_bytes: usize, origin: &str) -> Result<Response, FetchError>;
+    /// GET `url`, sending `Origin: origin` and, when given, `Accept: accept`,
+    /// reading at most `max_bytes`. 429, or 403 with a rate-limit header, is
+    /// `FetchError::RateLimited`.
+    fn get(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        origin: &str,
+        accept: Option<&str>,
+    ) -> Result<Response, FetchError>;
 }
 
 /// The real fetcher: blocking reqwest, no cookies, no credentials, no
@@ -228,8 +235,15 @@ fn classify(err: &reqwest::Error) -> FetchError {
 }
 
 impl Fetcher for HttpFetcher {
-    fn get(&self, url: &str, max_bytes: usize, origin: &str) -> Result<Response, FetchError> {
+    fn get(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        origin: &str,
+        accept: Option<&str>,
+    ) -> Result<Response, FetchError> {
         let mut current = Url::parse(url).map_err(|_| FetchError::NotHttps)?;
+        let first = current.clone();
         let started = Instant::now();
         let mut followed = 0usize;
         loop {
@@ -255,6 +269,11 @@ impl Fetcher for HttpFetcher {
             let mut request = client
                 .get(current.clone())
                 .header(reqwest::header::ORIGIN, origin);
+            // The caller decided `accept` for the URL it asked for; it goes to
+            // every hop on that host, and to no other.
+            if let Some(accept) = accept.filter(|_| sources::same_host(&first, &current)) {
+                request = request.header(reqwest::header::ACCEPT, accept);
+            }
             if current.port().is_none()
                 && let Some((name, value)) = auth_header_for(&host, self.github_token.as_deref())
             {
@@ -549,7 +568,9 @@ impl Reader<'_> {
     /// GETs `url`; a successful answer is checked for a usable
     /// `Access-Control-Allow-Origin` (`*` or exactly the web origin).
     fn get(&mut self, url: &Url, cap: usize, what: &str) -> Result<Response, FetchError> {
-        let r = self.fetcher.get(url.as_str(), cap, WEB_ORIGIN)?;
+        let r = self
+            .fetcher
+            .get(url.as_str(), cap, WEB_ORIGIN, sources::request_accept(url))?;
         let ok = r.headers.iter().any(|(k, v)| {
             k == "access-control-allow-origin" && (v.trim() == "*" || v.trim() == WEB_ORIGIN)
         });
@@ -682,7 +703,7 @@ fn read_source(reference: &str, r: &mut Reader, result: &mut Inspection) {
             return;
         }
         Err(e) => {
-            r.failed(&e, "hew.json", false);
+            r.failed(&e, &format!("hew.json at {index_url}"), false);
             return;
         }
     };

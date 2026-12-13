@@ -182,6 +182,7 @@ pub(crate) async fn fetch_bytes(
     };
     let client = builder.build().map_err(|_| RemoteFetchError::Network)?;
 
+    let first = current.clone();
     let started = std::time::Instant::now();
     let mut followed = 0usize;
     loop {
@@ -190,12 +191,14 @@ pub(crate) async fn fetch_bytes(
             .checked_sub(started.elapsed())
             .filter(|d| !d.is_zero())
             .ok_or(RemoteFetchError::Timeout)?;
-        let mut response = client
-            .get(current.clone())
-            .timeout(remaining)
-            .send()
-            .await
-            .map_err(|e| classify(&e))?;
+        let mut request = client.get(current.clone()).timeout(remaining);
+        // A GitHub commit lookup asks for the bare SHA, not the patches, on
+        // every hop to the host it began at (a renamed repository redirects
+        // to a URL the rule alone does not match).
+        if let Some(accept) = sources::accept_for_hop(&first, &current) {
+            request = request.header(reqwest::header::ACCEPT, accept);
+        }
+        let mut response = request.send().await.map_err(|e| classify(&e))?;
         let status = response.status();
 
         if is_followed_redirect(status) {

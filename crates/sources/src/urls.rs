@@ -194,6 +194,48 @@ pub fn file_url(
     Ok(read_url(source, rel_path, commit))
 }
 
+/// The media type that makes GitHub answer a commit lookup with the bare SHA.
+pub const GITHUB_SHA_MEDIA_TYPE: &str = "application/vnd.github.sha";
+
+/// The `Accept` value a request to `url` should carry, if any.
+///
+/// GitHub's default answer to `repos/{o}/{r}/commits/{ref}` includes the
+/// commit's file patches and grows without bound (139 KB for an ordinary
+/// head), past any resolve cap. With the SHA media type the answer is the
+/// 40-byte SHA whatever the commit's size. `Accept` is a CORS-safelisted
+/// request header, so a browser sends it without a preflight. Every fetcher
+/// (hew-cli, the desktop shell, the web page) asks this of each URL it reads.
+pub fn request_accept(url: &Url) -> Option<&'static str> {
+    if url.scheme() != "https"
+        || url.host_str() != Some("api.github.com")
+        || url.port().is_some()
+        || url.query().is_some()
+    {
+        return None;
+    }
+    let seg: Vec<&str> = url.path_segments()?.collect();
+    matches!(
+        seg.as_slice(),
+        ["repos", o, r, "commits", c] if !o.is_empty() && !r.is_empty() && !c.is_empty()
+    )
+    .then_some(GITHUB_SHA_MEDIA_TYPE)
+}
+
+/// True when both URLs name the same host and port.
+pub fn same_host(a: &Url, b: &Url) -> bool {
+    a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// The `Accept` value for one hop of a redirect chain that began at `first`.
+///
+/// The rule is applied once, to the URL the caller asked for, and carried to
+/// every hop on the same host: GitHub answers a renamed repository's lookup
+/// with a redirect to `repositories/{id}/commits/{ref}`, which the rule alone
+/// would not match. A hop to another host gets none.
+pub fn accept_for_hop(first: &Url, current: &Url) -> Option<&'static str> {
+    request_accept(first).filter(|_| same_host(first, current))
+}
+
 /// The commit named by a resolve response; `None` when the body has none.
 ///
 /// GitHub answers `sha` (or, with the `vnd.github.sha` Accept header, the

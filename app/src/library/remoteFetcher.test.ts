@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mockInvoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }))
 
-import { RemoteFetchError, desktopFetcher, webFetcher, webSourcesOff, type RemoteFetchCode, type TauriInvoke } from './remoteFetcher'
+import { RemoteFetchError, desktopFetcher, requestAccept, webFetcher, webSourcesOff, type RemoteFetchCode, type TauriInvoke } from './remoteFetcher'
 
 const URL_OK = 'https://raw.example.test/owner/repo/hew.json'
 const HOST = 'raw.example.test'
@@ -96,6 +96,36 @@ describe('web fetcher: request shape', () => {
     const headers = init.headers
     expect(headers === undefined || Object.keys(headers as object).length === 0 || [...new Headers(headers)].length === 0).toBe(true)
     expect(init.method === undefined || init.method === 'GET').toBe(true)
+  })
+
+  it('asks GitHub for the bare SHA on a commit lookup, and sends no header elsewhere', async () => {
+    const lookup = 'https://api.github.com/repos/owner/repo/commits/HEAD'
+    const { spy, f } = fetcherOn(async () => resp(bytes(3)))
+    await f.fetchBytes(lookup, 100)
+    const init = spy.mock.calls[0]?.[1] as RequestInit
+    expect(new Headers(init.headers).get('accept')).toBe('application/vnd.github.sha')
+    const plain = fetcherOn(async () => resp(bytes(3)))
+    await plain.f.fetchBytes(URL_OK, 100)
+    expect(new Headers((plain.spy.mock.calls[0]?.[1] as RequestInit).headers).get('accept')).toBeNull()
+    expect(requestAccept(lookup)).toBe('application/vnd.github.sha')
+    for (const other of [
+      URL_OK,
+      'https://raw.githubusercontent.com/o/r/HEAD/hew.json',
+      'https://api.github.com/repos/o/r/contents/x',
+      'https://api.github.com/repos/o/r/commits',
+      'https://api.github.com/repos/o/r/commits/a/b',
+      'http://api.github.com/repos/o/r/commits/HEAD',
+      'https://api.github.com:8443/repos/o/r/commits/HEAD',
+      'https://api.github.com/repos//r/commits/HEAD',
+      'https://api.github.com/repos/o//commits/HEAD',
+      'https://api.github.com/repos/o/r/commits/',
+      'https://api.github.com/repos/o/r/commits/HEAD/',
+      'https://api.github.com/repos/o/r/commits/HEAD?',
+      'https://api.github.com/repos/o/r/commits/HEAD?per_page=1',
+      'https://api.github.com/repositories/1/commits/HEAD',
+    ]) {
+      expect(requestAccept(other), other).toBeUndefined()
+    }
   })
 
   it('returns the body bytes', async () => {

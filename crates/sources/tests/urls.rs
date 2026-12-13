@@ -3,7 +3,8 @@
 mod common;
 use common::hostile_paths;
 use sources::{
-    Kind, SourceRef, commit_from_response, file_url, index_url, parse_source_ref, resolve_url,
+    Kind, SourceRef, accept_for_hop, commit_from_response, file_url, index_url, parse_source_ref,
+    request_accept, resolve_url,
 };
 
 fn one(text: &str) -> SourceRef {
@@ -561,3 +562,51 @@ fn a_bare_github_sha_body_is_held_to_the_same_rule() {
 // on forgejo (only `branches/{branch}` was probed); `ref=<branch>` without a
 // commit on forgejo hosts; rate-limit refusal shapes; redirects; whether a
 // (the 40/64 lowercase hex rule is ruled and specified above); the Forgejo `git/refs/heads` array form.
+
+#[test]
+fn a_redirect_keeps_the_lookup_accept_on_the_same_host_only() {
+    let u = |s: &str| url::Url::parse(s).unwrap();
+    let first = u("https://api.github.com/repos/old/r/commits/HEAD");
+    let sha = Some("application/vnd.github.sha");
+    // A renamed repository: the second hop is not lookup-shaped.
+    let renamed = u("https://api.github.com/repositories/9384267/commits/HEAD");
+    assert_eq!(request_accept(&renamed), None);
+    assert_eq!(accept_for_hop(&first, &renamed), sha);
+    assert_eq!(accept_for_hop(&first, &first), sha);
+    // Another host gets nothing; a first URL that is no lookup never does.
+    assert_eq!(accept_for_hop(&first, &u("https://example.com/x")), None);
+    assert_eq!(accept_for_hop(&renamed, &renamed), None);
+}
+
+#[test]
+fn request_accept_asks_github_for_the_bare_sha_on_a_commit_lookup_only() {
+    let u = |s: &str| url::Url::parse(s).unwrap();
+    let sha = Some("application/vnd.github.sha");
+    assert_eq!(
+        request_accept(&u("https://api.github.com/repos/o/r/commits/HEAD")),
+        sha
+    );
+    assert_eq!(
+        request_accept(&u("https://api.github.com/repos/o/r/commits/release%2F1")),
+        sha
+    );
+    for other in [
+        "https://raw.githubusercontent.com/o/r/HEAD/hew.json",
+        "https://api.github.com/repos/o/r/contents/x",
+        "https://api.github.com/repos/o/r/commits",
+        "https://api.github.com/repos/o/r/commits/a/b",
+        "http://api.github.com/repos/o/r/commits/HEAD",
+        "https://api.github.com:8443/repos/o/r/commits/HEAD",
+        "https://api.github.com/repos//r/commits/HEAD",
+        "https://api.github.com/repos/o//commits/HEAD",
+        "https://api.github.com/repos/o/r/commits/",
+        "https://api.github.com/repos/o/r/commits/HEAD/",
+        "https://api.github.com/repos/o/r/commits/HEAD?",
+        "https://api.github.com/repos/o/r/commits/HEAD?per_page=1",
+        "https://api.github.com/repositories/1/commits/HEAD",
+        "https://gitlab.com/api/v4/projects/o%2Fr/repository/commits/main",
+        "https://codeberg.org/api/v1/repos/o/r/git/commits/main?stat=false&verification=false&files=false",
+    ] {
+        assert_eq!(request_accept(&u(other)), None, "{other}");
+    }
+}
