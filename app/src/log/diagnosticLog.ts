@@ -194,6 +194,40 @@ export function getRecords(): readonly DiagRecord[] {
   return records as readonly DiagRecord[]
 }
 
+/**
+ * The last `limit` records for a report bundle, with each run of identical
+ * consecutive records (same source, level, target and fields) collapsed to
+ * its first and last record. The first carries a `repeated` count in its
+ * fields. A batch that repeats one kernel op thousands of times therefore
+ * cannot push the record that started it out of the window. The window
+ * never begins on the closing record of a collapsed run: that record
+ * without its opener would read as a single occurrence, so it is dropped
+ * with the run (the window may then hold `limit - 1` entries). The ring
+ * buffer, the live stream and replay are unchanged.
+ */
+export function reportWindow(recs: readonly DiagRecord[], limit: number): DiagRecord[] {
+  const key = (r: DiagRecord): string => `${r.source}\u0000${r.level}\u0000${r.target}\u0000${JSON.stringify(r.fields)}`
+  const out: DiagRecord[] = []
+  const closers = new Set<number>()
+  let i = 0
+  while (i < recs.length) {
+    const k = key(recs[i])
+    let j = i + 1
+    while (j < recs.length && key(recs[j]) === k) j++
+    const n = j - i
+    if (n <= 2) {
+      for (let m = i; m < j; m++) out.push(recs[m])
+    } else {
+      out.push({ ...recs[i], fields: { ...recs[i].fields, repeated: n } }, recs[j - 1])
+      closers.add(out.length - 1)
+    }
+    i = j
+  }
+  let start = Math.max(0, out.length - limit)
+  if (closers.has(start)) start++
+  return out.slice(start)
+}
+
 /** Clear the ring buffer (does not affect file-logging flush bookkeeping). */
 export function clear(): void {
   records = []

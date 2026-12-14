@@ -290,7 +290,7 @@ test.describe('lock', () => {
     await expect(outlinerEditingChips(page)).toHaveCount(0)
   })
 
-  test('unlock_all_works_while_a_component_is_open_and_group_says_so_when_too_little_is_left', async ({ page }) => {
+  test('unlock_all_works_while_a_component_is_open_and_group_leaves_a_locked_item_alone', async ({ page }) => {
     await setup(page)
     const locked = await box(page, 0, 2)
     const part = await box(page, 4, 6)
@@ -300,11 +300,14 @@ test.describe('lock', () => {
     await chooseMenu(page, /^edit$/i, 'Lock')
     await expect.poll(() => isLocked(page, 'object', locked)).toBe(true)
 
-    // Group with one locked and one free box: nothing to group, and the toast says so.
+    // Group with one locked and one free box: the locked one is left alone and
+    // the free one becomes a group of one. No refusal toast.
     await select(page, [locked, free])
     await chooseMenu(page, /^object$/i, 'Group')
-    await expect(page.locator('span', { hasText: '1 locked item was left alone. Grouping needs two or more, so nothing was grouped.' }).first()).toBeVisible()
-    expect(await page.evaluate(() => window.__hew_test!.getObjectCount())).toBeGreaterThanOrEqual(2)
+    await expect(page.locator('span', { hasText: '1 locked item was left alone.' }).first()).toBeVisible()
+    await expect(page.getByText('Grouping needs two or more', { exact: false })).toHaveCount(0)
+    await expect.poll(() => isLocked(page, 'object', locked)).toBe(true)
+    expect(await page.evaluate(() => window.__hew_test!.getSelection().some((n) => n.kind === 'group'))).toBe(true)
 
     // Open the component for editing: Lock is off, Unlock ▸ All still works.
     await page.keyboard.press('Space')

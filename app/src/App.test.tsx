@@ -2785,7 +2785,7 @@ describe('App — unified Open dialog', () => {
         if (props.apiRef !== undefined) props.apiRef.current = proxy
         return null
       }) as never)
-      return api as { getCameraState: ReturnType<typeof vi.fn>; applyCameraState: ReturnType<typeof vi.fn>; zoomExtents: ReturnType<typeof vi.fn>; setRenderMode: ReturnType<typeof vi.fn> }
+      return api as { getCameraState: ReturnType<typeof vi.fn>; applyCameraState: ReturnType<typeof vi.fn>; zoomExtents: ReturnType<typeof vi.fn>; setRenderMode: ReturnType<typeof vi.fn>; setAxesVisible: ReturnType<typeof vi.fn> }
     }
     const confirmRevert = async () => {
       clickRevert()
@@ -3425,6 +3425,19 @@ describe('App — unified Open dialog', () => {
         await waitFor(() => expect(api.setRenderMode).toHaveBeenLastCalledWith('shaded'))
         expect(checked('X-ray')).toBe(false)
         expect(checked('Wireframe')).toBe(false)
+      })
+
+      it('File ▸ New shows the axes again after View ▸ Axes was turned off', async () => {
+        const api = cameraViewport()
+        await renderAndLoad()
+        toggle('Axes')
+        await waitFor(() => expect(api.setAxesVisible).toHaveBeenLastCalledWith(false))
+        fireEvent.click(screen.getByRole('button', { name: /^file$/i }))
+        fireEvent.mouseDown(menubar().getByText('New'))
+        const discard = screen.queryByRole('dialog', { name: /unsaved changes/i })
+        if (discard !== null) fireEvent.click(within(discard).getByRole('button', { name: /don.t save/i }))
+        await waitFor(() => expect(api.setAxesVisible).toHaveBeenLastCalledWith(true))
+        expect(checked('Axes')).toBe(true)
       })
 
       it('Revert to Saved keeps the render mode the window is in', async () => {

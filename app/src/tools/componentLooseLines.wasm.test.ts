@@ -1,8 +1,6 @@
 /**
- * Lines leaving their plane inside a component, where the kernel has no
- * sketch copy that stays in the definition: they land exactly under any
- * placement, keep true curves, and are refused rather than lose the
- * drawing's tags. Against the REAL compiled wasm kernel.
+ * Lines leaving their plane inside a component: they land exactly under any
+ * placement, keep true curves, and keep the drawing's tags and imported mark. Against the REAL compiled wasm kernel.
  */
 
 import { readFile } from 'node:fs/promises'
@@ -175,35 +173,34 @@ const marks = (scene: Scene): string[] =>
     .sketches.filter((s) => s.owner !== undefined)
     .map((s) => JSON.stringify([s.tags ?? [], s.imported ?? false]))
 
-function refusedUntouched(scene: Scene, body: () => unknown): void {
-  const hash = scene.state_hash()
-  const depth = scene.undo_depth()
-  expect(body).toThrow(/^DrawingKeepsTags: /)
-  expect(scene.state_hash()).toBe(hash)
-  expect(scene.undo_depth()).toBe(depth)
-}
-
 describe('lines leaving the plane of a tagged drawing inside a component', () => {
   const kept = JSON.stringify([[['Walls']], false])
 
-  it('one line of a shape is refused, and nothing changes', () => {
-    const { scene, ctx, inst } = marked('tags')
+  it('one line of a shape moves alone, and both sketches keep the tags', () => {
+    const { scene, ctx, inst, comp } = marked('tags')
     expect(marks(scene)).toEqual([kept])
     const ref = edge(scene, ctx, [1, 0, 0], [1, 1, 0])
-    refusedUntouched(scene, () => commitSelectionTransform(ws(scene), [ref], shift(0, 0, 1), inst))
+    commitSelectionTransform(ws(scene), [ref], shift(0, 0, 1), inst)
+    expect(inDefinition(scene, comp)).toContain(seg([1, 0, 1], [1, 1, 1]))
+    expect(marks(scene)).toEqual([kept, kept])
   })
 
-  it('a whole shape with one line of another is refused, and nothing changes', () => {
-    const { scene, ctx, inst } = marked('tags')
+  it('a whole shape with one line of another moves, and every sketch keeps the tags', () => {
+    const { scene, ctx, inst, comp } = marked('tags')
     const square = SQUARE.map(([a, b]) => edge(scene, ctx, a, b))
     const line = edge(scene, ctx, [1, 0, 0], [1, 1, 0])
-    refusedUntouched(scene, () => commitSelectionTransform(ws(scene), [...square, line], shift(0, 0, 1), inst))
+    commitSelectionTransform(ws(scene), [...square, line], shift(0, 0, 1), inst)
+    expect(inDefinition(scene, comp)).toContain(seg([1, 0, 1], [1, 1, 1]))
+    for (const m of marks(scene)) expect(m).toBe(kept)
   })
 
-  it('a copy of a whole shape out of the plane is refused, and nothing changes', () => {
-    const { scene, ctx } = marked('tags')
-    const refs = L.map(([a, b]) => edge(scene, ctx, a, b))
-    refusedUntouched(scene, () => duplicateSketchSelectionByAffineArray(ws(scene), refs, [shift(0, 0, 1)]))
+  it('a copy of one line out of the plane keeps the tags and stays in the component', () => {
+    const { scene, ctx, comp } = marked('tags')
+    const ref = edge(scene, ctx, [1, 0, 0], [1, 1, 0])
+    duplicateSketchSelectionByAffineArray(ws(scene), [ref], [shift(0, 0, 1)])
+    expect(inDefinition(scene, comp)).toContain(seg([1, 0, 1], [1, 1, 1]))
+    expect(inDefinition(scene, comp)).toContain(seg([1, 0, 0], [1, 1, 0]))
+    for (const m of marks(scene)) expect(m).toBe(kept)
   })
 
   it('whole shapes still move, and keep the tags', () => {
@@ -235,6 +232,7 @@ describe('a whole shape and one line of another leaving the plane inside a compo
     )
     const squareSketch = manifestSketchesAt(scene, 4, 1)
     expect(squareSketch).toEqual([true])
+    expect(manifestSketchesAt(scene, 1, 1).every((imported) => imported)).toBe(true)
     expect(scene.undo_depth()).toBe(depth + 1)
   })
 })

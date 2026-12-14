@@ -214,26 +214,3 @@ export function apartWholeIslands(scene: WasmScene, lift: LooseSketch): { whole:
   const edges = lift.edges.filter((e) => lines.some((line) => liesOn([e.a, e.b], line)))
   return { whole, rest: { ...lift, islands: partly, edges } }
 }
-
-/** The circle, in the definition's own frame, of the curve holding `piece`
- *  in a definition sketch, or `null` when no circle does. Read there it is
- *  exact under any placement, an unevenly scaled one included. */
-export function definitionCircle(scene: WasmScene, lift: LooseSketch, piece: Seg): { center: V3; radius: number } | null {
-  for (const edge of islandEdges(scene, lift.sketch, lift.islands)) {
-    if (!liesOn(piece, edgeEnds(scene, lift.instance, lift.sketch, edge))) continue
-    const curve = scene.sketch_edge_curve(lift.sketch, edge)
-    const geom = curve === undefined ? undefined : scene.sketch_curve_geom(lift.sketch, curve)
-    return geom === undefined ? null : { center: [geom[0], geom[1], geom[2]], radius: geom[3] }
-  }
-  return null
-}
-
-/**
- * Refuse to draw lines into a new sketch of a definition when that could
- * drop tags: the kernel offers no way to read a sketch's tags or to give them
- * to another, and a document with no tag registered has none to lose.
- */
-export function refuseIfTagsCouldBeLost(scene: WasmScene): void {
-  if (scene.tag_meta_paths().length === 0) return
-  throw new Error('DrawingKeepsTags: these lines cannot leave their plane inside this component without losing tags')
-}

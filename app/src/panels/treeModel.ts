@@ -537,7 +537,7 @@ export function structuralSelection(
  * instance becomes a nested member of the new definition — and no
  * sketch-scoped nodes (they have no kernel NodeId; see
  * `structuralSelection`). A single object is the common case; multiple must
- * be siblings (share a parent), like canGroup but without its ≥2 requirement.
+ * be siblings (share a parent), like canGroup.
  */
 export function canMakeComponent(
   selected: NodeRef[],
@@ -595,9 +595,9 @@ export function canMakeUnique(selected: NodeRef[]): boolean {
 }
 
 /**
- * Whether two or more selected nodes can be grouped: they must all
- * share the same parent (all top-level, or all direct children of one group).
- * Requires at least 2 distinct nodes.
+ * Whether the selected nodes can be grouped: they must all share the same
+ * parent (all top-level, or all direct children of one group). One node is
+ * enough (a group of one is valid); an empty selection is not.
  *
  * `parentOf` should return the containing group id, or undefined if top-level.
  */
@@ -605,7 +605,7 @@ export function canGroup(
   selected: NodeRef[],
   parentOf: (n: NodeRef) => bigint | undefined,
 ): boolean {
-  if (selected.length < 2) return false
+  if (selected.length < 1) return false
 
   // Only nodes with a kernel NodeId can be grouped — a sketch-scoped ref in
   // the selection disqualifies it outright (see `structuralSelection`).
@@ -621,8 +621,6 @@ export function canGroup(
       distinct.push(n)
     }
   }
-  if (distinct.length < 2) return false
-
   // All must share the same parent
   const firstParent = parentOf(distinct[0])
   return distinct.every((n) => {

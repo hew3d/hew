@@ -91,8 +91,6 @@ import {
   retainLines,
   sortFreeSketches,
   apartWholeIslands,
-  definitionCircle,
-  refuseIfTagsCouldBeLost,
   toSketchFrame,
   type LooseSketch,
   type Seg,
@@ -560,75 +558,25 @@ const IDENTITY_FRAME = new Float64Array(IDENTITY)
 
 /**
  * A new sketch holding only `lift`'s selected lines, still where they are.
- * A world sketch is copied whole islands at a time and cut down, which keeps
- * its plane, tags, curve identity and detached nature. Inside a component
- * the kernel's sketch copy would leave the definition, so the lines are
- * drawn into a new sketch of the definition, which carries no tags.
+ * The sketch is copied whole islands at a time and cut down, which keeps its
+ * plane, definition, group, tags, imported mark, curve identity and detached
+ * nature.
  */
 function copyLooseLines(wasmScene: WasmScene, lift: LooseLift): bigint {
-  if (lift.instance === null) {
-    const copy = copiedSketchOf(
-      parseDraftReport(
-        wasmScene.copy_sketch_islands(lift.sketch, new BigUint64Array(lift.islands), new Float64Array(IDENTITY)),
-      ),
-    )
-    const all = islandEdges(wasmScene, copy, wasmScene.sketch_island_ids(copy))
-    retainLines(wasmScene, null, copy, all, lift.edges.map((e) => [e.a, e.b] as Seg), 'on')
-    return copy
-  }
-  return drawInDefinition(wasmScene, lift, lift.instance, captureDrawing(wasmScene, { ctx: lift.ctx, edges: lift.edges }))
+  const copy = copiedSketchOf(
+    parseDraftReport(
+      wasmScene.copy_sketch_islands(lift.sketch, new BigUint64Array(lift.islands), new Float64Array(IDENTITY)),
+    ),
+  )
+  const all = islandEdges(wasmScene, copy, wasmScene.sketch_island_ids(copy))
+  retainLines(wasmScene, lift.instance, copy, all, lift.edges.map((e) => [e.a, e.b] as Seg), 'on')
+  return copy
 }
 
 /** Take `lift`'s selected lines out of the sketch that stores them. */
 function eraseLooseLines(wasmScene: WasmScene, lift: LooseLift): void {
   const edges = islandEdges(wasmScene, lift.sketch, lift.islands)
   retainLines(wasmScene, lift.instance, lift.sketch, edges, lift.edges.map((e) => [e.a, e.b] as Seg), 'off')
-}
-
-/** Draw `cap` (the lines of `lift`) into a new sketch of the definition
- *  `instance` places. (A detached shape inside a component has no plane to
- *  leave, so never comes this way.) */
-function drawInDefinition(wasmScene: WasmScene, lift: LooseLift, instance: bigint, cap: CapturedDrawing): bigint {
-  refuseIfTagsCouldBeLost(wasmScene)
-  // Read before the new sketch exists: the circle each curve run lies on.
-  const circles = cap.runs.map((run) => definitionCircle(wasmScene, lift, [run.edges[0].a, run.edges[0].b]))
-  const ctx = ctxOfSketch(wasmScene, lift.sketch, instance)
-  const plane = ctx === null ? null : planeOfCtx(ctx)
-  if (ctx === null || plane === null) {
-    throw new Error('StaleReference: the component instance holding this shape is gone')
-  }
-  const [p, n] = [plane.point, plane.normal]
-  const sketch = wasmScene.begin_sketch_on_plane_in_instance(instance, p[0], p[1], p[2], n[0], n[1], n[2])
-  const frame = toSketchFrame(wasmScene, instance)
-  const scale = planeSimilarity(ctx, frame)
-  const local = (q: V3) => onSketchPlane(wasmScene, sketch, frame, q)
-  const add = (e: PlaneEdge) => {
-    const a = local(e.a)
-    const b = local(e.b)
-    wasmScene.sketch_add_segment(sketch, a[0], a[1], a[2], b[0], b[1], b[2]).free()
-  }
-  wasmScene.sketch_begin_gesture(sketch)
-  try {
-    for (const [i, run] of cap.runs.entries()) {
-      const circle = circles[i]
-      if (circle !== null) {
-        const c = onSketchPlane(wasmScene, sketch, IDENTITY_FRAME, circle.center)
-        wasmScene.sketch_begin_curve_with(sketch, c[0], c[1], c[2], circle.radius)
-      } else if (scale !== null && run.radius !== null) {
-        const c = local(run.center)
-        if (run.kind === 'polygon') wasmScene.sketch_begin_polygon_with(sketch, c[0], c[1], c[2], run.radius * scale)
-        else wasmScene.sketch_begin_curve_with(sketch, c[0], c[1], c[2], run.radius * scale)
-      } else {
-        wasmScene.sketch_begin_curve(sketch)
-      }
-      for (const e of run.edges) add(e)
-      wasmScene.sketch_end_curve(sketch)
-    }
-    for (const e of cap.plain) add(e)
-  } finally {
-    wasmScene.sketch_end_gesture(sketch)
-  }
-  return sketch
 }
 
 /** Carry a sketch made by `copyLooseLines` through `affine`. */

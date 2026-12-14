@@ -5072,10 +5072,6 @@ msgstr "Die ausgewählten Objekte gruppieren, damit sie sich gemeinsam bewegen."
 msgid "Group: {label}"
 msgstr "Gruppe: {label}"
 
-#: src/App.tsx
-msgid "Grouping needs two or more, so nothing was grouped."
-msgstr "Zum Gruppieren sind mindestens zwei nötig, daher wurde nichts gruppiert."
-
 #: src/palette/registry.ts
 msgid "guide"
 msgstr "Hilfslinie"
@@ -5823,8 +5819,8 @@ msgid "In the browser, Hew talks to the server it was loaded from — there is n
 msgstr "Im Browser kommuniziert Hew mit dem Server, von dem es geladen wurde – hier gibt es nichts einzustellen. Die Desktop-App kann unter Einstellungen ▸ Erweitert auf einen selbst gehosteten Server verwiesen werden."
 
 #: src/kernelErrors.ts
-msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
-msgstr "In dieser Komponente kann Hew diese Linien noch nicht aus ihrer Ebene herausbewegen, ohne dass die Zeichnung ihre Tags verliert. Sie können weiterhin ganze Formen verschieben oder innerhalb der Ebene arbeiten."
+#~ msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
+#~ msgstr "In dieser Komponente kann Hew diese Linien noch nicht aus ihrer Ebene herausbewegen, ohne dass die Zeichnung ihre Tags verliert. Sie können weiterhin ganze Formen verschieben oder innerhalb der Ebene arbeiten."
 
 #: src/panels/library/LibraryDetailPane.tsx
 #: src/panels/LibraryDialog.tsx

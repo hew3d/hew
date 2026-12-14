@@ -5156,10 +5156,6 @@ msgstr "Group the selected objects so they move together."
 msgid "Group: {label}"
 msgstr "Group: {label}"
 
-#: src/App.tsx
-msgid "Grouping needs two or more, so nothing was grouped."
-msgstr "Grouping needs two or more, so nothing was grouped."
-
 #: src/palette/registry.ts
 msgid "guide"
 msgstr "guide"
@@ -5907,8 +5903,8 @@ msgid "In the browser, Hew talks to the server it was loaded from — there is n
 msgstr "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
 
 #: src/kernelErrors.ts
-msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
-msgstr "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
+#~ msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
+#~ msgstr "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
 
 #: src/panels/library/LibraryDetailPane.tsx
 #: src/panels/LibraryDialog.tsx

@@ -53,7 +53,7 @@ The floating bar at the bottom-center of the viewport follows your selection and
 | Several things | Move, Union, Subtract, Intersect, Group, Erase |
 | A sketch | Push/Pull, Follow Me, Move, Rotate, Erase |
 
-Group, Make Component, and the three boolean chips appear only when the selection qualifies (Group needs two or more siblings; Make Component takes objects and groups, not instances; Union, Subtract, and Intersect need solids that can be combined). Hover a drawn shape with nothing selected and the sketch row previews, with Push/Pull ready to click. Everything on the dock also lives in the menus (Edit is a double-click on the group or component); nothing is reachable only from it.
+Group, Make Component, and the three boolean chips appear only when the selection qualifies (Group, shown when several things are selected, takes siblings that share a parent; Make Component takes objects and groups, not instances; Union, Subtract, and Intersect need solids that can be combined). Hover a drawn shape with nothing selected and the sketch row previews, with Push/Pull ready to click. Everything on the dock also lives in the menus (Edit is a double-click on the group or component); nothing is reachable only from it. To group a single object, use **Object > Group** or the shortcut.
 
 If you'd rather not have it, turn it off with **View ▸ Contextual Dock**. It stays off, across restarts too, until you turn it back on there.
 

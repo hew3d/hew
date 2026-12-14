@@ -576,7 +576,7 @@ export async function gatherReport(opts: GatherReportOptions): Promise<ReportCon
   let logTail = ''
   try {
     const records = diagnosticLog.getRecords()
-    const tail = records.slice(Math.max(0, records.length - LOG_TAIL_LINES))
+    const tail = diagnosticLog.reportWindow(records, LOG_TAIL_LINES)
     logTail = scrubHomeDir(diagnosticLog.toNDJSON(tail), homeDir)
   } catch {
     logTail = ''

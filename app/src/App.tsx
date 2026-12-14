@@ -3815,7 +3815,9 @@ export default function App() {
     const styleJson = scene.view_style_json()
     const style = styleJson === undefined ? null : parseViewStyleJson(JSON.parse(styleJson))
     viewportApi.current?.setViewStyle(style)
-    if (style !== null) setShowAxes(style.axes)
+    // A document without one starts with the default (axes shown); the last
+    // document's View ▸ Axes choice does not carry over.
+    setShowAxes(style === null ? true : style.axes)
   }, [])
 
   // Restore the saved camera view (docs/design/camera.md §5) if the
@@ -9949,11 +9951,9 @@ export default function App() {
   const handleGroup = () => {
     // Re-check eligibility: the keyboard accelerator (Ctrl+G) dispatches here
     // unconditionally, unlike the menu items sync_menu_state disables, so the
-    // handler must enforce the same gate — ≥2 distinct siblings, no sketches.
-    // Without this a single selected node becomes a silent 1-member group
-    // (the kernel accepts any non-empty sibling list).
+    // handler must enforce the same gate — one or more siblings, no sketches.
     if (!(menuGates?.canGroup ?? false)) return
-    // Locked items are left behind; grouping what is left needs two or more.
+    // Locked items are left behind; whatever is left is grouped.
     const scene = sceneRef.current
     let go: NodeRef[] = selectedIds
     if (scene !== null) {
@@ -9964,15 +9964,10 @@ export default function App() {
       }
       go = outcome.go
       if (outcome.kind === 'left-behind') {
-        // Say so plainly when too little is left to group: no silent no-op.
-        handleToast(
-          go.length < 2
-            ? `${leftBehindMessage(scene, outcome.left)} ${t`Grouping needs two or more, so nothing was grouped.`}`
-            : leftBehindMessage(scene, outcome.left),
-        )
+        handleToast(leftBehindMessage(scene, outcome.left))
       }
     }
-    if (go.length < 2) return
+    if (go.length < 1) return
     const newGroupId = viewportApi.current?.runGroup(go)
     if (newGroupId != null) {
       setSelection((cur) => withNodes(cur, [{ kind: 'group', id: newGroupId }]))

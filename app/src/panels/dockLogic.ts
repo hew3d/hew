@@ -214,7 +214,7 @@ export function isDockVerbEnabled(verb: DockVerb, hoverPreviewOnly: boolean): bo
  * an inapplicable verb is noise, not information).
  */
 export interface DockGates {
-  /** ≥2 distinct sibling nodes, no sketch sub-entities (Object ▸ Group). */
+  /** ≥1 distinct sibling node, no sketch sub-entities (Object ▸ Group). */
   canGroup: boolean
   /** ≥1 sibling object/group/instance, top level (Object ▸ Make Component). */
   canMakeComponent: boolean

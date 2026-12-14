@@ -5152,10 +5152,6 @@ msgstr ""
 msgid "Group: {label}"
 msgstr ""
 
-#: src/App.tsx
-msgid "Grouping needs two or more, so nothing was grouped."
-msgstr ""
-
 #: src/palette/registry.ts
 msgid "guide"
 msgstr ""
@@ -5901,8 +5897,8 @@ msgid "In the browser, Hew talks to the server it was loaded from — there is n
 msgstr ""
 
 #: src/kernelErrors.ts
-msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
-msgstr ""
+#~ msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
+#~ msgstr ""
 
 #: src/panels/library/LibraryDetailPane.tsx
 #: src/panels/LibraryDialog.tsx

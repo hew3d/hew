@@ -10,7 +10,7 @@ Groups and components are how a model grows past a handful of boxes without beco
 
 A group bundles objects (and other groups — they nest) into one selectable, movable unit.
 
-- **Create:** select two or more things and choose **Object ▸ Group** (`⌘G` / `Ctrl+G`), or click **Group** on the contextual dock.
+- **Create:** select one or more things and choose **Object > Group** (`Cmd+G` / `Ctrl+G`). With several things selected, the contextual dock also offers **Group**. A single object can be grouped too; the result is a group of one.
 - **Dissolve:** select a group and choose **Object ▸ Ungroup** (`⇧⌘G` / `Ctrl+Shift+G`); the members return to being independent, unchanged.
 - **Edit the contents:** double-click the group (or click **Edit** on the contextual dock). You're now *inside* it: the rest of the scene dims, the Outliner marks the open group "editing", and the breadcrumb reads Model → the group's name → …. Every tool works on the members from here, not just selection and drawing — Push/Pull, Follow Me, Union/Subtract/Intersect between two members, Slice, and Move/Rotate/Scale on an individual member, the same set that works inside a component (below). Anything you create while you're in there — a new group, a component instance, an imported model, 3D text — becomes a member when you step out. Press `Esc`, or double-click empty space, to step back out one level.
 

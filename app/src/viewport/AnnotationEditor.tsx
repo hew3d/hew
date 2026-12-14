@@ -50,6 +50,11 @@ export function AnnotationEditor({ screenX, screenY, initialText, placeholder, o
     el.focus()
     el.select()
     const raf = requestAnimationFrame(() => {
+      // The opening click's default action (mousedown moving focus off the
+      // field to the page) runs AFTER this mount's focus() call and silently
+      // blurs it while blur is still ignored. Take focus back once the
+      // gesture has settled, so typing lands here without another click.
+      if (document.activeElement !== el) el.focus()
       readyForBlurRef.current = true
     })
     return () => cancelAnimationFrame(raf)

@@ -529,6 +529,16 @@ describe('buildReportBundle', () => {
       expect(JSON.parse(await gunzipText(upload.gzip!))).toEqual(file)
     })
 
+    it('builds the log tail from the collapsed report window, not the raw last 200 records', async () => {
+      Diag.ingestKernel(JSON.stringify({ seq: 1, corr: 3, level: 'INFO', target: 'kernel::op', fields: { op: 'open_skp' } }))
+      for (let i = 0; i < 300; i++) {
+        Diag.ingestKernel(JSON.stringify({ seq: 2 + i, corr: 3, level: 'INFO', target: 'kernel::op', fields: { op: 'cap_rims' } }))
+      }
+      const content = await gatherReport(baseOpts)
+      expect(content.logTail).toContain('open_skp')
+      expect(content.logTail).toContain('"repeated":300')
+    })
+
     it('marks the rows a measurement dropped', async () => {
       const content = await gatherReport(baseOpts)
       const rows = describeReport(content, ALL_ON, ['model']).rows

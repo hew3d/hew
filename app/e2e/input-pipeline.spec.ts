@@ -419,7 +419,7 @@ test('Rotate: X-locked 90° (arrow lock, two clicks, typed angle) stands a drawn
   await expect(page.getByText("isn't on the drawing surface", { exact: false })).toHaveCount(0)
 })
 
-test('Ctrl+G with a single object selected is a no-op — the keyboard path honors the ≥2-sibling gate', async ({
+test('Ctrl+G with a single object selected makes a group of one, and undo restores it', async ({
   page,
 }) => {
   await setup(page)
@@ -432,19 +432,19 @@ test('Ctrl+G with a single object selected is a no-op — the keyboard path hono
   await page.waitForFunction(() => window.__hew_test!.getSelection().length === 1)
   const hashBefore = await page.evaluate(() => window.__hew_test!.getModelStateHash())
 
-  // The Edit menu disables Group for a 1-node selection; the accelerator must
-  // agree — before the handler-side gate, this silently made a 1-member group.
+  // One selected object is a valid group of one; the accelerator groups it.
   await page.keyboard.press('ControlOrMeta+g')
+  await expect
+    .poll(async () => page.evaluate(() => window.__hew_test!.getModelStateHash()))
+    .not.toBe(hashBefore)
+  await expect
+    .poll(async () => page.evaluate(() => window.__hew_test!.getSelection().map((n) => n.kind)))
+    .toEqual(['group'])
 
-  // Positive control: Ctrl+Shift+G on the (still object) selection is also
-  // a no-op, then verify the document hash and selection never changed.
-  await page.keyboard.press('ControlOrMeta+Shift+G')
+  await page.keyboard.press('ControlOrMeta+z')
   await expect
     .poll(async () => page.evaluate(() => window.__hew_test!.getModelStateHash()))
     .toBe(hashBefore)
-  const sel = await page.evaluate(() => window.__hew_test!.getSelection())
-  expect(sel).toHaveLength(1)
-  expect(sel[0].kind).toBe('object')
 })
 
 // ---------------------------------------------------------------------------

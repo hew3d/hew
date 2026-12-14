@@ -5085,10 +5085,6 @@ msgstr "اجمع الكائنات المحددة لتتحرك معا."
 msgid "Group: {label}"
 msgstr "مجموعة: {label}"
 
-#: src/App.tsx
-msgid "Grouping needs two or more, so nothing was grouped."
-msgstr "يتطلب التجميع عنصرين أو أكثر، لذا لم يُجمَّع شيء."
-
 #: src/palette/registry.ts
 msgid "guide"
 msgstr "دليل"
@@ -5832,8 +5828,8 @@ msgid "In the browser, Hew talks to the server it was loaded from — there is n
 msgstr "في المتصفح، يتصل Hew بالخادم الذي حُمّل منه — لا يوجد شيء لإعداده هنا. يمكن توجيه تطبيق سطح المكتب إلى خادم مستضاف ذاتيًا من الإعدادات ▸ متقدم."
 
 #: src/kernelErrors.ts
-msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
-msgstr "في هذا المكوّن، لا يستطيع Hew بعد إخراج هذه الخطوط من مستواها دون أن يفقد الرسم وسومه. لا يزال بإمكانك تحريك أشكال كاملة، أو العمل ضمن المستوى."
+#~ msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
+#~ msgstr "في هذا المكوّن، لا يستطيع Hew بعد إخراج هذه الخطوط من مستواها دون أن يفقد الرسم وسومه. لا يزال بإمكانك تحريك أشكال كاملة، أو العمل ضمن المستوى."
 
 #: src/panels/library/LibraryDetailPane.tsx
 #: src/panels/LibraryDialog.tsx

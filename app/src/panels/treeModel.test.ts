@@ -499,9 +499,14 @@ describe('canGroup', () => {
   const noParent = (_n: NodeRef) => undefined
   const parentGroup = (_n: NodeRef) => 99n
 
-  it('requires at least 2 distinct nodes', () => {
-    expect(canGroup([a], noParent)).toBe(false)
-    expect(canGroup([a, a], noParent)).toBe(false)
+  it('false for nothing selected', () => {
+    expect(canGroup([], noParent)).toBe(false)
+  })
+
+  it('true for a single node: a group of one is valid', () => {
+    expect(canGroup([a], noParent)).toBe(true)
+    expect(canGroup([a], parentGroup)).toBe(true)
+    expect(canGroup([a, a], noParent)).toBe(true)
   })
 
   it('true for 2 top-level nodes', () => {

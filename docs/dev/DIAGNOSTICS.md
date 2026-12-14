@@ -589,6 +589,17 @@ calls, `add_texture_material`'s image, `insert_item` and
 `reportImports.ts`). Unticking that row empties those arrays (and
 `import_dae`'s `images`) and marks the bundle `importsStripped`, so the
 steps no longer replay.
+
+The bundle's log tail is the last 200 entries of the ring buffer after
+collapsing repeats: a run of three or more identical consecutive records
+(same source, level, target and fields) becomes its first and last record,
+and the first carries a `repeated` count in its fields. This keeps the
+record that started a long batch of one operation from being pushed out of
+the tail by the batch itself. The tail never starts on the last record of a
+collapsed run, which would read as a single occurrence, so that record is
+dropped with its run. Only the bundle changes; the ring buffer, the live
+stream and the downloaded log are unabridged.
+
 A recorded call is written only once it succeeds, so a file that fails to
 open or import never reaches the recording, and a kernel that runs out of
 memory aborts without running the panic hook that hands the recording over
