@@ -7844,6 +7844,14 @@ msgid "Offset already finished. Click to start again."
 msgstr "Offset already finished. Click to start again."
 
 #: src/tools/OffsetTool.ts
+msgid "Offset can’t be used on a face where a hole touches the outer edge at a point. Move the hole away first."
+msgstr "Offset can’t be used on a face where a hole touches the outer edge at a point. Move the hole away first."
+
+#: src/tools/OffsetTool.ts
+msgid "Offset can’t be used on a face where two holes touch at a point. Move one hole away first."
+msgstr "Offset can’t be used on a face where two holes touch at a point. Move one hole away first."
+
+#: src/tools/OffsetTool.ts
 msgid "Offset can’t cut a component’s member face yet — try a sketch region instead, or explode the instance."
 msgstr "Offset can’t cut a component’s member face yet — try a sketch region instead, or explode the instance."
 
@@ -8999,12 +9007,20 @@ msgid "Push/Pull through"
 msgstr "Push/Pull through"
 
 #: src/kernelErrors.ts
+msgid "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness."
+msgstr "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness."
+
+#: src/kernelErrors.ts
 msgid "Pushing that far would remove the whole object. Push a shorter distance, or delete the object instead."
 msgstr "Pushing that far would remove the whole object. Push a shorter distance, or delete the object instead."
 
 #: src/kernelErrors.ts
 msgid "Pushing that far would shrink the curved wall to nothing. Push a shorter distance."
 msgstr "Pushing that far would shrink the curved wall to nothing. Push a shorter distance."
+
+#: src/kernelErrors.ts
+msgid "Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them."
+msgstr "Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them."
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "QR code to open this model on your phone"

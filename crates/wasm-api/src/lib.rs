@@ -2896,6 +2896,42 @@ impl RegionOffsetJs {
     }
 }
 
+/// What [`Scene::push_pull_verdict`] says about a Push/Pull before the click:
+/// whether the push is blocked, and if so its error code and the sentence
+/// the person reads.
+#[wasm_bindgen]
+pub struct PushPullVerdictJs {
+    blocked: Option<(String, String)>,
+    same_from: f64,
+}
+
+#[wasm_bindgen]
+impl PushPullVerdictJs {
+    /// True when the push at this distance has no valid result and commits
+    /// nothing.
+    pub fn blocked(&self) -> bool {
+        self.blocked.is_some()
+    }
+    /// The error code of a blocked push (`TouchingHolesThrough` or
+    /// `NonManifoldResult`), else
+    /// `undefined`.
+    pub fn code(&self) -> Option<String> {
+        self.blocked.as_ref().map(|(c, _)| c.clone())
+    }
+    /// The sentence that says why a blocked push cannot be made, else
+    /// `undefined`.
+    pub fn reason(&self) -> Option<String> {
+        self.blocked.as_ref().map(|(_, r)| r.clone())
+    }
+    /// The distance (the object's own units, unsigned) from which on every
+    /// push or pull of the same sign has this same verdict: how far the
+    /// sweep must go to leave nothing of the object beyond its end. `NaN`
+    /// for an unknown object or face.
+    pub fn same_from(&self) -> f64 {
+        self.same_from
+    }
+}
+
 /// What `push_pull` did. A normal translate carries a [`kernel::PushPullReport`]
 /// (`inner`); a **through-cut** ( — push past the opposite wall becomes a
 /// subtract) instead carries the resulting object handles in `through`, since
@@ -11154,6 +11190,82 @@ impl Scene {
         Some(vec![a.x, a.y, a.z, b.x, b.y, b.z])
     }
 
+    /// Whether pushing `face` of `object` by `distance` is blocked before the
+    /// click: a read-only dry run of [`Scene::push_pull`]
+    /// ([`kernel::Document::push_pull_check`]) that changes nothing and
+    /// records nothing. Two cases block: a push all the way through that
+    /// would make two holes touch along a line (`TouchingHolesThrough`),
+    /// and a push short of the far side that would leave a sliver joined
+    /// to the solid only along lines (`NonManifoldResult`). `object` may be a component member, named
+    /// by its own handle. Every other answer, refusals included, is
+    /// unblocked: the push itself reports those as before.
+    ///
+    /// # Errors
+    /// None today: an unknown object or face is an unblocked verdict.
+    pub fn push_pull_verdict(
+        &self,
+        object: u64,
+        face: u64,
+        distance: f64,
+    ) -> Result<PushPullVerdictJs, ApiError> {
+        let face_id = FaceId::from(KeyData::from_ffi(face));
+        let blocked = match self
+            .doc
+            .push_pull_check(object_id(object), face_id, distance)
+        {
+            Err(e @ kernel::PushPullError::TouchingHolesThrough) => {
+                let code = format!("{e:?}");
+                let reason = api::refusal::explanation_for(&api::refusal::snake_case(&code))
+                    .map_or_else(|| e.to_string(), str::to_owned);
+                Some((code, reason))
+            }
+            // A cylinder wall's push offsets the wall; the check refuses a
+            // rim that would touch another loop at a point neither holds.
+            // That is the offset's own refusal, with its own sentence, never
+            // the sliver's. A sub-face drawn on a wall facet, or a blend
+            // facet, is not a wall offset: the kernel judges it as the push
+            // it is.
+            Err(e @ kernel::PushPullError::NonManifoldResult)
+                if self.doc.object(object_id(object)).is_some_and(|o| {
+                    o.faces().get(face_id).is_some_and(|f| {
+                        matches!(f.surface, Some(kernel::SurfaceRef::Cylinder { .. }))
+                            && o.blend_of_face(face_id).is_none()
+                            && !o.is_flat_sub_face(face_id)
+                    })
+                }) =>
+            {
+                let code = format!("{e:?}");
+                let reason = api::refusal::explanation_for(&api::refusal::snake_case(&code))
+                    .map_or_else(|| e.to_string(), str::to_owned);
+                Some((code, reason))
+            }
+            // Short of the far side the check refuses only the sliver a
+            // blind sweep would leave beside a hole; its copy is the
+            // `NonManifoldResult/sliver` entry of the UI table.
+            Err(e @ kernel::PushPullError::NonManifoldResult)
+                if self
+                    .doc
+                    .object(object_id(object))
+                    .is_some_and(|o| !o.push_pull_overshoots(face_id, distance)) =>
+            {
+                let code = format!("{e:?}");
+                let reason = api::refusal::explanation_for(&format!(
+                    "{}/sliver",
+                    api::refusal::snake_case(&code)
+                ))
+                .map_or_else(|| e.to_string(), str::to_owned);
+                Some((code, reason))
+            }
+            _ => None,
+        };
+        let same_from = self
+            .doc
+            .object(object_id(object))
+            .and_then(|o| o.push_pull_reach(face_id, distance))
+            .unwrap_or(f64::NAN);
+        Ok(PushPullVerdictJs { blocked, same_from })
+    }
+
     /// Push/pull a face (recorded in the object's undo history). A flat imprinted
     /// sub-face (drawn inside an Object) auto-routes to wall-generating
     /// extrude (boss/recess); any other face uses the translate-mode push/pull.
@@ -17505,6 +17617,9 @@ mod load_notes_tests;
 
 #[cfg(test)]
 mod tests {
+    mod offset_touch_verdict;
+    mod push_verdict_cache_oracle;
+
     /// The refusal a Push/Pull returns after a blend fallback: the blend's
     /// cause only when it names the obstacle.
     #[test]
@@ -33068,6 +33183,249 @@ mod tests {
         scene.clear_pick_scope();
         let region = pick_region_x(&scene, y, z).unwrap();
         assert!((region.depth() - 5.5).abs() < 1e-9, "top level");
+    }
+
+    // ---- push_pull_verdict (touching holes) ----------------------------
+
+    /// The 24-gon of the circle about `(cx, cy)` on the plane `z`, flat xyz.
+    fn ring_xyz(cx: f64, cy: f64, z: f64, r: f64, n: usize) -> Vec<f64> {
+        let mut pts = Vec::with_capacity(n * 3);
+        for i in 0..n {
+            let a = 2.0 * std::f64::consts::PI * (i as f64) / (n as f64);
+            pts.extend([cx + r * trig::cos(a), cy + r * trig::sin(a), z]);
+        }
+        pts
+    }
+
+    /// A unit box with two circles sharing one rim vertex on its top, the
+    /// first tunneled through. Returns the scene, the holed object and the
+    /// second disc's face on it.
+    fn two_touching_discs_first_tunneled() -> (Scene, u64, u64) {
+        let mut scene = Scene::new();
+        let (sketch, region) = ground_unit_square(&mut scene);
+        let obj = scene.extrude_region(sketch, region, 1.0).unwrap();
+        let top = wasm_face_matching(&scene, obj, kernel::Vec3::new(0.0, 0.0, 1.0));
+        let (r, n) = (0.15, 24usize);
+        let a = ring_xyz(0.3, 0.5, 1.0, r, n);
+        let mut b = ring_xyz(0.6, 0.5, 1.0, r, n);
+        // B's vertex 12 is A's vertex 0: the shared rim point.
+        b[12 * 3..12 * 3 + 3].copy_from_slice(&a[0..3]);
+        let disc_a = draft_loop_on_face(
+            &mut scene,
+            None,
+            obj,
+            top,
+            &a,
+            Some(([0.3, 0.5, 1.0], r, n)),
+        )
+        .unwrap();
+        let top = wasm_face_matching(&scene, obj, kernel::Vec3::new(0.0, 0.0, 1.0));
+        let seed = {
+            // the face of the top that holds neither disc
+            let o = scene.doc.object(object_id(obj)).unwrap();
+            let p = kernel::Point3::new(0.9, 0.9, 1.0);
+            o.faces()
+                .iter()
+                .find(|(f, fc)| fc.plane.normal().z > 0.9 && o.face_contains_point(*f, p))
+                .map(|(f, _)| f.data().as_ffi())
+                .unwrap_or(top)
+        };
+        draft_loop_on_face(
+            &mut scene,
+            None,
+            obj,
+            seed,
+            &b,
+            Some(([0.6, 0.5, 1.0], r, n)),
+        )
+        .unwrap();
+        let tunnel = scene.push_pull(obj, disc_a, -1.0).unwrap();
+        let holed = tunnel.through[0];
+        let face_b = {
+            let o = scene.doc.object(object_id(holed)).unwrap();
+            let p = kernel::Point3::new(0.65, 0.5, 1.0);
+            o.faces()
+                .iter()
+                .find(|(f, fc)| fc.plane.normal().z > 0.9 && o.face_contains_point(*f, p))
+                .map(|(f, _)| f.data().as_ffi())
+                .expect("the second disc's face")
+        };
+        (scene, holed, face_b)
+    }
+
+    /// The verdict follows the depth: blind pockets and pulls pass, the
+    /// through depths of the touching second disc are blocked with the
+    /// ledger's code and sentence; the query changes nothing and records
+    /// nothing; a push that really commits is exactly the unblocked ones.
+    #[test]
+    fn touching_holes_verdict_follows_the_depth_and_is_pure() {
+        const REASON: &str = "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness.";
+        recording::reset();
+        let (scene, obj, face) = two_touching_discs_first_tunneled();
+        scene.start_recording();
+        let bytes = scene.save();
+        let generation = scene.history_generation();
+        for d in [-0.05, -0.5, -0.99, -0.99999, 0.25, 0.5] {
+            let v = scene.push_pull_verdict(obj, face, d).unwrap();
+            assert!(!v.blocked(), "d={d}");
+            assert_eq!(v.code(), None, "d={d}");
+            assert_eq!(v.reason(), None, "d={d}");
+        }
+        for d in [-1.0, -1.00001, -1.01, -5.0] {
+            let v = scene.push_pull_verdict(obj, face, d).unwrap();
+            assert!(v.blocked(), "d={d}");
+            assert_eq!(v.code().as_deref(), Some("TouchingHolesThrough"), "d={d}");
+            assert_eq!(v.reason().as_deref(), Some(REASON), "d={d}");
+        }
+        assert_eq!(scene.save(), bytes, "the query changed the document");
+        assert_eq!(scene.history_generation(), generation);
+        scene.stop_recording();
+        let rec: serde_json::Value = serde_json::from_str(&scene.take_recording()).unwrap();
+        assert!(
+            rec["calls"].as_array().unwrap().is_empty(),
+            "the query recorded a call"
+        );
+    }
+
+    /// The verdict is a read: a stale face is an ordinary error or an
+    /// unblocked verdict, never the touching-holes code; and it is
+    /// consistent with the real push (blocked iff `push_pull` dies
+    /// `NonManifoldResult`).
+    #[test]
+    fn touching_holes_verdict_agrees_with_the_real_push() {
+        for d in [-0.5, -1.0, -1.01, 0.25] {
+            let (scene, obj, face) = two_touching_discs_first_tunneled();
+            let blocked = scene.push_pull_verdict(obj, face, d).unwrap().blocked();
+            let mut real = scene;
+            let outcome = real.push_pull(obj, face, d);
+            match outcome {
+                Ok(_) => assert!(!blocked, "d={d}: blocked but the push commits"),
+                Err(e) => {
+                    assert_eq!(
+                        code_of(&e.0) == "NonManifoldResult",
+                        blocked,
+                        "d={d}: {}",
+                        e.0
+                    )
+                }
+            }
+        }
+        let (scene, obj, _) = two_touching_discs_first_tunneled();
+        match scene.push_pull_verdict(obj, u64::MAX, -1.0) {
+            Ok(v) => assert!(!v.blocked()),
+            Err(e) => assert_ne!(code_of(&e.0), "TouchingHolesThrough"),
+        }
+    }
+
+    /// The overlap-sliver scene on the top of a unit box: A and B drawn as
+    /// plain lines, B overlapping A in a small triangle (the polygons of the
+    /// old c6 builder on a bottom face, lifted to the top), A's rest tunneled.
+    /// Returns the scene, the holed object and B's rest face.
+    fn sliver_scene_a_tunneled() -> (Scene, u64, u64) {
+        use std::f64::consts::TAU;
+        let mut scene = Scene::new();
+        let (sketch, region) = ground_unit_square(&mut scene);
+        let obj = scene.extrude_region(sketch, region, 1.0).unwrap();
+        let top = wasm_face_matching(&scene, obj, kernel::Vec3::new(0.0, 0.0, 1.0));
+        let r = 0.15;
+        let n = 24usize;
+        // Frame (u, v) of a bottom face is (x, -y): world = (x, 1 - y).
+        let to_world = |(x, y): (f64, f64)| (x, 1.0 - y);
+        let a_frame: Vec<(f64, f64)> = (0..n)
+            .map(|k| {
+                let t = TAU * k as f64 / n as f64;
+                (0.3 + r * trig::cos(t), 0.5 + r * trig::sin(t))
+            })
+            .collect();
+        let a_world: Vec<(f64, f64)> = a_frame.iter().copied().map(to_world).collect();
+        let m = (
+            (a_world[0].0 + a_world[1].0) / 2.0,
+            (a_world[0].1 + a_world[1].1) / 2.0,
+        );
+        let d = (m.0 - 0.3, m.1 - 0.5);
+        let len = (d.0 * d.0 + d.1 * d.1).sqrt();
+        let (cx, cy) = (m.0 + r * d.0 / len, m.1 + r * d.1 / len);
+        let phase = trig::atan2(m.1 - cy, m.0 - cx);
+        let mut b_world: Vec<(f64, f64)> = (0..n)
+            .map(|k| {
+                let t = phase + TAU * k as f64 / n as f64;
+                to_world((cx + r * trig::cos(t), cy + r * trig::sin(t)))
+            })
+            .collect();
+        b_world[0] = m;
+        // Wound counter-clockwise seen from +z.
+        let flat = |poly: &[(f64, f64)]| -> Vec<f64> {
+            poly.iter().rev().flat_map(|&(x, y)| [x, y, 1.0]).collect()
+        };
+        let face_at = |scene: &Scene, o: u64, x: f64, y: f64| -> u64 {
+            let o = scene.doc.object(object_id(o)).unwrap();
+            let p = kernel::Point3::new(x, y, 1.0);
+            o.faces()
+                .iter()
+                .find(|(f, fc)| fc.plane.normal().z > 0.9 && o.face_contains_point(*f, p))
+                .map(|(f, _)| f.data().as_ffi())
+                .expect("a top face holds the point")
+        };
+        draft_loop_on_face(&mut scene, None, obj, top, &flat(&a_world), None).unwrap();
+        let seed = face_at(&scene, obj, 0.95, 0.95);
+        draft_loop_on_face(&mut scene, None, obj, seed, &flat(&b_world), None).unwrap();
+        let a_rest = face_at(&scene, obj, 0.3, 0.5);
+        let tunnel = scene.push_pull(obj, a_rest, -1.0).unwrap();
+        let holed = tunnel.through[0];
+        // B's rest: the frame point (cx, cy) is world (cx, 1 - cy).
+        let face_b = face_at(&scene, holed, cx, 1.0 - cy);
+        (scene, holed, face_b)
+    }
+
+    /// The overlap-sliver scene is blocked before the click, at blind depths
+    /// as well as through depths, and the real push refuses it too. The error
+    /// code is pinned by the sibling test below; only `blocked` and a
+    /// non-empty reason are required here.
+    #[test]
+    fn overlap_sliver_verdict_blocks_blind_and_through_depths() {
+        for d in [-0.001, -0.1, -0.5, -0.99, -1.0, -1.01] {
+            let (scene, obj, face) = sliver_scene_a_tunneled();
+            let v = scene.push_pull_verdict(obj, face, d).unwrap();
+            assert!(v.blocked(), "d={d}: not blocked");
+            assert!(
+                v.reason().is_some_and(|r| !r.is_empty()),
+                "d={d}: blocked without a reason"
+            );
+            let mut real = scene;
+            assert!(
+                real.push_pull(obj, face, d).is_err(),
+                "d={d}: the push commits"
+            );
+        }
+    }
+
+    /// At and beyond the far side the sliver scene reports the through
+    /// reason (`TouchingHolesThrough`, the ledger sentence), never the
+    /// sliver sentence meant for blind depths.
+    #[test]
+    fn overlap_sliver_through_verdict_names_the_through_reason() {
+        const THROUGH_REASON: &str = "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness.";
+        for d in [-1.0, -1.01, -1.5] {
+            let (scene, obj, face) = sliver_scene_a_tunneled();
+            let v = scene.push_pull_verdict(obj, face, d).unwrap();
+            assert_eq!(v.code().as_deref(), Some("TouchingHolesThrough"), "d={d}");
+            assert_eq!(v.reason().as_deref(), Some(THROUGH_REASON), "d={d}");
+        }
+    }
+
+    /// At a blind depth the sliver verdict names `NonManifoldResult` and
+    /// carries the sliver sentence of the UI table.
+    #[test]
+    fn overlap_sliver_blind_verdict_names_the_sliver() {
+        let (scene, obj, face) = sliver_scene_a_tunneled();
+        let v = scene.push_pull_verdict(obj, face, -0.5).unwrap();
+        assert_eq!(v.code().as_deref(), Some("NonManifoldResult"));
+        assert_eq!(
+            v.reason().as_deref(),
+            Some(
+                "Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them."
+            )
+        );
     }
 }
 

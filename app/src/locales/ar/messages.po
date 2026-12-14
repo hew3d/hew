@@ -7759,6 +7759,14 @@ msgid "Offset already finished. Click to start again."
 msgstr "أنهت أداة «إزاحة» عملها بالفعل. انقر للبدء من جديد."
 
 #: src/tools/OffsetTool.ts
+msgid "Offset can’t be used on a face where a hole touches the outer edge at a point. Move the hole away first."
+msgstr "لا يمكن استخدام الإزاحة على وجه يلامس فيه ثقب الحافة الخارجية عند نقطة. أبعد الثقب أولاً."
+
+#: src/tools/OffsetTool.ts
+msgid "Offset can’t be used on a face where two holes touch at a point. Move one hole away first."
+msgstr "لا يمكن استخدام الإزاحة على وجه يتلامس فيه ثقبان عند نقطة. أبعد أحد الثقبين أولاً."
+
+#: src/tools/OffsetTool.ts
 msgid "Offset can’t cut a component’s member face yet — try a sketch region instead, or explode the instance."
 msgstr "لا يمكن للإزاحة قطع وجه عضو داخل مكوّن بعد — جرّب منطقة رسم بدلًا من ذلك، أو فكّك النسخة."
 
@@ -8890,12 +8898,20 @@ msgid "Push/Pull through"
 msgstr "دفع/سحب حتى النفاذ"
 
 #: src/kernelErrors.ts
+msgid "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness."
+msgstr "الدفع حتى النهاية هنا سيترك جدرانًا تتلامس على خط واحد فقط، وهذا غير ممكن في مجسّم. ادفع أقل من السماكة الكاملة."
+
+#: src/kernelErrors.ts
 msgid "Pushing that far would remove the whole object. Push a shorter distance, or delete the object instead."
 msgstr "الدفع إلى هذا الحد سيزيل الكائن بأكمله. ادفع مسافة أقصر، أو احذف الكائن بدلًا من ذلك."
 
 #: src/kernelErrors.ts
 msgid "Pushing that far would shrink the curved wall to nothing. Push a shorter distance."
 msgstr "الدفع إلى هذا الحد سيقلص الجدار المنحني إلى لا شيء. ادفع مسافة أقصر."
+
+#: src/kernelErrors.ts
+msgid "Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them."
+msgstr "دفع هذا الشكل سيترك شريحة متصلة بالمجسّم المصمت على امتداد حوافها فقط. ادفع الشكل الصغير المجاور له أيضًا، أو امسح الخط الفاصل بينهما."
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "QR code to open this model on your phone"

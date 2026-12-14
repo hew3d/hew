@@ -7744,6 +7744,14 @@ msgid "Offset already finished. Click to start again."
 msgstr "Versatz ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
 
 #: src/tools/OffsetTool.ts
+msgid "Offset can’t be used on a face where a hole touches the outer edge at a point. Move the hole away first."
+msgstr "Versatz kann nicht auf einer Fläche verwendet werden, auf der ein Loch die äußere Kante in einem Punkt berührt. Verschieben Sie zuerst das Loch."
+
+#: src/tools/OffsetTool.ts
+msgid "Offset can’t be used on a face where two holes touch at a point. Move one hole away first."
+msgstr "Versatz kann nicht auf einer Fläche verwendet werden, auf der sich zwei Löcher in einem Punkt berühren. Verschieben Sie zuerst eines der Löcher."
+
+#: src/tools/OffsetTool.ts
 msgid "Offset can’t cut a component’s member face yet — try a sketch region instead, or explode the instance."
 msgstr "Versatz kann die Mitgliedsfläche einer Komponente noch nicht schneiden – versuchen Sie stattdessen einen Skizzenbereich, oder lösen Sie die Instanz auf."
 
@@ -8859,12 +8867,20 @@ msgid "Push/Pull through"
 msgstr "Drücken/Ziehen hindurch"
 
 #: src/kernelErrors.ts
+msgid "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness."
+msgstr "Wenn Sie hier ganz durchdrücken, berühren sich Wände nur entlang einer einzigen Linie, und das kann ein Körper nicht haben. Drücken Sie weniger als die volle Dicke."
+
+#: src/kernelErrors.ts
 msgid "Pushing that far would remove the whole object. Push a shorter distance, or delete the object instead."
 msgstr "So weit zu drücken würde das ganze Objekt entfernen. Drücken Sie einen kürzeren Abstand, oder löschen Sie stattdessen das Objekt."
 
 #: src/kernelErrors.ts
 msgid "Pushing that far would shrink the curved wall to nothing. Push a shorter distance."
 msgstr "So weit zu drücken würde die gekrümmte Wand auf nichts schrumpfen lassen. Drücken Sie einen kürzeren Abstand."
+
+#: src/kernelErrors.ts
+msgid "Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them."
+msgstr "Wenn Sie diese Form drücken, bleibt ein schmaler Streifen, der nur entlang seiner Kanten mit dem Volumenkörper verbunden ist. Drücken Sie die kleine Form daneben ebenfalls, oder löschen Sie die Linie zwischen beiden."
 
 #: src/panels/PhoneShareDialog.tsx
 msgid "QR code to open this model on your phone"

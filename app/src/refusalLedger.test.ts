@@ -1400,3 +1400,45 @@ describe('the repository: refusals the host and the plugin SDK answer a plugin',
     )
   })
 })
+
+describe('the touching-holes refusal (Push/Pull through to the far side)', () => {
+  function rowOf(name: string): Record<string, string> | undefined {
+    const lines = read(LEDGER_PATH).split('\n').filter((l) => l !== '' && !l.startsWith('#'))
+    const [, ...rows] = lines
+    const found = rows.map((l) => l.split('\t')).find((cells) => cells[0] === name)
+    return found === undefined ? undefined : Object.fromEntries(LEDGER_COLUMNS.map((c, i) => [c, found[i]]))
+  }
+
+  it('has its ledger row: prevented, a blocked surface, no adaptation', () => {
+    const r = rowOf('touching_holes_through')
+    expect(r, 'row touching_holes_through').toBeDefined()
+    expect(r).toMatchObject({
+      origin: 'PushPullError::TouchingHolesThrough',
+      area: 'solids',
+      class: 'prevented',
+      surfaces: 'Push/Pull:blocked',
+      adapts: 'no',
+    })
+  })
+
+  it('is counted in the budget: the prevented count equals the prevented rows', () => {
+    const budget = new Map(
+      read(BUDGET_PATH)
+        .split('\n')
+        .filter((l) => l !== '' && !l.startsWith('#'))
+        .map((l) => l.split('\t') as [string, string]),
+    )
+    const [, ...rows] = read(LEDGER_PATH)
+      .split('\n')
+      .filter((l) => l !== '' && !l.startsWith('#'))
+    const prevented = rows.filter((l) => l.split('\t')[LEDGER_COLUMNS.indexOf('class')] === 'prevented').length
+    expect(rowOf('touching_holes_through')?.class).toBe('prevented')
+    expect(budget.get('prevented')).toBe(String(prevented))
+  })
+
+  it('names the code in the universe and has app copy that is the ledger sentence', () => {
+    const universe = collectUniverse(REPO_ROOT)
+    expect(universe.get('touching_holes_through')?.origins ?? []).toContain('PushPullError::TouchingHolesThrough')
+    expect(describedErrorCodes()).toContain('TouchingHolesThrough')
+  })
+})

@@ -472,6 +472,14 @@ pub enum PushPullError {
     /// translate, stretch, or pivot with the move, but never cease to be
     /// planar.
     WallNeighborNonPlanar,
+    /// The verdict of [`crate::Document::push_pull_check`], never returned
+    /// by a push itself: a push all the way through the solid whose
+    /// boolean has no manifold result because the new tunnel's wall would
+    /// meet an existing wall along a line (one edge shared by four faces,
+    /// which the half-edge model cannot hold). The real push refuses the
+    /// same distance with [`PushPullError::NonManifoldResult`]; a shallower
+    /// push or a pull of the same face is not affected.
+    TouchingHolesThrough,
 }
 
 /// How an operation treats its best-effort obstruction heuristics
@@ -486,6 +494,31 @@ pub(crate) enum GuardMode {
     /// the result against that state's recorded fingerprint instead.
     /// Structural checks and validation are NOT affected by this mode.
     Replay,
+}
+
+/// The parts of [`Object::push_pull_overshoots`] for one face and one
+/// sign of the distance that do not depend on the distance
+/// ([`Object::overshoot_prep`]). Valid only for the object state it was
+/// taken from.
+#[derive(Debug, Clone)]
+pub(crate) struct OvershootPrep {
+    /// An attributed cylinder wall: never overshoots.
+    cylinder: bool,
+    /// A ring vertex pinned by a face sharing no edge: always overshoots.
+    pinned: bool,
+    /// [`Object::flat_translation_prep`].
+    flat: Option<FlatTranslationPrep>,
+    /// The nearer of the opposing and co-facing walls on this side.
+    depth: Option<f64>,
+}
+
+/// [`Object::flat_translation_prep`]'s answer.
+#[derive(Debug, Clone)]
+struct FlatTranslationPrep {
+    boundary_loops: Vec<LoopId>,
+    edge_kinds: std::collections::BTreeMap<HalfEdgeId, BoundaryEdgeKind>,
+    moved: std::collections::BTreeSet<VertexId>,
+    reshaped: Vec<FaceId>,
 }
 
 /// How a moved face's boundary half-edge relates to its neighbor.
@@ -916,6 +949,9 @@ impl std::fmt::Display for PushPullError {
             }
             PushPullError::WallNeighborNonPlanar => {
                 "the move would bend a face touching the moved face off its plane"
+            }
+            PushPullError::TouchingHolesThrough => {
+                "a push through here would make two holes touch along a line"
             }
         };
         write!(f, "{msg}")
@@ -4215,6 +4251,115 @@ impl Object {
         })
     }
 
+    /// The logical wall of `surface` and the vertices a radial offset of
+    /// it moves: every face claiming the same cylinder (slot order,
+    /// deterministic), and every vertex on any of them. Disconnected
+    /// claimants (stacked bands of one drilled cylinder, boolean fragments)
+    /// move together: they all assert the same surface, and moving only
+    /// some would leave the rest claiming a radius their neighbors no longer
+    /// share.
+    fn cylinder_wall_vertices(
+        &self,
+        surface: &crate::topo::SurfaceRef,
+    ) -> (Vec<FaceId>, std::collections::BTreeSet<VertexId>) {
+        let wall_faces: Vec<FaceId> = self
+            .faces
+            .iter()
+            .filter(|(_, f)| f.surface.as_ref().is_some_and(|s| s.same_surface(surface)))
+            .map(|(fid, _)| fid)
+            .collect();
+        let moved_vertices = wall_faces
+            .iter()
+            .flat_map(|&fid| {
+                let f = &self.faces[fid];
+                std::iter::once(f.outer_loop)
+                    .chain(f.inner_loops.iter().copied())
+                    .collect::<Vec<_>>()
+            })
+            .flat_map(|loop_id| self.loop_half_edges(loop_id))
+            .map(|h| self.half_edges[h].origin)
+            .collect();
+        (wall_faces, moved_vertices)
+    }
+
+    /// The part of the dry run of a cylinder wall offset's loop-contact
+    /// check ([`Object::wall_offset_meets_prepared`]) that does not depend
+    /// on the distance: the wall's cylinder and which side of the facet its
+    /// axis lies, and the loops of every face the offset reshapes (a face
+    /// with a vertex the offset moves), each vertex where it is now and
+    /// whether it moves. One scan of the object.
+    pub(crate) fn wall_touch_prep(&self, face: FaceId) -> WallTouchPrep {
+        let none = WallTouchPrep {
+            wall: None,
+            faces: Vec::new(),
+        };
+        let Some(
+            surface @ crate::topo::SurfaceRef::Cylinder {
+                axis_point,
+                axis,
+                radius,
+            },
+        ) = self.faces.get(face).and_then(|f| f.surface)
+        else {
+            return none;
+        };
+        let axis_side = self.faces[face].plane.signed_distance(axis_point);
+        if axis_side.abs() <= tol::POINT_MERGE {
+            return none;
+        }
+        let sign = if axis_side < 0.0 { 1.0 } else { -1.0 };
+        let (_, moved) = self.cylinder_wall_vertices(&surface);
+        let faces = self
+            .faces
+            .keys()
+            .map(|fid| face_loop_rings(self, fid, &moved, |v| self.vertices[v].position))
+            .filter(|rings| rings.iter().flatten().any(|x| x.2))
+            .collect();
+        WallTouchPrep {
+            wall: Some((axis_point, axis, radius, sign)),
+            faces,
+        }
+    }
+
+    /// Whether offsetting the cylinder wall `prep` was made for by
+    /// `distance` would bring two loops of a reshaped face into contact at
+    /// a point they do not share ([`rings_touch_apart`]), the refusal
+    /// [`Object::push_pull`] answers `NonManifoldResult` for. A read-only
+    /// dry run of that one check, for
+    /// [`Document::push_pull_check`](crate::Document::push_pull_check): it
+    /// moves no vertex, and computes each moved position exactly as the
+    /// offset does. `false` for a face that is not a cylinder wall, and for
+    /// an offset the push refuses earlier for another reason (a facet
+    /// through the axis, a vanishing radius).
+    pub(crate) fn wall_offset_meets_prepared(&self, distance: f64, prep: &WallTouchPrep) -> bool {
+        let Some((axis_point, axis, radius, sign)) = prep.wall else {
+            return false;
+        };
+        let new_radius = radius + sign * distance;
+        if !new_radius.is_finite() || new_radius <= tol::POINT_MERGE {
+            return false;
+        }
+        let scale = new_radius / radius;
+        prep.faces.iter().any(|rings| {
+            let at: Vec<LoopRing> = rings
+                .iter()
+                .map(|ring| {
+                    ring.iter()
+                        .map(|&(v, p, m)| {
+                            let p = if m {
+                                radial_offset(p, axis_point, axis, scale)
+                            } else {
+                                p
+                            };
+                            (v, p, m)
+                        })
+                        .collect()
+                })
+                .collect();
+            rings_touch_apart(&at)
+        })
+    }
+
     /// The whole-wall half of [`Object::push_pull`]
     /// (the true-curves design §4.6): radially offsets the logical
     /// cylinder wall `face` belongs to, changing its radius by `distance`
@@ -4288,39 +4433,14 @@ impl Object {
             return Err(PushPullError::RadiusVanishes);
         }
 
-        // The logical wall: every face claiming the same cylinder (slot
-        // order — deterministic). Disconnected claimants (stacked bands of
-        // one drilled cylinder, boolean fragments) move together: they all
-        // assert the same surface, and moving only some would leave the rest
-        // claiming a radius their neighbors no longer share.
-        let wall_faces: Vec<FaceId> = self
-            .faces
-            .iter()
-            .filter(|(_, f)| f.surface.as_ref().is_some_and(|s| s.same_surface(&surface)))
-            .map(|(fid, _)| fid)
-            .collect();
-
-        // Every vertex on any wall face moves.
-        let moved_vertices: std::collections::BTreeSet<VertexId> = wall_faces
-            .iter()
-            .flat_map(|&fid| {
-                let f = &self.faces[fid];
-                std::iter::once(f.outer_loop)
-                    .chain(f.inner_loops.iter().copied())
-                    .collect::<Vec<_>>()
-            })
-            .flat_map(|loop_id| self.loop_half_edges(loop_id))
-            .map(|h| self.half_edges[h].origin)
-            .collect();
+        let (wall_faces, moved_vertices) = self.cylinder_wall_vertices(&surface);
 
         // Clone-mutate-validate-swap (strong guarantee).
         let mut obj = self.clone();
         let scale = new_radius / radius;
         for &vid in &moved_vertices {
             let p = obj.vertices[vid].position;
-            let axial = axis * (p - axis_point).dot(axis);
-            let foot = axis_point + axial;
-            obj.vertices[vid].position = foot + (p - foot) * scale;
+            obj.vertices[vid].position = radial_offset(p, axis_point, axis, scale);
         }
 
         // Every face touching a moved vertex is reshaped: re-fit its plane
@@ -7580,37 +7700,87 @@ impl Object {
     /// the whole logical wall, the true-curves design §4.6, and deep pushes
     /// refuse there with a typed error).
     pub fn push_pull_overshoots(&self, face: FaceId, distance: f64) -> bool {
+        self.push_pull_overshoots_prepared(
+            face,
+            distance,
+            &self.overshoot_prep(face, distance >= 0.0),
+        )
+    }
+
+    /// The parts of [`Object::push_pull_overshoots`] that do not depend on
+    /// the distance, for `face` and one direction (`pull`: a distance of at
+    /// least zero): whether it is a cylinder wall, whether its ring is
+    /// pinned, what the in-place translation test needs, and the nearer of
+    /// the two walls on that side. Each is a scan of the object; with this
+    /// in hand a further distance of the same sign costs only the
+    /// translation test. Taken in the original order, so a cylinder wall
+    /// or a pinned ring skips the rest.
+    pub(crate) fn overshoot_prep(&self, face: FaceId, pull: bool) -> OvershootPrep {
         if self
             .faces
             .get(face)
             .is_some_and(|f| matches!(f.surface, Some(crate::topo::SurfaceRef::Cylinder { .. })))
         {
-            return false;
+            return OvershootPrep {
+                cylinder: true,
+                pinned: false,
+                flat: None,
+                depth: None,
+            };
         }
         if self.moved_ring_is_pinned(face) {
-            return true;
+            return OvershootPrep {
+                cylinder: false,
+                pinned: true,
+                flat: None,
+                depth: None,
+            };
         }
-        if self.flat_translation_folds(face, distance) {
-            return true;
-        }
-        let (opposing, blocking, reach) = if distance >= 0.0 {
+        let (opposing, blocking) = if pull {
             (
                 self.facing_wall_depth(face),
                 self.engulfing_wall_depth(face),
-                distance,
             )
         } else {
             (
                 self.opposing_wall_depth(face),
                 self.blocking_wall_depth(face),
-                -distance,
             )
         };
         let depth = match (opposing, blocking) {
-            (Some(a), Some(b)) => a.min(b),
-            (Some(a), None) | (None, Some(a)) => a,
-            (None, None) => return false,
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
         };
+        OvershootPrep {
+            cylinder: false,
+            pinned: false,
+            flat: self.flat_translation_prep(face),
+            depth,
+        }
+    }
+
+    /// [`Object::push_pull_overshoots`] of `face` by `distance` from its
+    /// [`Object::overshoot_prep`] for the sign of `distance`.
+    pub(crate) fn push_pull_overshoots_prepared(
+        &self,
+        face: FaceId,
+        distance: f64,
+        prep: &OvershootPrep,
+    ) -> bool {
+        if prep.cylinder {
+            return false;
+        }
+        if prep.pinned {
+            return true;
+        }
+        if self.flat_translation_folds_prepared(face, distance, prep.flat.as_ref()) {
+            return true;
+        }
+        let Some(depth) = prep.depth else {
+            return false;
+        };
+        let reach = if distance >= 0.0 { distance } else { -distance };
         reach >= depth - tol::POINT_MERGE
     }
 
@@ -7645,40 +7815,32 @@ impl Object {
         Some(kinds)
     }
 
-    /// Whether [`Object::push_pull`] of `face` by `distance` would take the
-    /// pure-translate path (every boundary edge transverse, no step to
-    /// collapse) and that translation would fold a neighbor
+    /// What [`Object::push_pull_overshoots`] needs, independent of the
+    /// distance, to tell whether [`Object::push_pull`] of the face would
+    /// take the pure-translate path (every boundary edge transverse, no
+    /// step to collapse) and that translation would fold a neighbor
     /// ([`Object::translation_folds_a_neighbor`]) — the push its
-    /// obstruction guard refuses. `false` for anything the flat path would
-    /// not translate in place.
-    fn flat_translation_folds(&self, face: FaceId, distance: f64) -> bool {
-        if self.watertight != WatertightState::Watertight
-            || !distance.is_finite()
-            || distance.abs() < tol::POINT_MERGE
-        {
-            return false;
+    /// obstruction guard refuses. `None` when no distance takes that path
+    /// (not a solid, a stale or curved face, a boundary edge that is not
+    /// transverse), else the face's boundary, its edge kinds, its ring and
+    /// the faces a translation of the ring reshapes in their planes.
+    fn flat_translation_prep(&self, face: FaceId) -> Option<FlatTranslationPrep> {
+        if self.watertight != WatertightState::Watertight {
+            return None;
         }
-        let Some(f) = self.faces.get(face) else {
-            return false;
-        };
+        let f = self.faces.get(face)?;
         if f.surface.is_some() {
-            return false;
+            return None;
         }
         let boundary_loops: Vec<LoopId> = std::iter::once(f.outer_loop)
             .chain(f.inner_loops.iter().copied())
             .collect();
-        let Some(edge_kinds) = self.boundary_edge_kinds(face, &boundary_loops) else {
-            return false;
-        };
+        let edge_kinds = self.boundary_edge_kinds(face, &boundary_loops)?;
         if edge_kinds
             .values()
             .any(|k| !matches!(k, BoundaryEdgeKind::Transverse))
         {
-            return false;
-        }
-        let sweep = f.plane.normal() * distance;
-        if !find_collapse_plans(self, face, &boundary_loops, &edge_kinds, sweep).is_empty() {
-            return false;
+            return None;
         }
         let mut moved: std::collections::BTreeSet<VertexId> = std::collections::BTreeSet::new();
         for &loop_id in &boundary_loops {
@@ -7687,7 +7849,36 @@ impl Object {
             }
         }
         let reshaped = self.faces_reshaped_in_plane(face, &moved);
-        self.translation_folds_a_neighbor(&moved, sweep, &reshaped)
+        Some(FlatTranslationPrep {
+            boundary_loops,
+            edge_kinds,
+            moved,
+            reshaped,
+        })
+    }
+
+    /// Whether the push by `distance` folds a neighbor, from the face's
+    /// [`Object::flat_translation_prep`]: the distance-dependent part.
+    /// `false` for anything the flat path would not translate in place.
+    fn flat_translation_folds_prepared(
+        &self,
+        face: FaceId,
+        distance: f64,
+        prep: Option<&FlatTranslationPrep>,
+    ) -> bool {
+        if !distance.is_finite() || distance.abs() < tol::POINT_MERGE {
+            return false;
+        }
+        let Some(prep) = prep else {
+            return false;
+        };
+        let sweep = self.faces[face].plane.normal() * distance;
+        if !find_collapse_plans(self, face, &prep.boundary_loops, &prep.edge_kinds, sweep)
+            .is_empty()
+        {
+            return false;
+        }
+        self.translation_folds_a_neighbor(&prep.moved, sweep, &prep.reshaped)
     }
 
     /// The faces an in-place translation of `face`'s ring (`moved`, along
@@ -8177,20 +8368,35 @@ impl Object {
         distance: f64,
         tidy: &mut BooleanTidy,
     ) -> Result<Object, PushPullError> {
+        self.push_through_with_cause(face, distance, tidy)
+            .map_err(|(e, _)| e)
+    }
+
+    /// [`Object::push_through_reported`], keeping with a refusal the
+    /// boolean's own error when the boolean is what refused (`None` for a
+    /// gate, a profile or tool that could not be built, or the validation
+    /// backstop after a boolean that succeeded).
+    pub(crate) fn push_through_with_cause(
+        &self,
+        face: FaceId,
+        distance: f64,
+        tidy: &mut BooleanTidy,
+    ) -> Result<Object, (PushPullError, Option<BooleanError>)> {
+        let plain = |e: PushPullError| (e, None);
         if self.watertight != WatertightState::Watertight {
-            return Err(PushPullError::ObjectNotSolid);
+            return Err(plain(PushPullError::ObjectNotSolid));
         }
         if !self.faces.contains_key(face) {
-            return Err(PushPullError::UnknownFace);
+            return Err(plain(PushPullError::UnknownFace));
         }
         if !distance.is_finite() || distance.abs() < tol::POINT_MERGE {
-            return Err(PushPullError::DistanceTooSmall);
+            return Err(plain(PushPullError::DistanceTooSmall));
         }
         let profile = self
             .profile_from_face(face)
-            .ok_or(PushPullError::NonManifoldResult)?;
+            .ok_or(plain(PushPullError::NonManifoldResult))?;
         let tool = Object::from_extrusion(&profile, distance)
-            .map_err(|_| PushPullError::NonManifoldResult)?;
+            .map_err(|_| plain(PushPullError::NonManifoldResult))?;
         let op = if distance < 0.0 {
             BooleanOp::Subtract
         } else {
@@ -8217,17 +8423,141 @@ impl Object {
                 // Always-on backstop.
                 result
                     .validate()
-                    .map_err(|_| PushPullError::NonManifoldResult)?;
+                    .map_err(|_| plain(PushPullError::NonManifoldResult))?;
                 tidy.absorb(&merged, &Transform::IDENTITY);
                 Ok(result)
             }
-            Err(BooleanError::EmptyResult) => Err(PushPullError::WouldVanish),
+            Err(e @ BooleanError::EmptyResult) => Err((PushPullError::WouldVanish, Some(e))),
             // The tool is swept from a face of this solid, so it can remove
             // nothing only when the sweep had no depth: a vanishing distance,
             // not damaged geometry.
-            Err(BooleanError::NothingRemoved) => Err(PushPullError::DistanceTooSmall),
-            Err(_) => Err(PushPullError::NonManifoldResult),
+            Err(e @ BooleanError::NothingRemoved) => {
+                Err((PushPullError::DistanceTooSmall, Some(e)))
+            }
+            Err(e) => Err((PushPullError::NonManifoldResult, Some(e))),
         }
+    }
+
+    /// Whether a push of `face` by `distance` into the solid would lay one
+    /// of its new walls along an existing wall line: some edge of the object
+    /// runs straight along the direction of travel ON the sweep line of a
+    /// vertex of the face's boundary, inside the swept depth, and neither of
+    /// the two faces meeting at that edge shares an edge with `face`. That
+    /// is a wall of another hole (or an outside corner) the face touches at a
+    /// point, seen from the face itself or met further along (a pocket cut
+    /// from the far side): the new tunnel wall would share that line with
+    /// it, one edge between four faces. The faces beside `face` are left
+    /// out, so the ordinary corner edges of a prism are not a witness.
+    /// Read only; `false` for a pull, a stale face or no such edge.
+    /// [`Document::push_pull_check`](crate::Document::push_pull_check)
+    /// asks it through a memo of the scan; this uncached form is the
+    /// reference the specs call.
+    #[cfg(test)]
+    pub(crate) fn push_sweep_meets_wall_line(&self, face: FaceId, distance: f64) -> bool {
+        if distance.is_nan() || distance >= 0.0 {
+            return false;
+        }
+        Self::wall_line_within(self.push_sweep_wall_line_start(face), distance)
+    }
+
+    /// `Object::push_sweep_meets_wall_line` from a face's
+    /// [`Object::push_sweep_wall_line_start`]: the depth-dependent part of
+    /// the test, O(1). A witness `(edge, vertex)` overlaps the swept depth
+    /// `reach` when `min(hi, reach) - l > POINT_MERGE` with `l` its start
+    /// (its low end clamped to the face's plane); that is `hi - l` and
+    /// `reach - l` both over the tolerance, and the second only gets
+    /// easier as `l` falls, so the smallest start decides it exactly.
+    pub(crate) fn wall_line_within(start: Option<f64>, distance: f64) -> bool {
+        if distance.is_nan() || distance >= 0.0 {
+            return false;
+        }
+        let reach = -distance;
+        start.is_some_and(|l| reach - l > tol::POINT_MERGE)
+    }
+
+    /// The part of `Object::push_sweep_meets_wall_line` that does not
+    /// depend on how deep the push goes: over every witness (an edge along
+    /// the direction of travel, on the sweep line of a boundary vertex of
+    /// `face`, away from the faces beside it) whose span reaches more than
+    /// a point past the face's plane, the smallest depth at which that
+    /// span starts (its low end, clamped to the plane). `None` for a stale
+    /// face or no witness. A scan of every edge: what a drag remembers.
+    pub(crate) fn push_sweep_wall_line_start(&self, face: FaceId) -> Option<f64> {
+        let f = self.faces.get(face)?;
+        let travel = -f.plane.normal();
+        let loops: Vec<LoopId> = std::iter::once(f.outer_loop)
+            .chain(f.inner_loops.iter().copied())
+            .collect();
+        let mut ring: Vec<Point3> = Vec::new();
+        let mut beside: std::collections::BTreeSet<FaceId> = std::collections::BTreeSet::new();
+        beside.insert(face);
+        for &l in &loops {
+            for h in self.loop_half_edges(l) {
+                let he = &self.half_edges[h];
+                ring.push(self.vertices[he.origin].position);
+                if let Some(t) = he.twin {
+                    beside.insert(self.loops[self.half_edges[t].loop_id].face);
+                }
+            }
+        }
+        let lateral = |p: Point3, q: Point3| {
+            let d = q - p;
+            (d - travel * d.dot(travel)).length()
+        };
+        let mut start: Option<f64> = None;
+        for e in self.edges.values() {
+            let he = &self.half_edges[e.half_edge];
+            let near = self.loops[he.loop_id].face;
+            let far = e
+                .twin_half_edge
+                .map(|t| self.loops[self.half_edges[t].loop_id].face);
+            if beside.contains(&near) || far.is_some_and(|g| beside.contains(&g)) {
+                continue;
+            }
+            let a = self.vertices[he.origin].position;
+            let b = self.vertices[self.half_edges[he.next].origin].position;
+            let d = b - a;
+            let along = d.dot(travel).abs();
+            if along <= tol::POINT_MERGE || (d - travel * d.dot(travel)).length() > tol::POINT_MERGE
+            {
+                continue;
+            }
+            for &p in &ring {
+                if lateral(p, a) > tol::POINT_MERGE {
+                    continue;
+                }
+                // The edge's span along the sweep, from the face's plane:
+                // it counts when it reaches more than a point past the
+                // plane, from where it starts. (`min(hi, reach)` is
+                // `reach` for a NaN `hi`, so such a span counts from 0.)
+                let (sa, sb) = ((a - p).dot(travel), (b - p).dot(travel));
+                let (lo, hi) = (sa.min(sb), sa.max(sb));
+                let l = lo.max(0.0);
+                let spans = hi.is_nan() || hi - l > tol::POINT_MERGE;
+                if spans && start.is_none_or(|s| l < s) {
+                    start = Some(l);
+                }
+            }
+        }
+        start
+    }
+
+    /// How deep a push or pull of `face` by `distance` reaches through the
+    /// whole object: the farthest any vertex lies from the face's plane in
+    /// the direction of travel (inward for a push, outward for a pull), at
+    /// least zero. A sweep that goes at least this far leaves nothing of the
+    /// object beyond its end, so every such distance of the same sign has
+    /// the same outcome. `None` for a stale face.
+    pub fn push_pull_reach(&self, face: FaceId, distance: f64) -> Option<f64> {
+        let f = self.faces.get(face)?;
+        let n = f.plane.normal();
+        let travel = if distance < 0.0 { -n } else { n };
+        Some(
+            self.vertices
+                .values()
+                .map(|v| (f.plane.signed_distance(v.position) * n.dot(travel)).max(0.0))
+                .fold(0.0, f64::max),
+        )
     }
 
     /// [`Object::push_through_reported`]'s claim pass: an unclaimed face of
@@ -10232,6 +10562,28 @@ fn cylinder_claim_holds(quad: &[Point3], plane: &Plane, surface: &crate::topo::S
         let radial = (d - axis * d.dot(axis)).length();
         (radial - radius).abs() <= tol::PLANE_DIST
     })
+}
+
+/// [`Object::wall_touch_prep`]: what the dry run of a cylinder wall
+/// offset's loop-contact check needs that does not depend on the distance.
+#[derive(Debug, Clone)]
+pub(crate) struct WallTouchPrep {
+    /// The wall's axis point, unit axis, radius, and the sign that turns a
+    /// push distance into a change of radius; `None` when the face is not
+    /// an offsettable cylinder wall.
+    wall: Option<(Point3, Vec3, f64, f64)>,
+    /// The loops of each face the offset reshapes, at the current
+    /// positions.
+    faces: Vec<Vec<LoopRing>>,
+}
+
+/// Where the radial offset of a cylinder wall (axis through `axis_point`
+/// along unit `axis`, radius scaled by `scale`) takes `p`: the same scale
+/// about its foot on the axis.
+fn radial_offset(p: Point3, axis_point: Point3, axis: Vec3, scale: f64) -> Point3 {
+    let axial = axis * (p - axis_point).dot(axis);
+    let foot = axis_point + axial;
+    foot + (p - foot) * scale
 }
 
 /// One loop of a face as its vertices in order, each with the position it

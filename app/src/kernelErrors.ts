@@ -229,6 +229,8 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
   RadiusVanishes: msg`Pushing that far would shrink the curved wall to nothing. Push a shorter distance.`,
   WallNeighborNonPlanar:
     msg`Moving this face would bend a face that touches it out of flat, so it was refused. Adjust or simplify the touching faces first.`,
+  TouchingHolesThrough:
+    msg`Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness.`,
 
   // -------------------------------------------------------- follow me
   EmptyPath: msg`Follow Me needs a path. Select or click the line, curve, or face edge to follow.`,
@@ -608,6 +610,41 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
 }
 
 /**
+ * Copy for one case of a code whose family is wider than the case, keyed
+ * `Code/case`: the wasm-api verdict names the code and carries the case's
+ * English sentence (from `refusal_copy.gen.rs`, generated from this table
+ * too), which picks the copy here. `source` is that sentence, the
+ * descriptor's own English.
+ */
+const DETAILS: Record<string, { source: string; copy: MessageDescriptor }> = {
+  // A blind push that would leave a sliver joined to the solid only along
+  // lines (`Document::push_pull_check`, the `non_manifold_result` row).
+  'NonManifoldResult/sliver': {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- the English sentence the verdict carries, matched to pick the copy below
+    source: 'Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them.',
+    copy: msg`Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them.`,
+  },
+}
+
+/** The `Code/case` keys of the case copy, for `refusal_copy.gen.rs`. */
+export function detailCopyKeys(): string[] {
+  return Object.keys(DETAILS)
+}
+
+/** The English sentence a `Code/case` key stands for, as the API carries it. */
+export function detailCopySource(key: string): string | undefined {
+  return DETAILS[key]?.source
+}
+
+/** The case copy for `code` whose sentence is `rawMsg`, else null. */
+function detailMessage(code: string, rawMsg: string): string | null {
+  for (const [key, { source, copy }] of Object.entries(DETAILS)) {
+    if (key.startsWith(`${code}/`) && source === rawMsg) return i18n._(copy)
+  }
+  return null
+}
+
+/**
  * Parse a `"CODE: message"` thrown error string, returning the code prefix.
  * Returns null if the format doesn't match.
  */
@@ -645,6 +682,8 @@ export function kernelErrorMessage(code: string, rawMsg: string): string {
   }
   const versioned = versionedMessage(code, rawMsg)
   if (versioned !== null) return versioned
+  const detail = detailMessage(code, rawMsg)
+  if (detail !== null) return detail
   const described = DESCRIPTIONS[code]
   if (described !== undefined) return i18n._(described)
   return t`Hew couldn't complete that (${code}: ${rawMsg}). If this keeps happening, use Report Bug.`

@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as THREE from 'three'
 import { PushPullTool } from './PushPullTool'
+import { cueColors } from './FollowMeTool'
 import type { Snap } from './types'
 import { setLengthUnit, getLengthUnit, setPrecision, DEFAULT_PRECISION } from '../settings/units'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -2536,4 +2537,234 @@ describeEndedWindow({
       },
     }
   },
+})
+
+describe('PushPullTool — a through push the kernel says cannot be built is blocked before the click', () => {
+  // Oracle for design A (touching holes): the kernel's dry run
+  // `push_pull_verdict(object, face, distance)` answers per DISTANCE. The
+  // drag asks it on every move (and a typed distance asks before Enter);
+  // idle hover never asks, because a face-level red would block the pockets
+  // and pulls of the same face that work.
+  const REASON =
+    "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness."
+  const SQUARE = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0])
+  const THICKNESS = 1
+
+  const blockedVerdict = () => ({
+    blocked: () => true,
+    code: () => 'TouchingHolesThrough',
+    reason: () => REASON,
+    free: vi.fn(),
+  })
+  const okVerdict = () => ({
+    blocked: () => false,
+    code: () => undefined,
+    reason: () => undefined,
+    free: vi.fn(),
+  })
+
+  function setup(opts: { instance?: bigint; verdict?: (d: number) => unknown } = {}) {
+    const scene = makeWasmScene({ facePick: makeFacePick(3n, 4n, opts.instance) })
+    ;(scene.face_boundary as ReturnType<typeof vi.fn>).mockReturnValue(SQUARE)
+    const verdict = vi.fn((_o: bigint, _f: bigint, d: number) =>
+      opts.verdict !== undefined ? opts.verdict(d) : d <= -THICKNESS ? blockedVerdict() : okVerdict(),
+    )
+    ;(scene as unknown as Record<string, unknown>).push_pull_verdict = verdict
+    const made = makeTool(scene)
+    if (opts.instance !== undefined) {
+      made.tool.setEditContext({ kind: 'instance', id: opts.instance, component: 5n })
+      made.tool.setFaceEligibility((_object, instance) => instance === opts.instance)
+    }
+    return { scene, verdict, ...made }
+  }
+
+  const start = (tool: PushPullTool) =>
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+  const at = (z: number) => makeSnap({ x: 0, y: 0, z, kind: 'endpoint' })
+  const move = (tool: PushPullTool, z: number) => tool.onPointerMove(at(z), RAY)
+  const click = (tool: PushPullTool, z: number) => tool.onPointerDown(at(z), RAY)
+  const type = (tool: PushPullTool, buf: string) => {
+    for (const ch of buf) tool.onKey({ key: ch } as KeyboardEvent)
+  }
+  const ghostMeshColors = (preview: THREE.Group): number[] => {
+    const colors: number[] = []
+    preview.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh === true) {
+        colors.push(((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.getHex())
+      }
+    })
+    return colors
+  }
+  const nothingCommitted = (s: ReturnType<typeof setup>) => {
+    expect(s.scene.push_pull).not.toHaveBeenCalled()
+    expect(s.scene.push_pull_in_component).not.toHaveBeenCalled()
+    expect(s.scene.extrude_face_as_new_object).not.toHaveBeenCalled()
+    expect(s.onCommit).not.toHaveBeenCalled()
+    expect(s.onToast).not.toHaveBeenCalled()
+  }
+
+  it('dragging to the far side asks the kernel with the current distance and turns the ghost the blocked color', () => {
+    const s = setup()
+    start(s.tool)
+    move(s.tool, -1)
+    expect(s.verdict).toHaveBeenLastCalledWith(3n, 4n, expect.closeTo(-1, 6))
+    const colors = ghostMeshColors(s.preview)
+    expect(colors.length).toBeGreaterThan(0)
+    expect(colors.every((c) => c === cueColors().blocked)).toBe(true)
+  })
+
+  it('says why in words, not only in color: the status hint and the cursor hint carry the reason', () => {
+    const s = setup()
+    start(s.tool)
+    move(s.tool, -1)
+    expect(s.tool.statusHint()).toBe(REASON)
+    expect(s.tool.hoverHint()).toBe(REASON)
+  })
+
+  it('the click at a blocked depth commits nothing: no push, no toast, no history entry', () => {
+    const s = setup()
+    start(s.tool)
+    move(s.tool, -1)
+    click(s.tool, -1)
+    nothingCommitted(s)
+  })
+
+  it('a blocked depth also blocks the release of a click-drag', () => {
+    const s = setup()
+    start(s.tool)
+    move(s.tool, -1.2)
+    click(s.tool, -1.2)
+    nothingCommitted(s)
+  })
+
+  it('a pocket stays unblocked: the ghost keeps the cut color, no reason is shown, the click commits as today', () => {
+    const s = setup()
+    start(s.tool)
+    move(s.tool, -0.5)
+    expect(ghostMeshColors(s.preview).every((c) => c !== cueColors().blocked)).toBe(true)
+    expect(s.tool.statusHint()).not.toBe(REASON)
+    expect(s.tool.hoverHint()).toBeNull()
+    click(s.tool, -0.5)
+    expect(s.scene.push_pull).toHaveBeenCalledTimes(1)
+    expect((s.scene.push_pull as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBeCloseTo(-0.5)
+    expect(s.onToast).not.toHaveBeenCalled()
+  })
+
+  it('a pull stays unblocked and commits', () => {
+    for (const z of [0.25, 0.5]) {
+      const s = setup()
+      start(s.tool)
+      move(s.tool, z)
+      expect(ghostMeshColors(s.preview).every((c) => c !== cueColors().blocked)).toBe(true)
+      click(s.tool, z)
+      expect(s.scene.push_pull).toHaveBeenCalledTimes(1)
+      expect((s.scene.push_pull as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBeCloseTo(z)
+    }
+  })
+
+  it('the state follows the distance: back from the far side to a pocket unblocks and commits the pocket', () => {
+    const s = setup()
+    start(s.tool)
+    move(s.tool, -1)
+    expect(s.tool.statusHint()).toBe(REASON)
+    move(s.tool, -0.5)
+    expect(s.tool.statusHint()).not.toBe(REASON)
+    expect(ghostMeshColors(s.preview).every((c) => c !== cueColors().blocked)).toBe(true)
+    click(s.tool, -0.5)
+    expect(s.scene.push_pull).toHaveBeenCalledTimes(1)
+    expect((s.scene.push_pull as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBeCloseTo(-0.5)
+  })
+
+  it('a typed through distance shows the blocked state BEFORE Enter, and Enter does nothing', () => {
+    const s = setup()
+    start(s.tool)
+    type(s.tool, '-1')
+    expect(s.verdict).toHaveBeenLastCalledWith(3n, 4n, expect.closeTo(-1, 6))
+    expect(s.tool.statusHint()).toBe(REASON)
+    s.tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    nothingCommitted(s)
+  })
+
+  it('a typed pocket depth is not blocked and Enter commits it', () => {
+    const s = setup()
+    start(s.tool)
+    type(s.tool, '-0.5')
+    expect(s.tool.statusHint()).not.toBe(REASON)
+    s.tool.onKey({ key: 'Enter' } as KeyboardEvent)
+    expect(s.scene.push_pull).toHaveBeenCalledTimes(1)
+    expect((s.scene.push_pull as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBeCloseTo(-0.5)
+  })
+
+  it('editing a typed distance re-asks: -1 blocked, then Backspace to -0.5 is fine', () => {
+    const s = setup()
+    start(s.tool)
+    type(s.tool, '-1')
+    expect(s.tool.statusHint()).toBe(REASON)
+    s.tool.onKey({ key: 'Backspace' } as KeyboardEvent)
+    type(s.tool, '0.5')
+    expect(s.tool.statusHint()).not.toBe(REASON)
+  })
+
+  it('idle hover never asks the kernel: a face-level red would block the pockets that work', () => {
+    const s = setup()
+    s.tool.onPointerMove(makeSnap({ x: 0, y: 0, z: 0, kind: 'on-face' }), RAY)
+    s.tool.onPointerMove(makeSnap({ x: 0.1, y: 0, z: 0, kind: 'on-face' }), RAY)
+    expect(s.verdict).not.toHaveBeenCalled()
+    expect(s.tool.hoverFace()).not.toBeNull()
+    expect(s.tool.hoverHint()).toBeNull()
+  })
+
+  it('a verdict that cannot be had (stale handle, throw) never blocks a click', () => {
+    const s = setup({ verdict: () => { throw new Error('UnknownFace: stale') } })
+    start(s.tool)
+    move(s.tool, -1)
+    expect(s.tool.statusHint()).not.toBe(REASON)
+    click(s.tool, -1)
+    expect(s.scene.push_pull).toHaveBeenCalledTimes(1)
+  })
+
+  it('extrude-as-new is never blocked: a new coincident object is no boolean through the wall', () => {
+    const s = setup()
+    s.tool.toggleExtrudeAsNew()
+    start(s.tool)
+    move(s.tool, -1)
+    expect(s.tool.statusHint()).not.toBe(REASON)
+    expect(ghostMeshColors(s.preview).every((c) => c !== cueColors().blocked)).toBe(true)
+    click(s.tool, -1)
+    expect(s.scene.extrude_face_as_new_object).toHaveBeenCalledTimes(1)
+  })
+
+  it('a sketch region (a new object) is never asked about', () => {
+    const scene = makeWasmScene({ regionPick: makeRegionPick(50n, 51n) })
+    ;(scene.region_boundary as ReturnType<typeof vi.fn>).mockReturnValue(SQUARE)
+    const verdict = vi.fn(() => blockedVerdict())
+    ;(scene as unknown as Record<string, unknown>).push_pull_verdict = verdict
+    const { tool } = makeTool(scene)
+    start(tool)
+    move(tool, -1)
+    click(tool, -1)
+    expect(verdict).not.toHaveBeenCalled()
+    expect(scene.extrude_region).toHaveBeenCalledTimes(1)
+  })
+
+  it('inside a component edit the same drag is blocked the same way and nothing is committed', () => {
+    const s = setup({ instance: 42n })
+    start(s.tool)
+    move(s.tool, -1)
+    expect(s.verdict).toHaveBeenLastCalledWith(3n, 4n, expect.closeTo(-1, 6))
+    expect(s.tool.statusHint()).toBe(REASON)
+    click(s.tool, -1)
+    nothingCommitted(s)
+  })
+
+  it('a new drag starts unblocked, before the pointer moves', () => {
+    const s = setup()
+    start(s.tool)
+    move(s.tool, -1)
+    expect(s.tool.statusHint()).toBe(REASON)
+    s.tool.onKey({ key: 'Escape' } as KeyboardEvent)
+    start(s.tool)
+    expect(s.tool.statusHint()).not.toBe(REASON)
+    expect(s.tool.hoverHint()).toBeNull()
+  })
 })

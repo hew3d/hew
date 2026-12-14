@@ -26,7 +26,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { describe, it, expect } from 'vitest'
-import { describedErrorCodes, kernelErrorMessage } from './kernelErrors'
+import { describedErrorCodes, detailCopyKeys, detailCopySource, kernelErrorMessage } from './kernelErrors'
 import { requiresPreview } from './test/requiresPreview'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -58,6 +58,8 @@ function rustEscape(s: string): string {
 const SINCE_SENTINEL = '987.654'
 
 function generatedText(code: string): string {
+  const source = detailCopySource(code)
+  if (source !== undefined) return kernelErrorMessage(code.slice(0, code.indexOf('/')), source)
   if (code === 'NewerNode' || code === 'NewerNodeViaSharedShape') {
     return kernelErrorMessage(code, `needs Hew ${SINCE_SENTINEL}.0`).replace(SINCE_SENTINEL, '{since}')
   }
@@ -74,7 +76,7 @@ function generate(): string {
   lines.push('/// `Display` text for those.')
   lines.push('pub fn ui_copy(code: &str) -> Option<&\'static str> {')
   lines.push('    Some(match code {')
-  for (const code of describedErrorCodes()) {
+  for (const code of [...describedErrorCodes(), ...detailCopyKeys()]) {
     const text = generatedText(code)
     lines.push(`        "${code}" => "${rustEscape(text)}",`)
   }

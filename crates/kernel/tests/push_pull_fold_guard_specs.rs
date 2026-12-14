@@ -585,7 +585,7 @@ proptest! {
     /// imprinted triangles on a side face and, sometimes, an imprinted
     /// diagonal from a corner of a top: whenever `push_pull_overshoots` is
     /// false, the flat path does not refuse `NonManifoldResult` (the fold
-    /// guard and `flat_translation_folds` agree), and when it pushes, the
+    /// guard and the overshoot test agree), and when it pushes, the
     /// result validates, its volume is `before + area * distance`, and
     /// every face outline is simple and faces as it did.
     #[test]

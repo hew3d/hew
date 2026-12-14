@@ -359,3 +359,12 @@ describe('refusals that name a release (future-proof-files D23, D24)', () => {
     expect(kernelErrorMessage('NewerNode', '')).toBe('This needs a newer Hew to change. Update Hew to edit it.')
   })
 })
+
+describe('TouchingHolesThrough copy', () => {
+  it("is the ledger's sentence, whatever detail the kernel adds", () => {
+    const sentence =
+      "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness."
+    expect(kernelErrorMessage('TouchingHolesThrough', '')).toBe(sentence)
+    expect(kernelErrorMessage('TouchingHolesThrough', 'raw detail')).toBe(sentence)
+  })
+})

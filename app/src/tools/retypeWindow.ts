@@ -208,6 +208,14 @@ export class RetypeWindow<Spec> {
     return this.hot !== null
   }
 
+  /** Open, and nothing recorded since it was (re)armed: an `apply` now
+   *  would act rather than report 'stale'. Anything judged against the
+   *  committed state (a verdict on the typed size) holds only while this
+   *  is true. */
+  get isCurrent(): boolean {
+    return this.hot !== null && this.gen() === this.hot.historyGen
+  }
+
   /** Open (or re-open) the window on geometry that just committed.
    *  `entries` is how many history steps that commit recorded (a Move or
    *  Rotate copy of mixed sketch + object sources records more than one) —

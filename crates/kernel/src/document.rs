@@ -43,6 +43,7 @@ mod history_budget;
 mod library_link;
 mod member_ops;
 mod occurrences;
+mod push_check_memo;
 pub use cells::{CellDecline, CellDeclineReason, CellOutcome, CellScope, CellSeed, OpenEdges};
 pub use clipboard::{DrawingInsert, DrawnInsert, DrawnSource};
 pub use curves::{
@@ -5515,6 +5516,12 @@ pub struct Document {
     /// [`crate::topo::ObjectStamp`]. Session-only, never serialized or
     /// hashed; a clone starts without it.
     blend_features_memo: curves::BlendFeaturesMemo,
+    /// The distance-independent scans of [`Document::push_pull_check`]
+    /// (the overshoot walls and the wall-line witnesses) per face and sign
+    /// for one object, kept against its [`crate::topo::ObjectStamp`] so a
+    /// drag's later checks skip them. Session-only, never serialized or
+    /// hashed; a clone starts without it.
+    push_check_memo: push_check_memo::PushCheckMemo,
     /// Data from a newer build that this one carries through a save
     /// (future-proof-files D14): keyed by `sid` plus one key for the
     /// document, filled at load and changed afterwards only by
@@ -19207,6 +19214,183 @@ impl Document {
             .push_through_reported(face, distance, &mut tidy)
             .map_err(|e| DocumentError::Op(KernelOpError::PushPull(e)))?;
         Ok(self.commit_push_through(object, None, result, &tidy))
+    }
+
+    /// A dry run of Push/Pull: whether pushing `face` of `object` by
+    /// `distance` would die because the push goes all the way through and
+    /// makes two holes touch along a line, or because a push short of the
+    /// far side would leave a sliver joined to the solid only along lines.
+    /// Nothing changes: no history, no
+    /// recording, no id.
+    ///
+    /// Not a guess: on the path the app's push takes for this face
+    /// (no blend at or beside it, and a distance that reaches the far side,
+    /// [`Object::push_pull_overshoots`]) it runs the real
+    /// [`Object::push_through_reported`] on the stored object, which reads
+    /// `&self` and returns a new object that is dropped. The verdict is
+    /// [`PushPullError::TouchingHolesThrough`] exactly when that push dies
+    /// [`PushPullError::NonManifoldResult`] because its boolean found a
+    /// contact it cannot build (`BooleanError::DegenerateContact`) and an
+    /// existing wall edge lies on the sweep line of a vertex of the face,
+    /// away from the faces beside it (`Object::push_sweep_meets_wall_line`):
+    /// the line two touching tunnel walls would share. The verdict for every
+    /// distance at least [`Object::push_pull_reach`] (same sign) is the
+    /// same.
+    ///
+    /// Short of the far side the push sweeps the face in place. There the
+    /// verdict is [`PushPullError::NonManifoldResult`] exactly when an
+    /// existing wall edge lies on the sweep line of a vertex of the face,
+    /// away from the faces beside it, and the real sweep, run on a copy of
+    /// the stored object, dies `NonManifoldResult`: material between the
+    /// face and a hole would stay joined to the solid only along those
+    /// lines (a sliver where the shape overlapped the hole's outline before
+    /// the hole was cut). This is the only refusal a push short of the far
+    /// side answers, besides the wall offset below; any other outcome there
+    /// is `Ok(())`.
+    ///
+    /// A cylinder wall's push offsets the whole wall. Its verdict is
+    /// [`PushPullError::NonManifoldResult`] when two loops of a face the
+    /// offset reshapes would touch at a point they do not share: a moved
+    /// rim vertex on another loop's vertex or edge, or a moved rim edge
+    /// through another loop's vertex (`Object::wall_offset_meets_prepared`),
+    /// as when a tunnel grows until its rim meets a neighboring circle's
+    /// rim or the outline around it. The offset refuses that depth. For a
+    /// wall beside a blend the push offsets the solid without the blends;
+    /// there the verdict is blocked only when that push, run on a copy,
+    /// refuses. A sub-face drawn on a wall facet extrudes in place and is
+    /// not a wall offset.
+    ///
+    /// A blocked verdict always means the real push dies. The narrowing to
+    /// this cause can miss: a through push that dies for this reason in a
+    /// way the witness does not see answers its plain
+    /// [`PushPullError::NonManifoldResult`] and is refused after the click,
+    /// as before.
+    ///
+    /// `object` may be a world object or a member of a component, named by
+    /// its own id: the push is the same either way.
+    ///
+    /// The scans behind the overshoot test and the wall-line witness (every
+    /// face or edge of the object) do not depend on the distance, so they
+    /// are remembered per face and sign of the object's current state (its
+    /// [`crate::topo::ObjectStamp`]): a drag pays them once, and any edit
+    /// of the object, an undo or a redo included, makes them run again.
+    ///
+    /// # Errors
+    /// - [`PushPullError::TouchingHolesThrough`] as above.
+    /// - [`PushPullError::NonManifoldResult`] for the sliver of a push short
+    ///   of the far side, as above.
+    /// - [`PushPullError::NonManifoldResult`] for a cylinder wall offset that
+    ///   would bring two loops of a face into contact at a point they do not
+    ///   share.
+    /// - Any other refusal of the through push, unchanged (the push's own
+    ///   message stands; it is not blocked before the click).
+    ///
+    /// `Ok(())` for any other pocket, a pull that does not reach through, a
+    /// committing through push, an unknown or hidden object, a distance
+    /// that is not finite or under [`tol::POINT_MERGE`] in size (the push
+    /// answers `DistanceTooSmall`), or a face whose push the blend routing
+    /// takes, but for the wall offset above. The real push still applies its
+    /// own gates (locks, frozen shapes, sessions).
+    ///
+    /// [`PushPullError::TouchingHolesThrough`]: crate::ops::PushPullError::TouchingHolesThrough
+    /// [`PushPullError::NonManifoldResult`]: crate::ops::PushPullError::NonManifoldResult
+    /// [`Object::push_pull_overshoots`]: crate::Object::push_pull_overshoots
+    /// [`Object::push_through_reported`]: crate::Object::push_through_reported
+    /// [`Object::push_pull_reach`]: crate::Object::push_pull_reach
+    pub fn push_pull_check(
+        &self,
+        object: ObjectId,
+        face: crate::ids::FaceId,
+        distance: f64,
+    ) -> Result<(), crate::ops::PushPullError> {
+        use crate::ops::PushPullError;
+        let Some(rec) = self.objects.get(object).filter(|r| !r.hidden) else {
+            return Ok(());
+        };
+        let obj = &rec.object;
+        if !obj.faces().contains_key(face) {
+            return Err(PushPullError::UnknownFace);
+        }
+        // Not a real move: the push answers `DistanceTooSmall` itself.
+        if !distance.is_finite() || distance.abs() < tol::POINT_MERGE {
+            return Ok(());
+        }
+        // The blend routing takes a facet, a face beside a blend, or a push
+        // that reaches one; only the plain push is judged here, but for a
+        // cylinder wall below.
+        let facet = obj.blend_of_face(face).is_some();
+        let plain = !facet
+            && !obj.face_borders_blend(face)
+            && (obj.is_flat_sub_face(face) || !obj.push_meets_blend(face, distance));
+        // A cylinder wall's push offsets the whole wall (a sub-face drawn on
+        // a facet extrudes in place, and a blend facet is resized). A depth
+        // at which two loops of a reshaped face would touch at a point they
+        // do not share is refused by the offset; the dry run of that one
+        // check moves nothing.
+        let wall = !facet
+            && !obj.is_flat_sub_face(face)
+            && matches!(
+                obj.faces()[face].surface,
+                Some(crate::topo::SurfaceRef::Cylinder { .. })
+            );
+        if wall
+            && self
+                .push_check_memo
+                .wall_offset_meets(object, obj, face, distance)
+        {
+            if plain {
+                return Err(PushPullError::NonManifoldResult);
+            }
+            // Beside a blend the push offsets the wall of the solid without
+            // the blends. The test above read the blended solid, so the
+            // real carry, run on a copy, confirms it; it runs only at a
+            // depth the test fires for.
+            if let Err(crate::blend::NeighborPushError::Push(PushPullError::NonManifoldResult)) =
+                obj.push_pull_with_blends(face, distance)
+            {
+                return Err(PushPullError::NonManifoldResult);
+            }
+        }
+        if !plain {
+            return Ok(());
+        }
+        if !self.push_check_memo.overshoots(object, obj, face, distance) {
+            // A blind push sweeps the face in place. Where an existing wall
+            // edge lies on the sweep line of one of its vertices, away from
+            // the faces beside it, the sweep can leave material between the
+            // pushed face and a hole joined to the solid only along those
+            // lines: the real sweep, run on a copy, refuses that.
+            if !self
+                .push_check_memo
+                .meets_wall_line(object, obj, face, distance)
+            {
+                return Ok(());
+            }
+            let mut copy = obj.clone();
+            let swept = if copy.is_flat_sub_face(face) {
+                copy.extrude_sub_face(face, distance)
+            } else {
+                copy.push_pull(face, distance)
+            };
+            return match swept {
+                Err(PushPullError::NonManifoldResult) => Err(PushPullError::NonManifoldResult),
+                _ => Ok(()),
+            };
+        }
+        let mut tidy = BooleanTidy::default();
+        match obj.push_through_with_cause(face, distance, &mut tidy) {
+            Ok(_) => Ok(()),
+            Err((
+                PushPullError::NonManifoldResult,
+                Some(crate::ops::BooleanError::DegenerateContact),
+            )) if self
+                .push_check_memo
+                .meets_wall_line(object, obj, face, distance) =>
+            {
+                Err(PushPullError::TouchingHolesThrough)
+            }
+            Err((e, _)) => Err(e),
+        }
     }
 
     /// [`Document::push_pull_through`] for a member of `component`.
@@ -39659,4 +39843,244 @@ fn clamp_material_world_size(mut material: Material) -> Material {
         }
     }
     material
+}
+
+#[cfg(test)]
+mod touching_cause_tests {
+    use super::*;
+    use crate::import::{ImportNode, ImportScene, MeshRecipe};
+    use crate::ops::{BooleanError, PushPullError};
+
+    fn scene() -> (Document, ObjectId, crate::ids::FaceId) {
+        let pts = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(2.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(2.0, 0.0, 1.0),
+            Point3::new(2.0, 2.0, 1.0),
+            Point3::new(0.0, 2.0, 1.0),
+            Point3::new(0.5, 0.8, 0.0),
+            Point3::new(0.9, 0.8, 0.0),
+            Point3::new(0.9, 1.2, 0.0),
+            Point3::new(0.5, 1.2, 0.0),
+            Point3::new(0.5, 0.8, 0.5),
+            Point3::new(0.9, 0.8, 0.5),
+            Point3::new(0.9, 1.2, 0.5),
+            Point3::new(0.5, 1.2, 0.5),
+        ];
+        let faces = vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+            vec![12, 15, 14, 13],
+            vec![8, 12, 13, 9],
+            vec![9, 13, 14, 10],
+            vec![10, 14, 15, 11],
+            vec![11, 15, 12, 8],
+        ];
+        let holes = vec![vec![8, 9, 10, 11]];
+        let count = faces.len();
+        let mut face_holes = vec![vec![]; count];
+        face_holes[0] = holes;
+        let mesh = MeshRecipe {
+            name: "pocketed box".into(),
+            positions: pts,
+            faces,
+            face_materials: vec![crate::serialize::NO_MATERIAL; count],
+            face_uv_frames: vec![None; count],
+            face_holes,
+            base_material: crate::serialize::NO_MATERIAL,
+            tags: vec![],
+            extra: Default::default(),
+        };
+        let scene = ImportScene {
+            materials: vec![],
+            defs: vec![],
+            roots: vec![ImportNode::Mesh(mesh)],
+            guides: vec![],
+            tags: vec![],
+            camera: None,
+            scenes: vec![],
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        };
+        let mut doc = Document::new();
+        doc.ingest(scene, vec![])
+            .expect("the pocketed box is taken in");
+        let id = doc.visible_object_ids()[0];
+        let top = doc
+            .object(id)
+            .expect("object")
+            .faces()
+            .iter()
+            .find(|(_, f)| f.plane.normal().z > 0.9)
+            .map(|(k, f)| (k, f.plane))
+            .expect("the top face");
+        // A square on the top whose corner (0.9, 1.2) is the pocket's rim corner.
+        let sq = [
+            Point3::new(0.9, 1.2, 1.0),
+            Point3::new(1.3, 1.2, 1.0),
+            Point3::new(1.3, 1.6, 1.0),
+            Point3::new(0.9, 1.6, 1.0),
+        ];
+        doc.draft(top.1, None, &[id], "Draw", |w| {
+            for k in 0..4 {
+                w.add_segment(sq[k], sq[(k + 1) % 4])?;
+            }
+            Ok(())
+        })
+        .expect("the square draws");
+        let centre = Point3::new(1.1, 1.4, 1.0);
+        let obj = doc.object(id).expect("object");
+        let face = obj
+            .faces()
+            .iter()
+            .find(|(f, fc)| fc.plane.normal().z > 0.9 && obj.face_contains_point(*f, centre))
+            .map(|(f, _)| f)
+            .expect("the drawn square's face");
+        (doc, id, face)
+    }
+
+    /// `(error, cause, witness)` of the real through push and the dry run's
+    /// answer, on `doc`'s object.
+    #[allow(clippy::type_complexity)]
+    fn read(
+        doc: &Document,
+        id: ObjectId,
+        face: crate::ids::FaceId,
+        d: f64,
+    ) -> (
+        Option<(crate::ops::PushPullError, Option<BooleanError>)>,
+        bool,
+        Result<(), crate::ops::PushPullError>,
+    ) {
+        let obj = &doc.objects[id].object;
+        let mut tidy = BooleanTidy::default();
+        let died = obj.push_through_with_cause(face, d, &mut tidy).err();
+        (
+            died,
+            obj.push_sweep_meets_wall_line(face, d),
+            doc.push_pull_check(id, face, d),
+        )
+    }
+
+    /// A second verdict at another depth of the same face and sign is served
+    /// from the memory (no scan runs); an edit between makes the scans run
+    /// again.
+    #[test]
+    fn a_second_depth_of_one_face_and_sign_is_a_hit_and_an_edit_a_miss() {
+        let (mut doc, id, face) = scene();
+        let c0 = push_check_memo::scans_run();
+        let _ = doc.push_pull_check(id, face, -0.3);
+        let c1 = push_check_memo::scans_run();
+        assert!(c1 > c0, "the first verdict scans");
+        let _ = doc.push_pull_check(id, face, -0.6);
+        let _ = doc.push_pull_check(id, face, -0.45);
+        assert_eq!(
+            push_check_memo::scans_run(),
+            c1,
+            "a hit: no scan runs at another depth of the same face and sign"
+        );
+        let _ = doc.push_pull_check(id, face, 0.4);
+        let c2 = push_check_memo::scans_run();
+        assert!(c2 > c1, "the other sign is a new scan");
+        for (_, v) in doc.objects[id].object.vertices.iter_mut() {
+            let p = v.position;
+            if (p.x - 0.9).abs() < 1e-9 && (p.y - 1.2).abs() < 1e-9 && p.z < 0.6 {
+                v.position = Point3::new(p.x + 1e-7, p.y + 1e-7, p.z);
+            }
+        }
+        let _ = doc.push_pull_check(id, face, -0.3);
+        assert!(
+            push_check_memo::scans_run() > c2,
+            "an edit between makes the scans run again"
+        );
+    }
+
+    /// Control: the push dies `DegenerateContact` with the wall line met:
+    /// labeled touching holes.
+    #[test]
+    fn degenerate_contact_with_the_wall_line_is_labeled() {
+        let (doc, id, face) = scene();
+        for d in [-1.0, -1.5] {
+            let (died, witness, check) = read(&doc, id, face, d);
+            assert_eq!(
+                died,
+                Some((
+                    PushPullError::NonManifoldResult,
+                    Some(BooleanError::DegenerateContact)
+                ))
+            );
+            assert!(witness);
+            assert_eq!(check, Err(PushPullError::TouchingHolesThrough), "d={d}");
+        }
+    }
+
+    /// The pocket's wall edge moved by 1e-7 m on the diagonal: the push still
+    /// dies `DegenerateContact`, but no wall edge lies on a sweep line any
+    /// more, so the answer is the plain `NonManifoldResult`. Kills
+    /// "witness := true" (the cause alone would label it).
+    #[test]
+    #[allow(clippy::single_element_loop)]
+    fn degenerate_contact_without_the_wall_line_stays_plain() {
+        let (mut doc, id, face) = scene();
+        for (_, v) in doc.objects[id].object.vertices.iter_mut() {
+            let p = v.position;
+            if (p.x - 0.9).abs() < 1e-9 && (p.y - 1.2).abs() < 1e-9 && p.z < 0.6 {
+                v.position = Point3::new(p.x + 1e-7, p.y + 1e-7, p.z);
+            }
+        }
+        for d in [-1.0] {
+            let (died, witness, check) = read(&doc, id, face, d);
+            assert_eq!(
+                died,
+                Some((
+                    PushPullError::NonManifoldResult,
+                    Some(BooleanError::DegenerateContact)
+                )),
+                "d={d}: precondition"
+            );
+            assert!(!witness, "d={d}: precondition");
+            assert_eq!(check, Err(PushPullError::NonManifoldResult), "d={d}");
+        }
+    }
+
+    /// A far corner of the drawn square lifted 1e-4 m off the face's plane
+    /// (the stored plane is not recomputed): the tool cannot be built, so the
+    /// push dies `NonManifoldResult` with NO boolean cause, while the wall
+    /// line at the other corner is still met. Kills "cause check dropped"
+    /// (the witness alone would label it).
+    ///
+    /// Not killed by any scene: "cause widened to any `Some(_)`". Every
+    /// scene probed (about 1,500: bent or moved vertices of the box, pocket
+    /// and square, a second pocket, near misses from 1e-12 to 0.1 m) that
+    /// holds the witness dies `DegenerateContact` or with no cause; a real
+    /// contact is found before any other boolean error.
+    #[test]
+    fn a_death_with_no_boolean_cause_stays_plain_though_the_wall_line_is_met() {
+        let (mut doc, id, face) = scene();
+        for (_, v) in doc.objects[id].object.vertices.iter_mut() {
+            let p = v.position;
+            if (p.x - 1.3).abs() < 1e-9 && (p.y - 1.6).abs() < 1e-9 && (p.z - 1.0).abs() < 1e-9 {
+                v.position = Point3::new(p.x, p.y, p.z + 1e-4);
+            }
+        }
+        for d in [-1.0, -1.5] {
+            let (died, witness, check) = read(&doc, id, face, d);
+            assert_eq!(
+                died,
+                Some((PushPullError::NonManifoldResult, None)),
+                "d={d}: precondition"
+            );
+            assert!(witness, "d={d}: precondition");
+            assert_eq!(check, Err(PushPullError::NonManifoldResult), "d={d}");
+        }
+    }
 }

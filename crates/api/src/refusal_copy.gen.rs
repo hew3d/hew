@@ -159,6 +159,9 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "WallNeighborNonPlanar" => {
             "Moving this face would bend a face that touches it out of flat, so it was refused. Adjust or simplify the touching faces first."
         }
+        "TouchingHolesThrough" => {
+            "Pushing all the way through here would leave walls that touch along a single line, which a solid can’t have. Push less than the full thickness."
+        }
         "EmptyPath" => {
             "Follow Me needs a path. Select or click the line, curve, or face edge to follow."
         }
@@ -725,6 +728,9 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         }
         "BadMendPlan" => "Couldn't read those Mend settings.",
         "BadHistoryBudget" => "The undo memory limit has to be a size of zero or more.",
+        "NonManifoldResult/sliver" => {
+            "Pushing this shape would leave a sliver joined to the solid only along its edges. Push the small shape next to it as well, or erase the line between them."
+        }
         _ => return None,
     })
 }
