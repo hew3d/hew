@@ -230,13 +230,27 @@ import { getResolvedTheme } from '../settings/theme'
 import { pickPolicyGeneration } from './pickPolicy'
 import { MAKING_TOL } from './tolerance'
 import { GUIDE_COLOR } from '../viewport/guideColors'
+import { LockEndOnCue } from '../viewport/lockEndOn'
 
 /** Whether a snap landed on real picked geometry, as opposed to a broad
  * empty-space fallback: 'ground' (ray∩ground) or 'plane' (ray∩constraint
  * plane — sketches on any plane, Phase 1). Guides anchored to geometry
  * survive re-inference; free-space landings do not count. */
-function snapOnGeometry(snap: Snap): boolean {
-  return snap.kind !== 'ground' && snap.kind !== 'plane'
+function snapOnGeometry(snap: Snap, lockAnchor?: readonly [number, number, number]): boolean {
+  if (snap.kind === 'ground' || snap.kind === 'plane') return false
+  // Under a held lock the kernel's own lock-line point (an `on-axis` snap
+  // through the anchor with no source) is empty space along the lock, not
+  // geometry: a click there drops a guide as a ground point did.
+  if (lockAnchor !== undefined && isLockLinePoint(snap, lockAnchor)) return false
+  return true
+}
+
+/** The kernel's lock-line answer: `on-axis`, from no geometry, on a line
+ *  through `anchor` (`isFreePick`'s anchored test). */
+function isLockLinePoint(snap: Snap, anchor: readonly [number, number, number]): boolean {
+  if (snap.kind !== 'on-axis') return false
+  if (snap.object !== undefined || snap.instance !== undefined || snap.sketch !== undefined || snap.element !== undefined) return false
+  return isFreePick(snap, anchor)
 }
 
 /** The open session's live object/instance/sketch id scope (finding 6,
@@ -596,14 +610,48 @@ export class TapeMeasureTool implements Tool {
       }
       this._shiftAxisLock = false
       this._offsetAxisRejectedHint = null
+      this.endOn.clear(this.preview)
       if (this.stage.kind === 'parallel') {
         this._updateParallelOrigin(this.stage.lastCursor)
       }
     }
   }
 
+  /** The end-on lock's blocked state while measuring under a lock: the
+   *  reason, else null (`viewport/lockEndOn.ts`). */
+  blockedReason(): string | null {
+    return this.stage.kind === 'measure' && this.lockAxis !== null ? this.endOn.reason() : null
+  }
+
+  /** The cursor hint: the blocked reason while it holds (see Tool.hoverHint). */
+  hoverHint(): string | null {
+    return this.blockedReason()
+  }
+
+  /** Live pixel scale (Tool.updateDiskScale): sizes the blocked X and tells
+   *  the state the projection. */
+  updateDiskScale(camera: THREE.Camera, worldPerPixel: (dist: number) => number): void {
+    this.endOn.updateScale(camera, worldPerPixel)
+  }
+
+  /** Judge the end-on blocked state for this pointer event and show or hide
+   *  its X at the first point. True while blocked. */
+  private _judgeEndOn(snap: Snap | null, ray: Ray): boolean {
+    if (this.stage.kind !== 'measure' || this.lockAxis === null) {
+      this.endOn.clear(this.preview)
+      return false
+    }
+    const blocked = this.endOn.judge(true, snap, this.stage.p0, ray)
+    if (blocked) this.endOn.show(this.preview, this.stage.p0)
+    else this.endOn.hide(this.preview)
+    return blocked
+  }
+
+
   /** Live status-bar guidance for the current stage (see Tool.statusHint). */
   statusHint(): string {
+    const blocked = this.blockedReason()
+    if (blocked !== null) return blocked
     // WP-7 item 1: appended to every `parallel`/`measure` hint below while
     // guide creation is suppressed — including the axis-rejection hint,
     // which stays highest precedence (unchanged from before this WP; see
@@ -672,6 +720,9 @@ export class TapeMeasureTool implements Tool {
   private _hoverCrossing: { piercesFace: boolean } | null = null
 
   private stage: Stage = { kind: 'idle' }
+  /** A lock seen end-on: the pointer cannot set the distance
+   *  (`viewport/lockEndOn.ts`). */
+  private readonly endOn = new LockEndOnCue()
   private preview: THREE.Group
   private wasmScene: WasmScene
   private onGuideCreated: OnGuideCreated
@@ -1076,29 +1127,13 @@ export class TapeMeasureTool implements Tool {
 
     if (this.stage.kind === 'measure') {
       if (this.lockAxis !== null) {
-        // Tape-measure-rework locked-axis fix: an explicit axis lock no
-        // longer reaches the kernel AT ALL — no `anchor`, no `lockAxis`, no
-        // `constraintPlane`, no `offPlanePoints`. The kernel's own
-        // `SnapLock::Axis` (what `lockAxis` used to feed) unconditionally
-        // force-projects its winning candidate's POSITION onto the locked
-        // axis line before returning it: correct for an edge that happens to
-        // run ALONG the locked axis, but for one that runs ACROSS it the
-        // projection erases all cursor motion, so the reported point never
-        // visibly moves off one fixed spot regardless of where the real
-        // edge actually is. `anchor` has to be dropped too, not just
-        // `lockAxis`: `anchor` independently gates the kernel's own
-        // soft-axis-preference candidates (a ~5° cone around each drawing
-        // axis, unrelated to which axis is explicitly locked here), which
-        // would otherwise both COMPETE with a real-geometry snap near the
-        // locked direction and — worse — return a numerically WRONG
-        // position for it (verified empirically: aiming dead-on at a real
-        // edge 2.0m away returned an axis-soft-cone candidate at 1.9795m
-        // instead). The fix instead has `_measurePoint` project a
-        // genuinely free/unconstrained kernel result onto the locked axis
-        // itself, in TS — that projection must be applied AFTER an unbiased
-        // snap, not layered on top of the kernel's own axis-biased one, or
-        // the same competition/corruption problem recurs one level up.
-        return null
+        // The lock reaches the kernel as every other tool's does: the
+        // anchor and the locked axis. The kernel then answers a point on the
+        // lock line (a reference's station, or the point nearest the ray),
+        // or the anchor itself when the pointer cannot choose along the lock
+        // (seen end-on), which is the blocked state
+        // (`viewport/lockEndOn.ts`).
+        return { anchor: this.stage.p0, lockAxis: this.lockAxis }
       }
       const constraint: SnapConstraint = { anchor: this.stage.p0 }
       if (this._gesturePlane !== null) {
@@ -1139,6 +1174,22 @@ export class TapeMeasureTool implements Tool {
     this._hoverCrossing = this.stage.kind === 'idle' && isCrossingSnap(snap)
       ? { piercesFace: snap?.piercesFace === true }
       : null
+    // Judged before the no-snap return: in a side view the ground is
+    // edge-on and empty space answers no snap at all.
+    if (this._judgeEndOn(snap, ray)) {
+      if (this.stage.kind === 'measure') {
+        // No length from the pointer: no line, no number (a typed entry
+        // still shows), and no stale second point for a typed distance to
+        // take its direction from (it runs along the lock).
+        this.stage.p1 = this.stage.p0
+        this.stage.onGeometry = false
+        this.stage.p1Attribution = null
+        this._clearPreviewLine()
+        if (this.typed !== '') this._pushReadout(this._typedReadout(), false)
+        else this._pushReadout('', false)
+      }
+      return
+    }
     if (snap === null) return
 
     if (this.stage.kind === 'parallel') {
@@ -1155,7 +1206,7 @@ export class TapeMeasureTool implements Tool {
 
     if (this.stage.kind === 'measure') {
       this.stage.p1 = this._measurePoint(snap, ray)
-      this.stage.onGeometry = snapOnGeometry(snap)
+      this.stage.onGeometry = snapOnGeometry(snap, this.lockAxis !== null ? this.stage.p0 : undefined)
       this.stage.p1Attribution = attributionOf(snap)
       this._updatePreviewLine()
       this._reportDistanceOrTyped(this.stage.p0, this.stage.p1)
@@ -1267,6 +1318,16 @@ export class TapeMeasureTool implements Tool {
     }
 
     if (this.stage.kind === 'measure') {
+      // A lock seen end-on: the click does nothing and the measurement stays
+      // open; a typed distance or a hovered reference still sets the length.
+      if (this._judgeEndOn(snap, ray)) return
+      // A click on the first point itself under a held lock (the kernel
+      // answers the anchor when the ray is over it) is a zero-length
+      // measurement: ignored, with no guide, no history entry and no toast.
+      if (this.lockAxis !== null && isLockLinePoint(snap, this.stage.p0)) {
+        const { p0: from } = this.stage
+        if (snap.x === from[0] && snap.y === from[1] && snap.z === from[2]) return
+      }
       // The raw snap's on-geometry-ness (`snapOnGeometry(snap)`), NEVER the
       // projected point's — see the module doc's WP-5 paragraph and the
       // rescale-arm guard in `_commitFromTyped`. `_measurePoint` here is
@@ -1275,7 +1336,7 @@ export class TapeMeasureTool implements Tool {
       // click always commits to exactly the point the preview was showing.
       const { p0, p0OnGeometry, p0Attribution } = this.stage
       let p1 = this._measurePoint(snap, ray)
-      const p1OnGeometry = snapOnGeometry(snap)
+      const p1OnGeometry = snapOnGeometry(snap, this.lockAxis !== null ? p0 : undefined)
       // A free-space endpoint (where a guide is dropped) lands at the
       // DISPLAYED distance along p0 -> p1, exactly as a typed distance does
       // (`_commitFromTyped`). A point on real geometry is a measurement of
@@ -1472,6 +1533,8 @@ export class TapeMeasureTool implements Tool {
     ) {
       const requested = arrowToAxis(ev.key)
       this.lockAxis = requested === null || requested === this.lockAxis ? null : requested
+      // The next pointer event judges the new lock.
+      this.endOn.clear(this.preview)
       // WP-7 item 2: an explicit arrow always supersedes/clears Shift
       // provenance, same as the `parallel`-stage branch above.
       this._shiftAxisLock = false
@@ -2479,6 +2542,7 @@ export class TapeMeasureTool implements Tool {
    * since there's nothing genuine left to show.
    */
   private _resetToIdle(readout: 'freeze' | 'clear' = 'freeze'): void {
+    this.endOn.clear(this.preview)
     this.stage = { kind: 'idle' }
     this.typed = ''
     // The frozen gesture plane is stale either way (committed or aborted) —
@@ -2551,21 +2615,16 @@ export class TapeMeasureTool implements Tool {
    *
    * With no lock held, this is exactly `_measureTarget(snap)` — unchanged.
    *
-   * With `lockAxis` held: `_measureTarget` already returns the raw,
-   * unprojected FREE snap (see its doc) — `snapConstraint()` sent nothing
-   * lock-related to the kernel, so that free result is magnetized to real
-   * geometry exactly as if no lock were active. The reported station along
-   * the locked axis is then:
-   * - for real geometry (any snap kind but `'ground'`/`'plane'`): the free
-   *   point's own component along the axis, `dot(free - p0, axis)`.
-   * - for `'ground'`/`'plane'` (`SnapService`'s own ray/ground-plane
-   *   fallback, engaged when nothing real is under the cursor — see
-   *   `snapService.ts`): NOT the free point's own coordinates — those are
-   *   only correct when the ray happens to be perpendicular to the axis, and
-   *   are wrong (or nonexistent, for a ray that never reaches the ground at
-   *   all) everywhere else. `stationOnAxisFromRay` derives the station
-   *   directly from the cursor RAY against the locked axis line instead —
-   *   the TS mirror of the kernel's own `closest_point_on_line_to_ray`.
+   * With `lockAxis` held: `snapConstraint()` sent the anchor and the lock
+   * to the kernel, so the snap already lies on the lock line (a reference's
+   * station, or the lock point nearest the ray). The reported station is
+   * its component along the axis, `dot(free - p0, axis)`. The kernel
+   * always answers an anchored lock, so in the app a `'ground'`/`'plane'`
+   * snap (`SnapService`'s own fallback, used only when the kernel answers
+   * nothing) does not reach this point under a lock. The branch that takes
+   * such a snap's station from the ray (`stationOnAxisFromRay`, the TS
+   * mirror of the kernel's `closest_point_on_line_to_ray`) stays as a
+   * guard for a snap fed without the kernel (tests, a future caller).
    *
    * `_snapProjected` (see `snapProjected`) is set here to whether the
    * axis-projected point actually differs from the free point by more than

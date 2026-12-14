@@ -111,6 +111,9 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "RegionSliver" => {
             "That shape is too thin to push or pull — the face can't hold a sliver that small."
         }
+        "LockEndOn" => {
+            "The pointer can’t set a length along this lock from here. Type one, point at something to match it, or use Orbit to change the view."
+        }
         "SketchGestureNotOpen" => "The drawing tools got out of step. Press Escape and try again.",
         "DegenerateGuide" => {
             "The guide needs a definite direction. Drag a little further before dropping it."

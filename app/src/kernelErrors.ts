@@ -197,6 +197,10 @@ const DESCRIPTIONS: Record<string, MessageDescriptor> = {
   RegionNotPushable:
     msg`That shape can't be pushed or pulled: part of it is drawn on the solid's face and part is loose, so the face can't hold it. Move the drawing clear of the edge, or push/pull the neighboring pieces instead.`,
   RegionSliver: msg`That shape is too thin to push or pull — the face can't hold a sliver that small.`,
+  // App-minted (viewport/lockEndOn.ts): shown before the click as the
+  // end-on lock's blocked state, never toasted.
+  LockEndOn:
+    msg`The pointer can’t set a length along this lock from here. Type one, point at something to match it, or use Orbit to change the view.`,
   SketchGestureNotOpen: msg`The drawing tools got out of step. Press Escape and try again.`,
   DegenerateGuide: msg`The guide needs a definite direction. Drag a little further before dropping it.`,
   DuplicateTag: msg`A tag with that name already exists. Choose a different name.`,

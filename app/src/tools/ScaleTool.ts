@@ -104,6 +104,7 @@ import { axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
 import type { NodeRef } from '../panels/treeModel'
 import { collectLeafIds, isDraftKind, nodeRefFromJs } from '../panels/treeModel'
+import { LockEndOnCue } from '../viewport/lockEndOn'
 
 /** A scale landed on `nodes`, and on `guides` when guides were carried;
  *  both become the selection. */
@@ -342,6 +343,8 @@ export class ScaleTool implements Tool {
 
   /** Live status-bar guidance for the current stage (see Tool.statusHint). */
   statusHint(): string {
+    const blocked = this.blockedReason()
+    if (blocked !== null) return blocked
     if (this.stage.kind === 'dragging') {
       return t`Move to scale, click to commit, or type an exact factor/dimension — Ctrl anchors at the center.`
     }
@@ -356,7 +359,26 @@ export class ScaleTool implements Tool {
     return t`Drag a grip to scale — a face stretches one axis, an edge two, a corner all three. Ctrl anchors at the center. Click another object to scale it instead.`
   }
 
+  /** The end-on lock's blocked state while a FACE grip is dragged: the
+   *  reason, else null (`viewport/lockEndOn.ts`). */
+  blockedReason(): string | null {
+    // A typed factor sets the scale, so nothing is blocked while one parses.
+    if (this._faceGripDrag() === null || this._parseTypedFactors() !== null) return null
+    return this.endOn.reason()
+  }
+
+  /** The cursor hint: the blocked reason while it holds (see Tool.hoverHint). */
+  hoverHint(): string | null {
+    return this.blockedReason()
+  }
+
   private stage: Stage = { kind: 'idle' }
+  /** A face grip seen end-on: its axis lock gives the pointer no say in the
+   *  factor (`viewport/lockEndOn.ts`). */
+  private readonly endOn = new LockEndOnCue()
+  /** The drag's latest pointer snap, so a key that changes the typed buffer
+   *  can judge the end-on state again without waiting for a move. */
+  private _dragSnap: Snap | null = null
   private preview: THREE.Group
   private wasmScene: WasmScene
   private onCommit: OnScaleCommit
@@ -510,10 +532,30 @@ export class ScaleTool implements Tool {
       this._updateHotGrip(ray)
       return
     }
+    this._dragSnap = snap
+    this._judgeEndOn(snap, ray)
     const cursor = this._resolveCursor(snap, ray)
     if (cursor === null) return // ray parallel to the grip plane — hold the last cursor
     this.stage.lastCursor = cursor
     this._renderDrag()
+  }
+
+  /** The grab point of a FACE-grip drag (the one gesture with an axis
+   *  lock), else null. */
+  private _faceGripDrag(): Vec3 | null {
+    if (this.stage.kind !== 'dragging') return null
+    return this.stage.axisIndex !== null && this.stage.axisIndex2 === null ? this.stage.grab : null
+  }
+
+  /** Judge the end-on blocked state for this pointer event and show or hide
+   *  its X at the grab point. True while blocked. */
+  private _judgeEndOn(snap: Snap | null, ray: Ray): boolean {
+    const grab = this._faceGripDrag()
+    const typed = this._parseTypedFactors() !== null
+    const blocked = this.endOn.judge(grab !== null && !typed, snap, grab ?? [0, 0, 0], ray)
+    if (blocked && grab !== null) this.endOn.show(this.preview, grab)
+    else this.endOn.hide(this.preview)
+    return blocked
   }
 
   /** The view moved under a parked cursor: the grip under it is another one
@@ -632,9 +674,17 @@ export class ScaleTool implements Tool {
         lastCursor: grip.pos,
       }
       this.typed = ''
+      this._dragSnap = null
       this._reportFactors([1, 1, 1])
       this._refreshHotMarkers()
     } else if (this.stage.kind === 'dragging' && snap !== null) {
+      this._dragSnap = snap
+      // A face grip seen end-on: the pointer cannot set the factor, so the
+      // click does nothing and the drag stays open. A hovered reference sets
+      // one (it is never blocked), and a typed factor in the buffer is
+      // committed by the click as by Enter (`_judgeEndOn` is never blocked
+      // while one parses; `viewport/lockEndOn.ts`).
+      if (this._judgeEndOn(snap, ray)) return
       // Resolve against THIS click's position, not a stale `lastCursor` from
       // the last move (there may have been none — a click straight after
       // grabbing, with no intervening pointer move, must still land where
@@ -660,6 +710,7 @@ export class ScaleTool implements Tool {
 
       this.stage = { kind: 'idle' }
       this.typed = ''
+      this.endOn.clear(this.preview)
       clearPreview(this.preview)
       this.onMeasurementCb('')
       this._commitAndArm({ nodes, guides, pivot, factors, axisIndex, axisIndex2, boxExtent })
@@ -829,6 +880,10 @@ export class ScaleTool implements Tool {
     if (isEntryKey(this.typed, ev.key, isScaleInputKey)) {
       this.typed = typeInto(this.typed, ev.key, editScaleBuffer)
       this._reportTyped()
+      // The buffer decides whether the pointer is the only way left: judge
+      // the end-on state again at once from the last pointer event (a factor
+      // that parses lifts it; Backspace to an empty buffer brings it back).
+      if (this.lastRay !== null) this._judgeEndOn(this._dragSnap, this.lastRay)
     }
   }
 
@@ -858,6 +913,7 @@ export class ScaleTool implements Tool {
     // pointer move (see onPointerMove) or click.
     this.stage = { kind: 'idle' }
     this.typed = ''
+    this.endOn.clear(this.preview)
     clearPreview(this.preview)
     // clearPreview disposed + detached the gizmo; drop BOTH stale refs (a
     // stale mesh list would keep updateGripScale rescaling disposed meshes
@@ -1111,6 +1167,7 @@ export class ScaleTool implements Tool {
     // Kept even with no gizmo up, so the first click on a gizmo revealed
     // later already picks at the size it renders.
     this._pickWorldPerPixel = worldPerPixel
+    this.endOn.updateScale(camera, worldPerPixel)
     if (this.gizmoGripMeshes === null && this.hotMeshes === null) return
     const fit = (mesh: THREE.Mesh, factor: number): void => {
       const dist = camera.position.distanceTo(mesh.position)
@@ -1277,7 +1334,43 @@ export class ScaleTool implements Tool {
       }
     }
     if (best === null || bestRatioSq > 1) return null
-    return best
+    // Grips that share the winner's pixel (the +Z and -Z grips seen down
+    // the blue axis in a Top view) tie on screen: the one nearest the eye,
+    // the one a person sees, wins rather than list order.
+    let pick = best
+    for (const grip of grips) {
+      if (grip === pick) continue
+      if (this._depthAlongRay(ray, grip.pos) >= this._depthAlongRay(ray, pick.pos)) continue
+      const tol = this._pickToleranceAt(ray, grip.pos)
+      if (this._distSqToRay(ray, grip.pos) / (tol * tol) > 1) continue
+      if (this._sharesPixel(ray, grip.pos, best.pos)) pick = grip
+    }
+    return pick
+  }
+
+  /** How far along the ray `point` lies (its depth from the ray origin). */
+  private _depthAlongRay(ray: Ray, point: Vec3): number {
+    const [dx, dy, dz] = ray.direction
+    const dLen = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    if (dLen < 1e-18) return 0
+    return ((point[0] - ray.origin[0]) * dx + (point[1] - ray.origin[1]) * dy + (point[2] - ray.origin[2]) * dz) / dLen
+  }
+
+  /** Whether `a` and `b` fall within one screen pixel of each other: their
+   *  separation across the ray, in pixels at `b`'s depth. */
+  private _sharesPixel(ray: Ray, a: Vec3, b: Vec3): boolean {
+    const [dx, dy, dz] = ray.direction
+    const dLenSq = dx * dx + dy * dy + dz * dz
+    if (dLenSq < 1e-18) return false
+    const sx = a[0] - b[0], sy = a[1] - b[1], sz = a[2] - b[2]
+    const along = (sx * dx + sy * dy + sz * dz) / dLenSq
+    const px = sx - along * dx, py = sy - along * dy, pz = sz - along * dz
+    // One pixel's world size at `b` (the pick tolerance is half a grip
+    // times the multiplier, so it divides back down when no scale has come).
+    const pixel = this._pickWorldPerPixel !== null
+      ? this._pickWorldPerPixel(Math.hypot(b[0] - ray.origin[0], b[1] - ray.origin[1], b[2] - ray.origin[2]))
+      : this._pickToleranceAt(ray, b) / (GRIP_SCREEN_PX * 0.5 * GRIP_PICK_MULTIPLIER)
+    return Math.sqrt(px * px + py * py + pz * pz) <= pixel
   }
 
   /** Squared perpendicular distance from `point` to the ray (clamped to the
@@ -1593,6 +1686,7 @@ export class ScaleTool implements Tool {
 
     this.stage = { kind: 'idle' }
     this.typed = ''
+    this.endOn.clear(this.preview)
     clearPreview(this.preview)
     this.onMeasurementCb('')
     this._commitAndArm({ nodes, guides, pivot, factors, axisIndex, axisIndex2, boxExtent })

@@ -94,18 +94,20 @@ import { makeFatSegments, disposeFatSegments, PREVIEW_LINE_STYLE, type FatSegmen
 import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColors'
 import { getResolvedTheme } from '../settings/theme'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
-import { arrowToAxis, editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, axisLockColorName } from './moveInput'
+import { arrowToAxis, editLengthBuffer, isLengthInputKey, pointAlong, lockedTypedDirection, nextIdlePlaneLock, axisLockColorName } from './moveInput'
 import { isEntryKey, refusalFor, typeInto } from './typedEntry'
 import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength, isFreePick } from './displayedValue'
 import { segmentLength, directionBetween, rehomePlaneNormal, dotV3 } from './lineInput'
-import { ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, type DrawCursor } from './referenceLines'
+import { FROM_POINT_SNAP_PX, ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, type DrawCursor } from './referenceLines'
+import { SNAP_BREAK_RADIUS_PX } from '../viewport/snapService'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
 import { runDraft, addDraftSegment, refreshAfterDraft, draftClosedLoop, draftTargetFromSketchTarget, faceDrawsDetached, type DraftTarget } from './draftCommit'
 import { cameraView } from './viewPlaneInference'
 import { namedPointLeavesPlane, isNamedPointSnap, pointOnPlane, drawPlaneThrough, isGroundPlane, isPointOnDrawPlane, planeKey, SketchPickCache, resolveIdleDrawTarget, resolveClickDrawTarget, DrawPlaneTracker, pinnedPlaneThrough, faceStageDrawPlane, idleFallbackPlane, customPipPlaneFor, pinCustomPlane, type DrawPlane, type IdleDrawTarget, type CameraView, type DrawPlaneState, type IdleHoverResolution } from './drawPlane'
 import { getDrawingAxes } from './drawingAxes'
+import { LockEndOnCue } from '../viewport/lockEndOn'
 import { ineligibleFacePlane, FacePickCache, defaultFaceEligible, worldFaceNormal, worldFacePlane, snapOnObjectBoundary, type FaceEligible, type FaceThroughPick, cursorOnFrozenPlane, firstPointOnFace, FACE_PLANE_EPS_M } from './faceDraw'
 import { pickRenderMode } from './pickPolicy'
 import { PlanePin } from './planePin'
@@ -309,6 +311,8 @@ export class LineTool implements Tool {
 
   /** Live status-bar guidance for the current stage (see Tool.statusHint). */
   statusHint(): string {
+    const blocked = this.blockedReason()
+    if (blocked !== null) return blocked
     const anchored = this.planeStage.kind !== 'idle' || this.faceStage.kind !== 'idle'
     const base = this._stageHint()
     if (!anchored) return this.sep.hint(base, true)
@@ -481,6 +485,30 @@ export class LineTool implements Tool {
   updateDiskScale(camera: THREE.Camera, worldPerPixel: (dist: number) => number): void {
     this._cameraPos = [camera.position.x, camera.position.y, camera.position.z]
     this.refs.updateScale(camera, worldPerPixel)
+    this.endOn.updateScale(camera, worldPerPixel)
+  }
+
+  /** The end-on lock's blocked state (`viewport/lockEndOn.ts`): an arrow
+   *  lock running straight at the viewer leaves the cursor on the anchor
+   *  with nothing hovered, so a click would place nothing. Shown before the
+   *  click; the click does nothing; a typed length still commits. */
+  private readonly endOn = new LockEndOnCue()
+
+  /** Re-judge the end-on state for a pointer event: blocked only while a
+   *  lock holds the resolved `cursor` on the segment's start `from`. */
+  private _judgeEndOn(snap: Snap | null, ray: Ray, from: V3, cursor: V3): boolean {
+    const held = this.lockAxis !== null && segmentLength(cursor, from) <= DEGENERATE_SEGMENT_EPS
+    return this.endOn.judge(held, snap, from, ray)
+  }
+
+  /** The end-on lock's reason while its blocked state is on, else null. */
+  blockedReason(): string | null {
+    return this.lockAxis !== null && this.capturingInput() ? this.endOn.reason() : null
+  }
+
+  /** Beside the cursor: the end-on lock's reason while it blocks the click. */
+  hoverHint(): string | null {
+    return this.blockedReason()
   }
 
   /** Reference points and lines (design §3, `referenceLines.ts`): the
@@ -1306,6 +1334,7 @@ export class LineTool implements Tool {
     const resolved = this._resolvePlaneCursor(snap, ray, plane)
     if (resolved === null) {
       this.lastSnap = null
+      this.endOn.clear()
       this._clearPreview()
       if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       return
@@ -1315,6 +1344,7 @@ export class LineTool implements Tool {
     this._lastPlaneCursor = cursor
     this._clearPreview()
     this._drawRubberBandSegment(anchor, cursor, this._previewStyle(effectiveSnap, false))
+    if (this._judgeEndOn(snap, ray, anchor, cursor)) this.endOn.show(this.preview, anchor)
     this._reportMeasurement(anchor, cursor)
     this._publishTransient()
   }
@@ -1332,6 +1362,7 @@ export class LineTool implements Tool {
     }
     const cursor = this._faceCursor(snap, ray)
     if (cursor === null) {
+      this.endOn.clear()
       this._clearPreview()
       if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       return
@@ -1341,6 +1372,7 @@ export class LineTool implements Tool {
     const last = points[points.length - 1]
     this._clearPreview()
     this._drawRubberBandSegment(last, cursor, this._previewStyle(snap, !faceDrawsDetached(this.wasmScene, this.faceStage.object)))
+    if (this._judgeEndOn(snap, ray, last, cursor)) this.endOn.show(this.preview, last)
     this._reportMeasurement(last, cursor)
     this._publishTransient()
   }
@@ -1617,6 +1649,8 @@ export class LineTool implements Tool {
       }
       // An explicit arrow lock supersedes any Shift-held lock.
       this.shiftAxisLock = false
+      // A changed lock is judged again at the next pointer event.
+      this.endOn.clear()
       return
     }
 
@@ -1812,6 +1846,7 @@ export class LineTool implements Tool {
    * was already committed as it was placed, in both modes.
    */
   private _endChain(): void {
+    this.endOn.clear()
     this._dragDone = false
     this.retype.close()
     this._endedText = ''
@@ -1900,7 +1935,7 @@ export class LineTool implements Tool {
    * candidate for an axis the cursor never moved along). Finishing the chain
    * there would swallow a click the user meant to place; it toasts instead.
    */
-  private _isReclick(point: V3, last: V3, ray: Ray): boolean {
+  private _isReclick(point: V3, last: V3, ray: Ray, snap: Snap | null): boolean {
     if (segmentLength(point, last) > DEGENERATE_SEGMENT_EPS) return false
     const d = ray.direction
     const dLen = Math.hypot(d[0], d[1], d[2])
@@ -1909,8 +1944,19 @@ export class LineTool implements Tool {
     const t = dotV3(w, d) / dLen
     if (t < 0) return false // behind the eye
     const off = Math.sqrt(Math.max(0, dotV3(w, w) - t * t))
-    return off <= this.refs.tolerance(last)
+    // The snap service HOLDS an acquired endpoint while the pointer drifts
+    // within its break radius, and the cue keeps showing that point: a click
+    // on a held endpoint snap that is the last point is a click on the point
+    // anywhere inside that hold.
+    // Without a live pixel scale the hold cannot be measured here, and the
+    // snap service has already enforced it.
+    const held = snap !== null && snap.kind === 'endpoint' &&
+      segmentLength([snap.x, snap.y, snap.z], last) <= DEGENERATE_SEGMENT_EPS
+    if (held && !this.refs.scaleKnown) return true
+    const radius = this.refs.tolerance(last) * (held ? SNAP_BREAK_RADIUS_PX / FROM_POINT_SNAP_PX : 1)
+    return off <= radius
   }
+
 
   /** A click back on the last placed point (`_isReclick`): end the chain,
    *  keeping everything committed, with no toast — the same finish as Enter
@@ -1922,6 +1968,7 @@ export class LineTool implements Tool {
   }
 
   cancel(): void {
+    this.endOn.clear()
     this._planeTracker.clearIdle()
     this._dragDone = false
     this.retype.close()
@@ -2044,8 +2091,11 @@ export class LineTool implements Tool {
 
   /**
    * Commit a segment of the exact typed length from the last placed point,
-   * along normalize(cursor - last). With no direction at all (the cursor
-   * never moved off the anchor) it says so rather than doing nothing.
+   * along normalize(cursor - last) or, under an axis lock, along the locked
+   * axis on the cursor's side (as Move does): a lock seen end-on leaves the
+   * cursor on the anchor, and the lock alone still says where to go. With
+   * no lock and no direction at all (the cursor never moved off the anchor)
+   * it says so rather than doing nothing.
    */
   private _commitTyped(distance: number): void {
     // A typed zero would place the last point again: say so in terms of
@@ -2060,27 +2110,42 @@ export class LineTool implements Tool {
       const { plane, target, anchor } = this.planeStage
       // Hover, click, and typed length all read the same `_planeCursor`, which keeps a snap straight over the anchor, so the three agree.
       const cursor = this._lastPlaneCursor ?? anchor
-      const dir = directionBetween(anchor, cursor)
+      const dir = this._typedDirection(anchor, cursor)
       if (dir === null) {
         this.onToast(noDirectionMessage())
         return
       }
       const first = this._chainVertices.length >= 3 ? this._chainVertices[0].point : null
       const endpoint = this._closeOnChainStart(first, pointAlong(anchor, dir, distance))
+      // The typed length is the way past an end-on lock: once it is tried,
+      // committed or refused by the kernel, the cue clears and the next
+      // pointer event judges the state again. A zero or no direction (above)
+      // never reaches here and leaves it as it was.
       this._commitPlaneSegment(plane, target, anchor, endpoint)
+      this.endOn.clear(this.preview)
     } else if (this.faceStage.kind === 'anchored') {
       const { points } = this.faceStage
       const last = points[points.length - 1]
       const cursor = this._lastFaceCursor ?? last
-      const dir = directionBetween(last, cursor)
+      const dir = this._typedDirection(last, cursor)
       if (dir === null) {
         this.onToast(noDirectionMessage())
         return
       }
       const first = points.length >= 3 ? points[0] : null
       const endpoint = this._closeOnChainStart(first, pointAlong(last, dir, distance))
+      // Clears whether the point commits or is refused (see plane mode).
       this._appendFacePoint(endpoint)
+      this.endOn.clear(this.preview)
     }
+  }
+
+  /** The direction a typed length runs from `from`: the locked axis on the
+   *  cursor's side under a lock, else toward the cursor (null on it). */
+  private _typedDirection(from: V3, cursor: V3): V3 | null {
+    if (this.lockAxis === null) return directionBetween(from, cursor)
+    const frame = getDrawingAxes(this.wasmScene)
+    return lockedTypedDirection([frame.x, frame.y, frame.z][this.lockAxis], from, cursor)
   }
 
   // ------------------------------------------------------------------ plane mode
@@ -2110,8 +2175,14 @@ export class LineTool implements Tool {
       // promised — never the raw, un-inferred point underneath it.
       const resolved = this._resolvePlaneCursor(snap, ray, plane)
       if (resolved === null) return
+      // An end-on lock with nothing hovered: blocked before the click, and
+      // the click does nothing (no toast, nothing placed).
+      if (this._judgeEndOn(snap, ray, anchor, resolved.point)) {
+        this.endOn.show(this.preview, anchor)
+        return
+      }
       const end = this._displayedEnd(anchor, resolved.point, resolved.snap, this._chainVertices.map((v) => v.point))
-      if (this._isReclick(end, anchor, ray)) {
+      if (this._isReclick(end, anchor, ray, snap)) {
         this._finishOnReclick()
         return
       }
@@ -2371,8 +2442,13 @@ export class LineTool implements Tool {
       const cursor = this._faceCursor(snap, ray)
       if (cursor === null) return
       const last = this.faceStage.points[this.faceStage.points.length - 1]
+      // End-on lock, nothing hovered: the click does nothing (see plane mode).
+      if (this._judgeEndOn(snap, ray, last, cursor)) {
+        this.endOn.show(this.preview, last)
+        return
+      }
       const end = this._displayedEnd(last, cursor, snap, this.faceStage.points)
-      if (this._isReclick(end, last, ray)) {
+      if (this._isReclick(end, last, ray, snap)) {
         this._finishOnReclick()
         return
       }
@@ -2715,6 +2791,7 @@ export class LineTool implements Tool {
   }
 
   private _clearPreview(): void {
+    this.endOn.hide(this.preview)
     this.preview.traverse((child) => {
       disposeFatSegments(child)
       if (child instanceof THREE.LineSegments) {

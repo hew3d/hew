@@ -532,6 +532,31 @@ export function parseArraySpec(buf: string): ArraySpec | null {
   return { mode: 'multiply', count: first.count, count2: second.count }
 }
 
+/** How far along the locked axis (meters) the cursor must sit from the
+ *  base to pick a side: the kernel's `tol::MAKING`. Nearer is float noise
+ *  (a snap on the lock line for a cursor on the anchor can sit at 3e-14),
+ *  and its sign says nothing. */
+const LOCK_SIDE_TOL_M = 1e-5
+
+/**
+ * The direction a typed length runs along an axis lock: the locked axis,
+ * turned to the side of `base` that `cursor` is on. A cursor on the base,
+ * or anywhere square to the axis (a lock seen end-on), within
+ * `LOCK_SIDE_TOL_M`, gives the axis's own positive direction, so a typed
+ * length always has a way to go and a negative one goes the other way.
+ */
+export function lockedTypedDirection(
+  axis: readonly [number, number, number],
+  base: readonly [number, number, number],
+  cursor: readonly [number, number, number],
+): [number, number, number] {
+  const side = (cursor[0] - base[0]) * axis[0]
+             + (cursor[1] - base[1]) * axis[1]
+             + (cursor[2] - base[2]) * axis[2]
+  const sign = side < -LOCK_SIDE_TOL_M ? -1 : 1
+  return [axis[0] * sign, axis[1] * sign, axis[2] * sign]
+}
+
 /**
  * Compute base + normalize(dir) * distance.
  *

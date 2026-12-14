@@ -206,6 +206,7 @@ export const APP_ERROR_CODES = [
   'EnterRefused',
   'ImageUnusable',
   'InvalidSelection',
+  'LockEndOn',
   'NestedComponentInContext',
   'RegionNotPushable',
   'RegionSliver',

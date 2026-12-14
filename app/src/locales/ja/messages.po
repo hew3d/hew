@@ -11931,6 +11931,10 @@ msgid "The picture would be {w} × {h} m, and each side must be at most {max} m.
 msgstr ""
 
 #: src/kernelErrors.ts
+msgid "The pointer can’t set a length along this lock from here. Type one, point at something to match it, or use Orbit to change the view."
+msgstr ""
+
+#: src/kernelErrors.ts
 msgid "The profile is too wide to fit inside this corner, so the sweep would run into itself. Draw the profile at a corner of the path, square to the edge it starts along, and narrower than half the shortest side."
 msgstr ""
 

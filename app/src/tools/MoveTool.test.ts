@@ -401,6 +401,54 @@ describe('MoveTool — locked typed-entry direction (signed by the cursor\'s sid
   })
 })
 
+describe('MoveTool — typed length under a lock uses lockedTypedDirection (S37 F10)', () => {
+  // Move's typed commit and Line's share one helper
+  // (`moveInput.lockedTypedDirection`): the locked axis, turned to the side
+  // of the base the cursor is on, positive when the cursor gives no side.
+  // These pin the Move end of that contract through the tool itself.
+
+  it('the side is the cursor offset PROJECTED on the locked axis, from a non-origin base', () => {
+    // Frame whose red axis is world +Y (see the movable-axes test above).
+    const frame = [0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0, 1]
+    const { tool, scene } = makeTool(undefined, frame)
+    tool.onPointerDown(makeSnap(1, 1, 0), rayThrough(1, 1))
+    tool.onKey(makeKeyEvent('ArrowRight')) // locks the frame's red axis = world +Y
+    // dest is -3 along Y (negative side) and +4 along world X (a perpendicular
+    // offset that must not count as a side).
+    tool.onPointerMove(makeSnap(5, -2, 0), rayThrough(5, -2))
+    typeKeys(tool, '2')
+    tool.onKey(makeKeyEvent('Enter'))
+
+    expect(scene.transform_selection).toHaveBeenCalledTimes(1)
+    const [, , , affine] = scene.transform_selection.mock.calls[0]
+    expect(translationOf(affine as Float64Array)).toEqual([0, -2, 0])
+  })
+
+  it('a cursor square to the lock (seen end-on) types along the positive axis', () => {
+    const { tool, scene } = makeTool()
+    tool.onPointerDown(makeSnap(0, 0, 0), rayThrough(0, 0))
+    tool.onKey(makeKeyEvent('ArrowUp'))
+    tool.onPointerMove(makeSnap(3, -4, 0), rayThrough(3, -4)) // z side is exactly 0
+    typeKeys(tool, '0.5')
+    tool.onKey(makeKeyEvent('Enter'))
+
+    const [, , , affine] = scene.transform_selection.mock.calls[0]
+    expect(translationOf(affine as Float64Array)).toEqual([0, 0, 0.5])
+  })
+
+  it('float noise on the lock is no side: a dest at z = -3e-14 types along +axis (RED until F6 is fixed)', () => {
+    const { tool, scene } = makeTool()
+    tool.onPointerDown(makeSnap(0, 0, 0), rayThrough(0, 0))
+    tool.onKey(makeKeyEvent('ArrowUp'))
+    tool.onPointerMove(makeSnap(0, 0, -3e-14), rayThrough(0, 0))
+    typeKeys(tool, '0.5')
+    tool.onKey(makeKeyEvent('Enter'))
+
+    const [, , , affine] = scene.transform_selection.mock.calls[0]
+    expect(translationOf(affine as Float64Array)).toEqual([0, 0, 0.5])
+  })
+})
+
 describe('MoveTool — durable Alt copy toggle', () => {
   it('tapping_the_modifier_cycles_move_copy_independent_copy', () => {
     // With "Copies are linked" on: Move, then Copy (linked), then

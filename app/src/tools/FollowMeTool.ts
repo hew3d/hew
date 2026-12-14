@@ -458,8 +458,9 @@ function markerGeometry(shape: 'ring' | 'cross'): THREE.BufferGeometry {
 }
 
 /** A unit-sized solid "X" in the XY plane — two crossing bars, as four
- *  triangles. Used for the "will be refused" verdict badge. */
-function crossGeometry(): THREE.BufferGeometry {
+ *  triangles. Used for the "will be refused" verdict badge, and by the
+ *  end-on lock's blocked marker (`viewport/lockEndOn.ts`). */
+export function crossGeometry(): THREE.BufferGeometry {
   const w = 0.2 // bar half-width
   const d = Math.SQRT1_2
   const verts: number[] = []

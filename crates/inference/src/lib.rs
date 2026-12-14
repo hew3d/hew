@@ -3921,7 +3921,30 @@ impl InferenceScene {
                         // other guide keeps its own natural origin and bound
                         // (round-8 review MAJOR).
                         let pos = closest_point_on_line_to_ray(go, gd, reach_for(gd), origin, dir);
-                        // A ray or a segment snaps only where it exists.
+                        // A visible end of a ray or segment is a precise
+                        // snap from either side, as a sketch segment's end
+                        // is: the cursor just past it still means that end.
+                        // An end that sits on a model point (within
+                        // `tol::MAKING`) IS that point: the point's own
+                        // candidate, with its source, already stands for
+                        // it, and a sourceless duplicate must not win the
+                        // tie and drop that identity.
+                        for e in [span.from, span.to].into_iter().flatten() {
+                            let ep = go + gd * e;
+                            let on_model_point = candidates.iter().any(|c| {
+                                c.0 == SnapKind::Endpoint
+                                    && c.4.is_some()
+                                    && c.3.approx_eq(ep, tol::MAKING)
+                            });
+                            if on_model_point {
+                                continue;
+                            }
+                            if let Some((ang, depth)) = wcone(ep, SnapKind::Endpoint) {
+                                candidates.push((SnapKind::Endpoint, ang, depth, ep, None, None));
+                            }
+                        }
+                        // A ray or a segment snaps along its line only
+                        // where it exists.
                         if !span.contains((pos - go).dot(gd)) {
                             continue;
                         }
@@ -4144,12 +4167,13 @@ impl InferenceScene {
         // Beyond the direction + anchor, a lock context carries the
         // gesture-side facts the winner cull and the fallback below need:
         //
-        //   `fall` — the directional fallback point itself: the locked
-        //   line's point nearest the ray, exactly what the no-winner
-        //   branch below returns. Computed once here because the winner
-        //   cull ALSO needs it: a ray-sliding candidate that resolves to
-        //   this same point is contributing nothing but the ray (see the
-        //   cull's noise bullet).
+        //   `nearest` / `fall` — the locked line's point nearest the ray,
+        //   and the directional fallback the no-winner branch below
+        //   returns: `nearest`, or the anchor where the lock is seen
+        //   end-on (`lock_fallback_point`). The winner cull needs
+        //   `nearest`: a ray-sliding candidate that resolves to that same
+        //   point is contributing nothing but the ray (see the cull's
+        //   noise bullet), whether or not the fallback was guarded.
         //
         //   `t_fallback` — `fall`'s signed station (along `lock_dir`, from
         //   the anchor): where the cursor itself is pointing along the
@@ -4205,7 +4229,8 @@ impl InferenceScene {
                 // behaviour — and the shared reference is what makes
                 // a collinear guide/axis candidate clamp to exactly
                 // this same point (the cull's noise-equality test).
-                let fall = closest_point_on_line_to_ray(anchor, d, Some(anchor), origin, dir);
+                let nearest = closest_point_on_line_to_ray(anchor, d, Some(anchor), origin, dir);
+                let fall = lock_fallback_point(anchor, d, nearest, origin, dir, mode);
                 let t_fallback = (fall - anchor).dot(d);
                 let on_lock_line = cone_test(origin, dir, fall, aperture, mode).is_some();
                 Some(LockCtx {
@@ -4215,6 +4240,8 @@ impl InferenceScene {
                     on_lock_line,
                     t_fallback,
                     fall,
+                    nearest,
+                    end_on: lock_seen_end_on(d, dir, mode),
                 })
             }
             _ => None,
@@ -4261,15 +4288,16 @@ impl InferenceScene {
         //
         //     * A ray-sliding candidate (`OnEdge`/`OnFace`/`OnAxis`/
         //       `OnGuide`, whose positions are computed FROM the ray) that
-        //       resolves to the SAME point the no-winner fallback would
-        //       return (`fall`, the locked line's ray-nearest point) is
+        //       resolves to the SAME point as the locked line's
+        //       ray-nearest point (`nearest`, what the no-winner fallback
+        //       returns unless the lock is seen end-on) is
         //       contributing nothing but the ray itself: its "station" is
         //       the ray's own sub-pixel reconstruction miss, verbatim — a
         //       noise-scale, noise-signed number that a typed Move/Line
         //       commit would amplify into a full move the wrong way (the
         //       Move+Alt donut repro: the world axis COLLINEAR with the
         //       lock line slides to exactly this point). The test is
-        //       equality with `fall` — deliberately not a proximity band
+        //       equality with `nearest` — deliberately not a proximity band
         //       around the anchor (a ray-based zone discards real geometry
         //       the cursor is squarely on) and not a depth-scaled station
         //       envelope (metres wide at depth, swallowing genuine far
@@ -4290,7 +4318,11 @@ impl InferenceScene {
         //       re-derived direction); a genuinely coincident candidate AT
         //       the fallback point is culled harmlessly (the fallback
         //       returns the identical position, only kind/provenance
-        //       differ).
+        //       differ; under an end-on lock it returns the anchor, which
+        //       is all such a candidate could indicate there). The test
+        //       is against `nearest`, not the guarded `fall`: with `fall`
+        //       moved to the anchor, the collinear axis or guide would
+        //       otherwise win with exactly the station the guard rejects.
         //       Point-kind candidates are never tested: their positions
         //       are geometry, not ray constructions (a real vertex
         //       nanometres along the lock must still resolve at its true
@@ -4333,6 +4365,19 @@ impl InferenceScene {
                     if proj.approx_eq(lk.anchor, tol::POINT_MERGE) {
                         return false; // collapses onto the anchor: uncommittable
                     }
+                    // Under an end-on lock an axis or guide line running
+                    // along the lock (collinear or not) is seen end-on
+                    // too: its candidate's station is the ray's
+                    // construction (where the ray's origin plane meets
+                    // it), never geometry the cursor points at. The
+                    // end-on guard holds for it as for the fallback.
+                    if lk.end_on
+                        && matches!(c.0, SnapKind::OnAxis | SnapKind::OnGuide)
+                        && c.5
+                            .is_some_and(|cd| lock_seen_end_on(lk.lock_dir, cd, mode))
+                    {
+                        return false;
+                    }
                     if matches!(
                         c.0,
                         SnapKind::OnEdge
@@ -4340,9 +4385,15 @@ impl InferenceScene {
                             | SnapKind::OnFace
                             | SnapKind::OnAxis
                             | SnapKind::OnGuide
-                    ) && c.3.approx_eq(lk.fall, tol::POINT_MERGE)
+                    ) && c.3.approx_eq(lk.nearest, tol::POINT_MERGE)
                     {
-                        return false; // the candidate IS the fallback point: ray, not geometry
+                        // The candidate IS the lock line's ray-nearest point
+                        // (a collinear axis or guide computed the same way):
+                        // ray, not geometry. Compared against the UNGUARDED
+                        // point, so an end-on guard that moves `fall` to
+                        // the anchor cannot let that same station back in
+                        // as a candidate.
+                        return false;
                     }
                     if lk.on_lock_line
                         && !lk.on_anchor
@@ -5351,8 +5402,17 @@ struct LockCtx {
     on_lock_line: bool,
     /// `fall`'s signed station along `lock_dir` from `anchor`.
     t_fallback: f64,
-    /// The lock line's point nearest the ray: the no-winner fallback.
+    /// The no-winner fallback: `nearest`, or the anchor where the lock is
+    /// seen end-on ([`lock_fallback_point`]).
     fall: Point3,
+    /// The lock line's point nearest the ray, unguarded: what a collinear
+    /// axis or guide candidate computes bit for bit, and so what the winner
+    /// cull compares candidates against.
+    nearest: Point3,
+    /// The lock line runs along the view in a parallel projection
+    /// ([`lock_seen_end_on`]): no station along it is one the cursor
+    /// indicates.
+    end_on: bool,
 }
 
 /// Projects `point` onto the line `anchor + t * dir` (dir must be unit).
@@ -6155,6 +6215,69 @@ fn closest_point_on_line_to_ray(
     let bound = w.length() * MAX_AXIS_REACH_FACTOR;
     let t = t.clamp(-bound, bound);
     origin + line_dir * t
+}
+
+/// How far off the view direction (degrees) a lock line may be, in a
+/// parallel projection, and still count as seen end-on by
+/// [`lock_fallback_point`]. Wider than the 0.001 rad tilt the app gives its
+/// Top view, narrower than anything a person would call a tilted view.
+const LOCK_END_ON_PARALLEL_DEG: f64 = 0.1;
+
+/// True when, in a parallel projection, `line_dir` runs along the view
+/// `dir` within [`LOCK_END_ON_PARALLEL_DEG`] (either way round): the line
+/// is seen end-on, every point of it under one pixel. Never true in
+/// perspective, where a line along the view still spreads from its
+/// vanishing point.
+fn lock_seen_end_on(line_dir: Vec3, dir: Vec3, mode: ApertureMode) -> bool {
+    match mode {
+        ApertureMode::Cylinder => {
+            let cos_end_on = trig::cos(LOCK_END_ON_PARALLEL_DEG * std::f64::consts::PI / 180.0);
+            line_dir.dot(dir).abs() >= cos_end_on
+        }
+        ApertureMode::Cone => false,
+    }
+}
+
+/// The least depth along the pick ray, as a fraction of the anchor's
+/// distance from the eye, that a perspective lock fallback must have for
+/// the cursor to be indicating it. Nearer than that the point sits beside
+/// the eye: a ray within about 1e-6 rad of the lock line takes the
+/// parallel branch of [`closest_point_on_line_to_ray`], which returns the
+/// eye's own foot on the line at a depth of micrometres.
+const LOCK_FALLBACK_MIN_DEPTH_FRACTION: f64 = 1e-3;
+
+/// The point a locked resolve falls back to when nothing else wins: the
+/// lock line's point nearest the pick ray (`nearest`), with two guards for a lock seen
+/// (nearly) end-on, where that nearest point says nothing about the cursor.
+///
+/// * Parallel projection, lock line along the view: every point of the
+///   line sits under the anchor's own pixel, so the cursor indicates zero
+///   displacement and the answer is the anchor (not wherever the ray's
+///   origin plane happens to cross the line).
+/// * Perspective, nearest point at or behind the eye: a cursor past the
+///   line's vanishing point aims at no point of it in front of the eye, and
+///   a station behind the camera, or beside the eye (closer than
+///   [`LOCK_FALLBACK_MIN_DEPTH_FRACTION`] of the anchor's distance), is
+///   never one the cursor indicates. The answer is the anchor.
+fn lock_fallback_point(
+    anchor: Point3,
+    lock_dir: Vec3,
+    nearest: Point3,
+    origin: Point3,
+    dir: Vec3,
+    mode: ApertureMode,
+) -> Point3 {
+    let fall = nearest;
+    if lock_seen_end_on(lock_dir, dir, mode) {
+        return anchor;
+    }
+    if let ApertureMode::Cone = mode {
+        let floor = (anchor - origin).length() * LOCK_FALLBACK_MIN_DEPTH_FRACTION;
+        if (fall - origin).dot(dir) <= floor {
+            return anchor;
+        }
+    }
+    fall
 }
 
 /// True iff `axis_dir` is too close to parallel with `ray_dir` for a

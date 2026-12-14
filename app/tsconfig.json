@@ -16,6 +16,6 @@
     "jsx": "react-jsx"
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/requiresPreview.ts", "src/test/refusalLedger.ts", "src/test/endedWindowSuite.ts"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/requiresPreview.ts", "src/test/refusalLedger.ts", "src/test/endedWindowSuite.ts", "src/tools/endOnRed.kit.ts", "src/tools/endOnScaleTape.kit.ts", "src/tools/endOnPerspective.kit.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

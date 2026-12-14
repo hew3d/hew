@@ -95,6 +95,7 @@ import { worldFacePlane } from './faceDraw'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { getDrawingAxes } from './drawingAxes'
+import { LockEndOnCue } from '../viewport/lockEndOn'
 import { translationAffine, affineToFloat64 } from './transformMath'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { clearPreview } from './transformPreview'
@@ -114,6 +115,7 @@ import {
   isLengthInputKey,
   parseArraySpec,
   pointAlong,
+  lockedTypedDirection,
   type ArraySpec,
 } from './moveInput'
 import { isEntryKey, refusalFor, typeInto } from './typedEntry'
@@ -201,8 +203,20 @@ export class MoveTool implements Tool {
     return guides || nodes ? { guides, nodes } : null
   }
 
+  /** The end-on lock's reason while its blocked state is on, else null. */
+  blockedReason(): string | null {
+    return this.stage.kind === 'base' && this.lockAxis !== null ? this.endOn.reason() : null
+  }
+
+  /** Beside the cursor: the end-on lock's reason while it blocks the click. */
+  hoverHint(): string | null {
+    return this.blockedReason()
+  }
+
   /** Live status-bar guidance for the current stage (see Tool.statusHint). */
   statusHint(): string {
+    const blocked = this.blockedReason()
+    if (blocked !== null) return blocked
     if (this.stage.kind === 'idle') {
       if (this.retype.isOpen) {
         return this.arrayHot !== null
@@ -330,6 +344,9 @@ export class MoveTool implements Tool {
 
   /** THREE.js LineSegments for the axis guide drawn in the preview group */
   private guideLine: THREE.LineSegments | null = null
+  /** The end-on lock's blocked state and its X at the base point
+   *  (`viewport/lockEndOn.ts`). */
+  private readonly endOn = new LockEndOnCue()
   /** SketchUp's dashed line from the base point to the destination, live
    * while a move runs (`_setLink`). Null when not shown. */
   private link: DashedLink | null = null
@@ -767,9 +784,11 @@ export class MoveTool implements Tool {
 
   // ── Tool interface ──────────────────────────────────────────────────────────
 
-  onPointerMove(snap: Snap | null, _ray: Ray): void {
+  onPointerMove(snap: Snap | null, ray: Ray): void {
     if (this.stage.kind !== 'base' || snap === null) return
     const { base, previewMesh } = this.stage
+    if (this.endOn.judge(this.lockAxis !== null, snap, base, ray)) this.endOn.show(this.preview, base)
+    else this.endOn.hide(this.preview)
 
     const dest: [number, number, number] = [snap.x, snap.y, snap.z]
     this.stage.dest = dest
@@ -857,6 +876,13 @@ export class MoveTool implements Tool {
       this._updateGuideLine()
     } else if (this.stage.kind === 'base') {
       const { nodes, guide, guides, base } = this.stage
+      // An end-on lock with nothing hovered: blocked before the click, so
+      // the click does nothing and the gesture stays open for a typed
+      // distance or a point to match (`viewport/lockEndOn.ts`).
+      if (this.endOn.judge(this.lockAxis !== null, snap, base, ray)) {
+        this.endOn.show(this.preview, base)
+        return
+      }
       const tx = snap.x - base[0]
       const ty = snap.y - base[1]
       const tz = snap.z - base[2]
@@ -974,6 +1000,8 @@ export class MoveTool implements Tool {
       }
       // An explicit arrow lock supersedes any Shift-held lock.
       this.shiftAxisLock = false
+      // A changed lock is judged again at the next pointer event.
+      this.endOn.clear(this.preview)
       this._updateGuideLine()
       this._reportMeasurement(this.stage.base, this.stage.dest)
       return
@@ -1054,12 +1082,7 @@ export class MoveTool implements Tool {
     if (this.lockAxis !== null) {
       // Signed direction: match the cursor side so typing "2" means "2 in the
       // direction the cursor is pointing".
-      const lockedDir = this.axisDir(this.lockAxis)
-      const dotSign = (dest[0] - base[0]) * lockedDir[0]
-                    + (dest[1] - base[1]) * lockedDir[1]
-                    + (dest[2] - base[2]) * lockedDir[2]
-      const sign = dotSign < 0 ? -1 : 1
-      dir = [lockedDir[0] * sign, lockedDir[1] * sign, lockedDir[2] * sign]
+      dir = lockedTypedDirection(this.axisDir(this.lockAxis), base, dest)
     } else {
       dir = [dest[0] - base[0], dest[1] - base[1], dest[2] - base[2]]
     }
@@ -1088,6 +1111,7 @@ export class MoveTool implements Tool {
   private _resetToIdle(): void {
     this._closeRetype()
     this._endedText = ''
+    this.endOn.clear(this.preview)
     this.stage = { kind: 'idle' }
     this.lockAxis = null
     this.shiftAxisLock = false
@@ -1708,6 +1732,7 @@ export class MoveTool implements Tool {
    * loop's per-frame screen-constant hook (Tool.updateDiskScale). */
   updateDiskScale(camera: THREE.Camera, worldPerPixel: (dist: number) => number): void {
     this.link?.fitDash(camera, worldPerPixel)
+    this.endOn.updateScale(camera, worldPerPixel)
   }
 
   /**

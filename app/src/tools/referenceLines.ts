@@ -412,6 +412,12 @@ export class ReferenceLines {
     this.cameraPos = [camera.position.x, camera.position.y, camera.position.z]
   }
 
+  /** Whether a live pixel scale has arrived (`updateScale`): until then
+   *  `tolerance` is the fixed fallback, not a screen distance. */
+  get scaleKnown(): boolean {
+    return this.worldPerPixelFn !== null && this.cameraPos !== null
+  }
+
   /** World-space acquire radius at `at` (`FROM_POINT_SNAP_PX` on screen). */
   tolerance = (at: V3): number => {
     if (this.worldPerPixelFn === null || this.cameraPos === null) return FROM_POINT_FALLBACK_TOLERANCE_M

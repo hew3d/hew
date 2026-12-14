@@ -14,6 +14,9 @@
     "src/test/setup.ts",
     "src/test/requiresPreview.ts",
     "src/test/refusalLedger.ts",
+    "src/tools/endOnRed.kit.ts",
+    "src/tools/endOnScaleTape.kit.ts",
+    "src/tools/endOnPerspective.kit.ts",
     "e2e/**/*.test.ts",
     "playwright.config.ts",
     "vite.viewer.config.ts"
