@@ -62,7 +62,6 @@ import { isolateHiddenFor } from './isolate'
 import type { Vec3 } from '../panels/objectBounds'
 import {
   buildTreeIndexMap,
-  collectLeafIds,
   nodeKey,
   nodeKindToNumber,
   nodeRefFromJs,
@@ -134,10 +133,15 @@ export function partFrameExtents(scene: WasmScene, node: NodeRef): Vec3 | null {
 
 /** Append `node` (depth-first, parent before children) to `out` — the row
  *  list one section entry expands to. See the module doc for the
- *  group-recurses/instance-is-a-leaf rule. */
+ *  group-recurses/instance-is-a-leaf rule.
+ *
+ *  Iterative (an imported document can nest groups 100,000 deep): an
+ *  explicit stack of open groups replaces the recursion, and each group's
+ *  `hidden` flag is folded bottom-up from its members' leaf counts in the
+ *  same pass (linear, not a leaf walk per group). */
 function walkNode(
-  node: NodeRef,
-  depth: number,
+  root: NodeRef,
+  rootDepth: number,
   scene: WasmScene,
   treeIndex: Map<string, number>,
   getGroupMembers: (groupId: bigint) => NodeRef[],
@@ -145,39 +149,60 @@ function walkNode(
   hiddenInstanceIds: ReadonlySet<bigint>,
   out: PartsSheetRow[],
 ): void {
-  if (!isWholePart(node)) return
-  const idx = treeIndex.get(nodeKey(node)) ?? 0
-  let label: string
-  if (node.kind === 'group') {
-    label = resolveLabel(scene.group_name(node.id), undefined, 'group', idx)
-  } else if (node.kind === 'instance') {
-    const def = scene.instance_def(node.id)
-    const defName = def !== undefined ? scene.component_name(def) : undefined
-    label = resolveLabel(scene.instance_name(node.id), defName, 'instance', idx)
-  } else {
-    label = resolveLabel(scene.object_name(node.id), undefined, 'object', idx)
+  interface Frame {
+    row: PartsSheetRow
+    members: NodeRef[]
+    next: number
+    depth: number
+    leaves: number
+    allHidden: boolean
+  }
+  const open: Frame[] = []
+
+  // Emit `node`'s row. A leaf folds into its parent frame; a group opens a
+  // frame whose row's `hidden` is settled when it closes.
+  const visit = (node: NodeRef, depth: number): void => {
+    if (!isWholePart(node)) return
+    const idx = treeIndex.get(nodeKey(node)) ?? 0
+    let label: string
+    if (node.kind === 'group') {
+      label = resolveLabel(scene.group_name(node.id), undefined, 'group', idx)
+    } else if (node.kind === 'instance') {
+      const def = scene.instance_def(node.id)
+      const defName = def !== undefined ? scene.component_name(def) : undefined
+      label = resolveLabel(scene.instance_name(node.id), defName, 'instance', idx)
+    } else {
+      label = resolveLabel(scene.object_name(node.id), undefined, 'object', idx)
+    }
+    const row: PartsSheetRow = { node, label, depth, extentsM: partFrameExtents(scene, node), hidden: false }
+    out.push(row)
+    if (node.kind === 'group') {
+      open.push({ row, members: getGroupMembers(node.id), next: 0, depth, leaves: 0, allHidden: true })
+      return
+    }
+    row.hidden = node.kind === 'object' ? hiddenObjectIds.has(node.id) : hiddenInstanceIds.has(node.id)
+    const parent = open[open.length - 1]
+    if (parent !== undefined) {
+      parent.leaves += 1
+      parent.allHidden = parent.allHidden && row.hidden
+    }
   }
 
-  let hidden: boolean
-  if (node.kind === 'object') {
-    hidden = hiddenObjectIds.has(node.id)
-  } else if (node.kind === 'instance') {
-    hidden = hiddenInstanceIds.has(node.id)
-  } else {
+  visit(root, rootDepth)
+  while (open.length > 0) {
+    const top = open[open.length - 1]
+    if (top.next < top.members.length) {
+      visit(top.members[top.next++], top.depth + 1)
+      continue
+    }
     // Group: reads hidden only once EVERY leaf beneath it is hidden — an
     // empty group (no leaves at all) never reads hidden ("nothing to hide").
-    const { objectIds, instanceIds } = collectLeafIds(node, getGroupMembers)
-    hidden =
-      objectIds.length + instanceIds.length > 0 &&
-      objectIds.every((id) => hiddenObjectIds.has(id)) &&
-      instanceIds.every((id) => hiddenInstanceIds.has(id))
-  }
-
-  out.push({ node, label, depth, extentsM: partFrameExtents(scene, node), hidden })
-
-  if (node.kind === 'group') {
-    for (const child of getGroupMembers(node.id)) {
-      walkNode(child, depth + 1, scene, treeIndex, getGroupMembers, hiddenObjectIds, hiddenInstanceIds, out)
+    top.row.hidden = top.leaves > 0 && top.allHidden
+    open.pop()
+    const parent = open[open.length - 1]
+    if (parent !== undefined) {
+      parent.leaves += top.leaves
+      parent.allHidden = parent.allHidden && top.allHidden
     }
   }
 }

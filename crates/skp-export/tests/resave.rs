@@ -513,11 +513,11 @@ fn a_source_drops_file_content_only_when_the_document_took_none_of_it() {
 
 #[test]
 fn a_save_back_never_builds_on_a_file_whose_content_was_all_rejected() {
-    // One corner of the box moved onto the origin: read without complaint,
-    // refused by the kernel. What the open reports as dropped, the exporter
-    // writes over.
+    // The corner of the box opposite the origin moved onto the origin: read
+    // without complaint, refused by the kernel. What the open reports as
+    // dropped, the exporter writes over.
     let mut bytes = fixture("box.skp");
-    bytes[73_390..73_414].fill(0);
+    bytes[73_918..73_942].fill(0);
     let out = skp_import::import(&bytes).unwrap();
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     let (doc, src) = open(&bytes).unwrap();

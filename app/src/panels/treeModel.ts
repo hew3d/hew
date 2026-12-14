@@ -102,7 +102,7 @@ export function nodeEq(a: NodeRef, b: NodeRef): boolean {
 
 /**
  * All descendants of `children` (a container's DIRECT children), expanded
- * recursively through nested groups — every level, not just the renderable
+ * through nested groups — every level, not just the renderable
  * leaves `collectLeafIds` returns. Used by the Outliner's "hide/show all
  * children" control: it needs every descendant's own `nodeKey` (a nested
  * group can carry its OWN hidden flag, independent of its parent's) both to
@@ -118,20 +118,32 @@ export function collectDescendants(
   getGroupMembers: (groupId: bigint) => NodeRef[],
 ): NodeRef[] {
   const out: NodeRef[] = []
-  const walk = (nodes: readonly NodeRef[]) => {
-    for (const n of nodes) {
-      out.push(n)
-      if (n.kind === 'group') walk(getGroupMembers(n.id))
+  // Explicit stack (groups can nest 100,000 deep); reverse pushes keep the
+  // preorder: a node, then everything under it, then its next sibling.
+  const stack: NodeRef[] = []
+  for (let i = children.length - 1; i >= 0; i--) stack.push(children[i])
+  // Each group is listed and expanded once: a group parent cycle in a
+  // malformed file would otherwise loop forever.
+  const expanded = new Set<bigint>()
+  while (stack.length > 0) {
+    const n = stack.pop() as NodeRef
+    if (n.kind === 'group') {
+      if (expanded.has(n.id)) continue
+      expanded.add(n.id)
+    }
+    out.push(n)
+    if (n.kind === 'group') {
+      const members = getGroupMembers(n.id)
+      for (let i = members.length - 1; i >= 0; i--) stack.push(members[i])
     }
   }
-  walk(children)
   return out
 }
 
 /**
  * Outliner text filter (MaterialPalette's filter pattern, applied to the
  * document tree): case-insensitive substring match against each node's
- * display label, walked recursively through group members. Returns `null`
+ * display label, walked through every level of group members. Returns `null`
  * for a blank/whitespace-only query — the "no filter active" sentinel the
  * caller uses to skip all of the visibility/dimming logic below.
  *
@@ -157,22 +169,41 @@ export function filterTreeKeys(
   if (q === '') return null
   const matches = new Set<string>()
   const ancestors = new Set<string>()
-  // Returns true when `node` itself matches or contains a match anywhere
-  // beneath it — the caller marks it as an ancestor to force-expand/dim.
-  const walk = (node: NodeRef, path: readonly NodeRef[]): boolean => {
+  // Post-order walk on an explicit stack (groups can nest 100,000 deep).
+  // The frames on the stack are the current node's path. A node that matches
+  // or holds a match marks every node on its path as an ancestor; the set is
+  // closed upward, so only the frames below the first one already marked are
+  // new, added root first exactly as the recursive walk added them.
+  interface Frame { node: NodeRef; isMatch: boolean; children: NodeRef[]; next: number; anyBelow: boolean }
+  const stack: Frame[] = []
+  // Each node's children are walked once: a group parent cycle in a
+  // malformed file would otherwise loop forever.
+  const entered = new Set<string>()
+  const enter = (node: NodeRef) => {
     const isMatch = getLabel(node).toLowerCase().includes(q)
-    let anyDescendantMatch = false
-    for (const child of getChildren(node)) {
-      if (walk(child, [...path, node])) anyDescendantMatch = true
-    }
-    if (isMatch) matches.add(nodeKey(node))
-    if (isMatch || anyDescendantMatch) {
-      for (const ancestor of path) ancestors.add(nodeKey(ancestor))
-      return true
-    }
-    return false
+    const key = nodeKey(node)
+    const children = entered.has(key) ? [] : getChildren(node)
+    entered.add(key)
+    stack.push({ node, isMatch, children, next: 0, anyBelow: false })
   }
-  for (const node of topNodes) walk(node, [])
+  for (const top of topNodes) {
+    enter(top)
+    while (stack.length > 0) {
+      const f = stack[stack.length - 1]
+      if (f.next < f.children.length) {
+        enter(f.children[f.next++])
+        continue
+      }
+      stack.pop()
+      if (f.isMatch) matches.add(nodeKey(f.node))
+      if (f.isMatch || f.anyBelow) {
+        let from = stack.length
+        while (from > 0 && !ancestors.has(nodeKey(stack[from - 1].node))) from--
+        for (let i = from; i < stack.length; i++) ancestors.add(nodeKey(stack[i].node))
+        if (stack.length > 0) stack[stack.length - 1].anyBelow = true
+      }
+    }
+  }
   return { matches, ancestors }
 }
 
@@ -715,10 +746,22 @@ export function dropTargetFor(
 
   // A group cannot end up inside itself or inside one of its own
   // descendants — mirrors the kernel's subtree walk (GroupCycle).
+  // Explicit stack: groups can nest 100,000 deep.
   const subtreeContains = (root: NodeRef, needle: bigint): boolean => {
-    if (root.kind === 'group' && root.id === needle) return true
-    if (root.kind !== 'group') return false
-    return view.getGroupMembers(root.id).some((child) => subtreeContains(child, needle))
+    const stack: NodeRef[] = [root]
+    // Each group once: a group parent cycle in a malformed file would
+    // otherwise loop forever.
+    const expanded = new Set<bigint>()
+    while (stack.length > 0) {
+      const n = stack.pop() as NodeRef
+      if (n.kind !== 'group') continue
+      if (n.id === needle) return true
+      if (expanded.has(n.id)) continue
+      expanded.add(n.id)
+      const members = view.getGroupMembers(n.id)
+      for (let i = members.length - 1; i >= 0; i--) stack.push(members[i])
+    }
+    return false
   }
   if (dragged.some((n) => subtreeContains(n, target.id))) return null
 

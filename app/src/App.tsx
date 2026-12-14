@@ -165,6 +165,9 @@ import { ImportReportDialog } from './panels/ImportReportDialog'
 import { SaveFormatDialog, type SaveFormatAnswer } from './panels/SaveFormatDialog'
 import { SkpLossNotice, type SkpLossNoticeData } from './panels/SkpLossNotice'
 import { NewerDataBar } from './panels/NewerDataBar'
+import { OpenNoticeBar } from './panels/OpenNoticeBar'
+import { FileNoticeColumn } from './panels/FileNoticeColumn'
+import { NO_LOAD_NOTES, readLoadNotes, type LoadNotes } from './newer/loadNotes'
 import { LeftoverDialog } from './panels/LeftoverDialog'
 import { newerBarFor, newerWarningText, readNewerData, type Leftover, type NewerBar } from './newer/newerData'
 import { BusyOverlay, ImportingOverlay, type OpenProgress, ensureSpinnerKeyframes } from './panels/ImportingOverlay'
@@ -1140,6 +1143,7 @@ export default function App() {
   // open, the leftover dialog, and the one-time warning when an edit first
   // drops data this build cannot update. All are per loaded document.
   const [newerBar, setNewerBar] = useState<NewerBar | null>(null)
+  const [openNotes, setOpenNotes] = useState<LoadNotes>(NO_LOAD_NOTES)
   const [leftoverPrompt, setLeftoverPrompt] = useState<Leftover[] | null>(null)
   const newerCarriedRef = useRef(false)
   const newerWarnedRef = useRef(false)
@@ -2426,10 +2430,14 @@ export default function App() {
     // then reversing.
     const ancestors: NodeRef[] = []
     let cur: NodeRef | undefined = target
+    // A group met twice is a parent cycle from a malformed file: stop there.
+    const climbed = new Set<bigint>()
     while (cur !== undefined) {
       ancestors.push(cur)
       const kindNum = cur.kind === 'group' ? 1 : cur.kind === 'instance' ? 2 : 0
       const parentGroupId = scene.node_parent(kindNum, cur.id)
+      if (parentGroupId !== undefined && climbed.has(parentGroupId)) break
+      if (parentGroupId !== undefined) climbed.add(parentGroupId)
       cur = parentGroupId !== undefined ? { kind: 'group', id: parentGroupId } : undefined
     }
     ancestors.reverse()
@@ -3901,6 +3909,7 @@ export default function App() {
     const carried = readNewerData(scene)
     newerCarriedRef.current = carried.features.length > 0
     setNewerBar(newerBarFor(carried))
+    setOpenNotes(readLoadNotes(scene))
     setLeftoverPrompt(null)
     if (carried.leftovers.length > 0) {
       const seq = loadSeqRef.current
@@ -7565,6 +7574,13 @@ export default function App() {
   /* oxlint-disable lingui/no-unlocalized-strings -- live-API refusal messages are a developer surface, English */
   useEffect(() => {
     liveOpRef.current = async (op, args): Promise<LiveOpOutcome> => {
+      // `hew.doc.open`'s `load_notes`: what the load changed to open this
+      // window's current file, as the kernel reports it.
+      const loadNotesReply = (): NonNullable<LiveOpOutcome['loadNotes']> => {
+        const scene = sceneRef.current
+        const notes = scene ? readLoadNotes(scene) : NO_LOAD_NOTES
+        return { groups_untangled: notes.groupsUntangled, items_in_two_groups: notes.itemsInTwoGroups }
+      }
       // The client's `expect_generation`, checked by the shell before it
       // asked: an edit may have landed since, so compare again before
       // anything else for the operations that write, replace or close the
@@ -7664,13 +7680,14 @@ export default function App() {
           ? { ok: true }
           : { ok: false, refusal: 'save_failed', message: lastSaveErrorRef.current }
       }
+      if (op === 'load_notes') return { ok: true, loadNotes: loadNotesReply() }
       if (op === 'open') {
         const path = typeof args.path === 'string' ? args.path : ''
         try {
           lastLoadErrorRef.current = null
           const landed = await openPathInPlace(path)
           return landed
-            ? { ok: true }
+            ? { ok: true, loadNotes: loadNotesReply() }
             : { ok: false, refusal: 'load_failed', message: lastLoadErrorRef.current ?? 'the file could not be loaded' }
         } catch (err) {
           return {
@@ -11581,16 +11598,19 @@ export default function App() {
       {/* Non-blocking notice: the SketchUp file could not hold everything
           exactly (a `.skp` Save / Save As, shown once per document, or an
           Export). */}
-      {skpNotice !== null && (
-        <SkpLossNotice
-          notice={skpNotice}
-          onSaveHewCopy={() => { void saveHewCopy() }}
-          onDismiss={() => setSkpNotice(null)}
-        />
-      )}
-
-      {/* The file came from a newer Hew: what the save will keep. */}
-      {newerBar !== null && <NewerDataBar bar={newerBar} onDismiss={() => setNewerBar(null)} />}
+      {/* The file came from a newer Hew: what the save will keep. Then what
+          the load changed to open the file. All three share one column. */}
+      <FileNoticeColumn>
+        {skpNotice !== null && (
+          <SkpLossNotice
+            notice={skpNotice}
+            onSaveHewCopy={() => { void saveHewCopy() }}
+            onDismiss={() => setSkpNotice(null)}
+          />
+        )}
+        {newerBar !== null && <NewerDataBar bar={newerBar} onDismiss={() => setNewerBar(null)} />}
+        <OpenNoticeBar notes={openNotes} onDismiss={() => setOpenNotes(NO_LOAD_NOTES)} />
+      </FileNoticeColumn>
 
       {/* Data in the file that no longer matches the model: Keep or Clean up,
           after the document is on screen. */}

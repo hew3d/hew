@@ -781,18 +781,7 @@ impl Host for LiveHost {
         if options.record {
             record();
         }
-        Ok(serde_json::json!({
-            "objects_created": report.objects_created,
-            "watertight": report.watertight,
-            "leaky": report.leaky,
-            "health": api::health_counts_json(&report.health),
-            "skipped": report.skipped.iter().map(|s| serde_json::json!({
-                "name": s.name,
-                "reason": s.reason,
-            })).collect::<Vec<_>>(),
-            "textures_missing": report.textures_missing,
-            "warnings": warnings,
-        }))
+        Ok(import_report_json(&report, &warnings))
     }
 
     /// Rendered here by the same software rasterizer `hew-cli` uses
@@ -1148,18 +1137,26 @@ pub(crate) fn picture_report(
     width: f64,
     height: f64,
 ) -> serde_json::Value {
+    let mut json = import_report_json(report, &[]);
+    json["picture"] = serde_json::json!({ "width": width, "height": height });
+    json
+}
+
+/// A live import's report: the counts, the skipped meshes in the shape
+/// every host sends, the missing textures and the warnings.
+pub(crate) fn import_report_json(
+    report: &kernel::ImportReport,
+    warnings: &[String],
+) -> serde_json::Value {
     serde_json::json!({
         "objects_created": report.objects_created,
         "watertight": report.watertight,
         "leaky": report.leaky,
+        "faces_split": report.faces_split,
         "health": api::health_counts_json(&report.health),
-        "skipped": report.skipped.iter().map(|s| serde_json::json!({
-            "name": s.name,
-            "reason": s.reason,
-        })).collect::<Vec<_>>(),
+        "skipped": report.skipped.iter().map(api::skipped_mesh_json).collect::<Vec<_>>(),
         "textures_missing": report.textures_missing,
-        "warnings": [],
-        "picture": { "width": width, "height": height },
+        "warnings": warnings,
     })
 }
 
@@ -1811,11 +1808,109 @@ mod tests {
         };
         let report = r.result.expect("import succeeds")["report"].clone();
         assert_eq!(report["objects_created"], 1, "{report}");
+        assert_eq!(report["faces_split"], 0, "{report}");
         assert!(
             report["warnings"].is_array(),
             "the report carries warnings: {report}"
         );
         assert!(doc.undo_depth() > before, "the merge is one undoable entry");
+    }
+
+    /// A closed 10 cm box whose top quad is warped 6 mm (past the import
+    /// flatness gate), ingested: the import splits that one face.
+    fn warped_box_report() -> kernel::ImportReport {
+        let p = |x: f64, y: f64, z: f64| kernel::Point3::new(x * 0.1, y * 0.1, z * 0.1);
+        let mut positions = vec![
+            p(0.0, 0.0, 0.0),
+            p(1.0, 0.0, 0.0),
+            p(1.0, 1.0, 0.0),
+            p(0.0, 1.0, 0.0),
+            p(0.0, 0.0, 1.0),
+            p(1.0, 0.0, 1.0),
+            p(1.0, 1.0, 1.0),
+            p(0.0, 1.0, 1.0),
+        ];
+        positions[6].z += 0.006;
+        let faces = vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        let n = faces.len();
+        let mesh = kernel::MeshRecipe {
+            name: "box".to_string(),
+            positions,
+            faces,
+            face_materials: vec![kernel::NO_MATERIAL; n],
+            face_uv_frames: vec![None; n],
+            face_holes: vec![Vec::new(); n],
+            base_material: kernel::NO_MATERIAL,
+            tags: Vec::new(),
+            extra: Default::default(),
+        };
+        let scene = kernel::ImportScene {
+            materials: vec![],
+            defs: vec![],
+            roots: vec![kernel::ImportNode::Mesh(mesh)],
+            guides: Vec::new(),
+            tags: Vec::new(),
+            camera: None,
+            scenes: Vec::new(),
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        };
+        let mut doc = kernel::Document::new();
+        doc.ingest(scene, vec![]).unwrap().0
+    }
+
+    /// A picture's report carries the split count too, as every import
+    /// report does.
+    #[test]
+    fn a_picture_report_carries_the_faces_split_count() {
+        let report = warped_box_report();
+        let json = picture_report(&report, 2.0, 1.0);
+        assert_eq!(json["faces_split"], 1, "{json}");
+    }
+
+    /// A report with two skipped meshes: one whose cause has a code and
+    /// one whose cause has none.
+    fn report_with_skips() -> kernel::ImportReport {
+        let mut report = warped_box_report();
+        report.skipped.push(kernel::SkippedMesh {
+            name: "warped".to_string(),
+            reason: "face 0 is not planar".to_string(),
+            code: kernel::SKIP_NON_PLANAR_FACE,
+        });
+        report.skipped.push(kernel::SkippedMesh {
+            name: "guide".to_string(),
+            reason: "something else".to_string(),
+            code: "",
+        });
+        report
+    }
+
+    /// Both live builders carry a skipped mesh's code when it has one and
+    /// leave the key out when it has none.
+    #[test]
+    fn live_reports_carry_a_skip_code_only_when_there_is_one() {
+        let report = report_with_skips();
+        for json in [
+            import_report_json(&report, &[]),
+            picture_report(&report, 2.0, 1.0),
+        ] {
+            let skipped = json["skipped"].as_array().expect("skipped is a list");
+            assert_eq!(skipped.len(), 2, "{json}");
+            assert_eq!(skipped[0]["code"], "non_planar_face", "{json}");
+            assert_eq!(skipped[0]["name"], "warped", "{json}");
+            assert_eq!(skipped[0]["reason"], "face 0 is not planar", "{json}");
+            assert!(skipped[1].get("code").is_none(), "{json}");
+            assert_eq!(skipped[1]["reason"], "something else", "{json}");
+        }
     }
 
     #[test]

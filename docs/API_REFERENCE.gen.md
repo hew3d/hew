@@ -5070,6 +5070,27 @@ Open a .hew or SketchUp .skp document. The desktop app opens it in a new window 
       ],
       "type": "object"
     },
+    "load_notes": {
+      "additionalProperties": false,
+      "description": "what the load changed to open the file; always present, both counts 0 for a clean file and for a file saved after such a load",
+      "properties": {
+        "groups_untangled": {
+          "description": "group member entries removed because groups were nested inside themselves; each such group moved to the top level",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items_in_two_groups": {
+          "description": "items (objects, groups, instances) listed in two groups at once, or twice in one, that were kept in one group only",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "groups_untangled",
+        "items_in_two_groups"
+      ],
+      "type": "object"
+    },
     "newer_data": {
       "allOf": [
         {
@@ -5174,6 +5195,9 @@ Open a .hew or SketchUp .skp document. The desktop app opens it in a new window 
       "description": "present only when the file holds data from a newer Hew than this build understands (see hew.query.scene); an ordinary file's reply has no such key"
     }
   },
+  "required": [
+    "load_notes"
+  ],
   "type": "object"
 }
 ```

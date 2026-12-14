@@ -154,10 +154,39 @@ pub struct Node {
 impl XNode for Node {
     const NAME: &'static str = "node";
     fn parse(element: &Element) -> Result<Self> {
+        // Hew patch: the hierarchy is walked on an explicit stack, so a file
+        // that nests `<node>` elements thousands of levels deep parses
+        // without overflowing the call stack.
+        let (root, kids) = Node::parse_shallow(element)?;
+        let mut stack: Vec<(Node, std::vec::IntoIter<&Element>)> = vec![(root, kids.into_iter())];
+        loop {
+            let top = stack.last_mut().expect("a node is open");
+            match top.1.next() {
+                Some(e) => {
+                    let (node, kids) = Node::parse_shallow(e)?;
+                    stack.push((node, kids.into_iter()));
+                }
+                None => {
+                    let (done, _) = stack.pop().expect("a node is open");
+                    match stack.last_mut() {
+                        Some(parent) => parent.0.children.push(done),
+                        None => return Ok(done),
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Node {
+    /// Parse a node without its child nodes: the node, with `children` empty,
+    /// and the elements of the child nodes still to parse, in order.
+    fn parse_shallow(element: &Element) -> Result<(Self, Vec<&Element>)> {
         debug_assert_eq!(element.name(), Self::NAME);
         let mut it = element.children().peekable();
         let extra;
-        Ok(Node {
+        let kids;
+        let node = Node {
             id: element.attr("id").map(Into::into),
             name: element.attr("name").map(Into::into),
             sid: element.attr("sid").map(Into::into),
@@ -177,10 +206,26 @@ impl XNode for Node {
                 // after `children`.
                 // However FBX Collada exporter has been witnessed producing such files
                 extra = Extra::parse_list(&mut it)?;
-                Node::parse_list(&mut it)?
+                kids = parse_list_many(&mut it, |e| Ok((e.name() == Node::NAME).then_some(e)))?;
+                Vec::new()
             },
             extra: Extra::parse_append_many(extra, it)?,
-        })
+        };
+        Ok((node, kids))
+    }
+}
+
+/// Dropping a node takes its descendants apart on the heap, so a hierarchy
+/// nested a hundred thousand levels deep drops without recursing (Hew patch).
+impl Drop for Node {
+    fn drop(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut n) = stack.pop() {
+            stack.append(&mut n.children);
+        }
     }
 }
 
@@ -214,8 +259,13 @@ impl XNodeWrite for Node {
 
 impl CollectLocalMaps for Node {
     fn collect_local_maps<'a>(&'a self, maps: &mut LocalMaps<'a>) {
-        maps.insert(self);
-        self.children.collect_local_maps(maps);
+        // Pre-order on an explicit stack (Hew patch): depth is bounded by
+        // memory, not by the call stack.
+        let mut stack = vec![self];
+        while let Some(n) = stack.pop() {
+            maps.insert(n);
+            stack.extend(n.children.iter().rev());
+        }
     }
 }
 
@@ -249,9 +299,12 @@ impl Node {
         &'a self,
         f: &mut impl FnMut(&'a Self) -> Result<(), E>,
     ) -> Result<(), E> {
-        f(self)?;
-        for child in &self.children {
-            child.on_children(f)?
+        // Pre-order on an explicit stack (Hew patch): depth is bounded by
+        // memory, not by the call stack.
+        let mut stack = vec![self];
+        while let Some(n) = stack.pop() {
+            f(n)?;
+            stack.extend(n.children.iter().rev());
         }
         Ok(())
     }

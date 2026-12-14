@@ -2292,3 +2292,394 @@ fn a_wall_building_push_raises_a_touch_vertex_another_disc_holds_and_commits() {
         assert_eq!(w.doc.save(), bytes0);
     }
 }
+
+/// A tunnel's wall pushed or pulled (a radial offset) reshapes the faces
+/// its rims lie in. When such a face also holds two holes touching at one
+/// vertex — a pair the loop rule allows and the face held before — the
+/// offset still commits: the pair is unchanged, and the face's holes stay
+/// as disjoint as the validator holds them. The offset's hole check once
+/// refused any two holes sharing a point (`NonManifoldResult`).
+#[test]
+fn a_tunnel_wall_offsets_beside_two_touching_holes() {
+    for d in [0.02, -0.02] {
+        let mut w = top_2x2();
+        let r = 0.3;
+        let (a, ga) = (w.ring(0.6, 1.0, r, 24, 0.0), w.circle_geom(0.6, 1.0, r));
+        let mut b = w.ring(1.2, 1.0, r, 24, 0.0);
+        b[12] = a[0];
+        let gb = w.circle_geom(1.2, 1.0, r);
+        let seed = w.face;
+        draw_and_check(&mut w, seed, a.clone(), Some(ga));
+        let seed = face_at(&w, 1.8, 1.8);
+        draw_and_check(&mut w, seed, b, Some(gb));
+        let (c, gc) = (
+            w.ring(1.0, 0.35, 0.2, 24, 0.0),
+            w.circle_geom(1.0, 0.35, 0.2),
+        );
+        let seed = face_at(&w, 1.8, 1.8);
+        let disc = draw_and_check(&mut w, seed, c, Some(gc));
+        let results = push_like_the_app(&mut w.doc, w.id, disc, -1.0);
+        w.id = results[0];
+        let center = w.at(1.0, 0.35);
+        let obj = w.obj();
+        let wall = obj
+            .faces()
+            .iter()
+            .find(|(_, f)| match f.surface {
+                Some(kernel::SurfaceRef::Cylinder {
+                    axis_point, radius, ..
+                }) => {
+                    (radius - 0.2).abs() < 1e-9
+                        && trig::hypot(axis_point.x - center.x, axis_point.y - center.y) < 1e-9
+                }
+                _ => false,
+            })
+            .map(|(id, _)| id)
+            .expect("the tunnel's wall");
+        let bytes0 = w.doc.save();
+        w.doc
+            .apply_object_op(
+                w.id,
+                KernelOp::PushPull {
+                    face: wall,
+                    distance: d,
+                },
+            )
+            .unwrap_or_else(|e| panic!("offset by {d} refused: {e:?}"));
+        let obj = w.obj();
+        obj.validate().expect("validates");
+        assert_eq!(obj.watertight(), WatertightState::Watertight);
+        assert!(
+            any_touching_loops(obj),
+            "the two holes still touch at their vertex"
+        );
+        assert_exact_history(&mut w.doc, &bytes0);
+    }
+}
+
+/// The touching pair's own tunnel wall offsets too: with one of two
+/// touching holes tunneled, Push/Pull of that wall by a small amount either
+/// way, or inward by 0.1 m, commits and leaves a valid, watertight solid.
+#[test]
+fn a_tunnel_wall_of_a_touching_pair_offsets() {
+    for depth in [-1.0, -0.5] {
+        for first_a in [true, false] {
+            for d in [0.02, -0.02, 0.1] {
+                let mut w = top_2x2();
+                let r = 0.3;
+                let a = w.ring(0.6, 1.0, r, 24, 0.0);
+                let ga = w.circle_geom(0.6, 1.0, r);
+                let mut b = w.ring(1.2, 1.0, r, 24, 0.0);
+                let gb = w.circle_geom(1.2, 1.0, r);
+                b[12] = a[0];
+                let seed = w.face;
+                let da = draw_and_check(&mut w, seed, a, Some(ga));
+                let seed = face_at(&w, 1.8, 1.8);
+                let db = draw_and_check(&mut w, seed, b, Some(gb));
+                let (disc, cx) = if first_a { (da, 0.6) } else { (db, 1.2) };
+                let results = push_like_the_app(&mut w.doc, w.id, disc, depth);
+                w.id = results[0];
+                let center = w.at(cx, 1.0);
+                let wall = w
+                    .obj()
+                    .faces()
+                    .iter()
+                    .find(|(_, f)| match f.surface {
+                        Some(kernel::SurfaceRef::Cylinder {
+                            axis_point, radius, ..
+                        }) => {
+                            (radius - r).abs() < 1e-9
+                                && trig::hypot(axis_point.x - center.x, axis_point.y - center.y)
+                                    < 1e-9
+                        }
+                        _ => false,
+                    })
+                    .map(|(id, _)| id)
+                    .expect("the tunnel's wall");
+                w.doc
+                    .apply_object_op(
+                        w.id,
+                        KernelOp::PushPull {
+                            face: wall,
+                            distance: d,
+                        },
+                    )
+                    .unwrap_or_else(|e| panic!("offset {d} (depth {depth}) refused: {e:?}"));
+                let obj = w.obj();
+                obj.validate().expect("validates");
+                assert_eq!(obj.watertight(), WatertightState::Watertight);
+            }
+        }
+    }
+}
+
+/// The touching pair's own tunnel wall grown into its neighbor (-0.1 m, the
+/// hole's rim reaching past the neighbor's) is refused whole: no result
+/// exists, and the document is byte-identical.
+#[test]
+fn growing_a_tunnel_wall_of_a_touching_pair_into_its_neighbor_is_refused_untouched() {
+    let mut w = top_2x2();
+    let r = 0.3;
+    let a = w.ring(0.6, 1.0, r, 24, 0.0);
+    let ga = w.circle_geom(0.6, 1.0, r);
+    let mut b = w.ring(1.2, 1.0, r, 24, 0.0);
+    let gb = w.circle_geom(1.2, 1.0, r);
+    b[12] = a[0];
+    let seed = w.face;
+    let da = draw_and_check(&mut w, seed, a, Some(ga));
+    let seed = face_at(&w, 1.8, 1.8);
+    draw_and_check(&mut w, seed, b, Some(gb));
+    let results = push_like_the_app(&mut w.doc, w.id, da, -1.0);
+    w.id = results[0];
+    let wall = pair_wall(&w, 0.6, r);
+    let bytes0 = w.doc.save();
+    let err = w
+        .doc
+        .apply_object_op(
+            w.id,
+            KernelOp::PushPull {
+                face: wall,
+                distance: -0.1,
+            },
+        )
+        .expect_err("the hole would swallow its neighbor");
+    assert!(
+        matches!(
+            err,
+            kernel::DocumentError::Op(kernel::KernelOpError::PushPull(
+                kernel::PushPullError::NonManifoldResult
+            ))
+        ),
+        "{err:?}"
+    );
+    assert_eq!(w.doc.save(), bytes0, "the document is untouched");
+}
+
+/// After the pair's wall offsets, the neighbor disc's two edges at the
+/// moved vertex are off its circle, so they no longer claim it; its other
+/// edges keep the claim, and every claim lies on its circle.
+#[test]
+fn the_neighbor_disc_edges_at_a_moved_vertex_drop_the_circle_claim() {
+    for d in [0.02, -0.02, 0.1] {
+        let mut w = top_2x2();
+        let r = 0.3;
+        let a = w.ring(0.6, 1.0, r, 24, 0.0);
+        let ga = w.circle_geom(0.6, 1.0, r);
+        let mut b = w.ring(1.2, 1.0, r, 24, 0.0);
+        let gb = w.circle_geom(1.2, 1.0, r);
+        b[12] = a[0];
+        let seed = w.face;
+        let da = draw_and_check(&mut w, seed, a, Some(ga));
+        let seed = face_at(&w, 1.8, 1.8);
+        draw_and_check(&mut w, seed, b, Some(gb));
+        let results = push_like_the_app(&mut w.doc, w.id, da, -1.0);
+        w.id = results[0];
+        let wall = pair_wall(&w, 0.6, r);
+        w.doc
+            .apply_object_op(
+                w.id,
+                KernelOp::PushPull {
+                    face: wall,
+                    distance: d,
+                },
+            )
+            .unwrap_or_else(|e| panic!("offset {d} refused: {e:?}"));
+        let obj = w.obj();
+        let nb = w.at(1.2, 1.0);
+        let mut claimed = 0;
+        for (e, edge) in obj.edges().iter() {
+            let Some(c) = edge.curve else { continue };
+            let (p, q) = obj.edge_endpoints(e).unwrap();
+            for pt in [p, q] {
+                assert!(
+                    ((pt - c.center).length() - c.radius).abs() < 1e-6,
+                    "d={d}: a claimed edge lies off its circle"
+                );
+            }
+            if trig::hypot(c.center.x - nb.x, c.center.y - nb.y) < 1e-9 {
+                claimed += 1;
+            }
+        }
+        assert_eq!(claimed, 22, "d={d}: the neighbor keeps 22 of its 24 claims");
+    }
+}
+
+/// The cylinder wall of the tunnel about (`cx`, 1) with radius `r`.
+fn pair_wall(w: &Wall, cx: f64, r: f64) -> FaceId {
+    let center = w.at(cx, 1.0);
+    w.obj()
+        .faces()
+        .iter()
+        .find(|(_, f)| match f.surface {
+            Some(kernel::SurfaceRef::Cylinder {
+                axis_point, radius, ..
+            }) => {
+                (radius - r).abs() < 1e-9
+                    && trig::hypot(axis_point.x - center.x, axis_point.y - center.y) < 1e-9
+            }
+            _ => false,
+        })
+        .map(|(id, _)| id)
+        .expect("the tunnel's wall")
+}
+
+/// Tunnels the disc about (`cx`, 1) (radius `r`, drawn on the 2x2 top
+/// beside a second disc about (`ox`, 1) of radius `or`) and offsets its wall
+/// by `d`. Returns the offset's outcome and the bytes from before it.
+fn offset_beside_a_disc(
+    (cx, r): (f64, f64),
+    (ox, or): (f64, f64),
+    d: f64,
+) -> (Wall, Vec<u8>, Result<(), kernel::DocumentError>) {
+    let mut w = top_2x2();
+    let (a, ga) = (w.ring(cx, 1.0, r, 24, 0.0), w.circle_geom(cx, 1.0, r));
+    let (b, gb) = (w.ring(ox, 1.0, or, 24, 0.0), w.circle_geom(ox, 1.0, or));
+    let seed = w.face;
+    let da = draw_and_check(&mut w, seed, a, Some(ga));
+    let seed = face_at(&w, 1.0, 1.9);
+    draw_and_check(&mut w, seed, b, Some(gb));
+    let results = push_like_the_app(&mut w.doc, w.id, da, -1.0);
+    w.id = results[0];
+    let wall = pair_wall(&w, cx, r);
+    let bytes0 = w.doc.save();
+    let out = w
+        .doc
+        .apply_object_op(
+            w.id,
+            KernelOp::PushPull {
+                face: wall,
+                distance: d,
+            },
+        )
+        .map(|_| ());
+    (w, bytes0, out)
+}
+
+fn assert_refused_untouched(w: &mut Wall, bytes0: &[u8], out: Result<(), kernel::DocumentError>) {
+    let err = out.expect_err("no result exists");
+    assert!(
+        matches!(
+            err,
+            kernel::DocumentError::Op(kernel::KernelOpError::PushPull(
+                kernel::PushPullError::NonManifoldResult
+            ))
+        ),
+        "{err:?}"
+    );
+    assert_eq!(w.doc.save(), bytes0, "the document is untouched");
+}
+
+/// Control: the grown rim just reaches the neighbor's rim (the rims'
+/// vertices meet, to within rounding) at a point neither holds in common.
+/// Refused whole. This does not pin the hole check's contact clause: the
+/// obstruction guard refuses the same offset first, so the contact clause is
+/// not what the spec observes. The guard is skipped only on history replay,
+/// which undo and redo do reach through the public API, but no spec built
+/// here arranges exact contact that only the clause would refuse.
+#[test]
+fn growing_a_tunnel_wall_until_its_rim_touches_a_neighbor_is_refused_untouched() {
+    // Gap 0.2 between the rims; growing by 0.2 meets vertex to vertex.
+    let (mut w, bytes0, out) = offset_beside_a_disc((0.6, 0.3), (1.4, 0.3), -0.2);
+    assert_refused_untouched(&mut w, &bytes0, out);
+}
+
+/// Control for the overlap clause alone: the grown rim swallows a small
+/// hole whole, so no boundary touches and the interiors overlap.
+#[test]
+fn growing_a_tunnel_wall_around_a_neighbor_hole_is_refused_untouched() {
+    let (mut w, bytes0, out) = offset_beside_a_disc((1.0, 0.3), (1.5, 0.1), -0.4);
+    assert_refused_untouched(&mut w, &bytes0, out);
+}
+
+/// Control for a crossing: the grown rim cuts into the neighbor.
+#[test]
+fn growing_a_tunnel_wall_across_a_neighbor_hole_is_refused_untouched() {
+    let (mut w, bytes0, out) = offset_beside_a_disc((0.6, 0.3), (1.4, 0.3), -0.35);
+    assert_refused_untouched(&mut w, &bytes0, out);
+}
+
+/// Three holes meeting at one vertex are pairwise touching at a vertex all
+/// three hold; an offset of a tunnel elsewhere on the face leaves them so.
+/// Records what the code gives.
+#[test]
+fn a_tunnel_wall_offsets_beside_three_holes_at_one_vertex() {
+    let mut w = top_2x2();
+    let v = w.at(1.4, 1.4);
+    for k in 0..3 {
+        let base = f64::from(k) * 2.0 * PI / 3.0;
+        let local = [
+            (
+                1.4 + 0.3 * trig::cos(base + 0.15),
+                1.4 + 0.3 * trig::sin(base + 0.15),
+            ),
+            (
+                1.4 + 0.3 * trig::cos(base + 1.9),
+                1.4 + 0.3 * trig::sin(base + 1.9),
+            ),
+        ];
+        let ring = vec![
+            v,
+            w.at(local[0].0, local[0].1),
+            w.at(local[1].0, local[1].1),
+        ];
+        let cx = (1.4 + local[0].0 + local[1].0) / 3.0;
+        let cy = (1.4 + local[0].1 + local[1].1) / 3.0;
+        let seed = face_at(&w, cx, cy);
+        draw_and_check(&mut w, seed, ring, None);
+    }
+    {
+        let top = face_at(&w, 1.9, 1.9);
+        let obj = w.obj();
+        let holes: Vec<Vec<Point3>> = obj.faces()[top]
+            .inner_loops
+            .iter()
+            .map(|&l| ring_of(obj, l))
+            .collect();
+        assert_eq!(holes.len(), 3, "three holes");
+        assert!(
+            holes.iter().all(|h| h.contains(&v)),
+            "all three hold the shared vertex"
+        );
+    }
+    let (c, gc) = (w.ring(0.6, 0.6, 0.2, 24, 0.0), w.circle_geom(0.6, 0.6, 0.2));
+    let seed = face_at(&w, 0.6, 1.9);
+    let disc = draw_and_check(&mut w, seed, c, Some(gc));
+    let results = push_like_the_app(&mut w.doc, w.id, disc, -1.0);
+    w.id = results[0];
+    let wall = pair_wall_at(&w, 0.6, 0.6, 0.2);
+    let bytes0 = w.doc.save();
+    let out = w.doc.apply_object_op(
+        w.id,
+        KernelOp::PushPull {
+            face: wall,
+            distance: 0.02,
+        },
+    );
+    out.unwrap_or_else(|e| panic!("offset beside three holes refused: {e:?}"));
+    let obj = w.obj();
+    obj.validate().expect("validates");
+    assert_eq!(obj.watertight(), WatertightState::Watertight);
+    assert!(
+        any_touching_loops(obj),
+        "the holes still touch at the vertex"
+    );
+    assert_exact_history(&mut w.doc, &bytes0);
+}
+
+fn pair_wall_at(w: &Wall, cx: f64, cy: f64, r: f64) -> FaceId {
+    let center = w.at(cx, cy);
+    w.obj()
+        .faces()
+        .iter()
+        .find(|(_, f)| match f.surface {
+            Some(kernel::SurfaceRef::Cylinder {
+                axis_point, radius, ..
+            }) => {
+                (radius - r).abs() < 1e-9
+                    && trig::hypot(axis_point.x - center.x, axis_point.y - center.y) < 1e-9
+            }
+            _ => false,
+        })
+        .map(|(id, _)| id)
+        .expect("the tunnel's wall")
+}

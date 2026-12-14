@@ -18,6 +18,7 @@
  *   - : context path navigation, group-aware picking
  */
 
+import { operandTriangles as countOperandTriangles } from './operandTriangles'
 import { plural, t } from '@lingui/core/macro'
 import { isComposingKey } from '../input/keyboard'
 import { chordFromEvent, chordToString } from '../keymap/chord'
@@ -6106,21 +6107,19 @@ export default function Viewport({
     }
 
     function operandTriangles(nodes: NodeRef[]): number {
-      let total = 0
-      const visit = (n: NodeRef): void => {
-        if (n.kind === 'group') {
-          for (const m of wasmScene.group_members(n.id)) visit(nodeRefFromJs(m))
-          return
-        }
-        if (n.kind !== 'object') return
-        sceneRenderer.getObjectGroup(n.id)?.traverse((o) => {
-          const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null
-          if (g === null) return
-          total += (g.index?.count ?? g.getAttribute('position')?.count ?? 0) / 3
-        })
-      }
-      nodes.forEach(visit)
-      return total
+      return countOperandTriangles(
+        nodes,
+        (id) => wasmScene.group_members(id).map(nodeRefFromJs),
+        (id) => {
+          let total = 0
+          sceneRenderer.getObjectGroup(id)?.traverse((o) => {
+            const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null
+            if (g === null) return
+            total += (g.index?.count ?? g.getAttribute('position')?.count ?? 0) / 3
+          })
+          return total
+        },
+      )
     }
 
     function runGroup(nodes: NodeRef[]): bigint | null {

@@ -4401,26 +4401,24 @@ impl Object {
         // Hole loops of a reshaped face must also stay clear of EACH OTHER —
         // growing one tunnel until it swallows a neighboring tunnel keeps
         // every loop simple and inside the outer boundary, which is all
-        // `refit_face_plane` checks.
+        // `refit_face_plane` checks. Held to the validator's rule (no two
+        // holes' interiors overlap, `first_overlapping_holes`) and the loop
+        // rule (holes touch only at vertices both hold): two holes drawn
+        // touching at one shared vertex are a valid pair, and an offset
+        // elsewhere on the face leaves them so.
         for &fid in &affected {
             let holes: Vec<Vec<Point3>> = obj.faces[fid]
                 .inner_loops
                 .iter()
                 .map(|&il| obj.loop_positions(il).collect())
                 .collect();
-            for i in 0..holes.len() {
-                for j in (i + 1)..holes.len() {
-                    if boundaries_contact(&holes[i], &holes[j])
-                        || holes[j].iter().any(|&p| {
-                            point_inside_polygon(p, &holes[i], obj.faces[fid].plane.normal())
-                        })
-                        || holes[i].iter().any(|&p| {
-                            point_inside_polygon(p, &holes[j], obj.faces[fid].plane.normal())
-                        })
-                    {
-                        return Err(PushPullError::NonManifoldResult);
-                    }
-                }
+            let normal = obj.faces[fid].plane.normal();
+            let touching = (0..holes.len()).any(|i| {
+                ((i + 1)..holes.len())
+                    .any(|j| boundaries_contact_away_from_shared(&holes[i], &holes[j]))
+            });
+            if touching || crate::geom2d::first_overlapping_holes(&holes, normal).is_some() {
+                return Err(PushPullError::NonManifoldResult);
             }
         }
 
@@ -4434,6 +4432,18 @@ impl Object {
         // reads a shape the forward pass already validated. The structural
         // checks above and the `validate()` backstop below still run.
         if guards == GuardMode::Enforced {
+            // Loops of a reshaped face that the offset brings into contact at
+            // a point they do not share (a rim vertex on another loop's
+            // vertex or edge, a rim edge through another loop's vertex) are
+            // refused (`loops_touch_apart`). A contact test like the sweep
+            // below, so replay skips it: the exact inverse of an offset that
+            // parted such a pair in a damaged file re-enters that file's
+            // state and must not be refused.
+            for &fid in &affected {
+                if loops_touch_apart(&obj, fid, &moved_vertices, |v| obj.vertices[v].position) {
+                    return Err(PushPullError::NonManifoldResult);
+                }
+            }
             // The radial map can move the wall a long way, and everything
             // above only re-validates faces sharing a moved vertex — a grown
             // wall passing straight through geometry it shares nothing with
@@ -10224,6 +10234,131 @@ fn cylinder_claim_holds(quad: &[Point3], plane: &Plane, surface: &crate::topo::S
     })
 }
 
+/// One loop of a face as its vertices in order, each with the position it
+/// is judged at and whether the wall offset moves it.
+pub(crate) type LoopRing = Vec<(VertexId, Point3, bool)>;
+
+/// The loops of face `fid` (outer first) as [`LoopRing`]s: each vertex at
+/// `pos`, and moved when it is in `moved`.
+pub(crate) fn face_loop_rings(
+    obj: &Object,
+    fid: FaceId,
+    moved: &std::collections::BTreeSet<VertexId>,
+    pos: impl Fn(VertexId) -> Point3,
+) -> Vec<LoopRing> {
+    let f = &obj.faces[fid];
+    std::iter::once(f.outer_loop)
+        .chain(f.inner_loops.iter().copied())
+        .map(|l| {
+            obj.loop_half_edges(l)
+                .map(|h| {
+                    let v = obj.half_edges[h].origin;
+                    (v, pos(v), moved.contains(&v))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether loops of face `fid` touch at a point they do not share, with a
+/// moved element in the touch: [`rings_touch_apart`] of the face's loops,
+/// each vertex at `pos`, the vertices in `moved` moved.
+pub(crate) fn loops_touch_apart(
+    obj: &Object,
+    fid: FaceId,
+    moved: &std::collections::BTreeSet<VertexId>,
+    pos: impl Fn(VertexId) -> Point3,
+) -> bool {
+    rings_touch_apart(&face_loop_rings(obj, fid, moved, pos))
+}
+
+/// Whether two loops of one face touch at a point they do not share: a
+/// vertex of one within [`tol::POINT_MERGE`] of an edge of another, ends
+/// included, that does not end at that same vertex. Every contact between
+/// two loops is of that form: a vertex on a vertex, a vertex on the inside
+/// of an edge, or an edge passing through a vertex (the same thing seen
+/// from the other loop), and each pair of loops is tested both ways round.
+/// So a moved vertex landing on another loop's vertex or edge, and a moved
+/// edge passing through another loop's vertex, are both found.
+///
+/// The loop rule lets loops of one face touch only at vertices both hold.
+/// A touch at distinct vertices, or a vertex on an edge, passes the
+/// position-based checks and the validator, yet leaves a solid later
+/// operations (booleans) refuse.
+///
+/// Only a contact with a moved vertex or an edge with a moved end counts,
+/// so a touch already in the object between elements that stay where they
+/// are does not refuse an offset that leaves it as it was. A touch already
+/// in the object between elements that both move (two loops of one face
+/// on the same wall) is still a touch after the offset, since the radial
+/// map is affine, so it refuses every offset of that wall; only a damaged
+/// file holds one. Used by the wall offset and its dry run, never by
+/// `validate` or the loader, so files holding such a touch still open.
+pub(crate) fn rings_touch_apart(rings: &[LoopRing]) -> bool {
+    let eps = tol::POINT_MERGE;
+    let eps2 = eps * eps;
+    let boxes: Vec<(Point3, Point3)> = rings
+        .iter()
+        .map(|r| {
+            r.iter().fold(
+                (
+                    Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+                    Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+                ),
+                |(lo, hi), &(_, p, _)| {
+                    (
+                        Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                        Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+                    )
+                },
+            )
+        })
+        .collect();
+    let in_box = |p: Point3, (lo, hi): (Point3, Point3)| {
+        p.x >= lo.x - eps
+            && p.x <= hi.x + eps
+            && p.y >= lo.y - eps
+            && p.y <= hi.y + eps
+            && p.z >= lo.z - eps
+            && p.z <= hi.z + eps
+    };
+    let moves: Vec<bool> = rings.iter().map(|r| r.iter().any(|x| x.2)).collect();
+    let seg_dist2 = |p: Point3, a: Point3, b: Point3| {
+        let ab = b - a;
+        let len2 = ab.dot(ab);
+        let t = if len2 > 0.0 {
+            ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let d = p - (a + ab * t);
+        d.dot(d)
+    };
+    for (i, a) in rings.iter().enumerate() {
+        for (j, b) in rings.iter().enumerate() {
+            if i == j || !(moves[i] || moves[j]) || b.is_empty() {
+                continue;
+            }
+            for &(va, pa, ma) in a {
+                if !in_box(pa, boxes[j]) {
+                    continue;
+                }
+                for k in 0..b.len() {
+                    let (v0, p0, m0) = b[k];
+                    let (v1, p1, m1) = b[(k + 1) % b.len()];
+                    if va == v0 || va == v1 || !(ma || m0 || m1) {
+                        continue;
+                    }
+                    if seg_dist2(pa, p0, p1) <= eps2 {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Whether faces `a` and `b` of one Object make contact anywhere other than
 /// along the elements they legitimately share — their common vertices and
 /// their twinned (shared) edges. A boundary segment of one face crossing the
@@ -10231,11 +10366,23 @@ fn cylinder_claim_holds(quad: &[Point3], plane: &Plane, surface: &crate::topo::S
 /// is improper contact: interpenetrating geometry that stays planar and
 /// twin-consistent, which the structural validator cannot see.
 ///
-/// Exactness posture: crossing points are classified against the other
-/// face's *strict* interior, and contact within [`tol::POINT_MERGE`] of a
-/// shared vertex or shared edge is legitimate (that is exactly how adjacent
-/// faces of a manifold touch). Grazing contact between unrelated faces
-/// (tangencies) refuses conservatively — the kernel cannot prove it safe.
+/// Exactness posture: a crossing point is classified against the other
+/// face's strict interior, its boundary decided explicitly (within
+/// [`tol::POINT_MERGE`] of a loop) before any inside test, so the answer
+/// does not turn with the object. A crossing or a single coplanar contact
+/// on the boundary is a point touch (the solid pinched at a point) and is
+/// accepted, unless the line where the two planes meet runs on from it
+/// through both faces. For coplanar faces that means: a single point
+/// touch is accepted, but a coplanar boundary piece that runs on into the
+/// other face's interior is refused. A coplanar overlap of a boundary
+/// segment with the other face's boundary is refused only when an end of
+/// the overlap is not legitimate contact; an overlap between two shared
+/// vertices is accepted. Contact within [`tol::POINT_MERGE`] of a shared
+/// vertex or shared edge is legitimate (that is exactly how adjacent
+/// faces of a manifold touch), and so is contact on a tangent edge
+/// ([`on_tangent_edge`]). A single point touch between unrelated faces is
+/// accepted; contact along more than a point, or crossing into the other
+/// face, is refused.
 pub(crate) fn faces_improperly_contact(obj: &Object, a: FaceId, b: FaceId) -> bool {
     let verts_of = |f: FaceId| -> std::collections::BTreeSet<VertexId> {
         std::iter::once(obj.faces[f].outer_loop)
@@ -10290,8 +10437,19 @@ fn boundary_pokes_face(
         .iter()
         .map(|&il| obj.loop_positions(il).collect())
         .collect();
+    // A point within POINT_MERGE of one of y's loops is on y's boundary.
+    // The inside test answers such a point by the orientation of the edge
+    // it sits on, so the same contact would read inside or outside as the
+    // whole object is turned: boundary points are decided here first.
+    let on_y_boundary = |p: Point3| -> bool {
+        crate::geom2d::point_on_ring(p, &y_outer)
+            || y_holes.iter().any(|h| crate::geom2d::point_on_ring(p, h))
+    };
+    // Strictly inside y: inside the outer loop, outside every hole, and on
+    // none of the loops.
     let in_y_interior = |p: Point3| -> bool {
-        point_inside_polygon(p, &y_outer, y_normal)
+        !on_y_boundary(p)
+            && point_inside_polygon(p, &y_outer, y_normal)
             && !y_holes.iter().any(|h| point_inside_polygon(p, h, y_normal))
     };
     let is_shared_contact = |p: Point3| -> bool {
@@ -10329,11 +10487,13 @@ fn boundary_pokes_face(
                 // is a union of sub-intervals whose endpoints are contacts
                 // with y's boundary (or the segment's own ends), which
                 // makes the complete test two-part:
-                // (1) any boundary contact away from the shared
-                //     vertices/edges is improper on its own — exact 2D
-                //     segment/segment intersections against every boundary
-                //     segment of y (point sampling misses the off-center
-                //     plus-sign crossing);
+                // (1) exact 2D segment/segment contacts against every
+                //     boundary segment of y (point sampling misses the
+                //     off-center plus-sign crossing). A collinear overlap
+                //     with y's boundary away from the shared vertices/edges
+                //     is improper on its own (line contact); a single
+                //     contact point is a point touch, a pinch, judged by
+                //     the pieces beside it;
                 // (2) cut the segment at ALL boundary contacts, whitelisted
                 //     ones included, and probe each piece's midpoint for
                 //     non-shared strict interior containment. Every
@@ -10358,9 +10518,16 @@ fn boundary_pokes_face(
                         let r = obj.vertices[obj.half_edges[yh].origin].position;
                         let s =
                             obj.vertices[obj.half_edges[obj.half_edges[yh].next].origin].position;
-                        for c in coplanar_segment_contacts(p, q, r, s, y_normal, is_shared_contact)
-                        {
-                            if !is_legit_contact(c) {
+                        let contacts =
+                            coplanar_segment_contacts(p, q, r, s, y_normal, is_shared_contact);
+                        // Two distinct contacts are a collinear overlap with
+                        // y's boundary: line contact. A single contact is a
+                        // point touch, improper only when a piece next to it
+                        // runs into y's interior, which the probe below sees.
+                        let along_boundary = contacts.len() == 2
+                            && !contacts[0].approx_eq(contacts[1], tol::POINT_MERGE);
+                        for c in contacts {
+                            if along_boundary && !is_legit_contact(c) {
                                 return true;
                             }
                             cuts.push((c - p).dot(dir).clamp(0.0, len));
@@ -10403,13 +10570,106 @@ fn boundary_pokes_face(
                     // plane past that end, where the segment is not.
                     p + (q - p) * (sdp / (sdp - sdq)).clamp(0.0, 1.0)
                 };
+                // Only a crossing strictly inside y is improper. A crossing
+                // on y's boundary (a corner on a corner, a vertex on an
+                // edge, two edges crossing) is a point touch: the solid is
+                // pinched there, which every later operation handles, and
+                // it is judged the same way however the object is turned.
                 if in_y_interior(c) && !is_legit_contact(c) {
+                    return true;
+                }
+                // A crossing on y's boundary is a point touch only when the
+                // faces do not cut through each other from there: x's face
+                // meets y's plane along the line where the two planes meet,
+                // and that line must not run on from the crossing through
+                // both faces (a chord whose ends are all edge-on-edge
+                // crossings, as when two solids overlap in volume).
+                if on_y_boundary(c)
+                    && !is_legit_contact(c)
+                    && plane_chord_runs_into(obj, x, y, c, &in_y_interior, &is_legit_contact)
+                {
                     return true;
                 }
             }
         }
     }
     false
+}
+
+/// Whether the line where the planes of faces `x` and `y` meet runs from
+/// `c` (a point on both planes) through x's closed face and y's interior.
+/// The line is cut wherever an edge of either face crosses the other's
+/// plane; each face's boundary meets the line only at those cuts, so the
+/// midpoint of the piece on either side of `c` decides the whole piece.
+/// Planes too close to parallel give no line: no run.
+fn plane_chord_runs_into(
+    obj: &Object,
+    x: FaceId,
+    y: FaceId,
+    c: Point3,
+    in_y_interior: &dyn Fn(Point3) -> bool,
+    is_legit_contact: &dyn Fn(Point3) -> bool,
+) -> bool {
+    let (xn, yn) = (obj.faces[x].plane.normal(), obj.faces[y].plane.normal());
+    let Ok(dir) = xn.cross(yn).normalized() else {
+        return false;
+    };
+    let loops = |f: FaceId| -> Vec<Vec<Point3>> {
+        std::iter::once(obj.faces[f].outer_loop)
+            .chain(obj.faces[f].inner_loops.iter().copied())
+            .map(|l| obj.loop_positions(l).collect())
+            .collect()
+    };
+    let (x_loops, y_loops) = (loops(x), loops(y));
+    // Every point where an edge of `f` meets the other face's plane.
+    let mut cuts: Vec<f64> = vec![0.0];
+    let mut cut_edges = |rings: &[Vec<Point3>], plane: &Plane| {
+        for ring in rings {
+            for i in 0..ring.len() {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                let (sp, sq) = (plane.signed_distance(p), plane.signed_distance(q));
+                if sp.abs() <= tol::PLANE_DIST {
+                    cuts.push((p - c).dot(dir));
+                }
+                if sq.abs() <= tol::PLANE_DIST {
+                    cuts.push((q - c).dot(dir));
+                }
+                if (sp > tol::PLANE_DIST && sq < -tol::PLANE_DIST)
+                    || (sp < -tol::PLANE_DIST && sq > tol::PLANE_DIST)
+                {
+                    let m = p + (q - p) * (sp / (sp - sq));
+                    cuts.push((m - c).dot(dir));
+                }
+            }
+        }
+    };
+    cut_edges(&x_loops, &obj.faces[y].plane);
+    cut_edges(&y_loops, &obj.faces[x].plane);
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() <= tol::POINT_MERGE);
+    // Closed face x: on a loop, or inside the outer loop and outside every
+    // hole.
+    let in_x_closed = |p: Point3| -> bool {
+        if x_loops.iter().any(|r| crate::geom2d::point_on_ring(p, r)) {
+            return true;
+        }
+        point_inside_polygon(p, &x_loops[0], xn)
+            && !x_loops[1..].iter().any(|h| point_inside_polygon(p, h, xn))
+    };
+    let Some(at) = cuts.iter().position(|t| t.abs() <= tol::POINT_MERGE) else {
+        return false;
+    };
+    let mut beside = Vec::new();
+    if at > 0 {
+        beside.push((cuts[at - 1] + cuts[at]) * 0.5);
+    }
+    if at + 1 < cuts.len() {
+        beside.push((cuts[at] + cuts[at + 1]) * 0.5);
+    }
+    beside.into_iter().any(|t| {
+        let m = c + dir * t;
+        in_x_closed(m) && in_y_interior(m) && !is_legit_contact(m)
+    })
 }
 
 /// Whether `c` lies on an edge of `obj` that touches face `y` along a
@@ -13830,6 +14090,529 @@ mod tests {
             // And back, as the close's undo bakes the inverse.
             obj.apply_session_pose(&pose.inverse().unwrap());
             obj.validate().unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod point_contact_orientation_specs {
+    use super::*;
+    use crate::transform::Transform;
+
+    fn cube(lo: [f64; 3], hi: [f64; 3]) -> (Vec<Point3>, Vec<Vec<usize>>) {
+        let p = |x: usize, y: usize, z: usize| {
+            Point3::new(
+                if x == 0 { lo[0] } else { hi[0] },
+                if y == 0 { lo[1] } else { hi[1] },
+                if z == 0 { lo[2] } else { hi[2] },
+            )
+        };
+        let pts = vec![
+            p(0, 0, 0),
+            p(1, 0, 0),
+            p(1, 1, 0),
+            p(0, 1, 0),
+            p(0, 0, 1),
+            p(1, 0, 1),
+            p(1, 1, 1),
+            p(0, 1, 1),
+        ];
+        let faces = vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        (pts, faces)
+    }
+
+    fn tetra(q: [Point3; 4]) -> (Vec<Point3>, Vec<Vec<usize>>) {
+        let c = Point3::new(
+            (q[0].x + q[1].x + q[2].x + q[3].x) / 4.0,
+            (q[0].y + q[1].y + q[2].y + q[3].y) / 4.0,
+            (q[0].z + q[1].z + q[2].z + q[3].z) / 4.0,
+        );
+        let mut faces = Vec::new();
+        for tri in [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]] {
+            let (a, b, d) = (q[tri[0]], q[tri[1]], q[tri[2]]);
+            let n = (b - a).cross(d - a);
+            if n.dot(a - c) > 0.0 {
+                faces.push(vec![tri[0], tri[1], tri[2]]);
+            } else {
+                faces.push(vec![tri[0], tri[2], tri[1]]);
+            }
+        }
+        (q.to_vec(), faces)
+    }
+
+    fn join(
+        a: (Vec<Point3>, Vec<Vec<usize>>),
+        b: (Vec<Point3>, Vec<Vec<usize>>),
+    ) -> (Vec<Point3>, Vec<Vec<usize>>) {
+        let n = a.0.len();
+        let mut pts = a.0;
+        pts.extend(b.0);
+        let mut faces = a.1;
+        faces.extend(
+            b.1.into_iter()
+                .map(|f| f.into_iter().map(|i| i + n).collect()),
+        );
+        (pts, faces)
+    }
+
+    fn p3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3::new(x, y, z)
+    }
+
+    type Poly = (Vec<Point3>, Vec<Vec<usize>>);
+
+    fn configs() -> Vec<(&'static str, Poly)> {
+        let a = || cube([0.0; 3], [1.0; 3]);
+        vec![
+            ("corner-corner", join(a(), cube([1.0; 3], [2.0; 3]))),
+            (
+                "vertex-on-edge (from outside, diagonal)",
+                join(
+                    a(),
+                    tetra([
+                        p3(0.5, 0.0, 1.0),
+                        p3(0.2, -1.0, 2.0),
+                        p3(0.8, -1.0, 2.0),
+                        p3(0.5, -0.3, 2.5),
+                    ]),
+                ),
+            ),
+            (
+                "vertex-on-edge (from above)",
+                join(
+                    a(),
+                    tetra([
+                        p3(0.5, 0.0, 1.0),
+                        p3(0.2, -0.5, 2.0),
+                        p3(0.8, -0.5, 2.0),
+                        p3(0.5, 0.5, 2.0),
+                    ]),
+                ),
+            ),
+            (
+                "edge-cross-edge",
+                join(
+                    a(),
+                    tetra([
+                        p3(0.5, -0.5, 0.5),
+                        p3(0.5, 0.5, 1.5),
+                        p3(0.2, -1.0, 1.5),
+                        p3(0.8, -1.0, 1.5),
+                    ]),
+                ),
+            ),
+            (
+                "vertex-on-face (control)",
+                join(
+                    a(),
+                    tetra([
+                        p3(0.5, 0.5, 1.0),
+                        p3(0.2, 0.2, 2.0),
+                        p3(0.8, 0.2, 2.0),
+                        p3(0.5, 0.8, 2.0),
+                    ]),
+                ),
+            ),
+            (
+                "edge-in-face (control)",
+                join(
+                    a(),
+                    tetra([
+                        p3(0.3, 0.5, 1.0),
+                        p3(0.7, 0.5, 1.0),
+                        p3(0.5, 0.2, 2.0),
+                        p3(0.5, 0.8, 2.0),
+                    ]),
+                ),
+            ),
+            (
+                "vertex-on-vertex tetra",
+                join(
+                    a(),
+                    tetra([
+                        p3(1.0, 1.0, 1.0),
+                        p3(1.5, 1.2, 2.0),
+                        p3(1.2, 1.5, 2.0),
+                        p3(1.6, 1.6, 1.4),
+                    ]),
+                ),
+            ),
+            ("apart (control)", join(a(), cube([1.1; 3], [2.0; 3]))),
+        ]
+    }
+
+    /// Whether some face pair across the two solids of a configuration
+    /// contacts improperly, the same in every orientation. Two solids that
+    /// touch at a point on both faces' boundaries (a vertex on an edge, two
+    /// edges crossing, a vertex on a vertex) are a solid pinched at that
+    /// point, which is accepted. A touch inside a face (a vertex or an edge
+    /// resting on it) is contact. The answer once hung on a point-in-polygon
+    /// test of a point on the face's own boundary, which a turn of the whole
+    /// flips: edges crossing were refused unturned and accepted turned a
+    /// half turn about x, and a vertex on a vertex accepted only turned a
+    /// quarter turn about z. These specs were first written for the
+    /// opposite rule (every point touch refused); the maintainer ruled for
+    /// accepting the touch once its results were measured sound.
+    fn expected_contact(name: &str) -> bool {
+        matches!(name, "vertex-on-face (control)" | "edge-in-face (control)")
+    }
+
+    #[test]
+    fn faces_improperly_contact_accepts_point_touches_in_every_orientation() {
+        let orients: Vec<Transform> = vec![
+            Transform::IDENTITY,
+            Transform::rotation(Vec3::new(1.0, 0.0, 0.0), std::f64::consts::FRAC_PI_2).unwrap(),
+            Transform::rotation(Vec3::new(0.0, 1.0, 0.0), std::f64::consts::FRAC_PI_2).unwrap(),
+            Transform::rotation(Vec3::new(0.0, 0.0, 1.0), std::f64::consts::FRAC_PI_2).unwrap(),
+            Transform::rotation(Vec3::new(1.0, 0.0, 0.0), std::f64::consts::PI).unwrap(),
+            Transform::rotation(Vec3::new(0.0, 0.0, 1.0), -std::f64::consts::FRAC_PI_2).unwrap(),
+            Transform::rotation(Vec3::new(0.0, 1.0, 0.0), -std::f64::consts::FRAC_PI_2).unwrap(),
+            Transform::translation(Vec3::new(123.25, -7.5, 3.0)),
+        ];
+        let mut wrong = Vec::new();
+        for (name, (pts, faces)) in configs() {
+            let touches = expected_contact(name);
+            for (oi, t) in orients.iter().enumerate() {
+                let pts: Vec<Point3> = pts.iter().map(|&p| t.apply_point(p)).collect();
+                let obj = Object::from_polygons(&pts, &faces).expect("two solids");
+                let inv = t.inverse().unwrap();
+                let in_a = |p: Point3| {
+                    let q = inv.apply_point(p);
+                    [q.x, q.y, q.z]
+                        .iter()
+                        .all(|&c| (-1e-9..=1.0 + 1e-9).contains(&c))
+                };
+                let mut sides: [Vec<FaceId>; 2] = [Vec::new(), Vec::new()];
+                for (fid, f) in &obj.faces {
+                    let a = obj.loop_positions(f.outer_loop).all(in_a);
+                    sides[usize::from(!a)].push(fid);
+                }
+                let seen = sides[0].iter().any(|&fa| {
+                    sides[1]
+                        .iter()
+                        .any(|&fb| faces_improperly_contact(&obj, fa, fb))
+                });
+                if seen != touches {
+                    wrong.push(format!("{name} orientation {oi}: contact seen {seen}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The points where each configuration's two solids touch, in the
+    /// unturned frame, by construction (both ends and the middle of a
+    /// touching edge). A face pair touches exactly when both closed faces
+    /// hold one of them.
+    fn contact_points(name: &str) -> Vec<Point3> {
+        match name {
+            "corner-corner" | "vertex-on-vertex tetra" => vec![p3(1.0, 1.0, 1.0)],
+            "vertex-on-face (control)" => vec![p3(0.5, 0.5, 1.0)],
+            "edge-in-face (control)" => {
+                vec![p3(0.3, 0.5, 1.0), p3(0.5, 0.5, 1.0), p3(0.7, 0.5, 1.0)]
+            }
+            "apart (control)" => Vec::new(),
+            _ => vec![p3(0.5, 0.0, 1.0)],
+        }
+    }
+
+    /// Whether `p` lies on one of face `f`'s loops.
+    fn on_face_boundary(obj: &Object, f: FaceId, p: Point3) -> bool {
+        let face = &obj.faces[f];
+        std::iter::once(face.outer_loop)
+            .chain(face.inner_loops.iter().copied())
+            .any(|l| {
+                let ring: Vec<Point3> = obj.loop_positions(l).collect();
+                crate::geom2d::point_on_ring(p, &ring)
+            })
+    }
+
+    /// Whether the closed face `f` (interior and boundary) holds `p`, decided
+    /// in the unturned frame where every contact point is exact.
+    fn closed_face_holds(obj: &Object, f: FaceId, p: Point3) -> bool {
+        let face = &obj.faces[f];
+        let outer: Vec<Point3> = obj.loop_positions(face.outer_loop).collect();
+        let holes: Vec<Vec<Point3>> = face
+            .inner_loops
+            .iter()
+            .map(|&l| obj.loop_positions(l).collect())
+            .collect();
+        face.plane.signed_distance(p).abs() <= 1e-12
+            && crate::geom2d::point_on_region(p, &outer, &holes, face.plane.normal())
+    }
+
+    /// A cube [-1,1]^3 and the octahedron |x|+|y|+|z| <= 2 in one Object.
+    /// Their volumes overlap and the octahedron's 12 edges cross the cube's
+    /// 12 edge midpoints, so many face pairs cross through each other's
+    /// interiors along a chord. Faces 0..6 are the cube's, 6..14 the
+    /// octahedron's.
+    fn cube_and_octahedron() -> Poly {
+        let (mut pts, mut faces) = cube([-1.0; 3], [1.0; 3]);
+        let o = pts.len();
+        pts.extend([
+            p3(2.0, 0.0, 0.0),
+            p3(-2.0, 0.0, 0.0),
+            p3(0.0, 2.0, 0.0),
+            p3(0.0, -2.0, 0.0),
+            p3(0.0, 0.0, 2.0),
+            p3(0.0, 0.0, -2.0),
+        ]);
+        // Outward-wound triangles, one per octant.
+        for (sx, sy, sz) in [
+            (1, 1, 1),
+            (-1, 1, 1),
+            (1, -1, 1),
+            (-1, -1, 1),
+            (1, 1, -1),
+            (-1, 1, -1),
+            (1, -1, -1),
+            (-1, -1, -1),
+        ] {
+            let x = o + if sx > 0 { 0 } else { 1 };
+            let y = o + if sy > 0 { 2 } else { 3 };
+            let z = o + if sz > 0 { 4 } else { 5 };
+            // The triangle x,y,z is counterclockwise seen from outside
+            // exactly when the octant has an even number of negative signs.
+            if (sx * sy * sz) > 0 {
+                faces.push(vec![x, y, z]);
+            } else {
+                faces.push(vec![x, z, y]);
+            }
+        }
+        (pts, faces)
+    }
+
+    /// Two faces cross through each other's interiors along a chord when
+    /// they are not coplanar, neither is a face of the shared solid, and the
+    /// segment where their planes meet passes through the interior of both
+    /// closed faces for a positive length. Decided in the unturned frame by
+    /// clipping the plane-plane line against each convex face.
+    fn chord_len(obj: &Object, fa: FaceId, fb: FaceId) -> f64 {
+        let (a, b) = (&obj.faces[fa], &obj.faces[fb]);
+        let (na, nb) = (a.plane.normal(), b.plane.normal());
+        let dir = na.cross(nb);
+        if dir.length() < 1e-9 {
+            return 0.0;
+        }
+        let dir = dir * (1.0 / dir.length());
+        // A point on both planes: solve with the third direction `dir`.
+        let da = -a.plane.signed_distance(Point3::new(0.0, 0.0, 0.0));
+        let db = -b.plane.signed_distance(Point3::new(0.0, 0.0, 0.0));
+        let denom = dir.dot(dir);
+        let o = (nb.cross(dir) * da + dir.cross(na) * db) * (1.0 / denom);
+        let o = Point3::new(o.x, o.y, o.z);
+        // Interval of the line (o + t dir) inside a convex polygon.
+        let interval = |f: FaceId| -> (f64, f64) {
+            let ring: Vec<Point3> = obj.loop_positions(obj.faces[f].outer_loop).collect();
+            let n = obj.faces[f].plane.normal();
+            let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+            for i in 0..ring.len() {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                // Inward normal of the edge within the face plane.
+                let inward = n.cross(q - p);
+                let s0 = inward.dot(o - p);
+                let s1 = inward.dot(dir);
+                if s1.abs() < 1e-12 {
+                    if s0 < 0.0 {
+                        return (1.0, 0.0);
+                    }
+                } else if s1 > 0.0 {
+                    lo = lo.max(-s0 / s1);
+                } else {
+                    hi = hi.min(-s0 / s1);
+                }
+            }
+            (lo, hi)
+        };
+        let ((l1, h1), (l2, h2)) = (interval(fa), interval(fb));
+        (h1.min(h2) - l1.max(l2)).max(0.0)
+    }
+
+    fn orientations() -> Vec<Transform> {
+        let r = |ax: [f64; 3], ang: f64| {
+            Transform::rotation(Vec3::new(ax[0], ax[1], ax[2]), ang).unwrap()
+        };
+        vec![
+            Transform::IDENTITY,
+            r([1.0, 0.0, 0.0], std::f64::consts::FRAC_PI_2),
+            r([0.0, 1.0, 0.0], std::f64::consts::FRAC_PI_2),
+            r([1.0, 2.0, 3.0], 0.7),
+            r([-2.0, 1.0, 0.5], 2.1),
+            r([0.3, -1.0, 0.9], -1.3),
+            r([1.0, 1.0, 1.0], 0.4),
+            r([0.0, 0.0, 1.0], 0.123),
+        ]
+    }
+
+    /// The pairs of the cube and octahedron's 14 faces that share no vertex
+    /// and whose interiors cross along a chord of positive length.
+    fn chord_pairs(flat: &Object) -> Vec<(usize, usize)> {
+        let ids: Vec<FaceId> = flat.faces.iter().map(|(f, _)| f).collect();
+        assert_eq!(ids.len(), 14);
+        let vs = |f: FaceId| -> Vec<VertexId> {
+            flat.loop_half_edges(flat.faces[f].outer_loop)
+                .map(|h| flat.half_edges[h].origin)
+                .collect()
+        };
+        let mut chords = Vec::new();
+        for i in 0..ids.len() {
+            for j in (i + 1)..ids.len() {
+                // Faces of one solid that meet at an edge or a corner are
+                // neighbors, not a crossing.
+                let (va, vb) = (vs(ids[i]), vs(ids[j]));
+                if va.iter().any(|v| vb.contains(v)) {
+                    continue;
+                }
+                if chord_len(flat, ids[i], ids[j]) > 1e-6 {
+                    chords.push((i, j));
+                }
+            }
+        }
+        chords
+    }
+
+    /// Interpenetrating solids stay refused. Every pair of the 14 faces whose
+    /// interiors cross along a chord of positive length is refused, in every
+    /// orientation; accepting a point touch must not accept these. This
+    /// includes the 12 pairs whose chord runs corner to corner through a
+    /// face's edge midpoints, which main answered differently in different
+    /// orientations.
+    #[test]
+    fn faces_improperly_contact_refuses_interpenetrating_chords_in_every_orientation() {
+        let (pts, faces) = cube_and_octahedron();
+        let flat = Object::from_polygons(&pts, &faces).expect("one object");
+        let chords = chord_pairs(&flat);
+        assert!(
+            chords.len() == 24,
+            "construction should give 24 chord crossings, got {}",
+            chords.len()
+        );
+        let mut missed = Vec::new();
+        for (oi, t) in orientations().iter().enumerate() {
+            let tp: Vec<Point3> = pts.iter().map(|&p| t.apply_point(p)).collect();
+            let obj = Object::from_polygons(&tp, &faces).expect("one object");
+            let tids: Vec<FaceId> = obj.faces.iter().map(|(f, _)| f).collect();
+            for &(i, j) in &chords {
+                if !faces_improperly_contact(&obj, tids[i], tids[j]) {
+                    missed.push(format!("orientation {oi}: faces {i} and {j} accepted"));
+                }
+            }
+        }
+        assert!(
+            missed.is_empty(),
+            "{} chord pairs accepted:\n{}",
+            missed.len(),
+            missed.join("\n")
+        );
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(96))]
+
+        /// Rotation invariance of the contact predicate: under a random
+        /// rotation and translation of the whole object, every face pair of
+        /// two touching solids answers exactly as the construction says
+        /// (both closed faces hold a contact point, inside at least one of
+        /// them; a point on both boundaries is a pinch), and the answer is
+        /// the one the unturned object gives.
+        #[test]
+        fn contact_answers_match_the_construction_under_random_turns(
+            ax in -1.0f64..1.0,
+            ay in -1.0f64..1.0,
+            az in -1.0f64..1.0,
+            angle in -std::f64::consts::PI..std::f64::consts::PI,
+            tx in -500.0f64..500.0,
+            ty in -500.0f64..500.0,
+            tz in -500.0f64..500.0,
+        ) {
+            let axis = Vec3::new(ax, ay, az);
+            proptest::prop_assume!(axis.length() > 0.1);
+            let turn = Transform::rotation(axis, angle)
+                .unwrap()
+                .then(&Transform::translation(Vec3::new(tx, ty, tz)));
+            for (name, (pts, faces)) in configs() {
+                let flat = Object::from_polygons(&pts, &faces).expect("two solids");
+                let ids: Vec<FaceId> = flat.faces.iter().map(|(f, _)| f).collect();
+                let turned_pts: Vec<Point3> = pts.iter().map(|&p| turn.apply_point(p)).collect();
+                let turned = Object::from_polygons(&turned_pts, &faces).expect("two solids");
+                let turned_ids: Vec<FaceId> = turned.faces.iter().map(|(f, _)| f).collect();
+                proptest::prop_assert_eq!(ids.len(), turned_ids.len());
+                let contacts = contact_points(name);
+                for i in 0..ids.len() {
+                    for j in (i + 1)..ids.len() {
+                        let expected = contacts.iter().any(|&c| {
+                            closed_face_holds(&flat, ids[i], c)
+                                && closed_face_holds(&flat, ids[j], c)
+                                && !(on_face_boundary(&flat, ids[i], c)
+                                    && on_face_boundary(&flat, ids[j], c))
+                        });
+                        // Faces of one solid share their contacts; only pairs
+                        // across the two solids are judged here.
+                        let shares_vertex = {
+                            let vs = |o: &Object, f: FaceId| -> Vec<VertexId> {
+                                o.loop_half_edges(o.faces[f].outer_loop)
+                                    .map(|h| o.half_edges[h].origin)
+                                    .collect()
+                            };
+                            let (a, b) = (vs(&flat, ids[i]), vs(&flat, ids[j]));
+                            a.iter().any(|v| b.contains(v))
+                        };
+                        let same_solid = (i < 6) == (j < 6);
+                        if same_solid || shares_vertex {
+                            continue;
+                        }
+                        let unturned = faces_improperly_contact(&flat, ids[i], ids[j]);
+                        let got = faces_improperly_contact(&turned, turned_ids[i], turned_ids[j]);
+                        proptest::prop_assert_eq!(
+                            unturned, expected,
+                            "{} faces {} and {} unturned", name, i, j
+                        );
+                        proptest::prop_assert_eq!(
+                            got, expected,
+                            "{} faces {} and {} turned {:?} by {}", name, i, j, axis, angle
+                        );
+                    }
+                }
+            }
+        }
+
+        /// Every chord crossing of the cube and octahedron stays refused
+        /// under a random rotation and translation of the whole object.
+        #[test]
+        fn chord_crossings_stay_refused_under_random_turns(
+            ax in -1.0f64..1.0,
+            ay in -1.0f64..1.0,
+            az in -1.0f64..1.0,
+            angle in -std::f64::consts::PI..std::f64::consts::PI,
+            tx in -500.0f64..500.0,
+            ty in -500.0f64..500.0,
+            tz in -500.0f64..500.0,
+        ) {
+            let axis = Vec3::new(ax, ay, az);
+            proptest::prop_assume!(axis.length() > 0.1);
+            let turn = Transform::rotation(axis, angle)
+                .unwrap()
+                .then(&Transform::translation(Vec3::new(tx, ty, tz)));
+            let (pts, faces) = cube_and_octahedron();
+            let flat = Object::from_polygons(&pts, &faces).expect("one object");
+            let chords = chord_pairs(&flat);
+            proptest::prop_assert_eq!(chords.len(), 24);
+            let turned_pts: Vec<Point3> = pts.iter().map(|&p| turn.apply_point(p)).collect();
+            let turned = Object::from_polygons(&turned_pts, &faces).expect("one object");
+            let ids: Vec<FaceId> = turned.faces.iter().map(|(f, _)| f).collect();
+            for &(i, j) in &chords {
+                proptest::prop_assert!(
+                    faces_improperly_contact(&turned, ids[i], ids[j]),
+                    "faces {} and {} accepted, turned {:?} by {}", i, j, axis, angle
+                );
+            }
         }
     }
 }

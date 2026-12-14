@@ -18,7 +18,10 @@ pub use mend::{
 };
 
 use crate::error::TopologyError;
-use crate::geom2d::{boundaries_contact, point_inside_polygon, polygon_is_simple};
+use crate::geom2d::{
+    boundaries_contact, coplanar_polygons_overlap, coplanar_polygons_share_area,
+    point_inside_polygon, point_on_ring_within, polygon_is_simple,
+};
 use crate::health::{Finding, Rim, diagnose};
 use crate::ids::{FaceId, HalfEdgeId, LoopId, ShellId, VertexId};
 use crate::math::{Plane, Point3, Vec3};
@@ -320,8 +323,20 @@ impl Object {
                 .iter()
                 .all(|&p| a.plane.signed_distance(p).abs() <= tol)
         };
+        // Asked at a point of `inner` off `outer`'s ring (a vertex, else an
+        // edge midpoint): a ring touching another at a point would answer
+        // by orientation at that point.
         let contains = |outer: &CapLoop, inner: &CapLoop| {
-            point_inside_polygon(inner.points[0], &outer.points, outer.plane.normal())
+            let n = inner.points.len();
+            let off =
+                (0..n)
+                    .map(|i| inner.points[i])
+                    .chain((0..n).map(|i| {
+                        inner.points[i] + (inner.points[(i + 1) % n] - inner.points[i]) * 0.5
+                    }))
+                    .find(|&p| !point_on_ring_within(p, &outer.points, tol))
+                    .unwrap_or(inner.points[0]);
+            point_inside_polygon(off, &outer.points, outer.plane.normal())
         };
         let closed_face: BTreeSet<FaceId> = self
             .face_components()
@@ -341,13 +356,21 @@ impl Object {
             let fills_gap = self.cap_fills_gap(&d.rims[r], &cap.plane);
             for other in &others {
                 let covers = if other.iter().all(near) {
-                    boundaries_contact(&cap.points, other)
-                        || point_inside_polygon(other[0], &cap.points, normal)
-                        || (!fills_gap && point_inside_polygon(cap.points[0], other, normal))
+                    // Sharing area, or running along the ring. A single
+                    // point of contact is a touch, not a cover.
+                    coplanar_polygons_overlap(&cap.points, other, normal, tol, !fills_gap)
                 } else {
-                    other
-                        .iter()
-                        .any(|p| near(p) && point_inside_polygon(*p, &cap.points, normal))
+                    // A point on the cap's own ring touches the opening
+                    // (contact, not cover); the inside test would answer it
+                    // by the edge's orientation. "On the ring" is asked at
+                    // the width "on the plane" is, so a touch point an
+                    // import's rounding leaves a hair off either is still
+                    // a touch.
+                    other.iter().any(|p| {
+                        near(p)
+                            && !point_on_ring_within(*p, &cap.points, tol)
+                            && point_inside_polygon(*p, &cap.points, normal)
+                    })
                 };
                 if covers {
                     return Err(RepairError::CapsOverlap);
@@ -366,13 +389,31 @@ impl Object {
                     return false;
                 }
                 let ring: Vec<HalfEdgeId> = self.loop_half_edges(face.outer_loop).collect();
-                ring.iter()
-                    .all(|&h| near(&self.vertices[self.half_edges[h].origin].position))
-                    && ring.iter().any(|&h| {
-                        let v = self.half_edges[h].origin;
-                        !on_rim.contains(&v)
-                            && point_inside_polygon(self.vertices[v].position, &cap.points, normal)
-                    })
+                let pts: Vec<Point3> = ring
+                    .iter()
+                    .map(|&h| self.vertices[self.half_edges[h].origin].position)
+                    .collect();
+                if !pts.iter().all(near) {
+                    return false;
+                }
+                let inside = ring.iter().zip(&pts).any(|(&h, &p)| {
+                    !on_rim.contains(&self.half_edges[h].origin)
+                        && !point_on_ring_within(p, &cap.points, tol)
+                        && point_inside_polygon(p, &cap.points, normal)
+                });
+                // Every vertex on the cap's ring, not all of them the rim's
+                // own: the face's edges may still run across the opening
+                // (a face inscribed in it). Its area inside the cap decides;
+                // edges along the ring alone (a face beside the opening) do
+                // not cover it.
+                inside
+                    || (ring
+                        .iter()
+                        .any(|&h| !on_rim.contains(&self.half_edges[h].origin))
+                        && pts
+                            .iter()
+                            .all(|&p| point_on_ring_within(p, &cap.points, tol))
+                        && coplanar_polygons_share_area(&cap.points, &pts, normal, tol, false))
             });
             if covered {
                 return Err(RepairError::CapsOverlap);
@@ -382,7 +423,14 @@ impl Object {
                 if s == r || !on_plane(cap, other) {
                     continue;
                 }
-                if boundaries_contact(&cap.points, &other.points) {
+                // Rings in contact overlap unless they only touch at
+                // isolated points with no area between them: two caps
+                // meeting at a point are both built, a pinch. Nested rings
+                // that touch still overlap (the hole would touch its face's
+                // outer loop away from a shared vertex).
+                if boundaries_contact(&cap.points, &other.points)
+                    && coplanar_polygons_overlap(&cap.points, &other.points, normal, tol, true)
+                {
                     return Err(RepairError::CapsOverlap);
                 }
                 if contains(other, cap) {

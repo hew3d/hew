@@ -788,17 +788,21 @@ impl Document {
         objects: &mut BTreeSet<ObjectId>,
         instances: &mut BTreeSet<InstanceId>,
     ) {
-        match node {
-            NodeId::Object(id) => {
-                objects.insert(id);
-            }
-            NodeId::Instance(id) => {
-                instances.insert(id);
-            }
-            NodeId::Group(id) => {
-                if let Some(members) = self.group_members(id) {
-                    for m in members {
-                        self.collect_scene_leaves(m, objects, instances);
+        let mut budget = self.walk_budget();
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            match node {
+                NodeId::Object(id) => {
+                    objects.insert(id);
+                }
+                NodeId::Instance(id) => {
+                    instances.insert(id);
+                }
+                NodeId::Group(id) => {
+                    if let Some(members) = self.group_members(id)
+                        && budget.spend(id)
+                    {
+                        stack.extend(members.into_iter().rev());
                     }
                 }
             }

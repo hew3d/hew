@@ -102,6 +102,9 @@ pub fn ui_copy(code: &str) -> Option<&'static str> {
         "DraftBoundaryEdgeTouched" => {
             "A solid's own edges can't be moved or erased by drawing. Push/Pull or a boolean changes the solid itself."
         }
+        "RetraceReplayDiverged" => {
+            "Hew couldn't finish that drawing on the face, and nothing was changed. If this keeps happening, use Report Bug."
+        }
         "RegionNotPushable" => {
             "That shape can't be pushed or pulled: part of it is drawn on the solid's face and part is loose, so the face can't hold it. Move the drawing clear of the edge, or push/pull the neighboring pieces instead."
         }

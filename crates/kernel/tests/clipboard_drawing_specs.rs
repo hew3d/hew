@@ -58,8 +58,16 @@ fn rect(
 }
 
 /// Draws a free rectangle on `plane_z(z)` through the drafting engine;
-/// returns the sketch it lowered into.
-fn draw_rect(doc: &mut Document, x0: f64, y0: f64, x1: f64, y1: f64, z: f64) -> SketchId {
+/// returns the sketch it lowered into. Drawing a rectangle that already
+/// exists records nothing, so the answer is `None` then.
+fn try_draw_rect(
+    doc: &mut Document,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    z: f64,
+) -> Option<SketchId> {
     let plane = plane_z(z);
     let parts = doc.draft_participants(plane, None);
     let (report, _) = doc
@@ -67,7 +75,12 @@ fn draw_rect(doc: &mut Document, x0: f64, y0: f64, x1: f64, y1: f64, z: f64) -> 
             rect(w, x0, y0, x1, y1, z)
         })
         .expect("draw a rectangle");
-    *report.sketches.last().expect("a sketch was written")
+    report.sketches.last().copied()
+}
+
+/// [`try_draw_rect`] for a rectangle that is new on its plane.
+fn draw_rect(doc: &mut Document, x0: f64, y0: f64, x1: f64, y1: f64, z: f64) -> SketchId {
+    try_draw_rect(doc, x0, y0, x1, y1, z).expect("a sketch was written")
 }
 
 /// An axis-aligned box `[x0,x1] x [y0,y1] x [0,h]`.
@@ -683,7 +696,10 @@ proptest! {
         let g = |v: i32| f64::from(v) / 8.0;
         let mut doc = Document::new();
         for &(x, y, w, h) in &rects {
-            draw_rect(&mut doc, g(x), g(y), g(x + w), g(y + h), 0.0);
+            // A repeated rectangle currently records nothing (what a
+            // duplicate draw should do is undecided, so it is not pinned
+            // here); the property is about whatever did get drawn.
+            try_draw_rect(&mut doc, g(x), g(y), g(x + w), g(y + h), 0.0);
         }
         let mut expected = doc.clone();
         let moved = move_copy_ok(&mut expected, ground(), shift(g(dx), g(dy), 0.0));

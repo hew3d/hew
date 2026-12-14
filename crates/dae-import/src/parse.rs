@@ -68,7 +68,7 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
     // Guarantee: defs — and the split warnings they emit — are built in the
     // order the library nodes appear in the file, so output is deterministic.
     for node_id in &lib_node_order {
-        let node = &lib_nodes[node_id];
+        let node = lib_nodes[node_id];
         let def_idx = defs.len();
         let mut meshes: Vec<MeshRecipe> = Vec::new();
         // Def geometry is kept raw (COLLADA units). world_tf is NOT applied here;
@@ -110,7 +110,6 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
             id_to_dense,
             &world_tf,
             &lib_node_to_def_idx,
-            &lib_nodes,
             &mut warnings,
         )
     } else {
@@ -643,7 +642,7 @@ fn extract_polygons(
 /// map. The ordered list drives def building so imported defs (and their
 /// split warnings) come out in the order the nodes appear in the file rather
 /// than in randomized `HashMap` iteration order.
-fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, Node>) {
+fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, &Node>) {
     let mut order = Vec::new();
     let mut map = HashMap::new();
     for lib_elem in &doc.library {
@@ -652,7 +651,7 @@ fn build_lib_node_map(doc: &DaeDoc) -> (Vec<String>, HashMap<String, Node>) {
         };
         for node in &lib.items {
             if let Some(id) = &node.id
-                && map.insert(id.clone(), node.clone()).is_none()
+                && map.insert(id.clone(), node).is_none()
             {
                 order.push(id.clone());
             }
@@ -890,7 +889,6 @@ fn walk_visual_scene(
     id_to_dense: &HashMap<String, u32>,
     world_tf: &Transform,
     lib_node_to_def_idx: &HashMap<String, usize>,
-    lib_nodes: &HashMap<String, Node>,
     warnings: &mut SplitWarnings,
 ) -> Vec<ImportNode> {
     let mut roots = Vec::new();
@@ -904,7 +902,6 @@ fn walk_visual_scene(
             geom_map,
             id_to_dense,
             lib_node_to_def_idx,
-            lib_nodes,
             warnings,
         ) {
             roots.push(import_node);
@@ -972,7 +969,10 @@ fn dae_to_kernel_transform(t: &dae_parser::Transform) -> Transform {
 ///     parent accumulation is outermost → `acc(child_local(p))`.
 ///   - world mesh bake:    `acc.then(&world_tf)`     → COLLADA units first, unit-scale last.
 ///   - instance pose:      `acc.then(&world_tf)`     → same; def geometry stays raw (inches).
-#[allow(clippy::only_used_in_recursion, clippy::too_many_arguments)]
+///
+/// The hierarchy is walked on an explicit stack of open nodes rather than by
+/// recursion, so a file nested thousands of levels deep converts in memory
+/// alone.
 fn convert_node(
     node: &Node,
     acc: &Transform, // accumulated COLLADA-unit transform (no world_tf)
@@ -980,9 +980,97 @@ fn convert_node(
     geom_map: &HashMap<String, Vec<RawMesh>>,
     id_to_dense: &HashMap<String, u32>,
     lib_node_to_def_idx: &HashMap<String, usize>,
-    lib_nodes: &HashMap<String, Node>,
     warnings: &mut SplitWarnings,
 ) -> Option<ImportNode> {
+    let open = |node: &'_ Node, acc: Transform, warnings: &mut SplitWarnings| {
+        let own = own_nodes(
+            node,
+            &acc,
+            world_tf,
+            geom_map,
+            id_to_dense,
+            lib_node_to_def_idx,
+            warnings,
+        );
+        (own, acc)
+    };
+    let (own, own_acc) = open(node, *acc, warnings);
+    let mut stack = vec![OpenNode::new(node, own_acc, own)];
+    loop {
+        let top = stack.last_mut().expect("a node is open");
+        if let Some(child) = top.rest.next() {
+            // Child accumulation: child-local is innermost (applied first to p),
+            // parent acc is outermost (applied second).
+            // child_acc(p) = acc(child_local(p)) = child_local.then(&acc)(p).
+            let child_acc = compose_node_local(child).then(&top.acc);
+            let (own, child_acc) = open(child, child_acc, warnings);
+            stack.push(OpenNode::new(child, child_acc, own));
+            continue;
+        }
+        let done = stack.pop().expect("a node is open");
+        let all: Vec<ImportNode> = done.own.into_iter().chain(done.children).collect();
+        let result = match all.len() {
+            0 => None,
+            1 => Some(all.into_iter().next().unwrap()),
+            _ => {
+                // Wrap in a group. Decode HEWMETA/HEWTAG payload for real name + tags.
+                let group_meta = done.node.name.as_deref().map(decode_meta);
+                let name = group_meta
+                    .as_ref()
+                    .and_then(|m| m.name.clone())
+                    .or_else(|| done.node.id.clone())
+                    .unwrap_or_default();
+                let tags = group_meta.map(|m| m.tags).unwrap_or_default();
+                Some(ImportNode::Group {
+                    name,
+                    children: all,
+                    tags,
+                    hidden: false,
+                    key: None,
+                    locked: false,
+                })
+            }
+        };
+        match stack.last_mut() {
+            Some(parent) => parent.children.extend(result),
+            None => return result,
+        }
+    }
+}
+
+/// A node whose children are still being converted.
+struct OpenNode<'n> {
+    node: &'n Node,
+    acc: Transform,
+    /// This node's own meshes, then its instances.
+    own: Vec<ImportNode>,
+    rest: std::slice::Iter<'n, Node>,
+    children: Vec<ImportNode>,
+}
+
+impl<'n> OpenNode<'n> {
+    fn new(node: &'n Node, acc: Transform, own: Vec<ImportNode>) -> Self {
+        Self {
+            node,
+            acc,
+            own,
+            rest: node.children.iter(),
+            children: Vec::new(),
+        }
+    }
+}
+
+/// A node's own geometry and placed components: its world meshes, then its
+/// `<instance_node>` instances.
+fn own_nodes(
+    node: &Node,
+    acc: &Transform,
+    world_tf: &Transform,
+    geom_map: &HashMap<String, Vec<RawMesh>>,
+    id_to_dense: &HashMap<String, u32>,
+    lib_node_to_def_idx: &HashMap<String, usize>,
+    warnings: &mut SplitWarnings,
+) -> Vec<ImportNode> {
     // Case 1: instance_geometry → world mesh(es)
     // Case 2: instance_node → Instance referencing a DefRecipe
     // Case 3: child nodes → Group
@@ -1083,57 +1171,7 @@ fn convert_node(
         }
     }
 
-    // Recurse into children.
-    let mut child_nodes: Vec<ImportNode> = Vec::new();
-    for child in &node.children {
-        let child_local = compose_node_local(child);
-        // Child accumulation: child-local is innermost (applied first to p),
-        // parent acc is outermost (applied second).
-        // child_acc(p) = acc(child_local(p)) = child_local.then(&acc)(p).
-        let child_acc = child_local.then(acc);
-        if let Some(cn) = convert_node(
-            child,
-            &child_acc,
-            world_tf,
-            geom_map,
-            id_to_dense,
-            lib_node_to_def_idx,
-            lib_nodes,
-            warnings,
-        ) {
-            child_nodes.push(cn);
-        }
-    }
-
-    // Combine all results.
-    let all: Vec<ImportNode> = mesh_nodes
-        .into_iter()
-        .chain(instance_nodes)
-        .chain(child_nodes)
-        .collect();
-
-    match all.len() {
-        0 => None,
-        1 => Some(all.into_iter().next().unwrap()),
-        _ => {
-            // Wrap in a group. Decode HEWMETA/HEWTAG payload for real name + tags.
-            let group_meta = node.name.as_deref().map(decode_meta);
-            let name = group_meta
-                .as_ref()
-                .and_then(|m| m.name.clone())
-                .or_else(|| node.id.clone())
-                .unwrap_or_default();
-            let tags = group_meta.map(|m| m.tags).unwrap_or_default();
-            Some(ImportNode::Group {
-                name,
-                children: all,
-                tags,
-                hidden: false,
-                key: None,
-                locked: false,
-            })
-        }
-    }
+    mesh_nodes.into_iter().chain(instance_nodes).collect()
 }
 
 /// Compose just the local transforms of a node (without world_tf).
@@ -1185,128 +1223,133 @@ fn build_sym_to_dense(
 /// the rest of the def. `DefRecipe` has no nested-`Instance` concept, so a
 /// nested `<instance_node>` is flattened here rather than represented as its
 /// own `ImportNode::Instance`.
-#[allow(clippy::too_many_arguments)] // internal recursive collector; a params struct would obscure it
+#[allow(clippy::too_many_arguments)] // internal collector; a params struct would obscure it
 fn collect_meshes_from_node(
     node: &Node,
     acc: &Transform,
     geom_map: &HashMap<String, Vec<RawMesh>>,
     id_to_dense: &HashMap<String, u32>,
-    lib_nodes: &HashMap<String, Node>,
+    lib_nodes: &HashMap<String, &Node>,
     meshes: &mut Vec<MeshRecipe>,
     warnings: &mut SplitWarnings,
-    // <instance_node> ids currently on the recursion path. A hostile or
+    // <instance_node> ids currently on the path from the root. A hostile or
     // broken .dae can make library nodes reference each other cyclically
-    // (A → B → A); without this guard the recursion never terminates and
-    // overflows the stack. Legitimate diamond reuse (two branches placing
-    // the same def) still works — an id is only blocked while it is an
-    // ancestor of itself. Mirrors the skp importer's own cycle guard.
+    // (A → B → A); without this guard the walk never terminates. Legitimate
+    // diamond reuse (two branches placing the same def) still works — an id
+    // is only blocked while it is an ancestor of itself. Mirrors the skp
+    // importer's own cycle guard.
     visiting: &mut HashSet<String>,
 ) {
-    for ig in &node.instance_geometry {
-        let geom_id = url_as_str(&ig.url).to_string();
-        if let Some(raw_meshes) = geom_map.get(&geom_id) {
-            let sym_to_dense = build_sym_to_dense(ig, id_to_dense);
+    // The walk keeps its own stack of work rather than recursing, so a
+    // definition nested (or chained through `<instance_node>`) thousands of
+    // levels deep collects in memory alone. Work pops in the order a
+    // recursive walk would visit it: a node's own geometry, then each
+    // placed component, then each child.
+    enum Work<'n> {
+        /// Collect a node's geometry, then queue its placements and children.
+        Visit(&'n Node, Transform),
+        /// Place the component an `<instance_node>` names, under `acc`.
+        Place(&'n str, Transform),
+        /// Leave a component: it is no longer an ancestor of what follows.
+        Leave(String),
+    }
+    let mut work = vec![Work::Visit(node, *acc)];
+    while let Some(item) = work.pop() {
+        let (node, acc) = match item {
+            Work::Visit(node, acc) => (node, acc),
+            Work::Place(id, acc) => {
+                if let Some(&target) = lib_nodes.get(id) {
+                    // Skip a reference that is already an ancestor of itself.
+                    if visiting.insert(id.to_string()) {
+                        let target_acc = compose_node_local(target).then(&acc);
+                        work.push(Work::Leave(id.to_string()));
+                        work.push(Work::Visit(target, target_acc));
+                    }
+                }
+                continue;
+            }
+            Work::Leave(id) => {
+                visiting.remove(&id);
+                continue;
+            }
+        };
+        let acc = &acc;
+        for ig in &node.instance_geometry {
+            let geom_id = url_as_str(&ig.url).to_string();
+            if let Some(raw_meshes) = geom_map.get(&geom_id) {
+                let sym_to_dense = build_sym_to_dense(ig, id_to_dense);
 
-            for raw in raw_meshes {
-                let face_mats: Vec<u32> = raw
-                    .face_material_symbols
-                    .iter()
-                    .map(|sym| {
-                        sym_to_dense
-                            .get(sym)
-                            .copied()
-                            .unwrap_or(kernel::NO_MATERIAL)
-                    })
-                    .collect();
+                for raw in raw_meshes {
+                    let face_mats: Vec<u32> = raw
+                        .face_material_symbols
+                        .iter()
+                        .map(|sym| {
+                            sym_to_dense
+                                .get(sym)
+                                .copied()
+                                .unwrap_or(kernel::NO_MATERIAL)
+                        })
+                        .collect();
 
-                // Def positions stay in COLLADA units (raw); `acc` carries only
-                // this node's def-local placement, never `world_tf`.
-                let (positions, faces, healed_mats, healed_uvs, healed_holes, twice) =
-                    heal_mesh_reported(
-                        &raw.positions,
-                        &raw.faces,
-                        &face_mats,
-                        &raw.face_corner_uvs,
-                        &raw.face_holes,
-                        acc,
-                    );
+                    // Def positions stay in COLLADA units (raw); `acc` carries only
+                    // this node's def-local placement, never `world_tf`.
+                    let (positions, faces, healed_mats, healed_uvs, healed_holes, twice) =
+                        heal_mesh_reported(
+                            &raw.positions,
+                            &raw.faces,
+                            &face_mats,
+                            &raw.face_corner_uvs,
+                            &raw.face_holes,
+                            acc,
+                        );
 
-                // Decode HEWMETA/HEWTAG payload to recover real name + tags.
-                let def_meta = node.name.as_deref().map(decode_meta);
-                let name = def_meta
-                    .as_ref()
-                    .and_then(|m| m.name.clone())
-                    .or_else(|| node.id.clone())
-                    .unwrap_or_else(|| geom_id.clone());
-                warnings.note_rings_drawn_twice(&geom_id, &name, &twice);
+                    // Decode HEWMETA/HEWTAG payload to recover real name + tags.
+                    let def_meta = node.name.as_deref().map(decode_meta);
+                    let name = def_meta
+                        .as_ref()
+                        .and_then(|m| m.name.clone())
+                        .or_else(|| node.id.clone())
+                        .unwrap_or_else(|| geom_id.clone());
+                    warnings.note_rings_drawn_twice(&geom_id, &name, &twice);
 
-                if faces.is_empty() {
-                    warnings.note_vanished(&geom_id, node);
-                } else {
-                    let tags = def_meta.map(|m| m.tags).unwrap_or_default();
-                    // A non-manifold mesh splits into several open-shell
-                    // recipes under this ONE definition, so every placement
-                    // keeps all its pieces (recorded in `warnings`).
-                    meshes.extend(recipes_from_healed(
-                        name,
-                        &geom_id,
-                        positions,
-                        faces,
-                        healed_mats,
-                        healed_uvs,
-                        healed_holes,
-                        tags,
-                        warnings,
-                    ));
+                    if faces.is_empty() {
+                        warnings.note_vanished(&geom_id, node);
+                    } else {
+                        let tags = def_meta.map(|m| m.tags).unwrap_or_default();
+                        // A non-manifold mesh splits into several open-shell
+                        // recipes under this ONE definition, so every placement
+                        // keeps all its pieces (recorded in `warnings`).
+                        meshes.extend(recipes_from_healed(
+                            name,
+                            &geom_id,
+                            positions,
+                            faces,
+                            healed_mats,
+                            healed_uvs,
+                            healed_holes,
+                            tags,
+                            warnings,
+                        ));
+                    }
                 }
             }
         }
-    }
 
-    // Nested components: a def can place another def via <instance_node>
-    // (e.g. a door handle nested inside a door). Flatten the referenced def's
-    // meshes into this one, baking the placement transform — the same
-    // element `convert_node` turns into `ImportNode::Instance` in the
-    // visual-scene tree, but `DefRecipe` has no nested-Instance slot to hold
-    // it, so flattening is the only way to preserve the geometry.
-    for inst_node in &node.instance_node {
-        let node_ref_id = url_as_str(&inst_node.url).to_string();
-        if let Some(target) = lib_nodes.get(node_ref_id.as_str()) {
-            // Skip a reference that is already an ancestor of itself.
-            if !visiting.insert(node_ref_id.clone()) {
-                continue;
-            }
-            let target_local = compose_node_local(target);
-            let target_acc = target_local.then(acc);
-            collect_meshes_from_node(
-                target,
-                &target_acc,
-                geom_map,
-                id_to_dense,
-                lib_nodes,
-                meshes,
-                warnings,
-                visiting,
-            );
-            visiting.remove(&node_ref_id);
+        // Children of the library node compose their own local transform the
+        // same way `convert_node` does for the visual-scene tree (child-local
+        // innermost, `acc` outermost). Pushed first so the placements pop
+        // before them.
+        for child in node.children.iter().rev() {
+            work.push(Work::Visit(child, compose_node_local(child).then(acc)));
         }
-    }
-
-    // Recurse into children of the library node, composing each child's own
-    // local transform the same way `convert_node` does for the visual-scene
-    // tree (child-local innermost, `acc` outermost).
-    for child in &node.children {
-        let child_local = compose_node_local(child);
-        let child_acc = child_local.then(acc);
-        collect_meshes_from_node(
-            child,
-            &child_acc,
-            geom_map,
-            id_to_dense,
-            lib_nodes,
-            meshes,
-            warnings,
-            visiting,
-        );
+        // Nested components: a def can place another def via <instance_node>
+        // (e.g. a door handle nested inside a door). Flatten the referenced
+        // def's meshes into this one, baking the placement transform — the
+        // same element `convert_node` turns into `ImportNode::Instance` in
+        // the visual-scene tree, but `DefRecipe` has no nested-Instance slot
+        // to hold it, so flattening is the only way to preserve the geometry.
+        for inst_node in node.instance_node.iter().rev() {
+            work.push(Work::Place(url_as_str(&inst_node.url), *acc));
+        }
     }
 }

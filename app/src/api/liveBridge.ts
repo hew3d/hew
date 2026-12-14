@@ -83,13 +83,18 @@ export interface LiveOpOutcome {
   message?: string
   /** The refusal's `detail` (`generation_moved`'s `{expected, actual}`). */
   detail?: Record<string, unknown>
+  /** `open` and `load_notes`: what the load changed to open the window's
+   * current file (`Scene.load_notes_json()`), for `hew.doc.open`'s
+   * `load_notes`. */
+  loadNotes?: { groups_untangled: number; items_in_two_groups: number }
   afterReply?: () => Promise<void>
 }
 
 /** Runs one shell-requested operation that needs this window's real
- * document state: `open` (`{path}`: load a file into this fresh window) and
- * `close` (`{discard}`: close this window, refusing `unsaved_changes`
- * unless discarding). Wire: Rust -> JS `hew://api-op` `{opId, op, args}`,
+ * document state: `open` (`{path}`: load a file into this fresh window),
+ * `load_notes` (what opening the current file changed) and `close`
+ * (`{discard}`: close this window, refusing `unsaved_changes` unless
+ * discarding). Wire: Rust -> JS `hew://api-op` `{opId, op, args}`,
  * JS -> Rust `hew://api-op-reply` `{opId, ...LiveOpOutcome}`. */
 export type LiveOpRunner = (op: string, args: Record<string, unknown>) => Promise<LiveOpOutcome>
 

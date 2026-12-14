@@ -148,27 +148,113 @@ pub fn build_scene(
 }
 
 impl Ctx<'_> {
+    /// Convert a node and everything under it.
+    ///
+    /// The walk keeps its own stack of open nodes rather than recursing, so
+    /// a hierarchy nested a hundred thousand levels deep converts in memory
+    /// alone.
     fn convert_node(
         &self,
         node: &Node,
         acc: &Transform,
         warnings: &mut SplitWarnings,
-        // Node indices currently on the recursion path. The glTF spec
+        // Node indices currently on the path from the root. The glTF spec
         // requires an acyclic node hierarchy, but the `gltf` crate's
         // validation never checks for cycles — a hostile/broken file can
         // declare nodes[0].children=[1], nodes[1].children=[0] and pass
-        // validation, so without this guard convert_node recurses forever
-        // and overflows the stack. A node already an ancestor of itself is
-        // dropped; legitimate reuse across sibling branches is unaffected.
+        // validation, so without this guard the walk never ends. A node
+        // already an ancestor of itself is dropped; legitimate reuse across
+        // sibling branches is unaffected.
         visiting: &mut HashSet<usize>,
     ) -> Option<ImportNode> {
-        if !visiting.insert(node.index()) {
-            return None;
+        /// A node whose children are still being converted.
+        struct Open<'g> {
+            index: usize,
+            name: String,
+            self_node: Option<ImportNode>,
+            world: Transform,
+            rest: gltf::scene::iter::Children<'g>,
+            done: Vec<ImportNode>,
         }
-        let node_world = node_transform(node).then(acc);
+        let mut stack: Vec<Open> = Vec::new();
+        // The node to open next, with the accumulated transform above it.
+        let mut next: Option<(Node, Transform)> = Some((node.clone(), *acc));
+        loop {
+            // Finished children of the top node go to its parent; a node
+            // with nothing left to open closes.
+            let mut finished: Option<Option<ImportNode>> = None;
+            if let Some((n, above)) = next.take() {
+                if visiting.insert(n.index()) {
+                    let world = node_transform(&n).then(&above);
+                    let self_node = self.own_node(&n, &world, warnings);
+                    stack.push(Open {
+                        index: n.index(),
+                        name: group_name(&n),
+                        self_node,
+                        world,
+                        rest: n.children(),
+                        done: Vec::new(),
+                    });
+                } else {
+                    finished = Some(None);
+                }
+            } else {
+                let open = stack.last_mut().expect("a node is open");
+                match open.rest.next() {
+                    Some(child) => {
+                        next = Some((child, open.world));
+                        continue;
+                    }
+                    None => {
+                        let open = stack.pop().expect("a node is open");
+                        // Leave the path so a sibling branch may legitimately
+                        // reuse this node.
+                        visiting.remove(&open.index);
+                        finished = Some(match (open.self_node, open.done.is_empty()) {
+                            (Some(sn), true) => Some(sn),
+                            (Some(sn), false) => {
+                                let mut group_children = Vec::with_capacity(open.done.len() + 1);
+                                group_children.push(sn);
+                                group_children.extend(open.done);
+                                Some(ImportNode::Group {
+                                    name: open.name,
+                                    children: group_children,
+                                    tags: Vec::new(),
+                                    hidden: false,
+                                    key: None,
+                                    locked: false,
+                                })
+                            }
+                            (None, false) => Some(ImportNode::Group {
+                                name: open.name,
+                                children: open.done,
+                                tags: Vec::new(),
+                                hidden: false,
+                                key: None,
+                                locked: false,
+                            }),
+                            (None, true) => None,
+                        });
+                    }
+                }
+            }
+            if let Some(result) = finished {
+                match stack.last_mut() {
+                    Some(parent) => parent.done.extend(result),
+                    None => return result,
+                }
+            }
+        }
+    }
 
-        // This node's own geometry (instance of a shared def, or a baked object).
-        let self_node: Option<ImportNode> = node.mesh().and_then(|mesh| {
+    /// This node's own geometry (instance of a shared def, or a baked object).
+    fn own_node(
+        &self,
+        node: &Node,
+        node_world: &Transform,
+        warnings: &mut SplitWarnings,
+    ) -> Option<ImportNode> {
+        node.mesh().and_then(|mesh| {
             if let Some(&def) = self.mesh_to_def.get(&mesh.index()) {
                 Some(ImportNode::Instance {
                     def,
@@ -221,40 +307,7 @@ impl Ctx<'_> {
                     }),
                 }
             }
-        });
-
-        let children: Vec<ImportNode> = node
-            .children()
-            .filter_map(|c| self.convert_node(&c, &node_world, warnings, visiting))
-            .collect();
-        // Leave the path so a sibling branch may legitimately reuse this node.
-        visiting.remove(&node.index());
-
-        match (self_node, children.is_empty()) {
-            (Some(sn), true) => Some(sn),
-            (Some(sn), false) => {
-                let mut group_children = Vec::with_capacity(children.len() + 1);
-                group_children.push(sn);
-                group_children.extend(children);
-                Some(ImportNode::Group {
-                    name: group_name(node),
-                    children: group_children,
-                    tags: Vec::new(),
-                    hidden: false,
-                    key: None,
-                    locked: false,
-                })
-            }
-            (None, false) => Some(ImportNode::Group {
-                name: group_name(node),
-                children,
-                tags: Vec::new(),
-                hidden: false,
-                key: None,
-                locked: false,
-            }),
-            (None, true) => None,
-        }
+        })
     }
 }
 
@@ -638,18 +691,34 @@ fn scene_roots(gltf: &Gltf) -> Vec<Node<'_>> {
 fn count_meshes(node: &Node, map: &mut HashMap<usize, usize>, visiting: &mut HashSet<usize>) {
     // Same cycle guard as convert_node: the glTF node graph may be cyclic
     // (the `gltf` crate does not validate against it), and this mesh-refcount
-    // pre-pass recurses through children too, so it needs the same protection
-    // against unbounded recursion.
+    // pre-pass descends through children too, so it needs the same protection
+    // against unbounded descent. The walk keeps its own stack of open nodes,
+    // so depth is bounded by memory, not by the call stack.
     if !visiting.insert(node.index()) {
         return;
     }
     if let Some(mesh) = node.mesh() {
         *map.entry(mesh.index()).or_default() += 1;
     }
-    for child in node.children() {
-        count_meshes(&child, map, visiting);
+    let mut stack: Vec<(usize, gltf::scene::iter::Children<'_>)> =
+        vec![(node.index(), node.children())];
+    while let Some((_, kids)) = stack.last_mut() {
+        match kids.next() {
+            None => {
+                let (idx, _) = stack.pop().expect("non-empty");
+                visiting.remove(&idx);
+            }
+            Some(child) => {
+                if !visiting.insert(child.index()) {
+                    continue;
+                }
+                if let Some(mesh) = child.mesh() {
+                    *map.entry(mesh.index()).or_default() += 1;
+                }
+                stack.push((child.index(), child.children()));
+            }
+        }
     }
-    visiting.remove(&node.index());
 }
 
 /// Build a kernel `Transform` from a glTF node's column-major 4×4 local matrix.

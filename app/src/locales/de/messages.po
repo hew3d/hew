@@ -402,6 +402,10 @@ msgid "{eventCount, plural, one {# event recorded} other {# events recorded}}"
 msgstr "{eventCount, plural, one {# Ereignis aufgezeichnet} other {# Ereignisse aufgezeichnet}}"
 
 #: src/health/healthCopy.ts
+msgid "{faces, plural, one {# face wasn’t flat, so Hew split it into flat pieces. Its corners didn’t move.} other {# faces weren’t flat, so Hew split them into flat pieces. Their corners didn’t move.}}"
+msgstr "{faces, plural, one {# Fläche war nicht eben, daher hat Hew sie in ebene Teile zerlegt. Ihre Ecken wurden nicht verschoben.} other {# Flächen waren nicht eben, daher hat Hew sie in ebene Teile zerlegt. Ihre Ecken wurden nicht verschoben.}}"
+
+#: src/health/healthCopy.ts
 msgid "{failed, plural, one {# couldn't be cleaned; see the list.} other {# couldn't be cleaned; see the list.}}"
 msgstr "{failed, plural, one {# konnte nicht bereinigt werden; siehe Liste.} other {# konnten nicht bereinigt werden; siehe Liste.}}"
 
@@ -639,6 +643,10 @@ msgstr "{n, plural, one {# erfasstes Objekt existiert nicht mehr.} other {# erfa
 msgid "{n, plural, one {# gap will stay open.} other {# gaps will stay open.}}"
 msgstr "{n, plural, one {# Lücke bleibt offen.} other {# Lücken bleiben offen.}}"
 
+#: src/newer/loadNotes.ts
+msgid "{n, plural, one {# group was nested inside itself, so Hew moved it to the top level. Nothing was deleted.} other {# groups were nested inside themselves, so Hew moved them to the top level. Nothing was deleted.}}"
+msgstr "{n, plural, one {# Gruppe war in sich selbst verschachtelt, daher hat Hew sie auf die oberste Ebene verschoben. Es wurde nichts gelöscht.} other {# Gruppen waren in sich selbst verschachtelt, daher hat Hew sie auf die oberste Ebene verschoben. Es wurde nichts gelöscht.}}"
+
 #: src/panels/selectionCounts.ts
 msgid "{n, plural, one {# group} other {# groups}}"
 msgstr "{n, plural, one {# Gruppe} other {# Gruppen}}"
@@ -654,6 +662,14 @@ msgstr "{n, plural, one {# Instanz} other {# Instanzen}}"
 #: src/library/sourceModel.ts
 msgid "{n, plural, one {# item has a newer version at its source.} other {# items have newer versions at their sources.}}"
 msgstr ""
+
+#: src/newer/loadNotes.ts
+#~ msgid "{n, plural, one {# item was in two groups at once, so Hew kept it in one of them. Nothing was deleted.} other {# items were in two groups at once, so Hew kept each in one of them. Nothing was deleted.}}"
+#~ msgstr "{n, plural, one {# Element war in zwei Gruppen gleichzeitig, daher hat Hew es in einer davon belassen. Es wurde nichts gelöscht.} other {# Elemente waren in zwei Gruppen gleichzeitig, daher hat Hew jedes in einer davon belassen. Es wurde nichts gelöscht.}}"
+
+#: src/newer/loadNotes.ts
+msgid "{n, plural, one {# item was listed more than once in the file’s groups, so Hew kept it in one place. Nothing was deleted.} other {# items were listed more than once in the file’s groups, so Hew kept each in one place. Nothing was deleted.}}"
+msgstr "{n, plural, one {# Element war in den Gruppen der Datei mehrfach aufgeführt, daher hat Hew es an einer Stelle belassen. Es wurde nichts gelöscht.} other {# Elemente waren in den Gruppen der Datei mehrfach aufgeführt, daher hat Hew jedes an einer Stelle belassen. Es wurde nichts gelöscht.}}"
 
 #: src/panels/LibraryDialog.tsx
 msgid "{n, plural, one {# item} other {# items}}"
@@ -3829,6 +3845,7 @@ msgid "discard changes"
 msgstr "Änderungen verwerfen"
 
 #: src/panels/NewerDataBar.tsx
+#: src/panels/OpenNoticeBar.tsx
 #: src/panels/SkpLossNotice.tsx
 #: src/viewport/Viewport.tsx
 msgid "Dismiss"
@@ -4508,6 +4525,10 @@ msgstr "Datei angehängt"
 #: src/panels/SaveFormatDialog.tsx
 msgid "File format"
 msgstr "Dateiformat"
+
+#: src/panels/OpenNoticeBar.tsx
+msgid "File notice"
+msgstr "Hinweis zur Datei"
 
 #: src/panels/ReportBugDialog.tsx
 msgid "File that didn’t open"
@@ -5286,6 +5307,10 @@ msgstr "Hew konnte diese Zeichnung nicht prüfen, daher wurde nichts gespeichert
 msgid "Hew couldn't complete that ({code}: {rawMsg}). If this keeps happening, use Report Bug."
 msgstr "Hew konnte das nicht abschließen ({code}: {rawMsg}). Wenn das wiederholt passiert, nutzen Sie „Fehler melden“."
 
+#: src/kernelErrors.ts
+msgid "Hew couldn't finish that drawing on the face, and nothing was changed. If this keeps happening, use Report Bug."
+msgstr ""
+
 #: src/tools/FollowMeTool.ts
 msgid "Hew couldn't join the sweep to the solid where they meet — left as a separate object."
 msgstr "Hew konnte den Sweep nicht mit dem Volumenkörper verbinden, wo sie sich treffen – als getrenntes Objekt belassen."
@@ -5425,6 +5450,10 @@ msgstr "Hew macht aus den ausgewählten geschlossenen Formen Volumenkörper."
 #: src/panels/ImportReportDialog.tsx
 msgid "Hew won’t save over the original file. Save will ask where to put this document."
 msgstr "Hew überschreibt die ursprüngliche Datei nicht. Beim Speichern fragt Hew, wohin dieses Dokument gespeichert werden soll."
+
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew won’t save over the original file. Use Save a copy to keep this document."
+msgstr "Hew überschreibt die Originaldatei nicht. Verwenden Sie „Eine Kopie speichern“, um dieses Dokument zu behalten."
 
 #: src/App.tsx
 msgid "hew-cli, a command-line program that comes with the Hew desktop app, isn't held to that limit and can convert this file to a .hew file to open here."
@@ -6049,6 +6078,10 @@ msgstr "Elemente werden von diesem Browser auf diesem Gerät gespeichert. Dieser
 #: src/panels/library/SourceBrowser.tsx
 msgid "Items in {headName}"
 msgstr ""
+
+#: src/health/healthCopy.ts
+msgid "Its faces don’t close up into a solid."
+msgstr "Die Flächen schließen sich nicht zu einem Körper."
 
 #: src/palette/registry.ts
 msgid "join"
@@ -7816,6 +7849,14 @@ msgstr "Der gesamte Rand einer Fläche liegt auf der anderen, daher ist dies kei
 msgid "One object's placement is scaled down to nothing, so the operation can't run."
 msgstr "Die Platzierung eines Objekts ist auf null skaliert, daher kann die Operation nicht ausgeführt werden."
 
+#: src/health/healthCopy.ts
+msgid "One of its faces is too complex to split into flat pieces."
+msgstr "Eine der Flächen ist zu komplex, um sie in ebene Teile zu zerlegen."
+
+#: src/health/healthCopy.ts
+msgid "One of its faces isn’t flat."
+msgstr "Eine der Flächen ist nicht eben."
+
 #: src/kernelErrorCopy/removeDegenerateFaces.ts
 msgid "One of these objects has a face that isn't flat enough to combine."
 msgstr "Eines dieser Objekte hat eine Fläche, die nicht eben genug zum Kombinieren ist."
@@ -7992,6 +8033,10 @@ msgstr "Vom Desktop öffnen …"
 #: src/palette/registry.ts
 msgid "Open Hew Settings."
 msgstr "Hew-Einstellungen öffnen."
+
+#: src/panels/OpenNoticeBar.tsx
+#~ msgid "Open notice"
+#~ msgstr ""
 
 #: src/shop/ScanSheet.tsx
 msgid "Open on {foreignHost}"

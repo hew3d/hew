@@ -9,9 +9,8 @@
  * `.skp`); an Export has no such button.
  */
 
-import { useEffect } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
-import { isComposingKey } from '../input/keyboard'
+import { useEscapeDismiss } from './useEscapeDismiss'
 
 export interface SkpLossNoticeData {
   /** What the file could not hold exactly, as short phrases. */
@@ -30,13 +29,11 @@ interface SkpLossNoticeProps {
   onDismiss: () => void
 }
 
+// Placed by FileNoticeColumn, with the notices about the open file.
 const CARD_STYLE: React.CSSProperties = {
-  position: 'fixed',
-  left: '50%',
-  bottom: '56px',
-  transform: 'translateX(-50%)',
-  zIndex: 1900,
-  width: 'min(440px, calc(100vw - 32px))',
+  pointerEvents: 'auto',
+  width: '100%',
+  boxSizing: 'border-box',
   background: 'var(--surface-overlay, #2a2a2a)',
   border: '1px solid var(--border-strong, #4a4a4a)',
   borderRadius: 'var(--radius-control, 6px)',
@@ -87,14 +84,7 @@ const BUTTON_STYLE: React.CSSProperties = {
 
 export function SkpLossNotice({ notice, onSaveHewCopy, onDismiss }: SkpLossNoticeProps) {
   const { t } = useLingui()
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isComposingKey(e)) return
-      if (e.key === 'Escape') onDismiss()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onDismiss])
+  useEscapeDismiss(onDismiss)
 
   return (
     <div style={CARD_STYLE} role="status" aria-label={t`SketchUp file notice`} data-testid="skp-loss-notice">

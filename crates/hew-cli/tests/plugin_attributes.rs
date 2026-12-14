@@ -102,7 +102,8 @@ fn plugin_attributes_survive_open_and_save_byte_for_byte() {
         panic!("four replies: {:?}", outcome.responses);
     };
 
-    // No notice: the open answers only the document, the save only what
+    // No notice: the open answers only the document (and the always
+    // present `load_notes`, all zeros for a clean file), the save only what
     // its schema allows for a .hew (no `simplified`, no `writer_notes`).
     let open = &open["result"];
     let keys: Vec<&str> = open
@@ -113,8 +114,13 @@ fn plugin_attributes_survive_open_and_save_byte_for_byte() {
         .collect();
     assert!(
         keys.iter()
-            .all(|k| ["document", "already_open"].contains(k)),
+            .all(|k| ["document", "already_open", "load_notes"].contains(k)),
         "open says more than the document: {open}"
+    );
+    assert_eq!(
+        open["load_notes"],
+        json!({"groups_untangled": 0, "items_in_two_groups": 0}),
+        "{open}"
     );
     let save = &save["result"];
     assert!(

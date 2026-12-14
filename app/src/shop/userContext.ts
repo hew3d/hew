@@ -22,10 +22,14 @@ export function shopEnterChain(scene: Pick<Scene, 'node_parent'>, target: NodeRe
   if (isSketchScopedKind(target.kind)) return []
   const chain: NodeRef[] = []
   let cur: NodeRef | undefined = target
+  // A group met twice is a parent cycle from a malformed file: stop there.
+  const climbed = new Set<bigint>()
   while (cur !== undefined) {
     chain.push(cur)
     const kindNum = cur.kind === 'group' ? 1 : cur.kind === 'instance' ? 2 : 0
     const parent = scene.node_parent(kindNum, cur.id)
+    if (parent !== undefined && climbed.has(parent)) break
+    if (parent !== undefined) climbed.add(parent)
     cur = parent !== undefined ? { kind: 'group', id: parent } : undefined
   }
   return chain.reverse()

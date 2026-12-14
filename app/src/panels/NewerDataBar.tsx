@@ -5,9 +5,8 @@
  * loaded. It only says what the save will do; nothing here changes the file.
  */
 
-import { useEffect } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
-import { isComposingKey } from '../input/keyboard'
+import { useEscapeDismiss } from './useEscapeDismiss'
 import { newerBarReadonlyText, newerBarText, type NewerBar } from '../newer/newerData'
 
 interface NewerDataBarProps {
@@ -15,13 +14,11 @@ interface NewerDataBarProps {
   onDismiss: () => void
 }
 
+// Placed by FileNoticeColumn, which stacks it with the open notice.
 const CARD_STYLE: React.CSSProperties = {
-  position: 'fixed',
-  left: '50%',
-  bottom: '56px',
-  transform: 'translateX(-50%)',
-  zIndex: 1900,
-  width: 'min(440px, calc(100vw - 32px))',
+  pointerEvents: 'auto',
+  width: '100%',
+  boxSizing: 'border-box',
   background: 'var(--surface-overlay, #2a2a2a)',
   border: '1px solid var(--border-strong, #4a4a4a)',
   borderRadius: 'var(--radius-control, 6px)',
@@ -52,14 +49,7 @@ const BUTTON_STYLE: React.CSSProperties = {
 
 export function NewerDataBar({ bar, onDismiss }: NewerDataBarProps) {
   const { t } = useLingui()
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isComposingKey(e)) return
-      if (e.key === 'Escape') onDismiss()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onDismiss])
+  useEscapeDismiss(onDismiss)
   const readonlyText = newerBarReadonlyText(bar)
   return (
     <div style={CARD_STYLE} role="status" aria-label={t`Newer file notice`} data-testid="newer-data-bar">

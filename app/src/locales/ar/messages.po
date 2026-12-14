@@ -400,6 +400,10 @@ msgid "{eventCount, plural, one {# event recorded} other {# events recorded}}"
 msgstr "{eventCount, plural, zero {تم تسجيل # أحداث} one {تم تسجيل # حدث} two {تم تسجيل حدثين} few {تم تسجيل # أحداث} many {تم تسجيل # حدثًا} other {تم تسجيل # حدث}}"
 
 #: src/health/healthCopy.ts
+msgid "{faces, plural, one {# face wasn’t flat, so Hew split it into flat pieces. Its corners didn’t move.} other {# faces weren’t flat, so Hew split them into flat pieces. Their corners didn’t move.}}"
+msgstr "{faces, plural, zero {قسّم Hew # أوجه غير مسطحة إلى أجزاء مسطحة. لم تتحرك زواياها.} one {قسّم Hew وجهًا واحدًا غير مسطح إلى أجزاء مسطحة. لم تتحرك زواياه.} two {قسّم Hew وجهين غير مسطحين إلى أجزاء مسطحة. لم تتحرك زواياهما.} few {قسّم Hew # أوجه غير مسطحة إلى أجزاء مسطحة. لم تتحرك زواياها.} many {قسّم Hew # وجهًا غير مسطح إلى أجزاء مسطحة. لم تتحرك زواياها.} other {قسّم Hew # وجه غير مسطح إلى أجزاء مسطحة. لم تتحرك زواياها.}}"
+
+#: src/health/healthCopy.ts
 msgid "{failed, plural, one {# couldn't be cleaned; see the list.} other {# couldn't be cleaned; see the list.}}"
 msgstr "{failed, plural, zero {تعذّر تنظيف # عناصر؛ راجع القائمة.} one {تعذّر تنظيف # عنصر؛ راجع القائمة.} two {تعذّر تنظيف عنصرين؛ راجع القائمة.} few {تعذّر تنظيف # عناصر؛ راجع القائمة.} many {تعذّر تنظيف # عنصرًا؛ راجع القائمة.} other {تعذّر تنظيف # عنصر؛ راجع القائمة.}}"
 
@@ -633,6 +637,10 @@ msgstr "{n, plural, zero {لا توجد كائنات محفوظة مفقودة.}
 msgid "{n, plural, one {# gap will stay open.} other {# gaps will stay open.}}"
 msgstr "{n, plural, zero {لن تبقى أي فجوة مفتوحة.} one {ستبقى # فجوة مفتوحة.} two {ستبقى فجوتان مفتوحتان.} few {ستبقى # فجوات مفتوحة.} many {ستبقى # فجوةً مفتوحة.} other {ستبقى # فجوة مفتوحة.}}"
 
+#: src/newer/loadNotes.ts
+msgid "{n, plural, one {# group was nested inside itself, so Hew moved it to the top level. Nothing was deleted.} other {# groups were nested inside themselves, so Hew moved them to the top level. Nothing was deleted.}}"
+msgstr "{n, plural, zero {نقل Hew # مجموعات إلى المستوى الأعلى لأنها كانت متداخلة داخل نفسها. لم يُحذف شيء.} one {نقل Hew مجموعة واحدة إلى المستوى الأعلى لأنها كانت متداخلة داخل نفسها. لم يُحذف شيء.} two {نقل Hew مجموعتين إلى المستوى الأعلى لأنهما كانتا متداخلتين داخل نفسيهما. لم يُحذف شيء.} few {نقل Hew # مجموعات إلى المستوى الأعلى لأنها كانت متداخلة داخل نفسها. لم يُحذف شيء.} many {نقل Hew # مجموعة إلى المستوى الأعلى لأنها كانت متداخلة داخل نفسها. لم يُحذف شيء.} other {نقل Hew # مجموعة إلى المستوى الأعلى لأنها كانت متداخلة داخل نفسها. لم يُحذف شيء.}}"
+
 #: src/panels/selectionCounts.ts
 msgid "{n, plural, one {# group} other {# groups}}"
 msgstr "{n, plural, zero {# مجموعات} one {# مجموعة} two {مجموعتان} few {# مجموعات} many {# مجموعةً} other {# مجموعة}}"
@@ -648,6 +656,14 @@ msgstr "{n, plural, zero {# نسخ} one {# نسخة} two {نسختان} few {# �
 #: src/library/sourceModel.ts
 msgid "{n, plural, one {# item has a newer version at its source.} other {# items have newer versions at their sources.}}"
 msgstr "{n, plural, zero {لدى # عناصر إصدارات أحدث في مصادرها.} one {لدى # عنصر إصدار أحدث في مصدره.} two {لدى عنصرين إصدار أحدث في مصدريهما.} few {لدى # عناصر إصدارات أحدث في مصادرها.} many {لدى # عنصرًا إصدار أحدث في مصدره.} other {لدى # عنصر إصدار أحدث في مصدره.}}"
+
+#: src/newer/loadNotes.ts
+#~ msgid "{n, plural, one {# item was in two groups at once, so Hew kept it in one of them. Nothing was deleted.} other {# items were in two groups at once, so Hew kept each in one of them. Nothing was deleted.}}"
+#~ msgstr "{n, plural, zero {# عناصر كانت في مجموعتين في آن واحد، فأبقى Hew كلًّا منها في إحداهما. لم يُحذف شيء.} one {عنصر واحد كان في مجموعتين في آن واحد، فأبقاه Hew في إحداهما. لم يُحذف شيء.} two {عنصران كانا في مجموعتين في آن واحد، فأبقى Hew كلًّا منهما في إحداهما. لم يُحذف شيء.} few {# عناصر كانت في مجموعتين في آن واحد، فأبقى Hew كلًّا منها في إحداهما. لم يُحذف شيء.} many {# عنصرًا كانت في مجموعتين في آن واحد، فأبقى Hew كلًّا منها في إحداهما. لم يُحذف شيء.} other {# عنصر كانت في مجموعتين في آن واحد، فأبقى Hew كلًّا منها في إحداهما. لم يُحذف شيء.}}"
+
+#: src/newer/loadNotes.ts
+msgid "{n, plural, one {# item was listed more than once in the file’s groups, so Hew kept it in one place. Nothing was deleted.} other {# items were listed more than once in the file’s groups, so Hew kept each in one place. Nothing was deleted.}}"
+msgstr "{n, plural, zero {أبقى Hew # عناصر، كلًّا في مكان واحد، لأنها كانت مدرجة أكثر من مرة في مجموعات الملف. لم يُحذف شيء.} one {أبقى Hew عنصرًا واحدًا في مكان واحد لأنه كان مدرجًا أكثر من مرة في مجموعات الملف. لم يُحذف شيء.} two {أبقى Hew عنصرين، كلًّا في مكان واحد، لأنهما كانا مدرجين أكثر من مرة في مجموعات الملف. لم يُحذف شيء.} few {أبقى Hew # عناصر، كلًّا في مكان واحد، لأنها كانت مدرجة أكثر من مرة في مجموعات الملف. لم يُحذف شيء.} many {أبقى Hew # عنصرًا، كلًّا في مكان واحد، لأنها كانت مدرجة أكثر من مرة في مجموعات الملف. لم يُحذف شيء.} other {أبقى Hew # عنصر، كلًّا في مكان واحد، لأنها كانت مدرجة أكثر من مرة في مجموعات الملف. لم يُحذف شيء.}}"
 
 #: src/panels/LibraryDialog.tsx
 msgid "{n, plural, one {# item} other {# items}}"
@@ -3838,6 +3854,7 @@ msgid "discard changes"
 msgstr "تجاهل التغييرات"
 
 #: src/panels/NewerDataBar.tsx
+#: src/panels/OpenNoticeBar.tsx
 #: src/panels/SkpLossNotice.tsx
 #: src/viewport/Viewport.tsx
 msgid "Dismiss"
@@ -4521,6 +4538,10 @@ msgstr "ملف مرفق"
 #: src/panels/SaveFormatDialog.tsx
 msgid "File format"
 msgstr "تنسيق الملف"
+
+#: src/panels/OpenNoticeBar.tsx
+msgid "File notice"
+msgstr "ملاحظة حول الملف"
 
 #: src/panels/ReportBugDialog.tsx
 msgid "File that didn’t open"
@@ -5295,6 +5316,10 @@ msgstr "تعذّر على Hew فحص هذا الرسم، لذا لم يُحفظ 
 msgid "Hew couldn't complete that ({code}: {rawMsg}). If this keeps happening, use Report Bug."
 msgstr "لم يتمكن Hew من إتمام ذلك ({code}: {rawMsg}). إذا استمر هذا، فاستخدم «الإبلاغ عن خطأ»."
 
+#: src/kernelErrors.ts
+msgid "Hew couldn't finish that drawing on the face, and nothing was changed. If this keeps happening, use Report Bug."
+msgstr ""
+
 #: src/tools/FollowMeTool.ts
 msgid "Hew couldn't join the sweep to the solid where they meet — left as a separate object."
 msgstr "تعذّر على Hew ضم الكنس إلى المجسّم المصمت عند التقائهما — تُرك كائنًا منفصلًا."
@@ -5434,6 +5459,10 @@ msgstr "سيحوّل Hew الأشكال المغلقة التي حددتها إ�
 #: src/panels/ImportReportDialog.tsx
 msgid "Hew won’t save over the original file. Save will ask where to put this document."
 msgstr "لن يحفظ Hew فوق الملف الأصلي. عند الحفظ سيسألك عن مكان حفظ هذا المستند."
+
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew won’t save over the original file. Use Save a copy to keep this document."
+msgstr "لن يحفظ Hew فوق الملف الأصلي. استخدم «حفظ نسخة» للاحتفاظ بهذا المستند."
 
 #: src/App.tsx
 msgid "hew-cli, a command-line program that comes with the Hew desktop app, isn't held to that limit and can convert this file to a .hew file to open here."
@@ -6058,6 +6087,10 @@ msgstr "تُخزَّن العناصر بواسطة هذا المتصفح على 
 #: src/panels/library/SourceBrowser.tsx
 msgid "Items in {headName}"
 msgstr "العناصر في {headName}"
+
+#: src/health/healthCopy.ts
+msgid "Its faces don’t close up into a solid."
+msgstr "أوجهه لا تنغلق لتشكّل مجسّمًا."
 
 #: src/palette/registry.ts
 msgid "join"
@@ -7835,6 +7868,14 @@ msgstr "تقع حدود أحد الوجهين كاملة على الوجه ال�
 msgid "One object's placement is scaled down to nothing, so the operation can't run."
 msgstr "تم تحجيم موضع أحد الكائنات إلى الصفر، لذا لا يمكن تنفيذ العملية."
 
+#: src/health/healthCopy.ts
+msgid "One of its faces is too complex to split into flat pieces."
+msgstr "أحد أوجهه معقّد جدًا ولا يمكن تقسيمه إلى أجزاء مسطحة."
+
+#: src/health/healthCopy.ts
+msgid "One of its faces isn’t flat."
+msgstr "أحد أوجهه غير مسطح."
+
 #: src/kernelErrorCopy/removeDegenerateFaces.ts
 msgid "One of these objects has a face that isn't flat enough to combine."
 msgstr "في أحد هذه الكائنات وجه غير مسطح بما يكفي للدمج."
@@ -8015,6 +8056,10 @@ msgstr "فتح من سطح المكتب…"
 #: src/palette/registry.ts
 msgid "Open Hew Settings."
 msgstr "فتح إعدادات Hew."
+
+#: src/panels/OpenNoticeBar.tsx
+#~ msgid "Open notice"
+#~ msgstr ""
 
 #: src/shop/ScanSheet.tsx
 msgid "Open on {foreignHost}"

@@ -659,6 +659,8 @@ export interface DocOpenResult {
   /** the file was already open in a window; the connection was attached to it instead of opening a second copy */
   already_open?: boolean
   document?: { attached?: boolean; dirty: boolean; document_id: string | null; front?: boolean; id: string; label?: string; path: string | null; title: string }
+  /** what the load changed to open the file; always present, both counts 0 for a clean file and for a file saved after such a load */
+  load_notes: { groups_untangled: number; items_in_two_groups: number }
   /** present only when the file holds data from a newer Hew than this build understands (see hew.query.scene); an ordinary file's reply has no such key */
   newer_data?: UnspecifiedShape
 }

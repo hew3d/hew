@@ -854,11 +854,9 @@ fn report_to_json(report: &kernel::ImportReport, warnings: &[String]) -> serde_j
         "objects_created": report.objects_created,
         "watertight": report.watertight,
         "leaky": report.leaky,
+        "faces_split": report.faces_split,
             "health": api::health_counts_json(&report.health),
-        "skipped": report.skipped.iter().map(|s| serde_json::json!({
-            "name": s.name,
-            "reason": s.reason,
-        })).collect::<Vec<_>>(),
+        "skipped": report.skipped.iter().map(api::skipped_mesh_json).collect::<Vec<_>>(),
         "textures_missing": report.textures_missing,
         "warnings": warnings,
     })
@@ -895,6 +893,108 @@ mod tests {
         let (_, none) = read_import_inputs(dir.join("part.stl").to_str().unwrap()).unwrap();
         assert!(none.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A closed 10 cm box whose top quad is warped 6 mm (past the import
+    /// flatness gate), ingested: the import splits that one face.
+    fn warped_box_report() -> kernel::ImportReport {
+        let p = |x: f64, y: f64, z: f64| kernel::Point3::new(x * 0.1, y * 0.1, z * 0.1);
+        let mut positions = vec![
+            p(0.0, 0.0, 0.0),
+            p(1.0, 0.0, 0.0),
+            p(1.0, 1.0, 0.0),
+            p(0.0, 1.0, 0.0),
+            p(0.0, 0.0, 1.0),
+            p(1.0, 0.0, 1.0),
+            p(1.0, 1.0, 1.0),
+            p(0.0, 1.0, 1.0),
+        ];
+        positions[6].z += 0.006;
+        let faces = vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        let n = faces.len();
+        let mesh = kernel::MeshRecipe {
+            name: "box".to_string(),
+            positions,
+            faces,
+            face_materials: vec![kernel::NO_MATERIAL; n],
+            face_uv_frames: vec![None; n],
+            face_holes: vec![Vec::new(); n],
+            base_material: kernel::NO_MATERIAL,
+            tags: Vec::new(),
+            extra: Default::default(),
+        };
+        let scene = kernel::ImportScene {
+            materials: vec![],
+            defs: vec![],
+            roots: vec![kernel::ImportNode::Mesh(mesh)],
+            guides: Vec::new(),
+            tags: Vec::new(),
+            camera: None,
+            scenes: Vec::new(),
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        };
+        let mut doc = kernel::Document::new();
+        doc.ingest(scene, vec![]).unwrap().0
+    }
+
+    /// A skipped mesh carries the kernel's code for its cause beside the
+    /// sentence, under the key the app's report uses.
+    #[test]
+    fn a_skipped_mesh_carries_its_code() {
+        let mesh = kernel::MeshRecipe {
+            name: "nm".to_string(),
+            positions: vec![
+                kernel::Point3::new(0.0, 0.0, 0.0),
+                kernel::Point3::new(1.0, 0.0, 0.0),
+                kernel::Point3::new(0.0, 1.0, 0.0),
+                kernel::Point3::new(0.0, -1.0, 0.0),
+            ],
+            faces: vec![vec![0, 1, 2], vec![0, 1, 3]],
+            face_materials: vec![kernel::NO_MATERIAL; 2],
+            face_uv_frames: vec![None; 2],
+            face_holes: vec![Vec::new(); 2],
+            base_material: kernel::NO_MATERIAL,
+            tags: Vec::new(),
+            extra: Default::default(),
+        };
+        let scene = kernel::ImportScene {
+            materials: vec![],
+            defs: vec![],
+            roots: vec![kernel::ImportNode::Mesh(mesh)],
+            guides: Vec::new(),
+            tags: Vec::new(),
+            camera: None,
+            scenes: Vec::new(),
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        };
+        let mut doc = kernel::Document::new();
+        let report = doc.ingest(scene, vec![]).unwrap().0;
+        let json = report_to_json(&report, &[]);
+        assert_eq!(json["skipped"][0]["code"], "non_manifold_edge", "{json}");
+        assert_eq!(json["skipped"][0]["name"], "nm", "{json}");
+    }
+
+    /// The report says how many faces were split flat, under the key and
+    /// with the meaning the app's import report uses.
+    #[test]
+    fn the_import_report_counts_the_faces_split_flat() {
+        let report = warped_box_report();
+        assert_eq!(report.faces_split, 1);
+        let json = report_to_json(&report, &[]);
+        assert_eq!(json["faces_split"], 1, "{json}");
     }
 
     #[test]

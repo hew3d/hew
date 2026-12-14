@@ -60,17 +60,22 @@ fn a_file_damaged_inside_is_not_saved_over_but_saves_to_a_named_path() {
     assert!(skp_import::import(&std::fs::read(&copy).unwrap()).is_ok());
 }
 
-/// `box.skp` with one corner of the box moved onto the origin: the reader
-/// reads it all without complaint, but the faces it leaves are not planar,
-/// so the kernel takes none of the only mesh and the document comes up
-/// empty.
+/// `box.skp` with one corner of the box moved onto the opposite corner
+/// (across the body diagonal, a metre along each axis): the reader reads
+/// it all without complaint, but the faces that corner leaves share an
+/// edge twice. A warped face would now be split and open, so this damage
+/// is one the split cannot take: the kernel takes none of the only mesh
+/// and the document comes up empty.
 fn rejected_mesh_skp(tag: &str) -> (PathBuf, Vec<u8>) {
     let mut bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../skp-import/tests/fixtures/box.skp"
     ))
     .unwrap();
-    bytes[73_390..73_414].fill(0);
+    let inch_metre = 39.37007874015748_f64;
+    for (k, v) in [inch_metre, 0.0, inch_metre].iter().enumerate() {
+        bytes[73_390 + 8 * k..73_398 + 8 * k].copy_from_slice(&v.to_le_bytes());
+    }
     let parsed = skp_import::import(&bytes).unwrap();
     assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
     let mut doc = Document::new();

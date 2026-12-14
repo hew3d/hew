@@ -308,7 +308,7 @@ The desktop host's window commands, in the `app` profile only except
 - `hew.doc.open {path, focus?, label?}` — a `.hew` file in a new window,
   or, if some window already has that file open, an attach to that window
   (`already_open: true`) — two windows are never two writers of one file.
-  Result `{document, already_open?}`.
+  Result `{document, already_open?, load_notes}`.
 - `hew.doc.close {document?, discard?}` — close a window. A document with
   unsaved changes refuses `unsaved_changes` unless `discard` is true; the
   last open document refuses `last_document` (a live connection needs
@@ -1317,6 +1317,19 @@ Semantics notes, normative:
   creates or opens documents and clients `attach`; whether a live host
   additionally honors `new`/`open` (opening a fresh window, say) is
   host-defined and advertised via capabilities.
+- The result of `hew.doc.open` carries `load_notes`
+  `{groups_untangled, items_in_two_groups}`, always, both 0 for a clean
+  file: what the load changed to open the file (`HEW_FILE_FORMAT.md`
+  §4.4). They are the counts from the load of the open document: an
+  attach to a window that already has the file (`already_open`) reports
+  that window's original load, even after it has saved since.
+  `groups_untangled` counts the group member entries removed
+  because groups were nested inside themselves (each such group moves to
+  the top level); `items_in_two_groups` counts the items (objects, groups,
+  instances) the file listed in two groups at once, or twice in one, that
+  were kept in one group only. Nothing is deleted, and a save writes the
+  repaired tree, so the same file saved and reopened reports zeros. The
+  app reads the same object from the document after a load.
 - `hew.doc.open` takes a `.hew` or a SketchUp `.skp` (any SketchUp version, 3 to 8 or 2013 to 2027;
   read by content, chosen by the `.skp` extension). Opening a `.skp` is not an edit: it
   leaves no undo step. A headless host keeps the opened file as the
@@ -1390,6 +1403,12 @@ Semantics notes, normative:
   importer crates and shared healing pipeline the UI uses — it is not
   `open`, which makes the file the working document. A `.skp` import's
   report carries the reader's `warnings` (damaged records it skipped).
+  The report's `faces_split` counts faces that were not flat and were
+  split into flat pieces along their own corners. Each `skipped` entry
+  names the part and gives the kernel's `reason`; when the cause is one
+  of three, it also has a `code`: `non_manifold_edge` (the faces do not
+  close into a solid), `split_too_complex` (a face was too complex to
+  split into flat pieces) or `non_planar_face` (a face is not flat).
   Import options mirror the UI's
   import-time questions as explicit parameters; notably STL, which
   carries no units, refuses typed unless `units` is given — there is no

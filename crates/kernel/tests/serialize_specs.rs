@@ -3764,8 +3764,10 @@ fn set_material_pbr_is_one_undo_step_and_plain_values_clear_it() {
 // in-memory tree, which is a forest with one parent per node, so a file
 // whose world groups form a cycle or list a node under two groups was not
 // written by any build; walks over such a tree recurse or loop without end.
-// The reader refuses it as malformed. A group listing one node more than
-// once is the defect of builds up to 1.3.0: the reader reads it once.
+// The reader keeps the file and repairs the tree (§4.4): a node listed
+// twice stays in one list, once, and each loop is cut at one entry; the
+// load notes count both. A group listing one node more than once is the
+// defect of builds up to 1.3.0: the reader reads it once.
 
 /// One world-tree member reference in a crafted manifest: the `n`th world
 /// object or instance (in the saved `roots` order), or dense group `n`.
@@ -3841,19 +3843,78 @@ fn world_tree_file(groups: &[&[Member]], group_roots: &[usize]) -> Vec<u8> {
     })
 }
 
-/// The crafted world tree must refuse with a typed malformed-manifest
-/// error. A document that loaded is dropped unwalked: walking it is what
-/// overflows the stack or never returns.
+/// The crafted tree must refuse with a typed malformed-manifest error. A
+/// document that loaded is dropped unwalked: walking it is what overflows
+/// the stack or never returns.
 fn assert_world_tree_refused(bytes: &[u8], case: &str) {
     match Document::load(bytes) {
         Err(kernel::LoadError::MalformedManifest { .. }) => {}
         Err(e) => panic!("{case}: refused, but not as a malformed manifest: {e:?}"),
-        Ok(_) => panic!("{case}: Document::load accepted a world tree that is not a forest"),
+        Ok(_) => panic!("{case}: Document::load accepted a tree that is not a forest"),
     }
 }
 
+/// The crafted world tree opens repaired: the load notes count `moved`
+/// nodes kept in one group and `cuts` loop entries removed; every one of
+/// the file's `groups` groups is still there, reached once from the top
+/// level, and the tree holds the three world boxes and the instance once
+/// each; the repaired tree saves, and reopens with no notes to the same
+/// bytes.
+fn assert_world_tree_repaired(bytes: &[u8], case: &str, groups: usize, moved: usize, cuts: usize) {
+    let doc = Document::load(bytes).unwrap_or_else(|e| panic!("{case}: refused: {e:?}"));
+    assert_eq!(
+        doc.items_in_two_groups_on_load(),
+        moved,
+        "{case}: nodes moved"
+    );
+    assert_eq!(
+        doc.groups_untangled_on_load(),
+        cuts,
+        "{case}: loop entries cut"
+    );
+    let mut reached = std::collections::BTreeSet::new();
+    let mut stack = doc.top_level_nodes();
+    let mut leaves = Vec::new();
+    while let Some(n) = stack.pop() {
+        match n {
+            NodeId::Group(g) => {
+                assert!(reached.insert(g), "{case}: group reached twice");
+                stack.extend(doc.group_members(g).expect("group members"));
+            }
+            other => leaves.push(other),
+        }
+    }
+    assert_eq!(reached.len(), groups, "{case}: every group kept, once");
+    let unique: std::collections::BTreeSet<NodeId> = leaves.iter().copied().collect();
+    assert_eq!(unique.len(), leaves.len(), "{case}: no node reached twice");
+    let objects = leaves
+        .iter()
+        .filter(|n| matches!(n, NodeId::Object(_)))
+        .count();
+    assert_eq!(
+        (objects, leaves.len() - objects),
+        (3, 1),
+        "{case}: world nodes"
+    );
+    let saved = doc.save();
+    let reopened = Document::load(&saved).unwrap_or_else(|e| panic!("{case}: reopen: {e:?}"));
+    assert_eq!(
+        (
+            reopened.items_in_two_groups_on_load(),
+            reopened.groups_untangled_on_load()
+        ),
+        (0, 0),
+        "{case}: the saved tree needs no repair"
+    );
+    assert_eq!(
+        reopened.save(),
+        saved,
+        "{case}: save then reopen is identical"
+    );
+}
+
 /// Control: the crafting helper writes loadable files when the tree it is
-/// given is a well-formed forest, so the refusals below are about shape.
+/// given is a well-formed forest, so the repairs below are about shape.
 #[test]
 fn world_tree_helper_writes_a_loadable_forest() {
     use Member::*;
@@ -3869,29 +3930,31 @@ fn world_tree_helper_writes_a_loadable_forest() {
     assert_eq!(doc.leaf_instances_under(outer).len(), 1);
 }
 
-/// A cycle reachable from a root: T lists A, A lists B, B lists A.
+/// A cycle reachable from a root: T lists A, A lists B, B lists A. A is
+/// listed by T and by B, so it stays in B (the last lister) and leaves T;
+/// then the entry B -> A closes the loop and is cut.
 #[test]
-fn load_rejects_a_world_group_cycle_reachable_from_a_root() {
+fn load_repairs_a_world_group_cycle_reachable_from_a_root() {
     use Member::*;
     let bytes = world_tree_file(&[&[Grp(1)], &[Grp(2)], &[Grp(1), Obj(0)]], &[0]);
-    assert_world_tree_refused(&bytes, "reachable cycle");
+    assert_world_tree_repaired(&bytes, "reachable cycle", 3, 1, 1);
 }
 
-/// A group that lists itself.
+/// A group that lists itself: the entry is cut.
 #[test]
-fn load_rejects_a_world_group_listing_itself() {
+fn load_repairs_a_world_group_listing_itself() {
     use Member::*;
     let bytes = world_tree_file(&[&[Grp(0), Obj(0)]], &[0]);
-    assert_world_tree_refused(&bytes, "self-listing group");
+    assert_world_tree_repaired(&bytes, "self-listing group", 1, 0, 1);
 }
 
-/// A cycle no root reaches: A lists B, B lists A and an object. The
-/// object is in no root's expansion at all.
+/// A cycle no root reaches: A lists B, B lists A and an object. The entry
+/// B -> A is cut, so A becomes top-level and the object is reached again.
 #[test]
-fn load_rejects_a_world_group_cycle_no_root_reaches() {
+fn load_repairs_a_world_group_cycle_no_root_reaches() {
     use Member::*;
     let bytes = world_tree_file(&[&[Grp(1)], &[Grp(0), Obj(0)]], &[]);
-    assert_world_tree_refused(&bytes, "unreachable cycle");
+    assert_world_tree_repaired(&bytes, "unreachable cycle", 2, 0, 1);
 }
 
 /// Loads a crafted file whose groups repeat a member inside one group and
@@ -3935,11 +3998,12 @@ fn load_collapses_an_object_listed_twice_by_one_world_group() {
     assert_same_group_repeat_collapses(&bytes, "object twice in one group", 1);
 }
 
+/// The object stays in the second group, the last to list it.
 #[test]
-fn load_rejects_an_object_listed_by_two_world_groups() {
+fn load_repairs_an_object_listed_by_two_world_groups() {
     use Member::*;
     let bytes = world_tree_file(&[&[Obj(0)], &[Obj(0)]], &[0, 1]);
-    assert_world_tree_refused(&bytes, "object in two groups");
+    assert_world_tree_repaired(&bytes, "object in two groups", 2, 1, 0);
 }
 
 #[test]
@@ -3949,18 +4013,20 @@ fn load_collapses_an_instance_listed_twice_by_one_world_group() {
     assert_same_group_repeat_collapses(&bytes, "instance twice in one group", 1);
 }
 
+/// The instance stays in the second group, the last to list it.
 #[test]
-fn load_rejects_an_instance_listed_by_two_world_groups() {
+fn load_repairs_an_instance_listed_by_two_world_groups() {
     use Member::*;
     let bytes = world_tree_file(&[&[Inst(0)], &[Inst(0)]], &[0, 1]);
-    assert_world_tree_refused(&bytes, "instance in two groups");
+    assert_world_tree_repaired(&bytes, "instance in two groups", 2, 1, 0);
 }
 
+/// The group stays in the second group, the last to list it.
 #[test]
-fn load_rejects_a_group_listed_by_two_world_groups() {
+fn load_repairs_a_group_listed_by_two_world_groups() {
     use Member::*;
     let bytes = world_tree_file(&[&[Grp(2)], &[Grp(2)], &[Obj(0)]], &[0, 1]);
-    assert_world_tree_refused(&bytes, "group in two groups");
+    assert_world_tree_repaired(&bytes, "group in two groups", 3, 1, 0);
 }
 
 #[test]

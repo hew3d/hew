@@ -46,14 +46,25 @@ interface PartFrameJson {
 /** Keys of every node strictly inside a selected group (recursively). */
 function nestedKeys(scene: WasmScene, nodes: readonly NodeRef[]): Set<string> {
   const out = new Set<string>()
-  const walk = (groupId: bigint) => {
-    for (const raw of scene.group_members(groupId)) {
-      const child = nodeRefFromJs(raw)
-      out.add(nodeKey(child))
-      if (child.kind === 'group') walk(child.id)
+  // Explicit stack (groups can nest 100,000 deep), preorder as before.
+  const stack: NodeRef[] = []
+  const pushMembers = (groupId: bigint) => {
+    const members = scene.group_members(groupId)
+    for (let i = members.length - 1; i >= 0; i--) stack.push(nodeRefFromJs(members[i]))
+  }
+  for (const n of nodes) {
+    if (n.kind !== 'group') continue
+    pushMembers(n.id)
+    while (stack.length > 0) {
+      const child = stack.pop() as NodeRef
+      // A node met twice is a group parent cycle from a malformed file:
+      // its members are not walked again.
+      const key = nodeKey(child)
+      const again = out.has(key)
+      out.add(key)
+      if (child.kind === 'group' && !again) pushMembers(child.id)
     }
   }
-  for (const n of nodes) if (n.kind === 'group') walk(n.id)
   return out
 }
 

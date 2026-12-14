@@ -32,6 +32,867 @@ pub(crate) type FaceSpec = (
     AttrDict,
 );
 
+/// Whether a mesh built at `plane_tol` is held to the import rules: a gate
+/// wider than [`tol::PLANE_DIST`], and at least one face with a plane of
+/// its own. An imported mesh may carry faces below the area cutoff (Model
+/// Health lists and removes them), but only beside a real face: a mesh in
+/// which no face has a plane of its own is not an object, so it is refused
+/// as it always was.
+fn import_lenient(positions: &[Point3], faces: &[Vec<usize>], plane_tol: f64) -> bool {
+    plane_tol > crate::tol::PLANE_DIST
+        && faces.iter().any(|polygon| {
+            let pts: Option<Vec<Point3>> =
+                polygon.iter().map(|&i| positions.get(i).copied()).collect();
+            pts.is_some_and(|p| p.len() >= 3 && Plane::from_polygon(&p).is_ok())
+        })
+}
+
+/// The plane face `face_index` is built on at gate `plane_tol`: the one
+/// planarity rule of the builder, shared with the import split
+/// ([`split_warped_import_faces`]) so the two never disagree. Errors are
+/// the builder's own (bad index, degenerate ring, non-planar face).
+fn face_plane(
+    positions: &[Point3],
+    face_index: usize,
+    polygon: &[usize],
+    face_holes: &[Vec<usize>],
+    plane_tol: f64,
+    imported: bool,
+) -> Result<Plane, TopologyError> {
+    // Plane is fit from the outer loop.
+    let pts: Vec<Point3> = polygon
+        .iter()
+        .map(|&i| {
+            positions
+                .get(i)
+                .copied()
+                .ok_or(TopologyError::InvalidVertexIndex {
+                    face: face_index,
+                    index: i,
+                })
+        })
+        .collect::<Result<_, _>>()?;
+    // An imported face may be a ring smaller than the area cutoff
+    // (D-70): the plane the file format accepts for it is its plane.
+    let fit = Plane::from_polygon(&pts)
+        .or_else(|e| {
+            if imported {
+                crate::serialize::outer_ring_plane(&pts, true)
+            } else {
+                Err(e)
+            }
+        })
+        .map_err(|_| TopologyError::DegenerateFace { face: face_index })?;
+    // The plane a saved file recomputes for this face must exist too
+    // (the validator holds every live face to it). It is the face's
+    // plane whenever every point fits it, so a file need not store
+    // it (HEW_FILE_FORMAT.md §3.1); else the fit in ring order, as
+    // a face far from the origin can need
+    // ([`crate::serialize::own_ring_plane`]).
+    let refit = crate::serialize::outer_ring_plane(&pts, imported)
+        .map_err(|_| TopologyError::DegenerateFace { face: face_index })?;
+    let fits = |plane: &Plane| {
+        pts.iter()
+            .all(|&p| plane.signed_distance(p).abs() <= plane_tol)
+            && face_holes.iter().flatten().all(|&i| {
+                positions
+                    .get(i)
+                    .is_some_and(|&p| plane.signed_distance(p).abs() <= plane_tol)
+            })
+    };
+    // Planarity is checked for the outer loop AND every hole vertex
+    // (a hole must lie in the face).
+    if fits(&refit) {
+        Ok(refit)
+    } else if fits(&fit) {
+        Ok(fit)
+    } else {
+        Err(TopologyError::NonPlanarFace { face: face_index })
+    }
+}
+
+/// The faces of an imported mesh after [`split_warped_import_faces`].
+pub(crate) struct ImportSplit {
+    /// The new face list: every face that passed the gate as it was, and
+    /// each split face replaced, in place, by its flat pieces.
+    pub faces: Vec<Vec<usize>>,
+    /// Holes parallel to `faces` (a split face's pieces carry none).
+    pub holes: Vec<Vec<Vec<usize>>>,
+    /// For each new face, the index of the recipe face it came from.
+    pub origin: Vec<usize>,
+    /// The new interior edges, as position-index pairs: the seams a split
+    /// added, drawn soft so the face still reads as one.
+    pub diagonals: Vec<[usize; 2]>,
+    /// How many recipe faces were split.
+    pub split: usize,
+}
+
+/// What [`split_warped_import_faces`] did with a mesh's warped faces.
+pub(crate) struct SplitOutcome {
+    /// The split mesh, `None` when no face was split.
+    pub split: Option<ImportSplit>,
+    /// Every warped recipe face left unsplit, in face order.
+    pub unsplit: Vec<usize>,
+    /// Those of `unsplit` left because the mesh's work allowance
+    /// ([`SplitBudget`]) refused work on them, in face order.
+    pub too_complex: Vec<usize>,
+}
+
+/// How much work one mesh's split may do, so that no imported mesh (a
+/// warped face of tens of thousands of points, or thousands of warped
+/// faces) can hold up `Document::ingest`. A unit is one point-in-triangle
+/// or ear test, a few nanoseconds. The allowance grows with the mesh, so
+/// the split costs at most a constant per corner on top of a fixed amount.
+/// The exhaustive search ([`triangulate_reuse_free`]) may spend only half
+/// of it, so the cheap ear clip always has room left. What a face cannot
+/// afford is left unsplit, and the mesh is skipped with its own error, as
+/// before the split existed. The allowance depends on the mesh alone, so
+/// the same file gives the same result every time, and
+/// [`crate::MeshRecipe::check_builds`] agrees with `ingest`.
+pub(crate) struct SplitBudget {
+    left: u64,
+    exhaustive_left: u64,
+    /// Whether a [`SplitBudget::charge`] was refused since the flag was
+    /// last cleared: a face whose split then fails ran out of allowance.
+    short: bool,
+}
+
+impl SplitBudget {
+    /// The fixed part of a mesh's allowance (some tens of milliseconds).
+    const BASE: u64 = 20_000_000;
+    /// The allowance per corner (face and hole ring entry) of the mesh.
+    const PER_CORNER: u64 = 200;
+
+    pub(crate) fn for_corners(corners: usize) -> Self {
+        let left = Self::BASE.saturating_add((corners as u64).saturating_mul(Self::PER_CORNER));
+        SplitBudget {
+            left,
+            exhaustive_left: left / 2,
+            short: false,
+        }
+    }
+
+    /// Spends `units`; `false` (spending nothing) when they are not left.
+    fn charge(&mut self, units: u64) -> bool {
+        if units > self.left {
+            self.short = true;
+            return false;
+        }
+        self.left -= units;
+        true
+    }
+
+    /// Spends `units` when they are left, for a choice between a costly
+    /// path and a cheap one: a refusal here is not a shortfall of the face
+    /// (the cheap path still runs), so it does not set `short`.
+    fn try_charge(&mut self, units: u64) -> bool {
+        if units > self.left {
+            return false;
+        }
+        self.left -= units;
+        true
+    }
+
+    /// Spends `units` of the exhaustive search's share.
+    fn charge_exhaustive(&mut self, units: u64) -> bool {
+        if units > self.exhaustive_left || units > self.left {
+            return false;
+        }
+        self.exhaustive_left -= units;
+        self.left -= units;
+        true
+    }
+}
+
+/// Splits each face of an imported mesh that fails the import planarity
+/// gate ([`face_plane`] at [`tol::IMPORT_PLANE_DIST`]) into triangles
+/// along its own points: no point moves and none is added. A diagonal is
+/// chosen, where the face allows, so that it is not an edge any other
+/// face already uses (one that is would put a third and fourth face on
+/// that edge); that holds for faces with holes too. A face that fails for
+/// any other reason is left for the builder to name, and so is a face the
+/// mesh's work allowance ([`SplitBudget`]) cannot pay for; the outcome
+/// lists those. No split when no face fails the gate. A change Hew makes on its own while reading a
+/// file, so the caller reports it (DEVELOPMENT.md rule 4).
+pub(crate) fn split_warped_import_faces(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    holes: &[Vec<Vec<usize>>],
+) -> SplitOutcome {
+    let plane_tol = tol::IMPORT_PLANE_DIST;
+    let lenient = import_lenient(positions, faces, plane_tol);
+    let no_holes: Vec<Vec<usize>> = Vec::new();
+    let holes_of = |i: usize| holes.get(i).map(|v| v.as_slice()).unwrap_or(&no_holes);
+    let warped: Vec<usize> = (0..faces.len())
+        .filter(|&i| {
+            faces[i].len() >= 3
+                && matches!(
+                    face_plane(positions, i, &faces[i], holes_of(i), plane_tol, lenient),
+                    Err(TopologyError::NonPlanarFace { .. })
+                )
+        })
+        .collect();
+    let mut too_complex: Vec<usize> = Vec::new();
+    let mut unsplit: Vec<usize> = Vec::new();
+    if warped.is_empty() {
+        return SplitOutcome {
+            split: None,
+            unsplit,
+            too_complex,
+        };
+    }
+    let corners: usize = faces.iter().map(Vec::len).sum::<usize>()
+        + holes.iter().flatten().map(Vec::len).sum::<usize>();
+    let mut budget = SplitBudget::for_corners(corners);
+    // Every undirected edge the mesh already has, outer rings and holes.
+    let mut used: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
+    for (i, f) in faces.iter().enumerate() {
+        for ring in std::iter::once(f).chain(holes_of(i).iter()) {
+            for k in 0..ring.len() {
+                used.insert(edge_key(ring[k], ring[(k + 1) % ring.len()]));
+            }
+        }
+    }
+    let mut pieces: BTreeMap<usize, Vec<[usize; 3]>> = BTreeMap::new();
+    let mut diagonals: Vec<[usize; 2]> = Vec::new();
+    for &i in &warped {
+        budget.short = false;
+        let tris = if holes_of(i).is_empty() {
+            clip_avoiding(positions, &faces[i], &used, &mut budget)
+        } else {
+            clip_with_holes(positions, &faces[i], holes_of(i), &used, &mut budget)
+        };
+        let Some(tris) = tris else {
+            unsplit.push(i);
+            if budget.short {
+                too_complex.push(i);
+            }
+            continue;
+        };
+        let mut new_edges: std::collections::BTreeSet<(usize, usize)> =
+            std::collections::BTreeSet::new();
+        let ring_edges = ring_edge_set(&faces[i], holes_of(i));
+        for t in &tris {
+            for k in 0..3 {
+                let e = edge_key(t[k], t[(k + 1) % 3]);
+                if !ring_edges.contains(&e) {
+                    new_edges.insert(e);
+                }
+            }
+        }
+        for &(a, b) in &new_edges {
+            used.insert((a, b));
+            diagonals.push([a, b]);
+        }
+        pieces.insert(i, tris);
+    }
+    if pieces.is_empty() {
+        return SplitOutcome {
+            split: None,
+            unsplit,
+            too_complex,
+        };
+    }
+    let mut out = ImportSplit {
+        faces: Vec::with_capacity(faces.len() + 2 * pieces.len()),
+        holes: Vec::with_capacity(faces.len() + 2 * pieces.len()),
+        origin: Vec::with_capacity(faces.len() + 2 * pieces.len()),
+        diagonals,
+        split: pieces.len(),
+    };
+    for (i, f) in faces.iter().enumerate() {
+        match pieces.get(&i) {
+            Some(tris) => {
+                for t in tris {
+                    out.faces.push(t.to_vec());
+                    out.holes.push(Vec::new());
+                    out.origin.push(i);
+                }
+            }
+            None => {
+                out.faces.push(f.clone());
+                out.holes.push(holes_of(i).to_vec());
+                out.origin.push(i);
+            }
+        }
+    }
+    SplitOutcome {
+        split: Some(out),
+        unsplit,
+        too_complex,
+    }
+}
+
+/// An undirected edge as an ordered pair of position indices.
+fn edge_key(a: usize, b: usize) -> (usize, usize) {
+    if a < b { (a, b) } else { (b, a) }
+}
+
+/// The undirected edges of a face's outer ring and holes.
+fn ring_edge_set(
+    ring: &[usize],
+    holes: &[Vec<usize>],
+) -> std::collections::BTreeSet<(usize, usize)> {
+    std::iter::once(ring)
+        .chain(holes.iter().map(Vec::as_slice))
+        .flat_map(|r| (0..r.len()).map(move |k| edge_key(r[k], r[(k + 1) % r.len()])))
+        .collect()
+}
+
+/// Twice the signed area of the 2D triangle `a b c` (positive when CCW).
+fn cross2(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// A triangle's shape: area over the sum of its squared edge lengths
+/// (largest for an equilateral triangle). A sliver's plane is
+/// ill-conditioned far from the origin and can miss the gate itself.
+fn tri_quality(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    let d2 = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2);
+    cross2(a, b, c) / (d2(a, b) + d2(b, c) + d2(c, a))
+}
+
+/// The face's projection onto the plane of its Newell normal: 2D points
+/// parallel to `ring`, or `None` for a ring with no normal.
+fn project_ring(
+    positions: &[Point3],
+    ring: &[usize],
+) -> Option<(Vec<[f64; 2]>, crate::math::Vec3)> {
+    let pts: Vec<Point3> = ring
+        .iter()
+        .map(|&i| positions.get(i).copied())
+        .collect::<Option<_>>()?;
+    let normal = Plane::from_polygon(&pts)
+        .or_else(|_| Plane::from_polygon_import(&pts))
+        .ok()?
+        .normal();
+    let (u, v) = crate::triangulate::plane_basis(normal);
+    let o = pts[0];
+    Some((
+        pts.iter()
+            .map(|&p| {
+                let d = p - o;
+                [d.dot(u), d.dot(v)]
+            })
+            .collect(),
+        normal,
+    ))
+}
+
+/// Triangulates a hole-free ring (CCW about its Newell normal) into
+/// triangles of its own points. A triangulation none of whose diagonals is
+/// in `used` is taken when one exists and the budget allows the search
+/// ([`triangulate_reuse_free`], the best-shaped such); otherwise the ear
+/// clip of [`clip_greedy`]. `None` when the ring cannot be clipped (a
+/// self-crossing ring, say) or the budget runs out.
+fn clip_avoiding(
+    positions: &[Point3],
+    ring: &[usize],
+    used: &std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<Vec<[usize; 3]>> {
+    let (p2, _) = project_ring(positions, ring)?;
+    if let Some(tris) = triangulate_reuse_free(ring, &p2, used, budget) {
+        return Some(tris);
+    }
+    clip_greedy(ring, &p2, used, budget)
+}
+
+/// One candidate ear in [`clip_greedy`]'s queue, ordered so the queue's
+/// top is the ear the clip takes: one whose diagonal is free first, then
+/// the best shaped, then the latest along the ring.
+struct Ear {
+    free: bool,
+    quality: f64,
+    at: usize,
+    stamp: u32,
+}
+
+impl PartialEq for Ear {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == std::cmp::Ordering::Equal
+    }
+}
+impl Eq for Ear {}
+impl PartialOrd for Ear {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Ear {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.free
+            .cmp(&other.free)
+            .then(self.quality.total_cmp(&other.quality))
+            .then(self.at.cmp(&other.at))
+            .then(self.stamp.cmp(&other.stamp))
+    }
+}
+
+/// Ear-clips a hole-free ring (2D points `p2`, CCW) into triangles of its
+/// own points, each time clipping the best-shaped ear, preferring an ear
+/// whose diagonal is not in `used`. The ears wait in a priority queue and
+/// only the two neighbours of a clipped ear are tested again; an ear is
+/// tested against the ring's non-convex points only (an ear triangle that
+/// holds any point of a simple ring holds a reflex one), so the clip costs
+/// about n log n for a convex ring and n times the reflex count at worst,
+/// each test charged to `budget`. `None` when the ring cannot be clipped,
+/// when the last triangle would have no area (a ring that is not simple),
+/// or when the budget runs out.
+fn clip_greedy(
+    ring: &[usize],
+    p2: &[[f64; 2]],
+    used: &std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<Vec<[usize; 3]>> {
+    let n = ring.len();
+    if n < 3 || p2.len() != n {
+        return None;
+    }
+    let mut prev: Vec<usize> = (0..n).map(|k| (k + n - 1) % n).collect();
+    let mut next: Vec<usize> = (0..n).map(|k| (k + 1) % n).collect();
+    let mut alive = vec![true; n];
+    let mut stamp = vec![0u32; n];
+    let turn = |k: usize, prev: &[usize], next: &[usize]| cross2(p2[prev[k]], p2[k], p2[next[k]]);
+    // Live points that are not strictly convex: the only ones that can lie
+    // in an ear triangle of a simple ring.
+    let mut reflex: std::collections::BTreeSet<usize> =
+        (0..n).filter(|&k| turn(k, &prev, &next) <= 0.0).collect();
+    let mut added: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
+    let mut tris = Vec::with_capacity(n.saturating_sub(2));
+    // The ear at `k` as the ring stands, `Ok(None)` when it is not one,
+    // `Err(())` when the budget cannot pay for the test.
+    let ear = |k: usize,
+               prev: &[usize],
+               next: &[usize],
+               reflex: &std::collections::BTreeSet<usize>,
+               added: &std::collections::BTreeSet<(usize, usize)>,
+               budget: &mut SplitBudget|
+     -> Result<Option<(bool, f64)>, ()> {
+        if !budget.charge(1 + reflex.len() as u64) {
+            return Err(());
+        }
+        let (a, c) = (prev[k], next[k]);
+        if cross2(p2[a], p2[k], p2[c]) <= 0.0 {
+            return Ok(None);
+        }
+        let d = edge_key(ring[a], ring[c]);
+        if added.contains(&d) {
+            return Ok(None);
+        }
+        let corners = [ring[a], ring[k], ring[c]];
+        let blocked = reflex.iter().any(|&m| {
+            m != a
+                && m != k
+                && m != c
+                && !corners.contains(&ring[m])
+                && cross2(p2[a], p2[k], p2[m]) >= 0.0
+                && cross2(p2[k], p2[c], p2[m]) >= 0.0
+                && cross2(p2[c], p2[a], p2[m]) >= 0.0
+        });
+        if blocked {
+            return Ok(None);
+        }
+        Ok(Some((!used.contains(&d), tri_quality(p2[a], p2[k], p2[c]))))
+    };
+    let mut queue = std::collections::BinaryHeap::new();
+    for k in 0..n {
+        if let Some((free, quality)) = ear(k, &prev, &next, &reflex, &added, budget).ok()? {
+            queue.push(Ear {
+                free,
+                quality,
+                at: k,
+                stamp: 0,
+            });
+        }
+    }
+    let mut live = n;
+    while live > 3 {
+        let e = queue.pop()?;
+        if !alive[e.at] || e.stamp != stamp[e.at] {
+            continue;
+        }
+        let k = e.at;
+        let (a, c) = (prev[k], next[k]);
+        // A diagonal clipped since the ear was queued blocks it until a
+        // neighbour changes (which queues it again).
+        if added.contains(&edge_key(ring[a], ring[c])) {
+            continue;
+        }
+        tris.push([ring[a], ring[k], ring[c]]);
+        added.insert(edge_key(ring[a], ring[c]));
+        alive[k] = false;
+        reflex.remove(&k);
+        next[a] = c;
+        prev[c] = a;
+        live -= 1;
+        for x in [a, c] {
+            if turn(x, &prev, &next) <= 0.0 {
+                reflex.insert(x);
+            } else {
+                reflex.remove(&x);
+            }
+        }
+        for x in [a, c] {
+            stamp[x] += 1;
+            if live > 3
+                && let Some((free, quality)) = ear(x, &prev, &next, &reflex, &added, budget).ok()?
+            {
+                queue.push(Ear {
+                    free,
+                    quality,
+                    at: x,
+                    stamp: stamp[x],
+                });
+            }
+        }
+    }
+    let k = (0..n).find(|&k| alive[k])?;
+    let (a, c) = (prev[k], next[k]);
+    // The last triangle is what the ring leaves; on a ring that is not
+    // simple it can be flat or turned over, which is no split.
+    if cross2(p2[a], p2[k], p2[c]) <= 0.0 {
+        return None;
+    }
+    tris.push([ring[a], ring[k], ring[c]]);
+    Some(tris)
+}
+
+/// The longest ring [`triangulate_reuse_free`] searches (its cost grows as
+/// the fourth power of the ring's length). For a face with holes the ring
+/// is the bridged one: the outer corners plus each hole's corners and two.
+const REUSE_FREE_MAX_RING: usize = 64;
+
+/// The triangulation of the ring (2D points `p2`, CCW) into triangles of
+/// its own points that uses no diagonal in `used` and whose worst triangle
+/// is as well shaped as possible (area over the squared edge lengths), by
+/// an interval search over empty triangles on each span. A point that is
+/// one of a triangle's corners by index (the ring of a face with its holes
+/// bridged in visits a point twice) does not count as inside it. `None`
+/// when no such triangulation exists, the ring is too long to search, or
+/// the budget's share for the search cannot pay for it.
+fn triangulate_reuse_free(
+    ring: &[usize],
+    p2: &[[f64; 2]],
+    used: &std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<Vec<[usize; 3]>> {
+    let n = ring.len();
+    if !(4..=REUSE_FREE_MAX_RING).contains(&n) {
+        return None;
+    }
+    // The search's worst case: every triple of points, each tested
+    // against every point. Charged before it starts, so it never stops
+    // half way.
+    let cost = (n * (n - 1) * (n - 2) / 6 * n) as u64;
+    if !budget.charge_exhaustive(cost) {
+        return None;
+    }
+    let free = |a: usize, b: usize| b == a + 1 || !used.contains(&edge_key(ring[a], ring[b]));
+    // best[i][j]: (worst quality, split point) of the span i..=j, if any.
+    let mut best: Vec<Vec<Option<(f64, usize)>>> = vec![vec![None; n]; n];
+    for i in 0..n - 1 {
+        best[i][i + 1] = Some((f64::INFINITY, i));
+    }
+    for len in 2..n {
+        for i in 0..n - len {
+            let j = i + len;
+            let mut pick: Option<(f64, usize)> = None;
+            for k in i + 1..j {
+                let (Some((q1, _)), Some((q2, _))) = (best[i][k], best[k][j]) else {
+                    continue;
+                };
+                if !free(i, k) || !free(k, j) {
+                    continue;
+                }
+                if cross2(p2[i], p2[k], p2[j]) <= 0.0 {
+                    continue;
+                }
+                let corners = [ring[i], ring[k], ring[j]];
+                let empty = !(0..n).any(|m| {
+                    m != i
+                        && m != k
+                        && m != j
+                        && !corners.contains(&ring[m])
+                        && cross2(p2[i], p2[k], p2[m]) >= 0.0
+                        && cross2(p2[k], p2[j], p2[m]) >= 0.0
+                        && cross2(p2[j], p2[i], p2[m]) >= 0.0
+                });
+                if !empty {
+                    continue;
+                }
+                let q = tri_quality(p2[i], p2[k], p2[j]);
+                let worst = q.min(q1).min(q2);
+                if pick.is_none_or(|(w, _)| worst > w) {
+                    pick = Some((worst, k));
+                }
+            }
+            best[i][j] = pick;
+        }
+    }
+    best[0][n - 1]?;
+    let mut tris = Vec::with_capacity(n - 2);
+    let mut stack = vec![(0, n - 1)];
+    while let Some((i, j)) = stack.pop() {
+        if j == i + 1 {
+            continue;
+        }
+        let (_, k) = best[i][j]?;
+        tris.push([ring[i], ring[k], ring[j]]);
+        stack.push((i, k));
+        stack.push((k, j));
+    }
+    Some(tris)
+}
+
+/// Triangulates a warped face with holes about its Newell normal, its
+/// corners mapped back to position indices. The general triangulation
+/// ([`crate::triangulate::triangulate_face`]) costs about the square of
+/// the face's corner count, so it runs only when the budget can pay that;
+/// it is kept when none of its diagonals is in `used`. Otherwise each hole
+/// is bridged into the ring along a chord no other face uses and the
+/// bridged ring searched for a triangulation that avoids `used`
+/// ([`bridged_reuse_free`], for bridged rings of at most
+/// [`REUSE_FREE_MAX_RING`] points). When no such split is found the
+/// general one is returned, and the builder names the edge it shares. A
+/// face too large for the general triangulation is bridged and ear-clipped
+/// within the budget instead ([`bridged_greedy`]); `None` when that fails
+/// too, and the mesh is skipped with the face's own error.
+fn clip_with_holes(
+    positions: &[Point3],
+    ring: &[usize],
+    holes: &[Vec<usize>],
+    used: &std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<Vec<[usize; 3]>> {
+    let (_, normal) = project_ring(positions, ring)?;
+    let corners = (ring.len() + holes.iter().map(Vec::len).sum::<usize>()) as u64;
+    if !budget.try_charge(corners.saturating_mul(corners)) {
+        return bridged_greedy(positions, ring, holes, normal, used, budget);
+    }
+    let pts = |r: &[usize]| -> Option<Vec<Point3>> {
+        r.iter().map(|&i| positions.get(i).copied()).collect()
+    };
+    let outer = pts(ring)?;
+    let hole_pts: Vec<Vec<Point3>> = holes.iter().map(|h| pts(h)).collect::<Option<_>>()?;
+    let flat: Vec<usize> = ring.iter().chain(holes.iter().flatten()).copied().collect();
+    let general: Option<Vec<[usize; 3]>> =
+        crate::triangulate::triangulate_face(&outer, &hole_pts, normal)
+            .ok()
+            .and_then(|tris| {
+                tris.into_iter()
+                    .map(|t| Some([*flat.get(t[0])?, *flat.get(t[1])?, *flat.get(t[2])?]))
+                    .collect()
+            });
+    let ring_edges = ring_edge_set(ring, holes);
+    let reuses = |tris: &[[usize; 3]]| {
+        tris.iter().any(|t| {
+            (0..3).any(|k| {
+                let e = edge_key(t[k], t[(k + 1) % 3]);
+                !ring_edges.contains(&e) && used.contains(&e)
+            })
+        })
+    };
+    if general.as_deref().is_some_and(|t| !reuses(t)) {
+        return general;
+    }
+    bridged_reuse_free(positions, ring, holes, normal, used, budget).or(general)
+}
+
+/// A point of a face ring with its projection: the position index and
+/// `[x, y, z, u, v]` as the bridge test takes it.
+type RingPoint = (usize, crate::triangulate::Pt5);
+
+/// The face's outer ring and holes projected about `normal`, the holes
+/// wound clockwise as the bridge test expects.
+fn bridge_rings(
+    positions: &[Point3],
+    ring: &[usize],
+    holes: &[Vec<usize>],
+    normal: crate::math::Vec3,
+) -> Option<(Vec<RingPoint>, Vec<Vec<RingPoint>>)> {
+    let (u, v) = crate::triangulate::plane_basis(normal);
+    let o = *positions.get(*ring.first()?)?;
+    let pt5 = |i: usize| -> Option<crate::triangulate::Pt5> {
+        let p = *positions.get(i)?;
+        let d = p - o;
+        Some([p.x, p.y, p.z, d.dot(u), d.dot(v)])
+    };
+    let outer: Vec<RingPoint> = ring
+        .iter()
+        .map(|&i| Some((i, pt5(i)?)))
+        .collect::<Option<_>>()?;
+    let mut hole_rings: Vec<Vec<RingPoint>> = Vec::new();
+    for h in holes {
+        let mut r: Vec<RingPoint> = h
+            .iter()
+            .map(|&i| Some((i, pt5(i)?)))
+            .collect::<Option<_>>()?;
+        let area: f64 = (0..r.len())
+            .map(|k| {
+                let (a, b) = (r[k].1, r[(k + 1) % r.len()].1);
+                a[3] * b[4] - b[3] * a[4]
+            })
+            .sum();
+        if area > 0.0 {
+            r.reverse();
+        }
+        hole_rings.push(r);
+    }
+    Some((outer, hole_rings))
+}
+
+/// `ring` with `hole` spliced in along the bridge from `ring[k]` to
+/// `hole[m]` (the bridge's two points each visited twice).
+fn splice_hole(ring: &[RingPoint], k: usize, hole: &[RingPoint], m: usize) -> Vec<RingPoint> {
+    let mut merged = Vec::with_capacity(ring.len() + hole.len() + 2);
+    merged.extend_from_slice(&ring[..=k]);
+    merged.extend((0..=hole.len()).map(|t| hole[(m + t) % hole.len()]));
+    merged.extend_from_slice(&ring[k..]);
+    merged
+}
+
+/// A split of a face with holes that uses no diagonal in `used`: each hole
+/// is bridged into the ring along a chord that is not in `used` and that
+/// [`crate::triangulate::bridge_is_valid`] accepts, and the bridged ring
+/// is searched ([`triangulate_reuse_free`]). Every choice of bridges is
+/// tried in a fixed order, as far as the budget allows. The search takes
+/// bridged rings of at most [`REUSE_FREE_MAX_RING`] points (each hole adds
+/// its corners and two), so a larger face is not searched. `None` when no
+/// choice gives such a split.
+fn bridged_reuse_free(
+    positions: &[Point3],
+    ring: &[usize],
+    holes: &[Vec<usize>],
+    normal: crate::math::Vec3,
+    used: &std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<Vec<[usize; 3]>> {
+    let bridged = ring.len() + holes.iter().map(|h| h.len() + 2).sum::<usize>();
+    if bridged > REUSE_FREE_MAX_RING {
+        return None;
+    }
+    let (outer, hole_rings) = bridge_rings(positions, ring, holes, normal)?;
+    bridge_search(&outer, &hole_rings, used, budget)
+}
+
+/// [`bridged_reuse_free`]'s search: bridge the first of `holes` into
+/// `ring` every valid way, recurse on the rest, and search the fully
+/// bridged ring.
+fn bridge_search(
+    ring: &[RingPoint],
+    holes: &[Vec<RingPoint>],
+    used: &std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<Vec<[usize; 3]>> {
+    let Some((hole, rest)) = holes.split_first() else {
+        let idx: Vec<usize> = ring.iter().map(|&(i, _)| i).collect();
+        let p2: Vec<[f64; 2]> = ring.iter().map(|&(_, p)| [p[3], p[4]]).collect();
+        return triangulate_reuse_free(&idx, &p2, used, budget);
+    };
+    let ring5: Vec<crate::triangulate::Pt5> = ring.iter().map(|&(_, p)| p).collect();
+    let hole5: Vec<crate::triangulate::Pt5> = hole.iter().map(|&(_, p)| p).collect();
+    let rest5: Vec<Vec<crate::triangulate::Pt5>> = rest
+        .iter()
+        .map(|r| r.iter().map(|&(_, p)| p).collect())
+        .collect();
+    let others: usize = ring.len() + hole.len() + rest.iter().map(Vec::len).sum::<usize>();
+    for k in 0..ring.len() {
+        for m in 0..hole.len() {
+            let (a, h) = (ring[k].0, hole[m].0);
+            if a == h || used.contains(&edge_key(a, h)) {
+                continue;
+            }
+            if [ring5[k][3], ring5[k][4]] == [hole5[m][3], hole5[m][4]] {
+                continue;
+            }
+            if !budget.charge(others as u64) {
+                return None;
+            }
+            if !crate::triangulate::bridge_is_valid(
+                &ring5,
+                k,
+                &hole5,
+                m,
+                &rest5,
+                &mut crate::triangulate::BridgeCounters::default(),
+            ) {
+                continue;
+            }
+            let merged = splice_hole(ring, k, hole, m);
+            if let Some(tris) = bridge_search(&merged, rest, used, budget) {
+                return Some(tris);
+            }
+        }
+    }
+    None
+}
+
+/// The split of a face with holes too large for the general
+/// triangulation: each hole is bridged, in turn, along the shortest chord
+/// no other face uses that [`crate::triangulate::bridge_is_valid`]
+/// accepts, and the bridged ring is ear-clipped ([`clip_greedy`]). Each
+/// bridge test is charged to the budget. `None` when a hole has no such
+/// bridge within the budget or the clip fails.
+fn bridged_greedy(
+    positions: &[Point3],
+    ring: &[usize],
+    holes: &[Vec<usize>],
+    normal: crate::math::Vec3,
+    used: &std::collections::BTreeSet<(usize, usize)>,
+    budget: &mut SplitBudget,
+) -> Option<Vec<[usize; 3]>> {
+    let (mut merged, hole_rings) = bridge_rings(positions, ring, holes, normal)?;
+    for (i, hole) in hole_rings.iter().enumerate() {
+        let rest = &hole_rings[i + 1..];
+        let ring5: Vec<crate::triangulate::Pt5> = merged.iter().map(|&(_, p)| p).collect();
+        let hole5: Vec<crate::triangulate::Pt5> = hole.iter().map(|&(_, p)| p).collect();
+        let rest5: Vec<Vec<crate::triangulate::Pt5>> = rest
+            .iter()
+            .map(|r| r.iter().map(|&(_, p)| p).collect())
+            .collect();
+        let others = (merged.len() + hole.len() + rest.iter().map(Vec::len).sum::<usize>()) as u64;
+        // Candidate bridges, shortest first (ties in ring order).
+        if !budget.charge((merged.len() * hole.len()) as u64) {
+            return None;
+        }
+        let d2 = |a: crate::triangulate::Pt5, b: crate::triangulate::Pt5| {
+            (a[3] - b[3]).powi(2) + (a[4] - b[4]).powi(2)
+        };
+        let mut candidates: Vec<(f64, usize, usize)> = (0..merged.len())
+            .flat_map(|k| (0..hole.len()).map(move |m| (k, m)))
+            .filter(|&(k, m)| {
+                let (a, h) = (merged[k].0, hole[m].0);
+                a != h && !used.contains(&edge_key(a, h)) && d2(ring5[k], hole5[m]) > 0.0
+            })
+            .map(|(k, m)| (d2(ring5[k], hole5[m]), k, m))
+            .collect();
+        candidates.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+        let mut chosen = None;
+        for (_, k, m) in candidates {
+            if !budget.charge(others) {
+                return None;
+            }
+            if crate::triangulate::bridge_is_valid(
+                &ring5,
+                k,
+                &hole5,
+                m,
+                &rest5,
+                &mut crate::triangulate::BridgeCounters::default(),
+            ) {
+                chosen = Some((k, m));
+                break;
+            }
+        }
+        let (k, m) = chosen?;
+        merged = splice_hole(&merged, k, hole, m);
+    }
+    let idx: Vec<usize> = merged.iter().map(|&(i, _)| i).collect();
+    let p2: Vec<[f64; 2]> = merged.iter().map(|&(_, p)| [p[3], p[4]]).collect();
+    clip_greedy(&idx, &p2, used, budget)
+}
+
 impl Object {
     /// Builds an Object from positions and faces given as CCW-wound (seen
     /// from outside) index lists into `positions`.
@@ -273,16 +1134,8 @@ impl Object {
         let mut directed: BTreeMap<(VertexId, VertexId), HalfEdgeId> = BTreeMap::new();
 
         let no_holes: Vec<Vec<usize>> = Vec::new();
-        // An imported mesh may carry faces below the area cutoff (Model Health
-        // lists and removes them), but only beside a real face: a mesh in which
-        // no face has a plane of its own is not an object, so it is refused as
-        // it always was.
-        let lenient = plane_tol > crate::tol::PLANE_DIST
-            && faces.iter().any(|polygon| {
-                let pts: Option<Vec<Point3>> =
-                    polygon.iter().map(|&i| positions.get(i).copied()).collect();
-                pts.is_some_and(|p| p.len() >= 3 && Plane::from_polygon(&p).is_ok())
-            });
+        // Import rules ([`import_lenient`]).
+        let lenient = import_lenient(positions, faces, plane_tol);
         for (face_index, polygon) in faces.iter().enumerate() {
             if polygon.len() < 3 {
                 return Err(TopologyError::DegenerateFace { face: face_index });
@@ -292,57 +1145,9 @@ impl Object {
                 .map(|v| v.as_slice())
                 .unwrap_or(&no_holes);
 
-            // Plane is fit from the outer loop.
-            let pts: Vec<Point3> = polygon
-                .iter()
-                .map(|&i| {
-                    positions
-                        .get(i)
-                        .copied()
-                        .ok_or(TopologyError::InvalidVertexIndex {
-                            face: face_index,
-                            index: i,
-                        })
-                })
-                .collect::<Result<_, _>>()?;
-            // An imported face may be a ring smaller than the area cutoff
-            // (D-70): the plane the file format accepts for it is its plane.
-            let imported = lenient;
-            let fit = Plane::from_polygon(&pts)
-                .or_else(|e| {
-                    if imported {
-                        crate::serialize::outer_ring_plane(&pts, true)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .map_err(|_| TopologyError::DegenerateFace { face: face_index })?;
-            // The plane a saved file recomputes for this face must exist too
-            // (the validator holds every live face to it). It is the face's
-            // plane whenever every point fits it, so a file need not store
-            // it (HEW_FILE_FORMAT.md §3.1); else the fit in ring order, as
-            // a face far from the origin can need
-            // ([`crate::serialize::own_ring_plane`]).
-            let refit = crate::serialize::outer_ring_plane(&pts, imported)
-                .map_err(|_| TopologyError::DegenerateFace { face: face_index })?;
-            let fits = |plane: &Plane| {
-                pts.iter()
-                    .all(|&p| plane.signed_distance(p).abs() <= plane_tol)
-                    && face_holes.iter().flatten().all(|&i| {
-                        positions
-                            .get(i)
-                            .is_some_and(|&p| plane.signed_distance(p).abs() <= plane_tol)
-                    })
-            };
-            // Planarity is checked for the outer loop AND every hole vertex
-            // (a hole must lie in the face).
-            let plane = if fits(&refit) {
-                refit
-            } else if fits(&fit) {
-                fit
-            } else {
-                return Err(TopologyError::NonPlanarFace { face: face_index });
-            };
+            let plane = face_plane(
+                positions, face_index, polygon, face_holes, plane_tol, lenient,
+            )?;
             // Holes are disjoint (`TopologyError::HolesOverlap`): checked
             // here, always, so an import carrying overlapping holes is
             // refused typed, never built (the validator holds only native
@@ -1107,6 +1912,123 @@ pub(crate) struct ClaimsHeld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A ring with a spike (out to (2, 0) and back to (1, 0) along the
+    /// same line) is not simple: once the one ear is clipped, the three
+    /// points left are on one line. The clip gives no split rather than a
+    /// flat last triangle.
+    #[test]
+    fn greedy_clip_never_ends_on_a_flat_triangle() {
+        let p2 = [[0.0, 0.0], [2.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+        let used = std::collections::BTreeSet::new();
+        let mut budget = SplitBudget::for_corners(4);
+        assert_eq!(
+            clip_greedy(&[10, 11, 12, 13], &p2, &used, &mut budget),
+            None
+        );
+    }
+
+    /// The greedy clip of a convex ring is a triangulation of it: n - 2
+    /// triangles, each turning the ring's way.
+    #[test]
+    fn greedy_clip_triangulates_a_convex_ring() {
+        let n = 200;
+        let p2: Vec<[f64; 2]> = (0..n)
+            .map(|k| {
+                let t = std::f64::consts::TAU * k as f64 / n as f64;
+                [crate::trig::cos(t), crate::trig::sin(t)]
+            })
+            .collect();
+        let ring: Vec<usize> = (100..100 + n).collect();
+        let used = std::collections::BTreeSet::new();
+        let mut budget = SplitBudget::for_corners(n);
+        let tris = clip_greedy(&ring, &p2, &used, &mut budget).expect("convex ring clips");
+        assert_eq!(tris.len(), n - 2);
+        for t in &tris {
+            let [a, b, c] = t.map(|i| p2[i - 100]);
+            assert!(cross2(a, b, c) > 0.0);
+        }
+    }
+
+    /// A convex ring of 20,000 points is split, not left for want of
+    /// allowance: the clip tests an ear against non-convex points only.
+    #[test]
+    fn greedy_clip_splits_a_large_convex_ring_within_its_allowance() {
+        let n = 20_000;
+        let p2: Vec<[f64; 2]> = (0..n)
+            .map(|k| {
+                let t = std::f64::consts::TAU * k as f64 / n as f64;
+                [10.0 * crate::trig::cos(t), 10.0 * crate::trig::sin(t)]
+            })
+            .collect();
+        let ring: Vec<usize> = (0..n).collect();
+        let used = std::collections::BTreeSet::new();
+        let mut budget = SplitBudget::for_corners(n);
+        let tris = clip_greedy(&ring, &p2, &used, &mut budget).expect("splits");
+        assert_eq!(tris.len(), n - 2);
+    }
+
+    /// An `n`-corner outer ring (radius 10, CCW from +z) around a 4-corner
+    /// clockwise hole, as positions, outer indices and hole indices.
+    fn holed(n: usize) -> (Vec<Point3>, Vec<usize>, Vec<Vec<usize>>) {
+        let mut pos: Vec<Point3> = (0..n)
+            .map(|k| {
+                let t = std::f64::consts::TAU * k as f64 / n as f64;
+                Point3::new(10.0 * crate::trig::cos(t), 10.0 * crate::trig::sin(t), 0.0)
+            })
+            .collect();
+        pos.extend([
+            Point3::new(-1.0, -1.0, 0.0),
+            Point3::new(-1.0, 1.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(1.0, -1.0, 0.0),
+        ]);
+        (pos, (0..n).collect(), vec![(n..n + 4).collect()])
+    }
+
+    /// The reuse-free search of a face with holes takes bridged rings of
+    /// at most 64 points: 58 outer corners and a 4-corner hole bridge to
+    /// 64 and are searched; 59 bridge to 65 and are not.
+    #[test]
+    fn bridged_reuse_free_search_stops_at_64_bridged_points() {
+        let used = std::collections::BTreeSet::new();
+        let z = crate::math::Vec3::new(0.0, 0.0, 1.0);
+        let (pos, ring, holes) = holed(58);
+        let mut budget = SplitBudget::for_corners(62);
+        let tris = bridged_reuse_free(&pos, &ring, &holes, z, &used, &mut budget)
+            .expect("a 64-point bridged ring is searched");
+        assert_eq!(tris.len(), 58 + 4);
+        let (pos, ring, holes) = holed(59);
+        let mut budget = SplitBudget::for_corners(63);
+        assert_eq!(
+            bridged_reuse_free(&pos, &ring, &holes, z, &used, &mut budget),
+            None
+        );
+    }
+
+    /// A face with a hole too large for the general triangulation is
+    /// still split, by bridging and the ear clip, within its allowance.
+    #[test]
+    fn large_holed_face_is_bridged_and_clipped() {
+        let used = std::collections::BTreeSet::new();
+        let (pos, ring, holes) = holed(20_000);
+        let mut budget = SplitBudget::for_corners(20_004);
+        let tris = clip_with_holes(&pos, &ring, &holes, &used, &mut budget).expect("splits");
+        assert_eq!(tris.len(), 20_000 + 4);
+    }
+
+    /// A ring the allowance cannot pay for is left unsplit.
+    #[test]
+    fn greedy_clip_stops_when_the_budget_is_spent() {
+        let p2 = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [-0.5, 0.5]];
+        let used = std::collections::BTreeSet::new();
+        let mut budget = SplitBudget {
+            left: 2,
+            exhaustive_left: 0,
+            short: false,
+        };
+        assert_eq!(clip_greedy(&[0, 1, 2, 3, 4], &p2, &used, &mut budget), None);
+    }
 
     fn unit_box() -> (Vec<Point3>, Vec<Vec<usize>>) {
         let positions = vec![

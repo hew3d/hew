@@ -102,8 +102,9 @@ export function unionHiddenLeafIds(
     const kind = k.slice(0, colonIdx) as NodeRef['kind']
     const id = BigInt(k.slice(colonIdx + 1))
     const { objectIds, instanceIds } = collectLeafIds({ kind, id }, getGroupMembers)
-    hiddenObjectIds.push(...objectIds)
-    hiddenInstanceIds.push(...instanceIds)
+    // A loop, not push(...ids): spreading 100,000+ ids overflows the stack.
+    for (const o of objectIds) hiddenObjectIds.push(o)
+    for (const i of instanceIds) hiddenInstanceIds.push(i)
   }
 
   // --- (b) tag-path hides ---
@@ -142,8 +143,9 @@ export function unionHiddenLeafIds(
       const covered = hiddenAnchorPaths.some((anchor) => isPathUnder(path, anchor))
       if (!covered) continue
       const { objectIds, instanceIds } = collectLeafIds(node, getGroupMembers)
-      hiddenObjectIds.push(...objectIds)
-      hiddenInstanceIds.push(...instanceIds)
+      // A loop, not push(...ids): spreading 100,000+ ids overflows the stack.
+      for (const o of objectIds) hiddenObjectIds.push(o)
+      for (const i of instanceIds) hiddenInstanceIds.push(i)
     }
   }
 

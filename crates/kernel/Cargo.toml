@@ -24,6 +24,14 @@ path = "tests/geometry_decode_limits/main.rs"
 name = "decoder_hardening"
 path = "tests/decoder_hardening/main.rs"
 
+# Its own binary: its wall-clock budget cases run each import in a child
+# thread under a fixed deadline. Beside the rest of `all` they miss those
+# deadlines on a loaded machine, so they run alone, where they finish well
+# inside them.
+[[test]]
+name = "import_split_holes_budget"
+path = "tests/import_split_holes_budget/main.rs"
+
 [dependencies]
 libm.workspace = true
 slotmap.workspace = true

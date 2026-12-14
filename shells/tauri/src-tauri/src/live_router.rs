@@ -61,6 +61,11 @@ const OP_TIMEOUT: Duration = Duration::from_secs(120);
 /// unsaved work?", answered from memory, so silence for this long means a hung page.
 const CLOSE_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long an attach to an already-open window waits for that window's
+/// `load_notes`: answered from memory, so a short wait; past it the attach
+/// reports what the shell last heard (see [`attach_load_notes`]).
+const LOAD_NOTES_TIMEOUT: Duration = Duration::from_millis(2500);
+
 // ------------------------------------------------------------- shared state
 
 /// What the shell knows about each document window beyond what Tauri
@@ -72,6 +77,9 @@ pub(crate) struct DocState {
     ids: HashMap<String, String>,
     /// window label → the client-chosen label from `hew.doc.new`/`open`.
     labels: HashMap<String, String>,
+    /// window label → `hew.doc.open`'s `load_notes` from the `open` the
+    /// shell ran in that window, the fallback when an attach cannot ask.
+    load_notes: HashMap<String, Value>,
     /// window label → unsaved changes, as last reported by the webview
     /// (`set_document_dirty`).
     dirty: HashMap<String, bool>,
@@ -1080,7 +1088,7 @@ fn op_args(args: Value, op_window: &str, carried: &mut Option<CarriedGeneration>
 /// Asks `label`'s webview to run one operation that only it can do with
 /// the document's real state (load a file into the live session, decide
 /// whether closing would lose work) and waits for its answer.
-fn run_op(app: &AppHandle, label: &str, op: &str, args: Value) -> Result<(), OpError> {
+fn run_op(app: &AppHandle, label: &str, op: &str, args: Value) -> Result<Value, OpError> {
     run_op_within(app, label, op, args, OP_TIMEOUT)
 }
 
@@ -1091,7 +1099,7 @@ fn run_op_within(
     op: &str,
     args: Value,
     timeout: Duration,
-) -> Result<(), OpError> {
+) -> Result<Value, OpError> {
     let state = app.state::<LiveApi>();
     let op_id = state.next_op_id.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel::<Value>();
@@ -1126,7 +1134,7 @@ fn run_op_within(
         .expect("pending_ops mutex")
         .remove(&op_id);
     match outcome {
-        Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => Ok(()),
+        Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => Ok(v),
         Ok(v) => Err(op_error(&v)),
         Err(_) => Err(OpError {
             refusal: "window_not_ready".into(),
@@ -1282,9 +1290,23 @@ fn cmd_open_inner(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Resu
             let _ = crate::focus_window_by_label(app, &existing);
             wait_until_focused(app, &existing);
         }
+        // What the load changed to open the file, as that window's own
+        // document reports it (zeros if the window cannot say).
+        // A short, bounded wait: the attach never waits on a busy window.
+        let reply = run_op_within(app, &existing, "load_notes", json!({}), LOAD_NOTES_TIMEOUT);
+        let last_known = app
+            .state::<LiveApi>()
+            .docs
+            .lock()
+            .expect("docs mutex")
+            .load_notes
+            .get(&existing)
+            .cloned();
+        let notes = attach_load_notes(reply, last_known.as_ref());
         return Ok(json!({
             "document": entry_for_label(app, conn, &existing),
             "already_open": true,
+            "load_notes": notes,
         }));
     }
     // Validate before granting anything: the file must exist, and what it
@@ -1323,20 +1345,62 @@ fn cmd_open_inner(app: &AppHandle, conn: &mut ConnRoute, params: &Value) -> Resu
         .find(|w| w.label == label)
         .map(|w| strip_dirty_mark(&w.title))
         .unwrap_or_default();
-    if let Err(e) = run_op(app, &label, "open", json!({ "path": path })) {
-        destroy_window(app, &label);
-        return Err(Refused::new(
-            if e.refusal == "load_failed" {
-                "load_failed"
-            } else {
-                "window_not_ready"
-            },
-            format!("{path}: {}", e.message),
-        ));
-    }
+    let opened = match run_op(app, &label, "open", json!({ "path": path })) {
+        Ok(reply) => reply,
+        Err(e) => {
+            destroy_window(app, &label);
+            return Err(Refused::new(
+                if e.refusal == "load_failed" {
+                    "load_failed"
+                } else {
+                    "window_not_ready"
+                },
+                format!("{path}: {}", e.message),
+            ));
+        }
+    };
     wait_for_title(app, &label, path, &before);
     set_current_window(app, conn.conn_id, &label);
-    Ok(json!({ "document": entry_for_label(app, conn, &label) }))
+    let notes = load_notes_of(&opened);
+    app.state::<LiveApi>()
+        .docs
+        .lock()
+        .expect("docs mutex")
+        .load_notes
+        .insert(label.clone(), notes.clone());
+    Ok(json!({
+        "document": entry_for_label(app, conn, &label),
+        "load_notes": notes,
+    }))
+}
+
+/// An attach's `load_notes`: the window's own answer, or, when it did not
+/// answer in time or failed, the counts the shell kept from the `open` it
+/// ran in that window, else zeros.
+fn attach_load_notes(reply: Result<Value, OpError>, last_known: Option<&Value>) -> Value {
+    match reply {
+        Ok(reply) => load_notes_of(&reply),
+        Err(_) => last_known
+            .map(|n| load_notes_of(&json!({ "loadNotes": n })))
+            .unwrap_or_else(|| load_notes_of(&Value::Null)),
+    }
+}
+
+/// `hew.doc.open`'s `load_notes` from a window's op reply (its `loadNotes`,
+/// the document's `load_notes_json()`): exactly the two counts, each a
+/// non-negative integer, 0 where the reply has none.
+fn load_notes_of(reply: &Value) -> Value {
+    let count = |key: &str| {
+        reply
+            .get("loadNotes")
+            .and_then(|n| n.get(key))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
+    json!({
+        "groups_untangled": count("groups_untangled"),
+        "items_in_two_groups": count("items_in_two_groups"),
+    })
 }
 
 /// A freshly loaded document's title reaches the shell a beat after the
@@ -2316,6 +2380,47 @@ pub(crate) fn internal_fault(id: &Value, message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attach_that_times_out_reports_the_last_known_counts_or_zeros() {
+        let timeout = || {
+            Err(OpError {
+                refusal: "window_not_ready".into(),
+                message: "The window did not answer in time.".into(),
+                detail: json!({}),
+            })
+        };
+        let kept = json!({"groups_untangled": 1, "items_in_two_groups": 4});
+        assert_eq!(attach_load_notes(timeout(), Some(&kept)), kept);
+        assert_eq!(
+            attach_load_notes(timeout(), None),
+            json!({"groups_untangled": 0, "items_in_two_groups": 0})
+        );
+        let answered =
+            json!({"ok": true, "loadNotes": {"groups_untangled": 2, "items_in_two_groups": 0}});
+        assert_eq!(
+            attach_load_notes(Ok(answered), Some(&kept)),
+            json!({"groups_untangled": 2, "items_in_two_groups": 0})
+        );
+    }
+
+    #[test]
+    fn open_load_notes_come_from_the_window_reply_and_default_to_zeros() {
+        let zeros = json!({"groups_untangled": 0, "items_in_two_groups": 0});
+        assert_eq!(load_notes_of(&json!({"ok": true})), zeros);
+        assert_eq!(load_notes_of(&Value::Null), zeros);
+        assert_eq!(
+            load_notes_of(&json!({
+                "ok": true,
+                "loadNotes": {"groups_untangled": 2, "items_in_two_groups": 3, "extra": 1}
+            })),
+            json!({"groups_untangled": 2, "items_in_two_groups": 3})
+        );
+        assert_eq!(
+            load_notes_of(&json!({"ok": true, "loadNotes": {"groups_untangled": -1}})),
+            zeros
+        );
+    }
 
     fn facts(label: &str, title: &str, path: Option<&str>) -> WindowFacts {
         WindowFacts {

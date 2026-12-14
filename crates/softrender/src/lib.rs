@@ -995,7 +995,12 @@ fn node_or_ancestor_hidden(doc: &kernel::Document, node: kernel::NodeId) -> bool
         return true;
     }
     let mut cursor = doc.node_parent(node);
+    // A parent cycle (malformed data) ends the climb: a group met twice.
+    let mut seen = std::collections::BTreeSet::new();
     while let Some(group) = cursor {
+        if !seen.insert(group) {
+            break;
+        }
         if doc.node_user_hidden(kernel::NodeId::Group(group)) {
             return true;
         }

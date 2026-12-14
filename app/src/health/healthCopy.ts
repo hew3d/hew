@@ -647,6 +647,28 @@ export const REPORT = {
   leftOut: (parts: number) => t`Parts left out (${parts})`,
   missingTextures: (textures: number) => t`Missing textures (${textures})`,
   details: (details: number) => t`Details (${details})`,
+  /** Faces past the import flatness bar, split into flat pieces so the
+   *  mesh could come in (no point moved). */
+  facesSplit: (faces: number) =>
+    plural(faces, {
+      one: '# face wasn’t flat, so Hew split it into flat pieces. Its corners didn’t move.',
+      other: '# faces weren’t flat, so Hew split them into flat pieces. Their corners didn’t move.',
+    }),
+  /** Why a part was left out, in plain words, from the `code` the kernel
+   *  report gives a skipped mesh. `null` for a missing or unknown code:
+   *  the entry then shows the kernel's own sentence. */
+  skipReason: (code: string | undefined): string | null => {
+    switch (code) {
+      case 'non_manifold_edge':
+        return t`Its faces don’t close up into a solid.`
+      case 'split_too_complex':
+        return t`One of its faces is too complex to split into flat pieces.`
+      case 'non_planar_face':
+        return t`One of its faces isn’t flat.`
+      default:
+        return null
+    }
+  },
 }
 
 /** The log line for an import ("12 solid, 5 not solid"). */

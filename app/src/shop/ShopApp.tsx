@@ -41,7 +41,8 @@ import { MeasurementBox } from '../viewport/MeasurementBox'
 import { CAMERA_HANDOFF_TOOL_NAMES } from '../panels/cameraHandoffTools'
 import { nodeKey, type NodeRef, type SelectMode } from '../panels/treeModel'
 import { tagPathKey } from '../panels/tagModel'
-import { makeFileHost, UnsupportedFileError, type OpenPick } from '../io/fileHost'
+import { makeFileHost, UnsupportedFileError, type ImportReport, type OpenPick } from '../io/fileHost'
+import { ImportReportDialog } from '../panels/ImportReportDialog'
 import { anchorDownload, anchorDownloadAs } from '../io/webFileHost'
 import { stripKnownExtension } from '../io/docFormat'
 import { PrintSheet } from './PrintSheet'
@@ -347,6 +348,11 @@ export function ShopApp() {
   // state at all (it never mutates the document, so there is nothing to
   // save). `null` = nothing opened yet (the empty state below).
   const [docName, setDocName] = useState<string | null>(null)
+  // The report of a .skp open that has something to say (faces split into
+  // flat pieces, parts left out, or a file read only in part): a change Hew
+  // made on its own while reading is never silent (DEVELOPMENT.md rule 4).
+  // Shown with the main app's ImportReportDialog until dismissed.
+  const [skpReport, setSkpReport] = useState<ImportReport | null>(null)
   const documentMenuName = docName ?? t`Shop Mode`
   // The raw bytes behind whatever's currently loaded — kept around purely
   // so "Save a copy (.hew)" (docs/design/shop-mode.md §4's durable "Keep on
@@ -1045,6 +1051,9 @@ export function ShopApp() {
     dismissInspectInstant()
     setInspectPos(null)
     setIsolatedNode(null)
+    // The outgoing document's .skp import notice: a later clean open shows
+    // none (openSkpBytes sets the new one, if any, after this).
+    setSkpReport(null)
     // Scenes (docs/design/scenes.md §6): the PREVIOUS document's Scene
     // list/activation/drift belong to a sid space the new document reuses
     // for unrelated entities — reset before the new document's own list is
@@ -1480,10 +1489,12 @@ export function ShopApp() {
     // Kept for a bug report until the open lands (failedOpen.ts).
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- bug-report bundle text, kept in English for the maintainer
     beginOpenAttempt({ name, label: 'SketchUp model (.skp)', bytes: skpBytes })
+    let raw: unknown
     let container: string | undefined
     try {
+      raw = liveScene.open_skp(skpBytes)
       // The report names the file's own version (`skp2023`), or `skp`.
-      container = (liveScene.open_skp(skpBytes) as { container?: string } | undefined)?.container
+      container = (raw as { container?: string } | undefined)?.container
     } catch (err: unknown) {
       openAttemptFailed(friendlyErrorText(err))
       const errorText = friendlyErrorText(err)
@@ -1492,6 +1503,8 @@ export function ShopApp() {
     }
     clearOpenAttempt()
     applyOpenedBytes(liveScene, name, new Uint8Array(liveScene.save()), container === undefined || container === '' ? 'skp' : container)
+    const report = skpReportToShow(raw)
+    if (report !== null) setSkpReport(report)
   }, [showToast, applyOpenedBytes, t])
 
   const openDocument = useCallback(async () => {
@@ -2573,6 +2586,10 @@ export function ShopApp() {
           onRunExtra={runShopPluginItem}
         />
 
+        {skpReport !== null && (
+          <ImportReportDialog report={skpReport} opened shop onClose={() => setSkpReport(null)} />
+        )}
+
         {/* Print… (docs/design/design-spec/printing SPEC.md §4): the phone
             Print sheet — Save PDF… primary (exact pages via the share sheet
             / Files), Print… = AirPrint. Read-only by construction: printing
@@ -3153,5 +3170,37 @@ const emptyGhostButtonStyle: React.CSSProperties = {
   fontFamily: 'var(--font-family-ui)', fontSize: '15px', fontWeight: 600,
 }
 
+const NO_HEALTH: ImportReport['health'] = {
+  objects: 0,
+  solids: 0,
+  flat_sheets: 0,
+  bent_sheets: 0,
+  cappable: 0,
+  holes: 0,
+  mixed: 0,
+  non_manifold: 0,
+  seam_families: 0,
+}
 
-
+/** The report `open_skp` returned, filled out to a whole `ImportReport`,
+ *  when it has something a person must be told: faces split into flat
+ *  pieces, parts left out, or a file read only in part. `null` otherwise
+ *  (a clean open says nothing), and for a missing or partial report. */
+function skpReportToShow(raw: unknown): ImportReport | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const r = raw as Partial<ImportReport>
+  const report: ImportReport = {
+    objects_created: r.objects_created ?? 0,
+    lines_added: r.lines_added ?? 0,
+    watertight: r.watertight ?? 0,
+    leaky: r.leaky ?? 0,
+    health: r.health ?? NO_HEALTH,
+    skipped: r.skipped ?? [],
+    textures_missing: r.textures_missing ?? [],
+    warnings: r.warnings ?? [],
+    incomplete: r.incomplete,
+    faces_split: r.faces_split,
+  }
+  const tell = (report.faces_split ?? 0) > 0 || report.skipped.length > 0 || report.incomplete === true
+  return tell ? report : null
+}

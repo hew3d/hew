@@ -919,9 +919,26 @@ pub fn entity_bbox(ctx: &Ctx, entity: &EntityRef) -> Option<(Point3, Point3)> {
             kernel::Guide::Line { .. } => None,
         },
         EntityRef::Group(id) => {
-            let members = ctx.doc.group_members(*id)?;
-            let boxes: Vec<(Point3, Point3)> =
-                members.iter().flat_map(|m| node_bbox(ctx, *m)).collect();
+            // Explicit stack: a group nested any number of levels deep must
+            // not overflow the call stack. The merge is order-free. Each
+            // group is expanded once: a tree never needs more, and only
+            // malformed data (a membership cycle) would loop.
+            let mut stack = ctx.doc.group_members(*id)?;
+            let mut expanded = std::collections::BTreeSet::from([*id]);
+            let mut boxes: Vec<(Point3, Point3)> = Vec::new();
+            while let Some(m) = stack.pop() {
+                match m {
+                    kernel::NodeId::Group(g) => {
+                        if !expanded.insert(g) {
+                            continue;
+                        }
+                        if let Some(inner) = ctx.doc.group_members(g) {
+                            stack.extend(inner);
+                        }
+                    }
+                    other => boxes.extend(node_bbox(ctx, other)),
+                }
+            }
             merge_boxes(boxes)
         }
         EntityRef::Instance(id) => instance_bbox(ctx, *id),

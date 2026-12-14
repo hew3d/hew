@@ -2225,6 +2225,97 @@ describe('App — unified Open dialog', () => {
     delete mock.newer_data_json
   })
 
+  describe('open notice (what Hew changed while opening)', () => {
+    const NOTICE = /nested inside themselves, so Hew moved them to the top level/
+    const setNotes = (n: { groups_untangled: number; items_in_two_groups: number }) => {
+      ;(mockScene as Record<string, unknown>).load_notes_json = () => JSON.stringify(n)
+    }
+    const openFile = async (name: string) => {
+      vi.mocked(fakeFileHost.openAny).mockResolvedValue({ kind: 'hew', name, bytes: new Uint8Array([1]), handle: null })
+      triggerOpen()
+      await waitFor(() => expect(screen.getByText(name)).toBeInTheDocument())
+    }
+    afterEach(() => {
+      delete (mockScene as Record<string, unknown>).load_notes_json
+    })
+
+    it('shows the notice once after Open, keeps it through re-renders, and Dismiss removes it', async () => {
+      setNotes({ groups_untangled: 3, items_in_two_groups: 0 })
+      await renderAndLoad()
+      await openFile('tangled.hew')
+      expect(await screen.findAllByText(NOTICE)).toHaveLength(1)
+      expect(screen.getByRole('status', { name: /./ })).toBeInTheDocument()
+      // A re-render (a viewport change reaches App) neither duplicates nor drops it.
+      const calls = vi.mocked(Viewport).mock.calls
+      act(() => (calls[calls.length - 1][0] as unknown as { onDocumentChanged: () => void }).onDocumentChanged())
+      expect(screen.getAllByText(NOTICE)).toHaveLength(1)
+      fireEvent.click(screen.getByTestId('open-notice-dismiss'))
+      expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+      // A change after dismissing does not bring it back.
+      act(() => (calls[calls.length - 1][0] as unknown as { onDocumentChanged: () => void }).onDocumentChanged())
+      expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+    })
+
+    it('a clean open shows nothing, and the next open of a tangled file shows it again, once', async () => {
+      setNotes({ groups_untangled: 0, items_in_two_groups: 0 })
+      await renderAndLoad()
+      await openFile('clean.hew')
+      expect(screen.queryByTestId('open-notice-bar')).not.toBeInTheDocument()
+      setNotes({ groups_untangled: 3, items_in_two_groups: 0 })
+      await openFile('tangled-again.hew')
+      expect(await screen.findAllByText(NOTICE)).toHaveLength(1)
+      // Opening a clean file replaces the notice (it belongs to the file it came from).
+      setNotes({ groups_untangled: 0, items_in_two_groups: 0 })
+      await openFile('clean-again.hew')
+      expect(screen.queryByText(NOTICE)).not.toBeInTheDocument()
+    })
+
+    it('a file with newer-build data AND a load notice shows both bars, newer first, each dismissible alone', async () => {
+      setNotes({ groups_untangled: 3, items_in_two_groups: 0 })
+      ;(mockScene as Record<string, unknown>).newer_data_json = () =>
+        JSON.stringify({
+          features: [{ name: 'future-a', since: '1.6.0', rule: 'keep', approx: false, owners: 1 }],
+          leftovers: [],
+          touched: 0,
+          readonlyOwners: 0,
+        })
+      try {
+        await renderAndLoad()
+        await openFile('both-bars.hew')
+        const newer = await screen.findByTestId('newer-data-bar')
+        const notice = await screen.findByTestId('open-notice-bar')
+        expect(newer.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        // They cannot overlap: both sit in the one notice column, which
+        // stacks them, and neither positions itself. (jsdom has no layout;
+        // FileNoticeColumn.test.tsx checks the column itself.)
+        const column = screen.getByTestId('file-notice-column')
+        expect(newer.parentElement).toBe(column)
+        expect(notice.parentElement).toBe(column)
+        for (const bar of [newer, notice]) {
+          expect(bar.style.position).toBe('')
+          expect(bar.style.bottom).toBe('')
+        }
+        // Dismissing one leaves the other.
+        fireEvent.click(screen.getByTestId('newer-data-dismiss'))
+        expect(screen.queryByTestId('newer-data-bar')).not.toBeInTheDocument()
+        expect(screen.getByTestId('open-notice-bar')).toBeInTheDocument()
+        fireEvent.click(screen.getByTestId('open-notice-dismiss'))
+        expect(screen.queryByTestId('open-notice-bar')).not.toBeInTheDocument()
+      } finally {
+        delete (mockScene as Record<string, unknown>).newer_data_json
+      }
+    })
+
+    it('both counts: both sentences, untangle first', async () => {
+      setNotes({ groups_untangled: 3, items_in_two_groups: 4 })
+      await renderAndLoad()
+      await openFile('both.hew')
+      const text = (await screen.findByTestId('open-notice-bar')).textContent ?? ''
+      expect(text.indexOf('nested inside themselves')).toBeGreaterThanOrEqual(0)
+      expect(text.indexOf('listed more than once in the file’s groups')).toBeGreaterThan(text.indexOf('nested inside themselves'))
+    })
+  })
+
   it('a .hew that fails to load is kept for a bug report, and the next open that lands drops it', async () => {
     clearOpenAttempt()
     mockScene.load = vi.fn(() => {

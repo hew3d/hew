@@ -110,6 +110,12 @@ fn open_doc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     let OpenParams { path, .. } = parse(params)?;
     replace_document(ctx, |host, doc| host.open_document(doc, &path))?;
     let mut out = document_result(ctx);
+    // What the load changed to open the file: always present, zeros for a
+    // clean file (the same object `load_notes_json` gives the app).
+    out["load_notes"] = serde_json::json!({
+        "groups_untangled": ctx.doc.groups_untangled_on_load(),
+        "items_in_two_groups": ctx.doc.items_in_two_groups_on_load(),
+    });
     // Only a file that holds data from a newer Hew says so; every other
     // open answers exactly as it always did.
     let report = ctx.doc.newer_data();

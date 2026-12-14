@@ -105,20 +105,25 @@ impl Document {
     /// definition-side twin of [`Document::leaf_objects_under`], which lists
     /// world objects only.
     fn collect_member_leaves(&self, node: NodeId, out: &mut Vec<ObjectId>) {
-        match node {
-            NodeId::Object(id) => {
-                if self.objects.get(id).is_some_and(|r| !r.hidden) {
-                    out.push(id);
-                }
-            }
-            NodeId::Group(id) => {
-                if let Some(rec) = self.groups.get(id).filter(|r| !r.hidden) {
-                    for &m in &rec.members {
-                        self.collect_member_leaves(m, out);
+        // Explicit stack, pre-order: depth must not overflow the call stack.
+        let mut budget = self.walk_budget();
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            match node {
+                NodeId::Object(id) => {
+                    if self.objects.get(id).is_some_and(|r| !r.hidden) {
+                        out.push(id);
                     }
                 }
+                NodeId::Group(id) => {
+                    if let Some(rec) = self.groups.get(id).filter(|r| !r.hidden)
+                        && budget.spend(id)
+                    {
+                        stack.extend(rec.members.iter().rev().copied());
+                    }
+                }
+                NodeId::Instance(_) => {}
             }
-            NodeId::Instance(_) => {}
         }
     }
 

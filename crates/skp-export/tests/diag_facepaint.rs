@@ -96,25 +96,12 @@ fn instance(def: usize, x: f64) -> ImportNode {
 /// of another size), and unpainted, as SketchUp stores painted copies.
 fn doc() -> Document {
     let mut d = Document::new();
-    let place = |def: usize, x: f64, material: Option<u32>| match instance(def, x) {
-        ImportNode::Instance {
-            def,
-            pose,
-            name,
-            tags,
-            hidden,
-            key,
-            ..
-        } => ImportNode::Instance {
-            def,
-            pose,
-            name,
-            tags,
-            hidden,
-            key,
-            material,
-        },
-        n => n,
+    let place = |def: usize, x: f64, material: Option<u32>| {
+        let mut n = instance(def, x);
+        if let ImportNode::Instance { material: m, .. } = &mut n {
+            *m = material;
+        }
+        n
     };
     let roots = vec![
         place(0, 0.0, Some(0)),

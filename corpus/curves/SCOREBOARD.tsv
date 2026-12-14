@@ -14,8 +14,8 @@ box	one-edge-chamfer	1mm	fits	correct
 box	one-edge-chamfer	5mm	fits	correct	
 box	one-edge-chamfer	20mm	fits	correct	
 box	one-edge-chamfer	39mm	fits	correct	
-box	one-edge-chamfer	45mm	over	limit	radius_too_large max=40mm by=other_geometry
-box	one-edge-chamfer	70mm	over	limit	radius_too_large max=40mm by=other_geometry
+box	one-edge-chamfer	45mm	over	limit	radius_too_large max=40mm by=neighbor_edge
+box	one-edge-chamfer	70mm	over	limit	radius_too_large max=40mm by=neighbor_edge
 box	top-loop-round	0.1mm	fits	correct	
 box	top-loop-round	1mm	fits	correct	
 box	top-loop-round	5mm	fits	correct	
@@ -64,18 +64,18 @@ caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	5mm	fits	correct
 caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	10mm	fits	correct	
 caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	15mm	fits	correct	
 caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	17mm	fits	correct	
-caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	18mm		limit	radius_too_large max=18mm by=other_geometry
+caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	18mm		limit	radius_too_large max=18mm by=neighbor_edge
 caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	19mm	over	limit	radius_too_large max=18mm by=neighbor_edge
-caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	22mm	over	limit	radius_too_large max=18mm by=other_geometry
+caps-opposite-cylinder	cyl-top12-then-bottom-chamfer	22mm	over	limit	radius_too_large max=18mm by=neighbor_edge
 caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	0.1mm	fits	correct	
 caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	1mm	fits	correct	
 caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	5mm	fits	correct	
 caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	10mm	fits	correct	
 caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	15mm	fits	correct	
 caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	17mm	fits	correct	
-caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	18mm		limit	radius_too_large max=18mm by=other_geometry
+caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	18mm		limit	radius_too_large max=18mm by=neighbor_edge
 caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	19mm	over	limit	radius_too_large max=18mm by=neighbor_edge
-caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	22mm	over	limit	radius_too_large max=18mm by=other_geometry
+caps-opposite-cylinder	cyl-bottom12-then-top-chamfer	22mm	over	limit	radius_too_large max=18mm by=neighbor_edge
 caps-opposite-cylinder	cyl-top18-then-bottom-round	0.1mm	fits	correct	
 caps-opposite-cylinder	cyl-top18-then-bottom-round	1mm	fits	correct	
 caps-opposite-cylinder	cyl-top18-then-bottom-round	5mm	fits	correct	
@@ -154,8 +154,8 @@ cylinder-024	top-rim-chamfer	10mm	fits	correct
 cylinder-024	top-rim-chamfer	15mm	fits	correct	
 cylinder-024	top-rim-chamfer	17mm	fits	correct	
 cylinder-024	top-rim-chamfer	19mm		correct	
-cylinder-024	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=other_geometry
-cylinder-024	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=other_geometry
+cylinder-024	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=short_edge
+cylinder-024	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=short_edge
 cylinder-032	top-rim-round	0.1mm	fits	correct	
 cylinder-032	top-rim-round	1mm	fits	correct	
 cylinder-032	top-rim-round	5mm	fits	correct	
@@ -172,8 +172,8 @@ cylinder-032	top-rim-chamfer	10mm	fits	correct
 cylinder-032	top-rim-chamfer	15mm	fits	correct	
 cylinder-032	top-rim-chamfer	17mm	fits	correct	
 cylinder-032	top-rim-chamfer	19mm		correct	
-cylinder-032	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=other_geometry
-cylinder-032	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=other_geometry
+cylinder-032	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=short_edge
+cylinder-032	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=short_edge
 cylinder-048	top-rim-round	0.1mm	fits	correct	
 cylinder-048	top-rim-round	1mm	fits	correct	
 cylinder-048	top-rim-round	5mm	fits	correct	
@@ -190,8 +190,8 @@ cylinder-048	top-rim-chamfer	10mm	fits	correct
 cylinder-048	top-rim-chamfer	15mm	fits	correct	
 cylinder-048	top-rim-chamfer	17mm	fits	correct	
 cylinder-048	top-rim-chamfer	19mm		correct	
-cylinder-048	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=other_geometry
-cylinder-048	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=other_geometry
+cylinder-048	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=short_edge
+cylinder-048	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=short_edge
 cylinder-064	top-rim-round	0.1mm	fits	correct	
 cylinder-064	top-rim-round	1mm	fits	correct	
 cylinder-064	top-rim-round	5mm	fits	correct	
@@ -208,8 +208,8 @@ cylinder-064	top-rim-chamfer	10mm	fits	correct
 cylinder-064	top-rim-chamfer	15mm	fits	correct	
 cylinder-064	top-rim-chamfer	17mm	fits	correct	
 cylinder-064	top-rim-chamfer	19mm		correct	
-cylinder-064	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=other_geometry
-cylinder-064	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=other_geometry
+cylinder-064	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=short_edge
+cylinder-064	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=short_edge
 cylinder-128	top-rim-round	0.1mm	fits	correct	
 cylinder-128	top-rim-round	1mm	fits	correct	
 cylinder-128	top-rim-round	5mm	fits	correct	
@@ -226,8 +226,8 @@ cylinder-128	top-rim-chamfer	10mm	fits	correct
 cylinder-128	top-rim-chamfer	15mm	fits	correct	
 cylinder-128	top-rim-chamfer	17mm	fits	correct	
 cylinder-128	top-rim-chamfer	19mm		correct	
-cylinder-128	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=other_geometry
-cylinder-128	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=other_geometry
+cylinder-128	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=short_edge
+cylinder-128	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=short_edge
 cylinder-256	top-rim-round	0.1mm	fits	correct	
 cylinder-256	top-rim-round	1mm	fits	correct	
 cylinder-256	top-rim-round	5mm	fits	correct	
@@ -244,8 +244,8 @@ cylinder-256	top-rim-chamfer	10mm	fits	correct
 cylinder-256	top-rim-chamfer	15mm	fits	correct	
 cylinder-256	top-rim-chamfer	17mm	fits	correct	
 cylinder-256	top-rim-chamfer	19mm		correct	
-cylinder-256	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=other_geometry
-cylinder-256	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=other_geometry
+cylinder-256	top-rim-chamfer	20mm		limit	radius_too_large max=20mm by=short_edge
+cylinder-256	top-rim-chamfer	22mm	over	limit	radius_too_large max=20mm by=short_edge
 cylinder-imperial	top-rim-round	0.1mm	fits	correct	
 cylinder-imperial	top-rim-round	1/16in	fits	correct	
 cylinder-imperial	top-rim-round	1/8in	fits	correct	
@@ -269,7 +269,7 @@ cylinder-imperial	top-rim-chamfer	1/4in	fits	correct
 cylinder-imperial	top-rim-chamfer	3/8in	fits	correct	
 cylinder-imperial	top-rim-chamfer	1/2in	fits	correct	
 cylinder-imperial	top-rim-chamfer	3/4in	fits	correct	
-cylinder-imperial	top-rim-chamfer	5/4in	over	limit	radius_too_large max=25.4mm by=other_geometry
+cylinder-imperial	top-rim-chamfer	5/4in	over	limit	radius_too_large max=25.4mm by=short_edge
 cylinder-imperial	bottom-rim-chamfer	0.1mm	fits	correct	
 cylinder-imperial	bottom-rim-chamfer	1/16in	fits	correct	
 cylinder-imperial	bottom-rim-chamfer	1/8in	fits	correct	
@@ -277,7 +277,7 @@ cylinder-imperial	bottom-rim-chamfer	1/4in	fits	correct
 cylinder-imperial	bottom-rim-chamfer	3/8in	fits	correct	
 cylinder-imperial	bottom-rim-chamfer	1/2in	fits	correct	
 cylinder-imperial	bottom-rim-chamfer	3/4in	fits	correct	
-cylinder-imperial	bottom-rim-chamfer	5/4in	over	limit	radius_too_large max=25.4mm by=other_geometry
+cylinder-imperial	bottom-rim-chamfer	5/4in	over	limit	radius_too_large max=25.4mm by=short_edge
 faceted-plinth-seam	seam-loop-round	0.1mm	fits	correct	
 faceted-plinth-seam	seam-loop-round	0.3mm	fits	correct	
 faceted-plinth-seam	seam-loop-round	0.5mm	fits	correct	
@@ -436,7 +436,7 @@ prism-hexagon	top-loop-chamfer	20mm	fits	correct
 prism-hexagon	top-loop-chamfer	24mm	fits	correct	
 prism-hexagon	top-loop-chamfer	25mm		limit	radius_too_large max=25mm by=neighbor_edge
 prism-hexagon	top-loop-chamfer	28mm	over	limit	radius_too_large max=25mm by=neighbor_edge
-prism-hexagon	top-loop-chamfer	40mm	over	limit	radius_too_large max=25mm by=other_geometry
+prism-hexagon	top-loop-chamfer	40mm	over	limit	radius_too_large max=25mm by=neighbor_edge
 prism-hexagon	bottom-loop-round	0.1mm	fits	correct	
 prism-hexagon	bottom-loop-round	1mm	fits	correct	
 prism-hexagon	bottom-loop-round	5mm	fits	correct	
@@ -454,15 +454,15 @@ prism-hexagon	bottom-loop-chamfer	20mm	fits	correct
 prism-hexagon	bottom-loop-chamfer	24mm	fits	correct	
 prism-hexagon	bottom-loop-chamfer	25mm		limit	radius_too_large max=25mm by=neighbor_edge
 prism-hexagon	bottom-loop-chamfer	28mm	over	limit	radius_too_large max=25mm by=neighbor_edge
-prism-hexagon	bottom-loop-chamfer	40mm	over	limit	radius_too_large max=25mm by=other_geometry
+prism-hexagon	bottom-loop-chamfer	40mm	over	limit	radius_too_large max=25mm by=neighbor_edge
 prism-hexagon	vertical-edge-round	0.1mm	fits	correct	
 prism-hexagon	vertical-edge-round	1mm	fits	correct	
 prism-hexagon	vertical-edge-round	5mm	fits	correct	
 prism-hexagon	vertical-edge-round	15mm	fits	correct	
 prism-hexagon	vertical-edge-round	30mm	fits	correct	
 prism-hexagon	vertical-edge-round	50mm	fits	correct	
-prism-hexagon	vertical-edge-round	55mm	over	limit	radius_too_large max=52mm by=other_geometry
-prism-hexagon	vertical-edge-round	60mm	over	limit	radius_too_large max=52mm by=other_geometry
+prism-hexagon	vertical-edge-round	55mm	over	limit	radius_too_large max=52mm by=neighbor_edge
+prism-hexagon	vertical-edge-round	60mm	over	limit	radius_too_large max=52mm by=neighbor_edge
 prism-hexagon	vertical-edge-chamfer	0.1mm	fits	correct	
 prism-hexagon	vertical-edge-chamfer	1mm	fits	correct	
 prism-hexagon	vertical-edge-chamfer	5mm	fits	correct	
@@ -539,7 +539,7 @@ prism-trapezoid	acute-vertical-edge-chamfer	25mm	fits	correct
 prism-trapezoid	acute-vertical-edge-chamfer	35mm	fits	correct	
 prism-trapezoid	acute-vertical-edge-chamfer	36mm		correct	
 prism-trapezoid	acute-vertical-edge-chamfer	36.5mm	over	limit	radius_too_large max=36.1mm by=neighbor_edge
-prism-trapezoid	acute-vertical-edge-chamfer	40mm	over	limit	radius_too_large max=36.1mm by=other_geometry
+prism-trapezoid	acute-vertical-edge-chamfer	40mm	over	limit	radius_too_large max=36.1mm by=neighbor_edge
 prism-trapezoid	obtuse-vertical-edge-round	0.1mm	fits	correct	
 prism-trapezoid	obtuse-vertical-edge-round	1mm	fits	correct	
 prism-trapezoid	obtuse-vertical-edge-round	5mm	fits	correct	
@@ -588,16 +588,16 @@ slotted-box	slot-rim-chamfer	3mm	fits	correct
 slotted-box	slot-rim-chamfer	6mm	fits	correct	
 slotted-box	slot-rim-chamfer	11mm	fits	correct	
 slotted-box	slot-rim-chamfer	12mm		limit	radius_too_large max=12mm by=neighbor_edge
-slotted-box	slot-rim-chamfer	13mm	over	limit	radius_too_large max=12mm by=other_geometry
-slotted-box	slot-rim-chamfer	20mm	over	limit	radius_too_large max=12mm by=other_geometry
+slotted-box	slot-rim-chamfer	13mm	over	limit	radius_too_large max=12mm by=neighbor_edge
+slotted-box	slot-rim-chamfer	20mm	over	limit	radius_too_large max=12mm by=neighbor_edge
 slotted-box	slot-floor-round	0.1mm	fits	correct	
 slotted-box	slot-floor-round	1mm	fits	correct	
 slotted-box	slot-floor-round	3mm	fits	correct	
 slotted-box	slot-floor-round	6mm	fits	correct	
 slotted-box	slot-floor-round	7mm	fits	correct	
 slotted-box	slot-floor-round	8mm		generic	blend_degenerate
-slotted-box	slot-floor-round	9mm	over	limit	radius_too_large max=8mm by=other_geometry
-slotted-box	slot-floor-round	12mm	over	limit	radius_too_large max=8mm by=other_geometry
+slotted-box	slot-floor-round	9mm	over	limit	radius_too_large max=8mm by=short_edge
+slotted-box	slot-floor-round	12mm	over	limit	radius_too_large max=8mm by=short_edge
 slotted-box	outer-top-round	0.1mm	fits	correct	
 slotted-box	outer-top-round	1mm	fits	correct	
 slotted-box	outer-top-round	5mm	fits	correct	
@@ -647,8 +647,8 @@ slotted-box	slot-and-outer-together-chamfer	3mm	fits	correct
 slotted-box	slot-and-outer-together-chamfer	6mm	fits	correct	
 slotted-box	slot-and-outer-together-chamfer	11mm	fits	correct	
 slotted-box	slot-and-outer-together-chamfer	12mm		limit	radius_too_large max=12mm by=neighbor_edge
-slotted-box	slot-and-outer-together-chamfer	13mm	over	limit	radius_too_large max=12mm by=other_geometry
-slotted-box	slot-and-outer-together-chamfer	20mm	over	limit	radius_too_large max=12mm by=other_geometry
+slotted-box	slot-and-outer-together-chamfer	13mm	over	limit	radius_too_large max=12mm by=neighbor_edge
+slotted-box	slot-and-outer-together-chamfer	20mm	over	limit	radius_too_large max=12mm by=neighbor_edge
 square-boss	base-edge-round	0.2mm	fits	correct	
 square-boss	base-edge-round	0.5mm	fits	correct	
 square-boss	base-edge-round	1mm	fits	correct	

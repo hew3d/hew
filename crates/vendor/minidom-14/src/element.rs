@@ -91,6 +91,22 @@ pub struct Element {
     children: Vec<Node>,
 }
 
+/// Dropping an element takes its descendants apart on the heap, so a document
+/// nested a hundred thousand levels deep drops without recursing (Hew patch).
+impl Drop for Element {
+    fn drop(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut n) = stack.pop() {
+            if let Node::Element(e) = &mut n {
+                stack.append(&mut e.children);
+            }
+        }
+    }
+}
+
 impl<'a> From<&'a Element> for String {
     fn from(elem: &'a Element) -> String {
         let mut writer = Vec::new();

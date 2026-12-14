@@ -228,6 +228,7 @@ import { setThemeSetting } from '../settings/theme'
 import { getSceneTransitions, SCENE_TRANSITION_MS } from '../settings/sceneTransitions'
 import { HINT_STORAGE_KEYS } from './hints'
 import { loadKernel } from '../wasm/loader'
+import { REPORT } from '../health/healthCopy'
 import { pumpEvents } from '../api/eventPump'
 import { createContributionStore, type ContributionStore } from '../plugins/contributionStore'
 import { hostToast } from '../plugins/pluginToast'
@@ -2882,5 +2883,112 @@ describe('ShopApp: a blocked typed value', () => {
     act(() => onMeasurement('51'))
     expect(screen.queryByText(reason)).toBeNull()
     expect(document.querySelector('[aria-invalid="true"]')).toBeNull()
+  })
+})
+
+// A .skp opened in Shop Mode used to throw its import report away, so a face
+// the import split into flat pieces (a change Hew makes on its own) came with
+// no notice. The notice is the main app's ImportReportDialog, the same
+// sentence (REPORT.facesSplit), and it stays until dismissed (not a toast).
+describe('ShopApp — .skp import report', () => {
+  const HEALTH = {
+    objects: 1, solids: 1, flat_sheets: 0, bent_sheets: 0, cappable: 0, holes: 0, mixed: 0, non_manifold: 0, seam_families: 0,
+  }
+  function reportWith(extra: Record<string, unknown>) {
+    return {
+      objects_created: 1, lines_added: 0, watertight: 1, leaky: 0, health: HEALTH,
+      skipped: [], textures_missing: [], warnings: [], ...extra,
+    }
+  }
+  async function openSkpWith(report: unknown) {
+    const host = { openAny: vi.fn(async () => ({ kind: 'skp' as const, name: 'Bench.skp', bytes: new Uint8Array([9]) })) }
+    vi.mocked(makeFileHost).mockReturnValue(host as never)
+    const m = mockScene as unknown as Record<string, unknown>
+    m.open_skp = vi.fn(() => report)
+    m.save = vi.fn(() => new Uint8Array([7]))
+    m.free = vi.fn()
+    await renderAndLoad()
+    fireEvent.click(screen.getByRole('button', { name: /^open a model…$/i }))
+    await waitFor(() => expect(screen.getByText('Bench.skp')).toBeInTheDocument())
+  }
+
+  it('shows the faces-split sentence for 2 faces, and keeps it until it is dismissed', async () => {
+    await openSkpWith(reportWith({ faces_split: 2 }))
+    const note = await waitFor(() => {
+      const el = document.querySelector('[data-import-split]')
+      expect(el).not.toBeNull()
+      return el as Element
+    })
+    expect(note.textContent).toBe(REPORT.facesSplit(2))
+    // Past the 4 s a toast lives: this is not one.
+    await new Promise((r) => setTimeout(r, 4400))
+    expect(document.querySelector('[data-import-split]')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^ok$/i }))
+    await waitFor(() => expect(document.querySelector('[data-import-split]')).toBeNull())
+  }, 15000)
+
+  it('uses the singular for 1 face', async () => {
+    await openSkpWith(reportWith({ faces_split: 1 }))
+    const note = await waitFor(() => {
+      const el = document.querySelector('[data-import-split]')
+      expect(el).not.toBeNull()
+      return el as Element
+    })
+    expect(note.textContent).toBe(REPORT.facesSplit(1))
+  })
+
+  it.each([0, undefined])('shows nothing when faces_split is %s and nothing was left out', async (n) => {
+    await openSkpWith(reportWith({ faces_split: n }))
+    // Give a (wrongly) async notice time to appear.
+    await new Promise((r) => setTimeout(r, 300))
+    expect(document.querySelector('[data-import-split]')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows the Parts left out list as well as the split line when both are present', async () => {
+    await openSkpWith(reportWith({ faces_split: 3, skipped: [{ name: 'Gasket', reason: 'face 4 is not planar' }] }))
+    await waitFor(() => expect(document.querySelector('[data-import-split]')).not.toBeNull())
+    // Listed in the Parts left out section and again under Details.
+    expect(screen.getAllByText('Gasket')).toHaveLength(2)
+    expect(screen.getByText(REPORT.leftOut(1))).toBeInTheDocument()
+  })
+
+  it('shows the Parts left out list on its own too', async () => {
+    await openSkpWith(reportWith({ skipped: [{ name: 'Gasket', reason: 'face 4 is not planar' }] }))
+    await waitFor(() => expect(screen.getAllByText('Gasket')).toHaveLength(2))
+    expect(document.querySelector('[data-import-split]')).toBeNull()
+  })
+})
+
+describe('ShopApp — .skp import notice on a later open', () => {
+  const HEALTH = {
+    objects: 1, solids: 1, flat_sheets: 0, bent_sheets: 0, cappable: 0, holes: 0, mixed: 0, non_manifold: 0, seam_families: 0,
+  }
+  const report = (extra: Record<string, unknown>) => ({
+    objects_created: 1, lines_added: 0, watertight: 1, leaky: 0, health: HEALTH,
+    skipped: [], textures_missing: [], warnings: [], ...extra,
+  })
+
+  it.each([
+    ['a clean .skp', { kind: 'skp' as const, name: 'Clean.skp', bytes: new Uint8Array([8]) }],
+    ['a .hew', { kind: 'hew' as const, name: 'Second.hew', bytes: new Uint8Array([2]), handle: null }],
+  ])('clears the notice when a later open is %s', async (_label, second) => {
+    const host = { openAny: vi.fn(async (): Promise<unknown> => ({ kind: 'skp' as const, name: 'Bench.skp', bytes: new Uint8Array([9]) })) }
+    vi.mocked(makeFileHost).mockReturnValue(host as never)
+    const m = mockScene as unknown as Record<string, unknown>
+    m.open_skp = vi.fn(() => report({ faces_split: 2 }))
+    m.save = vi.fn(() => new Uint8Array([7]))
+    m.free = vi.fn()
+    await renderAndLoad()
+    fireEvent.click(screen.getByRole('button', { name: /^open a model…$/i }))
+    await waitFor(() => expect(document.querySelector('[data-import-split]')).not.toBeNull())
+
+    m.open_skp = vi.fn(() => report({ faces_split: 0 }))
+    host.openAny.mockResolvedValueOnce(second)
+    fireEvent.click(screen.getByLabelText(/^document menu/i))
+    fireEvent.click(screen.getByRole('button', { name: /^open…$/i }))
+    await waitFor(() => expect(screen.getByText(second.name)).toBeInTheDocument())
+    expect(document.querySelector('[data-import-split]')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

@@ -4,7 +4,7 @@
 //! (`crates/kernel/tests/common`), shared by path.
 
 #[path = "../../kernel/tests/common/format_scan.rs"]
-mod format_scan;
+pub(crate) mod format_scan;
 #[path = "../../kernel/tests/common/future_file.rs"]
 mod future_file;
 

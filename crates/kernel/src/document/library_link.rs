@@ -624,31 +624,43 @@ impl Document {
     /// The materials `node`'s own content references (a group's members
     /// included; a placement's own paint, not its definition's).
     fn print_collect_materials(&self, node: NodeId, out: &mut BTreeSet<MaterialId>) {
-        match node {
-            NodeId::Object(o) => {
-                let obj = &self.objects[o].object;
-                for f in obj.faces().values() {
-                    out.extend(f.material);
-                    out.extend(f.back_material);
-                }
-                // The paint of the faces a blend consumed: taking the
-                // blend off brings them back with it.
-                for rec in obj.blend_records().values() {
-                    for face in &rec.consumed {
-                        out.extend(face.attrs.material);
-                        out.extend(face.attrs.back_material);
+        // Explicit stack: a hierarchy of any depth must not overflow the
+        // call stack.
+        let mut budget = self.walk_budget();
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            match node {
+                NodeId::Object(o) => {
+                    let obj = &self.objects[o].object;
+                    for f in obj.faces().values() {
+                        out.extend(f.material);
+                        out.extend(f.back_material);
                     }
-                }
-                out.extend(obj.default_material());
-            }
-            NodeId::Group(g) => {
-                for &m in &self.groups[g].members {
-                    if self.print_live(m) {
-                        self.print_collect_materials(m, out);
+                    // The paint of the faces a blend consumed: taking the
+                    // blend off brings them back with it.
+                    for rec in obj.blend_records().values() {
+                        for face in &rec.consumed {
+                            out.extend(face.attrs.material);
+                            out.extend(face.attrs.back_material);
+                        }
                     }
+                    out.extend(obj.default_material());
                 }
+                NodeId::Group(g) if budget.spend(g) => {
+                    // The set does not depend on order; pushed live members
+                    // are visited from an explicit stack, not by recursion.
+                    stack.extend(
+                        self.groups[g]
+                            .members
+                            .iter()
+                            .copied()
+                            .filter(|&m| self.print_live(m)),
+                    );
+                }
+                // Malformed data (a membership cycle): no deeper.
+                NodeId::Group(_) => {}
+                NodeId::Instance(i) => out.extend(self.instances[i].material),
             }
-            NodeId::Instance(i) => out.extend(self.instances[i].material),
         }
     }
 
@@ -662,41 +674,48 @@ impl Document {
         nested: &mut dyn FnMut(ComponentId) -> Vec<u8>,
         s: &mut Stream,
     ) {
-        match node {
-            NodeId::Object(o) => {
-                s.tag(1);
-                let rec = self.object_print_record(o, index);
-                s.blob(&rec);
-            }
-            NodeId::Group(g) => {
-                s.tag(2);
-                let live: Vec<NodeId> = self.groups[g]
-                    .members
-                    .iter()
-                    .copied()
-                    .filter(|&m| self.print_live(m))
-                    .collect();
-                s.n(live.len() as u64);
-                for m in live {
-                    self.print_member(m, index, nested, s);
+        // Pre-order with an explicit stack: the stream is written in the
+        // order the recursive walk wrote it, at any depth.
+        let mut budget = self.walk_budget();
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            match node {
+                NodeId::Object(o) => {
+                    s.tag(1);
+                    let rec = self.object_print_record(o, index);
+                    s.blob(&rec);
                 }
-            }
-            NodeId::Instance(i) => {
-                s.tag(3);
-                let rec = &self.instances[i];
-                let a = rec.pose.to_affine();
-                let pose: Vec<i64> = a
-                    .iter()
-                    .enumerate()
-                    .map(|(k, &v)| if k % 4 == 3 { q(v) } else { qf(v) })
-                    .collect();
-                s.ints(&pose);
-                s.n(rec
-                    .material
-                    .and_then(|m| index.get(&m).copied())
-                    .unwrap_or(0));
-                let inner = nested(rec.def);
-                s.blob(&inner);
+                NodeId::Group(g) => {
+                    s.tag(2);
+                    let live: Vec<NodeId> = self.groups[g]
+                        .members
+                        .iter()
+                        .copied()
+                        .filter(|&m| self.print_live(m))
+                        .collect();
+                    s.n(live.len() as u64);
+                    // Malformed data (a membership cycle): no deeper.
+                    if budget.spend(g) {
+                        stack.extend(live.into_iter().rev());
+                    }
+                }
+                NodeId::Instance(i) => {
+                    s.tag(3);
+                    let rec = &self.instances[i];
+                    let a = rec.pose.to_affine();
+                    let pose: Vec<i64> = a
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &v)| if k % 4 == 3 { q(v) } else { qf(v) })
+                        .collect();
+                    s.ints(&pose);
+                    s.n(rec
+                        .material
+                        .and_then(|m| index.get(&m).copied())
+                        .unwrap_or(0));
+                    let inner = nested(rec.def);
+                    s.blob(&inner);
+                }
             }
         }
     }

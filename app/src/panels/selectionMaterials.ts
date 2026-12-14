@@ -38,13 +38,17 @@ export function selectionMaterials(scene: WasmScene, nodes: readonly NodeRef[]):
   const addObject = (id: bigint) => {
     for (const m of scene.object_materials(id)) add(m)
   }
-  const walk = (node: NodeRef) => {
+  // Explicit stack (groups can nest 100,000 deep): members pushed in reverse
+  // pop in member order, so materials come out in the recursive walk's order.
+  const stack: NodeRef[] = []
+  const visit = (node: NodeRef) => {
     if (node.kind === 'object') {
       addObject(node.id)
     } else if (node.kind === 'group') {
       if (visitedGroups.has(node.id)) return
       visitedGroups.add(node.id)
-      for (const child of scene.group_members(node.id)) walk(nodeRefFromJs(child))
+      const members = scene.group_members(node.id)
+      for (let i = members.length - 1; i >= 0; i--) stack.push(nodeRefFromJs(members[i]))
     } else if (node.kind === 'instance') {
       for (const m of scene.instance_expanded_inherited(node.id)) {
         if (m !== NO_MATERIAL) add(m)
@@ -52,6 +56,9 @@ export function selectionMaterials(scene: WasmScene, nodes: readonly NodeRef[]):
       for (const o of scene.instance_expanded_members(node.id)) addObject(o)
     }
   }
-  for (const n of nodes) walk(n)
+  for (const n of nodes) {
+    stack.push(n)
+    while (stack.length > 0) visit(stack.pop() as NodeRef)
+  }
   return out
 }

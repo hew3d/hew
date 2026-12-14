@@ -67,6 +67,10 @@ export interface ImageEntry {
   format: 'png' | 'jpeg'
 }
 
+/** Why the kernel left a part out of an import, when it is one of the
+ *  causes it names (`kernel::skip_code`); absent for any other cause. */
+export type SkipCode = 'non_manifold_edge' | 'split_too_complex' | 'non_planar_face'
+
 /** Result of a successful import (mirrors the kernel ImportReport). */
 export interface ImportReport {
   objects_created: number
@@ -79,7 +83,11 @@ export interface ImportReport {
   /** Per-verdict counts (Model Health): solids, surfaces (flat / bent
    *  sheets) and the open objects that need attention. */
   health: HealthCounts
-  skipped: Array<{ name: string; reason: string }>
+  /** Parts left out: the part's name, the kernel's sentence, and, for one
+   *  of three causes, a `code` the dialog turns into plain words
+   *  (`REPORT.skipReason`, which also takes a code a newer kernel might
+   *  add and falls back to the sentence). */
+  skipped: Array<{ name: string; reason: string; code?: SkipCode }>
   textures_missing: string[]
   /** Parser recovery notes — only the SketchUp (.skp) importer populates this today. */
   warnings: string[]
@@ -88,6 +96,9 @@ export interface ImportReport {
    *  the document took nothing of what its root holds. Parts of the model
    *  may be missing. Set only by the `.skp` open and import. */
   incomplete?: boolean
+  /** Faces past the import planarity gate that were split into flat
+   *  pieces along their own points so the mesh could be built. */
+  faces_split?: number
 }
 
 /**

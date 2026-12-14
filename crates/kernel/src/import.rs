@@ -30,6 +30,7 @@ use crate::transform::Transform;
 /// One mesh recipe: deduplicated/welded positions + CCW polygon index lists,
 /// plus per-face and base material as DENSE indices into `ImportScene::materials`
 /// (`NO_MATERIAL` sentinel = none — reuse `crate::serialize::NO_MATERIAL`).
+#[derive(Default)]
 pub struct MeshRecipe {
     /// Source node/geometry id, used in diagnostics and `ImportReport`.
     pub name: String,
@@ -64,24 +65,119 @@ pub struct MeshRecipe {
 
 impl MeshRecipe {
     /// This recipe's Object, built the way [`crate::Document::ingest`]
-    /// builds it: the holes-aware import path at
-    /// [`crate::tol::IMPORT_PLANE_DIST`], each face given the material at
-    /// its index in `materials` (none past its end) and its UV frame from
-    /// `face_uv_frames` (none past its end).
+    /// builds it ([`MeshRecipe::build_object_split`]), without the record
+    /// of what the build split.
     pub(crate) fn build_object(
         &self,
         materials: &[crate::material::FaceMaterial],
     ) -> Result<crate::topo::Object, crate::error::TopologyError> {
+        self.build_object_split(materials).map(|(obj, _)| obj)
+    }
+
+    /// This recipe's Object, built the way [`crate::Document::ingest`]
+    /// builds it: the holes-aware import path at
+    /// [`crate::tol::IMPORT_PLANE_DIST`], each face given the material at
+    /// its index in `materials` (none past its end) and its UV frame from
+    /// `face_uv_frames` (none past its end). When a face is past the
+    /// planarity gate, the faces past it are split into flat pieces along
+    /// their own points (no point moved or added), the new seams soft, and
+    /// the mesh built from those; the returned [`BuiltSplit`] says what was
+    /// split, for the import report (DEVELOPMENT.md rule 4). If the split
+    /// mesh still does not build, the error is the split mesh's own, its
+    /// face indices given as the recipe's faces; a face the split ran out
+    /// of work allowance on is [`crate::TopologyError::SplitTooComplex`].
+    pub(crate) fn build_object_split(
+        &self,
+        materials: &[crate::material::FaceMaterial],
+    ) -> Result<(crate::topo::Object, BuiltSplit), crate::error::TopologyError> {
         let frames: Vec<Option<UvFrame>> = (0..self.faces.len())
             .map(|i| self.face_uv_frames.get(i).copied().flatten())
             .collect();
-        crate::topo::Object::from_polygons_with_holes_import(
+        let err = match crate::topo::Object::from_polygons_with_holes_import(
             &self.positions,
             &self.faces,
             &self.face_holes,
             materials,
             &frames,
+        ) {
+            Ok(obj) => return Ok((obj, BuiltSplit::default())),
+            Err(e @ crate::error::TopologyError::NonPlanarFace { .. }) => e,
+            Err(e) => return Err(e),
+        };
+        let outcome =
+            crate::build::split_warped_import_faces(&self.positions, &self.faces, &self.face_holes);
+        // Why a warped face is still not flat, whichever face the builder
+        // stops on: if any face was left for a geometric reason, the first
+        // such (a larger allowance would not open the mesh); only when
+        // every face left was left for want of work allowance, too complex
+        // to split. So the answer does not depend on which other faces
+        // happened to split.
+        let not_flat = {
+            let geometric = outcome
+                .unsplit
+                .iter()
+                .copied()
+                .find(|f| !outcome.too_complex.contains(f));
+            let budget = outcome.too_complex.first().copied();
+            move |fallback: crate::error::TopologyError| match (geometric, budget) {
+                (Some(face), _) => crate::error::TopologyError::NonPlanarFace { face },
+                (None, Some(face)) => crate::error::TopologyError::SplitTooComplex { face },
+                (None, None) => fallback,
+            }
+        };
+        let Some(split) = outcome.split else {
+            return Err(not_flat(err));
+        };
+        let mats: Vec<crate::material::FaceMaterial> = split
+            .origin
+            .iter()
+            .map(|&o| materials.get(o).copied().flatten())
+            .collect();
+        let split_frames: Vec<Option<UvFrame>> = split.origin.iter().map(|&o| frames[o]).collect();
+        let mut obj = crate::topo::Object::from_polygons_with_holes_import(
+            &self.positions,
+            &split.faces,
+            &split.holes,
+            &mats,
+            &split_frames,
         )
+        .map_err(|e| {
+            // The split mesh's own error, its face indices taken back to
+            // the recipe's faces (vertex indices are the recipe's already).
+            use crate::error::TopologyError as E;
+            let src = |face: usize| split.origin.get(face).copied().unwrap_or(face);
+            match e {
+                E::InvalidVertexIndex { face, index } => E::InvalidVertexIndex {
+                    face: src(face),
+                    index,
+                },
+                E::DegenerateFace { face } => E::DegenerateFace { face: src(face) },
+                E::NonPlanarFace { face } => not_flat(E::NonPlanarFace { face: src(face) }),
+                E::OverlappingHoles { face, hole, other } => E::OverlappingHoles {
+                    face: src(face),
+                    hole,
+                    other,
+                },
+                e => e,
+            }
+        })?;
+        let seams = MeshExtra {
+            soft_edges: split
+                .diagonals
+                .iter()
+                .map(|&[a, b]| [self.positions[a], self.positions[b]])
+                .collect(),
+            ..MeshExtra::default()
+        };
+        // Only seams are claimed here, which `native` does not affect.
+        obj.adopt_import_claims(&seams, false);
+        Ok((
+            obj,
+            BuiltSplit {
+                faces_split: split.split,
+                origin: Some(split.origin),
+            },
+        ))
     }
 
     /// Whether [`crate::Document::ingest`] would build this mesh, answered
@@ -94,6 +190,16 @@ impl MeshRecipe {
     pub fn check_builds(&self) -> Result<(), crate::error::TopologyError> {
         self.build_object(&[]).map(|_| ())
     }
+}
+
+/// What [`MeshRecipe::build_object_split`] split to build a mesh.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct BuiltSplit {
+    /// Recipe faces split into flat pieces.
+    pub faces_split: usize,
+    /// For each built face, the recipe face it came from; `None` when the
+    /// built faces are the recipe's, one for one.
+    pub origin: Option<Vec<usize>>,
 }
 
 /// The first pair `(i, j)`, `i < j`, of one face's hole rings that overlap
@@ -344,22 +450,28 @@ impl DefRecipe {
     /// meshes belong to the referenced definition). Diagnostics and tests
     /// inspect definitions through this.
     pub fn mesh_recipes(&self) -> impl Iterator<Item = &MeshRecipe> {
-        fn walk<'a>(nodes: &'a [ImportNode], out: &mut Vec<&'a MeshRecipe>) {
-            for n in nodes {
-                match n {
-                    ImportNode::Mesh(m) => out.push(m),
-                    ImportNode::Group { children, .. } => walk(children, out),
-                    ImportNode::Instance { .. } => {}
+        // Depth-first in document order, on an explicit stack of open
+        // groups: depth is bounded by memory, not by the call stack.
+        let mut out = Vec::new();
+        let mut stack = vec![self.children.iter()];
+        while let Some(top) = stack.last_mut() {
+            match top.next() {
+                None => {
+                    stack.pop();
                 }
+                Some(ImportNode::Mesh(m)) => out.push(m),
+                Some(ImportNode::Group { children, .. }) => stack.push(children.iter()),
+                Some(ImportNode::Instance { .. }) => {}
             }
         }
-        let mut out = Vec::new();
-        walk(&self.children, &mut out);
         out.into_iter()
     }
 }
 
 /// A node in the imported scene tree.
+///
+/// Dropping a tree walks it on the heap: a hierarchy nested a hundred
+/// thousand levels deep drops without recursing.
 pub enum ImportNode {
     /// A mesh that becomes a world-space `Object`.
     Mesh(MeshRecipe),
@@ -408,6 +520,23 @@ pub enum ImportNode {
         /// so differently painted copies share one definition.
         material: Option<u32>,
     },
+}
+
+impl Drop for ImportNode {
+    fn drop(&mut self) {
+        let ImportNode::Group { children, .. } = self else {
+            return;
+        };
+        if children.is_empty() {
+            return;
+        }
+        let mut stack = std::mem::take(children);
+        while let Some(mut n) = stack.pop() {
+            if let ImportNode::Group { children, .. } = &mut n {
+                stack.append(children);
+            }
+        }
+    }
 }
 
 /// A saved view (a `.skp` scene) carried by an import: created by `ingest`
@@ -528,6 +657,36 @@ pub struct SkippedMesh {
     pub name: String,
     /// `TopologyError::to_string()` explaining the rejection.
     pub reason: String,
+    /// What kind of failure skipped the mesh, so a host can say it in its
+    /// own words: one of [`SKIP_NON_MANIFOLD_EDGE`],
+    /// [`SKIP_SPLIT_TOO_COMPLEX`] and [`SKIP_NON_PLANAR_FACE`] (see
+    /// [`skip_code`]). Empty for any other cause, whose `reason` is the
+    /// only text.
+    pub code: &'static str,
+}
+
+/// [`SkippedMesh::code`] of a mesh whose faces do not close into a shell
+/// (an edge more than two faces use, or two faces wound against each
+/// other).
+pub const SKIP_NON_MANIFOLD_EDGE: &str = "non_manifold_edge";
+/// [`SkippedMesh::code`] of a mesh with a face past the import planarity
+/// gate that the split ran out of work allowance on
+/// ([`crate::TopologyError::SplitTooComplex`]).
+pub const SKIP_SPLIT_TOO_COMPLEX: &str = "split_too_complex";
+/// [`SkippedMesh::code`] of a mesh with a face past the import planarity
+/// gate that no split along its own points makes flat.
+pub const SKIP_NON_PLANAR_FACE: &str = "non_planar_face";
+
+/// The [`SkippedMesh::code`] for a mesh skipped with `e`: a closed set of
+/// three; empty for any other error.
+pub fn skip_code(e: &crate::error::TopologyError) -> &'static str {
+    use crate::error::TopologyError as E;
+    match e {
+        E::NonManifoldEdge { .. } => SKIP_NON_MANIFOLD_EDGE,
+        E::SplitTooComplex { .. } => SKIP_SPLIT_TOO_COMPLEX,
+        E::NonPlanarFace { .. } => SKIP_NON_PLANAR_FACE,
+        _ => "",
+    }
 }
 
 /// Summary returned by `Document::ingest`.
@@ -555,6 +714,11 @@ pub struct ImportReport {
     /// Meshes that `from_polygons_with_materials` rejected — reported but not
     /// repaired (DEVELOPMENT.md rule 4).
     pub skipped: Vec<SkippedMesh>,
+    /// Faces past the import planarity gate that the build split into
+    /// flat pieces along their own points (no point moved or added, the
+    /// new seams soft) so the mesh could be built: a change Hew made on
+    /// its own while reading, so it is reported (DEVELOPMENT.md rule 4).
+    pub faces_split: usize,
     /// Image URIs that the importer could not resolve from the `ImageMap`
     /// (populated by `dae-import`, passed through `ingest` unchanged).
     pub textures_missing: Vec<String>,

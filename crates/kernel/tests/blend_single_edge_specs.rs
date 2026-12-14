@@ -1276,7 +1276,7 @@ fn boss_with_a_hole_at_the_rail_end() -> (Object, Site) {
 }
 
 #[test]
-fn a_hole_at_the_rail_end_limits_the_size_and_is_named_as_other_geometry() {
+fn a_hole_at_the_rail_end_limits_the_size_and_is_named_as_hole() {
     let (obj, site) = boss_with_a_hole_at_the_rail_end();
     for r in [1.0 * MM, 2.0 * MM] {
         match obj
@@ -1292,7 +1292,7 @@ fn a_hole_at_the_rail_end_limits_the_size_and_is_named_as_other_geometry() {
                     "{r}: max {} mm",
                     max / MM
                 );
-                assert_eq!(limited_by, LimitFeature::OtherGeometry, "{r}");
+                assert_eq!(limited_by, LimitFeature::Hole, "{r}");
                 obj.blend_edges(&site.spec(&obj, &Ask::plain(round(max))))
                     .unwrap_or_else(|e| panic!("the named {max} refused: {e:?}"));
             }

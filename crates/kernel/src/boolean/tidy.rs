@@ -773,31 +773,47 @@ fn insert_anchors_on_edges(
 /// The rings a welded ring falls into: repeated points and spikes
 /// (`a, b, a`) removed until none is left, then split wherever it visits a
 /// point twice. Rings under three points are gone.
-fn clean_ring(mut ring: Vec<Point3>) -> Vec<Vec<Point3>> {
-    loop {
-        let before = ring.len();
-        dedup_cyclic(&mut ring);
-        drop_one_spike(&mut ring);
-        if ring.len() == before {
-            break;
+fn clean_ring(ring: Vec<Point3>) -> Vec<Vec<Point3>> {
+    // A ring that pinches many times splits into many rings, and the part
+    // left after each split may pinch again. The parts wait on a stack of
+    // their own rather than in nested calls, so the depth is bounded by
+    // memory, not by the call stack. The part holding the start is cleaned
+    // before the lobe split off it, which is the order the rings come out in.
+    let mut out: Vec<Vec<Point3>> = Vec::new();
+    let mut pending = vec![ring];
+    while let Some(mut ring) = pending.pop() {
+        loop {
+            let before = ring.len();
+            dedup_cyclic(&mut ring);
+            drop_one_spike(&mut ring);
+            if ring.len() == before {
+                break;
+            }
+        }
+        if ring.len() < 3 {
+            continue;
+        }
+        let mut seen: BTreeMap<Key, usize> = BTreeMap::new();
+        let mut split = None;
+        for (j, &p) in ring.iter().enumerate() {
+            if let Some(&i) = seen.get(&key(p)) {
+                split = Some((i, j));
+                break;
+            }
+            seen.insert(key(p), j);
+        }
+        match split {
+            None => out.push(ring),
+            Some((i, j)) => {
+                let inner = ring[i..j].to_vec();
+                let mut rest = ring[j..].to_vec();
+                rest.extend_from_slice(&ring[..i]);
+                pending.push(inner);
+                pending.push(rest);
+            }
         }
     }
-    if ring.len() < 3 {
-        return Vec::new();
-    }
-    let mut seen: BTreeMap<Key, usize> = BTreeMap::new();
-    for (j, &p) in ring.iter().enumerate() {
-        if let Some(&i) = seen.get(&key(p)) {
-            let inner = ring[i..j].to_vec();
-            let mut rest = ring[j..].to_vec();
-            rest.extend_from_slice(&ring[..i]);
-            let mut out = clean_ring(rest);
-            out.extend(clean_ring(inner));
-            return out;
-        }
-        seen.insert(key(p), j);
-    }
-    vec![ring]
+    out
 }
 
 /// A face, as outer ring and holes.
@@ -1035,6 +1051,36 @@ mod tests {
             p(1.0, 1.0),
         ];
         assert_eq!(clean_ring(ring).len(), 1);
+    }
+
+    /// A ring that pinches at one point `n` times (`n` triangular petals
+    /// round a hub) splits into `n` rings, however large `n` is: the split
+    /// runs on the heap, not the call stack.
+    fn petals(n: usize) -> Vec<Point3> {
+        let hub = p(0.0, 0.0);
+        let mut ring = Vec::with_capacity(3 * n);
+        for k in 0..n {
+            let at = k as f64 + 1.0;
+            ring.push(hub);
+            ring.push(p(at, 0.0));
+            ring.push(p(at, 1.0));
+        }
+        ring
+    }
+
+    #[test]
+    fn a_ring_pinched_200_times_splits_into_200() {
+        assert_eq!(clean_ring(petals(200)).len(), 200);
+    }
+
+    #[test]
+    fn a_ring_pinched_5000_times_splits_into_5000() {
+        assert_eq!(clean_ring(petals(5_000)).len(), 5_000);
+    }
+
+    #[test]
+    fn a_ring_pinched_20000_times_splits_into_20000() {
+        assert_eq!(clean_ring(petals(20_000)).len(), 20_000);
     }
 
     const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);

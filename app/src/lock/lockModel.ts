@@ -313,7 +313,11 @@ function frozenDescendants(scene: LockScene, group: NodeRef): NodeRef[] {
   const out: NodeRef[] = []
   if (group.kind !== 'group') return out
   const seen = new Set<bigint>()
-  const walk = (id: bigint): void => {
+  // Explicit stack (groups can nest 100,000 deep). A group's members are
+  // pushed in reverse so each pops, is checked, and has its own members
+  // walked before the next one: the recursive depth-first order.
+  const stack: NodeRef[] = []
+  const enter = (id: bigint): void => {
     if (seen.has(id)) return
     seen.add(id)
     let members
@@ -322,13 +326,14 @@ function frozenDescendants(scene: LockScene, group: NodeRef): NodeRef[] {
     } catch {
       return
     }
-    for (const m of members) {
-      const ref: NodeRef = { kind: m.kind as NodeKind, id: m.id }
-      if (frozenCause(scene, ref) !== null) out.push(ref)
-      if (ref.kind === 'group') walk(ref.id)
-    }
+    for (let i = members.length - 1; i >= 0; i--) stack.push({ kind: members[i].kind as NodeKind, id: members[i].id })
   }
-  walk(group.id)
+  enter(group.id)
+  while (stack.length > 0) {
+    const ref = stack.pop() as NodeRef
+    if (frozenCause(scene, ref) !== null) out.push(ref)
+    if (ref.kind === 'group') enter(ref.id)
+  }
   return out
 }
 
@@ -528,23 +533,26 @@ export function lockHintForPick(
 export function hasFrozenDescendant(scene: LockScene, node: NodeRef): boolean {
   if (node.kind !== 'group') return false
   const seen = new Set<bigint>()
-  const walk = (group: bigint): boolean => {
-    if (seen.has(group)) return false
+  // Explicit stack, same depth-first order as `frozenDescendants`.
+  const stack: NodeRef[] = []
+  const enter = (group: bigint): void => {
+    if (seen.has(group)) return
     seen.add(group)
     let members
     try {
       members = scene.group_members(group)
     } catch {
-      return false
+      return
     }
-    for (const m of members) {
-      const ref: NodeRef = { kind: m.kind as NodeKind, id: m.id }
-      if (frozenCause(scene, ref) !== null) return true
-      if (ref.kind === 'group' && walk(ref.id)) return true
-    }
-    return false
+    for (let i = members.length - 1; i >= 0; i--) stack.push({ kind: members[i].kind as NodeKind, id: members[i].id })
   }
-  return walk(node.id)
+  enter(node.id)
+  while (stack.length > 0) {
+    const ref = stack.pop() as NodeRef
+    if (frozenCause(scene, ref) !== null) return true
+    if (ref.kind === 'group') enter(ref.id)
+  }
+  return false
 }
 
 export interface SelectionSplit {
@@ -656,20 +664,21 @@ export function firstBlocked(
 
 function firstFrozenMember(scene: LockScene, group: NodeRef): NodeRef | null {
   const seen = new Set<bigint>()
-  const walk = (id: bigint): NodeRef | null => {
-    if (seen.has(id)) return null
+  // Explicit stack, same depth-first order as `frozenDescendants`.
+  const stack: NodeRef[] = []
+  const enter = (id: bigint): void => {
+    if (seen.has(id)) return
     seen.add(id)
-    for (const m of scene.group_members(id)) {
-      const ref: NodeRef = { kind: m.kind as NodeKind, id: m.id }
-      if (frozenCause(scene, ref) !== null) return ref
-      if (ref.kind === 'group') {
-        const deeper = walk(ref.id)
-        if (deeper !== null) return deeper
-      }
-    }
-    return null
+    const members = scene.group_members(id)
+    for (let i = members.length - 1; i >= 0; i--) stack.push({ kind: members[i].kind as NodeKind, id: members[i].id })
   }
-  return walk(group.id)
+  enter(group.id)
+  while (stack.length > 0) {
+    const ref = stack.pop() as NodeRef
+    if (frozenCause(scene, ref) !== null) return ref
+    if (ref.kind === 'group') enter(ref.id)
+  }
+  return null
 }
 
 /** What the app tells a person about a command that met locked items. */

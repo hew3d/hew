@@ -4,7 +4,7 @@
  * pick up), so the two can never disagree about what a node looks like when
  * picked.
  *
- * Groups own no geometry: they expand (recursively — groups nest) to their
+ * Groups own no geometry: they expand (through every level — groups nest) to their
  * leaf objects and instances. A sketch lights its own lines; a drawn shape,
  * curve, line, or region lights its line work, in world coordinates.
  */
@@ -42,8 +42,9 @@ export function highlightSetsFor(nodes: readonly NodeRef[], deps: HighlightDeps)
       continue
     }
     const leaves = collectLeafIds(node, (id) => deps.groupMembers(id))
-    objects.push(...leaves.objectIds)
-    instances.push(...leaves.instanceIds)
+    // A loop, not push(...ids): spreading 100,000+ ids overflows the stack.
+    for (const o of leaves.objectIds) objects.push(o)
+    for (const i of leaves.instanceIds) instances.push(i)
   }
   const draftSegments = new Float32Array(drafts.reduce((n, a) => n + a.length, 0))
   let at = 0

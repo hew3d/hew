@@ -257,7 +257,10 @@ function isHiddenByAncestor(node: NodeRef, scene: WasmScene, hiddenKeys: Set<str
   if (node.kind !== 'object' && node.kind !== 'group' && node.kind !== 'instance') return false
   const kindNum = nodeKindToNumber(node.kind)
   let parentId = scene.node_parent(kindNum, node.id)
-  while (parentId !== undefined) {
+  // A group met twice is a parent cycle from a malformed file: stop there.
+  const climbed = new Set<bigint>()
+  while (parentId !== undefined && !climbed.has(parentId)) {
+    climbed.add(parentId)
     if (hiddenKeys.has(nodeKey({ kind: 'group', id: parentId }))) return true
     parentId = scene.node_parent(1, parentId)
   }

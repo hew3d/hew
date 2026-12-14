@@ -29,7 +29,7 @@ fn scene(x0: f64, lift: f64) -> ImportScene {
         face_uv_frames: vec![None],
         face_holes: vec![Vec::new()],
         base_material: NO_MATERIAL,
-        tags: vec![Vec::new()],
+        tags: Vec::new(),
         extra: MeshExtra::default(),
     };
     ImportScene {
@@ -47,29 +47,8 @@ fn scene(x0: f64, lift: f64) -> ImportScene {
     }
 }
 
-/// The same input as the test above, pinned to what happens today: the part
-/// is left out as "is not planar" and listed in the report. Delete this test
-/// together with the ignore on the test above when the part starts to open.
-#[test]
-fn a_face_off_its_plane_by_rounding_far_from_the_origin_is_left_out_today() {
-    let mut d = Document::new();
-    let (report, _) = d.ingest(scene(1.0e5, 0.005), Vec::new()).unwrap();
-    assert!(
-        !report.skipped.is_empty(),
-        "this part now opens: remove the ignore on a_face_off_its_plane_by_rounding_at_its_coordinate_size_is_accepted and delete this test"
-    );
-    assert_eq!(report.skipped.len(), 1);
-    assert_eq!(report.skipped[0].name, "Union");
-    assert!(
-        report.skipped[0].reason.contains("is not planar"),
-        "reason was: {}",
-        report.skipped[0].reason
-    );
-}
-
 /// 5 mm off plane at x = 1e5 m: 5e-8 of the coordinate.
 #[test]
-#[ignore = "not built yet: a face that misses flat only by rounding far from the origin should open, and today its part is left out"]
 fn a_face_off_its_plane_by_rounding_at_its_coordinate_size_is_accepted() {
     let mut d = Document::new();
     let (report, _) = d.ingest(scene(1.0e5, 0.005), Vec::new()).unwrap();
@@ -84,13 +63,56 @@ fn a_face_off_its_plane_by_rounding_at_its_coordinate_size_is_accepted() {
     );
 }
 
-/// The same 5 mm at the origin is a real tilt and stays refused: the
-/// person is told (the open report's `skipped` list names the part).
+/// The part opens because the face is split along its own points into two
+/// flat triangles (no point moved or added, the new seam soft), not because
+/// the planarity gate was loosened: the report says so and the object is a
+/// real, valid surface.
 #[test]
-fn the_same_lift_near_the_origin_is_left_out_and_reported() {
+fn a_warped_face_far_from_the_origin_opens_split_in_two() {
+    check_opens_split(1.0e5);
+}
+
+/// The same 5 mm lift at the origin is a real tilt; it is no longer a
+/// refusal either: the face is split into flat pieces and the person is
+/// told through `faces_split`, not through `skipped`.
+#[test]
+fn the_same_lift_near_the_origin_opens_split_and_is_counted() {
+    check_opens_split(0.0);
+}
+
+fn check_opens_split(x0: f64) {
+    let input = scene(x0, 0.005);
+    let ImportNode::Mesh(recipe) = &input.roots[0] else {
+        unreachable!()
+    };
+    let positions = recipe.positions.clone();
     let mut d = Document::new();
-    let (report, _) = d.ingest(scene(0.0, 0.005), Vec::new()).unwrap();
-    assert_eq!(report.skipped.len(), 1);
-    assert_eq!(report.skipped[0].name, "Union");
-    assert_eq!(report.skipped[0].reason, "face 0 is not planar");
+    let (report, _) = d.ingest(input, Vec::new()).unwrap();
+    assert!(
+        report.skipped.is_empty(),
+        "left out: {:?}",
+        report
+            .skipped
+            .iter()
+            .map(|s| format!("{}: {}", s.name, s.reason))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(report.objects_created, 1);
+    assert_eq!(report.faces_split, 1);
+    // One quad is an open surface, not a solid; it must not be reported
+    // as watertight.
+    assert_eq!(report.watertight, 0);
+    let ids = d.visible_object_ids();
+    assert_eq!(ids.len(), 1);
+    let obj = d.object(ids[0]).unwrap();
+    assert_eq!(obj.faces().len(), 2, "the quad became two triangles");
+    assert_eq!(obj.vertices().len(), 4, "no point added");
+    for (_, v) in obj.vertices().iter() {
+        assert!(
+            positions.contains(&v.position),
+            "vertex {:?} moved",
+            v.position
+        );
+    }
+    assert!(obj.edges().values().any(|e| e.soft), "the new seam is soft");
 }

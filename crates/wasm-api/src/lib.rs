@@ -1005,11 +1005,26 @@ fn skp_report_to_js(
 }
 
 /// Serialize a kernel `ImportReport` to the plain JS object the import UI
-/// consumes: `{ objects_created, watertight, leaky, skipped: [{name, reason}],
-/// textures_missing: [string], warnings: [string] }`. Shared by `import_dae`,
+/// consumes: `{ objects_created, watertight, leaky, faces_split,
+/// skipped: [{name, reason, code?}], textures_missing: [string], warnings: [string] }`
+/// (`faces_split`: imported faces past the import flatness gate that were
+/// split into flat pieces along their own points; `code`: the cause of a
+/// skip when it is one of `non_manifold_edge`, `split_too_complex` and
+/// `non_planar_face`, absent otherwise). Shared by `import_dae`,
 /// `import_gltf`, and `import_skp`; `warnings` carries each importer's
 /// conversion notes (non-manifold split decompositions, plus `.skp` parser
 /// recovery notes).
+/// The import report's `skipped` list, built natively so it can be
+/// tested off the wasm target.
+fn skipped_json(report: &kernel::ImportReport) -> serde_json::Value {
+    report
+        .skipped
+        .iter()
+        .map(api::skipped_mesh_json)
+        .collect::<Vec<_>>()
+        .into()
+}
+
 fn import_report_to_js(report: &kernel::ImportReport, warnings: &[String]) -> JsValue {
     let js_report = JsObject::new();
     Reflect::set(
@@ -1036,25 +1051,19 @@ fn import_report_to_js(report: &kernel::ImportReport, warnings: &[String]) -> Js
         &JsValue::from_f64(report.leaky as f64),
     )
     .unwrap();
+    Reflect::set(
+        &js_report,
+        &JsValue::from_str("faces_split"),
+        &JsValue::from_f64(report.faces_split as f64),
+    )
+    .unwrap();
 
-    let skipped_arr = js_sys::Array::new();
-    for s in &report.skipped {
-        let entry = JsObject::new();
-        Reflect::set(
-            &entry,
-            &JsValue::from_str("name"),
-            &JsValue::from_str(&s.name),
-        )
-        .unwrap();
-        Reflect::set(
-            &entry,
-            &JsValue::from_str("reason"),
-            &JsValue::from_str(&s.reason),
-        )
-        .unwrap();
-        skipped_arr.push(&entry);
-    }
-    Reflect::set(&js_report, &JsValue::from_str("skipped"), &skipped_arr).unwrap();
+    // One shape for every host: the same entries hew-cli and the live
+    // connection send (`api::skipped_mesh_json`: name, reason, and code
+    // when the cause is one of three).
+    let skipped =
+        js_sys::JSON::parse(&skipped_json(report).to_string()).expect("serde_json output is JSON");
+    Reflect::set(&js_report, &JsValue::from_str("skipped"), &skipped).unwrap();
 
     let missing_arr = js_sys::Array::new();
     for uri in &report.textures_missing {
@@ -1083,6 +1092,51 @@ fn import_report_to_js(report: &kernel::ImportReport, warnings: &[String]) -> Js
     Reflect::set(&js_report, &JsValue::from_str("health"), &health).unwrap();
 
     js_report.into()
+}
+
+#[cfg(test)]
+mod skipped_json_tests {
+    /// The `skipped` list the browser host's import report carries: a
+    /// code when the cause has one, no `code` key when it has none, the
+    /// same entries the other hosts send.
+    #[test]
+    fn the_skipped_list_carries_a_code_only_when_there_is_one() {
+        let scene = kernel::ImportScene {
+            materials: vec![],
+            defs: vec![],
+            roots: vec![],
+            guides: Vec::new(),
+            tags: Vec::new(),
+            camera: None,
+            scenes: Vec::new(),
+            section: None,
+            view_style: None,
+            extra: Default::default(),
+            geo: None,
+        };
+        let (mut report, _) = kernel::Document::new().ingest(scene, vec![]).unwrap();
+        report.skipped.push(kernel::SkippedMesh {
+            name: "warped".to_string(),
+            reason: "face 0 is not planar".to_string(),
+            code: kernel::SKIP_SPLIT_TOO_COMPLEX,
+        });
+        report.skipped.push(kernel::SkippedMesh {
+            name: "other".to_string(),
+            reason: "something else".to_string(),
+            code: "",
+        });
+        let json = super::skipped_json(&report);
+        assert_eq!(
+            json,
+            serde_json::json!([
+                { "name": "warped", "reason": "face 0 is not planar", "code": "split_too_complex" },
+                { "name": "other", "reason": "something else" },
+            ])
+        );
+        for (entry, s) in json.as_array().unwrap().iter().zip(&report.skipped) {
+            assert_eq!(*entry, api::skipped_mesh_json(s));
+        }
+    }
 }
 
 /// The app's length format name as the units a `.skp` opens in.
@@ -9621,6 +9675,23 @@ impl Scene {
         .to_string()
     }
 
+    /// What Hew changed while opening the current file, as JSON with exactly
+    /// two number keys: `{ "groups_untangled": n, "items_in_two_groups": n }`.
+    /// `groups_untangled` counts the group member entries the load removed
+    /// to break groups nested inside themselves; `items_in_two_groups`
+    /// counts the items (objects, groups, instances) the file listed in two
+    /// groups at once, or twice in one, that the load kept in one group only
+    /// (`docs/dev/HEW_FILE_FORMAT.md` §4.4). Both are 0 for a clean file, a
+    /// new document, and a file saved after such a load. Session-only: set
+    /// by [`Scene::load`], never saved, unchanged by edits. Read-only.
+    pub fn load_notes_json(&self) -> String {
+        serde_json::json!({
+            "groups_untangled": self.doc.groups_untangled_on_load(),
+            "items_in_two_groups": self.doc.items_in_two_groups_on_load(),
+        })
+        .to_string()
+    }
+
     /// Removes the leftover data `newer_data_json` lists
     /// (future-proof-files D27) and marks the document changed. Not
     /// undoable. Returns how many items were removed; with none, nothing
@@ -13883,8 +13954,9 @@ impl Scene {
     /// Import COLLADA bytes (+ host-resolved images) into the current document.
     /// Additive: existing geometry is untouched. Returns the `ImportReport` as a
     /// JS object with fields:
-    ///   `{ objects_created, watertight, leaky, skipped: [{name, reason}],
-    ///      textures_missing: [string], warnings: [string] }`.
+    ///   `{ objects_created, watertight, leaky, faces_split,
+    ///      skipped: [{name, reason, code?}], textures_missing: [string],
+    ///      warnings: [string] }`.
     /// `warnings` carries conversion notes — non-manifold meshes import as
     /// open shells split at their non-manifold edges, said out loud.
     ///
@@ -17426,6 +17498,10 @@ mod newer_tests;
 mod node_for_public_id_tests;
 #[cfg(test)]
 mod open_swap_tests;
+
+// Oracle for `load_notes_json`.
+#[cfg(test)]
+mod load_notes_tests;
 
 #[cfg(test)]
 mod tests {

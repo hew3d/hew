@@ -422,8 +422,9 @@ describe('ImportReportDialog', () => {
       skipped: [{ name: 'BadMesh', reason: 'zero-area triangles' }],
     }
     render(<ImportReportDialog report={withSkipped} onClose={vi.fn()} />)
-    expect(screen.getByText('BadMesh')).toBeInTheDocument()
-    expect(screen.getByText('zero-area triangles')).toBeInTheDocument()
+    // Listed in the Parts left out section and again under Details.
+    expect(screen.getAllByText('BadMesh')).toHaveLength(2)
+    expect(screen.getAllByText('zero-area triangles')).toHaveLength(2)
     expect(screen.getByText(/parts left out \(1\)/i)).toBeInTheDocument()
   })
 

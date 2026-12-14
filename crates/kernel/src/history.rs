@@ -373,6 +373,19 @@ impl History {
     pub(crate) fn drop_oldest(&mut self, n: usize) {
         self.applied.drain(..n.min(self.applied.len()));
     }
+
+    /// Adopts the entries `staged` recorded after this history's own, as if
+    /// their ops had been applied here in order: the redo stack is cleared
+    /// (the branch-discard of [`History::apply`]) when `staged` holds any.
+    /// Lets a caller replay ops on a copy of the object with a fresh
+    /// history, then commit both without cloning the whole undo stack.
+    pub(crate) fn append_staged(&mut self, staged: History) {
+        if !staged.applied.is_empty() {
+            self.applied.extend(staged.applied);
+            self.undone.clear();
+        }
+    }
+
     /// An empty history.
     pub fn new() -> History {
         History::default()

@@ -54,7 +54,7 @@ pub struct UnbridgeableHole;
 /// Work counts of hole bridging, read by the unit tests that hold it to a
 /// near-linear budget. They never change what is built.
 #[derive(Debug, Clone, Copy, Default)]
-struct BridgeCounters {
+pub(crate) struct BridgeCounters {
     /// Comparisons or lookups made to find a hole vertex that coincides
     /// with a ring vertex.
     coincidence_tests: usize,
@@ -228,7 +228,7 @@ fn in_cone_2d(prev: [f64; 2], apex: [f64; 2], next: [f64; 2], q: [f64; 2]) -> bo
 /// overlap places some vertex of one segment strictly inside the other,
 /// and every prior bridge was validated against then-remaining hole
 /// vertices, so no existing edge can pass through M or P cleanly.
-fn bridge_is_valid(
+pub(crate) fn bridge_is_valid(
     ring: &[[f64; 5]],
     k: usize,
     hole: &[[f64; 5]],

@@ -120,7 +120,8 @@ pub use ids::{
 pub use import::{
     DefRecipe, ImportAttrTarget, ImportGuide, ImportNode, ImportReport, ImportScene,
     ImportSceneExtra, ImportSceneRecipe, ImportSketch, ImportTag, MeshExtra, MeshRecipe,
-    SkippedMesh, first_overlapping_holes, rings_trace_each_other,
+    SKIP_NON_MANIFOLD_EDGE, SKIP_NON_PLANAR_FACE, SKIP_SPLIT_TOO_COMPLEX, SkippedMesh,
+    first_overlapping_holes, rings_trace_each_other, skip_code,
 };
 pub use material::{
     FaceMaterial, ImageFormat, Material, MaterialPalette, Pbr, PbrMap, Rgba8, Texture, UvFrame,

@@ -74,10 +74,16 @@ fn a_prism_with_very_many_sides_imports_on_a_small_stack() {
         .env(CHILD_ENV, "1")
         .output()
         .expect("run child");
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
         "import in the child process failed: {}\n{}",
         out.status,
         String::from_utf8_lossy(&out.stderr)
+    );
+    // A test name that selects nothing exits 0 too ("running 0 tests").
+    assert!(
+        stdout.contains("running 1 test\n") && stdout.contains("test result: ok. 1 passed"),
+        "the child did not run exactly one test:\n{stdout}"
     );
 }

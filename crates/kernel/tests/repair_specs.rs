@@ -9,7 +9,7 @@ use kernel::repair::RepairError;
 use kernel::trig;
 use kernel::{
     DefRecipe, Document, DocumentError, FaceId, ImportNode, ImportScene, KernelOp, MeshRecipe,
-    NodeId, ObjectId, Point3, Transform, Vec3, WatertightState,
+    NodeId, Object, ObjectId, Point3, Transform, Vec3, WatertightState,
 };
 use proptest::prelude::*;
 
@@ -1074,6 +1074,32 @@ fn a_cap_never_covers_a_face_already_on_its_plane() {
 }
 
 #[test]
+fn a_cap_never_sits_inside_a_wider_face_already_on_its_plane() {
+    // A box missing its lid, and a loose tile wider than the opening lying
+    // in its plane, rings apart: the opening is not a gap in the tile (its
+    // rim runs through the box's walls), so a lid there would lie on the
+    // tile.
+    let tile: Vec<Point3> = [(-1.0, -1.0), (2.0, -1.0), (2.0, 2.0), (-1.0, 2.0)]
+        .iter()
+        .map(|&(x, y)| Point3::new(x, y, 1.0))
+        .collect();
+    let both = merged(
+        "Tray",
+        vec![
+            box_mesh_at(0.0, 1.0, 1, false),
+            (tile, vec![vec![0, 1, 2, 3]]),
+        ],
+    );
+    let mut doc = Document::new();
+    ingest(&mut doc, vec![ImportNode::Mesh(both)]);
+    let id = only_object(&doc);
+    let d = doc.object_health(id).unwrap();
+    let lid = d.rims.iter().position(|r| r.extent < 2.0).unwrap();
+    let err = doc.cap_rims(id, Some(&[lid])).unwrap_err();
+    assert_eq!(repair_err(err), RepairError::CapsOverlap);
+}
+
+#[test]
 fn a_basin_with_a_flat_lip_is_a_surface_not_an_open_box() {
     // A box missing its lid with a flat lip around its top edge: the only
     // opening is the lip's outer edge, and a face across it would lie on
@@ -1316,3 +1342,545 @@ fn document_remove_degenerate_undo_restores() {
     assert_eq!((counts.objects, counts.solids), (1, 1));
 }
 // ==== end true-curves: imports ====
+
+/// An open-topped prism over `footprint` (height 1, walls and floor only)
+/// and, beside it, a separate sheet `sheet` given in the prism's frame. The
+/// sheet is turned a quarter turn `k` times about the footprint's center
+/// (the unit square's center), then everything is turned by `tilt`. With
+/// `import` the object is built with an imported mesh's planarity
+/// tolerance.
+fn prism_with_a_sheet(
+    footprint: &[(f64, f64)],
+    sheet: &[Point3],
+    k: usize,
+    tilt: &Transform,
+    import: bool,
+) -> Object {
+    let n = footprint.len();
+    let mut pts: Vec<Point3> = footprint
+        .iter()
+        .map(|&(x, y)| Point3::new(x, y, 0.0))
+        .chain(footprint.iter().map(|&(x, y)| Point3::new(x, y, 1.0)))
+        .collect();
+    let turn = Transform::translation(Vec3::new(-0.5, -0.5, 0.0))
+        .then(
+            &Transform::rotation(
+                Vec3::new(0.0, 0.0, 1.0),
+                std::f64::consts::FRAC_PI_2 * k as f64,
+            )
+            .unwrap(),
+        )
+        .then(&Transform::translation(Vec3::new(0.5, 0.5, 0.0)));
+    for &q in sheet {
+        let q = turn.apply_point(q);
+        // Back onto the rim's grid after the quarter turn's rounding.
+        pts.push(Point3::new(
+            (q.x * 1e9).round() / 1e9,
+            (q.y * 1e9).round() / 1e9,
+            q.z,
+        ));
+    }
+    let pts: Vec<Point3> = pts.iter().map(|&q| tilt.apply_point(q)).collect();
+    let mut faces = vec![(0..n).rev().collect::<Vec<usize>>()];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        faces.push(vec![i, j, j + n, i + n]);
+    }
+    faces.push((2 * n..2 * n + sheet.len()).collect());
+    if import {
+        Object::from_polygons_import_for_test(&pts, &faces).expect("an open prism and a sheet")
+    } else {
+        Object::from_polygons(&pts, &faces).expect("an open prism and a sheet")
+    }
+}
+
+const SQUARE: [(f64, f64); 4] = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+const RECTANGLE: [(f64, f64); 4] = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)];
+const L_SHAPE: [(f64, f64); 6] = [
+    (0.0, 0.0),
+    (1.0, 0.0),
+    (1.0, 0.5),
+    (0.5, 0.5),
+    (0.5, 1.0),
+    (0.0, 1.0),
+];
+
+/// A sheet standing in the plane `x = tx` whose vertex `top` is at the
+/// given spot over the rim region; the other two lie outside the footprint.
+fn fin(tx: f64, top: (f64, f64, f64)) -> Vec<Point3> {
+    vec![
+        Point3::new(top.0, top.1, top.2),
+        Point3::new(tx, -1.0, 0.2),
+        Point3::new(tx, -1.0, 0.8),
+    ]
+}
+
+fn tilts() -> Vec<Transform> {
+    vec![
+        Transform::IDENTITY,
+        Transform::rotation(Vec3::new(1.0, 0.0, 0.0), std::f64::consts::FRAC_PI_2).unwrap(),
+        Transform::rotation(Vec3::new(0.0, 1.0, 0.0), -std::f64::consts::FRAC_PI_2).unwrap(),
+        Transform::rotation(Vec3::new(1.0, 0.0, 0.0), std::f64::consts::PI).unwrap(),
+        Transform::rotation(Vec3::new(0.3, -0.5, 0.81), 0.7).unwrap(),
+        Transform::rotation(Vec3::new(0.0, 0.0, 1.0), 0.4).unwrap(),
+    ]
+}
+
+/// Cap the prism's open top and report what happened, one line per cell
+/// that did not match `expect_cap`.
+fn cap_every_cell(
+    footprint: &[(f64, f64)],
+    sheet_at: impl Fn(f64) -> Vec<Point3>,
+    ks: std::ops::Range<usize>,
+    import: bool,
+    expect_cap: bool,
+) -> Vec<String> {
+    let mut bad = Vec::new();
+    for at_corner in [false, true] {
+        let tx = if at_corner { 0.0 } else { 0.5 };
+        for k in ks.clone() {
+            for (t, tilt) in tilts().iter().enumerate() {
+                let mut obj = prism_with_a_sheet(footprint, &sheet_at(tx), k, tilt, import);
+                let d = kernel::health::diagnose(&obj);
+                let rim = d
+                    .rims
+                    .iter()
+                    .position(|r| r.half_edges.len() == footprint.len())
+                    .expect("the prism's open top");
+                let cell = format!("corner={at_corner} k={k} tilt={t}");
+                match (obj.cap_rims(&[rim]), expect_cap) {
+                    (Ok(report), true) => {
+                        // The cap is a real new face, and the sheet is
+                        // still open, so the object is not closed.
+                        if report.faces.len() != 1 || report.closed {
+                            bad.push(format!("{cell}: report {report:?}"));
+                        } else if let Err(e) = obj.validate() {
+                            bad.push(format!("{cell}: invalid {e:?}"));
+                        }
+                    }
+                    (Err(RepairError::CapsOverlap), false) => {}
+                    (Err(e), true) => bad.push(format!("{cell}: refused {e:?}")),
+                    (Err(e), false) => bad.push(format!("{cell}: wrong refusal {e:?}")),
+                    (Ok(_), false) => bad.push(format!("{cell}: capped over the sheet")),
+                }
+            }
+        }
+    }
+    bad
+}
+
+/// A sheet touching an opening's rim from outside at one point does not
+/// lie over the opening, so the cap closes it — whichever edge the sheet
+/// touches and however the whole is turned. The cap check once asked
+/// whether the touching point was inside the cap with a point-in-polygon
+/// test, which answers a point on the cap's own boundary by the luck of
+/// the edge's orientation: the same model capped or refused `CapsOverlap`
+/// as it was turned.
+#[test]
+fn a_sheet_touching_an_opening_from_outside_never_stops_its_cap() {
+    let bad = cap_every_cell(&SQUARE, |tx| fin(tx, (tx, 0.0, 1.0)), 0..4, false, true);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The same touch on a concave opening, so the cap is not a convex square.
+#[test]
+fn a_sheet_touching_a_concave_opening_from_outside_never_stops_its_cap() {
+    let bad = cap_every_cell(&L_SHAPE, |tx| fin(tx, (tx, 0.0, 1.0)), 0..4, false, true);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// An imported mesh's touch point sits a hair off the cap's plane (within
+/// the import planarity tolerance), so it counts as on the plane but not
+/// as on the ring at the merge distance; it is still a touch, whatever the
+/// orientation.
+#[test]
+fn an_imported_sheet_touching_an_opening_a_hair_off_its_plane_never_stops_its_cap() {
+    for lift in [1e-5, -1e-5, 2e-4] {
+        let bad = cap_every_cell(
+            &SQUARE,
+            |tx| fin(tx, (tx, 0.0, 1.0 + lift)),
+            0..4,
+            true,
+            true,
+        );
+        assert!(bad.is_empty(), "lift {lift}:\n{}", bad.join("\n"));
+    }
+    // A non-square footprint. The sheet is turned about the unit square's
+    // center, which a rectangle does not share, so only the unturned
+    // orientation (k = 0) applies; the tilts still turn the whole model.
+    for lift in [1e-5, -1e-5, 2e-4] {
+        let bad = cap_every_cell(
+            &RECTANGLE,
+            |tx| fin(tx, (tx, 0.0, 1.0 + lift)),
+            0..1,
+            true,
+            true,
+        );
+        assert!(
+            bad.is_empty(),
+            "rectangle, lift {lift}:\n{}",
+            bad.join("\n")
+        );
+    }
+}
+
+/// Control: a sheet vertex strictly inside the opening does lie over it,
+/// so the cap is still refused, in every orientation.
+#[test]
+fn a_sheet_reaching_inside_an_opening_still_stops_its_cap() {
+    for footprint in [&SQUARE[..], &L_SHAPE[..]] {
+        for inside in [(0.5, 0.2, 1.0), (0.25, 0.25, 1.0)] {
+            let bad = cap_every_cell(
+                footprint,
+                |tx| fin(tx, (inside.0, inside.1, inside.2)),
+                0..1,
+                false,
+                false,
+            );
+            assert!(bad.is_empty(), "{inside:?}:\n{}", bad.join("\n"));
+        }
+    }
+    let bad = cap_every_cell(&SQUARE, |tx| fin(tx, (0.5, 0.2, 1.0)), 0..4, true, false);
+    assert!(bad.is_empty(), "imported:\n{}", bad.join("\n"));
+}
+
+/// Control for the coplanar branch: a flat sheet lying in the cap's plane
+/// with a vertex inside the opening is over it.
+#[test]
+fn a_flat_sheet_over_part_of_an_opening_still_stops_its_cap() {
+    let flat = |_tx: f64| {
+        vec![
+            Point3::new(0.5, 0.5, 1.0),
+            Point3::new(2.0, 0.5, 1.0),
+            Point3::new(2.0, 2.0, 1.0),
+        ]
+    };
+    let bad = cap_every_cell(&SQUARE, flat, 0..1, false, false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// A flat sheet in the cap's plane, outside the opening, with one vertex
+/// at `(tx, 0)` on the opening's edge (the cap's corner when `tx` is 0).
+fn flat_touching_sheet(tx: f64) -> Vec<Point3> {
+    vec![
+        Point3::new(tx, 0.0, 1.0),
+        Point3::new(tx - 0.2, -1.0, 1.0),
+        Point3::new(tx + 0.2, -1.0, 1.0),
+    ]
+}
+
+/// A coplanar sheet (a second open rim) touching the opening's ring at one
+/// point shares no area with the cap: it is contact, like the touch of a
+/// sheet standing out of the plane, so the cap closes and the two stay
+/// separate faces meeting at a pinch.
+#[test]
+fn a_coplanar_sheet_touching_an_opening_at_one_point_never_stops_its_cap() {
+    for footprint in [&SQUARE[..], &L_SHAPE[..]] {
+        let bad = cap_every_cell(footprint, flat_touching_sheet, 0..4, false, true);
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+    let bad = cap_every_cell(&SQUARE, flat_touching_sheet, 0..4, true, true);
+    assert!(bad.is_empty(), "imported:\n{}", bad.join("\n"));
+}
+
+/// Control: a coplanar sheet whose edges cross the opening's ring, with no
+/// vertex inside it, shares area with the cap and is still refused.
+#[test]
+fn a_coplanar_sheet_crossing_an_opening_still_stops_its_cap() {
+    let strip = |_tx: f64| {
+        vec![
+            Point3::new(-1.0, 0.4, 1.0),
+            Point3::new(2.0, 0.4, 1.0),
+            Point3::new(2.0, 0.6, 1.0),
+            Point3::new(-1.0, 0.6, 1.0),
+        ]
+    };
+    let bad = cap_every_cell(&SQUARE, strip, 0..1, false, false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// An open-topped unit-height prism on footprint `a` and, beside it, an
+/// open-topped frustum whose top is `b` and whose bottom is `b` shrunk to
+/// half about its center, so the two shells meet only where their tops
+/// do. The frustum is turned `k` quarter turns about the prism's center,
+/// then the whole turned by `tilt`.
+fn prism_and_frustum(a: &[(f64, f64)], b: &[(f64, f64)], k: usize, tilt: &Transform) -> Object {
+    let turn = Transform::translation(Vec3::new(-0.5, -0.5, 0.0))
+        .then(
+            &Transform::rotation(
+                Vec3::new(0.0, 0.0, 1.0),
+                std::f64::consts::FRAC_PI_2 * k as f64,
+            )
+            .unwrap(),
+        )
+        .then(&Transform::translation(Vec3::new(0.5, 0.5, 0.0)));
+    let mut pts: Vec<Point3> = Vec::new();
+    let mut faces: Vec<Vec<usize>> = Vec::new();
+    for (moved, ring) in [(false, a), (true, b)] {
+        let base = pts.len();
+        let n = ring.len();
+        let (cx, cy) = ring.iter().fold((0.0, 0.0), |(sx, sy), &(x, y)| {
+            (sx + x / n as f64, sy + y / n as f64)
+        });
+        for z in [0.0, 1.0] {
+            for &(x, y) in ring {
+                let (x, y) = if moved && z == 0.0 {
+                    (cx + (x - cx) * 0.5, cy + (y - cy) * 0.5)
+                } else {
+                    (x, y)
+                };
+                let p = Point3::new(x, y, z);
+                let p = if moved { turn.apply_point(p) } else { p };
+                // Back onto the grid after the quarter turn's rounding.
+                pts.push(Point3::new(
+                    (p.x * 1e9).round() / 1e9,
+                    (p.y * 1e9).round() / 1e9,
+                    p.z,
+                ));
+            }
+        }
+        faces.push((base..base + n).rev().collect());
+        for i in 0..n {
+            let j = (i + 1) % n;
+            faces.push(vec![base + i, base + j, base + j + n, base + i + n]);
+        }
+    }
+    let pts: Vec<Point3> = pts.iter().map(|&q| tilt.apply_point(q)).collect();
+    Object::from_polygons(&pts, &faces).expect("two open prisms")
+}
+
+/// The first footprint's partner touching it at one point: a diamond whose
+/// vertex sits in the interior of the square's right edge (no shared
+/// vertex), or a square sharing only the corner at (1, 1) (one shared
+/// vertex position).
+fn point_touch_partners() -> [(&'static str, Vec<(f64, f64)>); 2] {
+    [
+        (
+            "vertex on an edge",
+            vec![(1.0, 0.5), (1.5, 0.0), (2.0, 0.5), (1.5, 1.0)],
+        ),
+        (
+            "shared corner",
+            vec![(1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0)],
+        ),
+    ]
+}
+
+fn cap_both_openings(obj: &mut Object) -> Result<kernel::repair::CapReport, RepairError> {
+    let d = kernel::health::diagnose(obj);
+    let rims: Vec<usize> = (0..d.rims.len()).collect();
+    assert_eq!(rims.len(), 2, "the two open tops");
+    obj.cap_rims(&rims)
+}
+
+/// Two requested caps whose rings meet at a single point share no area:
+/// that is contact, not overlap. Both caps are built, the result is two
+/// closed shells meeting at a point (a pinch), valid and watertight, in
+/// every orientation.
+#[test]
+fn two_requested_caps_touching_at_a_point_are_both_built() {
+    let mut bad = Vec::new();
+    for (name, partner) in point_touch_partners() {
+        for k in 0..4 {
+            for (t, tilt) in tilts().iter().enumerate() {
+                let mut obj = prism_and_frustum(&SQUARE, &partner, k, tilt);
+                let cell = format!("{name} k={k} tilt={t}");
+                match cap_both_openings(&mut obj) {
+                    Ok(report) => {
+                        if report.faces.len() != 2 || !report.closed {
+                            bad.push(format!("{cell}: report {report:?}"));
+                        } else if let Err(e) = obj.validate() {
+                            bad.push(format!("{cell}: invalid {e:?}"));
+                        } else if obj.watertight() != WatertightState::Watertight {
+                            bad.push(format!("{cell}: not watertight"));
+                        }
+                    }
+                    Err(e) => bad.push(format!("{cell}: refused {e:?}")),
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Controls: two openings that share area, or run along each other for a
+/// length, are still refused.
+#[test]
+fn two_requested_caps_sharing_area_or_an_edge_are_still_refused() {
+    let overlapping = vec![(0.5, 0.5), (1.5, 0.5), (1.5, 1.5), (0.5, 1.5)];
+    let along_an_edge = vec![(1.0, 0.25), (2.0, 0.25), (2.0, 0.75), (1.0, 0.75)];
+    let mut bad = Vec::new();
+    for (name, partner) in [("overlap", overlapping), ("shared edge", along_an_edge)] {
+        for k in 0..4 {
+            for (t, tilt) in tilts().iter().enumerate() {
+                let mut obj = prism_and_frustum(&SQUARE, &partner, k, tilt);
+                match cap_both_openings(&mut obj) {
+                    Err(RepairError::CapsOverlap) => {}
+                    other => bad.push(format!("{name} k={k} tilt={t}: {other:?}")),
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// An open-topped unit prism on `SQUARE` holding, inside it, an upturned
+/// cup: a diamond face in the opening's plane, with every vertex at the
+/// midpoint of an opening edge, and four walls hanging from its edges
+/// down to an open bottom at half height. The cup's own rim lies below
+/// the opening's plane, so only its top face is in the cap's plane. The
+/// whole is turned `k` quarter turns about the prism's axis, then by
+/// `tilt`.
+fn prism_holding_an_inscribed_cup(k: usize, tilt: &Transform) -> Object {
+    let diamond = [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)];
+    let turn = Transform::translation(Vec3::new(-0.5, -0.5, 0.0))
+        .then(
+            &Transform::rotation(
+                Vec3::new(0.0, 0.0, 1.0),
+                std::f64::consts::FRAC_PI_2 * k as f64,
+            )
+            .unwrap(),
+        )
+        .then(&Transform::translation(Vec3::new(0.5, 0.5, 0.0)));
+    let mut pts: Vec<Point3> = Vec::new();
+    for (ring, z0) in [(&SQUARE[..], 0.0), (&diamond[..], 0.5)] {
+        for z in [z0, 1.0] {
+            for &(x, y) in ring {
+                let p = turn.apply_point(Point3::new(x, y, z));
+                pts.push(Point3::new(
+                    (p.x * 1e9).round() / 1e9,
+                    (p.y * 1e9).round() / 1e9,
+                    p.z,
+                ));
+            }
+        }
+    }
+    let pts: Vec<Point3> = pts.iter().map(|&q| tilt.apply_point(q)).collect();
+    let mut faces = vec![(0..4).rev().collect::<Vec<usize>>()];
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        faces.push(vec![i, j, j + 4, i + 4]);
+        faces.push(vec![8 + i, 8 + j, 12 + j, 12 + i]);
+    }
+    faces.push((12..16).collect());
+    Object::from_polygons(&pts, &faces).expect("an open prism holding a cup")
+}
+
+/// A face of another island lying in the opening's plane with every vertex
+/// on the opening's ring, its edges running inside the opening (the top of
+/// an upturned cup inscribed in it), shares area with the cap: the cap is
+/// still refused, in every orientation. A check of the face's vertices
+/// alone sees only points on the ring.
+#[test]
+fn a_coplanar_face_inscribed_in_an_opening_still_stops_its_cap() {
+    let mut bad = Vec::new();
+    for k in 0..4 {
+        for (t, tilt) in tilts().iter().enumerate() {
+            let mut obj = prism_holding_an_inscribed_cup(k, tilt);
+            let top = tilt.apply_point(Point3::new(0.0, 0.0, 1.0));
+            let d = kernel::health::diagnose(&obj);
+            let rim = d
+                .rims
+                .iter()
+                .position(|r| {
+                    r.half_edges.iter().any(|&h| {
+                        let v = obj.half_edges()[h].origin;
+                        (obj.vertices()[v].position - top).length() < 1e-9
+                    })
+                })
+                .expect("the prism's open top");
+            match obj.cap_rims(&[rim]) {
+                Err(RepairError::CapsOverlap) => {}
+                other => bad.push(format!("k={k} tilt={t}: {other:?}")),
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+// ==== committed fixtures: a sheet touching an opening's rim ====
+
+/// The model the cap-rim-touch fixtures hold, as an imported mesh in one
+/// document: an open-topped prism over `footprint` and a fin-shaped sheet
+/// touching the rim at one point, the whole turned by `tilt`.
+fn rim_touch_document(footprint: &[(f64, f64)], lift: f64, tilt: &Transform) -> Document {
+    let n = footprint.len();
+    let mut positions: Vec<Point3> = footprint
+        .iter()
+        .map(|&(x, y)| Point3::new(x, y, 0.0))
+        .chain(footprint.iter().map(|&(x, y)| Point3::new(x, y, 1.0)))
+        .collect();
+    positions.extend(fin(0.5, (0.5, 0.0, 1.0 + lift)));
+    let positions: Vec<Point3> = positions.iter().map(|&q| tilt.apply_point(q)).collect();
+    let mut faces = vec![(0..n).rev().collect::<Vec<usize>>()];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        faces.push(vec![i, j, j + n, i + n]);
+    }
+    faces.push((2 * n..2 * n + 3).collect());
+    let mut doc = Document::new();
+    ingest(
+        &mut doc,
+        vec![ImportNode::Mesh(mesh("Open box and fin", positions, faces))],
+    );
+    doc
+}
+
+/// `(file name, footprint, lift, tilt index)` for one committed fixture.
+type RimTouchFixture = (String, &'static [(f64, f64)], f64, usize);
+
+/// Every committed fixture: the square opening in the six orientations
+/// the cap once depended on, the concave opening, and a touch point a
+/// hair off the cap's plane.
+fn rim_touch_fixtures() -> Vec<RimTouchFixture> {
+    let mut v: Vec<RimTouchFixture> = (0..6)
+        .map(|t| (format!("cap-rim-touch-square-{t}.hew"), &SQUARE[..], 0.0, t))
+        .collect();
+    v.push(("cap-rim-touch-concave-0.hew".into(), &L_SHAPE[..], 0.0, 0));
+    v.push(("cap-rim-touch-hair-0.hew".into(), &SQUARE[..], 2e-4, 0));
+    v
+}
+
+fn rim_touch_path(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+/// The committed `.hew` files each hold one object, the sheet touching
+/// the opening's rim, and the opening's cap succeeds. With
+/// `HEW_WRITE_FIXTURES=1` the files are rewritten first:
+/// `HEW_WRITE_FIXTURES=1 cargo test -p kernel --test all rim_touch_fixtures`.
+#[test]
+fn rim_touch_fixtures_load_and_cap() {
+    let tilts = tilts();
+    if std::env::var_os("HEW_WRITE_FIXTURES").is_some() {
+        for (name, footprint, lift, t) in rim_touch_fixtures() {
+            let doc = rim_touch_document(footprint, lift, &tilts[t]);
+            std::fs::write(rim_touch_path(&name), doc.save()).unwrap();
+        }
+    }
+    for (name, footprint, _, _) in rim_touch_fixtures() {
+        let path = rim_touch_path(&name);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mut doc = Document::load(&bytes).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(!doc.save().is_empty());
+        let id = only_object(&doc);
+        let before = doc.object(id).unwrap();
+        // The prism's four or six walls and floor, plus the one sheet.
+        assert_eq!(before.faces().len(), footprint.len() + 2, "{name}");
+        let d = kernel::health::diagnose(before);
+        let rim = d
+            .rims
+            .iter()
+            .position(|r| r.half_edges.len() == footprint.len())
+            .unwrap_or_else(|| panic!("{name}: the opening is a rim"));
+        let (report, _) = doc
+            .cap_rims(id, Some(&[rim]))
+            .unwrap_or_else(|e| panic!("{name}: the cap was refused: {e:?}"));
+        assert_eq!(report.faces.len(), 1, "{name}");
+        assert!(!report.closed, "{name}: the sheet stays open");
+        assert_eq!(face_count(&doc, id), footprint.len() + 3, "{name}");
+        doc.object(id).unwrap().validate().unwrap();
+    }
+}

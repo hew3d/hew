@@ -32,6 +32,15 @@ pub enum TopologyError {
         /// Index of the offending face in the input.
         face: usize,
     },
+    /// Face `face` of an imported mesh is past the import planarity gate
+    /// and the split into flat pieces along its own points ran out of the
+    /// mesh's work allowance before it was done. Raised only while
+    /// importing (the mesh is skipped and reported), never for an action
+    /// a person takes.
+    SplitTooComplex {
+        /// Index of the offending face in the input.
+        face: usize,
+    },
     /// The directed edge `from -> to` is traversed by more than one face:
     /// either more than two faces share the edge, or two faces are wound
     /// inconsistently.
@@ -228,6 +237,9 @@ impl std::fmt::Display for TopologyError {
             }
             DegenerateFace { face } => write!(f, "face {face} is degenerate"),
             NonPlanarFace { face } => write!(f, "face {face} is not planar"),
+            SplitTooComplex { face } => {
+                write!(f, "face {face} is too complex to split into flat pieces")
+            }
             NonManifoldEdge { from, to } => write!(
                 f,
                 "directed edge {from} -> {to} is traversed by more than one face \

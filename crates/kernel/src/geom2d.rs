@@ -236,8 +236,15 @@ fn grow_expansion(e: &mut Vec<f64>, b: f64) {
 /// ring `ring`: a boundary point, which [`point_inside_polygon`] answers
 /// either way.
 pub(crate) fn point_on_ring(p: Point3, ring: &[Point3]) -> bool {
+    point_on_ring_within(p, ring, tol::POINT_MERGE)
+}
+
+/// [`point_on_ring`] at distance `dist`, for a caller whose plane test has
+/// a wider tolerance (an imported mesh's planarity) and must ask the ring
+/// question at the same width.
+pub(crate) fn point_on_ring_within(p: Point3, ring: &[Point3], dist: f64) -> bool {
     let n = ring.len();
-    (0..n).any(|i| point_near_segment(p, ring[i], ring[(i + 1) % n], tol::POINT_MERGE))
+    (0..n).any(|i| point_near_segment(p, ring[i], ring[(i + 1) % n], dist))
 }
 
 /// True if `p` lies on the face region bounded by `outer` and `holes`
@@ -384,6 +391,124 @@ pub(crate) fn boundaries_contact(a: &[Point3], b: &[Point3]) -> bool {
         }
     }
     false
+}
+
+/// Whether two coplanar polygons (plane normal `normal`) share area, or
+/// run along each other: their boundaries cross, two edges overlap for a
+/// length, or `b`'s boundary passes strictly inside `a` (or, with `a_in_b`,
+/// `a`'s strictly inside `b`). Touching at isolated points (a vertex on the
+/// other's edge, or at its vertex) is contact, not overlap. `width` is the
+/// distance within which a point is on a ring. Without `a_in_b`, `a` lying
+/// inside `b` is not overlap unless the two run along each other.
+pub(crate) fn coplanar_polygons_overlap(
+    a: &[Point3],
+    b: &[Point3],
+    normal: Vec3,
+    width: f64,
+    a_in_b: bool,
+) -> bool {
+    coplanar_polygons_meet(a, b, normal, width, a_in_b, true)
+}
+
+/// Like [`coplanar_polygons_overlap`], but edges running along each other
+/// count only where area is shared too: two polygons side by side on a
+/// common stretch of edge do not share area, while two tracing one outline
+/// do.
+pub(crate) fn coplanar_polygons_share_area(
+    a: &[Point3],
+    b: &[Point3],
+    normal: Vec3,
+    width: f64,
+    a_in_b: bool,
+) -> bool {
+    coplanar_polygons_meet(a, b, normal, width, a_in_b, false)
+}
+
+fn coplanar_polygons_meet(
+    a: &[Point3],
+    b: &[Point3],
+    normal: Vec3,
+    width: f64,
+    a_in_b: bool,
+    runs_overlap: bool,
+) -> bool {
+    let (na, nb) = (a.len(), b.len());
+    for i in 0..na {
+        let (p, q) = (a[i], a[(i + 1) % na]);
+        for j in 0..nb {
+            let (r, s) = (b[j], b[(j + 1) % nb]);
+            if !segments_intersect(p, q, r, s) {
+                continue;
+            }
+            let on: Vec<Point3> = [p, q]
+                .into_iter()
+                .filter(|&x| point_near_segment(x, r, s, width))
+                .chain(
+                    [r, s]
+                        .into_iter()
+                        .filter(|&x| point_near_segment(x, p, q, width)),
+                )
+                .collect();
+            if on.is_empty() {
+                return true; // a proper crossing
+            }
+            if runs_overlap
+                && on
+                    .iter()
+                    .any(|&x| on.iter().any(|&y| (x - y).length() > width))
+            {
+                return true; // along each other for a length
+            }
+        }
+    }
+    // No proper crossing: the rings meet only where a vertex of one lies on
+    // the other (an edge's end, or a vertex of the other on it), and along
+    // stretches those vertices bound. Cut each edge at every vertex of the
+    // other ring on it: each piece's inside then misses the other ring, so
+    // it lies wholly inside the other polygon, wholly outside, or on its
+    // ring, and its midpoint says which. Shared area always has some piece
+    // of a boundary strictly inside the other polygon, except when one
+    // polygon holds the other (then the inner one's pieces are inside) or
+    // the two trace one outline.
+    let strictly_inside = |pt: Point3, poly: &[Point3]| {
+        !point_on_ring_within(pt, poly, width) && point_inside_polygon(pt, poly, normal)
+    };
+    let probes = |ring: &[Point3], other: &[Point3]| -> Vec<Point3> {
+        let n = ring.len();
+        let mut out = Vec::new();
+        for i in 0..n {
+            let (p, q) = (ring[i], ring[(i + 1) % n]);
+            let d = q - p;
+            let len2 = d.dot(d);
+            let mut ts = vec![0.0, 1.0];
+            if len2 > 0.0 {
+                ts.extend(
+                    other
+                        .iter()
+                        .filter(|&&v| point_near_segment(v, p, q, width))
+                        .map(|&v| ((v - p).dot(d) / len2).clamp(0.0, 1.0)),
+                );
+            }
+            ts.sort_by(f64::total_cmp);
+            out.push(p);
+            out.extend(
+                ts.windows(2)
+                    .filter(|w| w[1] > w[0])
+                    .map(|w| p + d * ((w[0] + w[1]) * 0.5)),
+            );
+        }
+        out
+    };
+    let (pb, pa) = (probes(b, a), probes(a, b));
+    if pb.iter().any(|&x| strictly_inside(x, a))
+        || (a_in_b && pa.iter().any(|&x| strictly_inside(x, b)))
+    {
+        return true;
+    }
+    // One outline traced twice: every piece of each on the other's ring.
+    !runs_overlap
+        && pa.iter().all(|&x| point_on_ring_within(x, b, width))
+        && pb.iter().all(|&x| point_on_ring_within(x, a, width))
 }
 
 /// Whether two separate polygons share any point other than vertices both
@@ -2156,6 +2281,461 @@ mod tests {
                 segments_intersect(p, q, r, s),
                 reference(p, q, r, s),
                 "{:?} {:?} / {:?} {:?}", p, q, r, s
+            );
+        }
+    }
+
+    // ---- coplanar_polygons_overlap oracle ----
+
+    fn z1(pts: &[(f64, f64)]) -> Vec<Point3> {
+        pts.iter().map(|&(x, y)| Point3::new(x, y, 1.0)).collect()
+    }
+
+    fn rev(mut v: Vec<Point3>) -> Vec<Point3> {
+        v.reverse();
+        v
+    }
+
+    fn overlap(a: &[Point3], b: &[Point3], a_in_b: bool) -> bool {
+        coplanar_polygons_overlap(
+            a,
+            b,
+            Vec3::new(0.0, 0.0, 1.0),
+            crate::tol::POINT_MERGE,
+            a_in_b,
+        )
+    }
+
+    fn sq(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Point3> {
+        z1(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+    }
+
+    #[test]
+    fn coplanar_overlap_pinwheel_shares_unit_square() {
+        let a = z1(&[(1.0, 0.0), (1.0, 3.0), (0.0, 1.0), (0.0, -2.0)]);
+        let b = z1(&[(0.0, 0.0), (3.0, 0.0), (1.0, 1.0), (-2.0, 1.0)]);
+        assert!(overlap(&a, &b, true), "a,b");
+        assert!(overlap(&b, &a, true), "b,a");
+        assert!(overlap(&rev(a.clone()), &b, true), "rev a,b");
+        assert!(overlap(&b, &rev(a), true), "b,rev a");
+    }
+
+    #[test]
+    fn coplanar_overlap_edges_through_cap_corners() {
+        let cap = sq(0.0, 0.0, 2.0, 2.0);
+        let other = z1(&[(1.0, 2.0), (-1.0, -2.0), (3.0, -2.0)]);
+        assert!(overlap(&cap, &other, false), "a_in_b=false");
+        assert!(overlap(&cap, &other, true), "a_in_b=true");
+        assert!(overlap(&rev(cap.clone()), &other, false), "rev cap false");
+        assert!(overlap(&cap, &rev(other), true), "rev other true");
+    }
+
+    #[test]
+    fn coplanar_overlap_controls_overlap() {
+        let a = sq(0.0, 0.0, 2.0, 2.0);
+        for f in [true, false] {
+            assert!(overlap(&a, &a.clone(), f), "identical {f}");
+        }
+        // strictly inside, no contact
+        let inner = sq(0.5, 0.5, 1.5, 1.5);
+        assert!(overlap(&inner, &a, true), "inner in cap, a_in_b");
+        assert!(
+            overlap(&a, &inner, true),
+            "cap in other? other inner, a_in_b"
+        );
+        // rotated congruent squares about shared center
+        let d = z1(&[
+            (1.0, -0.414213562373095),
+            (2.414213562373095, 1.0),
+            (1.0, 2.414213562373095),
+            (-0.414213562373095, 1.0),
+        ]);
+        for f in [true, false] {
+            assert!(overlap(&a, &d, f), "rotated {f}");
+        }
+        // cross-shaped rectangles
+        let h = sq(0.0, 1.0, 4.0, 2.0);
+        let v = sq(1.0, 0.0, 2.0, 4.0);
+        for f in [true, false] {
+            assert!(overlap(&h, &v, f), "cross {f}");
+            assert!(overlap(&v, &h, f), "cross rev {f}");
+        }
+        // partial edge contact, side by side
+        let l = sq(0.0, 0.0, 2.0, 2.0);
+        let r = sq(2.0, 1.0, 4.0, 3.0);
+        for f in [true, false] {
+            assert!(overlap(&l, &r, f), "partial edge {f}");
+            assert!(overlap(&r, &l, f), "partial edge rev {f}");
+        }
+        // full shared edge, side by side
+        let r2 = sq(2.0, 0.0, 4.0, 2.0);
+        assert!(
+            overlap(&l, &r2, false) && overlap(&l, &r2, true),
+            "shared edge"
+        );
+    }
+
+    #[test]
+    fn coplanar_overlap_controls_touch() {
+        let a = sq(0.0, 0.0, 2.0, 2.0);
+        for f in [true, false] {
+            // vertex on vertex
+            let c = sq(2.0, 2.0, 4.0, 4.0);
+            assert!(!overlap(&a, &c, f), "corner-corner {f}");
+            assert!(!overlap(&c, &a, f), "corner-corner rev {f}");
+            // diamond apex on a square's edge interior, from outside
+            let dia = z1(&[(2.0, 1.0), (3.0, 0.0), (4.0, 1.0), (3.0, 2.0)]);
+            assert!(!overlap(&a, &dia, f), "apex on edge {f}");
+            assert!(!overlap(&dia, &a, f), "apex on edge rev {f}");
+            // T contact: triangle apex on an edge interior
+            let t = z1(&[(2.0, 1.0), (4.0, 0.0), (4.0, 2.0)]);
+            assert!(!overlap(&a, &t, f), "T {f}");
+            // far apart
+            let far = sq(5.0, 5.0, 6.0, 6.0);
+            assert!(!overlap(&a, &far, f), "apart {f}");
+            // reversed winding
+            assert!(
+                !overlap(&rev(a.clone()), &rev(c.clone()), f),
+                "rev both {f}"
+            );
+        }
+        // exemption: cap strictly inside other, a_in_b = false
+        let outer = sq(-2.0, -2.0, 4.0, 4.0);
+        assert!(!overlap(&a, &outer, false), "exempt");
+        assert!(!overlap(&rev(a), &outer, false), "exempt rev");
+    }
+
+    // oracle helpers for convex integer polygons
+
+    fn hull(pts: &[(i32, i32)]) -> Vec<(f64, f64)> {
+        let mut p: Vec<(i32, i32)> = pts.to_vec();
+        p.sort();
+        p.dedup();
+        if p.len() < 3 {
+            return vec![];
+        }
+        let cr = |o: (i32, i32), a: (i32, i32), b: (i32, i32)| {
+            (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+        };
+        let mut h: Vec<(i32, i32)> = vec![];
+        let mut lower: Vec<(i32, i32)> = vec![];
+        for &q in &p {
+            while lower.len() >= 2 && cr(lower[lower.len() - 2], lower[lower.len() - 1], q) <= 0 {
+                lower.pop();
+            }
+            lower.push(q);
+        }
+        let mut upper: Vec<(i32, i32)> = vec![];
+        for &q in p.iter().rev() {
+            while upper.len() >= 2 && cr(upper[upper.len() - 2], upper[upper.len() - 1], q) <= 0 {
+                upper.pop();
+            }
+            upper.push(q);
+        }
+        lower.pop();
+        upper.pop();
+        h.extend(lower);
+        h.extend(upper);
+        if h.len() < 3 {
+            return vec![];
+        }
+        h.iter().map(|&(x, y)| (x as f64, y as f64)).collect()
+    }
+
+    type P2 = (f64, f64);
+
+    fn cross2(o: P2, a: P2, b: P2) -> f64 {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    }
+
+    fn area2(p: &[P2]) -> f64 {
+        let n = p.len();
+        (0..n)
+            .map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1)
+            .sum::<f64>()
+            / 2.0
+    }
+
+    /// Sutherland-Hodgman: subject clipped by CCW convex clip.
+    fn clip(subject: &[P2], clipper: &[P2]) -> Vec<P2> {
+        let mut out = subject.to_vec();
+        let n = clipper.len();
+        for i in 0..n {
+            let (c0, c1) = (clipper[i], clipper[(i + 1) % n]);
+            let input = std::mem::take(&mut out);
+            if input.is_empty() {
+                break;
+            }
+            let m = input.len();
+            for k in 0..m {
+                let (s, e) = (input[k], input[(k + 1) % m]);
+                let (ds, de) = (cross2(c0, c1, s), cross2(c0, c1, e));
+                let inter = || {
+                    let t = ds / (ds - de);
+                    (s.0 + t * (e.0 - s.0), s.1 + t * (e.1 - s.1))
+                };
+                if de >= 0.0 {
+                    if ds < 0.0 {
+                        out.push(inter());
+                    }
+                    out.push(e);
+                } else if ds >= 0.0 {
+                    out.push(inter());
+                }
+            }
+        }
+        out
+    }
+
+    fn shared_stretch(a: &[P2], b: &[P2]) -> bool {
+        let (na, nb) = (a.len(), b.len());
+        for i in 0..na {
+            let (p, q) = (a[i], a[(i + 1) % na]);
+            let d = (q.0 - p.0, q.1 - p.1);
+            let l2 = d.0 * d.0 + d.1 * d.1;
+            for j in 0..nb {
+                let (r, s) = (b[j], b[(j + 1) % nb]);
+                if cross2(p, q, r) != 0.0 || cross2(p, q, s) != 0.0 {
+                    continue;
+                }
+                let tr = ((r.0 - p.0) * d.0 + (r.1 - p.1) * d.1) / l2;
+                let ts = ((s.0 - p.0) * d.0 + (s.1 - p.1) * d.1) / l2;
+                let lo = tr.min(ts).max(0.0);
+                let hi = tr.max(ts).min(1.0);
+                if (hi - lo) * l2.sqrt() > 1e-9 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn share_area(a: &[Point3], b: &[Point3], a_in_b: bool) -> bool {
+        coplanar_polygons_share_area(
+            a,
+            b,
+            Vec3::new(0.0, 0.0, 1.0),
+            crate::tol::POINT_MERGE,
+            a_in_b,
+        )
+    }
+
+    #[test]
+    fn share_area_controls() {
+        let big = sq(0.0, 0.0, 4.0, 4.0);
+        // Partial overlap: area shared.
+        let part = sq(2.0, 2.0, 6.0, 6.0);
+        assert!(share_area(&big, &part, false) && share_area(&big, &part, true));
+        // Side by side along a whole edge, or a stretch of one: no area.
+        let beside = sq(4.0, 0.0, 6.0, 4.0);
+        assert!(!share_area(&big, &beside, false), "beside");
+        assert!(!share_area(&big, &beside, true), "beside, a_in_b");
+        assert!(overlap(&big, &beside, true), "overlap counts the run");
+        let stretch = sq(4.0, 1.0, 6.0, 2.0);
+        assert!(!share_area(&big, &stretch, true), "stretch");
+        assert!(!share_area(&stretch, &big, true), "stretch, swapped");
+        // A triangle filling the notch of an L, edges along the L's.
+        let l = z1(&[
+            (0.0, 0.0),
+            (2.0, 0.0),
+            (2.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 2.0),
+            (0.0, 2.0),
+        ]);
+        let notch = z1(&[(1.0, 1.0), (2.0, 1.0), (1.0, 2.0)]);
+        assert!(!share_area(&l, &notch, true), "notch");
+        assert!(!share_area(&notch, &l, true), "notch, swapped");
+        // Touching at a vertex, or a vertex on an edge: contact only.
+        assert!(!share_area(&big, &sq(4.0, 4.0, 6.0, 6.0), true), "corner");
+        assert!(
+            !share_area(&big, &z1(&[(4.0, 1.0), (6.0, 0.0), (6.0, 2.0)]), true),
+            "tip on edge"
+        );
+        // Apart.
+        assert!(!share_area(&big, &sq(5.0, 5.0, 6.0, 6.0), true), "apart");
+        // One outline traced twice, either winding, either order.
+        assert!(share_area(&big, &big.clone(), false), "identical");
+        assert!(
+            share_area(&big, &rev(big.clone()), false),
+            "identical reversed"
+        );
+        let with_mid = z1(&[(0.0, 0.0), (2.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]);
+        assert!(
+            share_area(&big, &with_mid, false),
+            "same outline, extra vertex"
+        );
+        assert!(
+            share_area(&with_mid, &big, false),
+            "same outline, extra vertex, swapped"
+        );
+        // One inside the other: area is shared, but only a_in_b says so.
+        let small = sq(1.0, 1.0, 2.0, 2.0);
+        assert!(share_area(&small, &big, true), "inside, a_in_b");
+        assert!(!share_area(&small, &big, false), "inside");
+        assert!(share_area(&big, &small, false), "holding the other");
+        // Inside, sharing an edge stretch with the outer.
+        let flush = sq(0.0, 0.0, 2.0, 2.0);
+        assert!(share_area(&flush, &big, true), "flush inside, a_in_b");
+        assert!(!share_area(&flush, &big, false), "flush inside");
+        assert!(share_area(&big, &flush, false), "holding a flush one");
+    }
+
+    /// A star-shaped integer polygon about `(cx, cy)`: four arms on the axes
+    /// plus extra vertices, sorted by angle. Returns its CCW ring and a fan
+    /// of CCW triangles that tile it.
+    fn star(arms: [i32; 4], extra: &[(i32, i32)], c: (i32, i32)) -> (Vec<P2>, Vec<Vec<P2>>) {
+        let mut v: Vec<(i32, i32)> = vec![(arms[0], 0), (0, arms[1]), (-arms[2], 0), (0, -arms[3])];
+        v.extend(extra.iter().copied().filter(|&p| p != (0, 0)));
+        let half = |p: (i32, i32)| {
+            if p.1 > 0 || (p.1 == 0 && p.0 > 0) {
+                0
+            } else {
+                1
+            }
+        };
+        let cmp = |a: (i32, i32), b: (i32, i32)| {
+            half(a).cmp(&half(b)).then_with(|| {
+                let x = a.0 * b.1 - a.1 * b.0;
+                0.cmp(&x)
+            })
+        };
+        v.sort_by(|&a, &b| cmp(a, b));
+        v.dedup_by(|b, a| cmp(*a, *b).is_eq());
+        let at = |p: (i32, i32)| ((p.0 + c.0) as f64, (p.1 + c.1) as f64);
+        let ring: Vec<P2> = v.iter().map(|&p| at(p)).collect();
+        let o = at((0, 0));
+        let tris = (0..v.len())
+            .map(|i| vec![o, ring[i], ring[(i + 1) % v.len()]])
+            .collect();
+        (ring, tris)
+    }
+
+    /// Fixed frames: (origin, u, v, normal); the plane is origin + x u + y v.
+    fn frames() -> Vec<(Point3, Vec3, Vec3, Vec3)> {
+        let p = Point3::new;
+        let w = Vec3::new;
+        vec![
+            (
+                p(0.0, 0.0, 1.0),
+                w(1.0, 0.0, 0.0),
+                w(0.0, 1.0, 0.0),
+                w(0.0, 0.0, 1.0),
+            ),
+            (
+                p(1.0, 0.0, 0.0),
+                w(0.0, 1.0, 0.0),
+                w(0.0, 0.0, 1.0),
+                w(1.0, 0.0, 0.0),
+            ),
+            (
+                p(0.0, 0.0, 0.0),
+                w(0.6, 0.8, 0.0),
+                w(-0.8, 0.6, 0.0),
+                w(0.0, 0.0, 1.0),
+            ),
+            (
+                p(0.0, 2.0, 0.0),
+                w(1.0, 0.0, 0.0),
+                w(0.0, 0.6, 0.8),
+                w(0.0, -0.8, 0.6),
+            ),
+            (
+                p(0.5, 0.25, 1.0),
+                w(2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0),
+                w(-2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0),
+                w(-1.0 / 3.0, -2.0 / 3.0, 2.0 / 3.0),
+            ),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4000))]
+
+        /// Non-convex (star-shaped) rings with collinear vertices, in
+        /// rotated and tilted planes, against an exact fan-triangle area
+        /// oracle: overlap and share-area, both `a_in_b` values.
+        #[test]
+        fn coplanar_meet_matches_star_oracle(
+            arms_a in prop::array::uniform4(1i32..=4),
+            arms_b in prop::array::uniform4(1i32..=4),
+            extra_a in prop::collection::vec((-4i32..=4, -4i32..=4), 0..=4),
+            extra_b in prop::collection::vec((-4i32..=4, -4i32..=4), 0..=4),
+            ca in (-2i32..=2, -2i32..=2),
+            cb in (-2i32..=2, -2i32..=2),
+            flip_a in any::<bool>(),
+            flip_b in any::<bool>(),
+            frame in 0usize..5,
+        ) {
+            let (ra, ta) = star(arms_a, &extra_a, ca);
+            let (rb, tb) = star(arms_b, &extra_b, cb);
+            let (aa, ab) = (area2(&ra), area2(&rb));
+            prop_assume!(aa > 1e-9 && ab > 1e-9);
+            let mut area = 0.0;
+            for x in &ta {
+                for y in &tb {
+                    area += area2(&clip(x, y));
+                }
+            }
+            let shared = shared_stretch(&ra, &rb);
+            let a_in = (area - aa).abs() < 1e-9;
+            let b_in = (area - ab).abs() < 1e-9;
+            let (o, u, v, n) = frames()[frame];
+            let to3 = |r: &[P2], f: bool| {
+                let mut out: Vec<Point3> = r.iter().map(|&(x, y)| o + u * x + v * y).collect();
+                if f { out.reverse(); }
+                out
+            };
+            let (a3, b3) = (to3(&ra, flip_a), to3(&rb, flip_b));
+            let w = crate::tol::POINT_MERGE;
+            let ctx = format!("area={area} shared={shared} a_in={a_in} b_in={b_in} a={ra:?} b={rb:?} frame={frame}");
+            let overlap_true = area > 1e-9 || shared;
+            let overlap_false = (area > 1e-9 && !a_in) || shared || (a_in && b_in);
+            prop_assert_eq!(coplanar_polygons_overlap(&a3, &b3, n, w, true), overlap_true, "overlap true {}", ctx);
+            prop_assert_eq!(coplanar_polygons_overlap(&a3, &b3, n, w, false), overlap_false, "overlap false {}", ctx);
+            let share_true = area > 1e-9;
+            let share_false = area > 1e-9 && (!a_in || b_in);
+            prop_assert_eq!(coplanar_polygons_share_area(&a3, &b3, n, w, true), share_true, "share true {}", ctx);
+            prop_assert_eq!(coplanar_polygons_share_area(&a3, &b3, n, w, false), share_false, "share false {}", ctx);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4000))]
+
+        #[test]
+        fn coplanar_overlap_matches_convex_oracle(
+            pa in prop::collection::vec((-4i32..=4, -4i32..=4), 3..=6),
+            pb in prop::collection::vec((-4i32..=4, -4i32..=4), 3..=6),
+            flip_a in any::<bool>(),
+            flip_b in any::<bool>(),
+        ) {
+            let ha = hull(&pa);
+            let hb = hull(&pb);
+            prop_assume!(ha.len() >= 3 && hb.len() >= 3);
+            prop_assume!(area2(&ha) > 1e-9 && area2(&hb) > 1e-9);
+            // ha, hb are CCW here.
+            let area = area2(&clip(&ha, &hb));
+            let shared = shared_stretch(&ha, &hb);
+            let contained = ha.iter().all(|&v| {
+                (0..hb.len()).all(|i| cross2(hb[i], hb[(i + 1) % hb.len()], v) >= 0.0)
+            });
+            let to3 = |h: &[P2], f: bool| {
+                let mut v: Vec<Point3> = h.iter().map(|&(x, y)| Point3::new(x, y, 1.0)).collect();
+                if f { v.reverse(); }
+                v
+            };
+            let a3 = to3(&ha, flip_a);
+            let b3 = to3(&hb, flip_b);
+            let want_true = area > 1e-9 || shared;
+            let want_false = (area > 1e-9 && !contained) || shared;
+            prop_assert_eq!(
+                overlap(&a3, &b3, true), want_true,
+                "a_in_b=true area={} shared={} a={:?} b={:?}", area, shared, ha, hb
+            );
+            prop_assert_eq!(
+                overlap(&a3, &b3, false), want_false,
+                "a_in_b=false area={} shared={} contained={} a={:?} b={:?}", area, shared, contained, ha, hb
             );
         }
     }

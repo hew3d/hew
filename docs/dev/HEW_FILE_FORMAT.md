@@ -1592,6 +1592,32 @@ from winding alone (). A mirrored placement may also exist as a component
   A group may be `locked` (v33+, optional, omitted when `false`): it and
   everything inside it, at any depth, stays as it is until the group is
   unlocked.
+
+  Every node MUST appear in at most one group's `members`, and at most
+  once there. A writer never lists a node twice. A reader that meets a
+  world-side node (object, group or instance) listed by two groups, or
+  twice by one group, keeps the file and keeps the node in one list only:
+  that of the last group in `groups[]` order that lists it, at its first
+  entry there. Every other entry naming it is removed. Nothing is deleted
+  and no transform changes, so the same file always opens to the same
+  tree, and a save writes that tree. Nodes that belong to a component
+  definition are not repaired this way; their double membership falls
+  under the definition rules below. This rule is applied before the loop
+  rule that follows, so an entry it removes never needs a cut.
+
+  Group membership MUST form a tree: no group lists itself, and no group
+  appears inside its own members at any depth. A writer never produces
+  such a loop. A reader that meets one in the world-side groups keeps the
+  file and cuts the loops. It walks the groups depth first, in `groups[]`
+  order, each member list in order; every member entry that names a group
+  already on the current walk path closes a loop, and that entry is
+  removed from the listing group's `members`. The group it named leaves
+  that group and still carries the rest of the loop inside it; it becomes
+  a top-level node (after the rule above no other group lists it).
+  Nothing is deleted and no transform changes, so the same file always
+  opens to the same tree, and a save writes that tree. Groups that belong
+  to a component definition are not cut this way; their loops fall under
+  the definition rules below.
 - **Component definitions** (`components[]`) are an ordered list of member
   `NodeRef`s (v15+; pre-v15 files carry bare object dense ids, the only
   member kind that existed), plus an optional name. Members may be
@@ -2007,10 +2033,15 @@ reached only through an instance's `def`, never through `roots` or a group.
 
 A node is a member of at most one group, across all `groups[].members`,
 world and definition-owned alike, and no group reaches itself through
-member lists. A reader rejects a file that breaks either rule as
-malformed, except that a group listing the same node more than once (a
-defect of builds up to 1.3.0) is read as listing it once, in its first
-position.
+member lists. When world-side groups break either rule among world-side
+nodes, a reader keeps the file and repairs the tree as §4.4 describes.
+A node that belongs to a component definition is never repaired: the
+reader rejects the file as malformed when a group outside that
+definition's subtree lists it (a world-side group included, even once),
+and when a group that belongs to a component definition breaks either
+rule. The one exception is a definition's group listing the same node
+more than once (a defect of builds up to 1.3.0), which is read as
+listing it once, in its first position.
 
 ### 4.10 Tags
 

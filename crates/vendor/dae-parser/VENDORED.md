@@ -23,6 +23,13 @@ fix has to live in our tree.
   `expected <created>`. Some exporters omit both; they are metadata only, so
   they are now optional and default to an empty `MaybeDateTime::Error`.
 
+- `src/core/scene.rs` — `Node`: parsing, `CollectLocalMaps`, `on_children` and
+  `Drop` walk the `<node>` hierarchy on an explicit stack instead of recursing,
+  so a file nested thousands of levels deep (generated, never real) parses and
+  drops without overflowing the call stack. Parsing is split into
+  `Node::parse_shallow` plus the stack loop in `Node::parse`; behavior and
+  accepted input are unchanged.
+
 ## Manifest changes
 
 - Dropped the optional `nalgebra` dependency (unused; Hew has its own math).

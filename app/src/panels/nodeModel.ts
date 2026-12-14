@@ -83,11 +83,11 @@ export function nodeRefFromJs(n: { kind: string; id: bigint }): NodeRef {
 }
 
 /**
- * Recursively expand a node to the leaf object/instance ids that actually own
+ * Expand a node to the leaf object/instance ids that actually own
  * renderable geometry. Objects and instances are already leaves; groups have
  * no geometry of their own (DESIGN: groups are pure organization) and are
  * expanded via `getGroupMembers`, which may itself return nested groups —
- * this recurses until only objects/instances remain. Sketches contribute no
+ * the walk continues until only objects/instances remain. Sketches contribute no
  * leaves (they have their own selection/highlight path).
  *
  * Pure — the caller supplies `getGroupMembers` (typically backed by the wasm
@@ -99,18 +99,28 @@ export function collectLeafIds(
   node: NodeRef,
   getGroupMembers: (groupId: bigint) => NodeRef[],
 ): { objectIds: bigint[]; instanceIds: bigint[] } {
-  if (node.kind === 'object') return { objectIds: [node.id], instanceIds: [] }
-  if (node.kind === 'instance') return { objectIds: [], instanceIds: [node.id] }
-  if (isSketchScopedKind(node.kind)) {
-    return { objectIds: [], instanceIds: [] }
-  }
-  // Group: recurse into members (may themselves be nested groups).
   const objectIds: bigint[] = []
   const instanceIds: bigint[] = []
-  for (const child of getGroupMembers(node.id)) {
-    const { objectIds: os, instanceIds: is_ } = collectLeafIds(child, getGroupMembers)
-    objectIds.push(...os)
-    instanceIds.push(...is_)
+  // Explicit stack, not recursion: an imported document can nest groups
+  // 100,000 deep. Members are pushed in reverse so they pop in member order,
+  // giving the same depth-first order the recursive walk produced.
+  // Each group is expanded once: a tree never needs more, and a group
+  // parent cycle in a malformed file would otherwise loop forever.
+  const expanded = new Set<bigint>()
+  const stack: NodeRef[] = [node]
+  while (stack.length > 0) {
+    const n = stack.pop() as NodeRef
+    if (n.kind === 'object') {
+      objectIds.push(n.id)
+    } else if (n.kind === 'instance') {
+      instanceIds.push(n.id)
+    } else if (!isSketchScopedKind(n.kind)) {
+      if (expanded.has(n.id)) continue
+      expanded.add(n.id)
+      // Group: its members may themselves be nested groups.
+      const members = getGroupMembers(n.id)
+      for (let i = members.length - 1; i >= 0; i--) stack.push(members[i])
+    }
   }
   return { objectIds, instanceIds }
 }
@@ -158,13 +168,25 @@ export function buildTreeIndexMap(
   getGroupMembers: (groupId: bigint) => NodeRef[],
 ): Map<string, number> {
   const indices = new Map<string, number>()
-  const walk = (nodes: NodeRef[]) => {
-    nodes.forEach((node, i) => {
-      indices.set(nodeKey(node), i)
-      if (node.kind === 'group') walk(getGroupMembers(node.id))
-    })
+  // Explicit stack (groups can nest 100,000 deep), preorder like the
+  // recursive walk it replaces: each entry is a node and its position.
+  const stack: [NodeRef, number][] = []
+  const pushLevel = (nodes: NodeRef[]) => {
+    for (let i = nodes.length - 1; i >= 0; i--) stack.push([nodes[i], i])
   }
-  walk(topNodes)
+  pushLevel(topNodes)
+  // Each group is expanded once (a group parent cycle in a malformed file
+  // would otherwise loop forever; a tree never meets a group twice).
+  const expanded = new Set<bigint>()
+  while (stack.length > 0) {
+    const [node, i] = stack.pop() as [NodeRef, number]
+    if (node.kind === 'group') {
+      if (expanded.has(node.id)) continue
+      expanded.add(node.id)
+    }
+    indices.set(nodeKey(node), i)
+    if (node.kind === 'group') pushLevel(getGroupMembers(node.id))
+  }
   return indices
 }
 

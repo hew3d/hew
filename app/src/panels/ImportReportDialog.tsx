@@ -8,8 +8,12 @@
  *     primary button; when anything isn't solid a secondary Make Solid…
  *     button opens the Make Solid wizard on this import.
  *   - a notice when Hew did not take in the whole .skp (`incomplete`), which
- *     for an opened file also says Save will not write over it
- *   - skipped meshes (name + reason), if any
+ *     for an opened file also says Hew will not save over it (in Shop Mode,
+ *     that Save a copy keeps the document)
+ *   - how many faces weren't flat and were split into flat pieces along
+ *     their own corners (`faces_split`), if any
+ *   - skipped meshes: the name and why, in plain words by the report's
+ *     `code` (the kernel's sentence on hover), else the kernel's sentence
  *   - missing texture URIs, if any
  *   - warnings, if any: parser recovery notes from damaged SketchUp files
  *     and non-manifold split notices from any importer (COLLADA, glTF,
@@ -30,6 +34,9 @@ interface ImportReportDialogProps {
   report: ImportReport
   /** The file was opened as the document's own (a .skp), not imported. */
   opened?: boolean
+  /** Shown by the Shop host: the incomplete-file notice then points to
+   *  Save a copy, which is what Shop Mode's Save is called. */
+  shop?: boolean
   onClose: () => void
   /** Close the dialog and open the Make Solid wizard on this import's
    *  objects. The Make Solid… button shows only when this is given and
@@ -113,7 +120,7 @@ const SECONDARY_BUTTON_STYLE: React.CSSProperties = {
   border: '1px solid var(--border-strong)',
 }
 
-export function ImportReportDialog({ report, opened = false, onClose, onMakeSolid }: ImportReportDialogProps) {
+export function ImportReportDialog({ report, opened = false, shop = false, onClose, onMakeSolid }: ImportReportDialogProps) {
   const { t } = useLingui()
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -186,9 +193,21 @@ export function ImportReportDialog({ report, opened = false, onClose, onMakeSoli
             </Trans>
             {opened && (
               <div style={{ marginTop: '6px' }}>
-                <Trans>Hew won’t save over the original file. Save will ask where to put this document.</Trans>
+                {shop ? (
+                  <Trans>Hew won’t save over the original file. Use Save a copy to keep this document.</Trans>
+                ) : (
+                  <Trans>Hew won’t save over the original file. Save will ask where to put this document.</Trans>
+                )}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Faces Hew split to bring a mesh in: a change made on its own
+            while reading, so it is said, never silent. */}
+        {(report.faces_split ?? 0) > 0 && (
+          <div style={{ ...SECTION_STYLE, fontSize: '13px', color: 'var(--text-secondary)' }} data-import-split>
+            {REPORT.facesSplit(report.faces_split ?? 0)}
           </div>
         )}
 
@@ -197,13 +216,18 @@ export function ImportReportDialog({ report, opened = false, onClose, onMakeSoli
           <div style={SECTION_STYLE}>
             <div style={SECTION_LABEL_STYLE}>{REPORT.leftOut(skipped.length)}</div>
             <ul style={LIST_STYLE}>
-              {skipped.map((item, i) => (
-                <li key={i}>
-                  <strong style={{ color: 'var(--text-primary)' }}>{item.name}</strong>
-                  {' — '}
-                  <span>{item.reason}</span>
-                </li>
-              ))}
+              {skipped.map((item, i) => {
+                // Plain words by the kernel's code; the kernel's own
+                // sentence stays on hover (and in the import log line).
+                const plain = REPORT.skipReason(item.code)
+                return (
+                  <li key={i}>
+                    <strong style={{ color: 'var(--text-primary)' }}>{item.name}</strong>
+                    {' — '}
+                    <span title={plain === null ? undefined : item.reason}>{plain ?? item.reason}</span>
+                  </li>
+                )
+              })}
             </ul>
           </div>
         )}
@@ -222,11 +246,20 @@ export function ImportReportDialog({ report, opened = false, onClose, onMakeSoli
 
         {/* The importers' notes (a damaged section the reader skipped, a
             mesh that came in as separate pieces) are for the curious, so
-            they start folded away; each line carries its own context. */}
-        {warnings.length > 0 && (
+            they start folded away; each line carries its own context. The kernel's
+            own sentence for each left-out part is listed here too, so it
+            does not depend on a hover. */}
+        {(warnings.length > 0 || skipped.length > 0) && (
           <details style={SECTION_STYLE} data-import-details>
-            <summary style={{ ...SECTION_LABEL_STYLE, cursor: 'pointer' }}>{REPORT.details(warnings.length)}</summary>
+            <summary style={{ ...SECTION_LABEL_STYLE, cursor: 'pointer' }}>{REPORT.details(skipped.length + warnings.length)}</summary>
             <ul style={LIST_STYLE}>
+              {skipped.map((item, i) => (
+                <li key={`skipped-${i}`}>
+                  <strong style={{ color: 'var(--text-primary)' }}>{item.name}</strong>
+                  {' — '}
+                  <span>{item.reason}</span>
+                </li>
+              ))}
               {warnings.map((warning, i) => (
                 <li key={i}>{warning}</li>
               ))}

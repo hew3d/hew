@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8d40c80ef756eca5ad7382c81589c1d1fef33e0bacbf9b8c8bb4035b5c18307c # shrinks to arms_a = [1, 1, 1, 1], arms_b = [1, 3, 1, 1], extra_a = [(1, -1)], extra_b = [(1, 3)], ca = (0, 2), cb = (0, -2), flip_a = false, flip_b = false, frame = 0
+cc 8b078434bb23f54c2cff48c4b588cc2d7b8d0b469ed1d371505e1884a77f6a00 # shrinks to arms_a = [2, 1, 1, 1], arms_b = [1, 1, 3, 1], extra_a = [(-1, -1)], extra_b = [], ca = (0, 1), cb = (2, 0), flip_a = false, flip_b = false, frame = 0
+cc 857f8f4b17d600a1aebce66c39c682e6178d725c37b5192680ebd0c78f9deb9a # shrinks to pa = [(-3, -1), (1, 1), (-3, -3)], pb = [(0, 1), (-1, 0), (2, 1), (0, 0)], flip_a = false, flip_b = false

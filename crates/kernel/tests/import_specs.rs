@@ -1431,3 +1431,85 @@ fn ingest_counts_drawings_within_the_bound() {
     assert_eq!(doc.expanded_total(), 1 << 19);
     Document::load(&doc.save()).expect("and it reopens");
 }
+
+// ─────────────────────────────────────── very deep nesting ───────────────────
+
+/// A chain of `depth` nested groups, each the only child of the one above,
+/// with a box in the top group, one in the middle and one in the deepest.
+/// Built from the inside out, with no recursion of its own.
+fn group_chain(depth: usize) -> ImportNode {
+    let marks = [0, depth / 2, depth - 1];
+    let mut node: Option<ImportNode> = None;
+    for level in (0..depth).rev() {
+        let mut children = Vec::new();
+        if marks.contains(&level) {
+            children.push(ImportNode::Mesh(box_recipe(&format!("box{level}"))));
+        }
+        children.extend(node.take());
+        node = Some(ImportNode::Group {
+            name: format!("g{level}"),
+            children,
+            tags: Vec::new(),
+            hidden: false,
+            key: None,
+            locked: false,
+        });
+    }
+    node.expect("depth is at least one")
+}
+
+fn deep_world_groups(depth: usize) {
+    let mut doc = Document::new();
+    let (report, _) = doc
+        .ingest(empty_scene(vec![group_chain(depth)]), vec![])
+        .unwrap();
+    assert_eq!(report.objects_created, 3, "depth {depth}: objects");
+    assert_eq!(doc.group_ids().len(), depth, "depth {depth}: groups");
+    assert_eq!(doc.visible_object_ids().len(), 3);
+}
+
+fn deep_definition_groups(depth: usize) {
+    let mut scene = empty_scene(vec![ImportNode::Instance {
+        def: 0,
+        pose: Transform::IDENTITY,
+        name: None,
+        tags: Vec::new(),
+        hidden: false,
+        key: None,
+        material: None,
+    }]);
+    scene.defs = vec![DefRecipe {
+        name: Some("Deep".into()),
+        children: vec![group_chain(depth)],
+        locked: false,
+    }];
+    let mut doc = Document::new();
+    let (report, _) = doc.ingest(scene, vec![]).unwrap();
+    assert_eq!(report.objects_created, 3, "depth {depth}: objects");
+    assert!(report.defs[0].is_some(), "depth {depth}: definition built");
+}
+
+#[test]
+fn ingest_nests_world_groups_200_levels() {
+    deep_world_groups(200);
+}
+#[test]
+fn ingest_nests_world_groups_5000_levels() {
+    deep_world_groups(5_000);
+}
+#[test]
+fn ingest_nests_world_groups_100000_levels() {
+    deep_world_groups(100_000);
+}
+#[test]
+fn ingest_nests_definition_groups_200_levels() {
+    deep_definition_groups(200);
+}
+#[test]
+fn ingest_nests_definition_groups_5000_levels() {
+    deep_definition_groups(5_000);
+}
+#[test]
+fn ingest_nests_definition_groups_100000_levels() {
+    deep_definition_groups(100_000);
+}

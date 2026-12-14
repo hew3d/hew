@@ -2755,8 +2755,27 @@ impl Registry {
                     "newer_data": {
                         "description": "present only when the file holds data from a newer Hew than this build understands (see hew.query.scene); an ordinary file's reply has no such key",
                         "allOf": [newer_data_schema()]
+                    },
+                    "load_notes": {
+                        "type": "object",
+                        "description": "what the load changed to open the file; always present, both counts 0 for a clean file and for a file saved after such a load",
+                        "properties": {
+                            "groups_untangled": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "group member entries removed because groups were nested inside themselves; each such group moved to the top level"
+                            },
+                            "items_in_two_groups": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "items (objects, groups, instances) listed in two groups at once, or twice in one, that were kept in one group only"
+                            }
+                        },
+                        "required": ["groups_untangled", "items_in_two_groups"],
+                        "additionalProperties": false
                     }
-                }
+                },
+                "required": ["load_notes"]
             });
             cmd.refusals = vec![
                 "host_capability_missing",

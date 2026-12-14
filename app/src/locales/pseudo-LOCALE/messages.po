@@ -421,6 +421,10 @@ msgid "{eventCount, plural, one {# event recorded} other {# events recorded}}"
 msgstr ""
 
 #: src/health/healthCopy.ts
+msgid "{faces, plural, one {# face wasn’t flat, so Hew split it into flat pieces. Its corners didn’t move.} other {# faces weren’t flat, so Hew split them into flat pieces. Their corners didn’t move.}}"
+msgstr ""
+
+#: src/health/healthCopy.ts
 msgid "{failed, plural, one {# couldn't be cleaned; see the list.} other {# couldn't be cleaned; see the list.}}"
 msgstr ""
 
@@ -662,6 +666,10 @@ msgstr ""
 msgid "{n, plural, one {# gap will stay open.} other {# gaps will stay open.}}"
 msgstr ""
 
+#: src/newer/loadNotes.ts
+msgid "{n, plural, one {# group was nested inside itself, so Hew moved it to the top level. Nothing was deleted.} other {# groups were nested inside themselves, so Hew moved them to the top level. Nothing was deleted.}}"
+msgstr ""
+
 #: src/panels/selectionCounts.ts
 msgid "{n, plural, one {# group} other {# groups}}"
 msgstr ""
@@ -676,6 +684,14 @@ msgstr ""
 
 #: src/library/sourceModel.ts
 msgid "{n, plural, one {# item has a newer version at its source.} other {# items have newer versions at their sources.}}"
+msgstr ""
+
+#: src/newer/loadNotes.ts
+#~ msgid "{n, plural, one {# item was in two groups at once, so Hew kept it in one of them. Nothing was deleted.} other {# items were in two groups at once, so Hew kept each in one of them. Nothing was deleted.}}"
+#~ msgstr ""
+
+#: src/newer/loadNotes.ts
+msgid "{n, plural, one {# item was listed more than once in the file’s groups, so Hew kept it in one place. Nothing was deleted.} other {# items were listed more than once in the file’s groups, so Hew kept each in one place. Nothing was deleted.}}"
 msgstr ""
 
 #: src/panels/LibraryDialog.tsx
@@ -3901,6 +3917,7 @@ msgid "discard changes"
 msgstr ""
 
 #: src/panels/NewerDataBar.tsx
+#: src/panels/OpenNoticeBar.tsx
 #: src/panels/SkpLossNotice.tsx
 #: src/viewport/Viewport.tsx
 msgid "Dismiss"
@@ -4583,6 +4600,10 @@ msgstr ""
 
 #: src/panels/SaveFormatDialog.tsx
 msgid "File format"
+msgstr ""
+
+#: src/panels/OpenNoticeBar.tsx
+msgid "File notice"
 msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
@@ -5364,6 +5385,10 @@ msgstr ""
 msgid "Hew couldn't complete that ({code}: {rawMsg}). If this keeps happening, use Report Bug."
 msgstr ""
 
+#: src/kernelErrors.ts
+msgid "Hew couldn't finish that drawing on the face, and nothing was changed. If this keeps happening, use Report Bug."
+msgstr ""
+
 #: src/tools/FollowMeTool.ts
 msgid "Hew couldn't join the sweep to the solid where they meet — left as a separate object."
 msgstr ""
@@ -5502,6 +5527,10 @@ msgstr ""
 
 #: src/panels/ImportReportDialog.tsx
 msgid "Hew won’t save over the original file. Save will ask where to put this document."
+msgstr ""
+
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew won’t save over the original file. Use Save a copy to keep this document."
 msgstr ""
 
 #: src/App.tsx
@@ -6126,6 +6155,10 @@ msgstr ""
 
 #: src/panels/library/SourceBrowser.tsx
 msgid "Items in {headName}"
+msgstr ""
+
+#: src/health/healthCopy.ts
+msgid "Its faces don’t close up into a solid."
 msgstr ""
 
 #: src/palette/registry.ts
@@ -7914,6 +7947,14 @@ msgstr ""
 msgid "One object's placement is scaled down to nothing, so the operation can't run."
 msgstr ""
 
+#: src/health/healthCopy.ts
+msgid "One of its faces is too complex to split into flat pieces."
+msgstr ""
+
+#: src/health/healthCopy.ts
+msgid "One of its faces isn’t flat."
+msgstr ""
+
 #: src/kernelErrorCopy/removeDegenerateFaces.ts
 msgid "One of these objects has a face that isn't flat enough to combine."
 msgstr ""
@@ -8094,6 +8135,10 @@ msgstr ""
 #: src/palette/registry.ts
 msgid "Open Hew Settings."
 msgstr ""
+
+#: src/panels/OpenNoticeBar.tsx
+#~ msgid "Open notice"
+#~ msgstr ""
 
 #: src/shop/ScanSheet.tsx
 msgid "Open on {foreignHost}"

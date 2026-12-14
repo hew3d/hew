@@ -27,6 +27,7 @@
  */
 
 import type { Scene } from '../wasm/loader'
+import type { SkipCode } from '../io/fileHost'
 import type { PrintHost, PrintSetup } from '../print/printHost'
 import type { PrintPageModel } from '../print/PrintDocument'
 import type { PrintPlan } from '../print/printJob'
@@ -174,7 +175,7 @@ export interface StlImportReportJs {
   objects_created: number
   watertight: number
   leaky: number
-  skipped: { name: string; reason: string }[]
+  skipped: { name: string; reason: string; code?: SkipCode }[]
   textures_missing: string[]
   warnings: string[]
 }
