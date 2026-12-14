@@ -27,7 +27,6 @@ import { useBusyReason } from './busyReason'
 import { toolLabel, toolSpec, type ToolName } from '../tools/toolRegistry'
 import { DRAW_MENU, TOOLS_MENU, type MenuEntry } from './toolsMenuModel'
 import { isPreviewAction, isPreviewTool, previewBuild } from '../preview'
-import { UpdateDot } from '../preview/loaderRoots'
 import { PreviewMark } from '../preview/PreviewMark'
 import { PREVIEW_TAG } from '../preview/copy'
 import { BAKE_SMOOTH_ACTION, SMOOTH_LEVEL_ACTIONS, SOFTEN_EDGES_ACTION, actionOffered } from '../curveActions'
@@ -176,6 +175,9 @@ export interface MenuBarProps {
   onToggleDebugLog?: () => void
   /** Toggle the Library browser dialog (Window ▸ Library, ⇧⌘L). */
   onToggleLibrary?: () => void
+  /** A Preview feature's item in the Window menu, under Library; absent in
+   *  every build and window that offers none. */
+  previewWindowItem?: { label: string; onSelect: () => void }
   /** Whether the world axes are shown (View ▸ Axes). */
   showAxes?: boolean
   /** Whether the ground grid is shown (View ▸ Grid). */
@@ -332,8 +334,6 @@ export interface MenuBarProps {
    *  Settings through its native app menu instead (this bar renders nothing
    *  there). */
   onOpenSettings?: () => void
-  /** A dot on the gear button. */
-  settingsMark?: boolean
   /** Assemble and write a "Report Bug" bundle (Help → Report Bug…). */
   onReportBug?: () => void
   /** Open Help → Sent Reports… (docs/design/follow-a-report.md §2.2). */
@@ -662,7 +662,7 @@ function MenuTrigger({
 /** Gear button at the far right of the bar — opens the Settings surface
  *  (the Fluent settings page on Windows), per the modern convention of a
  *  settings gear on the menu bar's trailing edge. */
-function GearButton({ onClick, shortcutHint, marked }: { onClick: () => void; shortcutHint: string | undefined; marked: boolean }) {
+function GearButton({ onClick, shortcutHint }: { onClick: () => void; shortcutHint: string | undefined }) {
   const { t } = useLingui()
   const [hovered, setHovered] = useState(false)
   return (
@@ -684,10 +684,8 @@ function GearButton({ onClick, shortcutHint, marked }: { onClick: () => void; sh
         cursor: 'pointer',
         padding: 0,
         flexShrink: 0,
-        ...(marked ? { position: 'relative' as const } : {}),
       }}
     >
-      {marked && UpdateDot !== null && <UpdateDot style={{ position: 'absolute', top: '4px', insetInlineEnd: '6px' }} />}
       <svg
         width="15"
         height="15"
@@ -983,6 +981,7 @@ export function MenuBar({
   onToggleObjectInfo,
   onToggleDebugLog,
   onToggleLibrary,
+  previewWindowItem,
   showAxes = true,
   showGrid = true,
   showGuides = true,
@@ -1023,7 +1022,6 @@ export function MenuBar({
   flyChecked,
   onToggleFly,
   onOpenSettings,
-  settingsMark = false,
   onReportBug,
   onSentReports,
   sentReportsNew = 0,
@@ -1176,7 +1174,7 @@ export function MenuBar({
   }
 
   const hasWindowList = windowList !== undefined && windowList.length > 0
-  const hasOwnWindowItems = onToggleLibrary !== undefined || hasWindowList
+  const hasOwnWindowItems = onToggleLibrary !== undefined || previewWindowItem !== undefined || hasWindowList
 
   // Under Tauri the OS owns the menus AND the title bar shows the document
   // title (App.tsx calls the Tauri window setTitle) — so there is nothing
@@ -1909,9 +1907,12 @@ export function MenuBar({
                   onClick={withClose(() => onToggleLibrary())}
                 />
               )}
+              {previewWindowItem !== undefined && (
+                <MenuItem label={previewWindowItem.label} onClick={withClose(() => previewWindowItem.onSelect())} />
+              )}
               {windowList !== undefined && windowList.length > 0 && (
                 <>
-                  {onToggleLibrary !== undefined && <div style={SEPARATOR_STYLE} />}
+                  {(onToggleLibrary !== undefined || previewWindowItem !== undefined) && <div style={SEPARATOR_STYLE} />}
                   {windowList.map((w) => (
                     <CheckMenuItem
                       key={w.label}
@@ -2046,7 +2047,7 @@ export function MenuBar({
       {/* Settings gear on the trailing edge — the modern menu-bar convention
           for reaching Settings (macOS reaches it via the app menu). */}
       {onOpenSettings !== undefined && (
-        <GearButton onClick={onOpenSettings} shortcutHint={sc('open-settings')} marked={settingsMark} />
+        <GearButton onClick={onOpenSettings} shortcutHint={sc('open-settings')} />
       )}
     </div>
   )

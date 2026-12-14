@@ -50,6 +50,7 @@ beforeAll(async () => {
 }, 60_000)
 
 const bridge: LiveBridgeDeps = { getScene: () => null, getViewportApi: () => null, reconcile: vi.fn() }
+// Shop Mode has no Library Plugins side: plugins are managed in its Settings.
 const NOTICE = 'Alpha 1.2.0 is available. Update in Settings > Plugins.'
 
 function updating(): IndexView {

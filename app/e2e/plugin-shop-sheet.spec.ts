@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
-import { bootWithPlugins, closeSettings, installPackage, observe } from './helpers/pluginRealm'
+import { bootWithPlugins, closeLibrary, installPackage, observe } from './helpers/pluginRealm'
 import {
   PART_NAMES,
   PLUGIN_ID,
@@ -52,7 +52,7 @@ async function prepare(page: Page, store: FileStore, names: string[] = PART_NAME
   await page.setViewportSize({ width: 1280, height: 800 })
   await bootWithPlugins(page)
   await installPackage(page, partLabelsPackage())
-  await closeSettings(page)
+  await closeLibrary(page)
   await makeNamedParts(page, names)
   await saveAsViaMenu(page, 'Cabinet.hew')
   expect(store.saved).toContain('Cabinet.hew')

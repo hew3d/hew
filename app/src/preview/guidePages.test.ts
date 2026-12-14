@@ -69,6 +69,7 @@ export const AMBIGUOUS: RegExp[] = [
   // "plugin" alone is an ordinary word here (the license exception, the
   // roadmap); what is held back is loading one inside Hew.
   /Settings ▸ Plugins/,
+  /Library ▸ Plugins/,
   /Preview ▸ Plugins/,
   /\binstall(s|ed|ing)? (a|the|your) plugin\b/i,
 ]

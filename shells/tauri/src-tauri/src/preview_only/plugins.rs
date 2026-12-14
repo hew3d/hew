@@ -1,7 +1,7 @@
 //! The desktop's plugin commands (docs/agents/PLUGINS.md "Installing"):
-//! the Tauri commands Settings ▸ Plugins calls to pick, stage, confirm,
-//! list, change and remove installed plugins, and the four a running
-//! plugin's host calls to keep the plugin's saved data
+//! the Tauri commands plugin management (the Library window and Settings)
+//! calls to pick, stage, confirm, list, change and remove installed
+//! plugins, and the four a running plugin's host calls to keep the plugin's saved data
 //! (`plugins/<id>/storage.json`). The store itself is `plugin_host::store`;
 //! this file decides who may call it and with what.
 //!
@@ -9,9 +9,15 @@
 //! other people's code, so every argument from the page is treated as
 //! hostile:
 //!
-//! - Every command first checks the calling window's label (`main`,
-//!   `main-<n>` or `settings`), which Tauri supplies, not the page. The
-//!   Library window and any future plugin window are refused.
+//! - Every command first checks the calling window's label, which Tauri
+//!   supplies, not the page. Document windows (`main`, `main-<n>`) and
+//!   Settings may call every command ([`window_allowed`]). The Library
+//!   window may call only the ones that manage plugins
+//!   ([`manage_allowed`]): a running plugin's saved data, files the person
+//!   saves or opens, the clipboard, PDFs and host presence are refused to
+//!   it, except that it may read the one saved value naming a plugin's
+//!   chosen language ([`storage_get`]). Any other window, a future plugin
+//!   window included, is refused everything.
 //! - Every plugin id is checked against the plugin id grammar before it is
 //!   used for anything, the store folder included.
 //! - A package or folder is staged only from a path the user picked in this
@@ -450,9 +456,9 @@ pub(super) fn running_version() -> &'static plugin_host::semver::Version {
     })
 }
 
-/// Whether a window may manage plugins: a document window (`main`,
-/// `main-<n>`) or Settings. Everything else is refused, the Library window
-/// and any window a plugin may one day get included.
+/// Whether a window may call every plugin command: a document window
+/// (`main`, `main-<n>`) or Settings. The Library window is not one of them;
+/// [`manage_allowed`] admits it to plugin management only.
 pub fn window_allowed(label: &str) -> bool {
     label == "main"
         || label == "settings"
@@ -461,15 +467,34 @@ pub fn window_allowed(label: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-pub(crate) fn check_window(label: &str) -> Result<(), String> {
-    if window_allowed(label) {
+/// Whether a window may manage plugins: the windows [`window_allowed`]
+/// admits and the Library window.
+pub fn manage_allowed(label: &str) -> bool {
+    window_allowed(label) || label == "library"
+}
+
+fn admit(allowed: bool) -> Result<(), String> {
+    if allowed {
         Ok(())
     } else {
         Err(refusal(
             "window_not_allowed",
-            "Plugins can be managed only from a model window or Settings.",
+            "Plugins can be managed only from a model window, Settings or the Library.",
         ))
     }
+}
+
+/// The check of the commands that serve a running plugin and its host.
+pub(crate) fn check_window(label: &str) -> Result<(), String> {
+    admit(window_allowed(label))
+}
+
+/// The check of the commands plugin management calls: listing, picking,
+/// staging and confirming an install, changing and removing a plugin,
+/// developer mode, the plugin list, and reading a plugin's files, console
+/// and activity.
+pub(crate) fn check_manage_window(label: &str) -> Result<(), String> {
+    admit(manage_allowed(label))
 }
 
 pub(crate) fn check_id(id: &str) -> Result<(), String> {
@@ -1229,7 +1254,7 @@ fn sweep_store(state: &PluginState, dir: &PluginDir) {
 /// rows are read, so a folder edited while Hew was closed is already
 /// marked in what this answers.
 pub fn list(label: &str, state: &PluginState, ui: &dyn Ui) -> Result<Vec<Listed>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     let dir = state.dir()?;
     sweep_store(state, dir);
     arm_watch(state, ui);
@@ -1336,7 +1361,7 @@ pub fn stage_file(
     path: &str,
     now_ms: u64,
 ) -> Result<PendingView, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     let path = take_pick(state, path, PickKind::Package)?;
     let is_package = path
         .extension()
@@ -1415,7 +1440,7 @@ fn stage_dir_inner(
     path: &str,
     now_ms: u64,
 ) -> Result<(PendingView, Option<String>), String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     state.dir()?;
     let epoch = state.dev_epoch.load(Ordering::Acquire);
     require_dev(state)?;
@@ -1461,7 +1486,7 @@ pub fn commit(
     ui: &dyn Ui,
     now_ms: u64,
 ) -> Result<Option<Installed>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     let _flow = RequestFlowEnd { state, token };
     // Claimed before the pending install is taken, so a refusal here leaves
     // it waiting.
@@ -1551,7 +1576,7 @@ pub fn commit(
 
 /// `plugin_dev_mode`: whether developer mode is on.
 pub fn dev_mode(label: &str, state: &PluginState, ui: &dyn Ui) -> Result<bool, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     state.dir()?;
     arm_watch(state, ui);
     Ok(state.dev() == DevMode::On)
@@ -1575,7 +1600,7 @@ pub fn set_dev_mode(
     on: bool,
     ui: &dyn Ui,
 ) -> Result<bool, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     state.dir()?;
     if !on {
         state.dev_mode.store(false, Ordering::Release);
@@ -1634,7 +1659,7 @@ pub fn review(
     id: &str,
     now_ms: u64,
 ) -> Result<PendingView, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     let epoch = state.dev_epoch.load(Ordering::Acquire);
@@ -2038,7 +2063,7 @@ pub fn dev_request(
     state: &PluginState,
     now_ms: u64,
 ) -> Result<Option<DevRequested>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     state.dir()?;
     if state.dev() == DevMode::Off {
         return Ok(None);
@@ -2064,7 +2089,7 @@ pub fn dismiss_request(
     now_ms: u64,
     ui: &dyn Ui,
 ) -> Result<(), String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_request_token(id)?;
     state.dir()?;
     let mut slot = lock(&state.dev_request);
@@ -2270,7 +2295,7 @@ pub fn pick_dir(
     now_ms: u64,
     show: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
 ) -> Result<Option<String>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     state.dir()?;
     require_dev(state)?;
     let _asking = begin_asking(state)?;
@@ -2296,7 +2321,7 @@ pub fn pick_package(
     state: &PluginState,
     show: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<Option<String>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     state.dir()?;
     let _asking = begin_asking(state)?;
     let Some(path) = show() else {
@@ -2353,7 +2378,9 @@ pub fn set_grant_cancellable(
     request_token: Option<&str>,
     ui: &dyn Ui,
 ) -> Result<Installed, String> {
-    check_window(label)?;
+    // The Library is admitted to the grant but not to `cancel_confirm`: it
+    // sends no token, so one from it is left as is, only uncancellable.
+    check_manage_window(label)?;
     if let Some(token) = request_token {
         check_request_token(token)?;
     }
@@ -2471,7 +2498,7 @@ pub fn set_enabled(
     enabled: bool,
     ui: &dyn Ui,
 ) -> Result<Vec<String>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     if !enabled {
@@ -2551,7 +2578,7 @@ fn plugin_changed() -> String {
 /// (not installed, still required by enabled plugins) come before the
 /// question. A plugin whose record cannot be read is named by its id.
 pub fn uninstall(label: &str, state: &PluginState, id: &str, ui: &dyn Ui) -> Result<(), String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     let shown = {
@@ -2615,7 +2642,7 @@ pub fn rollback(
     id: &str,
     ui: &dyn Ui,
 ) -> Result<Installed, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     let shown = {
@@ -2693,7 +2720,7 @@ pub fn read_file_capped(
     rel: &str,
     max_bytes: Option<u32>,
 ) -> Result<Vec<u8>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     plugin_host::normalize_path(rel).map_err(install_error)?;
@@ -2741,6 +2768,12 @@ fn read_checked(
     Ok(bytes)
 }
 
+/// The one saved value the Library window may read: the plugin's chosen
+/// language, so its names there match the other windows. It is
+/// `LANG_OVERRIDE_KEY` in `app/src/plugins/langEnv.ts` and `LANG_KEY` in
+/// `app/src/plugins/hostCore.ts`.
+const LANGUAGE_KEY: &str = "hew.i18n.locale";
+
 /// `plugin_storage_get`: the value plugin `id` saved under `key`, if any.
 pub fn storage_get(
     label: &str,
@@ -2748,7 +2781,7 @@ pub fn storage_get(
     id: &str,
     key: &str,
 ) -> Result<Option<String>, String> {
-    check_window(label)?;
+    admit(window_allowed(label) || (label == "library" && key == LANGUAGE_KEY))?;
     check_id(id)?;
     let dir = state.dir()?;
     let _store = state.store_lock();
@@ -2985,7 +3018,7 @@ pub async fn plugin_list(window: tauri::WebviewWindow) -> Result<Vec<serde_json:
 #[tauri::command]
 pub async fn plugin_pick_package(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    check_window(window.label())?;
+    check_manage_window(window.label())?;
     let dialog = window
         .dialog()
         .file()
@@ -3011,7 +3044,7 @@ pub async fn plugin_pick_dir(
     use_request: Option<String>,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    check_window(window.label())?;
+    check_manage_window(window.label())?;
     let dialog = window
         .dialog()
         .file()
@@ -3541,8 +3574,52 @@ mod tests {
         }
     }
 
+    /// The management predicate: everything [`window_allowed`] admits, and
+    /// the Library window, and nothing else.
     #[test]
-    fn every_command_refuses_another_window_first() {
+    fn plugins_are_managed_from_document_windows_settings_and_the_library() {
+        for ok in ["main", "main-2", "main-17", "settings", "library"] {
+            assert!(manage_allowed(ok), "{ok}");
+        }
+        for refused in UNLISTED {
+            assert!(!manage_allowed(refused), "{refused:?}");
+            assert!(!window_allowed(refused), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn the_window_refusal_names_the_three_places() {
+        assert_eq!(
+            check_window("library").unwrap_err(),
+            "window_not_allowed: Plugins can be managed only from a model window, \
+             Settings or the Library."
+        );
+        let state = PluginState::new(None);
+        assert_eq!(
+            list("plugin-x", &state, &Stub::answering(true)).unwrap_err(),
+            "window_not_allowed: Plugins can be managed only from a model window, \
+             Settings or the Library."
+        );
+    }
+
+    /// Labels no plugin command of any family admits.
+    const UNLISTED: [&str; 11] = [
+        "plugin-x",
+        "",
+        "update",
+        "main-",
+        "main-x",
+        "mainx",
+        "Main",
+        "settings-2",
+        "Library",
+        "library-2",
+        "library ",
+    ];
+
+    #[test]
+    fn every_command_refuses_an_unlisted_window_first() {
+        use crate::preview_only::plugin_data as pd;
         let (temp, state) = setup("label");
         let ui = Stub::answering(true);
         let src = folder(
@@ -3558,24 +3635,52 @@ mod tests {
         let file = record_pick(&state, &pkg, PickKind::Package).unwrap();
         let dir_pick = record_pick(&state, &src, PickKind::Folder).unwrap();
         let id = "com.example.a";
-        for label in ["library", "plugin-x", ""] {
+        let doc = "0123456789abcdef0123456789abcdef";
+        for label in UNLISTED {
             let results: Vec<Result<(), String>> = vec![
-                list(label, &state, &Stub::answering(true)).map(drop),
+                // Management.
+                list(label, &state, &ui).map(drop),
+                list_rows(label, &state, &ui).map(drop),
+                pick_package(label, &state, || panic!("no picker")).map(drop),
+                pick_dir(label, &state, None, NOW, |_| panic!("no picker")).map(drop),
                 stage_file(label, &state, &file, NOW).map(drop),
                 stage_dir(label, &state, &dir_pick, NOW).map(drop),
+                stage_dir_for_request(label, &state, &dir_pick, NOW, &ui).map(drop),
                 commit(label, &state, "t", true, &ui, NOW).map(drop),
                 set_enabled(label, &state, id, true, &ui).map(drop),
                 set_grant(label, &state, id, &[], &[], &ui).map(drop),
                 uninstall(label, &state, id, &ui),
                 rollback(label, &state, id, &ui).map(drop),
+                dev_mode(label, &state, &ui).map(drop),
+                set_dev_mode(label, &state, true, &ui).map(drop),
+                review(label, &state, id, NOW).map(drop),
+                dev_request(label, &state, NOW).map(drop),
+                dismiss_request(label, &state, doc, NOW, &ui),
                 read_file(label, &state, id, "main.js").map(drop),
+                read_file_capped(label, &state, id, "main.js", None).map(drop),
+                pd::console_read(label, &state, id, None).map(drop),
+                pd::activity_read(label, &state, id).map(drop),
+                // Everything else.
                 storage_get(label, &state, id, "k").map(drop),
                 storage_set(label, &state, id, "k", "v", &ui),
                 storage_delete(label, &state, id, "k", &ui),
                 storage_list(label, &state, id).map(drop),
+                pd::doc_storage_get(label, &state, id, doc, "k").map(drop),
+                pd::doc_storage_set(label, &state, id, doc, "k", "v", &ui),
+                pd::doc_storage_delete(label, &state, id, doc, "k", &ui),
+                pd::doc_storage_list(label, &state, id, doc).map(drop),
+                pd::report_state(label, &state, id, "running", None, 1, &ui),
+                pd::console_append(label, &state, id, &[], NOW, &ui).map(drop),
+                host_present(label, &state, true, &ui),
+                cancel_confirm(label, &state, doc),
             ];
-            for r in results {
-                assert_eq!(refusal_name(&r.unwrap_err()), "window_not_allowed");
+            for (at, r) in results.into_iter().enumerate() {
+                let e = r.expect_err("refused");
+                assert_eq!(
+                    refusal_name(&e),
+                    "window_not_allowed",
+                    "{label:?} #{at}: {e}"
+                );
             }
         }
         assert_eq!(ui.asked(), 0);
@@ -3585,6 +3690,388 @@ mod tests {
         stage_file("settings", &state, &file, NOW).expect("the pick is still there");
         stage_dir("main-2", &state, &dir_pick, NOW).expect("the pick is still there");
         assert!(!temp.0.join("store").join(id).exists());
+    }
+
+    /// The Library window manages plugins and nothing more: a running
+    /// plugin's saved data, console lines and host presence stay refused.
+    #[test]
+    fn the_library_window_is_refused_what_is_not_management() {
+        use crate::preview_only::plugin_data as pd;
+        let (temp, state) = setup("library-refused");
+        let id = "com.example.a";
+        install(&state, &temp.0, id, "1.0.0", &[], &[]);
+        let ui = Stub::answering(true);
+        storage_set("main", &state, id, "k", "v", &ui).unwrap();
+        let ui = Stub::answering(true);
+        let doc = "0123456789abcdef0123456789abcdef";
+        let results: [(&str, Result<(), String>); 11] = [
+            (
+                "storage_get",
+                storage_get("library", &state, id, "k").map(drop),
+            ),
+            (
+                "storage_set",
+                storage_set("library", &state, id, "k", "w", &ui),
+            ),
+            (
+                "storage_delete",
+                storage_delete("library", &state, id, "k", &ui),
+            ),
+            (
+                "storage_list",
+                storage_list("library", &state, id).map(drop),
+            ),
+            (
+                "doc_storage_get",
+                pd::doc_storage_get("library", &state, id, doc, "k").map(drop),
+            ),
+            (
+                "doc_storage_set",
+                pd::doc_storage_set("library", &state, id, doc, "k", "v", &ui),
+            ),
+            (
+                "doc_storage_delete",
+                pd::doc_storage_delete("library", &state, id, doc, "k", &ui),
+            ),
+            (
+                "doc_storage_list",
+                pd::doc_storage_list("library", &state, id, doc).map(drop),
+            ),
+            (
+                "report_state",
+                pd::report_state("library", &state, id, "running", None, 1, &ui),
+            ),
+            (
+                "console_append",
+                pd::console_append("library", &state, id, &[], NOW, &ui).map(drop),
+            ),
+            ("host_present", host_present("library", &state, true, &ui)),
+        ];
+        for (name, r) in results {
+            let e = r.expect_err(name);
+            assert_eq!(refusal_name(&e), "window_not_allowed", "{name}: {e}");
+        }
+        assert!(ui.stored.borrow().is_empty());
+        assert_eq!(
+            storage_get("main", &state, id, "k").unwrap().as_deref(),
+            Some("v")
+        );
+        assert!(!lock(&state.hosts).contains("library"));
+    }
+
+    /// The one saved value the Library window may read: a plugin's chosen
+    /// language, for the names it shows.
+    const LOCALE_KEY: &str = "hew.i18n.locale";
+
+    #[test]
+    fn the_library_may_read_a_plugins_language() {
+        let (temp, state) = setup("library-locale");
+        let ui = Stub::answering(true);
+        for (id, locale) in [("com.example.a", "fr"), ("com.example.b", "de")] {
+            install(&state, &temp.0, id, "1.0.0", &[], &[]);
+            storage_set("main", &state, id, LOCALE_KEY, locale, &ui).unwrap();
+            assert_eq!(
+                storage_get("library", &state, id, LOCALE_KEY),
+                Ok(Some(locale.to_string())),
+                "{id}"
+            );
+        }
+        // An installed plugin with no saved language.
+        install(&state, &temp.0, "com.example.c", "1.0.0", &[], &[]);
+        assert_eq!(
+            storage_get("library", &state, "com.example.c", LOCALE_KEY),
+            Ok(None)
+        );
+        // The id is still checked.
+        let e = storage_get("library", &state, "../x", LOCALE_KEY).unwrap_err();
+        assert_eq!(refusal_name(&e), "invalid_plugin_id", "{e}");
+    }
+
+    #[test]
+    fn the_library_is_refused_every_other_storage_key_first() {
+        // No store folder and a bad id: a window check that came after
+        // either would answer with another refusal.
+        let state = PluginState::new(None);
+        for key in [
+            "",
+            "k",
+            "hew.i18n",
+            "hew.i18n.",
+            "hew.i18n.locale.x",
+            "hew.i18n.locale ",
+            " hew.i18n.locale",
+            "hew.i18n.locale\0",
+            "Hew.i18n.locale",
+            "hew.i18n.Locale",
+        ] {
+            for id in ["com.example.a", "../x"] {
+                let e = storage_get("library", &state, id, key).unwrap_err();
+                assert_eq!(refusal_name(&e), "window_not_allowed", "{id} {key:?}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_language_key_opens_nothing_else() {
+        let (temp, state) = setup("locale-only");
+        let id = "com.example.a";
+        install(&state, &temp.0, id, "1.0.0", &[], &[]);
+        storage_set("main", &state, id, LOCALE_KEY, "fr", &Stub::answering(true)).unwrap();
+        let ui = Stub::answering(true);
+        let mut results = vec![
+            storage_set("library", &state, id, LOCALE_KEY, "de", &ui),
+            storage_delete("library", &state, id, LOCALE_KEY, &ui),
+            storage_list("library", &state, id).map(drop),
+        ];
+        for label in UNLISTED {
+            results.push(storage_get(label, &state, id, LOCALE_KEY).map(drop));
+        }
+        for (at, r) in results.into_iter().enumerate() {
+            let e = r.expect_err("refused");
+            assert_eq!(refusal_name(&e), "window_not_allowed", "#{at}: {e}");
+        }
+        assert!(ui.stored.borrow().is_empty());
+        assert_eq!(ui.changed.get(), 0);
+        assert_eq!(
+            storage_get("main", &state, id, LOCALE_KEY),
+            Ok(Some("fr".to_string()))
+        );
+    }
+
+    /// The body of the command `name` in `source`, up to the next command
+    /// or the tests.
+    fn command_body<'a>(source: &'a str, name: &str) -> &'a str {
+        let start = source
+            .find(&format!("pub async fn {name}("))
+            .unwrap_or_else(|| panic!("{name} is not a command"));
+        let rest = &source[start..];
+        let end = ["#[tauri::command]", "#[cfg(test)]"]
+            .iter()
+            .filter_map(|mark| rest.find(mark))
+            .min()
+            .unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    /// The two pickers check the window before they build a dialog, outside
+    /// the functions the other tests call: that check must admit the Library
+    /// window too.
+    #[test]
+    fn the_picker_commands_do_not_refuse_the_library_before_the_dialog() {
+        let source = include_str!("plugins.rs");
+        for name in ["plugin_pick_package", "plugin_pick_dir"] {
+            assert!(
+                !command_body(source, name).contains("check_window("),
+                "{name} still admits document windows and Settings only"
+            );
+        }
+    }
+
+    /// The file, clipboard and PDF commands need a running app; each keeps
+    /// the check that refuses the Library window.
+    #[test]
+    fn the_file_clipboard_and_pdf_commands_keep_the_narrow_check() {
+        let files = include_str!("plugin_files.rs");
+        let pdf = include_str!("plugin_pdf.rs");
+        for (source, name) in [
+            (files, "plugin_pick_save"),
+            (files, "plugin_write_picked"),
+            (files, "plugin_pick_open"),
+            (files, "plugin_clipboard_read"),
+            (files, "plugin_clipboard_write"),
+            (pdf, "plugin_view_pdf"),
+        ] {
+            assert!(
+                command_body(source, name).contains("check_window(window.label())?;"),
+                "{name}"
+            );
+        }
+    }
+
+    // ---- the Library window manages plugins, one test per command ----------
+
+    #[test]
+    fn the_library_may_list() {
+        let (temp, state) = setup("library-list");
+        install(&state, &temp.0, "com.example.a", "1.0.0", &[], &[]);
+        let ui = Stub::answering(true);
+        assert_eq!(list("library", &state, &ui).unwrap().len(), 1);
+        assert_eq!(list_rows("library", &state, &ui).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_library_may_pick_stage_and_commit_a_package() {
+        let (temp, state) = setup("library-package");
+        let id = "com.example.a";
+        let pkg = package(&temp.0, "a.hewplugin", &manifest(id, "1.0.0", &[], &[]));
+        let picked = pick_package("library", &state, || Some(pkg.clone()))
+            .unwrap()
+            .expect("picked");
+        let view = stage_file("library", &state, &picked, NOW).unwrap();
+        let yes = Stub::answering(true);
+        let installed = commit("library", &state, &view.token, true, &yes, NOW)
+            .unwrap()
+            .expect("installed");
+        assert_eq!(installed.id, id);
+        assert_eq!(yes.asked(), 1, "the native confirmation stays");
+    }
+
+    #[test]
+    fn the_library_may_drop_a_staged_install() {
+        let (temp, state) = setup("library-drop");
+        let pkg = package(
+            &temp.0,
+            "a.hewplugin",
+            &manifest("com.example.a", "1.0.0", &[], &[]),
+        );
+        let picked = record_pick(&state, &pkg, PickKind::Package).unwrap();
+        let view = stage_file("library", &state, &picked, NOW).unwrap();
+        let ui = Stub::answering(true);
+        assert_eq!(
+            commit("library", &state, &view.token, false, &ui, NOW),
+            Ok(None)
+        );
+        assert_eq!(ui.asked(), 0);
+    }
+
+    #[test]
+    fn the_library_may_pick_and_stage_a_developer_folder() {
+        let (temp, state) = setup("library-folder");
+        let src = folder(
+            &temp.0,
+            "src",
+            &manifest("com.example.a", "1.0.0", &[], &[]),
+        );
+        let picked = pick_dir("library", &state, None, NOW, |_| Some(src.clone()))
+            .unwrap()
+            .expect("picked");
+        let ui = Stub::answering(true);
+        stage_dir_for_request("library", &state, &picked, NOW, &ui).unwrap();
+        let again = record_pick(&state, &src, PickKind::Folder).unwrap();
+        stage_dir("library", &state, &again, NOW).unwrap();
+    }
+
+    #[test]
+    fn the_library_may_turn_a_plugin_off_on_and_remove_it() {
+        let (temp, state) = setup("library-enable");
+        let id = "com.example.a";
+        install(&state, &temp.0, id, "1.0.0", &[], &[]);
+        let yes = Stub::answering(true);
+        set_enabled("library", &state, id, false, &yes).unwrap();
+        set_enabled("library", &state, id, true, &yes).unwrap();
+        uninstall("library", &state, id, &yes).unwrap();
+        assert!(installed_ids(&state).is_empty());
+    }
+
+    #[test]
+    fn the_library_may_roll_back() {
+        let (temp, state) = setup("library-rollback");
+        let id = "com.example.r";
+        two_versions(&state, &temp.0, id);
+        let yes = Stub::answering(true);
+        let back = rollback("library", &state, id, &yes).unwrap();
+        assert_eq!(back.version.to_string(), "1.0.0");
+        assert_eq!(yes.asked(), 1, "the native confirmation stays");
+    }
+
+    #[test]
+    fn the_library_may_change_a_grant() {
+        let (_temp, state, id) = narrow_plugin("library-grant");
+        let yes = Stub::answering(true);
+        set_grant(
+            "library",
+            &state,
+            id,
+            &["model.read".into()],
+            &["view".into()],
+            &yes,
+        )
+        .unwrap();
+        assert_eq!(held_optional(&state, id), 1);
+        assert_eq!(yes.asked(), 1, "the native confirmation stays");
+    }
+
+    #[test]
+    fn the_library_may_read_and_change_developer_mode() {
+        let (_temp, state) = setup("library-dev-mode");
+        let yes = Stub::answering(true);
+        assert!(dev_mode("library", &state, &yes).unwrap());
+        assert!(!set_dev_mode("library", &state, false, &yes).unwrap());
+        assert!(set_dev_mode("library", &state, true, &yes).unwrap());
+        assert_eq!(yes.asked(), 1, "turning it on asks natively");
+    }
+
+    #[test]
+    fn the_library_may_review_a_changed_folder() {
+        let (temp, state) = setup("library-review");
+        let src = dev_install(&state, &temp.0);
+        write_manifest(
+            &src,
+            &dev_manifest(
+                DEV,
+                "1.0.0",
+                &["model.read", "view"],
+                &["clipboard"],
+                false,
+                false,
+            ),
+        );
+        folder_changed(&state, DEV, &Stub::answering(true));
+        let view = review("library", &state, DEV, NOW).unwrap();
+        assert!(view.consent.review);
+        let yes = Stub::answering(true);
+        commit("library", &state, &view.token, true, &yes, NOW)
+            .unwrap()
+            .expect("reviewed");
+    }
+
+    #[test]
+    fn the_library_may_see_use_and_dismiss_the_waiting_request() {
+        let (temp, state) = setup("library-request");
+        let ui = Stub::answering(true);
+        host_present("main", &state, true, &ui).unwrap();
+        let open = |_: &str| true;
+        let params = serde_json::json!({ "path": "/home/me/plugin" });
+        let r = bus_dev(&state, &params, NOW, &open).unwrap().unwrap();
+        assert_eq!(
+            dev_request("library", &state, NOW).unwrap(),
+            Some(r.clone())
+        );
+        let src = folder(
+            &temp.0,
+            "src",
+            &manifest("com.example.a", "1.0.0", &[], &[]),
+        );
+        pick_dir("library", &state, Some(&r.id), NOW, |_| Some(src.clone()))
+            .unwrap()
+            .expect("picked");
+        dismiss_request("library", &state, &r.id, NOW, &ui).unwrap();
+        assert_eq!(dev_request("library", &state, NOW).unwrap(), None);
+    }
+
+    #[test]
+    fn the_library_may_read_a_plugins_files() {
+        let (temp, state) = setup("library-read");
+        let id = "com.example.a";
+        install(&state, &temp.0, id, "1.0.0", &[], &[]);
+        assert!(!read_file("library", &state, id, "main.js")
+            .unwrap()
+            .is_empty());
+        assert!(
+            !read_file_capped("library", &state, id, "main.js", Some(1024))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_library_may_read_the_console_and_the_activity() {
+        use crate::preview_only::plugin_data as pd;
+        let (temp, state) = setup("library-console");
+        let id = "com.example.a";
+        install(&state, &temp.0, id, "1.0.0", &[], &[]);
+        pd::console_read("library", &state, id, None).unwrap();
+        pd::activity_read("library", &state, id).unwrap();
     }
 
     #[test]
@@ -5716,7 +6203,7 @@ mod tests {
         assert_eq!(state.dev(), DevMode::Off);
 
         // Another window is refused first.
-        for label in ["library", ""] {
+        for label in ["plugin-x", ""] {
             assert_eq!(
                 refusal_name(&dev_mode(label, &state, &Stub::answering(true)).unwrap_err()),
                 "window_not_allowed"
@@ -6164,7 +6651,7 @@ mod tests {
             .unwrap()
             .is_some());
         assert_eq!(
-            refusal_name(&dismiss_request("library", &state, &r.id, NOW, &ui).unwrap_err()),
+            refusal_name(&dismiss_request("plugin-x", &state, &r.id, NOW, &ui).unwrap_err()),
             "window_not_allowed"
         );
     }
@@ -6198,7 +6685,7 @@ mod tests {
         );
         // Every page check applies.
         assert_eq!(
-            refusal_name(&dev_request("library", &state, NOW).unwrap_err()),
+            refusal_name(&dev_request("plugin-x", &state, NOW).unwrap_err()),
             "window_not_allowed"
         );
         assert_eq!(
@@ -7957,6 +8444,10 @@ mod tests {
         set_enabled("main", &state, id, false, &ui).unwrap();
         let e = pd::bus_reload(&state, &params, 10_000, &|_| true).unwrap_err();
         assert_eq!(e.name, "plugin_turned_off");
+        assert_eq!(
+            e.explanation,
+            "This plugin is turned off. It runs again only when the person turns it on in Library > Plugins."
+        );
         // Turned on again, the same moment's reload is not "too soon".
         set_enabled("main", &state, id, true, &ui).unwrap();
         assert!(pd::bus_reload(&state, &params, 10_000, &|_| true).is_ok());
@@ -8134,14 +8625,11 @@ mod tests {
             &ui,
         )
         .unwrap();
+        let stopped = pd::bus_reload(&state, &params(folder_id), 10_000, &all_open).unwrap_err();
+        assert_eq!(stopped.name, "plugin_stopped");
         assert_eq!(
-            name(pd::bus_reload(
-                &state,
-                &params(folder_id),
-                10_000,
-                &all_open
-            )),
-            "plugin_stopped"
+            stopped.explanation,
+            "This plugin stopped. It starts again only when the person turns it off and on in Library > Plugins."
         );
         // Only open windows count.
         assert!(
@@ -8196,14 +8684,11 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(outcome, FolderOutcome::Marked(_)));
+        let blocked = pd::bus_reload(&state, &params(folder_id), 60_000, &all_open).unwrap_err();
+        assert_eq!(blocked.name, "plugin_blocked");
         assert_eq!(
-            name(pd::bus_reload(
-                &state,
-                &params(folder_id),
-                60_000,
-                &all_open
-            )),
-            "plugin_blocked"
+            blocked.explanation,
+            "This plugin is waiting for the person to review a change in Library > Plugins, so it is not reloaded."
         );
         // Turned off as well as blocked: blocked is named first; turned off
         // alone is plugin_turned_off, and neither spends the reload slot.

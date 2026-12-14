@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { isProductionShape, WALL_SKIP } from './helpers/preview'
-import { bootWithPlugins, closeSettings, installPackage, logLines, observe } from './helpers/pluginRealm'
+import { bootWithPlugins, closeLibrary, installPackage, logLines, observe } from './helpers/pluginRealm'
 import {
   PART_NAMES,
   PLUGIN_NAME,
@@ -44,7 +44,7 @@ async function setUp(page: Page, names: string[] = PART_NAMES, extra: Record<str
   const store = await installFileStore(page)
   await bootWithPlugins(page)
   await installPackage(page, partLabelsPackage(extra))
-  await closeSettings(page)
+  await closeLibrary(page)
   await makeNamedParts(page, names)
   await watchToasts(page)
   return store
@@ -76,8 +76,8 @@ test('steps 1-2: File > Print and Cmd/Ctrl+P and the palette show the two Part L
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
 
-  // The command palette: Control+K, type "Print", then the entry.
-  await page.keyboard.press('ControlOrMeta+k')
+  // The command palette: Mod+/ (its shortcut on every platform), type "Print", then the entry.
+  await page.keyboard.press('ControlOrMeta+/')
   const search = page.getByRole('textbox', { name: 'Search' })
   await expect(search).toBeFocused()
   await search.pressSequentially('Print')
@@ -336,7 +336,7 @@ test('step 20: a new empty document with Labels alone reads "No pages" and "Noth
   await installFileStore(page)
   await bootWithPlugins(page)
   await installPackage(page, partLabelsPackage())
-  await closeSettings(page)
+  await closeLibrary(page)
   await watchToasts(page)
   const dialog = await openPrintFromMenu(page)
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), true)

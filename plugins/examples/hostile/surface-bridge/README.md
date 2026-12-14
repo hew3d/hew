@@ -52,8 +52,9 @@ for the real shells.
 
    (PowerShell: `& .\shells\tauri\src-tauri\target\debug\hew.exe 2> r33-stderr.txt`.)
 
-3. Turn on Settings > Preview > Plugins, then Settings > Plugins > developer
-   mode, then "Developer folder…" and pick this folder
+3. Turn on Settings > Preview > Plugins, then Developer mode in Settings >
+   Plugins. Open Library > Plugins (Window > Plugins), choose Install… >
+   "Developer folder…" and pick this folder
    (`plugins/examples/hostile/surface-bridge`). Allow it. (Or make a package:
    from inside this folder, `zip -0 -r ../surface-bridge.hewplugin .`, and
    install that file.)
@@ -80,7 +81,7 @@ for the real shells.
 
 6. Wait until the line under "Nonce" says PASS or FAIL (about 40 seconds).
    Take a screenshot of the whole table. The same verdict arrives in Hew's
-   plugin log (Settings > Plugins > the plugin > its log) as an error line
+   plugin log (Library > Plugins > the plugin > Details > Console) as an error line
    starting `R33 surface-bridge`, and row W1 as a line starting `R33 W1`.
    On Linux and macOS (WebKit) that verdict line reads only "Script
    error.", because WebKit hides a page script's error text; the table is

@@ -329,7 +329,7 @@ pub fn status_line(p: &Listed) -> String {
             "{label} is not running: Plugins are turned off in Hew. Turn them on in Settings."
         ),
         "unreadable" => format!(
-            "Hew cannot read the record of one plugin ({}). Look at it in Settings > Plugins.",
+            "Hew cannot read the record of one plugin ({}). Look at it in Library > Plugins.",
             p.id
         ),
         _ if !p.enabled => format!("Installed {label}. It is turned off in Hew."),
@@ -353,7 +353,7 @@ fn changes(
         if p.state == "installed" && p.enabled && !*noted {
             *noted = true;
             lines.push(
-                "Hew's list does not say whether a plugin is running; check Settings > Plugins."
+                "Hew's list does not say whether a plugin is running; check Library > Plugins."
                     .to_string(),
             );
         }
@@ -555,6 +555,8 @@ mod tests {
             row("off", "dir", "installed", false),
             row("review", "dir", "needs_review", true),
             row("mode", "dir", "needs_developer_mode", true),
+            { "id": "bad", "name": "bad", "version": null, "source": null,
+              "enabled": false, "state": "unreadable" },
         ] }));
         let lines: Vec<String> = plugins.iter().map(status_line).collect();
         assert_eq!(
@@ -570,6 +572,10 @@ mod tests {
             lines[3],
             "Turn on developer mode in Hew: Settings > Plugins."
         );
+        assert_eq!(
+            lines[4],
+            "Hew cannot read the record of one plugin (bad). Look at it in Library > Plugins."
+        );
     }
 
     #[test]
@@ -582,7 +588,10 @@ mod tests {
         assert!(
             lines[0].starts_with("p 1.0.0 is installed from a developer folder and turned on.")
         );
-        assert!(lines[1].contains("does not say whether a plugin is running"));
+        assert_eq!(
+            lines[1],
+            "Hew's list does not say whether a plugin is running; check Library > Plugins."
+        );
         // Seen again, unchanged: nothing.
         let before: BTreeMap<String, Look> =
             now.iter().map(|(id, p)| (id.clone(), look(p))).collect();

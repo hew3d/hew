@@ -1,6 +1,6 @@
 /**
  * The developer-mode check of a plugin window's page. A window loads nothing
- * from outside its package, so in developer mode the Plugins pane reads each
+ * from outside its package, so in developer mode the Plugins side reads each
  * window's HTML, finds what points outside with `DOMParser`, and keeps it
  * with the plugin's other developer problems (`devProblems.ts`).
  *
@@ -8,12 +8,10 @@
  * switch (chosen here): there a folder copied in with "From folder…" is
  * checked, and a package file is not.
  */
-import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { requiresPreview } from '../test/requiresPreview'
 import { devProblems, pageProblems, pruneDevProblems, seedDevProblems, setPageProblems, watchDevProblems } from './devProblems'
 import { checkPluginPage } from './pageCheck'
-import { PluginsPane } from './PluginsPane'
 import type { Installed, Listed, PluginInstaller } from './types'
 
 beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
@@ -119,8 +117,6 @@ function fake(tier: 'desktop' | 'web', devMode: boolean | null, rows: Listed[], 
 }
 
 const REMOTE = 'https://cdn.example.com/lib.js'
-const bad = { 'ui/index.html': page(`<script src="${REMOTE}"></script>`), 'ui/options.html': page('<img src="icon.png">') }
-const good = { 'ui/index.html': page('<script src="lib.js"></script>'), 'ui/options.html': page('') }
 
 describe('developer problems from the page check', () => {
   it('are kept beside the folder watcher’s, which a list cannot clear, and go with the plugin', () => {
@@ -146,55 +142,5 @@ describe('developer problems from the page check', () => {
     setPageProblems(inst, ID, [REMOTE])
     setPageProblems(inst, ID, [])
     expect(pageProblems(inst)).toEqual({})
-  })
-})
-
-describe('the Plugins pane checks window pages', () => {
-  it('in developer mode on the desktop: reads each window page and shows what points outside', async () => {
-    const { inst, readFile } = fake('desktop', true, [row()], bad)
-    render(<PluginsPane installer={inst} />)
-    expect(await screen.findByText(REMOTE, { exact: false })).toBeInTheDocument()
-    expect(readFile.mock.calls.map((c) => c[1]).sort()).toEqual(['ui/index.html', 'ui/options.html'])
-    expect(pageProblems(inst)).toEqual({ [ID]: [REMOTE] })
-  })
-
-  it('with developer mode off, reads nothing and reports nothing', async () => {
-    const { inst, readFile } = fake('desktop', false, [row({ source: { kind: 'file', name: 'dev.hewplugin' } })], bad)
-    render(<PluginsPane installer={inst} />)
-    await screen.findByText('Dev')
-    await new Promise((r) => setTimeout(r, 20))
-    expect(readFile).not.toHaveBeenCalled()
-    expect(screen.queryByText(REMOTE, { exact: false })).toBeNull()
-  })
-
-  it('on the web, checks a folder copied in', async () => {
-    const { inst } = fake('web', null, [row({ source: { kind: 'file', name: 'my-plugin', origin: 'folder' } })], bad)
-    render(<PluginsPane installer={inst} />)
-    expect(await screen.findByText(REMOTE, { exact: false })).toBeInTheDocument()
-  })
-
-  it('on the web, leaves a package file alone', async () => {
-    const { inst, readFile } = fake('web', null, [row({ source: { kind: 'file', name: 'dev.hewplugin' } })], bad)
-    render(<PluginsPane installer={inst} />)
-    await screen.findByText('Dev')
-    await new Promise((r) => setTimeout(r, 20))
-    expect(readFile).not.toHaveBeenCalled()
-  })
-
-  it('checks again when the plugin changes, and a fixed page clears the report', async () => {
-    const pages: Record<string, string> = { ...bad }
-    const { inst, set } = fake('desktop', true, [row()], pages)
-    render(<PluginsPane installer={inst} />)
-    await screen.findByText(REMOTE, { exact: false })
-    Object.assign(pages, good)
-    set([row({ version: '1.0.1' })])
-    await waitFor(() => expect(screen.queryByText(REMOTE, { exact: false })).toBeNull())
-    expect(pageProblems(inst)).toEqual({})
-  })
-
-  it('a page that cannot be read is not a crash', async () => {
-    const { inst } = fake('desktop', true, [row()], { 'ui/index.html': bad['ui/index.html'] })
-    render(<PluginsPane installer={inst} />)
-    expect(await screen.findByText(REMOTE, { exact: false })).toBeInTheDocument()
   })
 })

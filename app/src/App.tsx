@@ -189,7 +189,7 @@ import { friendlyErrorText, isErrorLevelCode, kernelErrorMessage, parseKernelErr
 import { CommandPalette } from './palette/CommandPalette'
 import { toolHint, toolActionId, type PaletteEntry } from './palette/registry'
 import type { TagReveal } from './panels/TagsPanel'
-import { LibraryDialog } from './panels/LibraryDialog'
+import { LibraryDialog, type LibrarySideRequest } from './panels/LibraryDialog'
 import { SaveToLibraryPopover } from './panels/SaveToLibraryPopover'
 import { libraryStore } from './io/libraryStore'
 import { useLibraryEditRegistration } from './library/editRegistration'
@@ -266,7 +266,7 @@ import { UpdateReadyBar } from './updater/UpdateReadyBar'
 import { getFollowHost, totalUnread } from './io/followHost'
 import { startWebLaunchCheck } from './io/webFollowHost'
 import { actionAllowed, behaviorEnabled, loaderEnabled, previewBuild } from './preview'
-import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, useUpdateCount, type ExtraPagesStore, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState } from './preview/loaderRoots'
+import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, UpdateDot, useUpdateCount, type ExtraPagesStore, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState, pluginsSide } from './preview/loaderRoots'
 import { extraItemFrom, extraMenuFrom } from './panels/extraItems'
 import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from './settings/theme'
 import { PREVIEW_TAG } from './preview/copy'
@@ -1019,6 +1019,9 @@ export default function App() {
    * menuActionRef cases). Not part of trayLayout — it's a modal, not a
    * docked pane. */
   const [showLibrary, setShowLibrary] = useState(false)
+  /** The web Library dialog's side, asked for by `open-plugins`. A new `seq`
+   * each time, so the dialog applies it once and reopens on Library. */
+  const [librarySideRequest, setLibrarySideRequest] = useState<LibrarySideRequest>()
   /** View ▸ Axes / Grid / Guides visibility. Default all shown. */
   const [showAxes, setShowAxes] = useState(true)
   const [showGrid, setShowGrid] = useState(true)
@@ -6036,6 +6039,17 @@ export default function App() {
     }
   }, [])
 
+  // `open-plugins` opens (never closes) the Library on its Plugins side.
+  const openPluginsEntry = useCallback(() => {
+    if (isTauri) {
+      void import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_library_window', { side: 'plugins' }))
+      libraryRefreshRef.current()
+    } else {
+      setShowLibrary(true)
+      setLibrarySideRequest((prev) => ({ side: 'plugins', seq: (prev?.seq ?? 0) + 1 }))
+    }
+  }, [])
+
   const libraryPlacements = useMemo((): Record<string, number> => {
     const scene = state?.scene
     if (scene == null) return {}
@@ -8170,6 +8184,7 @@ export default function App() {
       case 'open-guide': handleOpenGuide(); break
       case 'open-library':   openLibraryEntry(); break
       case 'toggle-library': openLibraryEntry(); break
+      case 'open-plugins':   openPluginsEntry(); break
       case 'purge-unused': requestPurgeUnused(); break
       case 'make-solid': {
         // Object ▸ Make Solid…: the selected objects when anything is
@@ -8988,6 +9003,9 @@ export default function App() {
       'edit-paste': menuGates?.clipboardHasContent ?? false,
       'edit-paste-in-place': menuGates?.clipboardHasContent ?? false,
       'view-section-plane': sectionPlaneMenuState.exists,
+      // Preview: greyed while the Plugins switch is off, when the command
+      // would be dropped.
+      'win-plugins': loaderEnabled('plugins') && pluginsSide !== null,
       // Import and 3D Text refuse only while a COMPONENT frame is open
       // (ExplodeSessionScope) — gate the NATIVE items the same way the web
       // MenuBar/palette already are, so the kernel refusal stays a backstop
@@ -10092,6 +10110,11 @@ export default function App() {
         onToggleObjectInfo={() => toggleSection(setShowObjectInfo, trayTitle.objectInfo)}
         onToggleDebugLog={() => setShowDebugLog((v) => !v)}
         onToggleLibrary={() => setShowLibrary((v) => !v)}
+        previewWindowItem={
+          loaderEnabled('plugins') && pluginsSide !== null
+            ? { label: pluginsSide.label, onSelect: () => menuActionRef.current('open-plugins') }
+            : undefined
+        }
         onScenesAdd={addSceneFromMenu}
         onScenesUpdate={() => menuActionRef.current('scenes-update')}
         sceneUpdateEnabled={scenes.activeSid !== null}
@@ -10160,7 +10183,6 @@ export default function App() {
         flyChecked={fly.mode === 'latched'}
         onToggleFly={() => viewportApi.current?.toggleFlyLatched()}
         onOpenSettings={openSettings}
-        settingsMark={loaderEnabled('plugins') && pluginUpdates > 0}
         onOpenGuide={handleOpenGuide}
         onOpenPalette={() => openPalette()}
         onHelpSearch={(q) => openPalette(q)}
@@ -10262,6 +10284,7 @@ export default function App() {
           // SAVE affordances hide where no store exists.
           onOpenLibrary={openLibraryEntry}
           libraryOpen={showLibrary}
+          libraryMark={loaderEnabled('plugins') && pluginUpdates > 0 && UpdateDot !== null ? <UpdateDot /> : undefined}
           narrow={railNarrow}
           onToggleNarrow={toggleRailNarrow}
           extraGroups={pluginProps?.railGroups}
@@ -11616,7 +11639,15 @@ export default function App() {
             }}
           >
             {/* Same tabbed Settings UI the desktop's dedicated window shows. */}
-            <SettingsWindow />
+            <SettingsWindow
+              onManagePlugins={() => {
+                setShowSettingsModal(false)
+                // Not through the menu action, which drops commands while a
+                // plugin command holds the document: the Library button on
+                // the tool rail opens then too.
+                openPluginsEntry()
+              }}
+            />
             <button
               aria-label={t`Close settings`}
               onClick={() => setShowSettingsModal(false)}
@@ -11642,7 +11673,13 @@ export default function App() {
           Windows 11 app-settings idiom (back arrow returns to the document;
           see openSettings). Rendered last so it overlays every panel. */}
       {showFluentSettings && (
-        <FluentSettingsPage onBack={() => setShowFluentSettings(false)} />
+        <FluentSettingsPage
+          onBack={() => setShowFluentSettings(false)}
+          onManagePlugins={() => {
+            setShowFluentSettings(false)
+            openPluginsEntry()
+          }}
+        />
       )}
 
       {/* Library browser (Window ▸ Library, ⇧⌘L / bare ⇧L, the tool rail's
@@ -11653,6 +11690,7 @@ export default function App() {
           onLibraryAddToPalette / handleSaveToLibraryCommit callbacks above). */}
       <LibraryDialog
         open={showLibrary}
+        sideRequest={librarySideRequest}
         // Library sources: built the first time the Library opens, never before.
         {...(showLibrary ? { sources: defaultSourcesBinding() } : {})}
         onClose={() => setShowLibrary(false)}

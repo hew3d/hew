@@ -3,7 +3,7 @@ import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { isProductionShape, WALL_SKIP } from './helpers/preview'
-import { bootWithPlugins, closeSettings, installPackage, logLines, observe } from './helpers/pluginRealm'
+import { bootWithPlugins, closeLibrary, closeSettings, installPackage, logLines, observe } from './helpers/pluginRealm'
 import {
   PART_NAMES,
   PLUGIN_NAME,
@@ -73,7 +73,7 @@ async function setUp(page: Page): Promise<void> {
   await installFileStore(page)
   await bootWithPlugins(page)
   await installPackage(page, partLabelsPackage())
-  await closeSettings(page)
+  await closeLibrary(page)
   await makeNamedParts(page, PART_NAMES)
   await watchToasts(page)
 }
@@ -171,7 +171,7 @@ test('step 26: a plugin whose German catalog is not an object installs, shows En
   await installFileStore(page)
   await bootWithPlugins(page)
   await installPackage(page, partLabelsWithBrokenGerman())
-  await closeSettings(page)
+  await closeLibrary(page)
   await watchToasts(page)
   // "Use Hew's language" first, then Hew switches to German: the plugin's catalog, not Hew's, decides what it shows.
   await (await pluginItem(page, 'en', EN['menu.useHew']!)).click()

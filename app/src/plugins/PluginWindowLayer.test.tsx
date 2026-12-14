@@ -425,6 +425,9 @@ describe('stopped and blocked', () => {
       return text
     })
     expect(new Set(said).size).toBe(reasons.length)
+    // Developer mode stays in Settings; a review is done in the Library.
+    expect(said[0]).toContain('turn on developer mode in Settings > Plugins.')
+    expect(said[1]).toContain("This plugin's folder changed. Review the change in Library > Plugins.")
     for (const text of said) expect(text.length).toBeGreaterThan(10)
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }))
     expect(layer.onClose).toHaveBeenCalledTimes(1)

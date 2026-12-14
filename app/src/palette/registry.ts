@@ -28,6 +28,7 @@
  */
 
 import { i18n, type MessageDescriptor } from '@lingui/core'
+import { librarySideEntries } from './librarySideEntries'
 import { curveActionPaletteEntries, deformPaletteEntries, skinPaletteEntry } from './curveEntries'
 import { msg, t } from '@lingui/core/macro'
 import { MENU } from '../health/healthCopy'
@@ -300,6 +301,7 @@ function actionEntries(): PaletteEntry[] {
     { id: 'toggle-changes', label: t`Toggle Changes`, description: t`Show or hide the Changes panel — this session’s undo/redo entries since the last save.`, group: 'Actions', synonyms: [t`history`, t`undo`, t`redo`] },
     { id: 'toggle-debug-log', label: t`Toggle Debug Log`, description: t`Show or hide the debug log panel.`, group: 'Actions' },
     { id: 'open-library', label: t`Library`, description: t`Browse and insert saved components, materials, and models`, group: 'Actions', synonyms: [t`library`, t`components`, t`insert`] },
+    ...librarySideEntries(),
     { id: 'save-to-library', label: t`Save Selection to Library…`, description: t`Save the selected object, group, or component as a library item.`, group: 'Actions', synonyms: [t`library`, t`component`, t`save selection`], gate: 'canSaveSelectionToLibrary' },
     { id: 'save-to-library-doc', label: t`Save to Library…`, description: t`Save the whole document as a library item.`, group: 'Actions', synonyms: [t`library`, t`component`, t`model`] },
     { id: 'make-solid', label: MENU.makeSolid, description: MENU.makeSolidHelp, group: 'Actions', synonyms: [t`health`, t`repair`, t`fix`, t`make solid`, t`close openings`, t`solid`, t`watertight`, t`check`, t`import`, t`thickness`] },

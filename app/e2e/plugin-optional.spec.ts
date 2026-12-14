@@ -1,15 +1,15 @@
 import { expect, test, type Page } from '@playwright/test'
 import { requiresPreview } from './helpers/preview'
-import { bootWithPlugins, call, examplePackage, installPackage, methodOf, observe, states, waitForState } from './helpers/pluginRealm'
+import { bootWithPlugins, call, closeLibrary, examplePackage, installPackage, methodOf, observe, states, waitForState } from './helpers/pluginRealm'
 import { activateIn, callIn } from './helpers/pluginStage'
 
 /**
- * Optional permissions, the person's say. In Settings > Plugins > Details a
+ * Optional permissions, the person's say. In the Library, Plugins, Details a
  * plugin's optional permission is a switch, off until the person turns it on
  * and agrees in a sheet; the running plugin is told and carries on without
  * restarting. Turning it off asks nothing. A plugin that asks for one itself
  * is refused unless the person has just acted in its own UI, and then gets
- * the same sheet, outside Settings, and its call goes on in place.
+ * the same sheet, outside the Library, and its call goes on in place.
  */
 
 requiresPreview('plugins')
@@ -41,7 +41,8 @@ interface Ask {
 const SHEET = 'Allow more for this plugin?'
 
 async function openDetails(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: `Details of ${name}` }).click()
+  await page.locator('[data-plugin-row]', { hasText: name }).click()
+  await page.getByRole('complementary', { name: 'Selected plugin' }).getByRole('button', { name: `Details of ${name}` }).click()
   await expect(page.getByRole('region', { name: `Details of ${name}` })).toBeVisible()
 }
 
@@ -111,9 +112,9 @@ test('a request from the plugin is refused without an act by the person, and wit
   expect(quiet.refusal).toContain('no_user_activation')
   expect(quiet.ok, 'and nothing was granted').toBe(false)
 
-  // Leave Settings: the sheet is the plugin's, shown over the document window.
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0)
+  // Leave the Library: the sheet is the plugin's, shown over the document window.
+  await closeLibrary(page)
+  await expect(page.getByRole('dialog', { name: 'Library' })).toHaveCount(0)
 
   // The person acts in the plugin's own UI (the harness stands in), then the plugin asks.
   const running = (await call(page, methodOf(pkg, 'state'))).result as unknown as { boot: string }

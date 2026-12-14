@@ -241,7 +241,7 @@ impl InstallError {
                     .to_string()
             }
             InstallError::DevConsentPending(_) => {
-                "This plugin's folder changed in a way you need to review. Review the change in Settings > Plugins."
+                "This plugin's folder changed in a way you need to review. Review the change in Library > Plugins."
                     .to_string()
             }
             InstallError::NoReviewPending(id) => {

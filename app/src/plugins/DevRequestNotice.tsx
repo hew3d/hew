@@ -16,9 +16,9 @@
  * install: the consent sheet, then the shell's own confirmation. Dismiss
  * tells the shell, which forgets the request in every window and turns the
  * socket away for a while. In a document window it sits in a corner over
- * the model; in Settings ▸ Plugins it is a line in the pane. Desktop only,
- * and only while the Plugins switch is on (the host and the pane exist only
- * then).
+ * the model; on the Library's Plugins side it is a line at the top. Desktop
+ * only, and only while the Plugins switch is on (the host and that side
+ * exist only then).
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
@@ -62,6 +62,8 @@ export interface DevRequestNoticeProps {
   installer: PluginInstaller
   /** Where it sits: a corner of a document window, or a line in the pane. */
   placement: 'window' | 'pane'
+  /** A pick, a sheet or an install of this notice's own is under way. */
+  onBusyChange?: (busy: boolean) => void
 }
 
 /** The sentence that says what was asked, before the folder itself. */
@@ -77,7 +79,7 @@ function panesChanged(by: number): void {
   paneListeners.forEach((l) => l())
 }
 
-export function DevRequestNotice({ installer, placement }: DevRequestNoticeProps) {
+export function DevRequestNotice({ installer, placement, onBusyChange }: DevRequestNoticeProps) {
   const [panes, setPanes] = useState(panesShown)
   const [request, setRequest] = useState<DevRequest | null>(null)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
@@ -136,6 +138,12 @@ export function DevRequestNotice({ installer, placement }: DevRequestNoticeProps
       offRequest?.()
     }
   }, [installer, look])
+
+  const flowing = busy || pending !== null
+  useEffect(() => {
+    onBusyChange?.(flowing)
+    return () => onBusyChange?.(false)
+  }, [flowing, onBusyChange])
 
   const say = (e: unknown): void => {
     const refusal = toPluginError(e).refusal

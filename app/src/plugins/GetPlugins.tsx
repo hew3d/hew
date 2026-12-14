@@ -13,19 +13,53 @@ import { GONE_LINE, rowLine, type PluginList } from './indexList'
 import { permissionText } from './permissionCopy'
 import { blockedLine } from './pluginText'
 import { buttonStyle } from './styles'
-import type { IndexPlugin, PluginInstaller } from './types'
+import type { IndexPlugin, IndexView, PluginInstaller } from './types'
 
 export const CHECK_SWITCH_LABEL = 'Check the plugin list when Hew starts and when you open this page'
+export const OFF_LINE = 'This copy of Hew does not reach the plugin list. Install from a file.'
 
 const noteStyle: CSSProperties = { fontSize: '11px', lineHeight: 1.5, color: 'var(--text-faint, #888)', maxWidth: '36em' }
 const listStyle: CSSProperties = { margin: '4px 0 0', paddingInlineStart: '18px', lineHeight: 1.5 }
 const lineStyle: CSSProperties = { marginTop: '4px', color: 'var(--text-primary, #eee)', overflowWrap: 'anywhere' }
 
-const timeText = (at: number): string => new Date(at).toLocaleString()
+export const timeText = (at: number): string => new Date(at).toLocaleString()
+
+/** The button that reads the list again: Retry after a failed first read,
+ *  Check now before any read, else Refresh. */
+export function refreshLabel(view: IndexView, fetching: boolean, error: string | null): 'Retry' | 'Check now' | 'Refresh' {
+  if (view.state !== 'none') return 'Refresh'
+  return !fetching && error !== null ? 'Retry' : 'Check now'
+}
+
+/** "Last checked {time}" for a list that has been read. */
+export function LastChecked({ at }: { at: number }) {
+  return (
+    <span style={noteStyle}>
+      Last checked <time dateTime={new Date(at).toISOString()}>{timeText(at)}</time>
+    </span>
+  )
+}
+
+/** What a list says about its last read: a stale or failed read, the first
+ *  fetch under way, and a list nobody has checked yet. */
+export function ListNotes({ view, fetching, error }: { view: IndexView; fetching: boolean; error: string | null }) {
+  const none = view.state === 'none'
+  return (
+    <>
+      {view.stale && view.fetchedAt !== undefined ? (
+        <div role="status">Could not reach the plugin list. Showing the list from {timeText(view.fetchedAt)}.</div>
+      ) : (
+        error !== null && !fetching && <div role="status">{error}</div>
+      )}
+      {none && fetching && <div style={noteStyle}>Loading...</div>}
+      {none && !fetching && error === null && <div style={noteStyle}>Hew has not checked the plugin list yet.</div>}
+    </>
+  )
+}
 
 /** A listed plugin's icon, or the generic glyph; no request without a hash,
  *  and without `mayFetch` only a cached icon is shown. */
-function ListedIcon({ installer, id, sha, mayFetch }: { installer: PluginInstaller; id: string; sha: string | undefined; mayFetch: boolean }) {
+export function ListedIcon({ installer, id, sha, mayFetch }: { installer: PluginInstaller; id: string; sha: string | undefined; mayFetch: boolean }) {
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
     if (sha === undefined) return
@@ -154,17 +188,12 @@ export function ListSection({ list, working, empty, children }: { list: PluginLi
   if (view === null) return null
   const off = view.state === 'off'
   const none = view.state === 'none'
-  const failed = none && !fetching && error !== null
-  const label = failed ? 'Retry' : none ? 'Check now' : 'Refresh'
+  const label = refreshLabel(view, fetching, error)
   return (
     <section aria-label="Get plugins" style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
         <h3 style={{ margin: 0, fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #eee)', flex: 1 }}>Get plugins</h3>
-        {!off && view.fetchedAt !== undefined && (
-          <span style={noteStyle}>
-            Last checked <time dateTime={new Date(view.fetchedAt).toISOString()}>{timeText(view.fetchedAt)}</time>
-          </span>
-        )}
+        {!off && view.fetchedAt !== undefined && <LastChecked at={view.fetchedAt} />}
         {!off && (
           <button type="button" disabled={working} style={buttonStyle(working)} onClick={() => void refresh()}>
             {label}
@@ -172,20 +201,14 @@ export function ListSection({ list, working, empty, children }: { list: PluginLi
         )}
       </div>
       {off ? (
-        <div style={noteStyle}>This copy of Hew does not reach the plugin list. Install from a file.</div>
+        <div style={noteStyle}>{OFF_LINE}</div>
       ) : (
         <>
           <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
             <input type="checkbox" role="switch" aria-label={CHECK_SWITCH_LABEL} checked={checks} onChange={(e) => setCheckSources(e.target.checked)} />
             <span>{CHECK_SWITCH_LABEL}</span>
           </label>
-          {view.stale && view.fetchedAt !== undefined ? (
-            <div role="status">Could not reach the plugin list. Showing the list from {timeText(view.fetchedAt)}.</div>
-          ) : (
-            error !== null && !fetching && <div role="status">{error}</div>
-          )}
-          {none && fetching && <div style={noteStyle}>Loading...</div>}
-          {none && !fetching && error === null && <div style={noteStyle}>Hew has not checked the plugin list yet.</div>}
+          <ListNotes view={view} fetching={fetching} error={error} />
           {!none && children.length === 0 && <div style={noteStyle}>{view.plugins.length === 0 ? 'No plugins are listed yet.' : empty}</div>}
           {!none && children.length > 0 && (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>{children}</ul>

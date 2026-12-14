@@ -730,3 +730,16 @@ fn a_name_that_is_not_text_stops_the_watcher_listing() {
         "package_path_invalid"
     );
 }
+
+/// Developer mode is a Settings switch; a review is done in the Library.
+#[test]
+fn the_folder_refusals_name_where_to_act() {
+    assert_eq!(
+        InstallError::DeveloperModeOff.explanation(),
+        "Turn on developer mode in Settings > Plugins to run a plugin from a folder."
+    );
+    assert_eq!(
+        InstallError::DevConsentPending(ID.to_string()).explanation(),
+        "This plugin's folder changed in a way you need to review. Review the change in Library > Plugins."
+    );
+}

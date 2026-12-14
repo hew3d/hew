@@ -15,7 +15,7 @@
  * counts exactly the tools as the group's options.
  */
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { TOOL_ICON_SVG } from '../tools/toolIcons'
 import { isPreviewTool, previewBuild } from '../preview'
@@ -61,6 +61,8 @@ export interface ToolRailProps {
    * `aria-pressed`/highlight, same posture as a tool's active state even
    * though this isn't a tool (no ToolName of its own). */
   libraryOpen?: boolean
+  /** A small mark on the Library row, saying something there waits. */
+  libraryMark?: ReactNode
   /** Icons-only mode: rows lose their name and shortcut chip, the palette
    * field shrinks to a search icon, group headings become hairline
    * dividers. The rail stays visible and every tool stays one click away;
@@ -364,7 +366,7 @@ function ToolRow({
  * `ToolName` — the Library dialog is a viewport-level modal, not a
  * registry-driven tool, so it can't reuse `ToolRow`'s `TOOL_ICON_SVG` lookup
  * or the registry's `actionId` shortcut. */
-function LibraryRow({ active, narrow, onSelect }: { active: boolean; narrow: boolean; onSelect: () => void }) {
+function LibraryRow({ active, narrow, onSelect, mark }: { active: boolean; narrow: boolean; onSelect: () => void; mark: ReactNode }) {
   const { t } = useLingui()
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- command id
   const libraryKbd = railShortcutLabel('open-library')
@@ -395,14 +397,17 @@ function LibraryRow({ active, narrow, onSelect }: { active: boolean; narrow: boo
         color: active ? 'var(--accent-text-on-tint)' : 'var(--text-secondary)',
         background: active ? 'var(--accent-tint-15)' : hovered ? 'var(--surface-hover)' : 'transparent',
         boxShadow: active ? `inset ${rtl ? -2 : 2}px 0 0 var(--accent-base)` : 'none',
+        ...(mark !== undefined && narrow ? { position: 'relative' as const } : {}),
       }}
     >
+      {mark !== undefined && narrow && <span style={{ position: 'absolute', top: '4px', insetInlineEnd: '4px', display: 'flex' }}>{mark}</span>}
       <InlineIcon svg={libraryBooksSvg} />
       {!narrow && (
         <>
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             <Trans>Library</Trans>
           </span>
+          {mark}
           <KbdChip shortcut={libraryKbd} active={active} />
         </>
       )}
@@ -417,6 +422,7 @@ export function ToolRail({
   paletteKbd,
   onOpenLibrary,
   libraryOpen = false,
+  libraryMark,
   narrow = false,
   onToggleNarrow,
   extraGroups,
@@ -482,7 +488,7 @@ export function ToolRail({
       {onOpenLibrary !== undefined && (
         <div>
           <GroupHeading label={t`Library`} narrow={narrow} />
-          <LibraryRow active={libraryOpen} narrow={narrow} onSelect={onOpenLibrary} />
+          <LibraryRow active={libraryOpen} narrow={narrow} onSelect={onOpenLibrary} mark={libraryMark} />
         </div>
       )}
     </div>

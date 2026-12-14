@@ -934,7 +934,7 @@ describe('the plugin host', () => {
     expect(h.scene.registered.has(ID)).toBe(false)
     expect(h.scene.states.at(-1)?.[1]).toBe('crashed')
     expect(h.logs.some((l) => l.startsWith('error: Plugin com.example.hello 0.1.0 stopped (timeout)'))).toBe(true)
-    expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Settings > Plugins.'])
+    expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Library > Plugins.'])
     // Once stopped, it answers unavailable without starting again.
     expect(await h.host.serve(forward(), new AbortController().signal)).toEqual({ failed: 'unavailable' })
   })
@@ -5986,7 +5986,7 @@ describe('the plugin host, running a plugin action', () => {
       expect(await run('say')).toBe('failed')
       await flush(60)
       expect(h.host.states()[ID]).toBe('crashed')
-      expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Settings > Plugins.'])
+      expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Library > Plugins.'])
     })
 
     it('says nothing when the person cancels', async () => {

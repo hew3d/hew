@@ -38,18 +38,23 @@ function readAnnounced(): Set<string> {
   }
 }
 
-function noticeText(entries: { name: string; version: string }[]): string {
+function noticeText(entries: { name: string; version: string }[], platform?: 'shop'): string {
   const named = entries.slice(0, MAX_NAMED).map((e) => `${e.name} ${e.version}`)
   const rest = entries.length - named.length
   if (rest > 0) named.push(`${rest} more`)
   const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`
-  return `${list} ${entries.length === 1 ? 'is' : 'are'} available. Update in Settings > Plugins.`
+  return `${list} ${entries.length === 1 ? 'is' : 'are'} available. Update in ${platform === 'shop' ? 'Settings' : 'Library'} > Plugins.`
 }
 
 /** One toast for the `update` offers not announced yet. A version is
  *  remembered as announced once the toast is on screen; `pending` holds the
  *  ones still waiting to be. */
-export function announceUpdates(view: IndexView, toast: (message: string) => void | ToastShown, pending: Set<string> = new Set()): void {
+export function announceUpdates(
+  view: IndexView,
+  toast: (message: string) => void | ToastShown,
+  pending: Set<string> = new Set(),
+  platform?: 'shop',
+): void {
   if (view.state === 'off') return
   const announced = readAnnounced()
   const fresh: { key: string; name: string; version: string }[] = []
@@ -74,7 +79,7 @@ export function announceUpdates(view: IndexView, toast: (message: string) => voi
       /* it may be said again next time */
     }
   }
-  const later = toast(noticeText(fresh))
+  const later = toast(noticeText(fresh, platform))
   if (later) later(mark)
   else mark()
 }
@@ -82,7 +87,7 @@ export function announceUpdates(view: IndexView, toast: (message: string) => voi
 /** For the editor and Shop hosts: writes the mark and announces updates, now
  *  and after each change. It reads the cached view and never fetches.
  *  Returns the function that stops it. */
-export function watchPluginUpdates(inst: PluginInstaller, toast: (message: string) => void | ToastShown): () => void {
+export function watchPluginUpdates(inst: PluginInstaller, toast: (message: string) => void | ToastShown, platform?: 'shop'): () => void {
   let stopped = false
   let latest = 0
   const pending = new Set<string>()
@@ -93,7 +98,7 @@ export function watchPluginUpdates(inst: PluginInstaller, toast: (message: strin
       .then((view) => {
         if (stopped || mine !== latest) return
         writeUpdates(view)
-        announceUpdates(view, toast, pending)
+        announceUpdates(view, toast, pending, platform)
       })
       .catch(() => {
         /* no view: the mark stays as it was */

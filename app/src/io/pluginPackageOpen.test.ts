@@ -4,7 +4,7 @@
 // treat any file they do not recognize: the host refuses it as an unsupported
 // kind before any importer runs, and nothing in the app routes it to plugin
 // code.
-// Installing a plugin is only ever done from Settings.
+// Installing a plugin is only ever done from the Library.
 
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'

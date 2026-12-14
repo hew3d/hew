@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
-import { bootWithPlugins, closeSettings, installPackage, logLines, observe } from './helpers/pluginRealm'
+import { bootWithPlugins, closeLibrary, installPackage, logLines, observe } from './helpers/pluginRealm'
 import { PLUGIN_NAME, expectNoRefusalToast, makeNamedParts, partLabelsPackage, toastsSeen, watchToasts } from './helpers/partLabels'
 import { installFileStore, type FileStore, nextSave } from './helpers/pluginStage'
 
@@ -23,7 +23,7 @@ async function setUp(page: Page): Promise<FileStore> {
   const store = await installFileStore(page)
   await bootWithPlugins(page)
   await installPackage(page, partLabelsPackage())
-  await closeSettings(page)
+  await closeLibrary(page)
   await makeNamedParts(page)
   await watchToasts(page)
   return store

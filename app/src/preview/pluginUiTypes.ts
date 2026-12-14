@@ -6,6 +6,7 @@
  * host's, reached through `loaderRoots.ts`.
  */
 
+import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { PlaceRequest } from '../panels/FloatingWindow'
 import type { NodeRef } from '../panels/nodeModel'
 
@@ -257,4 +258,27 @@ export interface ShopPluginManagerProps {
   /** The viewport container the sheet floats over (`shop/Sheet.tsx`). */
   containerRef: import('react').RefObject<HTMLDivElement | null>
   onClose: () => void
+}
+
+/** What `LibraryDialog` gives the Plugins side of the Library window (the
+ *  `pluginsSide` loader root). The dialog keeps the frame, the Library |
+ *  Plugins switch, the one search input and the stored column widths; the
+ *  root draws everything else on that side, both column dividers included. */
+export interface PluginsSideProps {
+  variant: 'window' | 'modal'
+  colWidths: { sidebar: number; detail: number }
+  /** Pointerdown on the divider after the sidebar. */
+  onResizeSidebar(e: ReactPointerEvent): void
+  /** Pointerdown on the divider before the detail pane. */
+  onResizeDetail(e: ReactPointerEvent): void
+  /** The plugins search text. */
+  query: string
+  /** Report `true` while a sheet or confirmation is open or a plugin action
+   *  is in flight: the switch is inert until it is `false` again. */
+  onLockChange(locked: boolean): void
+  /** Where the sidebar rows go: an element inside the dialog's sidebar,
+   *  below the switch and the search box. Null until it is in the page. */
+  sidebarSlot: HTMLElement | null
+  /** The dialog's footer line, empty on this side; fill it by portal. */
+  footerSlot: HTMLElement | null
 }

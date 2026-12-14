@@ -4,7 +4,7 @@
 //! passes an id and a version and nothing else.
 
 use super::plugins::{
-    self, check_id, check_window, install_error, lock, refusal, PendingView, PluginState, Ui,
+    self, check_id, check_manage_window, install_error, lock, refusal, PendingView, PluginState, Ui,
 };
 use crate::remote_fetch::{fetch_bytes, FetchOpts, RemoteFetchError};
 use plugin_host::index::{self as list, IndexView, InstalledState, PluginList, SourceKind};
@@ -367,7 +367,7 @@ fn cached_view(state: &PluginState, index: &PluginIndex) -> Result<IndexView, St
 
 /// `plugin_index_view`: the view of the cached list; no request.
 pub fn view(label: &str, state: &PluginState, index: &PluginIndex) -> Result<IndexView, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     if index.off() {
         return Ok(IndexView::off());
     }
@@ -385,7 +385,7 @@ pub fn refresh(
     now_ms: u64,
     ui: &dyn Ui,
 ) -> Result<IndexView, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     if index.off() {
         return Ok(IndexView::off());
     }
@@ -404,7 +404,7 @@ pub fn start_check(
     index: &PluginIndex,
     ui: &dyn Ui,
 ) -> Result<(), String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     if index.off() {
         return Ok(());
     }
@@ -471,7 +471,7 @@ pub fn icon(
     id: &str,
     fetch: bool,
 ) -> Result<Option<Vec<u8>>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     if index.off() {
@@ -525,7 +525,7 @@ pub fn stage_index(
     version: &str,
     now_ms: u64,
 ) -> Result<PendingView, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     if index.off() {

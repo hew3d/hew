@@ -1,6 +1,6 @@
 /**
  * The shapes the install store passes between the shell (or the web store),
- * the consent sheet and the Plugins pane. They mirror the JSON `plugin-host`
+ * the consent sheet and the Plugins side. They mirror the JSON `plugin-host`
  * writes and reads; a field the app does not know is carried along, never
  * dropped.
  */

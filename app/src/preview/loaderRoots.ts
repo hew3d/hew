@@ -20,7 +20,7 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import type { ExtraPagesStore } from '../print/extraRows'
 import { StoredUpdateDot, useStoredUpdateCount } from '../settings/pluginUpdateMark'
-import type { NativeMenuPush, NativeMenuPushStart, PluginSheetStore, PluginToastLook, PluginUi, PluginWindowLayerProps, ToastShown, PluginWindows, ShopPluginManagerProps, SurfaceEdit } from './pluginUiTypes'
+import type { NativeMenuPush, NativeMenuPushStart, PluginSheetStore, PluginsSideProps, PluginToastLook, PluginUi, PluginWindowLayerProps, ToastShown, PluginWindows, ShopPluginManagerProps, SurfaceEdit } from './pluginUiTypes'
 
 export type { ExtraPagesStore }
 export type {
@@ -32,6 +32,7 @@ export type {
   PluginMenuView,
   PluginToastLook,
   PluginToastOptions,
+  PluginsSideProps,
   ToastShown,
   PluginSheetStore,
   OpenSheet,
@@ -51,8 +52,26 @@ export const ProbeRoot: Root = __HEW_PREVIEW__
   ? lazy(() => import('../plugins/probe/ProbeRoot.tsx').then((m) => ({ default: m.ProbeRoot })))
   : null
 
-export const PluginsPane: Root = __HEW_PREVIEW__
-  ? lazy(() => import('../plugins/PluginsPane.tsx').then((m) => ({ default: m.PluginsPane })))
+/** Settings > Plugins. `onManage` is given where Settings is drawn inside a
+ *  document window. */
+export const PluginsSettings: LazyExoticComponent<ComponentType<{ onManage?: () => void }>> | null = __HEW_PREVIEW__
+  ? lazy(() => import('../plugins/PluginsSettings.tsx').then((m) => ({ default: m.PluginsSettings })))
+  : null
+
+/** The Plugins side of the Library window: the switch segment's text, the
+ *  search box's text while that side shows, and everything below the switch. */
+export const pluginsSide: {
+  label: string
+  searchPlaceholder: string
+  Side: LazyExoticComponent<ComponentType<PluginsSideProps>>
+} | null = __HEW_PREVIEW__
+  ? {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- plugin copy; English only until the feature graduates.
+      label: 'Plugins',
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- plugin copy, as above.
+      searchPlaceholder: 'Search plugins…',
+      Side: lazy(() => import('../plugins/PluginsSide.tsx').then((m) => ({ default: m.PluginsSide }))),
+    }
   : null
 
 /** How many installed plugins have an update; 0 in a production build. */

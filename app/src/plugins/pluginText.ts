@@ -87,6 +87,27 @@ export function displayName(manifest: Pick<PluginManifest, 'id' | 'name'>, lang?
   return clean === '' ? manifest.id : clean
 }
 
+/** The manifest's description, picked and cleaned as `displayName` picks the
+ *  name; empty when there is none. */
+export function displayDescription(manifest: Pick<PluginManifest, 'description'>, lang?: PluginLang): string {
+  const described = manifest.description
+  if (described === undefined || described === null) return ''
+  const key = typeof described === 'object' && '$t' in described ? (described as { $t: unknown }).$t : undefined
+  let text: string | null
+  if (key === undefined) text = english(described)
+  else {
+    try {
+      text = typeof key === 'string' && key !== '' ? (lang?.lookup(key) ?? null) : null
+    } catch {
+      text = null
+    }
+  }
+  return cleanText(text ?? '', MAX_DESCRIPTION_SHOWN)
+}
+
+/** The longest description shown. */
+export const MAX_DESCRIPTION_SHOWN = 500
+
 /** Orders by code point, as the desktop store's sorted map orders its keys
  *  (UTF-8 byte order); `<` on strings compares UTF-16 code units, which puts
  *  a character outside the Basic Multilingual Plane before U+E000..U+FFFF. */

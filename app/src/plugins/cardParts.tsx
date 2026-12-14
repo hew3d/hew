@@ -126,6 +126,25 @@ export function CardChanges({ rows, row, state, children }: { rows: Rows; row: I
   )
 }
 
+/** The on/off switch. */
+export function EnableSwitch({ rows, row, name, state }: { rows: Rows; row: InstalledListed; name: string; state: CardState }) {
+  const { askToggle } = rows
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={`Turn ${name} on or off`}
+        checked={row.installed.enabled}
+        // A blocked plugin turns off and not on.
+        disabled={state.blocked && !row.installed.enabled}
+        onChange={(e) => void askToggle(row, e.target.checked)}
+      />
+      <span>{row.installed.enabled ? 'On' : 'Off'}</span>
+    </label>
+  )
+}
+
 /** The on/off switch and Uninstall. */
 export function CardControls({
   rows,
@@ -140,28 +159,16 @@ export function CardControls({
   name: string
   state: CardState
 }) {
-  const { askToggle } = rows
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
-      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label={`Turn ${name} on or off`}
-          checked={row.installed.enabled}
-          // A blocked plugin turns off and not on.
-          disabled={state.blocked && !row.installed.enabled}
-          onChange={(e) => void askToggle(row, e.target.checked)}
-        />
-        <span>{row.installed.enabled ? 'On' : 'Off'}</span>
-      </label>
+      <EnableSwitch rows={rows} row={row} name={name} state={state} />
       <Uninstall rows={rows} installer={installer} id={row.installed.id} label={name} />
     </div>
   )
 }
 
 /** "Uninstall": the web asks here, the desktop shell in its own dialog. */
-function Uninstall({ rows, installer, id, label }: { rows: Rows; installer: PluginInstaller; id: string; label: string }) {
+export function Uninstall({ rows, installer, id, label }: { rows: Rows; installer: PluginInstaller; id: string; label: string }) {
   const { confirming, setConfirming, askRemove, remove } = rows
   return (
     <RemoveControls
@@ -175,6 +182,9 @@ function Uninstall({ rows, installer, id, label }: { rows: Rows; installer: Plug
   )
 }
 
+/** What is said of an install Hew cannot read. */
+export const unreadableLine = (reason: string): string => `Hew cannot read this plugin (${cleanText(reason, 200)}). It is left as it is. You can remove it.`
+
 /** An install Hew cannot read, which can only be removed. */
 export function UnreadableCard({ rows, installer, id, reason }: { rows: Rows; installer: PluginInstaller; id: string; reason: string }) {
   return (
@@ -182,7 +192,7 @@ export function UnreadableCard({ rows, installer, id, reason }: { rows: Rows; in
       <GenericGlyph />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ color: 'var(--text-primary, #eee)', overflowWrap: 'anywhere' }}>{id}</div>
-        <div style={noteStyle}>Hew cannot read this plugin ({cleanText(reason, 200)}). It is left as it is. You can remove it.</div>
+        <div style={noteStyle}>{unreadableLine(reason)}</div>
       </div>
       <Uninstall rows={rows} installer={installer} id={id} label={id} />
     </li>

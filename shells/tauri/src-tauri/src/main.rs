@@ -1672,6 +1672,7 @@ fn menu_action_for(id: &str) -> Option<&'static str> {
         "win-changes" => "toggle-changes",
         "win-object-info" => "toggle-object-info",
         "win-library" => "toggle-library",
+        "win-plugins" => "open-plugins",
         "win-debug-log" => "toggle-debug-log",
         "help-report-bug" => "report-bug",
         "help-sent-reports" => "sent-reports",
@@ -3039,21 +3040,48 @@ async fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Prepend `path` to the recents list (dedup, cap RECENTS_MAX), persist, and
-/// rebuild the "Open Recent" submenu.
+/// The event that switches an open Library window to a side.
+const LIBRARY_SHOW_SIDE_EVENT: &str = "library-show-side";
+
+/// The page a new Library window loads: the side travels in the hash. A
+/// side nobody defined is the Library, and never reaches the URL.
+fn library_window_url(side: Option<&str>) -> &'static str {
+    match side {
+        Some("plugins") => "index.html#library/plugins",
+        _ => "index.html#library",
+    }
+}
+
+/// What an open Library window is told: nothing, so that its side does not
+/// change, unless a known side was asked for.
+fn library_side_payload(side: Option<&str>) -> Option<serde_json::Value> {
+    match side {
+        Some("plugins") => Some(serde_json::json!({ "side": "plugins" })),
+        _ => None,
+    }
+}
+
 /// Opens (or focuses) the Library browser as a real native window — the
 /// Settings-window pattern, but resizable: the Library is a working
-/// surface, not a fixed-form preferences pane.
+/// surface, not a fixed-form preferences pane. `side` asks for one side of
+/// the window (`"plugins"`); without it a new window opens on the Library
+/// and an open one stays as it is.
 #[tauri::command]
-async fn open_library_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_library_window(app: tauri::AppHandle, side: Option<String>) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("library") {
-        return existing.set_focus().map_err(|e| e.to_string());
+        let _ = existing.unminimize();
+        existing.set_focus().map_err(|e| e.to_string())?;
+        if let Some(payload) = library_side_payload(side.as_deref()) {
+            app.emit_to("library", LIBRARY_SHOW_SIDE_EVENT, payload)
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
     }
     let title = current_menu_labels(&app).get("win-library").to_string();
     tauri::WebviewWindowBuilder::new(
         &app,
         "library",
-        tauri::WebviewUrl::App("index.html#library".into()),
+        tauri::WebviewUrl::App(library_window_url(side.as_deref()).into()),
     )
     .title(title)
     .inner_size(920.0, 632.0)
@@ -3203,6 +3231,8 @@ fn is_recentable_document_file(path: &str) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("hew") || e.eq_ignore_ascii_case("skp"))
 }
 
+/// Prepend `path` to the recents list (dedup, cap RECENTS_MAX), persist, and
+/// rebuild the "Open Recent" submenu.
 #[tauri::command]
 fn push_recent(path: String, app: tauri::AppHandle) -> Result<(), String> {
     // A recent must be a real .hew or .skp document — never an arbitrary path a
@@ -5620,12 +5650,26 @@ fn main() {
                 Some("Shift+CmdOrCtrl+L"),
                 Some("Shift+CmdOrCtrl+L"),
             )?;
+            // Preview: opens the Library window on its Plugins side. A
+            // production build prunes it (preview_menu.rs).
+            let win_plugins = gated_item(
+                handle,
+                &mut gated,
+                "win-plugins",
+                lbl!("win-plugins"),
+                None,
+                None,
+            )?;
+            // Not clickable until the document window's first menu push says
+            // the Plugins switch is on: the command would be dropped.
+            win_plugins.set_enabled(false)?;
             let window_menu =
                 SubmenuBuilder::with_id(handle, "submenu:window", lbl!("submenu:window"))
                     .item(&predef_minimize)
                     .item(&predef_maximize)
                     .separator()
                     .item(&win_library)
+                    .item(&win_plugins)
                     .build()?;
 
             // ----------------------------------------------------------------
@@ -6077,7 +6121,7 @@ fn main() {
                         // Window management and new-window creation behave
                         // sensibly from anywhere.
                         "file-new" | "file-open" | "app-settings" | "win-library"
-                        | "app-check-updates" => {}
+                        | "win-plugins" | "app-check-updates" => {}
                         _ if id.starts_with("win-focus:") || id.starts_with("recent:") => {}
                         // Anything else would mutate or reframe a document
                         // the user cannot see — drop it.
@@ -6203,6 +6247,76 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_library_window_carries_its_side_in_the_hash() {
+        assert_eq!(library_window_url(None), "index.html#library");
+        assert_eq!(
+            library_window_url(Some("plugins")),
+            "index.html#library/plugins"
+        );
+        // A side nobody defined is the Library, and never reaches the URL.
+        for unknown in ["", "library", "Plugins", "plugins/x", "../x", "plugins#"] {
+            assert_eq!(
+                library_window_url(Some(unknown)),
+                "index.html#library",
+                "{unknown:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_library_window_is_told_only_a_known_side() {
+        assert_eq!(LIBRARY_SHOW_SIDE_EVENT, "library-show-side");
+        assert_eq!(
+            library_side_payload(Some("plugins")),
+            Some(serde_json::json!({ "side": "plugins" }))
+        );
+        // With no side the window is only focused: its side does not change.
+        assert_eq!(library_side_payload(None), None);
+        for unknown in ["", "library", "Plugins", "plugins/x"] {
+            assert_eq!(library_side_payload(Some(unknown)), None, "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn open_library_window_takes_a_side_on_both_paths() {
+        let source = include_str!("main.rs");
+        let start = source
+            .find("async fn open_library_window(")
+            .expect("the command");
+        let body = &source[start..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        for needed in [
+            "side: Option<String>",
+            "set_focus",
+            "library_side_payload(",
+            "LIBRARY_SHOW_SIDE_EVENT",
+            "emit_to(",
+            "library_window_url(",
+        ] {
+            assert!(body.contains(needed), "open_library_window lacks {needed}");
+        }
+    }
+
+    #[test]
+    fn open_library_window_unminimizes_an_existing_window_before_focusing_it() {
+        let source = include_str!("main.rs");
+        let start = source
+            .find("async fn open_library_window(")
+            .expect("the command");
+        let body = &source[start..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        // `focus_window_by_label` unminimizes and then focuses.
+        if body.contains("focus_window_by_label(") {
+            return;
+        }
+        let unminimize = body
+            .find(".unminimize()")
+            .expect("open_library_window leaves a minimized window minimized");
+        let focus = body.find(".set_focus()").expect("it focuses the window");
+        assert!(unminimize < focus, "unminimize comes before set_focus");
+    }
 
     #[test]
     fn atomic_save_keeps_original_and_cleans_temp_after_partial_write_failure() {

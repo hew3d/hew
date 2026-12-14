@@ -1,8 +1,8 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- plugin install copy is English only until the feature graduates, and stays out of the catalogs. */
 /**
  * ConsentSheet — what a plugin would be allowed to do, shown before it is
- * installed. A modal over whatever opened it (the Settings pane, or the
- * editor).
+ * installed. A modal over whatever opened it (the Library's Plugins side, or
+ * the editor).
  *
  * Hew's lines and the plugin's words are kept apart. Everything above "The
  * plugin says" is Hew's: the permission lines, the warnings, the unsigned

@@ -55,13 +55,13 @@ describe('the notice (I54)', () => {
     const toast = vi.fn()
     announceUpdates(updates(['Alpha', '1.2.0']), toast)
     expect(toast).toHaveBeenCalledTimes(1)
-    expect(toast).toHaveBeenLastCalledWith('Alpha 1.2.0 is available. Update in Settings > Plugins.')
+    expect(toast).toHaveBeenLastCalledWith('Alpha 1.2.0 is available. Update in Library > Plugins.')
     expect(announced()).toContain('com.example.alpha@1.2.0')
     announceUpdates(updates(['Alpha', '1.2.0']), toast)
     expect(toast).toHaveBeenCalledTimes(1)
     announceUpdates(updates(['Alpha', '1.3.0']), toast)
     expect(toast).toHaveBeenCalledTimes(2)
-    expect(toast).toHaveBeenLastCalledWith('Alpha 1.3.0 is available. Update in Settings > Plugins.')
+    expect(toast).toHaveBeenLastCalledWith('Alpha 1.3.0 is available. Update in Library > Plugins.')
   })
 
   it('marks a version announced only once the window says it was shown', () => {
@@ -82,7 +82,7 @@ describe('the notice (I54)', () => {
     expect(toast).toHaveBeenCalledTimes(1)
     const message = toast.mock.calls[0][0] as string
     expect(['Alpha', 'Beta', 'Gamma', 'Delta'].filter((n) => message.includes(n))).toHaveLength(3)
-    expect(message).toContain('Update in Settings > Plugins.')
+    expect(message).toContain('Update in Library > Plugins.')
   })
 
   it('is for update offers only', () => {
@@ -129,7 +129,7 @@ describe('the host’s watch (I53, I54)', () => {
     f.set(updates(['Alpha', '1.2.0'], ['Beta', '2.0.0']))
     f.changed()
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(2))
-    expect(toast).toHaveBeenLastCalledWith('Beta 2.0.0 is available. Update in Settings > Plugins.')
+    expect(toast).toHaveBeenLastCalledWith('Beta 2.0.0 is available. Update in Library > Plugins.')
     expect(localStorage.getItem('hew.plugin.updates')).toBe('2')
     f.set(indexView())
     f.changed()
@@ -147,7 +147,7 @@ describe('the host’s watch (I53, I54)', () => {
     f.set(updates(['Alpha', '1.2.0']))
     localStorage.setItem('hew.plugin.updates', '1')
     window.dispatchEvent(new StorageEvent('storage', { key: 'hew.plugin.updates', newValue: '1' }))
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('Alpha 1.2.0 is available. Update in Settings > Plugins.'))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Alpha 1.2.0 is available. Update in Library > Plugins.'))
     stop()
   })
 })

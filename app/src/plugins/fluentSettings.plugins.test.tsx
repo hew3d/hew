@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 /**
  * The Windows (Fluent) Settings page is the only Settings surface there: it
- * carries the Preview switches, which are how Plugins is turned on, and
+ * carries the Preview switches, which are how Plugins is turned on, the slim
+ * Plugins section (docs/design/plugins/LIBRARY-PLUGINS-SIDE.md D20), and
  * every sheet Hew draws for a plugin stands above it.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requiresPreview } from '../test/requiresPreview'
 import { FluentSettingsPage } from '../settings/FluentSettingsPage'
@@ -14,7 +15,14 @@ import { BusyNotice } from '../panels/BusyNotice'
 import { AskSheet } from './AskSheet'
 import { ConsentSheet } from './ConsentSheet'
 import { OpenUrlSheet } from './OpenUrlSheet'
+import { CHECK_LABEL, DEV_NOTE, INTRO, listed, settingsInstaller, type FakeOptions } from './settingsPluginsKit'
 import type { ConsentPayload } from './types'
+
+const seam = vi.hoisted(() => ({ inst: null as unknown }))
+vi.mock('./installer', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./installer')>()
+  return { ...actual, pluginInstaller: () => seam.inst ?? actual.pluginInstaller() }
+})
 
 const consent: ConsentPayload = {
   id: 'com.example.x',
@@ -108,5 +116,46 @@ describe('the Fluent Settings page', () => {
       act(() => setBusy(null))
       vi.useRealTimers()
     }
+  })
+})
+
+describe('the Plugins section of the Fluent Settings page', () => {
+  afterEach(() => {
+    seam.inst = null
+    localStorage.clear()
+  })
+
+  /** The page loaded with the switch on: the wall reads it once, at load. */
+  async function open(options: FakeOptions) {
+    const fake = settingsInstaller(options)
+    seam.inst = fake.inst
+    vi.resetModules()
+    localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] }))
+    const { FluentSettingsPage: Page } = await import('../settings/FluentSettingsPage')
+    render(<Page onBack={() => {}} />)
+    await screen.findByRole('button', { name: 'Manage plugins…' })
+    return { ...fake, page: screen.getByRole('dialog', { name: 'Settings' }) }
+  }
+
+  it('has the intro, the summary, Manage plugins… and the check switch, and no cards', async () => {
+    const p = await open({ rows: [listed('com.example.one'), listed('com.example.two', false)] })
+    await waitFor(() => expect(p.page.textContent).toContain('2 plugins installed'))
+    expect(p.page.textContent).toMatch(/1 turned on · 0 updates/)
+    expect(within(p.page).getByText(INTRO)).toBeInTheDocument()
+    expect(within(p.page).getByRole('switch', { name: CHECK_LABEL })).toBeChecked()
+    expect(within(p.page).queryByRole('switch', { name: 'Developer mode' })).toBeNull()
+    expect(p.page.querySelector('[data-plugin-row]')).toBeNull()
+    expect(within(p.page).queryByRole('button', { name: 'Install…' })).toBeNull()
+    expect(p.calls).toEqual(['list'])
+  })
+
+  it('has the Developer mode switch and its note on the desktop', async () => {
+    const p = await open({ tier: 'desktop', devMode: true })
+    const sw = within(p.page).getByRole('switch', { name: 'Developer mode' })
+    await waitFor(() => expect(sw).toBeChecked())
+    expect(within(p.page).getByText(DEV_NOTE)).toBeInTheDocument()
+    fireEvent.click(sw)
+    await waitFor(() => expect(sw).not.toBeChecked())
+    expect(p.calls).toContain('setDevMode:false')
   })
 })

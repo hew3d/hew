@@ -583,24 +583,35 @@ describe('flag ON: a preview build', () => {
         }
       })
 
-      it('names actions the app dispatches, lists and offers', () => {
+      it('names actions the app dispatches, lists and offers', async () => {
+        // The switches are read once, at load: a default-off feature's actions
+        // are asserted in an app loaded with its switch on.
+        let on = app
+        if (f.defaultOn === false && f.actions.length > 0) {
+          localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: [f.id] }))
+          try {
+            on = await loadApp(true)
+          } finally {
+            localStorage.removeItem('hew.settings.preview')
+          }
+        }
         const known = new Set<string>([
-          ...app.toolActions.TOOL_ACTIONS.map((a) => a.id),
-          ...paletteIds(app),
-          ...app.nativeMenu.ALL_NATIVE_COMMANDS,
-          ...menuActionIds(app),
+          ...on.toolActions.TOOL_ACTIONS.map((a) => a.id),
+          ...paletteIds(on),
+          ...on.nativeMenu.ALL_NATIVE_COMMANDS,
+          ...menuActionIds(on),
         ])
-        const palette = paletteIds(app)
+        const palette = paletteIds(on)
         for (const id of f.actions) {
           expect(known.has(id), `action "${id}" is not a command anywhere in the app`).toBe(true)
-          expect(app.preview.actionAllowed(id), id).toBe(true)
+          expect(on.preview.actionAllowed(id), id).toBe(true)
           expect(palette.has(id), `${id} is missing from the palette`).toBe(true)
           // A command the native menu has (not every one does: Skin is palette-only) is in its set.
-          expect(app.nativeMenu.NATIVE_COMMANDS.has(id), `${id} is missing from the native command set`).toBe(
-            app.nativeMenu.ALL_NATIVE_COMMANDS.includes(id),
+          expect(on.nativeMenu.NATIVE_COMMANDS.has(id), `${id} is missing from the native command set`).toBe(
+            on.nativeMenu.ALL_NATIVE_COMMANDS.includes(id),
           )
         }
-      })
+      }, COLD_IMPORT_MS)
 
       it('names dock chips the dock offers', () => {
         const chips = dockIds(app)

@@ -171,7 +171,8 @@ test.describe('the realm', () => {
 
     // Uninstall removes the plugin, its realm and its storage.
     await openPlugins(page)
-    await page.locator(`[data-plugin-row="${hello.id}"]`).getByRole('button', { name: 'Uninstall' }).click()
+    await page.locator(`[data-plugin-row="${hello.id}"]`).click()
+    await page.getByRole('complementary', { name: 'Selected plugin' }).getByRole('button', { name: 'Uninstall' }).click()
     await page.getByRole('group', { name: 'Uninstall Hello?' }).getByRole('button', { name: 'Uninstall' }).click()
     await expect(page.locator(`[data-plugin-row="${hello.id}"]`)).toHaveCount(0)
     await expect.poll(() => hasFrame(page)).toBe(false)
@@ -366,7 +367,8 @@ test.describe('the realm', () => {
     await expect.poll(async () => (await states(page))[pkg.id], { timeout: 20_000 }).toBe('enabled')
     expect((await call(page, methodOf(pkg), { op: 'get', key: 'keep' })).result).toEqual({ value: { n: 7 } })
     await openPlugins(page)
-    await page.locator(`[data-plugin-row="${pkg.id}"]`).getByRole('button', { name: 'Uninstall' }).click()
+    await page.locator(`[data-plugin-row="${pkg.id}"]`).click()
+    await page.getByRole('complementary', { name: 'Selected plugin' }).getByRole('button', { name: 'Uninstall' }).click()
     await page.getByRole('group', { name: `Uninstall ${pkg.name}?` }).getByRole('button', { name: 'Uninstall' }).click()
     await expect(page.locator(`[data-plugin-row="${pkg.id}"]`)).toHaveCount(0)
     expect(await storageFileText(page, pkg.id)).toBeNull()

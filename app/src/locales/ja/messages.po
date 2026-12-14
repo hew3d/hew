@@ -8551,6 +8551,10 @@ msgstr ""
 msgid "plot"
 msgstr ""
 
+#: src/i18n/nativeMenu.ts
+msgid "Plugins"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "png"
 msgstr ""

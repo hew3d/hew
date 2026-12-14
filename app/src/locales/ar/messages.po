@@ -8448,6 +8448,10 @@ msgstr "وضع هذه النسخة هنا سيجعل المكوّن يحتوي �
 msgid "plot"
 msgstr "مخطط"
 
+#: src/i18n/nativeMenu.ts
+msgid "Plugins"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "png"
 msgstr "png"

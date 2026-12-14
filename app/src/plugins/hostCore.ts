@@ -4291,12 +4291,12 @@ export function createPluginHost(
     }
     log('error', `Plugin ${p.id} ${p.version} stopped (${reason}): ${cleanText(detail, 300)}`)
     try {
-      // Shop has no Settings > Plugins; a reload starts a new host there,
+      // Shop has no Library > Plugins; a reload starts a new host there,
       // where the plugin is no longer stopped.
       const message =
         env.platform === 'shop'
           ? `${shownName(p)} stopped working. Reload the page to start it again.`
-          : `${shownName(p)} stopped working. To start it again, turn it off and on in Settings > Plugins.`
+          : `${shownName(p)} stopped working. To start it again, turn it off and on in Library > Plugins.`
       // With a window open, the toast offers the Reload its window does.
       if ((windows.get(p.id)?.size ?? 0) === 0) env.toast(message)
       else env.toast(message, { kind: 'error', action: { label: 'Reload', run: () => void restartPlugin(p.id) } })

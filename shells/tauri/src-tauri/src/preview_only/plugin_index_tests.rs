@@ -452,7 +452,7 @@ fn every_command_refuses_another_window_and_asks_for_nothing() {
     let w = World::new("label");
     w.publish(vec![listed(A, GIT, vec![rec(A, "1.0.0")])], vec![]);
     let ui = Stub::new();
-    for label in ["library", "plugin-x", ""] {
+    for label in ["Library", "library-2", "plugin-x", ""] {
         let errors = [
             refused(view(label, &w.state, &w.index)),
             refused(refresh(label, &w.state, &w.index, NOW, &ui)),
@@ -466,6 +466,25 @@ fn every_command_refuses_another_window_and_asks_for_nothing() {
     }
     assert_eq!(w.fake.count(), 0);
     assert_eq!(ui.changed.get(), 0);
+}
+
+#[test]
+fn the_library_window_may_use_every_list_command() {
+    let w = World::new("library");
+    w.publish(vec![listed(A, GIT, vec![rec(A, "1.0.0")])], vec![]);
+    w.host_package(GIT, A, "1.0.0", &package_bytes(A, "1.0.0"));
+    let ui = Stub::new();
+    refresh("library", &w.state, &w.index, NOW, &ui).expect("refresh");
+    let seen = view("library", &w.state, &w.index).expect("view");
+    assert!(seen.plugins.iter().any(|p| p.id == A));
+    start_check("library", &w.state, &w.index, &ui).expect("start check");
+    icon("library", &w.state, &w.index, A, true).expect("icon");
+    let staged =
+        stage_index("library", &w.state, &w.index, A, "1.0.0", NOW).expect("stage from the list");
+    commit("library", &w.state, &staged.token, true, &ui, NOW)
+        .expect("commit")
+        .expect("installed");
+    assert_eq!(ui.asked.get(), 1, "the native confirmation stays");
 }
 
 #[test]

@@ -464,7 +464,7 @@ fn plugin_window_items_sit_before_the_open_window_list() {
     assert_eq!(insert_position(0, 0), 0);
     assert_eq!(insert_position(2, 5), 0);
 
-    let own = ["min", "zoom", "-", "library"];
+    let own = ["min", "zoom", "-", "library", "plugins"];
     let mut menu: Vec<&str> = own.to_vec();
     menu.extend(["-", "win:one", "win:two"]);
     let tail = 3;
@@ -474,8 +474,8 @@ fn plugin_window_items_sit_before_the_open_window_list() {
     assert_eq!(
         menu,
         [
-            "min", "zoom", "-", "library", "plugin:-", "plugin:a", "plugin:b", "-", "win:one",
-            "win:two"
+            "min", "zoom", "-", "library", "plugins", "plugin:-", "plugin:a", "plugin:b", "-",
+            "win:one", "win:two"
         ]
     );
     // The window list's own rebuild, with one window fewer.
@@ -483,7 +483,10 @@ fn plugin_window_items_sit_before_the_open_window_list() {
     menu.extend(["-", "win:one"]);
     assert_eq!(
         menu,
-        ["min", "zoom", "-", "library", "plugin:-", "plugin:a", "plugin:b", "-", "win:one"]
+        [
+            "min", "zoom", "-", "library", "plugins", "plugin:-", "plugin:a", "plugin:b", "-",
+            "win:one"
+        ]
     );
 }
 
@@ -543,4 +546,23 @@ fn closing_the_last_document_window_clears_the_plugin_menus() {
         destroyed.contains("plugin_menus::") || gone.contains("plugin_menus::"),
         "nothing clears the plugin menus when a window goes"
     );
+}
+
+#[test]
+fn the_native_plugins_item_is_built_greyed() {
+    // Until the document window's first menu push says the Plugins switch is
+    // on, the command would be dropped, so the item must not be clickable.
+    // The menu cannot be built without an app, so this reads the source: the
+    // item is disabled where it is built, and stays where
+    // `sync_menu_state` can enable it.
+    let from = MAIN_RS
+        .find("let win_plugins = ")
+        .expect("main.rs builds win_plugins");
+    let built = &MAIN_RS[from..];
+    let built = &built[..built
+        .find("let window_menu")
+        .expect("the Window menu is built after its items")];
+    assert!(built.contains("\"win-plugins\""));
+    assert!(built.contains("enabled(false)"), "{built}");
+    assert!(built.contains("gated"), "{built}");
 }

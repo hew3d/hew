@@ -26,7 +26,7 @@ import { readItemSummary } from '../library/itemFiles'
 import type { LibraryItem } from '../library/types'
 import type { MarkedState } from '../library/libraryUpdates'
 import { defaultSourcesBinding } from '../library/sourcesDeps'
-import { LibraryDialog } from './LibraryDialog'
+import { LibraryDialog, type LibrarySideRequest } from './LibraryDialog'
 import { useTextFieldMenuActions } from '../clipboard/useTextFieldMenuActions'
 
 /** The payload document windows push (and this window consumes). */
@@ -102,6 +102,23 @@ export function LibraryWindow() {
   const [linkStates, setLinkStates] = useState<Record<string, MarkedState>>({})
   const paletteHashesRef = useRef<Set<string>>(new Set())
   const requested = useRef(false)
+  // Which side the shell asked for: the hash for a window it has just made,
+  // `library-show-side` for one that already exists. LibraryDialog decides
+  // whether that side is available.
+  const [sideRequest, setSideRequest] = useState<LibrarySideRequest | undefined>(() =>
+    window.location.hash === '#library/plugins' ? { side: 'plugins', seq: 1 } : undefined,
+  )
+
+  useEffect(() => {
+    const unlisten = listen<{ side?: unknown }>('library-show-side', (event) => {
+      const side = event.payload?.side
+      if (side !== 'library' && side !== 'plugins') return
+      setSideRequest((prev) => ({ side, seq: (prev?.seq ?? 0) + 1 }))
+    })
+    return () => {
+      void unlisten.then((u) => u())
+    }
+  }, [])
 
   useEffect(() => {
     // Register the listener FIRST, then request — emitting before the
@@ -134,6 +151,7 @@ export function LibraryWindow() {
     <LibraryDialog
       open
       variant="window"
+      sideRequest={sideRequest}
       sources={defaultSourcesBinding()}
       onClose={() => {
         void getCurrentWindow().close()

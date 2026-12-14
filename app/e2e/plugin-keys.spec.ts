@@ -2,7 +2,7 @@ import { expect, test, type Frame, type Page } from '@playwright/test'
 import { requiresPreview } from './helpers/preview'
 import {
   bootWithPlugins,
-  closeSettings,
+  closeLibrary,
   crashInfo,
   installPackage,
   objectCount,
@@ -54,7 +54,7 @@ async function openKeys(page: Page, row: string, permissions: string[]): Promise
   await bootWithPlugins(page)
   const pkg = surfacePackage(row, { scripts: ['keys'], permissions })
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   return { pkg, frame: await openSurface(page, pkg) }
 }
 
@@ -247,7 +247,7 @@ test('the parallel projection switch changes the camera and nothing in the docum
     localStorage.setItem('hew.settings.keybindings', JSON.stringify({ 'toggle-parallel-projection': ['J'] }))
   })
   await bootWithPlugins(page)
-  await closeSettings(page)
+  await closeLibrary(page)
   await drawBox(page)
   const projection = (): Promise<string> => page.evaluate(() => window.__hew_test!.getProjection())
   const viewStyle = (): Promise<string | null> => page.evaluate(() => window.__hew_test!.getViewStyleJson())
@@ -297,7 +297,7 @@ test('the focus is reported where it is: moves inside one shadow root, a closed 
   await bootWithPlugins(page)
   const pkg = surfacePackage('keys-roots', { scripts: ['focus-roots'], permissions: ['model.read', 'model.write'] })
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   const frame = await openSurface(page, pkg)
   const opened = { pkg, frame }
   const objects = await drawBox(page)

@@ -163,7 +163,6 @@ vi.mock('../preview/loaderRoots', () => ({
   get loadPluginHost() {
     return pluginHostControl.load
   },
-  PluginsPane: null,
   ProbeRoot: null,
   shopPluginManager: null,
 }))

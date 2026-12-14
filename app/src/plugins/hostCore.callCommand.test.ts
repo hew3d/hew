@@ -1022,7 +1022,7 @@ describe('the plugin host, callCommand (D1 to D6)', () => {
       expect(await callIt('boom')).toEqual({ ok: false, why: 'failed' })
       await flush(60)
       expect(h.host.states()[ID]).toBe('crashed')
-      expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Settings > Plugins.'])
+      expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Library > Plugins.'])
     })
 
     it('when the kernel refuses the params as invalid_params; the plugin never runs', async () => {
@@ -1048,7 +1048,7 @@ describe('the plugin host, callCommand (D1 to D6)', () => {
       await vi.advanceTimersByTimeAsync(2_001)
       expect(await result).toEqual({ ok: false, why: 'failed' })
       expect(h.host.states()[ID]).toBe('crashed')
-      expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Settings > Plugins.'])
+      expect(h.toasts).toEqual(['Hello stopped working. To start it again, turn it off and on in Library > Plugins.'])
       expect(h.realms).toHaveLength(1)
       // Asked again, and again later: unavailable, no restart, no second toast.
       expect(await callIt('greet')).toEqual({ ok: false, why: 'unavailable' })

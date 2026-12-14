@@ -23,7 +23,7 @@ import {
   states,
   waitForState,
   askToOpenWindow,
-  closeSettings,
+  closeLibrary,
   openSurface,
   openWindows,
   surfacePackage,
@@ -882,7 +882,7 @@ test('a stopped plugin answers unavailable and starts again after it is turned o
 async function withWindow(page: Page, pkg: SurfacePkg): Promise<Pkg> {
   const hello = await withHello(page)
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   return hello
 }
 
@@ -1638,7 +1638,7 @@ test('F1: two hostile windows, the pointer resting over one, each take at most 3
   const hello = await withHello(page)
   await installPackage(page, a)
   await installPackage(page, b)
-  await closeSettings(page)
+  await closeLibrary(page)
   const frameA = await openSurface(page, a)
   const frameB = await openSurface(page, b)
   const field = page.locator('input[placeholder*="Filter outliner"]').first()
@@ -1931,7 +1931,7 @@ test('a window that cannot start is closed with one line saying why, and the plu
     ],
   ]
   for (const [, pkg] of rows) await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   for (const [row, pkg] of rows) {
     await test.step(row, async () => {
       const before = (await windowLog(page, 'the window main could not start: ')).length

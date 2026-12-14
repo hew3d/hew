@@ -184,6 +184,12 @@ test.describe('production-shape build', () => {
     const names = (await page.getByRole('tab').allTextContents()).map((n) => n.toLowerCase())
     expect(names.length).toBeGreaterThan(5)
     expect(names).not.toContain('plugins')
+    // The Library has no Plugins side either: its side switch is never drawn.
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Library' }).click()
+    await expect(page.getByRole('dialog', { name: 'Library' })).toBeVisible()
+    await expect(page.getByTestId('library-side-switch')).toHaveCount(0)
+    await page.getByRole('dialog', { name: 'Library' }).getByRole('button', { name: 'Close', exact: true }).click()
     // Even with the switch stored on, a production build shows nothing.
     await page.evaluate(() => localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] })))
     await page.reload()
@@ -407,6 +413,10 @@ test.describe('preview build', () => {
   })
 
   test('every registry tool is on a surface in this build', async ({ page }) => {
+    // The plugins feature is off by default and its palette entries are on only with its switch on (design 4.5).
+    await page.evaluate(() => localStorage.setItem('hew.settings.preview', JSON.stringify({ off: [], on: ['plugins'] })))
+    await page.reload()
+    await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
     const s = await page.evaluate(() => window.__hew_test!.wallSurfaces())
     for (const f of features) {
       for (const t of f.tools) expect(s.tools, t).toContain(t)

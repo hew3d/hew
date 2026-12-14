@@ -17,7 +17,7 @@
  * (a later integration wave, per the effort's file-ownership split).
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { libraryStore } from '../io/libraryStore'
 import {
   readItemAsset,
@@ -39,7 +39,8 @@ import {
   type ListSortDirection,
   type LibraryScope,
 } from '../library/libraryModel'
-import { behaviorEnabled } from '../preview'
+import { behaviorEnabled, loaderEnabled, previewBuild } from '../preview'
+import { pluginsSide, UpdateDot, useUpdateCount } from '../preview/loaderRoots'
 import { bundledProfiles, profileShapeOfBytes, profileThumbnailPng } from '../library/profiles'
 import type { LibraryCategory, LibraryFileEntry, LibraryItem, LibraryItemSummary } from '../library/types'
 import type { MarkedState } from '../library/libraryUpdates'
@@ -239,6 +240,17 @@ export interface LibraryDialogProps {
    * module and its change feed. Absent, the dialog has no Sources block, no
    * bar and makes no request. */
   sources?: SourcesBinding
+  /** A request to show one side of the window. Applied on mount and when
+   * `seq` changes; dropped, not queued, while the switch is inert. */
+  sideRequest?: LibrarySideRequest
+}
+
+/** Which half of the Library window shows. */
+export type LibrarySide = 'library' | 'plugins'
+
+export interface LibrarySideRequest {
+  side: LibrarySide
+  seq: number
 }
 
 /** The sidebar's "All" row (finding #4) lists every item at once — its
@@ -347,6 +359,7 @@ export function LibraryDialog({
   onSaveProfileCopy,
   variant = 'modal',
   sources,
+  sideRequest,
 }: LibraryDialogProps) {
   const { t } = useLingui()
   const [items, setItems] = useState<LibraryItem[]>([])
@@ -422,6 +435,18 @@ export function LibraryDialog({
   const [sourceView, setSourceView] = useState<SourceViewTarget | null>(null)
   const [showAddSource, setShowAddSource] = useState(false)
   const [laterStamp, setLaterStamp] = useState<string | null>(null)
+
+  // The two sides of the window. Plugins exists only while its Preview
+  // feature is on; its root draws everything below the switch and the search.
+  const pluginsRoot = previewBuild && loaderEnabled('plugins') ? pluginsSide : null
+  const pluginUpdates = useUpdateCount()
+  const [side, setSide] = useState<LibrarySide>('library')
+  const [pluginQuery, setPluginQuery] = useState('')
+  const [pluginsLocked, setPluginsLocked] = useState(false)
+  const [sidebarSlot, setSidebarSlot] = useState<HTMLDivElement | null>(null)
+  const [footerSlot, setFooterSlot] = useState<HTMLElement | null>(null)
+  const appliedSideSeqRef = useRef<number | null>(null)
+  const showPlugins = pluginsRoot !== null && side === 'plugins'
 
   // Bytes are cached per file name (needed for every action callback); manage
   // mutations re-read the current bytes from the store instead (see
@@ -876,6 +901,39 @@ export function LibraryDialog({
       setShowAddSource(false)
     }
   }, [open])
+
+  // Nothing is remembered across closing: the next open starts on Library.
+  useEffect(() => {
+    if (!open) {
+      setSide('library')
+      setPluginsLocked(false)
+      setDeleteConfirmFor(null)
+    }
+  }, [open])
+
+  // The switch stands still while something that belongs to one side is open.
+  const switchInert =
+    pluginsLocked ||
+    viewing !== null ||
+    menuItem !== null ||
+    (selectedItem !== null && deleteConfirmFor === selectedItem.file.fileName) ||
+    newCollectionInput !== null ||
+    (sources !== undefined && showAddSource) ||
+    sourceActions.confirm !== null ||
+    sourceActions.review !== null
+
+  // Before paint, so a window asked to open on Plugins never flashes Library.
+  useLayoutEffect(() => {
+    if (!open || sideRequest === undefined || appliedSideSeqRef.current === sideRequest.seq) return
+    appliedSideSeqRef.current = sideRequest.seq
+    if (!switchInert) setSide(sideRequest.side)
+    // A request is judged once, when it arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, sideRequest?.seq])
+
+  useEffect(() => {
+    if (open && showPlugins) searchInputRef.current?.focus()
+  }, [open, showPlugins])
 
   /** A local item's state against its source, from the cached listing. An
    * item whose note is not in the snapshot yet reads "not checked". */
@@ -1364,7 +1422,14 @@ export function LibraryDialog({
       // preventDefault and no visible side effect, so that gap is safe.
       e.stopPropagation()
       if (e.key === 'Escape') {
+        // On the Plugins side, whoever claimed it first (a sheet, a menu or a
+        // page to leave) keeps the dialog open.
+        const claimed = e.defaultPrevented
         e.preventDefault()
+        if (showPlugins) {
+          if (!claimed) onClose()
+          return
+        }
         // With the 3D viewer open, Escape leaves one level inside it, then
         // returns to the list; it never closes the dialog. (An Escape from
         // inside the viewer's own context never gets this far.)
@@ -1384,6 +1449,7 @@ export function LibraryDialog({
           setNewCollectionInput(null)
           return
         }
+        // The Library side closes as it always has, whatever was claimed.
         onClose()
         return
       }
@@ -1412,6 +1478,8 @@ export function LibraryDialog({
         }
         return
       }
+      // The Plugins side handles its own keys; the Library's list is not there.
+      if (showPlugins) return
       // The list is out of sight behind the viewer: arrows must not move its
       // selection, nor Enter act on it. A focused button still gets its Enter.
       if (viewing !== null) return
@@ -1478,11 +1546,41 @@ export function LibraryDialog({
         <input
           ref={searchInputRef}
           type="text"
-          placeholder={t`Search name or keyword…`}
-          aria-label={t`Search the library`}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          placeholder={showPlugins ? pluginsRoot.searchPlaceholder : t`Search name or keyword…`}
+          aria-label={showPlugins ? pluginsRoot.searchPlaceholder : t`Search the library`}
+          value={showPlugins ? pluginQuery : query}
+          onChange={(e) => (showPlugins ? setPluginQuery : setQuery)(e.target.value)}
         />
+      </div>
+    )
+  }
+
+  /** Library | Plugins: the sidebar's top row in a window, after the label in
+   * the modal's header. Absent without the Plugins side. */
+  function renderSideSwitch() {
+    if (pluginsRoot === null) return null
+    const segments: [LibrarySide, string][] = [
+      ['library', t`Library`],
+      ['plugins', pluginsRoot.label],
+    ]
+    return (
+      <div className="hwlib__side-switch" data-testid="library-side-switch">
+        {segments.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className={`hwlib__side-btn${side === value ? ' hwlib__side-btn--active' : ''}`}
+            aria-pressed={side === value}
+            disabled={switchInert}
+            onClick={() => setSide(value)}
+          >
+            {label}
+            {value === 'plugins' && pluginUpdates > 0 && UpdateDot !== null && (
+              // White on the chosen segment, which is the accent color itself.
+              <UpdateDot style={{ marginInlineStart: '6px', verticalAlign: 'middle', ...(side === value ? { background: '#fff' } : {}) }} />
+            )}
+          </button>
+        ))}
       </div>
     )
   }
@@ -1520,6 +1618,7 @@ export function LibraryDialog({
         {variant === 'modal' && (
           <header className="hwlib__header">
             <span className="hwlib__label"><Trans>Library</Trans></span>
+            {renderSideSwitch()}
             {renderSearch()}
             <button type="button" className="hwlib__close" aria-label={t`Close`} onClick={onClose}>
               <CloseGlyph />
@@ -1527,7 +1626,7 @@ export function LibraryDialog({
           </header>
         )}
 
-        {sources !== undefined && !sourcesOff && snapshot.loaded && snapshot.stamp !== laterStamp && (
+        {!showPlugins && sources !== undefined && !sourcesOff && snapshot.loaded && snapshot.stamp !== laterStamp && (
           <SourceUpdateBar
             model={bar}
             busy={sourceActions.busy}
@@ -1541,252 +1640,304 @@ export function LibraryDialog({
             unseen and out of the tab order, so they come back as they were. */}
         <div className="hwlib__body" ref={bodyRef}>
           <aside className="hwlib__sidebar" style={{ flex: `0 0 ${colWidths.sidebar}px`, width: colWidths.sidebar }}>
+            {variant === 'window' && renderSideSwitch()}
             {variant === 'window' && <div className="hwlib__sidebar-search">{renderSearch()}</div>}
 
-            <div className="hwlib__section-label"><Trans>Categories</Trans></div>
-            <div className="hwlib__cat-list" role="tablist" aria-label={t`Category`}>
-              {CATEGORIES.map((c) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={category === c.value}
-                  className={`hwlib__cat-row${category === c.value ? ' hwlib__cat-row--active' : ''}`}
-                  onClick={() => {
-                    setSourceView(null)
-                    setCategory(c.value)
-                  }}
-                >
-                  <span>{i18n._(c.label)}</span>
-                  <span className="hwlib__cat-count">{categoryCounts[c.value]}</span>
-                </button>
-              ))}
-            </div>
+            {showPlugins ? (
+              <div className="hwlib__side-slot" ref={setSidebarSlot} />
+            ) : (
+              <>
+                <div className="hwlib__section-label"><Trans>Categories</Trans></div>
+                <div className="hwlib__cat-list" role="tablist" aria-label={t`Category`}>
+                  {CATEGORIES.map((c) => (
+                    <button
+                      key={c.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={category === c.value}
+                      className={`hwlib__cat-row${category === c.value ? ' hwlib__cat-row--active' : ''}`}
+                      onClick={() => {
+                        setSourceView(null)
+                        setCategory(c.value)
+                      }}
+                    >
+                      <span>{i18n._(c.label)}</span>
+                      <span className="hwlib__cat-count">{categoryCounts[c.value]}</span>
+                    </button>
+                  ))}
+                </div>
 
-            <div className="hwlib__section-label"><Trans>Collections</Trans></div>
-            <div className="hwlib__collections">
-              <button
-                type="button"
-                className={`hwlib__collection-row${selectedCollection === null ? ' hwlib__collection-row--active' : ''}`}
-                onClick={() => {
-                  setSourceView(null)
-                  setSelectedCollection(null)
-                }}
-              >
-                <Trans>All</Trans>
-              </button>
-              {allCollections.map((c) => (
-                <button
-                  key={c.path}
-                  type="button"
-                  className={`hwlib__collection-row${selectedCollection === c.path ? ' hwlib__collection-row--active' : ''}`}
-                  style={{ paddingInlineStart: `${8 + c.depth * 14}px` }}
-                  onClick={() => {
-                    setSourceView(null)
-                    setSelectedCollection(c.path)
-                  }}
-                >
-                  {c.label}
-                </button>
-              ))}
-              {newCollectionInput === null ? (
-                <button type="button" className="hwlib__new-collection" onClick={() => setNewCollectionInput('')}>
-                  <Trans>+ New collection</Trans>
-                </button>
-              ) : (
-                <input
-                  className="hwlib__new-collection-input"
-                  autoFocus
-                  aria-label={t`New collection name`}
-                  value={newCollectionInput}
-                  onChange={(e) => setNewCollectionInput(e.target.value)}
-                  onBlur={commitNewCollection}
-                  onKeyDown={(e) => {
-                    if (isComposingKey(e)) return
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      commitNewCollection()
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      setNewCollectionInput(null)
-                    }
-                  }}
-                />
-              )}
-            </div>
+                <div className="hwlib__section-label"><Trans>Collections</Trans></div>
+                <div className="hwlib__collections">
+                  <button
+                    type="button"
+                    className={`hwlib__collection-row${selectedCollection === null ? ' hwlib__collection-row--active' : ''}`}
+                    onClick={() => {
+                      setSourceView(null)
+                      setSelectedCollection(null)
+                    }}
+                  >
+                    <Trans>All</Trans>
+                  </button>
+                  {allCollections.map((c) => (
+                    <button
+                      key={c.path}
+                      type="button"
+                      className={`hwlib__collection-row${selectedCollection === c.path ? ' hwlib__collection-row--active' : ''}`}
+                      style={{ paddingInlineStart: `${8 + c.depth * 14}px` }}
+                      onClick={() => {
+                        setSourceView(null)
+                        setSelectedCollection(c.path)
+                      }}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                  {newCollectionInput === null ? (
+                    <button type="button" className="hwlib__new-collection" onClick={() => setNewCollectionInput('')}>
+                      <Trans>+ New collection</Trans>
+                    </button>
+                  ) : (
+                    <input
+                      className="hwlib__new-collection-input"
+                      autoFocus
+                      aria-label={t`New collection name`}
+                      value={newCollectionInput}
+                      onChange={(e) => setNewCollectionInput(e.target.value)}
+                      onBlur={commitNewCollection}
+                      onKeyDown={(e) => {
+                        if (isComposingKey(e)) return
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          commitNewCollection()
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setNewCollectionInput(null)
+                        }
+                      }}
+                    />
+                  )}
+                </div>
 
-            {sources !== undefined && (
-              <SourcesBlock
-                off={sourcesOff}
-                catalogEnabled={sources.sources.catalogEnabled()}
-                statuses={snapshot.statuses}
-                active={sourceView}
-                onOpenCatalog={showCatalog}
-                onOpenSource={(source) => setSourceView({ kind: 'source', source })}
-                onAddSource={() => setShowAddSource(true)}
-              />
+                {sources !== undefined && (
+                  <SourcesBlock
+                    off={sourcesOff}
+                    catalogEnabled={sources.sources.catalogEnabled()}
+                    statuses={snapshot.statuses}
+                    active={sourceView}
+                    onOpenCatalog={showCatalog}
+                    onOpenSource={(source) => setSourceView({ kind: 'source', source })}
+                    onAddSource={() => setShowAddSource(true)}
+                  />
+                )}
+              </>
             )}
           </aside>
 
-          {/* Finder-style resizable divider (finding #1): pointer-capture
-              drag, same pattern as LibraryListHead's column resize. */}
-          <span
-            className="hwlib__col-resize"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t`Resize sidebar`}
-            onPointerDown={(e) => beginColResize('sidebar', e)}
-          />
-
-          {/* Center column: the scope chips + grid/list toggle sit in a
-              slim bar ABOVE the viewport (finding #2) — shared by both
-              variants, so this is the one piece of body structure that
-              never differs between them. */}
-          {sources !== undefined && sourceView !== null && sourceView.kind === 'catalog' ? (
-            <div className="hwlib__center">
-              <CatalogView
-                binding={sources}
-                added={addedSources}
-                onLoaded={() => void srcState.refresh()}
-                onPreview={(entry) => setSourceView({ kind: 'preview', entry })}
-                addError={catalogAddError}
-                onAdd={(entry) => {
-                  setCatalogAddError(null)
-                  void sourceActions.addListedSource(entry).then((out) => {
-                    if (!out.ok && out.message !== undefined) setCatalogAddError(out.message.text)
-                  })
-                }}
-                onAddSource={() => setShowAddSource(true)}
-              />
-            </div>
-          ) : sources !== undefined && browseTarget !== null ? (
-            <SourceBrowser
-              binding={sources}
-              target={browseTarget}
-              snapshot={snapshot}
-              actions={sourceActions}
-              libraryVersion={reloadToken}
-              localThumbFor={localThumbFor}
-              view={view}
-              onViewChange={setView}
-              listWidths={listColWidths}
-              onResizeListCol={handleResizeCol}
-              detailWidth={colWidths.detail}
-              native={variant === 'window'}
-              nowMs={nowMs}
-              onResizeDetail={(e) => beginColResize('detail', e)}
-              onOpenSource={(source) => setSourceView({ kind: 'source', source })}
-              onRemoved={() => setSourceView(null)}
-            />
-          ) : (
-          <>
-          <div className="hwlib__center">
-            <div className="hwlib__center-bar">
-              <div className="hwlib__scopes" role="radiogroup" aria-label={t`Scope`}>
-                {SCOPES.map((s) => (
-                  <button
-                    key={s.value}
-                    type="button"
-                    className={`hwlib__chip${scope === s.value ? ' hwlib__chip--active' : ''}`}
-                    aria-pressed={scope === s.value}
-                    onClick={() => setScope(s.value)}
-                  >
-                    {i18n._(s.label)}
-                  </button>
-                ))}
-              </div>
-              <div className="hwlib__view-toggle" role="group" aria-label={t`View`}>
-                <button
-                  type="button"
-                  className={`hwlib__view-btn${view === 'grid' ? ' hwlib__view-btn--active' : ''}`}
-                  aria-label={t`Grid view`}
-                  aria-pressed={view === 'grid'}
-                  onClick={() => setView('grid')}
-                >
-                  <GridViewGlyph />
-                </button>
-                <button
-                  type="button"
-                  className={`hwlib__view-btn${view === 'list' ? ' hwlib__view-btn--active' : ''}`}
-                  aria-label={t`List view`}
-                  aria-pressed={view === 'list'}
-                  onClick={() => setView('list')}
-                >
-                  <ListViewGlyph />
-                </button>
-              </div>
-            </div>
-
-            <div
-              className="hwlib__grid"
-              ref={gridRef}
-              // List view is a real three-column structure: role=grid with
-              // row/columnheader/gridcell children (the only tree in which
-              // aria-sort is validly exposed). The thumbnail view stays a
-              // flat listbox of options.
-              role={view === 'list' ? 'grid' : 'listbox'}
-              aria-label={t`Library items in ${categoryName}`}
-              tabIndex={0}
-              aria-activedescendant={selectedItem ? tileElementId(selectedItem.file.fileName) : undefined}
+          {showPlugins ? (
+            <Suspense
+              fallback={
+                <div className="hwlib__center">
+                  <div className="hwlib__empty"><Trans>Loading…</Trans></div>
+                </div>
+              }
             >
-              {unavailable ? (
-                <div className="hwlib__empty"><Trans>The library isn&rsquo;t available in this browser.</Trans></div>
-              ) : loading ? (
-                <div className="hwlib__empty"><Trans>Loading…</Trans></div>
-              ) : needsReconnect ? (
-                <div className="hwlib__empty">
-                  <div><Trans>Your library folder needs permission again.</Trans></div>
+              <pluginsRoot.Side
+                variant={variant}
+                colWidths={colWidths}
+                onResizeSidebar={(e) => beginColResize('sidebar', e)}
+                onResizeDetail={(e) => beginColResize('detail', e)}
+                query={pluginQuery}
+                onLockChange={setPluginsLocked}
+                sidebarSlot={sidebarSlot}
+                footerSlot={footerSlot}
+              />
+            </Suspense>
+          ) : (
+            <>
+            {/* Finder-style resizable divider (finding #1): pointer-capture
+                drag, same pattern as LibraryListHead's column resize. */}
+            <span
+              className="hwlib__col-resize"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t`Resize sidebar`}
+              onPointerDown={(e) => beginColResize('sidebar', e)}
+            />
+
+            {/* Center column: the scope chips + grid/list toggle sit in a
+                slim bar ABOVE the viewport (finding #2) — shared by both
+                variants, so this is the one piece of body structure that
+                never differs between them. */}
+            {sources !== undefined && sourceView !== null && sourceView.kind === 'catalog' ? (
+              <div className="hwlib__center">
+                <CatalogView
+                  binding={sources}
+                  added={addedSources}
+                  onLoaded={() => void srcState.refresh()}
+                  onPreview={(entry) => setSourceView({ kind: 'preview', entry })}
+                  addError={catalogAddError}
+                  onAdd={(entry) => {
+                    setCatalogAddError(null)
+                    void sourceActions.addListedSource(entry).then((out) => {
+                      if (!out.ok && out.message !== undefined) setCatalogAddError(out.message.text)
+                    })
+                  }}
+                  onAddSource={() => setShowAddSource(true)}
+                />
+              </div>
+            ) : sources !== undefined && browseTarget !== null ? (
+              <SourceBrowser
+                binding={sources}
+                target={browseTarget}
+                snapshot={snapshot}
+                actions={sourceActions}
+                libraryVersion={reloadToken}
+                localThumbFor={localThumbFor}
+                view={view}
+                onViewChange={setView}
+                listWidths={listColWidths}
+                onResizeListCol={handleResizeCol}
+                detailWidth={colWidths.detail}
+                native={variant === 'window'}
+                nowMs={nowMs}
+                onResizeDetail={(e) => beginColResize('detail', e)}
+                onOpenSource={(source) => setSourceView({ kind: 'source', source })}
+                onRemoved={() => setSourceView(null)}
+              />
+            ) : (
+            <>
+            <div className="hwlib__center">
+              <div className="hwlib__center-bar">
+                <div className="hwlib__scopes" role="radiogroup" aria-label={t`Scope`}>
+                  {SCOPES.map((s) => (
+                    <button
+                      key={s.value}
+                      type="button"
+                      className={`hwlib__chip${scope === s.value ? ' hwlib__chip--active' : ''}`}
+                      aria-pressed={scope === s.value}
+                      onClick={() => setScope(s.value)}
+                    >
+                      {i18n._(s.label)}
+                    </button>
+                  ))}
+                </div>
+                <div className="hwlib__view-toggle" role="group" aria-label={t`View`}>
                   <button
                     type="button"
-                    className="hwlib__btn-secondary"
-                    style={{ marginTop: '10px' }}
-                    onClick={() => {
-                      void libraryStore()
-                        .reconnect?.()
-                        .then((ok) => {
-                          if (ok) {
-                            setReconnectDenied(false)
-                            setReloadToken((n) => n + 1)
-                          } else {
-                            setReconnectDenied(true)
-                          }
-                        })
-                    }}
+                    className={`hwlib__view-btn${view === 'grid' ? ' hwlib__view-btn--active' : ''}`}
+                    aria-label={t`Grid view`}
+                    aria-pressed={view === 'grid'}
+                    onClick={() => setView('grid')}
                   >
-                    <Trans>Reconnect</Trans>
+                    <GridViewGlyph />
                   </button>
-                  {reconnectDenied && (
-                    <div style={{ marginTop: '10px' }}>
-                      <Trans>
-                        The browser denied access. Pick the folder again under Settings ▸ Folders, or
-                        switch back to browser storage there.
-                      </Trans>
+                  <button
+                    type="button"
+                    className={`hwlib__view-btn${view === 'list' ? ' hwlib__view-btn--active' : ''}`}
+                    aria-label={t`List view`}
+                    aria-pressed={view === 'list'}
+                    onClick={() => setView('list')}
+                  >
+                    <ListViewGlyph />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className="hwlib__grid"
+                ref={gridRef}
+                // List view is a real three-column structure: role=grid with
+                // row/columnheader/gridcell children (the only tree in which
+                // aria-sort is validly exposed). The thumbnail view stays a
+                // flat listbox of options.
+                role={view === 'list' ? 'grid' : 'listbox'}
+                aria-label={t`Library items in ${categoryName}`}
+                tabIndex={0}
+                aria-activedescendant={selectedItem ? tileElementId(selectedItem.file.fileName) : undefined}
+              >
+                {unavailable ? (
+                  <div className="hwlib__empty"><Trans>The library isn&rsquo;t available in this browser.</Trans></div>
+                ) : loading ? (
+                  <div className="hwlib__empty"><Trans>Loading…</Trans></div>
+                ) : needsReconnect ? (
+                  <div className="hwlib__empty">
+                    <div><Trans>Your library folder needs permission again.</Trans></div>
+                    <button
+                      type="button"
+                      className="hwlib__btn-secondary"
+                      style={{ marginTop: '10px' }}
+                      onClick={() => {
+                        void libraryStore()
+                          .reconnect?.()
+                          .then((ok) => {
+                            if (ok) {
+                              setReconnectDenied(false)
+                              setReloadToken((n) => n + 1)
+                            } else {
+                              setReconnectDenied(true)
+                            }
+                          })
+                      }}
+                    >
+                      <Trans>Reconnect</Trans>
+                    </button>
+                    {reconnectDenied && (
+                      <div style={{ marginTop: '10px' }}>
+                        <Trans>
+                          The browser denied access. Pick the folder again under Settings ▸ Folders, or
+                          switch back to browser storage there.
+                        </Trans>
+                      </div>
+                    )}
+                  </div>
+                ) : loadError !== null ? (
+                  <div className="hwlib__empty"><Trans>Couldn&rsquo;t read the library: {loadError}</Trans></div>
+                ) : displayItems.length === 0 ? (
+                  <div className="hwlib__empty">
+                    {query !== ''
+                      ? t`No items match your search.`
+                      : userItemCount === 0
+                        ? t`Save a selection with “Save to Library” to get started.`
+                        : emptyCategoryText(category)}
+                  </div>
+                ) : view === 'list' ? (
+                  <>
+                    <LibraryListHead
+                      widths={listColWidths}
+                      sortColumn={sortColumn}
+                      sortDirection={sortDirection}
+                      onSort={handleSort}
+                      onResize={handleResizeCol}
+                    />
+                    <div className="hwlib__list" ref={gridInnerRef}>
+                      {displayItems.map((item) => (
+                        <LibraryListRow
+                          key={item.file.fileName}
+                          item={item}
+                          thumbUrl={thumbUrlsRef.current.get(item.contentHash) ?? null}
+                          textureUrl={textureUrlsRef.current.get(item.file.fileName) ?? null}
+                          selected={item.file.fileName === selectedFileName}
+                          placementCount={placementCountOf(item)}
+                          inPalette={inPaletteMap[item.file.fileName] ?? false}
+                          linkState={linkStateOf(item)}
+                          sourceNewer={sourceNewerOf(item)}
+                          widths={listColWidths}
+                          onSelect={() => {
+                            setSelectedFileName(item.file.fileName)
+                            gridRef.current?.focus()
+                          }}
+                          onActivateDefault={() => runDefaultAction(item)}
+                          onOpenMenu={(anchor) => openMenuFor(item, anchor)}
+                        />
+                      ))}
                     </div>
-                  )}
-                </div>
-              ) : loadError !== null ? (
-                <div className="hwlib__empty"><Trans>Couldn&rsquo;t read the library: {loadError}</Trans></div>
-              ) : displayItems.length === 0 ? (
-                <div className="hwlib__empty">
-                  {query !== ''
-                    ? t`No items match your search.`
-                    : userItemCount === 0
-                      ? t`Save a selection with “Save to Library” to get started.`
-                      : emptyCategoryText(category)}
-                </div>
-              ) : view === 'list' ? (
-                <>
-                  <LibraryListHead
-                    widths={listColWidths}
-                    sortColumn={sortColumn}
-                    sortDirection={sortDirection}
-                    onSort={handleSort}
-                    onResize={handleResizeCol}
-                  />
-                  <div className="hwlib__list" ref={gridInnerRef}>
+                  </>
+                ) : (
+                  <div className={`hwlib__grid-inner hwlib__grid-inner--${category}`} ref={gridInnerRef}>
                     {displayItems.map((item) => (
-                      <LibraryListRow
+                      <LibraryTile
                         key={item.file.fileName}
                         item={item}
                         thumbUrl={thumbUrlsRef.current.get(item.contentHash) ?? null}
@@ -1796,9 +1947,12 @@ export function LibraryDialog({
                         inPalette={inPaletteMap[item.file.fileName] ?? false}
                         linkState={linkStateOf(item)}
                         sourceNewer={sourceNewerOf(item)}
-                        widths={listColWidths}
+                        defaultActionLabel={defaultActionLabel(item)}
                         onSelect={() => {
                           setSelectedFileName(item.file.fileName)
+                          // Keep DOM focus on the grid so arrow-key nav keeps
+                          // working right after a mouse click, matching what
+                          // `aria-activedescendant` claims (S21).
                           gridRef.current?.focus()
                         }}
                         onActivateDefault={() => runDefaultAction(item)}
@@ -1806,110 +1960,89 @@ export function LibraryDialog({
                       />
                     ))}
                   </div>
-                </>
-              ) : (
-                <div className={`hwlib__grid-inner hwlib__grid-inner--${category}`} ref={gridInnerRef}>
-                  {displayItems.map((item) => (
-                    <LibraryTile
-                      key={item.file.fileName}
-                      item={item}
-                      thumbUrl={thumbUrlsRef.current.get(item.contentHash) ?? null}
-                      textureUrl={textureUrlsRef.current.get(item.file.fileName) ?? null}
-                      selected={item.file.fileName === selectedFileName}
-                      placementCount={placementCountOf(item)}
-                      inPalette={inPaletteMap[item.file.fileName] ?? false}
-                      linkState={linkStateOf(item)}
-                      sourceNewer={sourceNewerOf(item)}
-                      defaultActionLabel={defaultActionLabel(item)}
-                      onSelect={() => {
-                        setSelectedFileName(item.file.fileName)
-                        // Keep DOM focus on the grid so arrow-key nav keeps
-                        // working right after a mouse click, matching what
-                        // `aria-activedescendant` claims (S21).
-                        gridRef.current?.focus()
-                      }}
-                      onActivateDefault={() => runDefaultAction(item)}
-                      onOpenMenu={(anchor) => openMenuFor(item, anchor)}
-                    />
-                  ))}
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Finder-style resizable divider (finding #1) — sits on the
-              detail pane's own LEFT edge, so `beginColResize` flips the
-              drag sign for this one (see its doc comment). */}
-          <span
-            className="hwlib__col-resize"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t`Resize detail pane`}
-            onPointerDown={(e) => beginColResize('detail', e)}
-          />
+            {/* Finder-style resizable divider (finding #1) — sits on the
+                detail pane's own LEFT edge, so `beginColResize` flips the
+                drag sign for this one (see its doc comment). */}
+            <span
+              className="hwlib__col-resize"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t`Resize detail pane`}
+              onPointerDown={(e) => beginColResize('detail', e)}
+            />
 
-          <LibraryDetailPane
-            item={selectedItem}
-            thumbUrl={selectedItem ? (thumbUrlsRef.current.get(selectedItem.contentHash) ?? null) : null}
-            textureUrl={selectedItem ? (textureUrlsRef.current.get(selectedItem.file.fileName) ?? null) : null}
-            width={colWidths.detail}
-            native={variant === 'window'}
-            collections={allCollections}
-            placementCount={placementCountOf(selectedItem)}
-            linkState={linkStateOf(selectedItem)}
-            onReview={onReviewUpdates}
-            canReveal={canReveal}
-            canDownload={canDownload}
-            inPalette={selectedItem ? (inPaletteMap[selectedItem.file.fileName] ?? false) : false}
-            nowMs={nowMs}
-            actionError={actionError}
-            deleteArmed={selectedItem !== null && deleteConfirmFor === selectedItem.file.fileName}
-            onRename={(name) => selectedItem && handleRename(selectedItem, name)}
-            onAddKeyword={(kw) => selectedItem && handleAddKeyword(selectedItem, kw)}
-            onRemoveKeyword={(kw) => selectedItem && handleRemoveKeyword(selectedItem, kw)}
-            onChangeCollection={(c) => selectedItem && handleChangeCollection(selectedItem, c)}
-            onRemoveSourceInfo={() => selectedItem && handleRemoveSourceInfo(selectedItem)}
-            onPrimaryAction={() => selectedItem && runDefaultAction(selectedItem)}
-            onSecondaryAction={() => selectedItem && runOtherAction(selectedItem)}
-            onOpenAsDocument={() => selectedItem && handleOpenAsDocument(selectedItem)}
-            canEdit={canEdit(selectedItem)}
-            onEdit={() => selectedItem && onEdit?.(selectedItem)}
-            onReRenderThumbnail={() => selectedItem && void handleRerenderThumbnail(selectedItem)}
-            onReveal={() => selectedItem && void handleReveal(selectedItem)}
-            onDownload={() => selectedItem && handleDownload(selectedItem)}
-            onRequestDelete={() => selectedItem && void requestDelete(selectedItem)}
-            canView3D={canView3D(selectedItem)}
-            onView3D={() => selectedItem && handleView3D(selectedItem)}
-            view3DButtonRef={view3DButtonRef}
-            onConfirmDelete={() => selectedItem && void handleDelete(selectedItem)}
-            onCancelDelete={() => setDeleteConfirmFor(null)}
-            sourceInfo={sourceInfoOf(selectedItem)}
-            onUpdateFromSource={() => selectedItem && void handleUpdateFromSource(selectedItem)}
-            onUnlinkFromSource={() => selectedItem && void handleUnlinkFromSource(selectedItem)}
-          />
-          </>
+            <LibraryDetailPane
+              item={selectedItem}
+              thumbUrl={selectedItem ? (thumbUrlsRef.current.get(selectedItem.contentHash) ?? null) : null}
+              textureUrl={selectedItem ? (textureUrlsRef.current.get(selectedItem.file.fileName) ?? null) : null}
+              width={colWidths.detail}
+              native={variant === 'window'}
+              collections={allCollections}
+              placementCount={placementCountOf(selectedItem)}
+              linkState={linkStateOf(selectedItem)}
+              onReview={onReviewUpdates}
+              canReveal={canReveal}
+              canDownload={canDownload}
+              inPalette={selectedItem ? (inPaletteMap[selectedItem.file.fileName] ?? false) : false}
+              nowMs={nowMs}
+              actionError={actionError}
+              deleteArmed={selectedItem !== null && deleteConfirmFor === selectedItem.file.fileName}
+              onRename={(name) => selectedItem && handleRename(selectedItem, name)}
+              onAddKeyword={(kw) => selectedItem && handleAddKeyword(selectedItem, kw)}
+              onRemoveKeyword={(kw) => selectedItem && handleRemoveKeyword(selectedItem, kw)}
+              onChangeCollection={(c) => selectedItem && handleChangeCollection(selectedItem, c)}
+              onRemoveSourceInfo={() => selectedItem && handleRemoveSourceInfo(selectedItem)}
+              onPrimaryAction={() => selectedItem && runDefaultAction(selectedItem)}
+              onSecondaryAction={() => selectedItem && runOtherAction(selectedItem)}
+              onOpenAsDocument={() => selectedItem && handleOpenAsDocument(selectedItem)}
+              canEdit={canEdit(selectedItem)}
+              onEdit={() => selectedItem && onEdit?.(selectedItem)}
+              onReRenderThumbnail={() => selectedItem && void handleRerenderThumbnail(selectedItem)}
+              onReveal={() => selectedItem && void handleReveal(selectedItem)}
+              onDownload={() => selectedItem && handleDownload(selectedItem)}
+              onRequestDelete={() => selectedItem && void requestDelete(selectedItem)}
+              canView3D={canView3D(selectedItem)}
+              onView3D={() => selectedItem && handleView3D(selectedItem)}
+              view3DButtonRef={view3DButtonRef}
+              onConfirmDelete={() => selectedItem && void handleDelete(selectedItem)}
+              onCancelDelete={() => setDeleteConfirmFor(null)}
+              sourceInfo={sourceInfoOf(selectedItem)}
+              onUpdateFromSource={() => selectedItem && void handleUpdateFromSource(selectedItem)}
+              onUnlinkFromSource={() => selectedItem && void handleUnlinkFromSource(selectedItem)}
+            />
+            </>
+            )}
+            </>
           )}
           {viewing !== null && (
             <LibraryViewer ref={viewerRef} itemName={viewing.name} bytes={viewing.bytes} onBack={closeViewer} />
           )}
         </div>
 
-        <footer className="hwlib__footer">
-          <div className="hwlib__hints">
-            <kbd>↵</kbd> {selectedItem ? defaultActionLabel(selectedItem) : t`Insert`} · <kbd>⌘↵</kbd>{' '}
-            {selectedItem ? otherActionLabel(selectedItem) : t`Open`} · <kbd><Trans>Esc</Trans></kbd> <Trans>Close</Trans>
-          </div>
-          <div className="hwlib__footer-path">
-            {/* While the folder waits for permission again, nothing was read
-                from it: name the folder without a count. */}
-            {!unavailable &&
-              (needsReconnect
-                ? folderPath
-                : folderPath !== null
-                  ? `${folderPath} · ${itemCountLabel(items.length, items.length - userItemCount)}`
-                  : itemCountLabel(items.length, items.length - userItemCount))}
-          </div>
-        </footer>
+        {showPlugins ? (
+          <footer key="plugins" className="hwlib__footer" ref={setFooterSlot} />
+        ) : (
+          <footer key="library" className="hwlib__footer">
+            <div className="hwlib__hints">
+              <kbd>↵</kbd> {selectedItem ? defaultActionLabel(selectedItem) : t`Insert`} · <kbd>⌘↵</kbd>{' '}
+              {selectedItem ? otherActionLabel(selectedItem) : t`Open`} · <kbd><Trans>Esc</Trans></kbd> <Trans>Close</Trans>
+            </div>
+            <div className="hwlib__footer-path">
+              {/* While the folder waits for permission again, nothing was read
+                  from it: name the folder without a count. */}
+              {!unavailable &&
+                (needsReconnect
+                  ? folderPath
+                  : folderPath !== null
+                    ? `${folderPath} · ${itemCountLabel(items.length, items.length - userItemCount)}`
+                    : itemCountLabel(items.length, items.length - userItemCount))}
+            </div>
+          </footer>
+        )}
 
         {menuFor !== null && menuItem !== null && (
           <LibraryMenu
@@ -2044,6 +2177,46 @@ const LIBRARY_CSS = `
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-section);
+}
+.hwlib__side-switch {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--surface-input);
+  border: 1px solid var(--border-panel);
+}
+.hwlib__sidebar .hwlib__side-switch {
+  margin-bottom: 4px;
+}
+.hwlib__side-btn {
+  flex: 1 1 auto;
+  padding: 4px 12px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-muted);
+  font-family: var(--font-family-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+/* The sidebar is narrow: long words and the update dot need the room. */
+.hwlib__sidebar .hwlib__side-btn {
+  padding-inline: 4px;
+}
+.hwlib__side-btn--active {
+  background: var(--accent-base);
+  color: #fff;
+}
+.hwlib__side-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* The Plugins side's sidebar rows lay out as the sidebar's own children. */
+.hwlib__side-slot {
+  display: contents;
 }
 .hwlib__search {
   /* border-box (finding: the sidebar placement below sets width:100% —

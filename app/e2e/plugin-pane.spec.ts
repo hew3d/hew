@@ -3,10 +3,10 @@ import { requiresPreview } from './helpers/preview'
 import { bootWithPlugins, call, examplePackage, installPackage, methodOf, observe, waitForState } from './helpers/pluginRealm'
 
 /**
- * What Settings > Plugins says about a plugin that runs, prints and stops:
+ * What the Library's Plugins side says about a plugin that runs, prints and stops:
  * its row, the detail view's Console (newest first, as text, cleaned) and
  * Activity (in plain words), "Clear view" clearing only the view, and
- * Escape closing the detail view and not Settings.
+ * Escape closing the detail view and not the Library.
  */
 
 requiresPreview('plugins')
@@ -31,7 +31,7 @@ test('a plugin that prints and then stops: its row, console and activity say so 
   const pkg = examplePackage('console-lines')
   await installPackage(page, pkg)
   const row = page.locator(`[data-plugin-row="${pkg.id}"]`)
-  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const library = page.getByRole('dialog', { name: 'Library' })
 
   await say(page, pkg.id, 'first line')
   await say(page, pkg.id, 'second line', 'warn')
@@ -41,7 +41,8 @@ test('a plugin that prints and then stops: its row, console and activity say so 
   await waitForState(page, pkg.id, 'activated')
   await expect(row.locator('[data-plugin-run]')).toHaveText('Running')
 
-  await row.getByRole('button', { name: `Details of ${pkg.name}` }).click()
+  await row.click()
+  await page.getByRole('complementary', { name: 'Selected plugin' }).getByRole('button', { name: `Details of ${pkg.name}` }).click()
   const detail = page.getByRole('region', { name: `Details of ${pkg.name}` })
   await detail.getByRole('tab', { name: 'Console' }).click()
   const list = detail.locator('[data-plugin-console]')
@@ -100,13 +101,13 @@ test('a plugin that prints and then stops: its row, console and activity say so 
   expect(entries.join('\n')).toContain('Starting')
   expect(entries.join('\n')).toContain('Running')
 
-  // Escape closes the detail view and leaves Settings open; the row reads the stop too.
+  // Escape closes the detail view and leaves the Library open; the row reads the stop too.
   await page.keyboard.press('Escape')
   await expect(detail).toHaveCount(0)
-  await expect(settings).toBeVisible()
+  await expect(library).toBeVisible()
   await expect(row.locator('[data-plugin-run]')).toContainText('Stopped')
   await expect(row.locator('[data-plugin-run]')).toContainText('Turn it off and on to start it again.')
   await expect.soft(row.locator('[data-plugin-run]')).toContainText('Stopped: it ran into an error.')
   await page.keyboard.press('Escape')
-  await expect(settings).toHaveCount(0)
+  await expect(library).toHaveCount(0)
 })

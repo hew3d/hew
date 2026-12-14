@@ -1,7 +1,7 @@
 /**
  * What the plugin browser specs share: building a `.hewplugin` in the test
  * (from an example's own files, or from a hostile fixture with a manifest
- * made here), installing it through Settings > Plugins with real events,
+ * made here), installing it through the Library's Plugins side with real events,
  * calling a plugin's command over the host's test connection, and reading
  * the realm states and the log.
  */
@@ -170,6 +170,19 @@ export function surfacePackage(row: string, spec: SurfaceSpec = {}): SurfacePkg 
   return { buffer: Buffer.from(storedZip(entries)), id, name, title }
 }
 
+/** Closes the Library, so the window it covers takes real input. Its own
+ *  Close button, since its dialog stops key events from reaching the page.
+ *  The pointer then goes back to the middle of the page: left on that button
+ *  it is outside every plugin window, and a window nobody's pointer is over
+ *  is inert (R48), which Playwright's click inside its frame cannot wake. */
+export async function closeLibrary(page: Page): Promise<void> {
+  const library = page.getByRole('dialog', { name: 'Library' })
+  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(library).toBeHidden()
+  const view = page.viewportSize()!
+  await page.mouse.move(view.width / 2, view.height / 2)
+}
+
 /** Closes Settings, so the window it covers takes real input. */
 export async function closeSettings(page: Page): Promise<void> {
   const settings = page.getByRole('dialog', { name: 'Settings' })
@@ -302,7 +315,7 @@ export async function boot(page: Page): Promise<Leaks> {
   return leaks
 }
 
-/** Boots with the switch on and Settings open on the Plugins tab. */
+/** Boots with the switch on and the Library open on its Plugins side. */
 export async function bootWithPlugins(page: Page): Promise<Leaks> {
   await switchOn(page)
   const leaks = await boot(page)
@@ -313,12 +326,26 @@ export async function bootWithPlugins(page: Page): Promise<Leaks> {
   return leaks
 }
 
+/** Opens the Library (tool rail row, unless it is open) and chooses its Plugins side. */
 export async function openPlugins(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Settings' }).click()
-  await page.getByRole('tab', { name: 'Plugins' }).click()
+  const library = page.getByRole('dialog', { name: 'Library' })
+  if (!(await library.isVisible())) await page.getByRole('button', { name: 'Library' }).click()
+  await expect(library).toBeVisible()
+  await library.getByTestId('library-side-switch').getByRole('button', { name: 'Plugins' }).click()
 }
 
-/** Chooses the package, reads the consent sheet's title, installs. */
+/** On the Plugins side, the Hew plugin list (the "Get plugins" part of the sidebar). */
+export async function openPluginList(page: Page): Promise<void> {
+  await page.getByRole('dialog', { name: 'Library' }).getByRole('button', { name: /^Hew plugin list/ }).click()
+}
+
+/** On the Plugins side, the installed plugins (the sidebar's "All" row). */
+export async function openInstalled(page: Page): Promise<void> {
+  await page.getByRole('dialog', { name: 'Library' }).locator('.hwlib__sidebar').getByRole('button', { name: /^All(\s|\d|$)/ }).click()
+}
+
+/** Chooses the package, reads the consent sheet's title, installs, and leaves
+ *  the Plugins side on the installed plugins. */
 export async function installPackage(page: Page, pkg: Pkg): Promise<void> {
   await page.locator('input[type=file][aria-label="Plugin package"]').setInputFiles({
     name: `${pkg.id}.hewplugin`,
@@ -326,11 +353,12 @@ export async function installPackage(page: Page, pkg: Pkg): Promise<void> {
     buffer: pkg.buffer,
   })
   const sheet = page.getByRole('dialog', { name: `Install ${pkg.name}?` })
-  const refused = page.getByRole('dialog', { name: 'Settings' }).getByRole('alert')
+  const refused = page.getByRole('dialog', { name: 'Library' }).getByRole('alert')
   await expect(sheet.or(refused).first()).toBeVisible({ timeout: 15_000 })
   if (await refused.isVisible()) throw new Error(`installing ${pkg.id} was refused: ${await refused.innerText()}`)
   await sheet.getByRole('button', { name: 'Install' }).click()
   await expect(sheet).toBeHidden()
+  await openInstalled(page)
   await expect(page.locator(`[data-plugin-row="${pkg.id}"]`)).toBeVisible()
   await waitForState(page, pkg.id, 'enabled')
 }

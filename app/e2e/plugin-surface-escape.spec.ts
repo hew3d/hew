@@ -8,7 +8,7 @@ import { requiresPreview } from './helpers/preview'
 import {
   boot,
   bootWithPlugins,
-  closeSettings,
+  closeLibrary,
   installPackage,
   observe,
   openPlugins,
@@ -39,7 +39,7 @@ const escapePackage = (row: string): SurfacePkg =>
 async function windowOf(page: Page, pkg: SurfacePkg): Promise<{ frame: Frame; leaks: Leaks }> {
   const leaks = await bootWithPlugins(page)
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   return { frame: await openSurface(page, pkg), leaks }
 }
 
@@ -134,7 +134,7 @@ test('R47: plugin B’s window reads nothing plugin A’s window stored, by any 
   await bootWithPlugins(page)
   await installPackage(page, a)
   await installPackage(page, b)
-  await closeSettings(page)
+  await closeLibrary(page)
   const fa = await openSurface(page, a)
   type Probe = { escape: { storage(op: string, token: string): Promise<Record<string, string>> } }
   const token = 'plugin-a-was-here'
@@ -187,7 +187,7 @@ test('R50: as committed, the web build opens plugin windows, with no test hook',
   await page.waitForFunction(() => (window as unknown as { __hew_test?: { plugins?: unknown } }).__hew_test?.plugins !== undefined)
   const pkg = escapePackage('gate')
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   const opened = await page.evaluate(
     (id) =>
       (window as unknown as { __hew_test: { plugins: { openWindow(id: string, w: string): Promise<void> } } }).__hew_test.plugins

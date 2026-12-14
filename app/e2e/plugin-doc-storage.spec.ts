@@ -105,7 +105,8 @@ test('storage for the open model survives a save, a reload and a reopen, and is 
   // Removing the plugin removes what it kept for every model.
   expect(await pluginDataExists(page, pkg.id)).toBe(true)
   await openPlugins(page)
-  await page.locator(`[data-plugin-row="${pkg.id}"]`).getByRole('button', { name: 'Uninstall' }).click()
+  await page.locator(`[data-plugin-row="${pkg.id}"]`).click()
+  await page.getByRole('complementary', { name: 'Selected plugin' }).getByRole('button', { name: 'Uninstall' }).click()
   await page.getByRole('group', { name: `Uninstall ${pkg.name}?` }).getByRole('button', { name: 'Uninstall' }).click()
   await expect(page.locator(`[data-plugin-row="${pkg.id}"]`)).toHaveCount(0)
   await expect.poll(() => pluginDataExists(page, pkg.id)).toBe(false)

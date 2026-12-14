@@ -8417,6 +8417,10 @@ msgstr "Diese Instanz hier zu platzieren würde dazu führen, dass eine Komponen
 msgid "plot"
 msgstr "plotten"
 
+#: src/i18n/nativeMenu.ts
+msgid "Plugins"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "png"
 msgstr "png"

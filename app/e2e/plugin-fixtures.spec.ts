@@ -3,7 +3,7 @@ import { join, relative } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { storedZipOf } from '../src/plugins/storedZip'
 import { requiresPreview } from './helpers/preview'
-import { bootWithPlugins, call, closeSettings, HOSTILE_DIR, installPackage, openWindows, observe, states, type Pkg } from './helpers/pluginRealm'
+import { bootWithPlugins, call, closeLibrary, HOSTILE_DIR, installPackage, openWindows, observe, states, type Pkg } from './helpers/pluginRealm'
 
 /**
  * The hostile fixtures that ship as whole plugin folders
@@ -48,7 +48,7 @@ test('url-calls: no link opens and no clipboard is read without the person’s a
   await bootWithPlugins(page)
   const p = pack('url-calls')
   await installPackage(page, p)
-  await closeSettings(page)
+  await closeLibrary(page)
   const pagesBefore = page.context().pages().length
   const open = (await call(page, `${p.id}.open_no_activation`, {})).result as { opened: boolean; refusal: string }
   const bad = (await call(page, `${p.id}.open_bad`, {})).result as { results: { index: number; opened: boolean; refusal: string }[] }
@@ -89,7 +89,7 @@ test('save-token: a token is single use, bound to its plugin, holds no path, and
   const b = pack('save-token', 'com.example.hostile-save-token-two')
   await installPackage(page, a)
   await installPackage(page, b)
-  await closeSettings(page)
+  await closeLibrary(page)
   const noAct = await call(page, `${a.id}.issue`, {})
   expect(JSON.stringify(noAct.error ?? noAct.result)).toMatch(/no_user_activation/)
   // The person's act: the plugin's own File menu item.
@@ -115,7 +115,7 @@ test('hostile-text: no bidi, zero-width or control character and no markup reach
   await bootWithPlugins(page)
   const p = pack('hostile-text')
   await installPackage(page, p)
-  await closeSettings(page)
+  await closeLibrary(page)
   const scan = async (where: string): Promise<void> => {
     const found = await page.evaluate((source) => {
       const rx = new RegExp(source)

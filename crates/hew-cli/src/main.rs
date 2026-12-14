@@ -291,7 +291,7 @@ connection fails, 2 for a mistake in the command.
 What it cannot tell: the app's list gives no folder path and does not say
 whether a plugin is running. So it cannot know which listed plugin came
 from <folder>, and it cannot see a reload that leaves the version alone.
-It reports every folder plugin that changes, and Settings > Plugins in
+It reports every folder plugin that changes, and Library > Plugins in
 Hew is the place to see what is running.
 
 `plugin list` prints developer mode, then one line per installed plugin:
@@ -1099,6 +1099,22 @@ mod tests {
         // And it points at per-command help rather than explaining
         // everything at the top level.
         assert!(usage.contains("hew-cli <command> --help"));
+    }
+
+    /// Running plugins are seen in the Library; the developer mode switch
+    /// stays in Settings.
+    #[cfg(hew_preview)]
+    #[test]
+    fn the_plugin_help_names_each_place() {
+        let help = super::USAGE_PLUGIN
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(help.contains("Developer mode must be on in Hew (Settings > Plugins)"));
+        assert!(
+            help.contains("Library > Plugins in Hew is the place to see what is running."),
+            "{help}"
+        );
     }
 
     /// The banner line and `--version` print the same stamp.

@@ -12,7 +12,7 @@ enforcement in the dispatcher (HEW_API.md §10), plugin-provided commands
 with forwarding (below, and HEW_API.md §10.2), and compounds with
 coalescing and compare-and-swap (below, and HEW_API.md §6.1, §6.5) are
 implemented. A person can install, switch off, roll back, and remove a
-plugin from Settings, from a file or from the Hew plugin list (see
+plugin in Library > Plugins, from a file or from the Hew plugin list (see
 "Installing"). A plugin that is turned on runs
 in a sandbox in each document window, in a preview build with the
 Plugins switch on (see "How a plugin runs"). A command forwarded to a
@@ -233,7 +233,7 @@ format, print page, option or sheet id may hold hyphens and no dots
 (`open-cutlist`), while a command id is dotted parts of lowercase letters,
 digits and underscores with no hyphens (`parts.export_csv`).
 
-A manifest that fails any of these checks is not loaded. Settings ▸ Plugins
+A manifest that fails any of these checks is not loaded. Library > Plugins
 lists the plugin as one Hew cannot read, with the reason, and
 `hew.plugin.list` reports the state `unreadable`. Installing a corrected
 package over it works and keeps the plugin's saved data.
@@ -1424,7 +1424,7 @@ that navigates itself from script is closed (`window_closed`, reason
 `host`). A file dropped on a plugin window is handled by Hew, as a drop
 anywhere else is.
 
-In developer mode the Plugins pane checks each window's page and lists
+In developer mode Library > Plugins checks each window's page and lists
 references that point outside the package.
 
 ### Talking to the background
@@ -2279,7 +2279,7 @@ How Hew calls a plugin's command for itself, here and for a sheet:
 - A command that passes its `timeout_ms` stops the plugin, as any
   command does. The person sees the "stopped working" notice once, and
   Hew does not start the plugin again until it is turned off and on in
-  Settings.
+  Library > Plugins.
 - Every failure writes one console line naming the command and the
   reason, at most once every 10 seconds for the same one.
 
@@ -2437,8 +2437,8 @@ the exact shapes.
 A Preview feature. `optionalPermissions` are granted later, at the
 person's say, two ways:
 
-- **In Settings > Plugins.** The person grants one, or takes one back,
-  with a switch for each optional permission on the plugin's detail page
+- **In Library > Plugins.** The person grants one, or takes one back,
+  with a switch for each optional permission on the plugin's Details page
   (Overview). Granting asks first (the desktop app's own confirmation
   through `plugin_set_grant`, where a no leaves the switch off quietly and
   `confirmation_open` is a plain notice; on the web a sheet, the consent
@@ -2474,7 +2474,7 @@ person's say, two ways:
   `request_declined` and the clock runs again. The question stays on the
   screen, though: if the person then says yes to it, the permission is
   granted after all, and the plugin learns of it the way it learns of a
-  grant made in Settings (`{t: 'grant'}`, `hew.plugin.grant`,
+  grant made in Library > Plugins (`{t: 'grant'}`, `hew.plugin.grant`,
   `hew.lifecycle.on('grant', fn)`), not from the request it was already
   told no to. No minute of refusals follows a request that ran out of
   time. Only a running plugin's
@@ -2504,12 +2504,55 @@ again.
 
 ## Installing
 
-Installing is a person's job, done in Settings ▸ Plugins. It is a Preview
-feature: it exists only in a preview build and only while the Plugins
-switch in Settings ▸ Preview is on. With the switch off, or in a
-production build, the tab is absent and the stores below are never read,
-written, or listed. A plugin that is turned on runs in a sandbox in each
-document window ("How a plugin runs" below).
+Installing is a person's job, done in the Library window on its Plugins
+side (Library > Plugins). It is a Preview feature: it exists only in a
+preview build and only while the Plugins switch in Settings ▸ Preview is
+on. With the switch off, or in a production build, the Library has no
+Plugins side, Settings has no Plugins tab, and the stores below are never
+read, written, or listed. A plugin that is turned on runs in a sandbox in
+each document window ("How a plugin runs" below).
+
+### Where plugins are managed
+
+The Library window has a switch with two sides, Library and Plugins. The
+Plugins side lists what is installed and what is on the Hew plugin list,
+and installs, updates, turns on and off, rolls back and removes plugins.
+The window opens on Library unless it was asked for Plugins. Three things
+ask for Plugins, all through the command `open-plugins`:
+
+- "Plugins" in the Window menu, under "Library";
+- "Plugins" in the command palette;
+- the "Manage plugins…" button in Settings > Plugins.
+
+The command has no keyboard shortcut. With the Plugins switch off, the
+palette and the in-app menu have no "Plugins" entry. The desktop's native
+Window menu is built once for the build, so in a preview build with the
+switch off it shows "Plugins" greyed; a production build has no such item.
+
+Settings > Plugins manages nothing itself. It shows how many plugins are
+installed, how many are turned on and how many have an update, the "Manage
+plugins…" button, the switch "Check the plugin list when Hew starts and
+when you open Plugins" and, on the desktop, the "Developer mode" switch.
+
+**Which windows may call the shell.** On the desktop every plugin command
+first checks the label of the window that called it:
+
+| Window | May call |
+|---|---|
+| a document window (`main`, `main-<n>`), Settings (`settings`) | every plugin command |
+| the Library window (`library`) | the commands that manage plugins, and `plugin_storage_get` for the key `hew.i18n.locale` |
+| any other window | nothing |
+
+The commands that manage plugins are the ones that list, pick, stage,
+confirm, turn on and off, grant, roll back and remove a plugin, the Hew
+plugin list commands, developer mode, the developer-folder review and
+request, and the reads of a plugin's files, console and activity. The one
+storage read gives a row the language a plugin chose for itself, so its
+name and description read the same in the Library as they do in a document
+window. The Library window is refused every other storage key and the
+storage writes, deletes and listing, as well as files, the clipboard,
+PDFs and host presence. A refusal is `window_not_allowed`, "Plugins can be
+managed only from a model window, Settings or the Library."
 
 **An agent cannot install or manage plugins.** No bus command, `hew-cli`
 subcommand or MCP tool installs, changes or removes one. In a preview
@@ -2521,7 +2564,7 @@ request ("Developer mode and folder plugins" below), and
 `hew.plugin.reload` only asks the windows to reload a developer-folder
 plugin that is already running ("Plugin data" below). A plugin package is never opened by File ▸ Open or by dropping
 it on the window, and Hew registers no `.hewplugin` file type or link
-handler. The doors are the Settings pane and, in Shop Mode, the Plugins
+handler. The doors are Library > Plugins and, in Shop Mode, the Plugins
 sheet, both through `app/src/plugins/installer.ts`.
 
 ### What can be installed
@@ -2529,14 +2572,14 @@ sheet, both through `app/src/plugins/installer.ts`.
 | Tier | Sources |
 |---|---|
 | Desktop | a plugin on the Hew plugin list; a `.hewplugin` file, or (with developer mode on) a developer folder, each chosen with the native picker |
-| Web | a plugin on the Hew plugin list; a `.hewplugin` file chosen in the pane's file input, or a copy of a folder chosen with the browser's folder picker where it has one |
+| Web | a plugin on the Hew plugin list; a `.hewplugin` file chosen in a file input ("From file…" under Install…), or a copy of a folder chosen with the browser's folder picker where it has one |
 | Shop Mode | a plugin on the Hew plugin list that has something for Shop Mode, or one such a plugin requires; a `.hewplugin` file |
 
 "The Hew plugin list" below covers the first source.
 
 **A folder on the web is a copy.** There is no developer mode and no
 live folder on the web. Where the browser has a folder picker
-(`showDirectoryPicker`; Chromium-based browsers), the pane offers "From
+(`showDirectoryPicker`; Chromium-based browsers), Install… offers "From
 folder…": the page walks the picked folder under the package reader's
 own name rules (printable ASCII; none of `\ : < > " | ? *`; no segment
 ending in a dot or a space; no Windows device name; no two names equal
@@ -2635,7 +2678,7 @@ what the offer names now, even when that differs from the version the
 row showed; the consent sheet names the version. It refuses
 `install_blocked` when the id is blocked and `install_not_on_list`
 ("This version is no longer available.") when nothing is left to
-install or the package's host answers 404 or 410. The pane and the Shop
+install or the package's host answers 404 or 410. Library > Plugins and the Shop
 Mode sheet answer `install_not_on_list` with one request for the list,
 whatever the check-sources setting says, and compare the plugin's offer
 before and after it. An offer that changed and can be installed is
@@ -2652,7 +2695,7 @@ record as `blocked: {reason, link?, version?}`, and removed again when
 the list drops the block. A blocked plugin does not run (reason
 `blocked` under "Not startable"), cannot be turned on, takes no grant
 change, and is not rolled back to (`install_blocked` for each); turning
-it off and removing it still work. The pane shows "The Hew plugin list
+it off and removing it still work. Library > Plugins shows "The Hew plugin list
 blocked this plugin: <reason>" with the block's link, and a new block
 is announced once with the toast "Hew turned off <name>." and the
 reason (`hew.plugin.blocked-announced` in `localStorage` remembers it,
@@ -2662,13 +2705,13 @@ refused `install_blocked` too. A plugin that requires a blocked one
 keeps running.
 
 **When Hew asks for the list.** The setting is the check-sources switch
-the Library uses, shown in the pane as "Check the plugin list when Hew
-starts and when you open this page".
+the Library uses, shown in Settings > Plugins as "Check the plugin list
+when Hew starts and when you open Plugins".
 
 | When | Request |
 |---|---|
 | Hew starts | First the cached list's blocks are applied, with no request, and only then do plugins start. Then one request in the background when all hold: the setting is on, at least one installed plugin came from the list, and the cached list is older than six hours |
-| Settings > Plugins or the Shop Mode Plugins sheet opens | one request when the setting is on and the cached list is older than ten minutes |
+| Library > Plugins or the Shop Mode Plugins sheet opens | one request when the setting is on and the cached list is older than ten minutes |
 | Refresh, or "Check now" with no cached list | one request, whatever the setting |
 | Install, Update, or the replacing Install | the package, and nothing else |
 | a row's icon comes into use, with the setting on or after Refresh | the icon, once; it is cached under its hash |
@@ -2680,25 +2723,28 @@ never fetches. Because the background request at start comes after
 plugins have started, a newly blocked plugin that starts with Hew can
 run for the seconds that request takes, once. With no plugin installed
 from the list, Hew makes no request at start, so new blocks arrive only
-when the pane or sheet is opened or Refresh is pressed.
+when Library > Plugins or the sheet is opened or Refresh is pressed.
 
 **A list Hew cannot use changes nothing.** One that is not JSON, has no
 `plugins` array, is over 4 MiB, or was written for a newer format is
 `plugin_list_invalid` ("Hew could not read the plugin list."), and the
-cached list stays in use. When the host cannot be reached the pane shows
+cached list stays in use. When the host cannot be reached Library > Plugins shows
 the cached rows with "Could not reach the plugin list. Showing the list
 from <time>." A build whose content security policy lets the page reach
-no outside host, or whose list address is empty, has the list off: the
-pane says "This copy of Hew does not reach the plugin list. Install
+no outside host, or whose list address is empty, has the list off:
+Library > Plugins says "This copy of Hew does not reach the plugin list. Install
 from a file." and file install works as before.
 
 **Updates are marked and announced once.** The count of installed
 plugins with an `update` or `replace` offer is kept in `localStorage`
-(`hew.plugin.updates`) and shown as a dot on the Plugins tab, the
-Plugins header of the Fluent settings page, the gear button, and Shop
-Mode's menu button and Plugins row. The first time a version is seen as
-an update, the editor or Shop Mode toasts "<name> <version> is
-available. Update in Settings > Plugins."; one toast names at most
+(`hew.plugin.updates`) and shown as a dot on the Library row of the
+document window, on the Plugins side of the Library window's switch, and
+on Shop Mode's menu button and Plugins row. Settings > Plugins gives the
+count in words. The first time a version is seen as
+an update, the editor toasts "<name> <version> is available. Update in
+Library > Plugins." and Shop Mode toasts the same with "Update in
+Settings > Plugins.", which there is the Plugins row of the settings
+menu; one toast names at most
 three plugins, and `hew.plugin.updates-announced` remembers what was
 said.
 
@@ -2752,7 +2798,7 @@ live API request are dropped. Then it is kept: the file is written as
 off, or removed if that fails (no file reads as off); if that fails too
 it stays off for this run and the answer is `developer_mode_not_saved`,
 "Developer mode is off for now, but Hew could not save that, so it may be
-on again the next time Hew starts.", which the pane shows. Either way
+on again the next time Hew starts.", which Settings > Plugins shows. Either way
 `plugins-changed` is emitted.
 
 With developer mode off, picking a folder, staging one, reading a folder
@@ -2936,8 +2982,8 @@ the plugin store or the app's data or config folders; otherwise it
 opens with no start folder. A share mounted elsewhere (`/Volumes/<name>`,
 `/mnt/<name>`) cannot be told from the text. What gets staged is what
 the person picks. The consent sheet shows that folder's path as data (up
-to 512 characters, cut in the middle when longer), the pane row up to
-120, and the native confirmation the cleaned path on its own line under
+to 512 characters, cut in the middle when longer), the row in Library >
+Plugins up to 120, and the native confirmation the cleaned path on its own line under
 "Developer folder:" (up to 160, cut in the middle). The picker opens at
 the hinted folder only after it is resolved to where it really is (a link into the plugin store or the app's folders is
 refused by its target), and with no start folder when it cannot be
@@ -2991,7 +3037,7 @@ so the command cannot know which listed plugin came from the folder it
 was given, cannot tell that a plugin is running, and cannot see a reload
 that leaves the version unchanged; it reports every folder plugin that is
 new or different since it began, and says once that the list does not
-show whether a plugin is running. Settings > Plugins in Hew shows that.
+show whether a plugin is running. Library > Plugins in Hew shows that.
 A `hew-cli` in `--live` mode that is a production build refuses
 `hew.plugin.*` itself and never sends it, and the MCP server refuses
 `hew.plugin.dev` to an agent in every build; neither is a boundary, since
@@ -3005,10 +3051,9 @@ program on this computer asked to load a plugin from this folder:", then
 the path on its own in a fixed-width block (cleaned again in the page,
 cut in the middle when long, never inside the sentence), with "Choose
 Folder…" and "Dismiss". The sentence is ordinary text; the path under it
-is labeled "Folder" and cut in the middle past 120 characters. Settings ▸
-Plugins shows the same, including a request that comes while it is open;
-where Settings is a page inside the document window (Windows) the corner
-notice stands aside while the pane shows it, so it is shown once. It is shown when the event comes,
+is labeled "Folder" and cut in the middle past 120 characters. Library >
+Plugins shows the same in its own window, including a request that comes
+while it is open. It is shown when the event comes,
 and also when the window starts (asked with `plugin_dev_request`).
 "Choose Folder…" calls `plugin_pick_dir({useRequest: id})`, then the
 ordinary staging, consent sheet and native confirmation; whatever the
@@ -3018,12 +3063,14 @@ it ends. "Dismiss" calls `plugin_dev_request_dismiss`: the request goes
 in every window, and the socket is turned away for a minute. If Hew
 could not dismiss it, the card stays and says so.
 
-**The pane.** On the desktop Settings ▸ Plugins has a "Developer mode"
-switch, read with `plugin_dev_mode` whenever the pane lists plugins and
-changed with `plugin_set_dev_mode` (a no in the native dialog is quiet;
-`confirmation_open` is a plain notice); what the switch shows is what the
-shell last said. "Developer folder…" is under Install… only while it is
-on. A folder plugin's row reads "Developer folder: <path>" and, below
+**The switch and the rows.** On the desktop Settings > Plugins has a
+"Developer mode" switch, changed with `plugin_set_dev_mode` (a no in the
+native dialog is quiet; `confirmation_open` is a plain notice). Settings >
+Plugins and Library > Plugins both read it with `plugin_dev_mode`, when
+they open and whenever the installer says the store changed; what the
+switch shows is what the shell last said. In Library > Plugins,
+"Developer folder…" is under Install… only while developer mode is on. A
+folder plugin's row reads "Developer folder: <path>" and, below
 it, its state: "Needs developer mode" while it is off; "This plugin's
 folder now asks for different permissions." with Review and Turn Off
 while the record is marked (with a line for `startup_added`,
@@ -3040,7 +3087,7 @@ plugin's row says what it is doing: "Running", "Not running yet" (on, and
 nothing has started it), or, for a plugin that stopped itself, "Stopped:
 <plain reason>. Turn it off and on to start it again." The reason is one
 of the host's machine words (`unresponsive`, `timeout`, `violation`,
-`error`, `start`), each mapped to a sentence; a word the pane does not know
+`error`, `start`), each mapped to a sentence; a word Hew does not know
 gets "Stopped." alone, and no reason, no console line and no plugin text is
 ever shown inside one of Hew's sentences. On the desktop with several
 windows open it reads "Stopped in 1 of 2 windows". The words come from the
@@ -3050,8 +3097,11 @@ from the host in the page (`app/src/plugins/hostState.ts`); a folder
 plugin's own blocked lines above replace the line. The On/Off switch is
 still the person's choice and does not move when a plugin stops.
 
-A "Details" button on each row opens a page with three tabs, reached by
-keyboard; Escape closes it and focus goes back to the row's button.
+Selecting a row shows the plugin in the column on the right, with a
+"Details" button; Enter on a row does the same as the button. Details
+replaces the list and that column with a page: a link back to the view it
+came from ("‹ Installed plugins"), the plugin's controls, and three tabs,
+reached by keyboard. Escape goes back too.
 Overview shows the name, version and source, what the plugin is doing, what
 it can do, the optional permissions as switches (required ones are listed,
 never switchable) and, in plain words, where its saved data is kept ("stays
@@ -3063,8 +3113,8 @@ the plugin's lines newest first (`plugin_console_read` and the
 each cleaned, cut to 1,000 characters and shown as wrapped text in its own
 block, with "Clear view", which only empties what the page shows. Activity
 lists the plugin's changes of state newest first in plain words
-(`plugin_activity_read`; on the web the changes the page saw while the
-pane was open). The pane's data is read through `app/src/plugins/paneData.ts`.
+(`plugin_activity_read`; on the web the changes the page saw while
+Library > Plugins was open). This data is read through `app/src/plugins/paneData.ts`.
 
 ### Finding out why a plugin stopped
 
@@ -3096,11 +3146,11 @@ hew-cli events --live --filter plugin_state
   event: the plugin's own text never rides in either. It is in Hew's log
   as a `plugins` error line, "Plugin <id> <version> stopped
   (violation): <what>". Turn on Debug Mode (Settings > Debug) and read
-  `diagnostic.log` in the app's log folder, or, in the app, Settings >
+  `diagnostic.log` in the app's log folder, or, in the app, Library >
   Plugins > Details > Activity, which shows the same kind in plain words.
 - **The plugin's console** is `hew.plugin.console` on the desktop:
   `hew-cli dispatch hew.plugin.console '{"id":"com.example.hello"}' --live`
-  prints its newest lines. In the app it is Settings > Plugins > Details >
+  prints its newest lines. In the app it is Library > Plugins > Details >
   Console.
 
 ### Where it is kept
@@ -3249,9 +3299,9 @@ reports with it. `plugin_list` rows carry the sum over open windows:
 `running_in` (activating or activated), `stopped_in` (crashed),
 `blocked_in`, `idle_in` (unloaded for sitting idle; it starts again when
 needed), and `last_stop` (`{reason, at}` of the newest crash still
-reported, or `null`), so Settings can show a crashed plugin as stopped.
+reported, or `null`), so Library > Plugins can show a crashed plugin as stopped.
 `plugin_activity_read {id}` answers the entries, newest first. On the
-web the pane reads the host's state directly.
+web Library > Plugins reads the host's state directly.
 
 **Console.** Each window's host sends a plugin's console lines to the
 shell about once a second with `plugin_console_append {id, lines:
@@ -3350,7 +3400,7 @@ against what is installed now before anything moves (on the desktop
 before the person is asked): its `hew` range (`hew_version_unsupported`),
 what it requires (`dependency_missing`, `dependency_cycle`), and no
 command name another installed plugin has (`command_name_taken`). Turning a plugin off also turns off every enabled plugin that
-requires it, and the pane names them. Uninstall asks first, is refused
+requires it, and Library > Plugins names them. Uninstall asks first, is refused
 while an enabled plugin requires the one being removed, and removes
 `plugin-data/<id>/` first, then the folder (its saved data included), any
 staging entry, and the plugin's `hew.plugin.<id>/` settings keys.
@@ -3369,12 +3419,12 @@ a grant change the record unchanged). Turning a plugin on and rolling
 back are refused `plugin_changed`, on both tiers, when the record (or,
 for a rollback, the previous version) is no longer the one the person
 was shown: someone changed it in another window meanwhile. Nothing
-changes, and the pane shows a plain notice, not an error: "This plugin
+changes, and Library > Plugins shows a plain notice, not an error: "This plugin
 changed while you were deciding. Check it, then try again." A preview
 desktop build whose content security policy lacks the realm boot
 script's hash (the Tauri CLI run directly instead of through
 `shells/tauri`'s scripts) refuses every plugin command
-`plugins_disabled`, since no realm could start; the pane shows "This
+`plugins_disabled`, since no realm could start; Library > Plugins shows "This
 build of Hew was not given the policy plugins need, so plugins are
 turned off." as an error, and the shell logs how to build it properly.
 In that dialog Cancel is the
@@ -3706,8 +3756,8 @@ included, so what the plugin wrote never rides along. Its own text goes
 to its console and the log only. It stays stopped in that window until
 it is turned off and on again (or, for a folder plugin, its folder
 changes: see "Reloading" below). The notice says so: "<name> stopped
-working. To start it again, turn it off and on in Settings > Plugins."
-Shop Mode has no Settings > Plugins, so there it says "<name> stopped
+working. To start it again, turn it off and on in Library > Plugins."
+Shop Mode has no Library > Plugins, so there it says "<name> stopped
 working. Reload the page to start it again.": a reload starts a new host,
 where the plugin is no longer stopped. A change to its permissions does
 not end the stop: the plugin takes the new grant and stays stopped, with
@@ -3838,7 +3888,7 @@ never reaches the plugin. A refused state report does not count as
 sent: the next report of that state goes out again, and a refused
 `crashed` or `blocked` is tried once more by itself after 10 seconds
 (once, not in a loop) if nothing was reported since. In every window they also go to
-`app/src/plugins/hostState.ts`, which the Plugins pane reads on the web
+`app/src/plugins/hostState.ts`, which Library > Plugins reads on the web
 (`hostStates()`, `subscribeHostStates`, `activity(id)`, the state
 changes the host saw, oldest first, the last 500, `consoleLines(id)`, the
 last 500, and `subscribeConsole`).

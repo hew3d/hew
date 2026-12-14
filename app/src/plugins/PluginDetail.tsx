@@ -96,9 +96,14 @@ export interface PluginDetailProps {
   onClose: () => void
   /** Asks the pane to list again after this page changed something. */
   onChanged: () => Promise<void>
+  /** Draw no header of its own (Back, name, version): the Library's Details
+   *  page draws one above. */
+  headless?: boolean
+  /** A permission question or change is under way on this page. */
+  onBusyChange?: (busy: boolean) => void
 }
 
-export function PluginDetail({ row, installer, lang, data, run, lockReason = null, onClose, onChanged }: PluginDetailProps) {
+export function PluginDetail({ row, installer, lang, data, run, lockReason = null, onClose, onChanged, headless = false, onBusyChange }: PluginDetailProps) {
   const id = row.installed.id
   const name = displayName(row.manifest, lang)
   const [tab, setTab] = useState<Tab>('overview')
@@ -124,7 +129,9 @@ export function PluginDetail({ row, installer, lang, data, run, lockReason = nul
       // A permission or review sheet over this page (a plugin's own request
       // opens one from outside this page) takes Escape first: its own
       // handler answers it, so the page stays.
-      if (document.querySelector('[data-plugin-sheet]') !== null) return
+      // So does a question asked in place (uninstall, roll back, turn on),
+      // which marks itself the way this page does.
+      if (document.querySelector('[data-plugin-sheet], [data-settings-escape-child]:not([data-plugin-detail])') !== null) return
       e.preventDefault()
       e.stopPropagation()
       closeRef.current()
@@ -146,13 +153,15 @@ export function PluginDetail({ row, installer, lang, data, run, lockReason = nul
     // Marked as owning Escape, so Settings' own handler (which runs first)
     // leaves it to this page (`settingsEscape.ts`).
     <div ref={root} role="region" aria-label={`Details of ${name}`} data-plugin-detail={id} data-settings-escape-child="" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-        <button ref={back} type="button" style={buttonStyle()} onClick={onClose}>
-          Back
-        </button>
-        <span style={{ color: 'var(--text-primary, #eee)', fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</span>
-        <span style={noteStyle}>{row.installed.version}</span>
-      </div>
+      {!headless && (
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <button ref={back} type="button" style={buttonStyle()} onClick={onClose}>
+            Back
+          </button>
+          <span style={{ color: 'var(--text-primary, #eee)', fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</span>
+          <span style={noteStyle}>{row.installed.version}</span>
+        </div>
+      )}
       <div role="tablist" aria-label="Plugin details" onKeyDown={tabKeys} style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--border-hairline, rgba(128,128,128,0.25))' }}>
         {TABS.map((t) => (
           <button
@@ -178,7 +187,7 @@ export function PluginDetail({ row, installer, lang, data, run, lockReason = nul
         ))}
       </div>
       <div role="tabpanel" id={`plugin-panel-${tab}`} aria-labelledby={`plugin-tab-${tab}`}>
-        {tab === 'overview' && <Overview row={row} installer={installer} lang={lang} run={run} lockReason={lockReason} onChanged={onChanged} setAsking={setAsking} />}
+        {tab === 'overview' && <Overview row={row} installer={installer} lang={lang} run={run} lockReason={lockReason} onChanged={onChanged} setAsking={setAsking} onBusyChange={onBusyChange} />}
         {tab === 'console' && <ConsoleTab id={id} data={data} cleared={cleared} setCleared={setCleared} />}
         {tab === 'activity' && <ActivityTab id={id} data={data} />}
       </div>
@@ -194,6 +203,7 @@ function Overview({
   lockReason,
   onChanged,
   setAsking,
+  onBusyChange,
 }: {
   row: InstalledRow
   installer: PluginInstaller
@@ -202,6 +212,7 @@ function Overview({
   lockReason: string | null
   onChanged: () => Promise<void>
   setAsking: (asking: boolean) => void
+  onBusyChange?: (busy: boolean) => void
 }) {
   const id = row.installed.id
   const required = row.manifest.permissions ?? []
@@ -210,6 +221,10 @@ function Overview({
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    onBusyChange?.(busy !== null)
+    return () => onBusyChange?.(false)
+  }, [busy, onBusyChange])
 
   const change = useCallback(
     async (name: string, on: boolean): Promise<void> => {

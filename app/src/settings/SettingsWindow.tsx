@@ -28,7 +28,7 @@ import { DebugPane } from './DebugPane'
 import { FoldersPane } from './FoldersPane'
 import { AdvancedPane } from './AdvancedPane'
 import { paneAllowed, previewBuild } from '../preview'
-import { PluginsPane, UpdateDot, useUpdateCount } from '../preview/loaderRoots'
+import { PluginsSettings } from '../preview/loaderRoots'
 import { PREVIEW_SETTINGS } from '../preview/copy'
 import { PreviewPane } from '../preview/PreviewPane'
 import { useTextFieldMenuActions } from '../clipboard/useTextFieldMenuActions'
@@ -213,11 +213,14 @@ const activeTabStyle: CSSProperties = {
   color: 'var(--accent-text-on-tint, #bcd2ff)',
 }
 
-export function SettingsWindow() {
+export function SettingsWindow({ onManagePlugins }: {
+  /** Given where Settings is drawn inside a document window (the web modal):
+   *  closes it and opens the Library on Plugins. */
+  onManagePlugins?: () => void
+} = {}) {
   const { t, i18n } = useLingui()
   const [active, setActive] = useState<Category>('units')
   useTextFieldMenuActions()
-  const pluginUpdates = useUpdateCount()
 
   return (
     <div
@@ -257,7 +260,6 @@ export function SettingsWindow() {
       >
         {TABS.map((tab) => {
           const selected = active === tab.id
-          const marked = tab.id === 'plugins' && pluginUpdates > 0 && UpdateDot !== null
           return (
             <button
               key={tab.id}
@@ -267,9 +269,8 @@ export function SettingsWindow() {
               aria-selected={selected}
               aria-controls={`settings-pane-${tab.id}`}
               onClick={() => setActive(tab.id)}
-              style={{ ...(selected ? activeTabStyle : tabStyle), ...(marked ? { position: 'relative' as const } : {}) }}
+              style={selected ? activeTabStyle : tabStyle}
             >
-              {marked && UpdateDot !== null && <UpdateDot style={{ position: 'absolute', top: '5px', insetInlineEnd: '14px' }} />}
               {tab.icon}
               <span>{typeof tab.label === 'string' ? tab.label : i18n._(tab.label)}</span>
             </button>
@@ -294,9 +295,9 @@ export function SettingsWindow() {
         {active === 'advanced' && <AdvancedPane />}
         {active === 'debug' && <DebugPane />}
         {previewBuild && active === 'preview' && <PreviewPane />}
-        {previewBuild && paneAllowed('plugins') && active === 'plugins' && PluginsPane !== null && (
+        {previewBuild && paneAllowed('plugins') && active === 'plugins' && PluginsSettings !== null && (
           <Suspense fallback={null}>
-            <PluginsPane />
+            <PluginsSettings onManage={onManagePlugins} />
           </Suspense>
         )}
       </div>

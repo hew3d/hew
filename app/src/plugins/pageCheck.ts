@@ -1,7 +1,7 @@
 /* oxlint-disable lingui/no-unlocalized-strings -- element names and selectors; nothing here is shown to a person. */
 /**
  * What a plugin window's page asks for from outside its package. A window
- * loads nothing from elsewhere, so in developer mode the Plugins pane says
+ * loads nothing from elsewhere, so in developer mode the Plugins side says
  * what will be missing. This is a help to an author and no boundary: it
  * reads the HTML as written, not what a script does later.
  *

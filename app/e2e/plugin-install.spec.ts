@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 import { storedZipOf as storedZip } from '../src/plugins/storedZip'
+import { openPlugins } from './helpers/pluginRealm'
 import { requiresPreview } from './helpers/preview'
 import { dumpPluginStore, seedPluginStore } from './helpers/pluginStore'
 
@@ -16,7 +17,7 @@ declare global {
 }
 
 /**
- * Settings > Plugins on the web, with real events: choose a `.hewplugin`,
+ * The Library's Plugins side on the web, with real events: choose a `.hewplugin`,
  * read the consent sheet, see that Enter installs nothing, install, turn the
  * plugin off and on, reload and find it still installed, uninstall. The
  * package is built here from the example plugin's own files as a stored zip.
@@ -51,11 +52,6 @@ const switchOn = (page: Page) =>
 async function boot(page: Page): Promise<void> {
   await page.goto('/')
   await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, { timeout: 90_000 })
-}
-
-async function openPlugins(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Settings' }).click()
-  await page.getByRole('tab', { name: 'Plugins' }).click()
 }
 
 const folderExists = (page: Page): Promise<boolean> =>
@@ -130,7 +126,8 @@ test('installs from a file with consent, survives a reload, and uninstalls', asy
   await expect(page.locator(`[data-plugin-row="${ID}"]`).getByRole('switch')).toBeChecked()
 
   // Uninstall asks first.
-  await page.locator(`[data-plugin-row="${ID}"]`).getByRole('button', { name: 'Uninstall' }).click()
+  await page.locator(`[data-plugin-row="${ID}"]`).click()
+  await page.getByRole('complementary', { name: 'Selected plugin' }).getByRole('button', { name: 'Uninstall' }).click()
   await expect(page.getByText('Remove Manifest Only and its settings?')).toBeVisible()
   expect(await folderExists(page)).toBe(true)
   await page.getByRole('group', { name: 'Uninstall Manifest Only?' }).getByRole('button', { name: 'Uninstall' }).click()
@@ -186,6 +183,7 @@ test('installs a copy of a folder from the folder picker (stubbed), as a file in
   await stubFolderPicker(page, 'manifest-only', exampleFiles())
   await boot(page)
   await openPlugins(page)
+  await page.getByRole('button', { name: 'Install…' }).click()
   await page.getByRole('button', { name: 'From folder…' }).click()
   const sheet = page.getByRole('dialog', { name: 'Install Manifest Only?' })
   await expect(sheet).toBeVisible()
@@ -197,7 +195,8 @@ test('installs a copy of a folder from the folder picker (stubbed), as a file in
   const row = page.locator(`[data-plugin-row="${ID}"]`)
   await expect(row).toContainText('Manifest Only')
   await expect(row).toContainText('Copied from a folder')
-  await expect(row.locator('[data-path-text] code')).toHaveText('manifest-only')
+  await row.click()
+  await expect(page.getByRole('complementary', { name: 'Selected plugin' }).locator('[data-path-text] code')).toHaveText('manifest-only')
   // The copy holds the folder's files, byte for byte.
   const stored = await page.evaluate(async (id) => {
     const root = await navigator.storage.getDirectory()
@@ -213,9 +212,10 @@ test('refuses a folder holding a name a package may not have, and installs nothi
   await stubFolderPicker(page, 'manifest-only', { ...exampleFiles(), 'notes:draft.txt': 'x' })
   await boot(page)
   await openPlugins(page)
+  await page.getByRole('button', { name: 'Install…' }).click()
   await page.getByRole('button', { name: 'From folder…' }).click()
   await expect(page.getByRole('alert')).toContainText('notes:draft.txt')
-  // Settings is a dialog itself; no consent sheet opened over it.
+  // The Library is a dialog itself; no consent sheet opened over it.
   await expect(page.getByRole('dialog', { name: /^Install / })).toHaveCount(0)
   expect(await folderExists(page)).toBe(false)
 })

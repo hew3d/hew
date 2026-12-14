@@ -21,7 +21,7 @@
 
 import { Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { paneAllowed, previewBuild } from '../preview'
-import { PluginsPane, UpdateDot, useUpdateCount } from '../preview/loaderRoots'
+import { PluginsSettings } from '../preview/loaderRoots'
 import { PREVIEW_SETTINGS } from '../preview/copy'
 import { PreviewPane } from '../preview/PreviewPane'
 import {
@@ -450,7 +450,11 @@ function ServerSection() {
   )
 }
 
-export function FluentSettingsPage({ onBack }: { onBack: () => void }) {
+export function FluentSettingsPage({ onBack, onManagePlugins }: {
+  onBack: () => void
+  /** Closes the page and opens the Library on Plugins. */
+  onManagePlugins?: () => void
+}) {
   const { t, i18n } = useLingui()
   const pageRef = useRef<HTMLDivElement>(null)
   const [format, setFormat] = useState<LengthFormat>(() => getLengthUnit())
@@ -458,7 +462,6 @@ export function FluentSettingsPage({ onBack }: { onBack: () => void }) {
   const [debug, setDebug] = useState<boolean>(() => getDebugMode())
   const checkLibraryUpdates = useCheckLibraryUpdates()
   const checkSources = useCheckSources()
-  const pluginUpdates = useUpdateCount()
   const [language, setLanguage] = useState<LanguageSetting>(() => getLanguageSetting())
   const libStore = libraryStore()
   const libraryAvailable = libStore.available()
@@ -682,15 +685,14 @@ export function FluentSettingsPage({ onBack }: { onBack: () => void }) {
 
           <UpdatesSection />
 
-          {previewBuild && paneAllowed('plugins') && PluginsPane !== null && (
+          {previewBuild && paneAllowed('plugins') && PluginsSettings !== null && (
             <>
               <div style={sectionHeaderStyle}>
                 {/* oxlint-disable-next-line lingui/no-unlocalized-strings -- Preview copy, exempt from the catalogs */}
                 Plugins
-                {pluginUpdates > 0 && UpdateDot !== null && <UpdateDot style={{ marginInlineStart: '6px', verticalAlign: 'middle' }} />}
               </div>
               <Suspense fallback={null}>
-                <PluginsPane />
+                <PluginsSettings onManage={onManagePlugins} />
               </Suspense>
             </>
           )}

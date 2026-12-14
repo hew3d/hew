@@ -203,8 +203,13 @@ export function pluginDataExists(page: Page, id: string): Promise<boolean> {
 
 // ------------------------------------------------------------ the menus
 
-/** Closes Settings if it is open, so the menu bar can be reached. */
+/** Closes the Library, and Settings, if either is open, so the menu bar can be reached. */
 async function closeSettings(page: Page): Promise<void> {
+  const library = page.getByRole('dialog', { name: 'Library' })
+  if (await library.isVisible()) {
+    await library.getByRole('button', { name: 'Close', exact: true }).click()
+    await library.waitFor({ state: 'hidden' })
+  }
   const settings = page.getByRole('dialog', { name: 'Settings' })
   if (await settings.isVisible()) {
     await page.keyboard.press('Escape')

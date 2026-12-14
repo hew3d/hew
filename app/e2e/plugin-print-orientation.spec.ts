@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
-import { bootWithPlugins, closeSettings, EXAMPLES_DIR, installPackage, observe, type Pkg } from './helpers/pluginRealm'
+import { bootWithPlugins, closeLibrary, EXAMPLES_DIR, installPackage, observe, type Pkg } from './helpers/pluginRealm'
 import {
   PART_NAMES,
   PLUGIN_ID,
@@ -60,7 +60,7 @@ async function setUp(page: Page, pkg: Pkg = partLabelsPackage()): Promise<FileSt
   const store = await installFileStore(page)
   await bootWithPlugins(page)
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   await makeNamedParts(page, PART_NAMES)
   await watchToasts(page)
   return store
@@ -494,7 +494,7 @@ test('row 24: a set with orientation on a drawing area is refused in the Install
     mimeType: 'application/octet-stream',
     buffer: pkg.buffer,
   })
-  const alert = page.getByRole('dialog', { name: 'Settings' }).getByRole('alert')
+  const alert = page.getByRole('dialog', { name: 'Library' }).getByRole('alert')
   await expect(alert).toBeVisible({ timeout: 15_000 })
   const shown = await alert.innerText()
   observe(info, 'row-24-refusal', shown)

@@ -31,7 +31,7 @@ type BlockReason = Extract<PluginWindowView['state'], { kind: 'blocked' }>['reas
 const BLOCKED: Record<BlockReason, string> = {
   blocked: blockedLine(''),
   needs_developer_mode: 'This plugin runs from a folder. To run it, turn on developer mode in Settings > Plugins.',
-  needs_review: "This plugin's folder changed. Review the change in Settings > Plugins.",
+  needs_review: "This plugin's folder changed. Review the change in Library > Plugins.",
   folder_missing: "Hew can't find this plugin's folder.",
   main_missing: "Hew can't find this plugin's main file.",
 }

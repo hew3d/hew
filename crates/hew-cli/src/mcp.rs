@@ -38,7 +38,7 @@ const QUERY_BY_NAME: [&str; 3] = [
 /// The plugin management commands an agent may call: reading what is
 /// installed. Installing, confirming, enabling, disabling, rolling back,
 /// uninstalling and changing a grant are the user's decisions, made in
-/// Settings, so every other `hew.plugin.*` command is refused before
+/// the Library, so every other `hew.plugin.*` command is refused before
 /// dispatch.
 const AGENT_PLUGIN_COMMANDS: [&str; 1] = ["hew.plugin.list"];
 
@@ -80,7 +80,7 @@ fn refuse_plugin_management(method: &str, params: &Value) -> Result<(), JsonRpcE
     if denied(method) {
         return Err(JsonRpcErr::invalid_params(if api::preview::PREVIEW_BUILD {
             format!(
-                "{method} is not available to agents: the person using Hew installs and manages plugins in Settings (hew.plugin.list is available)"
+                "{method} is not available to agents: the person using Hew installs and manages plugins in the Library, under Plugins (hew.plugin.list is available)"
             )
         } else {
             format!("{method} is not available to agents")
@@ -1080,6 +1080,17 @@ mod tests {
             }
         ]))
         .unwrap()
+    }
+
+    #[test]
+    fn a_refused_plugin_command_says_where_the_person_manages_plugins() {
+        let e = refuse_plugin_management("hew.plugin.install", &Value::Null).expect_err("refused");
+        if api::preview::PREVIEW_BUILD {
+            assert_eq!(
+                e.message,
+                "hew.plugin.install is not available to agents: the person using Hew installs and manages plugins in the Library, under Plugins (hew.plugin.list is available)"
+            );
+        }
     }
 
     fn tool_text(server: &mut McpServer, call: Value) -> Value {

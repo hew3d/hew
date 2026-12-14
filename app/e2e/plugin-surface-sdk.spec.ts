@@ -8,7 +8,7 @@
 
 import { expect, test, type Frame, type Page } from '@playwright/test'
 import { requiresPreview } from './helpers/preview'
-import { bootWithPlugins, closeSettings, installPackage, openSurface, surfacePackage, waitForState, type SurfacePkg } from './helpers/pluginRealm'
+import { bootWithPlugins, closeLibrary, installPackage, openSurface, surfacePackage, waitForState, type SurfacePkg } from './helpers/pluginRealm'
 
 test.setTimeout(120_000)
 test.beforeEach(() => requiresPreview('plugins'))
@@ -89,7 +89,7 @@ async function openSdkWindow(page: Page, row: string): Promise<{ pkg: SurfacePkg
   await bootWithPlugins(page)
   const pkg = sdkPackage(row)
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   const frame = await openSurface(page, pkg)
   return { pkg, frame }
 }

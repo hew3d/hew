@@ -326,7 +326,11 @@ export function startPluginHost(opts: PluginHostOptions): () => void {
   if (windowStore !== null) opts.onPluginWindows?.(windowStore.windows)
   void host.sync()
   // The update mark and its notice, from the cached list (INDEX-PLAN I54).
-  const stopUpdates = watchPluginUpdates(pluginInstaller(), (message) => opts.toast(message, { isError: false, announcement: true }))
+  const stopUpdates = watchPluginUpdates(
+    pluginInstaller(),
+    (message) => opts.toast(message, { isError: false, announcement: true }),
+    opts.platform,
+  )
   const plainUi = createPluginUi({
     store: contributions,
     host,

@@ -26,8 +26,8 @@
 //!   blocked, and nothing else about plugins can be done from the socket.
 
 use super::plugins::{
-    bus_refusal, check_id, check_window, install_error, lock, refusal, BusRefusal, DevChanged,
-    PluginState, Ui,
+    bus_refusal, check_id, check_manage_window, check_window, install_error, lock, refusal,
+    BusRefusal, DevChanged, PluginState, Ui,
 };
 use plugin_host::data::{
     self, ActivityEntry, ConsoleLine, CONSOLE_LEVELS, MAX_ACTIVITY_ENTRIES, PLUGIN_STATES,
@@ -611,7 +611,7 @@ pub fn activity_read(
     state: &PluginState,
     id: &str,
 ) -> Result<Vec<ActivityEntry>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     activity_entries(state, dir, id).map_err(install_error)
@@ -781,7 +781,7 @@ pub fn console_read(
     id: &str,
     limit: Option<usize>,
 ) -> Result<Vec<ConsoleLine>, String> {
-    check_window(label)?;
+    check_manage_window(label)?;
     check_id(id)?;
     let dir = state.dir()?;
     let _store = state.store_lock();
@@ -939,7 +939,7 @@ pub fn bus_reload(
     let blocked = || {
         BusRefusal::new(
             "plugin_blocked",
-            "This plugin is waiting for the person to review a change in Settings > Plugins, so it is not reloaded.",
+            "This plugin is waiting for the person to review a change in Library > Plugins, so it is not reloaded.",
         )
     };
     if store::needs_consent(&record) {
@@ -949,7 +949,7 @@ pub fn bus_reload(
     if seen.stopped_in > 0 {
         return Err(BusRefusal::new(
             "plugin_stopped",
-            "This plugin stopped. It starts again only when the person turns it off and on in Settings > Plugins.",
+            "This plugin stopped. It starts again only when the person turns it off and on in Library > Plugins.",
         ));
     }
     if seen.blocked_in > 0 {
@@ -961,7 +961,7 @@ pub fn bus_reload(
         // the blocked checks, so the documented order holds.
         return Err(BusRefusal::new(
             "plugin_turned_off",
-            "This plugin is turned off. It runs again only when the person turns it on in Settings > Plugins.",
+            "This plugin is turned off. It runs again only when the person turns it on in Library > Plugins.",
         ));
     }
     {

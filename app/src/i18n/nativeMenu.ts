@@ -212,6 +212,7 @@ export const NATIVE_MENU_LABELS: Record<string, MessageDescriptor> = {
   'win-scenes': msg`Scenes Panel`,
   'win-changes': msg`Changes`,
   'win-library': msg`Library`,
+  'win-plugins': msg`Plugins`,
   'win-debug-log': msg`Debug Log`,
 
   // Help

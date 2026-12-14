@@ -20,7 +20,7 @@ import type { Installed, Listed, PendingView, PluginInstaller, PluginManifest } 
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
 
 /** The desktop shell's refusals for a "no" in its own confirmation. */
-const DECLINED: ReadonlySet<string> = new Set(['rollback_declined', 'enable_declined', 'uninstall_declined', 'developer_mode_declined'])
+export const DECLINED: ReadonlySet<string> = new Set(['rollback_declined', 'enable_declined', 'uninstall_declined', 'developer_mode_declined'])
 
 /** Refusals that are advice, not failures: shown as a plain notice. */
 export const NOTICES: Readonly<Record<string, string>> = {
@@ -53,6 +53,8 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
     setNoticeScope(text === null ? null : (scope ?? null))
   }, [])
   const [busy, setBusy] = useState(false)
+  // Changes under way that `busy` does not cover (switch, uninstall, rollback).
+  const [running, setRunning] = useState(0)
   const [pending, setPending] = useState<PendingView | null>(null)
   const [sheetBusy, setSheetBusy] = useState(false)
   const [sheetError, setSheetError] = useState<string | null>(null)
@@ -267,6 +269,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
   const run = async (work: () => Promise<void>, id?: string): Promise<void> => {
     setError(null)
     setNotice(null)
+    setRunning((n) => n + 1)
     try {
       await work()
     } catch (e) {
@@ -277,6 +280,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
       else if (!DECLINED.has(refusal)) setError(errorText(e))
     }
     await refresh()
+    setRunning((n) => n - 1)
   }
 
   // On the web the pane asks before turning a plugin on, as the desktop shell
@@ -348,6 +352,7 @@ export function usePluginRows(inst: PluginInstaller, langEnv: LangEnv, onStage?:
     working,
     busy,
     setBusy,
+    running: running > 0,
     error,
     setError,
     notice,

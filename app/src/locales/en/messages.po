@@ -8557,6 +8557,10 @@ msgstr "Placing that instance here would make a component contain itself, direct
 msgid "plot"
 msgstr "plot"
 
+#: src/i18n/nativeMenu.ts
+msgid "Plugins"
+msgstr "Plugins"
+
 #: src/palette/registry.ts
 msgid "png"
 msgstr "png"

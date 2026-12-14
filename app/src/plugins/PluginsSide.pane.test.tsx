@@ -1,8 +1,15 @@
+// The behavior oracles of `PluginsPane.test.tsx`, moved to the Plugins side of
+// the Library window (LIBRARY-PLUGINS-SIDE.md D7, D7a). What changed is where a
+// control lives: the switch and status are on the row; permissions, the source,
+// Review and Uninstall are in the detail pane; Roll back is on the Details page.
+// The Developer mode switch stays in Settings (D20), so its own tests are not
+// here.
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import * as LogStore from '../log/LogStore'
+import { center, mountSide, openDetails, pane, releaseKeys, rowOf, selectPlugin, sidebar } from './pluginsSideKit'
 import { requiresPreview } from '../test/requiresPreview'
-import { PluginsPane } from './PluginsPane'
 import type { ActivityEntry, ConsoleLine, HostEntry, PaneData } from './paneData'
 import { PluginError } from './pluginError'
 import { requestGrant } from './grantSheet'
@@ -10,8 +17,14 @@ import type { ConsentPayload, Installed, Listed, PendingView, PluginInstaller } 
 import { recordFingerprint, rollbackFingerprint } from './webPluginStore'
 
 beforeEach((ctx) => requiresPreview(ctx, 'plugins'))
-beforeEach(() => LogStore.clear())
-afterEach(() => vi.restoreAllMocks())
+beforeEach(() => {
+  LogStore.clear()
+  localStorage.clear()
+})
+afterEach(() => {
+  releaseKeys()
+  vi.restoreAllMocks()
+})
 const pluginLines = () => LogStore.getEntries().filter((e) => e.source === 'plugins').map((e) => e.message)
 
 function installed(id: string, over: Partial<Installed> = {}): Installed {
@@ -85,41 +98,44 @@ function fake(initial: Listed[], tier: 'desktop' | 'web' = 'web') {
   }
 }
 
-describe('PluginsPane', () => {
+describe('PluginsSide', () => {
   it('says a plugin runs in a sandbox once turned on, and lists nothing when nothing is installed', async () => {
     const { inst } = fake([])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     expect(screen.getByText(/runs in a sandbox, and can do only what you allowed/)).toBeInTheDocument()
     expect(screen.queryByText(/do not run yet/)).toBeNull()
     expect(await screen.findByText('No plugins are installed.')).toBeInTheDocument()
   })
 
-  it('renders a row: name, version, source line, switch, permissions, uninstall', async () => {
+  it('renders a row and its detail pane: name, version, source line, switch, permissions, uninstall', async () => {
     const { inst } = fake([
       row('com.example.one', 'One', {}, {}),
       row('com.example.two', 'Two', { version: '2.0.0', source: { kind: 'dir', path: '/home/me/two' }, enabled: false }),
     ])
-    render(<PluginsPane installer={inst} />)
-    const one = (await screen.findByText('One')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const one = await rowOf('One')
     expect(within(one).getByText('1.0.0')).toBeInTheDocument()
     expect(within(one).getByText('From file')).toBeInTheDocument()
     expect(within(one).getByRole('switch', { name: 'Turn One on or off' })).toBeChecked()
-    expect(within(one).getByText('Read the model: every object, component, material, tag, and attribute')).toBeInTheDocument()
-    expect(within(one).getByText('Connect to api.example.com (checked by Hew)')).toBeInTheDocument()
-    expect(within(one).getByText('Ask you to pick files, and save files you choose')).toBeInTheDocument()
-    expect(within(one).queryByText(/Roll back/)).toBeNull()
-    const two = screen.getByText('Two').closest('li') as HTMLElement
+    const onePane = await selectPlugin('One')
+    expect(within(onePane).getByText('Read the model: every object, component, material, tag, and attribute')).toBeInTheDocument()
+    expect(within(onePane).getByText('Connect to api.example.com (checked by Hew)')).toBeInTheDocument()
+    expect(within(onePane).getByText('Ask you to pick files, and save files you choose')).toBeInTheDocument()
+    expect(within(onePane).getByRole('button', { name: 'Uninstall' })).toBeInTheDocument()
+    expect(within(center()).queryByText(/Roll back/)).toBeNull()
+    const two = await rowOf('Two')
     expect(within(two).getByText('Developer folder')).toBeInTheDocument()
-    expect(within(two).getByText('Folder')).toBeInTheDocument()
-    expect(within(two).getByText('/home/me/two')).toBeInTheDocument()
     expect(within(two).getByRole('switch', { name: 'Turn Two on or off' })).not.toBeChecked()
+    const twoPane = await selectPlugin('Two')
+    expect(within(twoPane).getByText('Folder')).toBeInTheDocument()
+    expect(within(twoPane).getByText('/home/me/two')).toBeInTheDocument()
   })
 
   it('shows plugin-written text cleaned, as text', async () => {
     const { inst } = fake([row('com.example.one', 'Evil‮<img src=x onerror=alert(1)>')])
-    const { container } = render(<PluginsPane installer={inst} />)
+    const { container } = mountSide({ installer: inst })
     expect(await screen.findByText('Evil<img src=x onerror=alert(1)>')).toBeInTheDocument()
-    expect(container.querySelector('li img')).toBeNull()
+    expect(container.querySelector('img')).toBeNull()
   })
 
   it('uses a generic glyph without an icon, and an <img> with a blob URL when there is one', async () => {
@@ -134,12 +150,12 @@ describe('PluginsPane', () => {
     ])
     inst.iconUrl.mockResolvedValue('blob:http://localhost/abc')
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
-    const { unmount } = render(<PluginsPane installer={inst} />)
-    const two = (await screen.findByText('Two')).closest('li') as HTMLElement
+    const { unmount } = mountSide({ installer: inst })
+    const two = await rowOf('Two')
     await waitFor(() => expect(two.querySelector('img')?.getAttribute('src')).toBe('blob:http://localhost/abc'))
     expect(inst.iconUrl).toHaveBeenCalledWith('com.example.two', 'icon.png')
     expect(inst.iconUrl).toHaveBeenCalledTimes(1)
-    const one = screen.getByText('One').closest('li') as HTMLElement
+    const one = await rowOf('One')
     expect(one.querySelector('img')).toBeNull()
     expect(one.querySelector('svg')).not.toBeNull()
     unmount()
@@ -148,7 +164,7 @@ describe('PluginsPane', () => {
 
   it('turns a plugin off and on through the installer', async () => {
     const { inst } = fake([row('com.example.one', 'One')])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
     await waitFor(() => expect(inst.setEnabled).toHaveBeenCalledWith('com.example.one', false))
   })
@@ -156,22 +172,24 @@ describe('PluginsPane', () => {
   it('names the plugins that were turned off along with it', async () => {
     const { inst } = fake([row('com.example.base', 'Base'), row('com.example.top', 'Top')])
     inst.setEnabled.mockResolvedValue(['com.example.top'])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn Base on or off' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Turning off Base also turned off Top, because they need it.')
   })
 
-  it('offers Roll back only with a previous version, and rolls back', async () => {
+  it('offers Roll back only with a previous version, on the Details page, and rolls back', async () => {
     const { inst } = fake([row('com.example.one', 'One', { version: '2.0.0' }, { previous_version: '1.0.0' })])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await openDetails('One')
     fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
     await waitFor(() => expect(inst.rollback).toHaveBeenCalledWith('com.example.one'))
   })
 
   it('asks before uninstalling, and Keep it changes nothing', async () => {
     const { inst } = fake([row('com.example.one', 'One')])
-    render(<PluginsPane installer={inst} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Uninstall' }))
+    mountSide({ installer: inst })
+    await selectPlugin('One')
+    fireEvent.click(screen.getByRole('button', { name: 'Uninstall' }))
     expect(inst.uninstall).not.toHaveBeenCalled()
     expect(screen.getByText('Remove One and its settings?')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Keep it' }))
@@ -183,8 +201,9 @@ describe('PluginsPane', () => {
 
   it('the web uninstall question has the sheet keys: Keep it has focus, Enter does nothing, Escape keeps the plugin and focus returns', async () => {
     const { inst } = fake([row('com.example.one', 'One')])
-    render(<PluginsPane installer={inst} />)
-    const trigger = await screen.findByRole('button', { name: 'Uninstall' })
+    mountSide({ installer: inst })
+    await selectPlugin('One')
+    const trigger = screen.getByRole('button', { name: 'Uninstall' })
     trigger.focus()
     fireEvent.click(trigger)
     const group = screen.getByRole('group', { name: 'Uninstall One?' })
@@ -209,7 +228,7 @@ describe('PluginsPane', () => {
     const { inst } = fake([], 'web')
     let finish: (r: Installed) => void = () => undefined
     inst.commit.mockImplementation(() => new Promise<Installed | null>((resolve) => (finish = resolve)))
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     await screen.findByText('No plugins are installed.')
     const file = new File(['x'], 'one.hewplugin')
     fireEvent.change(screen.getByLabelText('Plugin package'), { target: { files: [file] } })
@@ -228,7 +247,7 @@ describe('PluginsPane', () => {
     const { inst, set } = fake([row('com.example.one', 'One')])
     const answers: ((l: Listed[]) => void)[] = []
     inst.list.mockImplementation(() => new Promise<Listed[]>((resolve) => answers.push(resolve)))
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     await waitFor(() => expect(answers).toHaveLength(1))
     set([])
     await waitFor(() => expect(answers).toHaveLength(2))
@@ -243,26 +262,30 @@ describe('PluginsPane', () => {
 
   it('shows an unreadable record as such and offers only removal', async () => {
     const { inst } = fake([{ kind: 'unreadable', id: 'com.example.new', reason: 'record format 2' }])
-    render(<PluginsPane installer={inst} />)
-    const li = (await screen.findByText('com.example.new')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const li = await rowOf('com.example.new')
     expect(li).toHaveTextContent('Hew cannot read this plugin (record format 2)')
     expect(within(li).queryByRole('switch')).toBeNull()
-    expect(within(li).getAllByRole('button').map((b) => b.textContent)).toEqual(['Uninstall'])
+    const p = await selectPlugin('com.example.new')
+    expect(p).toHaveTextContent('Hew cannot read this plugin (record format 2)')
+    expect(within(p).queryByRole('switch')).toBeNull()
+    expect(within(p).getAllByRole('button').map((b) => b.textContent)).toEqual(['Uninstall'])
   })
 
   it('shows an install error as its text, without the name prefix', async () => {
     const { inst } = fake([row('com.example.one', 'One')])
     inst.uninstall.mockRejectedValue(new PluginError('dependency_missing', 'Other plugins still need it: com.example.top.'))
-    render(<PluginsPane installer={inst} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Uninstall' }))
-    fireEvent.click(screen.getAllByRole('button', { name: 'Uninstall' })[0])
+    mountSide({ installer: inst })
+    const p = await selectPlugin('One')
+    fireEvent.click(within(p).getByRole('button', { name: 'Uninstall' }))
+    fireEvent.click(within(screen.getByRole('group', { name: 'Uninstall One?' })).getByRole('button', { name: 'Uninstall' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Other plugins still need it: com.example.top.')
     expect(screen.getByRole('alert').textContent).not.toMatch(/dependency_missing/)
   })
 
   it('refreshes when the store changes elsewhere, and stops listening on unmount', async () => {
     const { inst, set, listeners } = fake([])
-    const { unmount } = render(<PluginsPane installer={inst} />)
+    const { unmount } = mountSide({ installer: inst })
     await screen.findByText('No plugins are installed.')
     set([row('com.example.one', 'One')])
     expect(await screen.findByText('One')).toBeInTheDocument()
@@ -273,7 +296,7 @@ describe('PluginsPane', () => {
   describe('installing on the web', () => {
     it('stages the chosen file, shows the sheet, and commits only on Install', async () => {
       const { inst } = fake([])
-      const { container } = render(<PluginsPane installer={inst} />)
+      const { container } = mountSide({ installer: inst })
       await screen.findByText('No plugins are installed.')
       const input = container.querySelector('input[type=file]') as HTMLInputElement
       expect(input.accept).toBe('.hewplugin')
@@ -290,7 +313,7 @@ describe('PluginsPane', () => {
 
     it('Cancel drops the pending install', async () => {
       const { inst } = fake([])
-      const { container } = render(<PluginsPane installer={inst} />)
+      const { container } = mountSide({ installer: inst })
       await screen.findByText('No plugins are installed.')
       fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, {
         target: { files: [new File([new Uint8Array([1])], 'one.hewplugin')] },
@@ -303,7 +326,7 @@ describe('PluginsPane', () => {
     it('shows a refused package as an error and no sheet', async () => {
       const { inst } = fake([])
       inst.stageFile.mockRejectedValue(new PluginError('package_not_store_only', 'This package is compressed.'))
-      const { container } = render(<PluginsPane installer={inst} />)
+      const { container } = mountSide({ installer: inst })
       await screen.findByText('No plugins are installed.')
       fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, {
         target: { files: [new File([new Uint8Array([1])], 'one.hewplugin')] },
@@ -315,7 +338,7 @@ describe('PluginsPane', () => {
     it('keeps the sheet open with the refusal when the commit fails', async () => {
       const { inst } = fake([])
       inst.commit.mockRejectedValueOnce(new PluginError('pending_expired', 'This install waited too long.'))
-      const { container } = render(<PluginsPane installer={inst} />)
+      const { container } = mountSide({ installer: inst })
       await screen.findByText('No plugins are installed.')
       fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, {
         target: { files: [new File([new Uint8Array([1])], 'one.hewplugin')] },
@@ -329,8 +352,8 @@ describe('PluginsPane', () => {
     it('offers From file and (in developer mode) Developer folder under Install…, and a cancelled pick shows nothing', async () => {
       const { inst } = fake([], 'desktop')
       Object.assign(inst, { devMode: vi.fn(async () => true) })
-      const { container } = render(<PluginsPane installer={inst} />)
-      await waitFor(() => expect(screen.getByRole('switch', { name: 'Developer mode' })).toBeChecked())
+      const { container } = mountSide({ installer: inst })
+      await waitFor(() => expect(within(sidebar()).getByRole('button', { name: /^Developer folders/ })).toBeInTheDocument())
       await screen.findByText('No plugins are installed.')
       expect(container.querySelector('input[type=file]')).toBeNull()
       expect(screen.queryByRole('button', { name: 'From file…' })).toBeNull()
@@ -358,7 +381,8 @@ describe('PluginsPane', () => {
 
     it('on the web asks first, listing what the earlier version can do', async () => {
       const { inst } = withPrevious()
-      render(<PluginsPane installer={inst} />)
+      mountSide({ installer: inst })
+      await openDetails('One')
       fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
       const ask = await screen.findByRole('group', { name: 'Go back to 1.0.0?' })
       expect(within(ask).getByText('Read and write the clipboard')).toBeInTheDocument()
@@ -380,7 +404,8 @@ describe('PluginsPane', () => {
           manifest: { id: 'com.example.one', name: 'One', version: '1.0.0', permissions: [] },
         }))
         f.inst.rollback.mockRejectedValue(new PluginError('plugin_changed', 'raw text'))
-        const { unmount } = render(<PluginsPane installer={tier === 'web' ? f.inst : { ...f.inst, previous: undefined }} />)
+        const { unmount } = mountSide({ installer: tier === 'web' ? f.inst : { ...f.inst, previous: undefined } })
+        await openDetails('One')
         fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
         if (tier === 'web') fireEvent.click(within(await screen.findByRole('group', { name: 'Go back to 1.0.0?' })).getByRole('button', { name: 'Roll back' }))
         await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('This plugin changed while you were deciding.'))
@@ -392,7 +417,8 @@ describe('PluginsPane', () => {
     it('a rollback refused after Roll back writes one log line, with the plugin id', async () => {
       const { inst } = withPrevious()
       inst.rollback.mockRejectedValue(new PluginError('plugin_changed', 'raw text'))
-      render(<PluginsPane installer={inst} />)
+      mountSide({ installer: inst })
+      await openDetails('One')
       fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
       fireEvent.click(within(await screen.findByRole('group', { name: 'Go back to 1.0.0?' })).getByRole('button', { name: 'Roll back' }))
       expect(await screen.findByRole('status')).toHaveTextContent('This plugin changed while you were deciding.')
@@ -401,7 +427,8 @@ describe('PluginsPane', () => {
 
     it('the web confirmation has the sheet keys: Keep has focus, Enter does nothing, Escape keeps the version, focus stays inside', async () => {
       const { inst } = withPrevious()
-      render(<PluginsPane installer={inst} />)
+      mountSide({ installer: inst })
+      await openDetails('One')
       const trigger = await screen.findByRole('button', { name: 'Roll back to 1.0.0' })
       trigger.focus()
       fireEvent.click(trigger)
@@ -422,12 +449,15 @@ describe('PluginsPane', () => {
       expect(screen.queryByRole('group', { name: 'Go back to 1.0.0?' })).toBeNull()
       expect(inst.rollback).not.toHaveBeenCalled()
       expect(screen.getByRole('button', { name: 'Roll back to 1.0.0' })).toHaveFocus()
+      // The question's Escape did not leave the Details page behind it.
+      expect(screen.getByRole('region', { name: 'Details of One' })).toBeInTheDocument()
     })
 
     it('on the desktop a declined native confirmation is a quiet no-op', async () => {
       const { inst } = fake([row('com.example.one', 'One', { version: '2.0.0' }, { previous_version: '1.0.0' })], 'desktop')
       inst.rollback.mockRejectedValue(new PluginError('rollback_declined', 'The plugin was left as it is.'))
-      render(<PluginsPane installer={inst} />)
+      mountSide({ installer: inst })
+      await openDetails('One')
       fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
       await waitFor(() => expect(inst.rollback).toHaveBeenCalled())
       await waitFor(() => expect(inst.list.mock.calls.length).toBeGreaterThan(1))
@@ -438,7 +468,7 @@ describe('PluginsPane', () => {
   it('says nothing was installed when the native confirmation answered no', async () => {
     const { inst } = fake([], 'desktop')
     inst.commit.mockResolvedValueOnce(null)
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     await screen.findByText('No plugins are installed.')
     fireEvent.click(screen.getByRole('button', { name: 'Install…' }))
     fireEvent.click(screen.getByRole('button', { name: 'From file…' }))
@@ -454,12 +484,12 @@ describe('one question per change', () => {
 
   it('on the desktop, Uninstall goes straight through: the shell asks', async () => {
     const { inst } = fake([row('com.example.one', 'One'), { kind: 'unreadable', id: 'com.example.bad', reason: 'x' }], 'desktop')
-    render(<PluginsPane installer={inst} />)
-    const one = (await screen.findByText('One')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const one = await selectPlugin('One')
     fireEvent.click(within(one).getByRole('button', { name: 'Uninstall' }))
     await waitFor(() => expect(inst.uninstall).toHaveBeenCalledWith('com.example.one'))
     expect(screen.queryByRole('group', { name: /Uninstall/ })).toBeNull()
-    const bad = screen.getByText('com.example.bad').closest('li') as HTMLElement
+    const bad = await selectPlugin('com.example.bad')
     fireEvent.click(within(bad).getByRole('button', { name: 'Uninstall' }))
     await waitFor(() => expect(inst.uninstall).toHaveBeenCalledWith('com.example.bad'))
   })
@@ -468,10 +498,11 @@ describe('one question per change', () => {
     const { inst } = off('desktop')
     inst.setEnabled.mockRejectedValue(new PluginError('enable_declined', 'It was left off.'))
     inst.uninstall.mockRejectedValue(new PluginError('uninstall_declined', 'It was kept.'))
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
     await waitFor(() => expect(inst.setEnabled).toHaveBeenCalledWith('com.example.one', true))
     expect(screen.queryByRole('dialog')).toBeNull()
+    await selectPlugin('One')
     fireEvent.click(screen.getByRole('button', { name: 'Uninstall' }))
     await waitFor(() => expect(inst.uninstall).toHaveBeenCalled())
     await waitFor(() => expect(inst.list.mock.calls.length).toBeGreaterThan(2))
@@ -482,7 +513,7 @@ describe('one question per change', () => {
   it('shows confirmation_open and plugin_changed as plain notices, not errors', async () => {
     const { inst } = off('desktop')
     inst.setEnabled.mockRejectedValueOnce(new PluginError('confirmation_open', 'raw text'))
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Another confirmation is already open. Answer it first, then try again.')
     expect(screen.queryByRole('alert')).toBeNull()
@@ -494,7 +525,7 @@ describe('one question per change', () => {
 
   it('on the web, turning a plugin on asks first; Cancel has focus and Escape cancels', async () => {
     const { inst } = off('web')
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Turn on this plugin?')).toBeInTheDocument()
@@ -526,15 +557,16 @@ describe('one question per change', () => {
 
   it('on the web, the turn-on question shows the plugin id', async () => {
     const { inst } = off('web')
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
     expectId(await screen.findByRole('dialog'), 'com.example.one')
   })
 
   it('on the web, the uninstall question shows the plugin id', async () => {
     const { inst } = fake([row('com.example.one', 'One')])
-    render(<PluginsPane installer={inst} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Uninstall' }))
+    mountSide({ installer: inst })
+    await selectPlugin('One')
+    fireEvent.click(screen.getByRole('button', { name: 'Uninstall' }))
     expectId(screen.getByRole('group', { name: 'Uninstall One?' }), 'com.example.one')
   })
 
@@ -546,7 +578,8 @@ describe('one question per change', () => {
         manifest: { id: 'com.example.one', name: 'One', version: '1.0.0', permissions: [] },
       })),
     })
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await openDetails('One')
     fireEvent.click(await screen.findByRole('button', { name: 'Roll back to 1.0.0' }))
     expectId(await screen.findByRole('group', { name: 'Go back to 1.0.0?' }), 'com.example.one')
     expect(inst.rollback).not.toHaveBeenCalled()
@@ -562,11 +595,12 @@ describe('one question per change', () => {
         manifest: { id: 'com.example.one', name: 'One', version: '1.0.0', permissions: [], ...windows },
       })),
     })
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Shows its own windows and panels')).toHaveAttribute('data-consent', 'windows')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await openDetails('One')
     fireEvent.click(screen.getByRole('button', { name: 'Roll back to 1.0.0' }))
     const ask = await screen.findByRole('group', { name: 'Go back to 1.0.0?' })
     expect(within(ask).getByText('Shows its own windows and panels')).toHaveAttribute('data-consent', 'windows')
@@ -574,14 +608,14 @@ describe('one question per change', () => {
 
   it('on the web, a plugin with no window is asked about with no windows line', async () => {
     const { inst } = off('web')
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
     expect((await screen.findByRole('dialog')).querySelector('[data-consent="windows"]')).toBeNull()
   })
 
   it('on the web, Turn On turns the plugin on; turning off asks nothing', async () => {
     const { inst, set } = off('web')
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     fireEvent.click(await screen.findByRole('switch', { name: 'Turn One on or off' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Turn On' }))
     // The call carries the record the sheet showed.
@@ -595,7 +629,7 @@ describe('one question per change', () => {
   })
 })
 
-describe('PluginsPane on the desktop, developer mode and folder plugins', () => {
+describe('PluginsSide on the desktop, developer mode and folder plugins', () => {
   const DEV = 'com.example.dev'
   const folderRow = (over: Partial<Installed> = {}): Listed => row(DEV, 'Dev', { source: { kind: 'dir', path: '/home/me/dev' }, ...over })
 
@@ -652,67 +686,37 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
     }
   }
 
-  it('shows the switch as the shell says, and offers Developer folder only while it is on', async () => {
-    const { inst } = devFake([], false)
-    render(<PluginsPane installer={inst} />)
-    const sw = await screen.findByRole('switch', { name: 'Developer mode' })
-    await waitFor(() => expect(sw).not.toBeDisabled())
-    expect(sw).not.toBeChecked()
+  it('has no Developer mode switch, and offers Developer folder only while the shell says the mode is on', async () => {
+    const { inst, shellSays, set } = devFake([], false)
+    mountSide({ installer: inst })
+    await screen.findByText('No plugins are installed.')
+    await waitFor(() => expect(inst.devMode).toHaveBeenCalled())
+    expect(screen.queryByRole('switch', { name: 'Developer mode' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Install…' }))
     expect(screen.getByRole('button', { name: 'From file…' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Developer folder…' })).toBeNull()
-    fireEvent.click(sw)
-    await waitFor(() => expect(inst.setDevMode).toHaveBeenCalledWith(true))
-    await waitFor(() => expect(sw).toBeChecked())
-    expect(screen.getByRole('button', { name: 'Developer folder…' })).toBeInTheDocument()
-  })
-
-  it('takes a "no" in the native confirmation quietly, and another open dialog as a plain notice', async () => {
-    const { inst } = devFake([], false)
-    render(<PluginsPane installer={inst} />)
-    const sw = await screen.findByRole('switch', { name: 'Developer mode' })
-    await waitFor(() => expect(sw).not.toBeDisabled())
-    inst.setDevMode.mockRejectedValueOnce(new PluginError('developer_mode_declined', 'Developer mode was left off.'))
-    fireEvent.click(sw)
-    await waitFor(() => expect(inst.setDevMode).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(inst.devMode.mock.calls.length).toBeGreaterThanOrEqual(2))
-    expect(sw).not.toBeChecked()
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByRole('status')).toBeNull()
-    inst.setDevMode.mockRejectedValueOnce(new PluginError('confirmation_open', 'raw'))
-    fireEvent.click(sw)
-    expect(await screen.findByRole('status')).toHaveTextContent('Another confirmation is already open.')
-    expect(sw).not.toBeChecked()
-  })
-
-  it("shows what the shell says after a change, not the page's own idea of it", async () => {
-    const { inst, shellSays } = devFake([], false)
-    inst.setDevMode.mockImplementationOnce(async () => {
-      shellSays(false)
-      return true
-    })
-    render(<PluginsPane installer={inst} />)
-    const sw = await screen.findByRole('switch', { name: 'Developer mode' })
-    await waitFor(() => expect(sw).not.toBeDisabled())
-    fireEvent.click(sw)
-    await waitFor(() => expect(inst.devMode.mock.calls.length).toBeGreaterThanOrEqual(2))
-    await waitFor(() => expect(sw).not.toBeChecked())
+    // Turned on in Settings: the store says it changed.
+    shellSays(true)
+    act(() => set([]))
+    expect(await screen.findByRole('button', { name: 'Developer folder…' })).toBeInTheDocument()
   })
 
   it('reads a folder row: its cleaned path, and "Needs developer mode" while it is off', async () => {
     const { inst } = devFake([folderRow({ source: { kind: 'dir', path: '/home/me/‮dev\u0007' } })], false)
-    render(<PluginsPane installer={inst} />)
-    const li = (await screen.findByText('Dev')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const li = await rowOf('Dev')
     expect(within(li).getByText('Developer folder')).toBeInTheDocument()
-    expect(within(li).getByText('/home/me/dev')).toBeInTheDocument()
     await within(li).findByText('Needs developer mode')
-    expect(within(li).queryByRole('button', { name: 'Review' })).toBeNull()
+    const p = await selectPlugin('Dev')
+    expect(within(p).getByText('/home/me/dev')).toBeInTheDocument()
+    expect(within(p).getByText('Needs developer mode')).toBeInTheDocument()
+    expect(within(center()).queryByRole('button', { name: 'Review' })).toBeNull()
   })
 
   it('offers Review and Turn Off for a folder that now asks for different permissions, and says why', async () => {
     const { inst } = devFake([folderRow({ needs_consent: true, needs_consent_reason: 'startup_added' })])
-    render(<PluginsPane installer={inst} />)
-    const li = (await screen.findByText('Dev')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const li = await selectPlugin('Dev')
     expect(await within(li).findByText("This plugin's folder changed in a way you need to review.")).toBeInTheDocument()
     expect(within(li).getByText('It now asks to start whenever Hew starts.')).toBeInTheDocument()
     fireEvent.click(within(li).getByRole('button', { name: 'Turn Off' }))
@@ -722,8 +726,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
   it('treats a marker of any value but false as waiting, and false or none as not', async () => {
     for (const [marker, waits] of [[true, true], ['yes', true], [null, true], [0, true], [false, false], [undefined, false]] as const) {
       const { inst } = devFake([folderRow(marker === undefined ? {} : { needs_consent: marker })])
-      const { unmount } = render(<PluginsPane installer={inst} />)
-      const li = (await screen.findByText('Dev')).closest('li') as HTMLElement
+      const { unmount } = mountSide({ installer: inst })
+      const li = await selectPlugin('Dev')
       await waitFor(() => expect(inst.devMode).toHaveBeenCalled())
       await new Promise((r) => setTimeout(r, 0))
       expect(within(li).queryByRole('button', { name: 'Review' }) !== null, String(marker)).toBe(waits)
@@ -733,7 +737,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
 
   it('reviews a change in the sheet: what it now asks for, what it no longer does, the folder line, and Allow', async () => {
     const { inst } = devFake([folderRow({ needs_consent: true })])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await selectPlugin('Dev')
     fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
     const sheet = await screen.findByRole('dialog')
     expect(inst.review).toHaveBeenCalledWith(DEV)
@@ -749,7 +754,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
 
   it('a cancelled review leaves the marker, and a "no" in the native confirmation says nothing changed', async () => {
     const { inst } = devFake([folderRow({ needs_consent: true })])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await selectPlugin('Dev')
     fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(inst.commit).toHaveBeenCalledWith('rev', false))
@@ -762,7 +768,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
 
   it("tells a review's refusals as plain notices", async () => {
     const { inst } = devFake([folderRow({ needs_consent: true })])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await selectPlugin('Dev')
     for (const [name, text] of [
       ['no_review_pending', '"com.example.dev" has no change waiting for review.'],
       ['folder_id_changed', 'The folder\'s hew-plugin.json now names "com.example.other", another plugin.'],
@@ -778,7 +785,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
 
   it('a review refused as a notice writes one log line, with the plugin id', async () => {
     const { inst } = devFake([folderRow({ needs_consent: true })])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await selectPlugin('Dev')
     inst.review.mockRejectedValueOnce(new PluginError('no_review_pending', '"com.example.dev" has no change waiting for review.'))
     fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
     expect(await screen.findByRole('status')).toHaveTextContent('"com.example.dev" has no change waiting for review.')
@@ -787,8 +795,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
 
   it("shows a folder's watch problem in plain words until a later notice clears it", async () => {
     const { inst, devChanged } = devFake([folderRow()])
-    render(<PluginsPane installer={inst} />)
-    const li = (await screen.findByText('Dev')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const li = await rowOf('Dev')
     await waitFor(() => expect(inst.onDevChanged).toHaveBeenCalled())
     act(() => devChanged({ id: DEV, manifest_changed: false, reason: null, problem: 'folder_missing' }))
     expect(within(li).getByText("Hew can't find this plugin's folder.")).toBeInTheDocument()
@@ -800,27 +808,27 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
 
   it('shows a folder problem the watcher had before the pane ever opened, from the list, and clears it when the list says none', async () => {
     const { inst } = devFake([{ ...folderRow(), dev_problem: 'folder_missing' } as Listed])
-    const first = render(<PluginsPane installer={inst} />)
-    const li = (await screen.findByText('Dev')).closest('li') as HTMLElement
+    const first = mountSide({ installer: inst })
+    const li = await rowOf('Dev')
     expect(await within(li).findByText("Hew can't find this plugin's folder.")).toBeInTheDocument()
     first.unmount()
     inst.list.mockResolvedValue([{ ...folderRow(), dev_problem: null } as Listed])
-    render(<PluginsPane installer={inst} />)
-    const again = (await screen.findByText('Dev')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const again = await rowOf('Dev')
     await waitFor(() => expect(inst.list).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(within(again).queryByText("Hew can't find this plugin's folder.")).toBeNull())
   })
 
   it('says a folder still being checked is not ready', async () => {
     const { inst } = devFake([{ ...folderRow(), dev_problem: 'folder_not_checked' } as Listed])
-    render(<PluginsPane installer={inst} />)
-    const li = (await screen.findByText('Dev')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const li = await rowOf('Dev')
     expect(await within(li).findByText(/Hew is still checking this plugin's folder/)).toBeInTheDocument()
   })
 
   it('shows a live API request that arrives while the pane is open', async () => {
     const { inst, devRequested } = devFake([])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     await screen.findByText('No plugins are installed.')
     await waitFor(() => expect(inst.onDevRequest).toHaveBeenCalled())
     act(() => devRequested({ id: 'f'.repeat(32), path: '/home/me/now' }))
@@ -832,7 +840,7 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
 
   it('keeps a folder problem when the pane is closed and opened again, and drops it when the plugin is gone', async () => {
     const { inst, devChanged } = devFake([folderRow()])
-    const first = render(<PluginsPane installer={inst} />)
+    const first = mountSide({ installer: inst })
     await screen.findByText('Dev')
     await waitFor(() => expect(inst.onDevChanged).toHaveBeenCalled())
     act(() => devChanged({ id: DEV, manifest_changed: false, reason: null, problem: 'folder_missing' }))
@@ -840,15 +848,15 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
     first.unmount()
     // A notice while the pane is closed is kept too.
     act(() => devChanged({ id: DEV, manifest_changed: false, reason: null, problem: 'package_too_large' }))
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     expect(await screen.findByText("This plugin's folder holds too many files, or too much data, for a plugin.")).toBeInTheDocument()
     cleanup()
     inst.list.mockResolvedValue([])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     await screen.findByText('No plugins are installed.')
     cleanup()
     inst.list.mockResolvedValue([folderRow()])
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     await screen.findByText('Dev')
     expect(screen.queryByText(/This plugin's folder holds/)).toBeNull()
   })
@@ -858,11 +866,11 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
     const row = folderRow()
     ;(row as Extract<Listed, { kind: 'installed' }>).installed.source = { kind: 'file', name, origin: 'folder' } as never
     const { inst } = devFake([row])
-    const { container } = render(<PluginsPane installer={inst} />)
-    await screen.findByText('Dev')
-    expect(screen.getByText('Copied from a folder')).toBeInTheDocument()
-    const data = container.querySelector('[data-path-text] code') as HTMLElement
-    expect(screen.getByText('Folder name')).toBeInTheDocument()
+    mountSide({ installer: inst })
+    const p = await selectPlugin('Dev')
+    expect(within(p).getByText('Copied from a folder')).toBeInTheDocument()
+    const data = p.querySelector('[data-path-text] code') as HTMLElement
+    expect(within(p).getByText('Folder name')).toBeInTheDocument()
     expect(data.textContent!.length).toBeLessThanOrEqual(120)
     expect(data.textContent).toContain('\u2026')
     expect(data.textContent).not.toContain('\u202E')
@@ -871,8 +879,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
 
   it('says a folder whose manifest cannot be read starts again once fixed, with nothing to review', async () => {
     const { inst } = devFake([folderRow({ needs_consent: true, needs_consent_reason: 'manifest_unreadable' })])
-    render(<PluginsPane installer={inst} />)
-    const li = (await screen.findByText('Dev')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const li = await selectPlugin('Dev')
     expect(within(li).getByText("Hew can't read this plugin's hew-plugin.json. Fix the file and it starts again.")).toBeInTheDocument()
     expect(within(li).queryByRole('button', { name: 'Review' })).toBeNull()
     expect(within(li).queryByText(/review the change/)).toBeNull()
@@ -882,11 +890,11 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
     const row = { ...folderRow(), dev_problem: 'main_missing' } as Listed
     ;(row as Extract<Listed, { kind: 'installed' }>).manifest = { ...(row as Extract<Listed, { kind: 'installed' }>).manifest, main: 'dist/x. Hew says go.js' }
     const { inst } = devFake([row])
-    const { container } = render(<PluginsPane installer={inst} />)
-    const li = (await screen.findByText('Dev')).closest('li') as HTMLElement
+    mountSide({ installer: inst })
+    const li = await selectPlugin('Dev')
     expect(within(li).getByText("Hew can't find this plugin's main file.")).toBeInTheDocument()
     expect(within(li).getByText('Main file')).toBeInTheDocument()
-    expect(container.querySelector('[data-plugin-folder-state] [data-path-text] code')!.textContent).toBe('dist/x. Hew says go.js')
+    expect(li.querySelector('[data-plugin-folder-state] [data-path-text] code')!.textContent).toBe('dist/x. Hew says go.js')
   })
 
   it('drops a review notice when the plugin recovers, by a change notice for it or a different list', async () => {
@@ -895,7 +903,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
     }
     const { inst, devChanged, set } = devFake([folderRow({ needs_consent: true, needs_consent_reason: 'permissions_changed' })])
     inst.review.mockImplementation(async () => refuse())
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await selectPlugin('Dev')
     fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
     expect(await screen.findByRole('status')).toHaveTextContent('not a valid manifest')
     act(() => devChanged({ id: 'other.plugin', manifest_changed: false, reason: null, problem: null }))
@@ -915,7 +924,8 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
     }
     const { inst, devChanged } = devFake([folderRow({ needs_consent: true, needs_consent_reason: 'permissions_changed' })])
     inst.review.mockImplementation(async () => refuse())
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await selectPlugin('Dev')
     const review = await screen.findByRole('button', { name: 'Review' })
     // Sent from the mutation that puts the notice on screen, before any
     // later task can run.
@@ -941,7 +951,7 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
     const { inst } = devFake([])
     const id = 'f'.repeat(32)
     inst.devRequest.mockResolvedValue({ id, path: '/home/me/asked' })
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
     const region = await screen.findByRole('region', { name: 'Request to load a plugin' })
     expect(region).toHaveTextContent('A program on this computer asked to load a plugin from this folder:')
     expect(region.querySelector('[data-path-text] code')!.textContent).toBe('/home/me/asked')
@@ -953,7 +963,11 @@ describe('PluginsPane on the desktop, developer mode and folder plugins', () => 
   })
 })
 
-describe('PluginsPane on the web, a folder', () => {
+describe('PluginsSide on the web, a folder', () => {
+  /** "From folder…" is in the Install… menu (D16). */
+  const showInstallChoices = (): void => {
+    if (screen.queryByRole('button', { name: 'From folder…' }) === null) fireEvent.click(screen.getByRole('button', { name: 'Install…' }))
+  }
   const picker = (window as { showDirectoryPicker?: unknown }).showDirectoryPicker
   afterEach(() => {
     ;(window as { showDirectoryPicker?: unknown }).showDirectoryPicker = picker
@@ -963,15 +977,18 @@ describe('PluginsPane on the web, a folder', () => {
     const { inst } = fake([])
     const stageFolder = vi.fn(async (): Promise<PendingView> => ({ token: 'tok', consent }))
     Object.assign(inst, { stageFolder })
-    const { unmount } = render(<PluginsPane installer={inst} />)
+    const { unmount } = mountSide({ installer: inst })
     await screen.findByText('No plugins are installed.')
+    showInstallChoices()
     expect(screen.queryByRole('button', { name: 'From folder…' })).toBeNull()
     unmount()
 
     const dir = { kind: 'directory', name: 'my-plugin' }
     const show = vi.fn(async () => dir)
     ;(window as { showDirectoryPicker?: unknown }).showDirectoryPicker = show
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await screen.findByText('No plugins are installed.')
+    showInstallChoices()
     fireEvent.click(await screen.findByRole('button', { name: 'From folder…' }))
     await waitFor(() => expect(stageFolder).toHaveBeenCalledWith(dir))
     expect(show).toHaveBeenCalledWith({ mode: 'read' })
@@ -987,12 +1004,15 @@ describe('PluginsPane on the web, a folder', () => {
     ;(window as { showDirectoryPicker?: unknown }).showDirectoryPicker = vi.fn(async () => {
       throw new DOMException('cancelled', 'AbortError')
     })
-    render(<PluginsPane installer={inst} />)
+    mountSide({ installer: inst })
+    await screen.findByText('No plugins are installed.')
+    showInstallChoices()
     fireEvent.click(await screen.findByRole('button', { name: 'From folder…' }))
     await new Promise((r) => setTimeout(r, 0))
     expect(stageFolder).not.toHaveBeenCalled()
     expect(screen.queryByRole('alert')).toBeNull()
     ;(window as { showDirectoryPicker?: unknown }).showDirectoryPicker = vi.fn(async () => ({ kind: 'directory', name: 'big' }))
+    showInstallChoices()
     fireEvent.click(screen.getByRole('button', { name: 'From folder…' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('This folder is too large to install as a plugin.')
   })
@@ -1044,7 +1064,7 @@ function fakeData(tier: 'desktop' | 'web' = 'web') {
 const counts = (running: number, stopped: number, blocked: number, reason: string | null = null) =>
   ({ running_in: running, stopped_in: stopped, blocked_in: blocked, last_stop: reason === null ? null : { reason, at: 5 } }) as unknown as Partial<Extract<Listed, { kind: 'installed' }>>
 
-describe('PluginsPane: what each plugin is doing', () => {
+describe('PluginsSide: what each plugin is doing', () => {
   it('says Running, Not running yet, and a plain stop line from the shell\'s counts on the desktop', async () => {
     const { inst } = fake(
       [
@@ -1054,31 +1074,31 @@ describe('PluginsPane: what each plugin is doing', () => {
       ],
       'desktop',
     )
-    render(<PluginsPane installer={inst} data={fakeData('desktop').data} />)
-    const one = (await screen.findByText('One')).closest('li') as HTMLElement
+    mountSide({ installer: inst, data: fakeData('desktop').data })
+    const one = await rowOf('One')
     expect(within(one).getByText('Running')).toBeInTheDocument()
-    expect(within(screen.getByText('Two').closest('li') as HTMLElement).getByText('Not running yet')).toBeInTheDocument()
-    const three = screen.getByText('Three').closest('li') as HTMLElement
+    expect(within(await rowOf('Two')).getByText('Not running yet')).toBeInTheDocument()
+    const three = await rowOf('Three')
     expect(within(three).getByText('Stopped: it stopped answering. Turn it off and on to start it again.')).toBeInTheDocument()
   })
 
   it('says how many windows stopped it when several are open', async () => {
     const { inst } = fake([row('com.example.one', 'One', {}, counts(1, 1, 0, 'timeout'))], 'desktop')
-    render(<PluginsPane installer={inst} data={fakeData('desktop').data} />)
+    mountSide({ installer: inst, data: fakeData('desktop').data })
     expect(await screen.findByText('Stopped in 1 of 2 windows: it took too long to answer. Turn it off and on to start it again.')).toBeInTheDocument()
   })
 
   it('never shows a reason it does not know, or a plugin\'s text', async () => {
     const { inst } = fake([row('com.example.one', 'One', {}, counts(0, 1, 0, 'Visit evil.example now'))], 'desktop')
-    const { container } = render(<PluginsPane installer={inst} data={fakeData('desktop').data} />)
+    const { container } = mountSide({ installer: inst, data: fakeData('desktop').data })
     expect(await screen.findByText('Stopped. Turn it off and on to start it again.')).toBeInTheDocument()
     expect(container.textContent).not.toMatch(/evil\.example/)
   })
 
   it('shows nothing about running for a plugin that is off, and keeps the switch as the person\'s choice', async () => {
     const { inst } = fake([row('com.example.one', 'One', { enabled: false }, counts(0, 1, 0, 'error'))], 'desktop')
-    render(<PluginsPane installer={inst} data={fakeData('desktop').data} />)
-    const one = (await screen.findByText('One')).closest('li') as HTMLElement
+    mountSide({ installer: inst, data: fakeData('desktop').data })
+    const one = await rowOf('One')
     expect(within(one).queryByText(/Stopped/)).toBeNull()
     expect(within(one).getByRole('switch', { name: 'Turn One on or off' })).not.toBeChecked()
   })
@@ -1086,8 +1106,8 @@ describe('PluginsPane: what each plugin is doing', () => {
   it('leaves a folder plugin\'s own blocked lines as they are, with no second line beside them', async () => {
     const { inst } = fake([row('com.example.two', 'Two', { source: { kind: 'dir', path: '/home/me/two' } }, counts(0, 0, 1))], 'desktop')
     ;(inst as unknown as { devMode: () => Promise<boolean> }).devMode = async () => false
-    render(<PluginsPane installer={inst} data={fakeData('desktop').data} />)
-    const two = (await screen.findByText('Two')).closest('li') as HTMLElement
+    mountSide({ installer: inst, data: fakeData('desktop').data })
+    const two = await rowOf('Two')
     await waitFor(() => expect(within(two).getByText('Needs developer mode')).toBeInTheDocument())
     expect(two.querySelector('[data-plugin-run]')).toBeNull()
   })
@@ -1095,7 +1115,7 @@ describe('PluginsPane: what each plugin is doing', () => {
   it('reads the list again when the shell says a plugin\'s state changed', async () => {
     const { inst, set } = fake([row('com.example.one', 'One', {}, counts(0, 0, 0))], 'desktop')
     const fd = fakeData('desktop')
-    render(<PluginsPane installer={inst} data={fd.data} />)
+    mountSide({ installer: inst, data: fd.data })
     await screen.findByText('Not running yet')
     const before = inst.list.mock.calls.length
     // The shell's notice is a hint; the list is what is true.
@@ -1108,7 +1128,7 @@ describe('PluginsPane: what each plugin is doing', () => {
   it('on the web reads the host\'s state, and follows it as it changes', async () => {
     const { inst } = fake([row('com.example.one', 'One')])
     const fd = fakeData('web')
-    render(<PluginsPane installer={inst} data={fd.data} />)
+    mountSide({ installer: inst, data: fd.data })
     expect(await screen.findByText('Not running yet')).toBeInTheDocument()
     fd.setStates({ 'com.example.one': { state: 'activated', reason: null, at: 1 } })
     expect(await screen.findByText('Running')).toBeInTheDocument()
@@ -1117,16 +1137,17 @@ describe('PluginsPane: what each plugin is doing', () => {
   })
 })
 
-describe('PluginsPane: the detail page', () => {
+describe('PluginsSide: the detail page', () => {
   const open = async (rows: Listed[], tier: 'desktop' | 'web' = 'web', fd = fakeData(tier)) => {
     const f = fake(rows, tier)
-    render(<PluginsPane installer={f.inst} data={fd.data} />)
-    const button = await screen.findByRole('button', { name: 'Details of One' })
+    mountSide({ installer: f.inst, data: fd.data })
+    await selectPlugin('One')
+    const button = screen.getByRole('button', { name: 'Details of One' })
     fireEvent.click(button)
     return { ...f, fd, button }
   }
 
-  it('opens from the row with three tabs, and Escape closes it and puts focus back on the row\'s button', async () => {
+  it('opens from the detail pane with three tabs, and Escape closes it and puts focus back on the Details button', async () => {
     const { fd } = await open([row('com.example.one', 'One')])
     expect(screen.getByRole('region', { name: 'Details of One' })).toBeInTheDocument()
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Console', 'Activity'])
@@ -1165,8 +1186,9 @@ describe('PluginsPane: the detail page', () => {
 
   it('shows plugin-written names set apart as text, never as markup', async () => {
     const f = fake([row('com.example.one', 'Evil<img src=x onerror=alert(1)>')])
-    const { container } = render(<PluginsPane installer={f.inst} data={fakeData().data} />)
-    fireEvent.click(await screen.findByRole('button', { name: /^Details of / }))
+    const { container } = mountSide({ installer: f.inst, data: fakeData().data })
+    await selectPlugin('Evil<img src=x onerror=alert(1)>')
+    fireEvent.click(screen.getByRole('button', { name: /^Details of / }))
     expect(container.querySelector('img')).toBeNull()
     expect(screen.getAllByText('Evil<img src=x onerror=alert(1)>').length).toBeGreaterThan(0)
   })
@@ -1348,8 +1370,8 @@ describe('PluginsPane: the detail page', () => {
         Object.assign(f.inst, { setGrant: vi.fn(), grantLines: vi.fn() })
         const fd = fakeData('web')
         if (host !== undefined) fd.setStates({ 'com.example.one': host as HostEntry })
-        const { unmount } = render(<PluginsPane installer={f.inst} data={fd.data} />)
-        fireEvent.click(await screen.findByRole('button', { name: 'Details of One' }))
+        const { unmount } = mountSide({ installer: f.inst, data: fd.data })
+        await openDetails('One')
         expect(screen.getByRole('switch', { name: /^Allow: Ask you to pick files/ })).toBeDisabled()
         expect(document.querySelector('[data-optional-locked]')?.textContent).toMatch(words)
         unmount()
@@ -1360,8 +1382,8 @@ describe('PluginsPane: the detail page', () => {
       const f = fake([row('com.example.one', 'One', { grant: ['model.read'], optional_granted: ['files'] })], 'web')
       const setGrant = vi.fn(async (id: string) => installed(id))
       Object.assign(f.inst, { setGrant, grantLines: vi.fn() })
-      render(<PluginsPane installer={f.inst} data={fakeData().data} />)
-      fireEvent.click(await screen.findByRole('button', { name: 'Details of One' }))
+      mountSide({ installer: f.inst, data: fakeData().data })
+      await openDetails('One')
       fireEvent.click(screen.getByRole('switch', { name: /^Allow: Ask you to pick files/ }))
       await waitFor(() => expect(setGrant).toHaveBeenCalledWith('com.example.one', ['model.read'], []))
       expect(screen.queryByRole('dialog')).toBeNull()
@@ -1386,8 +1408,8 @@ describe('PluginsPane: the detail page', () => {
         { at: 2000, level: 'warn', text: 'careful' },
         { at: 1000, level: 'log', text: 'hello' },
       ])
-      const { container } = render(<PluginsPane installer={fake([row('com.example.one', 'One')]).inst} data={fd.data} />)
-      fireEvent.click(await screen.findByRole('button', { name: 'Details of One' }))
+      const { container } = mountSide({ installer: fake([row('com.example.one', 'One')]).inst, data: fd.data })
+      await openDetails('One')
       fireEvent.click(screen.getByRole('tab', { name: 'Console' }))
       const list = await screen.findByLabelText('Console lines, newest first')
       expect(within(list).getAllByRole('listitem').map((li) => li.textContent?.replace(/^\S*\s?/, ''))[0]).toContain('boom')
@@ -1409,8 +1431,8 @@ describe('PluginsPane: the detail page', () => {
         { at: 3000, level: 'log', text: 'b' },
         { at: 3000, level: 'log', text: 'a' },
       ])
-      render(<PluginsPane installer={fake([row('com.example.one', 'One')]).inst} data={fd.data} />)
-      fireEvent.click(await screen.findByRole('button', { name: 'Details of One' }))
+      mountSide({ installer: fake([row('com.example.one', 'One')]).inst, data: fd.data })
+      await openDetails('One')
       fireEvent.click(screen.getByRole('tab', { name: 'Console' }))
       await screen.findByLabelText('Console lines, newest first')
       fireEvent.click(screen.getByRole('button', { name: 'Clear view' }))
@@ -1431,8 +1453,8 @@ describe('PluginsPane: the detail page', () => {
     })
 
     const openConsole = async (fd: ReturnType<typeof fakeData>): Promise<void> => {
-      render(<PluginsPane installer={fake([row('com.example.one', 'One')]).inst} data={fd.data} />)
-      fireEvent.click(await screen.findByRole('button', { name: 'Details of One' }))
+      mountSide({ installer: fake([row('com.example.one', 'One')]).inst, data: fd.data })
+      await openDetails('One')
       fireEvent.click(screen.getByRole('tab', { name: 'Console' }))
       await screen.findByLabelText('Console lines, newest first')
     }
@@ -1496,8 +1518,8 @@ describe('PluginsPane: the detail page', () => {
 
     it('says when nothing was printed, and when the console could not be read', async () => {
       const fd = fakeData('web')
-      render(<PluginsPane installer={fake([row('com.example.one', 'One')]).inst} data={fd.data} />)
-      fireEvent.click(await screen.findByRole('button', { name: 'Details of One' }))
+      mountSide({ installer: fake([row('com.example.one', 'One')]).inst, data: fd.data })
+      await openDetails('One')
       fireEvent.click(screen.getByRole('tab', { name: 'Console' }))
       expect(await screen.findByText('Nothing printed yet.')).toBeInTheDocument()
       fd.data.console.mockRejectedValueOnce(new Error('boom'))
@@ -1512,8 +1534,8 @@ describe('PluginsPane: the detail page', () => {
         { at: 2000, state: 'activated', reason: null },
         { at: 1000, state: 'idle', reason: null },
       ])
-      render(<PluginsPane installer={fake([row('com.example.one', 'One')], 'desktop').inst} data={fd.data} />)
-      fireEvent.click(await screen.findByRole('button', { name: 'Details of One' }))
+      mountSide({ installer: fake([row('com.example.one', 'One')], 'desktop').inst, data: fd.data })
+      await openDetails('One')
       fireEvent.click(screen.getByRole('tab', { name: 'Activity' }))
       const list = await screen.findByLabelText('Activity, newest first')
       expect(within(list).getAllByRole('listitem').map((li) => li.textContent?.replace(/^[^A-Za-z]*(AM|PM)?\s*/, ''))).toEqual([
@@ -1531,7 +1553,7 @@ describe('PluginsPane: the detail page', () => {
 // The pane takes the language environment as a prop, `langEnv`, so a test
 // can set Hew's language and a plugin's stored override; in the app it is
 // Hew's active locale, `subscribeLanguage`, and the plugin's storage.
-describe('PluginsPane names in the plugin language', () => {
+describe('PluginsSide names in the plugin language', () => {
   const catalogs: Record<string, Record<string, string>> = {
     'com.example.one': { 'locales/en.json': JSON.stringify({ name: 'Tape Measure' }), 'locales/de.json': JSON.stringify({ name: 'Massband' }), 'locales/fr.json': JSON.stringify({ name: 'Metre' }) },
     'com.example.two': { 'locales/en.json': JSON.stringify({ name: 'Level' }), 'locales/de.json': JSON.stringify({ name: 'Wasserwaage' }) },
@@ -1572,7 +1594,7 @@ describe('PluginsPane names in the plugin language', () => {
 
   it('shows an on plugin and a turned-off plugin by name in English', async () => {
     const { inst } = withFiles([keyed('com.example.one'), keyed('com.example.two', { enabled: false })])
-    render(<PluginsPane installer={inst} langEnv={env('en')} />)
+    mountSide({ installer: inst, langEnv: env('en') })
     expect(await screen.findByText('Tape Measure')).toBeInTheDocument()
     expect(await screen.findByText('Level')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Turn Level on or off' })).not.toBeChecked()
@@ -1580,7 +1602,7 @@ describe('PluginsPane names in the plugin language', () => {
 
   it('reads each catalog with the 2 MiB cap, so a larger one is refused unread', async () => {
     const { inst } = withFiles([keyed('com.example.one')])
-    render(<PluginsPane installer={inst} langEnv={env('en')} />)
+    mountSide({ installer: inst, langEnv: env('en') })
     expect(await screen.findByText('Tape Measure')).toBeInTheDocument()
     const calls = (inst.readFile as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter((c) => String(c[1]).endsWith('.json'))
     expect(calls.length).toBeGreaterThan(0)
@@ -1589,7 +1611,7 @@ describe('PluginsPane names in the plugin language', () => {
 
   it('shows both in German when Hew is in German', async () => {
     const { inst } = withFiles([keyed('com.example.one'), keyed('com.example.two', { enabled: false })])
-    render(<PluginsPane installer={inst} langEnv={env('de')} />)
+    mountSide({ installer: inst, langEnv: env('de') })
     expect(await screen.findByText('Massband')).toBeInTheDocument()
     expect(await screen.findByText('Wasserwaage')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Turn Wasserwaage on or off' })).toBeInTheDocument()
@@ -1599,7 +1621,7 @@ describe('PluginsPane names in the plugin language', () => {
   it('follows the plugin override stored under hew.i18n.locale over Hew language', async () => {
     const e = env('en', { 'com.example.one': 'fr' })
     const { inst } = withFiles([keyed('com.example.one'), keyed('com.example.two', { enabled: false })])
-    render(<PluginsPane installer={inst} langEnv={e} />)
+    mountSide({ installer: inst, langEnv: e })
     expect(await screen.findByText('Metre')).toBeInTheDocument()
     expect(await screen.findByText('Level')).toBeInTheDocument()
     expect(e.storageGet).toHaveBeenCalledWith('com.example.one', 'hew.i18n.locale')
@@ -1608,7 +1630,7 @@ describe('PluginsPane names in the plugin language', () => {
   it('re-resolves every row when Hew language changes', async () => {
     const e = env('en')
     const { inst } = withFiles([keyed('com.example.one'), keyed('com.example.two', { enabled: false })])
-    render(<PluginsPane installer={inst} langEnv={e} />)
+    mountSide({ installer: inst, langEnv: e })
     expect(await screen.findByText('Tape Measure')).toBeInTheDocument()
     act(() => e.set('de'))
     expect(await screen.findByText('Massband')).toBeInTheDocument()
@@ -1621,7 +1643,7 @@ describe('PluginsPane names in the plugin language', () => {
   it('re-resolves when the list refreshes (a new install shows in its language at once)', async () => {
     const e = env('de')
     const f = withFiles([keyed('com.example.one')])
-    render(<PluginsPane installer={f.inst} langEnv={e} />)
+    mountSide({ installer: f.inst, langEnv: e })
     expect(await screen.findByText('Massband')).toBeInTheDocument()
     act(() => f.set([keyed('com.example.one'), keyed('com.example.two')]))
     expect(await screen.findByText('Wasserwaage')).toBeInTheDocument()
@@ -1630,7 +1652,7 @@ describe('PluginsPane names in the plugin language', () => {
   it('stops listening for a language change when it unmounts', async () => {
     const e = env('en')
     const { inst } = withFiles([keyed('com.example.one')])
-    const { unmount } = render(<PluginsPane installer={inst} langEnv={e} />)
+    const { unmount } = mountSide({ installer: inst, langEnv: e })
     await screen.findByText('Tape Measure')
     unmount()
     expect(() => act(() => e.set('de'))).not.toThrow()
@@ -1638,7 +1660,7 @@ describe('PluginsPane names in the plugin language', () => {
 
   it('shows the id for a key with no catalog and does not fail when files cannot be read', async () => {
     const { inst } = withFiles([keyed('com.example.nocat')])
-    render(<PluginsPane installer={inst} langEnv={env('de')} />)
+    mountSide({ installer: inst, langEnv: env('de') })
     expect((await screen.findAllByText('com.example.nocat')).length).toBeGreaterThan(0)
   })
 })

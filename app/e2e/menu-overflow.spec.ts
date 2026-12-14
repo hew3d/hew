@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { isProductionShape, requiresPreview, WALL_SKIP } from './helpers/preview'
-import { boot, bootWithPlugins, closeSettings, installPackage, observe, waitForState } from './helpers/pluginRealm'
+import { boot, bootWithPlugins, closeLibrary, installPackage, observe, waitForState } from './helpers/pluginRealm'
 import { PLUGIN_ID, PLUGIN_NAME, makeNamedParts, partLabelsPackage, toastsSeen, watchToasts } from './helpers/partLabels'
 import { installFileStore } from './helpers/pluginStage'
 
@@ -73,7 +73,7 @@ async function setUpWithPlugin(page: Page): Promise<void> {
   await installFileStore(page)
   await bootWithPlugins(page)
   await installPackage(page, partLabelsPackage())
-  await closeSettings(page)
+  await closeLibrary(page)
   await makeNamedParts(page)
   await watchToasts(page)
 }
@@ -103,7 +103,7 @@ test.describe('built-in menu in a short window', () => {
   test('case 3: the last row of the Tools menu is reachable by wheel and clicked', async ({ page }, info) => {
     test.skip(isProductionShape, `${WALL_SKIP}needs the preview build`)
     await bootWithPlugins(page)
-    await closeSettings(page)
+    await closeLibrary(page)
     await watchToasts(page)
     const trigger = menuButton(page, TOOLS)
     await trigger.click()
@@ -122,7 +122,7 @@ test.describe('a submenu flyout near the bottom edge', () => {
   test('case 2: a flyout from a low row shifts up and keeps its full height', async ({ page }, info) => {
     test.skip(isProductionShape, `${WALL_SKIP}needs the preview build`)
     await bootWithPlugins(page)
-    await closeSettings(page)
+    await closeLibrary(page)
     const trigger = menuButton(page, TOOLS)
     await trigger.click()
     const row = panel(page).getByText('Shape', { exact: true })
@@ -145,7 +145,7 @@ test.describe('a submenu flyout near the bottom edge', () => {
   test('case 5: an item of a flyout drawn from an overflowing panel takes a real mouse click', async ({ page }) => {
     test.skip(isProductionShape, `${WALL_SKIP}needs the preview build`)
     await bootWithPlugins(page)
-    await closeSettings(page)
+    await closeLibrary(page)
     const trigger = menuButton(page, TOOLS)
     await trigger.click()
     const row = panel(page).getByText('Shape', { exact: true })

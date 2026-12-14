@@ -368,6 +368,8 @@ vi.mock('./io/recents', () => ({
 const pluginSeam = vi.hoisted(() => ({
   load: null as null | (() => Promise<(opts: unknown) => () => void>),
   gateOff: false,
+  /** A stand-in for the Library's Plugins side (see the last block). */
+  side: null as unknown,
 }))
 vi.mock('./preview/loaderRoots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./preview/loaderRoots')>()
@@ -376,6 +378,9 @@ vi.mock('./preview/loaderRoots', async (importOriginal) => {
     get loadPluginHost() {
       return pluginSeam.load ?? actual.loadPluginHost
     },
+    get pluginsSide() {
+      return pluginSeam.side ?? (actual as { pluginsSide?: unknown }).pluginsSide ?? null
+    },
   }
 })
 vi.mock('./preview', async (importOriginal) => {
@@ -383,6 +388,7 @@ vi.mock('./preview', async (importOriginal) => {
   return {
     ...actual,
     loaderEnabled: (id: string) => (pluginSeam.load !== null && id === 'plugins') || actual.loaderEnabled(id),
+    actionAllowed: (id: string) => (pluginSeam.load !== null && id === 'open-plugins') || actual.actionAllowed(id),
     behaviorEnabled: (id: string) =>
       id === 'plugin-contributions' && pluginSeam.load !== null ? !pluginSeam.gateOff : actual.behaviorEnabled(id),
   }
@@ -7271,5 +7277,113 @@ describe('App — the plugin host’s windows and toasts', () => {
     fireEvent.click(within(screen.getByTestId('toast')).getByRole('button', { name: 'Reload' }))
     expect(run).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('toast')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// open-plugins (docs/design/plugins/LIBRARY-PLUGINS-SIDE.md D10 to D14)
+// ---------------------------------------------------------------------------
+
+describe('App — open-plugins', () => {
+  const on = () => {
+    pluginSeam.load = async () => () => () => {}
+    pluginSeam.side = {
+      label: 'Plugins',
+      searchPlaceholder: 'Search plugins…',
+      Side: () => <div data-testid="plugins-side-stub" />,
+    }
+  }
+  const libraryDialog = () => screen.queryByRole('dialog', { name: 'Library' })
+  const sideStub = () => screen.queryByTestId('plugins-side-stub')
+  const openPalette = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Search tools, actions, help' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Command palette' }))
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Search' }), { target: { value: 'Plugins' } })
+    return dialog
+  }
+  const fromPalette = () => fireEvent.click(openPalette().getByRole('option', { name: /^Plugins/ }))
+  const openWindowMenu = () => fireEvent.click(menubar().getByRole('button', { name: 'Window' }))
+  const fromMenu = (label: string) => {
+    openWindowMenu()
+    fireEvent.mouseDown(menubar().getByText(label))
+  }
+  const libraryWindowCalls = () => tauriCore.invoke.mock.calls.filter(([cmd]) => cmd === 'open_library_window')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    clearRecent()
+    setTrayLayout(DEFAULT_TRAY_LAYOUT)
+    setShowWelcome(false)
+  })
+  afterEach(() => {
+    pluginSeam.load = null
+    pluginSeam.side = null
+    tauriMode.on = false
+  })
+
+  it('is in neither the palette nor the Window menu while the feature is off', async () => {
+    await renderAndLoad()
+    expect(openPalette().queryByRole('option', { name: /^Plugins/ })).toBeNull()
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search' }), { key: 'Escape' })
+    openWindowMenu()
+    expect(menubar().queryByText('Plugins')).toBeNull()
+  })
+
+  it('from the palette opens the Library dialog on Plugins', async (ctx) => {
+    requiresPreview(ctx, 'plugins')
+    on()
+    await renderAndLoad()
+    fromPalette()
+    expect(libraryDialog()).toBeInTheDocument()
+    expect(await screen.findByTestId('plugins-side-stub')).toBeInTheDocument()
+  })
+
+  it('switches an open dialog to Plugins and never closes it', async (ctx) => {
+    requiresPreview(ctx, 'plugins')
+    on()
+    await renderAndLoad()
+    fromMenu('Library')
+    expect(libraryDialog()).toBeInTheDocument()
+    expect(sideStub()).toBeNull()
+    fromMenu('Plugins')
+    expect(await screen.findByTestId('plugins-side-stub')).toBeInTheDocument()
+    fromMenu('Plugins')
+    expect(libraryDialog()).toBeInTheDocument()
+    expect(sideStub()).toBeInTheDocument()
+  })
+
+  it('a dialog closed on Plugins reopens on Library, and on Plugins when asked again', async (ctx) => {
+    requiresPreview(ctx, 'plugins')
+    on()
+    await renderAndLoad()
+    fromMenu('Plugins')
+    await screen.findByTestId('plugins-side-stub')
+    fromMenu('Library')
+    expect(libraryDialog()).toBeNull()
+    fromMenu('Library')
+    expect(libraryDialog()).toBeInTheDocument()
+    expect(sideStub()).toBeNull()
+    fromMenu('Library')
+    fromMenu('Plugins')
+    expect(await screen.findByTestId('plugins-side-stub')).toBeInTheDocument()
+  })
+
+  it('on desktop asks the shell for the Plugins side; open-library names no side', async (ctx) => {
+    requiresPreview(ctx, 'plugins')
+    on()
+    tauriMode.on = true
+    await renderAndLoad()
+    fromPalette()
+    await waitFor(() => expect(libraryWindowCalls()).toHaveLength(1))
+    expect(libraryWindowCalls()[0][1]).toEqual({ side: 'plugins' })
+    expect(libraryDialog()).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Search tools, actions, help' }))
+    const palette = within(screen.getByRole('dialog', { name: 'Command palette' }))
+    fireEvent.change(palette.getByRole('textbox', { name: 'Search' }), { target: { value: 'Library' } })
+    fireEvent.click(palette.getByRole('option', { name: /^Library\s*Browse/ }))
+    await waitFor(() => expect(libraryWindowCalls()).toHaveLength(2))
+    expect((libraryWindowCalls()[1][1] as { side?: string } | undefined)?.side).toBeUndefined()
   })
 })

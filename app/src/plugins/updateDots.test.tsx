@@ -1,9 +1,10 @@
-// Where the update mark shows in the editor: INDEX-PLAN I53.
+// Where the update mark no longer shows (LIBRARY-PLUGINS-SIDE D34): Settings
+// and its gear carry none. The doors that lead to an update carry it, which
+// `App.pluginDoors.test.tsx` covers.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { requiresPreview } from '../test/requiresPreview'
-import { MenuBar } from '../panels/MenuBar'
 
 const DOT = '[data-plugin-update-dot]'
 
@@ -41,67 +42,25 @@ function writtenElsewhere(count: number) {
 }
 
 describe('the Plugins tab', () => {
-  async function open(on: boolean, count: number) {
-    store(on, count)
+  it.each([0, 1])('has no dot with %i updates, nor after another window writes more', async (count) => {
+    store(true, count)
     const { SettingsWindow } = await import('../settings/SettingsWindow')
     render(<SettingsWindow />)
-  }
-
-  it('has a dot while an update waits, and follows other windows', async () => {
-    await open(true, 1)
-    const tab = screen.getByRole('tab', { name: /^Plugins/ })
-    expect(tab.querySelector(DOT)).not.toBeNull()
-    expect(document.querySelectorAll(DOT)).toHaveLength(1)
-    writtenElsewhere(0)
+    expect(screen.getByRole('tab', { name: 'Plugins' })).toBeInTheDocument()
     expect(document.querySelector(DOT)).toBeNull()
     writtenElsewhere(2)
-    expect(tab.querySelector(DOT)).not.toBeNull()
-  })
-
-  it('has none with no update', async () => {
-    await open(true, 0)
-    expect(screen.getByRole('tab', { name: 'Plugins' }).querySelector(DOT)).toBeNull()
+    expect(document.querySelector(DOT)).toBeNull()
   })
 })
 
 describe('the Fluent Settings page', () => {
-  async function open(on: boolean, count: number) {
-    store(on, count)
+  it('has no dot on the Plugins section header while an update waits', async () => {
+    store(true, 1)
     const { FluentSettingsPage } = await import('../settings/FluentSettingsPage')
     render(<FluentSettingsPage onBack={() => {}} />)
-  }
-
-  it('has a dot on the Plugins section header while an update waits', async () => {
-    await open(true, 1)
-    expect(document.querySelectorAll(DOT)).toHaveLength(1)
-    expect(document.querySelector(DOT)!.parentElement).toHaveTextContent(/^Plugins$/)
-    writtenElsewhere(0)
+    await screen.findByRole('button', { name: 'Manage plugins…' })
     expect(document.querySelector(DOT)).toBeNull()
-  })
-
-  it('has none while the switch is off', async () => {
-    await open(false, 1)
+    writtenElsewhere(2)
     expect(document.querySelector(DOT)).toBeNull()
-  })
-})
-
-describe('the gear button', () => {
-  const noop = () => {}
-  const props = {
-    name: 'Untitled', saveState: '', nativeMenuBar: false,
-    onNew: noop, onOpen: noop, onSave: noop, onSaveAs: noop, onImport: noop, onExport: noop,
-    onPrint: noop, onUndo: noop, onRedo: noop, canUndo: false, canRedo: false, onOpenSettings: noop,
-  }
-
-  it('has a dot when asked to, and no new words', () => {
-    const plain = render(<MenuBar {...props} />)
-    const words = plain.container.textContent
-    expect(plain.container.querySelector(DOT)).toBeNull()
-    plain.unmount()
-    const marked = render(<MenuBar {...props} settingsMark />)
-    const gear = screen.getByRole('button', { name: 'Settings' })
-    expect(gear.querySelector(DOT)).not.toBeNull()
-    expect(marked.container.querySelectorAll(DOT)).toHaveLength(1)
-    expect(marked.container.textContent).toBe(words)
   })
 })

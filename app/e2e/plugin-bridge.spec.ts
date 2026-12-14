@@ -6,7 +6,7 @@ import { requiresPreview } from './helpers/preview'
 import {
   askToOpenWindow,
   bootWithPlugins,
-  closeSettings,
+  closeLibrary,
   crashInfo,
   examplePackage,
   installPackage,
@@ -170,7 +170,7 @@ function bridgePackage(): SurfacePkg {
 /** Opens the fixture's window and waits for its table. */
 async function runFixture(page: Page, pkg: SurfacePkg): Promise<{ frame: Frame; report: Report }> {
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   await askToOpenWindow(page, pkg)
   const element = page.locator(surfaceSelector(pkg))
   await expect(element).toHaveCount(1, { timeout: 15_000 })
@@ -279,7 +279,7 @@ test('a frame holding the bridge whose lock cannot take runs no plugin code', as
   const { reached } = await withBridge(page, { guard: false, fixHeaders: true })
   const pkg = bridgePackage()
   await installPackage(page, pkg)
-  await closeSettings(page)
+  await closeLibrary(page)
   await askToOpenWindow(page, pkg)
   // The background refuses its boot, so the plugin stops and no window stays.
   await expect.poll(async () => (await crashInfo(page, pkg))?.detail ?? '', { timeout: 30_000 }).toContain('could not be locked (Headers)')

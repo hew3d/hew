@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { requiresPreview } from './helpers/preview'
-import { bootWithPlugins, call, installPackage, logLines, observe, openPlugins, waitForState, type Pkg } from './helpers/pluginRealm'
+import { bootWithPlugins, call, closeLibrary, closeSettings, installPackage, logLines, observe, openInstalled, openPlugins, openPluginList, waitForState, type Pkg } from './helpers/pluginRealm'
 import { ledgerClasses, toastsSeen, watchToasts } from './helpers/partLabels'
 import { ageCache, HOUR, IndexWeb, LIST_URL, restart, SOURCE_BASE, type ListOptions } from './helpers/pluginIndexFixture'
 import { openShop } from './helpers/pluginStage'
@@ -43,8 +43,9 @@ const alpha120 = pkgOf('alpha-1.2.0.hewplugin', ALPHA, 'Alpha')
 const SAMPLE_DOC = resolve(HERE, '../public/samples/cafe-table.hew')
 const START_CHECK_LINE = 'Hew checks the plugin list when it starts. You can turn that off in Settings > Plugins.'
 const GONE = 'This version is no longer available.'
+const CHECK_LABEL = 'Check the plugin list when Hew starts and when you open Plugins'
 const dot = (page: Page): Locator => page.locator('[data-plugin-update-dot]')
-const pluginsTab = (page: Page): Locator => page.getByRole('tab', { name: /Plugins/ })
+const pluginsTab = (page: Page): Locator => page.getByTestId('library-side-switch').getByRole('button', { name: /Plugins/ })
 
 /** Saves the row's screenshot. `target` is scrolled into view first. */
 async function shot(page: Page, id: string, target?: Locator): Promise<void> {
@@ -99,12 +100,13 @@ test.afterEach(async ({ page }, info: TestInfo) => {
   expect(web.outside.filter((r) => !r.url.startsWith(LIST_URL) && !r.url.startsWith(SOURCE_BASE)), 'only the list and its sources leave the origin').toEqual([])
 })
 
-/** Settings > Plugins with the list routed and the cache empty. */
+/** The Library's Plugins side, on the Hew plugin list, with the list routed and the cache empty. */
 async function start(page: Page, opts: ListOptions = {}): Promise<void> {
   web.configure(opts)
   await web.install(page)
   await page.setViewportSize({ width: 1280, height: 800 })
   await bootWithPlugins(page)
+  await openPluginList(page)
   await watchToasts(page)
   await expect(getPlugins(page)).toBeVisible()
 }
@@ -113,7 +115,39 @@ async function start(page: Page, opts: ListOptions = {}): Promise<void> {
 async function restartApp(page: Page): Promise<void> {
   await restart(page)
   await openPlugins(page)
+  await openPluginList(page)
   await watchToasts(page)
+}
+
+/** The detail pane beside the Plugins side's views. */
+const pane = (page: Page): Locator => page.getByRole('dialog', { name: 'Library' }).getByRole('complementary', { name: 'Selected plugin' })
+/** The Plugins side's center column, where the Details page is drawn. */
+const center = (page: Page): Locator => page.locator('[data-plugins-side]')
+
+/** Selects an installed plugin; resolves with its detail pane. */
+async function selectInstalled(page: Page, id: string): Promise<Locator> {
+  await openInstalled(page)
+  await installedRow(page, id).locator('.hwplg-name').click()
+  return pane(page)
+}
+
+/** An installed plugin's Details page. */
+async function openDetails(page: Page, id: string): Promise<Locator> {
+  await (await selectInstalled(page, id)).locator(`[data-plugin-details="${id}"]`).click()
+  return center(page)
+}
+
+/** Selects a listed plugin on the list view; resolves with its detail pane. */
+async function selectListed(page: Page, id: string): Promise<Locator> {
+  await card(page, id).locator('.hwplg-name').click()
+  return pane(page)
+}
+
+/** Refresh is on the list view; the installed plugins are shown again after. */
+async function refreshThenInstalled(page: Page): Promise<void> {
+  await openPluginList(page)
+  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
+  await openInstalled(page)
 }
 
 /** Installs a listed plugin: Install on its card, then Install on the consent sheet. */
@@ -123,6 +157,8 @@ async function installListed(page: Page, id: string, name: string): Promise<void
   await expect(sheet).toBeVisible()
   await sheet.getByRole('button', { name: 'Install', exact: true }).click()
   await expect(sheet).toBeHidden()
+  await expect(card(page, id)).toContainText('Installed')
+  await openInstalled(page)
   await expect(installedRow(page, id)).toBeVisible()
   await waitForState(page, id, 'enabled')
 }
@@ -171,10 +207,12 @@ test('row 1: Get plugins lists the fixture plugins with name, author, version an
 
 test('row 2: What it can do on alpha lists the permissions of 1.2.0', async ({ page }) => {
   await start(page)
-  await card(page, ALPHA).getByText('What it can do').click()
-  await expect(card(page, ALPHA)).toContainText('Read the model')
-  await expect(card(page, ALPHA)).toContainText('Read and write the clipboard')
-  await shot(page, 'R2', card(page, ALPHA).getByText('Read and write the clipboard'))
+  const details = await selectListed(page, ALPHA)
+  await expect(details).toContainText('1.2.0')
+  await expect(details).toContainText('What it can do')
+  await expect(details).toContainText('Read the model')
+  await expect(details).toContainText('Read and write the clipboard')
+  await shot(page, 'R2', details.getByText('Read and write the clipboard'))
 })
 
 test('row 3: Install on alpha shows the list as the source, with no Unsigned line, and Desktop-only confirmation absent on Web', async ({ page }) => {
@@ -204,19 +242,21 @@ test('row 5: Cancel at the sheet installs nothing and shows no toast', async ({ 
   const sheet = page.getByRole('dialog', { name: 'Install Alpha?' })
   await sheet.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(sheet).toBeHidden()
+  await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toHaveCount(0)
   expect(await toastsSeen(page)).toEqual([])
+  await openPluginList(page)
   await shot(page, 'R5', card(page, ALPHA))
 })
 
 test('row 6: alpha 1.0.0 installed and the list at 1.2.0; Refresh offers Update to 1.2.0, the dot and one toast', async ({ page }) => {
   await start(page)
   await installPackage(page, alpha100)
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
-  await expect(installedRow(page, ALPHA)).toContainText('Update to 1.2.0')
+  await refreshThenInstalled(page)
+  await expect(installedRow(page, ALPHA)).toContainText('Update 1.2.0')
   await expect(pluginsTab(page).locator('[data-plugin-update-dot]')).toBeVisible()
   await expect.poll(() => toastsWith(page, /1\.2\.0 is available/)).toHaveLength(1)
-  await expect(installedRow(page, ALPHA).getByRole('button', { name: 'Update to 1.2.0' })).toBeEnabled()
+  await expect((await selectInstalled(page, ALPHA)).getByRole('button', { name: 'Update to 1.2.0' })).toBeEnabled()
   await shot(page, 'R6', installedRow(page, ALPHA))
   await page.waitForTimeout(1000)
   expect(await toastsWith(page, /1\.2\.0 is available/)).toHaveLength(1)
@@ -226,20 +266,22 @@ test('row 7: Update to 1.2.0 and accepting runs 1.2.0, keeps saved data and clea
   await start(page)
   await installPackage(page, alpha100)
   await storageFile(page, ALPHA, '{"kept":"yes"}')
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
+  await refreshThenInstalled(page)
   await expect(dot(page).first()).toBeVisible()
   const other = await context.newPage()
   await web.install(other)
   await other.goto('/')
   await other.waitForFunction(() => (window as unknown as { __hew_test?: { isReady(): boolean } }).__hew_test?.isReady() === true, null, { timeout: 90_000 })
   await openPlugins(other)
+  await openPluginList(other)
   await expect(dot(other).first()).toBeVisible()
   await page.bringToFront()
-  await installedRow(page, ALPHA).getByRole('button', { name: 'Update to 1.2.0' }).click()
+  await (await selectInstalled(page, ALPHA)).getByRole('button', { name: 'Update to 1.2.0' }).click()
   const sheet = page.getByRole('dialog', { name: /Alpha\?/ })
   await sheet.getByRole('button', { name: 'Update', exact: true }).click()
   await expect(sheet).toBeHidden()
-  await expect(installedRow(page, ALPHA).getByRole('button', { name: /^Roll back to 1\.0\.0/ })).toBeVisible()
+  await expect((await openDetails(page, ALPHA)).getByRole('button', { name: /^Roll back to 1\.0\.0/ })).toBeVisible()
+  await openInstalled(page)
   await expect(dot(page)).toHaveCount(0)
   await expect(dot(other)).toHaveCount(0)
   expect(await storageFile(page, ALPHA)).toBe('{"kept":"yes"}')
@@ -261,10 +303,12 @@ test('row 7: Update to 1.2.0 and accepting runs 1.2.0, keeps saved data and clea
 test('row 8: with 1.2.0 held the card offers 1.1.0, not 1.2.0', async ({ page }) => {
   await start(page, { held: [`${ALPHA}@1.2.0`] })
   await installPackage(page, alpha100)
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
-  await expect(installedRow(page, ALPHA)).toContainText('Update to 1.1.0')
+  await refreshThenInstalled(page)
+  await expect(installedRow(page, ALPHA)).toContainText('Update 1.1.0')
   await expect(installedRow(page, ALPHA)).not.toContainText('1.2.0')
-  await expect(installedRow(page, ALPHA).getByRole('button', { name: 'Update to 1.1.0' })).toBeEnabled()
+  const details = await selectInstalled(page, ALPHA)
+  await expect(details.getByRole('button', { name: 'Update to 1.1.0' })).toBeEnabled()
+  await expect(details).not.toContainText('1.2.0')
   await shot(page, 'R8', installedRow(page, ALPHA))
 })
 
@@ -275,6 +319,7 @@ test('row 9: a block on installed 1.2.0 after an aged cache and a restart toasts
   await ageCache(page, 7 * HOUR)
   await restartApp(page)
   await expect.poll(() => toastsWith(page, /Hew turned off Alpha\..*known fault/)).toHaveLength(1)
+  await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toContainText('The Hew plugin list blocked this plugin')
   await expect(installedRow(page, ALPHA)).toContainText('known fault')
   await shot(page, 'R9', installedRow(page, ALPHA))
@@ -285,7 +330,9 @@ test('row 9: a block on installed 1.2.0 after an aged cache and a restart toasts
   if (await toggle.isChecked()) await toggle.click()
   await expect(toggle).not.toBeChecked()
   await expect(toggle).toBeDisabled()
-  await shot(page, 'R9b', installedRow(page, ALPHA))
+  // Off, the row has no run status; the pane still says why it is blocked.
+  await expect(await selectInstalled(page, ALPHA)).toContainText(/The Hew plugin list blocked this plugin.*known fault/)
+  await shot(page, 'R9b', pane(page))
 })
 
 test('row 10: a second restart shows no second block toast', async ({ page }) => {
@@ -299,6 +346,7 @@ test('row 10: a second restart shows no second block toast', async ({ page }) =>
   await restartApp(page)
   await page.waitForTimeout(1500)
   expect(await toastsWith(page, /known fault/)).toHaveLength(0)
+  await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toContainText('known fault')
   await shot(page, 'R10', installedRow(page, ALPHA))
 })
@@ -311,13 +359,15 @@ test('row 11: Install 1.0.0 on the blocked card installs it and its command runs
   web.configure({ blocks: [`${ALPHA}@1.2.0`], held: [`${ALPHA}@1.1.0`] })
   await ageCache(page, 7 * HOUR)
   await restartApp(page)
+  await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toContainText('known fault')
-  const offer = installedRow(page, ALPHA).getByRole('button', { name: 'Install 1.0.0' })
+  const offer = (await selectInstalled(page, ALPHA)).getByRole('button', { name: 'Install 1.0.0' })
   await expect(offer).toBeVisible()
   await shot(page, 'R11', offer)
   await offer.click()
   await page.getByRole('dialog', { name: /Alpha/ }).getByRole('button', { name: /^(Install|Update|Allow)$/ }).click()
   await expect(installedRow(page, ALPHA)).not.toContainText('known fault')
+  await expect(pane(page)).not.toContainText('known fault')
   await settle(page)
   await runVersion(page, ALPHA, test.info())
   await expect.poll(() => toastsWith(page, /^Alpha: Alpha 1\.0\.0$/)).toHaveLength(1)
@@ -329,11 +379,13 @@ test('row 12: the block lifted and Refresh clears the blocked line, and a runnin
   await installListed(page, ALPHA, 'Alpha')
   await runVersion(page, ALPHA, test.info())
   web.configure({ blocks: [`${ALPHA}@1.2.0`] })
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
+  await refreshThenInstalled(page)
   await expect(installedRow(page, ALPHA)).toContainText('known fault')
   web.configure({})
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
+  await refreshThenInstalled(page)
+  await expect(installedRow(page, ALPHA)).toBeVisible()
   await expect(installedRow(page, ALPHA)).not.toContainText('known fault')
+  await expect(await selectInstalled(page, ALPHA)).not.toContainText('known fault')
   await waitForState(page, ALPHA, 'activated')
   await shot(page, 'R12', installedRow(page, ALPHA))
   expect((await call(page, `${ALPHA}.version`, {})).error).toBeUndefined()
@@ -343,58 +395,67 @@ test('row 13: Install from file of a blocked version is refused with the blocked
   await start(page, { blocks: [`${ALPHA}@1.2.0`] })
   await expect(card(page, ALPHA)).toBeVisible()
   await page.locator('input[type=file][aria-label="Plugin package"]').setInputFiles({ name: 'alpha.hewplugin', mimeType: 'application/octet-stream', buffer: alpha120.buffer })
-  const refused = page.getByRole('dialog', { name: 'Settings' }).getByRole('alert')
+  const refused = page.getByRole('dialog', { name: 'Library' }).getByRole('alert')
   await expect(refused).toContainText('The Hew plugin list blocked this plugin')
   await expect(refused).toContainText('known fault')
   await expect(page.getByRole('dialog', { name: 'Install Alpha?' })).toHaveCount(0)
+  await shot(page, 'R13', refused)
+  await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toHaveCount(0)
   await expect.poll(async () => (await refusalsSeen(page)).map((r) => r.code)).toContain('install_blocked')
-  await shot(page, 'R13', refused)
 })
 
 test('row 14: rolling back after an update runs the previous version; the card offers Update again', async ({ page }) => {
   await start(page)
   await installPackage(page, alpha100)
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
-  await installedRow(page, ALPHA).getByRole('button', { name: 'Update to 1.2.0' }).click()
+  await refreshThenInstalled(page)
+  await (await selectInstalled(page, ALPHA)).getByRole('button', { name: 'Update to 1.2.0' }).click()
   await page.getByRole('dialog', { name: /Alpha\?/ }).getByRole('button', { name: 'Update', exact: true }).click()
-  await installedRow(page, ALPHA).getByRole('button', { name: /^Roll back to 1\.0\.0/ }).click()
+  await (await openDetails(page, ALPHA)).getByRole('button', { name: /^Roll back to 1\.0\.0/ }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Roll back', exact: true }).click()
   await runVersion(page, ALPHA, test.info())
   await expect.poll(() => toastsWith(page, /Alpha 1\.0\.0/)).toHaveLength(1)
-  await expect(installedRow(page, ALPHA)).toContainText('Update to 1.2.0')
+  await openInstalled(page)
+  await expect(installedRow(page, ALPHA)).toContainText('Update 1.2.0')
   await shot(page, 'R14', installedRow(page, ALPHA))
 })
 
 test('row 15: Roll back is disabled when the previous version is blocked, and names it', async ({ page }) => {
   await start(page)
   await installPackage(page, alpha100)
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
-  await installedRow(page, ALPHA).getByRole('button', { name: 'Update to 1.2.0' }).click()
+  await refreshThenInstalled(page)
+  await (await selectInstalled(page, ALPHA)).getByRole('button', { name: 'Update to 1.2.0' }).click()
   await page.getByRole('dialog', { name: /Alpha\?/ }).getByRole('button', { name: 'Update', exact: true }).click()
+  await expect(installedRow(page, ALPHA)).toContainText('1.2.0')
   web.configure({ blocks: [`${ALPHA}@1.0.0`] })
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
-  const back = installedRow(page, ALPHA).getByRole('button', { name: /^Roll back/ })
+  await refreshThenInstalled(page)
+  const details = await openDetails(page, ALPHA)
+  const back = details.getByRole('button', { name: /^Roll back/ })
   await expect(back).toBeDisabled()
-  await expect(installedRow(page, ALPHA)).toContainText('The Hew plugin list blocked version 1.0.0.')
-  await shot(page, 'R15', installedRow(page, ALPHA))
+  await expect(details).toContainText('The Hew plugin list blocked version 1.0.0.')
+  await shot(page, 'R15', back)
 })
 
 test('row 16: gamma is not installable on this Hew, and its line names the Hew it needs', async ({ page }) => {
   await start(page)
-  await expect(card(page, GAMMA).getByRole('button', { name: /^Install/ })).toBeDisabled()
   await expect(card(page, GAMMA)).toContainText('Needs Hew')
   await expect(card(page, GAMMA)).toContainText('99.0.0')
+  await expect(card(page, GAMMA).getByRole('button', { name: /^Install/ })).toHaveCount(0)
+  const details = await selectListed(page, GAMMA)
+  await expect(details).toContainText('99.0.0')
+  await expect(details.getByRole('button', { name: /^Install/ })).toBeDisabled()
   await shot(page, 'R16', card(page, GAMMA))
 })
 
 test('row 17: beta names alpha as missing, and is installable once alpha is installed', async ({ page }) => {
   await start(page)
-  await expect(card(page, BETA).getByRole('button', { name: /^Install/ })).toBeDisabled()
   await expect(card(page, BETA)).toContainText('Install that first.')
   await expect(card(page, BETA)).toContainText('Alpha')
+  await expect(card(page, BETA).getByRole('button', { name: /^Install/ })).toHaveCount(0)
+  await expect((await selectListed(page, BETA)).getByRole('button', { name: /^Install/ })).toBeDisabled()
   await shot(page, 'R17', card(page, BETA))
   await installListed(page, ALPHA, 'Alpha')
+  await openPluginList(page)
   await expect(card(page, BETA).getByRole('button', { name: /^Install/ })).toBeEnabled()
   await shot(page, 'R17b', card(page, BETA))
 })
@@ -402,11 +463,12 @@ test('row 17: beta names alpha as missing, and is installable once alpha is inst
 test('row 18: a package whose bytes do not match its hash is refused and nothing is staged', async ({ page }) => {
   await start(page, { wrongHash: [`${ALPHA}@1.2.0`] })
   await card(page, ALPHA).getByRole('button', { name: /^Install/ }).click()
-  const refused = page.getByRole('dialog', { name: 'Settings' }).getByRole('alert')
+  const refused = page.getByRole('dialog', { name: 'Library' }).getByRole('alert')
   await expect(refused).toContainText('The download did not match the plugin list.')
   await expect(page.getByRole('dialog', { name: 'Install Alpha?' })).toHaveCount(0)
-  await expect(installedRow(page, ALPHA)).toHaveCount(0)
   await shot(page, 'R18', refused)
+  await openInstalled(page)
+  await expect(installedRow(page, ALPHA)).toHaveCount(0)
 })
 
 test('row 19: a 404 for the package fetches the list once, disables Install with the reason, and Refresh enables it', async ({ page }) => {
@@ -421,8 +483,10 @@ test('row 19: a 404 for the package fetches the list once, disables Install with
   await expect.poll(async () => (await refusalsSeen(page)).map((r) => r.code)).toContain('install_not_on_list')
   await page.waitForTimeout(1000)
   expect(web.listRequests - before).toBe(1)
-  await expect(installedRow(page, ALPHA)).toHaveCount(0)
   await shot(page, 'R19', card(page, ALPHA))
+  await openInstalled(page)
+  await expect(installedRow(page, ALPHA)).toHaveCount(0)
+  await openPluginList(page)
   await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
   await expect(install).toBeEnabled()
   await expect(card(page, ALPHA)).not.toContainText(GONE)
@@ -439,6 +503,8 @@ test('row 20: a version dropped from the list after the row was drawn still inst
   await expect(sheet).toContainText('1.1.0')
   await shot(page, 'R20')
   await sheet.getByRole('button', { name: 'Install', exact: true }).click()
+  await expect(sheet).toBeHidden()
+  await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toContainText('1.1.0')
   await shot(page, 'R20b', installedRow(page, ALPHA))
 })
@@ -454,12 +520,13 @@ test('row 21: host down with an aged cache keeps the rows and shows the stale li
   await shot(page, 'R21', getPlugins(page).getByRole('status'))
   web.override(`${SOURCE_BASE}/core/packages/alpha-1.2.0.hewplugin`, 'abort')
   await card(page, ALPHA).getByRole('button', { name: /^Install/ }).click()
-  const refused = page.getByRole('dialog', { name: 'Settings' }).getByRole('alert')
+  const refused = page.getByRole('dialog', { name: 'Library' }).getByRole('alert')
   await expect(refused).toContainText(/reach the server/)
   observe(test.info(), 'row 21 refusal', await refused.innerText())
   await expect(page.getByRole('dialog', { name: 'Install Alpha?' })).toHaveCount(0)
-  await expect(installedRow(page, ALPHA)).toHaveCount(0)
   await shot(page, 'R21b', refused)
+  await openInstalled(page)
+  await expect(installedRow(page, ALPHA)).toHaveCount(0)
 })
 
 test('row 22: host down with no cache shows the reason and Retry, and a file install still works', async ({ page }) => {
@@ -487,15 +554,25 @@ test('row 23: a list that is not JSON is refused and the cached rows remain', as
 test('row 24: with the switch off, a restart fetches nothing, the cached rows show, and Refresh fetches', async ({ page }) => {
   await start(page)
   await installListed(page, ALPHA, 'Alpha')
-  await getPlugins(page).getByRole('switch').uncheck()
+  // The check switch is in Settings > Plugins (D20).
+  await closeLibrary(page)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('tab', { name: 'Plugins' }).click()
+  const checks = settings.getByRole('switch', { name: CHECK_LABEL })
+  await checks.uncheck()
+  await expect(checks).not.toBeChecked()
+  await shot(page, 'R24', checks)
+  await closeSettings(page)
   await ageCache(page, 7 * HOUR)
   const before = web.listRequests
   await restartApp(page)
-  await expect(installedRow(page, ALPHA)).toBeVisible()
   await expect(card(page, BETA)).toBeVisible()
+  await openInstalled(page)
+  await expect(installedRow(page, ALPHA)).toBeVisible()
+  await openPluginList(page)
   await page.waitForTimeout(1500)
   expect(web.listRequests).toBe(before)
-  await shot(page, 'R24', getPlugins(page).getByRole('switch'))
   await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
   await expect.poll(() => web.listRequests).toBeGreaterThan(before)
 })
@@ -533,12 +610,16 @@ test('row 27: a 1.0.0 file install while the list has 1.2.0 is Unsigned and offe
   await expect(consent).toContainText('Unsigned')
   await shot(page, 'R27')
   await consent.getByRole('button', { name: 'Install', exact: true }).click()
+  await expect(consent).toBeHidden()
+  await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toContainText('From file')
-  await expect(installedRow(page, ALPHA)).toContainText('Update to 1.2.0')
+  await expect(installedRow(page, ALPHA)).toContainText('Update 1.2.0')
   await shot(page, 'R27b', installedRow(page, ALPHA))
-  await installedRow(page, ALPHA).getByRole('button', { name: 'Update to 1.2.0' }).click()
+  const details = await selectInstalled(page, ALPHA)
+  await details.getByRole('button', { name: 'Update to 1.2.0' }).click()
   await page.getByRole('dialog', { name: /Alpha\?/ }).getByRole('button', { name: 'Update', exact: true }).click()
-  await expect(installedRow(page, ALPHA)).toContainText('From the Hew plugin list')
+  await expect(installedRow(page, ALPHA)).toContainText('Hew plugin list')
+  await expect(details).toContainText('From the Hew plugin list')
   await shot(page, 'R27c', installedRow(page, ALPHA))
 })
 
@@ -546,8 +627,8 @@ test('row 28: a plugin the list no longer lists keeps running and says so', asyn
   await start(page)
   await installListed(page, ALPHA, 'Alpha')
   web.configure({ unlist: [ALPHA] })
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
-  await expect(installedRow(page, ALPHA)).toContainText('No longer on the Hew plugin list.')
+  await refreshThenInstalled(page)
+  await expect(await selectInstalled(page, ALPHA)).toContainText('No longer on the Hew plugin list.')
   await runVersion(page, ALPHA, test.info())
   await expect.poll(() => toastsWith(page, /^Alpha: Alpha 1\.2\.0$/)).toHaveLength(1)
   await shot(page, 'R28', installedRow(page, ALPHA))
@@ -556,9 +637,11 @@ test('row 28: a plugin the list no longer lists keeps running and says so', asyn
 test('row 29: uninstalling alpha returns it to Get plugins with Install', async ({ page }) => {
   await start(page)
   await installListed(page, ALPHA, 'Alpha')
-  await installedRow(page, ALPHA).getByRole('button', { name: /^Uninstall/ }).click()
-  await page.getByRole('dialog').getByRole('button', { name: /^Uninstall/ }).click()
+  const details = await selectInstalled(page, ALPHA)
+  await details.getByRole('button', { name: 'Uninstall', exact: true }).click()
+  await details.locator(`[data-uninstall-confirm="${ALPHA}"]`).click()
   await expect(installedRow(page, ALPHA)).toHaveCount(0)
+  await openPluginList(page)
   await expect(card(page, ALPHA).getByRole('button', { name: /^Install/ })).toBeVisible()
   await shot(page, 'R29', card(page, ALPHA))
 })
@@ -574,11 +657,14 @@ test('row 30: a block applied while the consent sheet is open does not stop acce
   await other.waitForFunction(() => (window as unknown as { __hew_test?: { isReady(): boolean } }).__hew_test?.isReady() === true, null, { timeout: 90_000 })
   web.configure({ blocks: [`${ALPHA}@1.2.0`] })
   await openPlugins(other)
+  await openPluginList(other)
   await getPlugins(other).getByRole('button', { name: 'Refresh' }).click()
   await shot(page, 'R30')
   await sheet.getByRole('button', { name: 'Install', exact: true }).click()
+  await expect(sheet).toBeHidden()
+  await openInstalled(page)
   await expect(installedRow(page, ALPHA)).toBeVisible()
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
+  await refreshThenInstalled(page)
   await expect(installedRow(page, ALPHA)).toContainText('known fault')
   await shot(page, 'R30b', installedRow(page, ALPHA))
   await other.close()
@@ -655,8 +741,8 @@ test('row 37: Shop Install from file shows Unsigned and installs', async ({ cont
 test('row 38: Shop with an update waiting shows the dot on the menu button and the Plugins row, and Update installs it', async ({ context, page }) => {
   await start(page)
   await installPackage(page, alpha100)
-  await getPlugins(page).getByRole('button', { name: 'Refresh' }).click()
-  await expect(installedRow(page, ALPHA)).toContainText('Update to 1.2.0')
+  await refreshThenInstalled(page)
+  await expect(installedRow(page, ALPHA)).toContainText('Update 1.2.0')
   const { page: shop } = await openShop(context)
   await watchToasts(shop)
   const menu = shop.getByRole('button', { name: /^Settings/ })
@@ -708,6 +794,6 @@ test('row 39: Shop removes a plugin, then a blocked installed plugin at start to
 test('refusals in the Plugins pane are logged with their code', async ({ page }) => {
   await start(page, { wrongHash: [`${ALPHA}@1.2.0`] })
   await card(page, ALPHA).getByRole('button', { name: /^Install/ }).click()
-  await expect(page.getByRole('dialog', { name: 'Settings' }).getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Library' }).getByRole('alert')).toBeVisible()
   await expect.poll(async () => (await refusalsSeen(page)).map((r) => r.code)).toContain('install_hash_mismatch')
 })
