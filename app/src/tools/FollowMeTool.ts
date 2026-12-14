@@ -164,7 +164,7 @@
 import { plural, t } from '@lingui/core/macro'
 import * as THREE from 'three'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import { sameRay, screenConstantWorldHalfFromWorldPerPixel } from '../viewport/math'
@@ -188,7 +188,7 @@ import {
 } from './shapeInput'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import { isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { behaviorEnabled } from '../preview'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import {
@@ -321,7 +321,6 @@ type Stage =
 
 export type OnFollowMeCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /**
  * Twist, end scale and station options of one Follow Me gesture
@@ -672,7 +671,7 @@ export class FollowMeTool implements Tool {
     this.onCommit = onCommit
     this.onToast = onToast
     this.onMeasurementCb = onMeasurement
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isInputKey })
 
     const preselected = this._pathFromSelection(initialSelection)
     if (preselected !== null) {
@@ -853,17 +852,72 @@ export class FollowMeTool implements Tool {
   /** Armed for Escape's purposes: a gesture in progress, or a post-commit
    *  value being typed (see `toolHasArmedGesture` in tools/types.ts). */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.typed !== ''
+    return this.capturingInput() || this.typed !== '' || this._endedText !== ''
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`). */
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the `ended` state (D39). */
+  private _endedText: string = ''
+
+  /** Quietly close the retype window and clear its entry (a pointer press, a
+   *  tool switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
-    this.retype.close()
-    if (this.stage.kind === 'pick-path' && this.typed !== '') {
+    this.retype.reset()
+    if (this.stage.kind === 'pick-path' && (this.typed !== '' || this._endedText !== '')) {
+      this.typed = ''
+      this._endedText = ''
+      this.onMeasurementCb('')
+    }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'pick-path') return
+    this.retype.end()
+    if (this.typed !== '') {
       this.typed = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'pick-path' || !this.retype.check()) return
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'pick-path' || !this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Follow Me already finished. Click to start again.` }
+    this.onMeasurementCb(typedLengthReadout(text), { blocked })
+  }
+
+  /** Found too late: the window is over and the typed text goes back into
+   *  the red buffer (D41). Nothing is applied or toasted. */
+  private _showEndedFrom(buf: string): void {
+    let shown: string | null = null
+    for (const ch of buf) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
   }
 
   /**
@@ -888,6 +942,8 @@ export class FollowMeTool implements Tool {
    */
   capturesKey(key: string): boolean {
     if (this.stage.kind === 'pick-path') {
+      this._checkRetype()
+      if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
       return this.retype.isOpen && idleRetypeCapturesKey(key, this.typed, isInputKey)
     }
     if (this.stage.kind === 'dragging' || this.typed !== '') {
@@ -1338,7 +1394,13 @@ export class FollowMeTool implements Tool {
       return
     }
 
+    // ── Ended window: typed keys show blocked (D39) ──
     if (this.stage.kind === 'pick-path') {
+      this._checkRetype()
+      if (this.retype.status() === 'ended') {
+        if (this.retype.endedCaptures(ev.key)) this._showEnded(this.retype.endedKey(ev.key))
+        return
+      }
       this._retypeKey(ev)
       return
     }
@@ -1440,7 +1502,7 @@ export class FollowMeTool implements Tool {
         if (isZeroPercent(buf)) this.onToast(endSizeZero())
         return
       }
-      this._retypeApply(token)
+      this._retypeApply(token, buf)
       return
     }
     if (isEntryKey(this.typed, ev.key, isInputKey)) {
@@ -1449,7 +1511,7 @@ export class FollowMeTool implements Tool {
     }
   }
 
-  private _retypeApply(token: NonNullable<ReturnType<typeof parseShapeToken>>): void {
+  private _retypeApply(token: NonNullable<ReturnType<typeof parseShapeToken>>, typedText: string): void {
     const result: { id: bigint | null } = { id: null }
     const run = (spec: RetypeSpec, opts: SweepOpts): boolean => {
       try {
@@ -1469,7 +1531,7 @@ export class FollowMeTool implements Tool {
       (s) => ({ ...s, opts: nextOpts }),
     )
     if (outcome === 'stale') {
-      this.onToast(retypeStaleMessage('sweep'))
+      this._showEndedFrom(typedText)
       return
     }
     if (result.id !== null) {
@@ -1498,6 +1560,7 @@ export class FollowMeTool implements Tool {
     this.stage = { kind: 'pick-path' }
     this.missNotified = false
     this.typed = ''
+    this._endedText = ''
     this.opts = { ...DEFAULT_SWEEP_OPTS }
     this.retype.close()
     this.hoveredRegion = null
@@ -1726,7 +1789,8 @@ export class FollowMeTool implements Tool {
     // The options reset for the next gesture, but the sweep just made stays
     // retypeable: a twist or end size typed now redoes it.
     if (TWIST && redo !== undefined && typeof this.wasmScene.history_generation === 'function') {
-      this.retype.arm(redo)
+      // Arming is part of the commit, not a foreign write (D36).
+      this.retype.ownWrite(() => this.retype.arm(redo))
     } else {
       this.retype.close()
     }

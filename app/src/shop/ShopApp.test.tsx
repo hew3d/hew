@@ -2844,3 +2844,23 @@ describe('ShopApp — plugin lists', () => {
     })
   })
 })
+
+// docs/design/lost-actions.md D32: Shop's measurement callback forwards a
+// blocked value to its box.
+describe('ShopApp: a blocked typed value', () => {
+  it('shows the value as invalid with its reason, and clears with the next reading', async () => {
+    await renderAndLoad()
+    const onMeasurement = (
+      latestViewportProps() as unknown as {
+        onMeasurement: (text: string, opts?: { blocked?: { code: string; reason: string } }) => void
+      }
+    ).onMeasurement
+    const reason = 'Push/Pull already finished. Click to start again.'
+    act(() => onMeasurement('50', { blocked: { code: 'RetypeEnded', reason } }))
+    expect(screen.getByText(reason)).toBeInTheDocument()
+    expect(document.querySelector('[aria-invalid="true"]')?.textContent).toContain('50')
+    act(() => onMeasurement('51'))
+    expect(screen.queryByText(reason)).toBeNull()
+    expect(document.querySelector('[aria-invalid="true"]')).toBeNull()
+  })
+})

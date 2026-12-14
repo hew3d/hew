@@ -37,7 +37,7 @@ import { nodeKindToNumber, type NodeKind, type NodeRef, type SelItem } from '../
 import { worldBoundsForSelection } from '../panels/objectBounds'
 import { curveRunsView, imprintView } from './drawingView'
 import * as kernelModule from '../wasm/pkg/wasm_api.js'
-import { setBusy } from '../api/busyState'
+import { getBusy, setBusy } from '../api/busyState'
 import { paletteEntries } from '../palette/registry'
 import { rankEntries } from '../palette/search'
 import { RAIL_GROUPS, TOOL_REGISTRY, toolsInGroup } from '../tools/toolRegistry'
@@ -790,9 +790,10 @@ export interface HewTestHarness {
    * and a compound opened around it, labeled `label`. Until it ends the UI
    * refuses input and shows the busy notice (whose Cancel aborts it).
    * Returns the compound's token. Nests: a second call inside the first
-   * opens an inner compound.
+   * opens an inner compound. `name` stands in for the plugin's display
+   * name.
    */
-  beginCompound(label: string): number
+  beginCompound(label: string, name?: string): number
   /** Ends the compound `token` names (the innermost); answers the forward. */
   endCompound(token: number): void
   /** Aborts the compound `token` names (the innermost): the document goes
@@ -1641,7 +1642,7 @@ export function installTestHarness(deps: HarnessDeps): () => void {
     >
   }
 
-  const beginHarnessCompound = (label: string): number => {
+  const beginHarnessCompound = (label: string, name?: string): number => {
     const s = scene()
     const outer = harnessCompounds[harnessCompounds.length - 1]
     if (outer === undefined) {
@@ -1673,9 +1674,10 @@ export function installTestHarness(deps: HarnessDeps): () => void {
     const forward = BigInt(pending.token)
     const kernelToken = s.compound_begin(harnessConn, forward)
     harnessCompounds.push({ kernelToken, forward })
-    if (outer === undefined) {
+    if (outer === undefined || getBusy() === null) {
       setBusy({
         plugin: HARNESS_PLUGIN,
+        pluginName: name ?? null,
         label,
         startedAt: performance.now(),
         // Cancel aborts every compound the harness holds, innermost first.
@@ -1686,6 +1688,7 @@ export function installTestHarness(deps: HarnessDeps): () => void {
         },
       })
     }
+    if (getBusy() === null) throw new Error('__hew_test: a compound is open and the busy store is empty')
     return Number(kernelToken)
   }
 
@@ -1698,7 +1701,7 @@ export function installTestHarness(deps: HarnessDeps): () => void {
     // `waitForFunction(isReady)` then `setCamera` flaked. Gate on both.
     isReady: () => deps.getScene() !== null && deps.getViewportApi() !== null,
 
-    beginCompound: (label) => beginHarnessCompound(label),
+    beginCompound: (label, name) => beginHarnessCompound(label, name),
     endCompound: (token) => endHarnessCompound(token, false),
     abortCompound: (token) => endHarnessCompound(token, true),
     isBusy: () => scene().busy(),

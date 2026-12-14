@@ -7,6 +7,7 @@ import { setLengthUnit, getLengthUnit, setPrecision, DEFAULT_PRECISION } from '.
 import type { Scene as WasmScene } from '../wasm/loader'
 import { setPickRenderMode } from './pickPolicy'
 import type { Ray } from '../viewport/math'
+import { describeEndedWindow, draftHistoryScene } from '../test/endedWindowSuite'
 
 /** A ray straight down (−Z) through world (x, y) — hits a z=1 top face at (x, y, 1). */
 function rayThrough(x: number, y: number): Ray {
@@ -484,17 +485,20 @@ describe('RectangleTool — retype dimensions after the second click', () => {
     expect(tool.capturesKey('5')).toBe(false)
   })
 
-  it('refuses the retype when the history generation moved (an intervening action) and says so', () => {
+  it('ends the window when the history generation moved (an intervening action), and says so in the box', () => {
     const scene = makeRetypeScene()
-    const { tool, onToast } = makeTool(scene)
+    const { tool, onToast, onMeasurement } = makeTool(scene)
     drawGround(tool, [0, 0], [1, 1])
     scene.__bump() // something else was recorded meanwhile
     typeDims(tool, '2,2')
     expect(scene.scene_undo).not.toHaveBeenCalled()
     expect(scene.draft_add_segment).toHaveBeenCalledTimes(4)
-    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('model changed'))
-    // The window is gone.
-    expect(tool.capturesKey('5')).toBe(false)
+    // The window ended (lost-actions D35): no toast; the typed value sits red.
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({
+      code: 'RetypeEnded',
+      reason: 'Rectangle already finished. Click to start again.',
+    })
   })
 
   it('a refused re-commit is rolled forward with a redo, so the original rectangle survives', () => {
@@ -1238,4 +1242,21 @@ describe('RectangleTool — a size of zero is named as such', () => {
     expect(onToast).toHaveBeenCalledWith(expect.stringContaining('greater than zero'))
     expect(scene.draft_add_segment).not.toHaveBeenCalled()
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Rectangle',
+  message: 'Rectangle already finished. Click to start again.',
+  retypeValue: '2,3',
+  bufferKey: ',',
+  bufferText: '2,3',
+  make: () => {
+    const h = draftHistoryScene(makeWasmScene())
+    const { tool, onCommit, onToast, onMeasurement } = makeTool(h.scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0))
+    tool.onPointerDown(makeSnap({ x: 1, y: 1, z: 0 }), rayThrough(1, 1))
+    onMeasurement.mockClear()
+    return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => tool.onPointerDown(makeSnap({ x: 9, y: 9, z: 0 }), rayThrough(9, 9)) }
+  },
 })

@@ -151,6 +151,12 @@ export interface LiveBridgeDeps {
    */
   reseedViewState?: () => void
   /**
+   * The display name of plugin `id`, for the busy notice and the reason a
+   * blocked control gives; null when there is none to show. Optional;
+   * App.tsx wires it to the plugin host.
+   */
+  pluginDisplayName?: (id: string) => string | null
+  /**
    * The app's own selection handlers, which a bus `hew.selection.set` or
    * `clear` drives (`ViewDirective::Selection`): the merged entries, nodes,
    * sketches, guides and annotations in any mix and in pick order, through
@@ -1197,6 +1203,7 @@ export function installLiveBridge(deps: LiveBridgeDeps): () => void {
     inFlight.set(connId, { compound, wasmId, token, requestId: forward.request_id, done: false, abort: null })
     setBusy({
       plugin: forward.plugin,
+      pluginName: deps.pluginDisplayName?.(forward.plugin) ?? null,
       label: forward.label ?? null,
       startedAt: performance.now(),
       cancel: () => settleInFlight(connId, 'cancelled'),

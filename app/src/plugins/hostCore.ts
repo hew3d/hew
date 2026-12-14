@@ -1884,6 +1884,8 @@ export function createPluginHost(
     }
 
     if (fwd.mutating) {
+      // Read before the begin, which publishes a nameless state of its own.
+      const wasFree = getBusy() === null
       try {
         compound = beginCompound(scene, conn, token, () => {
           controller.abort()
@@ -1893,9 +1895,9 @@ export function createPluginHost(
         log('error', `Scene.compound_begin refused a forward the host was handed: ${String(e)}`)
         return Promise.resolve(completeForwardWith(scene, conn, token, fwd.request_id, { failed: 'unavailable' }))
       }
-      if (getBusy() === null) {
+      if (wasFree) {
         ownBusy = true
-        setBusy({ plugin: fwd.plugin, label: fwd.label ?? null, startedAt: performance.now(), cancel: () => controller.abort() })
+        setBusy({ plugin: fwd.plugin, pluginName: nameToShow(fwd.plugin), label: fwd.label ?? null, startedAt: performance.now(), cancel: () => controller.abort() })
       }
     }
     void serve(fwd, controller.signal).then((answer) => finish(controller.signal.aborted ? { failed: 'cancelled' } : answer))
@@ -2678,6 +2680,14 @@ export function createPluginHost(
   }
 
   const shownName = (p: Tracked): string => pluginName(p.id, p.manifest.name, langOf(p.id))
+
+  /** `shownName`, or null where all it has to show is the plugin's id. */
+  const nameToShow = (id: string): string | null => {
+    const p = plugins.get(id)
+    if (p === undefined || localText(p.manifest.name, langOf(id), '') === '') return null
+    const name = shownName(p)
+    return name === id ? null : name
+  }
 
   /** Shows `text` for plugin `p` unless it showed it already, or showed
    *  `TOASTS_PER_WINDOW` toasts, in the last `TOAST_WINDOW_MS`. */
@@ -5388,6 +5398,7 @@ export function createPluginHost(
 
   return {
     serve,
+    displayName: nameToShow,
     dispatch,
     async sync() {
       await sync()

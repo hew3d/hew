@@ -28,6 +28,7 @@ import { formatRelativeTime } from '../io/relativeTime'
 import { LENGTH_FORMAT_OPTIONS, type LengthFormat } from '../settings/units'
 import { isComposingKey } from '../input/keyboard'
 import { appVersionString, isBetaBuild } from '../buildInfo'
+import { useBusyReason } from './busyReason'
 
 /** One bundled sample: the asset file under `samples/` plus display copy.
  * `title` and `description` are getters on the table below, so they resolve
@@ -262,11 +263,15 @@ const WELCOME_CSS = `
   cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
 }
-.hw-welcome__card:hover {
+.hw-welcome__card:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.hw-welcome__card:hover:not(:disabled) {
   border-color: var(--accent-border);
   background: var(--accent-tint-15);
 }
-.hw-welcome__card:active {
+.hw-welcome__card:active:not(:disabled) {
   transform: translateY(1px);
 }
 .hw-welcome__card:focus-visible {
@@ -419,6 +424,9 @@ export function WelcomeScreen({
   onUnitChange,
 }: WelcomeScreenProps) {
   const { t } = useLingui()
+  // Set while a plugin command holds the document: nothing here may open one.
+  const busyReason = useBusyReason()
+  const held = busyReason !== undefined
   const betaVersion = appVersionString()
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -499,6 +507,8 @@ export function WelcomeScreen({
               <button
                 key={s.file}
                 className="hw-welcome__card"
+                disabled={held}
+                title={busyReason}
                 onClick={() => onOpenSample(s)}
               >
                 {s.title}
@@ -517,7 +527,8 @@ export function WelcomeScreen({
                   <button
                     key={path}
                     className="hw-welcome__card hw-welcome__recent"
-                    title={path}
+                    disabled={held}
+                    title={busyReason ?? path}
                     onClick={() => onOpenRecent(path)}
                   >
                     <FolderIcon />
@@ -544,6 +555,8 @@ export function WelcomeScreen({
                   <button
                     key={entry.id}
                     className="hw-welcome__card hw-welcome__recent"
+                    disabled={held}
+                    title={busyReason}
                     onClick={() => onOpenWebRecent?.(entry)}
                   >
                     <FolderIcon />
@@ -559,7 +572,7 @@ export function WelcomeScreen({
             <Trans>Open</Trans>
           </div>
           <div className="hw-welcome__cards">
-            <button className="hw-welcome__card" onClick={onOpen}>
+            <button className="hw-welcome__card" disabled={held} title={busyReason} onClick={onOpen}>
               <Trans>Open a file…</Trans>
               <span className="hw-welcome__card-desc">
                 <Trans>.hew, or import SketchUp, COLLADA, glTF, or STL.</Trans>

@@ -74,7 +74,7 @@ Open **Settings ▸ Controls**. The list shows every tool and command with its k
 
 A command can have several keys. The first one is the key the menus, the tool rail, and the command palette show. Changes apply at once, in every open window, and are kept for the next launch.
 
-`Esc`, `Enter`, `Tab`, and the arrow keys can't be shortcuts: the tools need them to cancel, commit, and lock an axis. While you type a value into the Measurements box, plain keys go to the value, not to shortcuts.
+`Esc`, `Enter`, `Tab`, and the arrow keys can't be shortcuts: the tools need them to cancel, commit, and lock an axis. While you type a value into the Measurements box, plain keys go to the value, not to shortcuts. That holds for a value shown in red, too: the number keys that switch tools (`1` to `6` by default) add to it, and switch tools only when nothing is typed.
 
 ## During a gesture
 
@@ -84,7 +84,7 @@ These keys change what the *current tool operation* does. Each is covered in mor
 |---|---|
 | `Esc` | Cancel / step back the current gesture; or exit one editing-context level |
 | `Enter` | Commit the typed value |
-| Type a number/length | Exact value for the current gesture (no input box needed) — also works right after a commit, redoing what you just made at the new value (every draw tool and Push/Pull, Offset, Move, Rotate, Scale) |
+| Type a number/length | Exact value for the current gesture (no input box needed) — also works right after a commit, redoing what you just made at the new value (every draw tool and Push/Pull, Offset, Move, Rotate, Scale). Once another change to the model ends that, a typed number shows in red and `Enter` does nothing (see [Typing exact values](/learn/drawing/#typing-exact-values)) |
 | `Shift` | Lock to the dominant axis (Line mid-chain, Move, Tape Measure) · pin the drawing plane under the cursor before the first click (Line, Rectangle, Circle, Polygon, Arc; `Shift` again or `Esc` releases) · lock the axis/plane (Rotate, Protractor, Slice) · pan while orbiting (Orbit tool; can be pressed or released mid-drag, switching orbit and pan back and forth) |
 | `→` / `←` / `↑` | Lock to the X / Y / Z axis (Line, Move, Rotate, Protractor, Slice, Tape Measure); `↓` clears |
 | `⌘`/`Ctrl` (held) | Measure without dropping a guide (Tape Measure) · turn off inertia for a precise, 1:1 orbit or pan (Orbit/Pan tools and middle-button orbit); pressing it while the camera is still coasting stops it dead |

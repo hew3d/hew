@@ -3,7 +3,7 @@
  * (docs/agents/PLUGINS.md "Compounds"): the one piece of state the live
  * bridge, the test harness, and the busy notice share. While it is set the
  * kernel refuses every UI edit (`DocumentBusy`), the input layer ignores
- * gestures, and `BusyNotice` offers Cancel after a quarter second.
+ * gestures, and `BusyNotice` offers Cancel.
  *
  * A tiny external store rather than React state: the bridge and the
  * harness are not components, and `useBusy` reads it through
@@ -13,8 +13,10 @@
 import { useSyncExternalStore } from 'react'
 
 export interface BusyState {
-  /** The plugin's id (its display name arrives with installed plugins). */
+  /** The plugin's id. Never shown to a person. */
   plugin: string
+  /** The plugin's display name, or null when there is none to show. */
+  pluginName: string | null
   /** The command's own label, when it declares one. */
   label: string | null
   /** `performance.now()` when the command started. */
@@ -44,6 +46,29 @@ export function subscribeBusy(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
+  }
+}
+
+let pulses = 0
+const pulseListeners = new Set<() => void>()
+
+/** Answers an attempt that was blocked: the busy notice, if one is up,
+ * plays its emphasis once. */
+export function pulseBusy(): void {
+  pulses++
+  for (const listener of [...pulseListeners]) listener()
+}
+
+/** How many pulses there have been; it only goes up. */
+export function getBusyPulse(): number {
+  return pulses
+}
+
+/** Calls `listener` after every pulse; returns the unsubscribe. */
+export function subscribeBusyPulse(listener: () => void): () => void {
+  pulseListeners.add(listener)
+  return () => {
+    pulseListeners.delete(listener)
   }
 }
 

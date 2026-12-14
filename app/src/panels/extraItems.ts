@@ -28,7 +28,7 @@ export type ExtraMenuNode = (ExtraItem & { kind: 'item' }) | { kind: 'separator'
 
 /** One item view as an extra item, its note the name it is given by. */
 export function extraItemFrom(item: ItemView): ExtraItem & { kind: 'item' } {
-  return { kind: 'item', id: item.id, label: item.label, note: item.pluginName, icon: item.icon, enabled: item.enabled, title: item.title }
+  return { kind: 'item', id: item.id, label: item.label, note: item.pluginName, icon: item.icon, enabled: item.enabled, title: item.blockedReason ?? item.title }
 }
 
 /** A list of menu nodes as extra menu nodes. */

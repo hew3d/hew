@@ -4,9 +4,9 @@
  * it, and nothing this window did not open is ever closed.
  */
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Scene } from '../wasm/loader'
-import { setBusy } from './busyState'
+import { getBusy, setBusy, type BusyState } from './busyState'
 import {
   abortCompound,
   beginCompound,
@@ -107,7 +107,7 @@ describe('the compounds this window holds', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     const mine = owned(scene, 10, [])
     k.stack.push(99n)
-    setBusy({ plugin: 'someone.else', label: null, startedAt: 0, cancel: () => {} })
+    setBusy({ plugin: 'someone.else', pluginName: null, label: null, startedAt: 0, cancel: () => {} })
     abortCompound(scene, mine)
     // Other compounds of this window come and go above the foreign one.
     for (let i = 0; i < 3; i++) endCompound(scene, owned(scene, 20 + i, []))
@@ -133,5 +133,42 @@ describe('the compounds this window holds', () => {
     expect(openCompoundCount(scene)).toBe(0)
     abortCompound(scene, entry)
     expect(k.compound_abort).not.toHaveBeenCalled()
+  })
+})
+
+// Lost actions D6: the store is never null while a compound holds the scene.
+describe('the busy store around a compound', () => {
+  beforeEach(() => setBusy(null))
+  afterEach(() => setBusy(null))
+
+  it.each([
+    ['ended', endCompound],
+    ['aborted', abortCompound],
+  ] as const)('is set from the begin, and clear again once it is %s', (_how, close) => {
+    const scene = kernel() as unknown as Scene
+    const entry = owned(scene, 10, [])
+    expect(getBusy()).not.toBeNull()
+    close(scene, entry)
+    expect(getBusy()).toBeNull()
+  })
+
+  it('stays set while an outer compound is still open', () => {
+    const scene = kernel() as unknown as Scene
+    const outer = owned(scene, 10, [])
+    const inner = owned(scene, 20, [])
+    endCompound(scene, inner)
+    expect(getBusy()).not.toBeNull()
+    endCompound(scene, outer)
+    expect(getBusy()).toBeNull()
+  })
+
+  it('leaves a state its caller already set in place', () => {
+    const scene = kernel() as unknown as Scene
+    const theirs: BusyState = { plugin: 'someone.else', pluginName: 'Else', label: 'Work', startedAt: 0, cancel: () => {} }
+    setBusy(theirs)
+    const entry = owned(scene, 10, [])
+    expect(getBusy()).toBe(theirs)
+    endCompound(scene, entry)
+    expect(getBusy()).toBe(theirs)
   })
 })

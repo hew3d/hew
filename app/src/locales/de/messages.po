@@ -1472,8 +1472,12 @@ msgid "A plugin is still working on this model. Wait for it to finish, or cancel
 msgstr "Ein Plugin arbeitet noch an diesem Modell. Warten Sie, bis es fertig ist, oder brechen Sie es über den Hinweis oben im Fenster ab."
 
 #: src/panels/busyReason.ts
-msgid "A plugin is working on the document. Editing is off until it finishes."
-msgstr ""
+#~ msgid "A plugin is working on the document. Editing is off until it finishes."
+#~ msgstr ""
+
+#: src/panels/BusyNotice.tsx
+msgid "A plugin is working…"
+msgstr "Ein Plugin arbeitet …"
 
 #: src/kernelErrors.ts
 msgid "A plugin's commands could not be added: its manifest declares a command Hew cannot accept. Update or reinstall the plugin."
@@ -1854,6 +1858,14 @@ msgctxt "tool"
 msgid "Arc"
 msgstr "Bogen"
 
+#: src/tools/ArcTool.ts
+msgid "Arc already finished. Click to start again."
+msgstr "Bogen ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Arc has no value to type right now."
+msgstr "Bei Bogen lässt sich gerade kein Wert eingeben."
+
 #: src/tools/planeUnits.ts
 msgctxt "drawn shape"
 msgid "Arc shape"
@@ -1872,10 +1884,18 @@ msgstr "Architektonisch (5' 3-1/8\")"
 msgid "Array along Path"
 msgstr "Reihe entlang Pfad"
 
+#: src/tools/PathArrayTool.ts
+msgid "Array along Path already finished. Click to start again."
+msgstr "Reihe entlang Pfad ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Array along Path has no value to type right now."
+msgstr "Bei Reihe entlang Pfad lässt sich gerade kein Wert eingeben."
+
 #: src/tools/MoveTool.ts
 #: src/tools/RotateTool.ts
-msgid "Array entry ended — the model changed since the copy"
-msgstr "Reiheneingabe beendet – das Modell hat sich seit der Kopie geändert"
+#~ msgid "Array entry ended — the model changed since the copy"
+#~ msgstr "Reiheneingabe beendet – das Modell hat sich seit der Kopie geändert"
 
 #: src/io/savePanel.ts
 msgid "As modeled (stored facets)"
@@ -2010,12 +2030,20 @@ msgstr "Einen Volumenkörper zu einem Bogen biegen: auf ein Ende seines Begrenzu
 msgid "bend along path"
 msgstr "entlang Pfad biegen"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Bend has no value to type right now."
+msgstr "Bei Biegen lässt sich gerade kein Wert eingeben."
+
 #: src/i18n/nativeMenu.ts
 #: src/palette/curveEntries.ts
 #: src/panels/MenuBar.tsx
 #: src/panels/toolsMenuModel.ts
 msgid "Bend to Path"
 msgstr "An Pfad biegen"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Bend to Path has no value to type right now."
+msgstr "Bei An Pfad biegen lässt sich gerade kein Wert eingeben."
 
 #: src/panels/MenuBar.tsx
 msgid "BETA"
@@ -2240,6 +2268,10 @@ msgstr "Zentimeter"
 msgid "Chamfer"
 msgstr "Fase"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Chamfer has no value to type right now."
+msgstr "Bei Fase lässt sich gerade kein Wert eingeben."
+
 #: src/i18n/historyLabels.ts
 msgid "Change component axes"
 msgstr "Komponentenachsen ändern"
@@ -2390,6 +2422,14 @@ msgstr "Kreis"
 msgctxt "drawn shape"
 msgid "Circle"
 msgstr "Kreis"
+
+#: src/tools/CircleTool.ts
+msgid "Circle already finished. Click to start again."
+msgstr "Kreis ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Circle has no value to type right now."
+msgstr "Bei Kreis lässt sich gerade kein Wert eingeben."
 
 #: src/palette/registry.ts
 msgid "clean up"
@@ -3471,6 +3511,10 @@ msgstr "verformen"
 msgid "Deform"
 msgstr "Verformen"
 
+#: src/tools/DeformTool.ts
+msgid "Deform already finished. Click to start again."
+msgstr "Verformen ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
 #: src/panels/ScenesPanel.tsx
 msgid "Delay (s)"
 msgstr "Verzögerung (s)"
@@ -3731,36 +3775,40 @@ msgid "Dimension"
 msgstr "Abmessung"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the {shape} was drawn"
-msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit {shape} gezeichnet wurde"
+#~ msgid "Dimension entry ended — the model changed since the {shape} was drawn"
+#~ msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit {shape} gezeichnet wurde"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the arc was drawn"
-msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit der Bogen gezeichnet wurde"
+#~ msgid "Dimension entry ended — the model changed since the arc was drawn"
+#~ msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit der Bogen gezeichnet wurde"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the circle was drawn"
-msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit der Kreis gezeichnet wurde"
+#~ msgid "Dimension entry ended — the model changed since the circle was drawn"
+#~ msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit der Kreis gezeichnet wurde"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the line was drawn"
-msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit die Linie gezeichnet wurde"
+#~ msgid "Dimension entry ended — the model changed since the line was drawn"
+#~ msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit die Linie gezeichnet wurde"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the offset was drawn"
-msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit der Versatz gezeichnet wurde"
+#~ msgid "Dimension entry ended — the model changed since the offset was drawn"
+#~ msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit der Versatz gezeichnet wurde"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the polygon was drawn"
-msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit das Polygon gezeichnet wurde"
+#~ msgid "Dimension entry ended — the model changed since the polygon was drawn"
+#~ msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit das Polygon gezeichnet wurde"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the push/pull was drawn"
-msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit Drücken/Ziehen ausgeführt wurde"
+#~ msgid "Dimension entry ended — the model changed since the push/pull was drawn"
+#~ msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit Drücken/Ziehen ausgeführt wurde"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the rectangle was drawn"
-msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit das Rechteck gezeichnet wurde"
+#~ msgid "Dimension entry ended — the model changed since the rectangle was drawn"
+#~ msgstr "Maßeingabe beendet – das Modell hat sich geändert, seit das Rechteck gezeichnet wurde"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Dimension has no value to type right now."
+msgstr "Bei Abmessung lässt sich gerade kein Wert eingeben."
 
 #: src/io/savePanel.ts
 #: src/panels/ExportDialog.tsx
@@ -4034,6 +4082,10 @@ msgstr "Zeichenachsen"
 msgid "Drawing Axes"
 msgstr "Zeichenachsen"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Drawing Axes has no value to type right now."
+msgstr "Bei Zeichenachsen lässt sich gerade kein Wert eingeben."
+
 #: src/print/ExtraPageRows.tsx
 msgid "Drawing pages"
 msgstr ""
@@ -4114,6 +4166,10 @@ msgstr "Gruppe bearbeiten"
 #: src/tools/toolRegistry.ts
 msgid "Edit Vertex"
 msgstr "Eckpunkt bearbeiten"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Edit Vertex has no value to type right now."
+msgstr "Bei Eckpunkt bearbeiten lässt sich gerade kein Wert eingeben."
 
 #: src/io/documentSession.ts
 msgid "Edited"
@@ -4220,6 +4276,10 @@ msgstr ""
 #: src/tools/toolRegistry.ts
 msgid "Eraser"
 msgstr "Radiergummi"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Eraser has no value to type right now."
+msgstr "Bei Radiergummi lässt sich gerade kein Wert eingeben."
 
 #. Escape key cap in the placement pill
 #: src/App.tsx
@@ -4470,6 +4530,14 @@ msgstr "Die Seite mit dem Modell füllen"
 msgid "Fillet"
 msgstr "Abrunden"
 
+#: src/tools/fillet/context.ts
+msgid "Fillet already finished. Click to start again."
+msgstr "Abrunden ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Fillet has no value to type right now."
+msgstr "Bei Abrunden lässt sich gerade kein Wert eingeben."
+
 #: src/kernelErrorCopy/blend.ts
 msgid "Fillet needs a solid. This object has gaps."
 msgstr "Abrunden braucht einen Volumenkörper. Dieses Objekt hat Lücken."
@@ -4629,6 +4697,10 @@ msgstr "Entlang Grün spiegeln"
 msgid "Flip Along Red"
 msgstr "Entlang Rot spiegeln"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Flip has no value to type right now."
+msgstr "Bei Spiegeln lässt sich gerade kein Wert eingeben."
+
 #: src/palette/registry.ts
 msgid "flip x"
 msgstr "X spiegeln"
@@ -4690,6 +4762,14 @@ msgstr ""
 #: src/tools/toolRegistry.ts
 msgid "Follow Me"
 msgstr "Folge mir"
+
+#: src/tools/FollowMeTool.ts
+msgid "Follow Me already finished. Click to start again."
+msgstr "Folge mir ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Follow Me has no value to type right now."
+msgstr "Bei Folge mir lässt sich gerade kein Wert eingeben."
 
 #: src/kernelErrors.ts
 msgid "Follow Me needs a path. Select or click the line, curve, or face edge to follow."
@@ -6274,6 +6354,10 @@ msgctxt "tool"
 msgid "Line"
 msgstr "Linie"
 
+#: src/tools/LineTool.ts
+msgid "Line already finished. Click to start again."
+msgstr "Linie ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
 #: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
 msgid "Line art"
@@ -6294,6 +6378,10 @@ msgstr "Strichzeichnung als Bitmap gedruckt ({reason})"
 #: src/palette/registry.ts
 msgid "line drawing"
 msgstr "Strichzeichnung"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Line has no value to type right now."
+msgstr "Bei Linie lässt sich gerade kein Wert eingeben."
 
 #: src/palette/registry.ts
 msgid "lines only"
@@ -6443,6 +6531,10 @@ msgstr "Loft"
 #: src/tools/toolRegistry.ts
 msgid "Loft"
 msgstr "Loft"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Loft has no value to type right now."
+msgstr "Bei Loft lässt sich gerade kein Wert eingeben."
 
 #: src/kernelErrorCopy/loft.ts
 msgid "Loft needs at least two shapes, or one shape and a point."
@@ -6932,6 +7024,10 @@ msgctxt "undo verb"
 msgid "Move"
 msgstr "Verschieben"
 
+#: src/tools/MoveTool.ts
+msgid "Move already finished. Click to start again."
+msgstr "Verschieben ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
 #: src/panels/ScenesPanel.tsx
 msgid "Move Down"
 msgstr "Nach unten"
@@ -6943,6 +7039,10 @@ msgstr "Zeichenachsen verschieben"
 #: src/i18n/historyLabels.ts
 msgid "Move guide"
 msgstr "Hilfslinie verschieben"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Move has no value to type right now."
+msgstr "Bei Verschieben lässt sich gerade kein Wert eingeben."
 
 #: src/i18n/historyLabels.ts
 msgid "Move imprint"
@@ -7611,8 +7711,16 @@ msgid "Offset {offsetX} mm, {offsetY} mm — click to center"
 msgstr "Versatz {offsetX} mm, {offsetY} mm – klicken zum Zentrieren"
 
 #: src/tools/OffsetTool.ts
+msgid "Offset already finished. Click to start again."
+msgstr "Versatz ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/tools/OffsetTool.ts
 msgid "Offset can’t cut a component’s member face yet — try a sketch region instead, or explode the instance."
 msgstr "Versatz kann die Mitgliedsfläche einer Komponente noch nicht schneiden – versuchen Sie stattdessen einen Skizzenbereich, oder lösen Sie die Instanz auf."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Offset has no value to type right now."
+msgstr "Bei Versatz lässt sich gerade kein Wert eingeben."
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Offset locked to {axis} — {key} again or Down to release."
@@ -8101,6 +8209,10 @@ msgstr "Farbeimer"
 msgid "Paint face"
 msgstr "Fläche einfärben"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Paint has no value to type right now."
+msgstr "Bei Farbeimer lässt sich gerade kein Wert eingeben."
+
 #: src/i18n/historyLabels.ts
 msgid "Paint instance"
 msgstr "Instanz einfärben"
@@ -8286,6 +8398,10 @@ msgstr "Eingefügte Formen"
 msgid "path array"
 msgstr "Reihe entlang Pfad"
 
+#: src/tools/PathArrayTool.ts
+#~ msgid "Path Array already finished. Click to start again."
+#~ msgstr ""
+
 #: src/palette/registry.ts
 msgid "pdf"
 msgstr "pdf"
@@ -8448,6 +8564,14 @@ msgctxt "drawn shape"
 msgid "Polygon"
 msgstr "Polygon"
 
+#: src/tools/PolygonTool.ts
+msgid "Polygon already finished. Click to start again."
+msgstr "Polygon ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Polygon has no value to type right now."
+msgstr "Bei Polygon lässt sich gerade kein Wert eingeben."
+
 #: src/panels/PrintDialog.tsx
 msgid "Portrait"
 msgstr "Hochformat"
@@ -8471,8 +8595,16 @@ msgid "Position Texture"
 msgstr "Textur positionieren"
 
 #: src/tools/PositionTextureTool.ts
-msgid "Position Texture ended — the model changed since positioning started"
-msgstr "Textur positionieren beendet – das Modell hat sich seit Beginn der Positionierung geändert"
+#~ msgid "Position Texture ended — the model changed since positioning started"
+#~ msgstr "Textur positionieren beendet – das Modell hat sich seit Beginn der Positionierung geändert"
+
+#: src/tools/PositionTextureTool.ts
+msgid "Position Texture ended because the model changed. Click the face to start again."
+msgstr "Textur positionieren wurde beendet, weil sich das Modell geändert hat. Klicken Sie auf die Fläche, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Position Texture has no value to type right now."
+msgstr "Bei Textur positionieren lässt sich gerade kein Wert eingeben."
 
 #: src/tools/PositionTextureTool.ts
 msgid "Position Texture is scoped to what you are editing — press Esc to step out first"
@@ -8573,6 +8705,14 @@ msgstr "projizieren"
 msgid "Project"
 msgstr "Projizieren"
 
+#: src/tools/ProjectTool.ts
+msgid "Project already finished. Click to start again."
+msgstr "Projizieren ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Project has no value to type right now."
+msgstr "Bei Projizieren lässt sich gerade kein Wert eingeben."
+
 #: src/kernelErrorCopy/project.ts
 msgid "Project needs a closed shape. Close the drawing first."
 msgstr "Projizieren braucht eine geschlossene Form. Schließen Sie zuerst die Zeichnung."
@@ -8595,6 +8735,14 @@ msgstr "schützen"
 #: src/tools/toolRegistry.ts
 msgid "Protractor"
 msgstr "Winkelmesser"
+
+#: src/tools/ProtractorTool.ts
+msgid "Protractor already finished. Click to start again."
+msgstr "Winkelmesser ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Protractor has no value to type right now."
+msgstr "Bei Winkelmesser lässt sich gerade kein Wert eingeben."
 
 #: src/palette/registry.ts
 msgid "pull"
@@ -8645,9 +8793,17 @@ msgstr "Drücken/Ziehen"
 msgid "Push/Pull"
 msgstr "Drücken/Ziehen"
 
+#: src/tools/PushPullTool.ts
+msgid "Push/Pull already finished. Click to start again."
+msgstr "Drücken/Ziehen ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
 #: src/tools/pushPullBlendErrors.ts
 msgid "Push/Pull can't resize this fillet shape. Change it with the Fillet tool."
 msgstr "Drücken/Ziehen kann diese Abrundungsform nicht ändern. Ändern Sie sie mit dem Abrunden-Werkzeug."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Push/Pull has no value to type right now."
+msgstr "Bei Drücken/Ziehen lässt sich gerade kein Wert eingeben."
 
 #: src/kernelErrors.ts
 msgid "Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first."
@@ -8845,6 +9001,14 @@ msgstr "Rechteck"
 msgctxt "drawn shape"
 msgid "Rectangle"
 msgstr "Rechteck"
+
+#: src/tools/RectangleTool.ts
+msgid "Rectangle already finished. Click to start again."
+msgstr "Rechteck ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Rectangle has no value to type right now."
+msgstr "Bei Rechteck lässt sich gerade kein Wert eingeben."
 
 #. Color of the X axis in a status-bar hint, lowercase
 #: src/tools/moveInput.ts
@@ -9343,6 +9507,14 @@ msgstr "Überprüfen …"
 msgid "Revolve"
 msgstr "Rotationskörper"
 
+#: src/tools/RevolveTool.ts
+msgid "Revolve already finished. Click to start again."
+msgstr "Rotationskörper ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Revolve has no value to type right now."
+msgstr "Bei Rotationskörper lässt sich gerade kein Wert eingeben."
+
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/print/printJob.ts
@@ -9374,6 +9546,14 @@ msgstr "Drehen"
 msgctxt "undo verb"
 msgid "Rotate"
 msgstr "Drehen"
+
+#: src/tools/RotateTool.ts
+msgid "Rotate already finished. Click to start again."
+msgstr "Drehen ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Rotate has no value to type right now."
+msgstr "Bei Drehen lässt sich gerade kein Wert eingeben."
 
 #: src/tools/RotateTool.ts
 msgid "rotate instead"
@@ -9675,6 +9855,10 @@ msgctxt "undo verb"
 msgid "Scale"
 msgstr "Skalieren"
 
+#: src/tools/ScaleTool.ts
+msgid "Scale already finished. Click to start again."
+msgstr "Skalieren ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
 #: src/panels/PrintDialog.tsx
 msgid "Scale bar"
 msgstr "Maßstabsleiste"
@@ -9682,6 +9866,10 @@ msgstr "Maßstabsleiste"
 #: src/panels/RescaleConfirmDialog.tsx
 msgid "Scale factor: {factorText}"
 msgstr "Skalierungsfaktor: {factorText}"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Scale has no value to type right now."
+msgstr "Bei Skalieren lässt sich gerade kein Wert eingeben."
 
 #: src/print/usePrintController.ts
 msgid "Scale must be between 1:1000 and 20:1."
@@ -9836,6 +10024,10 @@ msgstr "Schnittebene"
 msgid "Section Plane"
 msgstr "Schnittebene"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Section Plane has no value to type right now."
+msgstr "Bei Schnittebene lässt sich gerade kein Wert eingeben."
+
 #: src/palette/registry.ts
 msgid "See replies and the status of bug reports you sent from this computer."
 msgstr "Antworten und Status der Fehlerberichte ansehen, die Sie von diesem Computer gesendet haben."
@@ -9940,6 +10132,10 @@ msgstr "alles auswählen"
 #: src/palette/registry.ts
 msgid "Select everything that is not selected, and deselect what is."
 msgstr "Alles auswählen, was nicht ausgewählt ist, und die Auswahl des Ausgewählten aufheben."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Select has no value to type right now."
+msgstr "Bei Auswählen lässt sich gerade kein Wert eingeben."
 
 #: src/App.tsx
 msgid "Select it and reveal it in the Outliner."
@@ -10128,6 +10324,10 @@ msgstr "Gemeinsam für jede Instanz dieser Komponente"
 #: src/tools/toolRegistry.ts
 msgid "Shell"
 msgstr "Schale"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Shell has no value to type right now."
+msgstr "Bei Schale lässt sich gerade kein Wert eingeben."
 
 #: src/panels/MenuBar.tsx
 #: src/shop/DocumentMenu.tsx
@@ -10423,6 +10623,10 @@ msgstr "Schneiden"
 msgctxt "tool"
 msgid "Slice"
 msgstr "Schneiden"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Slice has no value to type right now."
+msgstr "Bei Schneiden lässt sich gerade kein Wert eingeben."
 
 #: src/palette/registry.ts
 msgid "slicer"
@@ -10820,6 +11024,14 @@ msgstr "Maßband"
 msgid "Tape Measure"
 msgstr "Maßband"
 
+#: src/tools/TapeMeasureTool.ts
+msgid "Tape Measure already finished. Click to start again."
+msgstr "Maßband ist bereits abgeschlossen. Klicken Sie, um neu zu beginnen."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Tape Measure has no value to type right now."
+msgstr "Bei Maßband lässt sich gerade kein Wert eingeben."
+
 #: src/palette/curveEntries.ts
 msgid "taper"
 msgstr "verjüngen"
@@ -10830,6 +11042,10 @@ msgstr "verjüngen"
 #: src/panels/toolsMenuModel.ts
 msgid "Taper"
 msgstr "Verjüngen"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Taper has no value to type right now."
+msgstr "Bei Verjüngen lässt sich gerade kein Wert eingeben."
 
 #: src/palette/registry.ts
 msgid "template"
@@ -10868,6 +11084,10 @@ msgstr "Text"
 msgctxt "tool"
 msgid "Text"
 msgstr "Text"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Text has no value to type right now."
+msgstr "Bei Text lässt sich gerade kein Wert eingeben."
 
 #: src/library/libraryModel.ts
 msgid "texture"
@@ -11264,6 +11484,11 @@ msgstr "Die geschlossene Form wurde mit dem Volumenkörper verbunden, auf den si
 #: src/App.tsx
 msgid "The command looks for hew-cli where Hew installs by default, for the current user only. If it isn't there, see {guide}"
 msgstr "Der Befehl sucht hew-cli dort, wo Hew standardmäßig installiert wird, und zwar nur für den aktuellen Benutzer. Falls es sich nicht dort befindet, siehe {guide}"
+
+#: src/tools/MoveTool.ts
+#: src/tools/RotateTool.ts
+msgid "The copies are already placed. Click to start again."
+msgstr "Die Kopien sind bereits platziert. Klicken Sie, um neu zu beginnen."
 
 #: src/io/docFormat.ts
 msgid "The current SketchUp file format."
@@ -12275,6 +12500,10 @@ msgstr "Dieses System kann Berichte nicht komprimieren und daher nicht senden. S
 msgid "This throws away everything you changed since the last save."
 msgstr "Dadurch wird alles verworfen, was Sie seit dem letzten Speichern geändert haben."
 
+#: src/viewport/typedValueUnused.ts
+msgid "This tool has no value to type right now."
+msgstr "Bei diesem Werkzeug lässt sich gerade kein Wert eingeben."
+
 #: src/App.tsx
 msgid "This window is editing a Library item. Switch to a model window to insert it."
 msgstr ""
@@ -12553,6 +12782,10 @@ msgstr "Einen Volumenkörper um seine Länge verdrehen: auf ein Ende seines Begr
 msgid "Twist and end scale need an open path."
 msgstr "Verdrehung und Endmaßstab brauchen einen offenen Pfad."
 
+#: src/viewport/typedValueUnused.ts
+msgid "Twist has no value to type right now."
+msgstr "Bei Verdrehen lässt sich gerade kein Wert eingeben."
+
 #: src/tools/FollowMeTool.ts
 msgid "Twist set to {noteTwist}."
 msgstr "Verdrehung auf {noteTwist} gesetzt."
@@ -12590,6 +12823,11 @@ msgstr "Geben Sie 3x für 3 Kopien ein oder 3/ zum Teilen des Winkels – Enter 
 #: src/tools/TapeMeasureTool.ts
 msgid "Type a distance and press Enter to resize the model to it — or click a point to measure from."
 msgstr "Geben Sie einen Abstand ein und drücken Sie Enter, um das Modell darauf zu skalieren – oder klicken Sie auf einen Startpunkt für die Messung."
+
+#: src/tools/OffsetTool.ts
+#: src/tools/PushPullTool.ts
+msgid "Type a distance other than 0."
+msgstr "Geben Sie einen Abstand ungleich 0 ein."
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Type a length greater than zero to resize the model."
@@ -13100,6 +13338,14 @@ msgstr "W S vor/zurück · A D seitwärts · E Q hoch/runter · Mausrad Tempo ·
 #: src/panels/MaterialPalette.tsx
 msgid "W:"
 msgstr "B:"
+
+#: src/panels/busyReason.ts
+msgid "Waiting for {name} to finish"
+msgstr "Warten, bis {name} fertig ist"
+
+#: src/panels/busyReason.ts
+msgid "Waiting for a plugin to finish"
+msgstr "Warten, bis ein Plugin fertig ist"
 
 #: src/i18n/nativeMenu.ts
 msgid "Walk"

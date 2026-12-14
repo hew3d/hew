@@ -27,7 +27,7 @@
  */
 
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import { sameRay, screenConstantWorldHalfFromWorldPerPixel } from '../viewport/math'
@@ -54,7 +54,6 @@ import {
 
 export type OnLoftCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 const GHOST_COLOR = 0xee8800
 const GRIP_SCREEN_PX = 10

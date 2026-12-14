@@ -1888,6 +1888,78 @@ fn menu_push_facts(
 #[path = "menu_push_tests.rs"]
 mod menu_push_tests;
 
+/// What `sync_menu_state` drives on a native menu entry. A trait so the
+/// mapping from the pushed maps to the entries is testable without a
+/// running shell.
+trait MenuSwitch {
+    fn switch_enabled(&self, value: bool);
+}
+
+/// An entry that also carries a check mark.
+trait CheckSwitch: MenuSwitch {
+    fn switch_checked(&self, value: bool);
+}
+
+impl MenuSwitch for MenuItem<tauri::Wry> {
+    fn switch_enabled(&self, value: bool) {
+        let _ = self.set_enabled(value);
+    }
+}
+
+impl MenuSwitch for CheckMenuItem<tauri::Wry> {
+    fn switch_enabled(&self, value: bool) {
+        let _ = self.set_enabled(value);
+    }
+}
+
+impl CheckSwitch for CheckMenuItem<tauri::Wry> {
+    fn switch_checked(&self, value: bool) {
+        let _ = self.set_checked(value);
+    }
+}
+
+impl MenuSwitch for tauri::menu::Submenu<tauri::Wry> {
+    fn switch_enabled(&self, value: bool) {
+        let _ = self.set_enabled(value);
+    }
+}
+
+/// Apply the pushed check marks to the check items (an id with no check
+/// item is ignored).
+fn apply_checked<C: CheckSwitch>(checks: &HashMap<String, C>, checked: &HashMap<String, bool>) {
+    for (id, value) in checked {
+        if let Some(item) = checks.get(id) {
+            item.switch_checked(*value);
+        }
+    }
+}
+
+/// Apply the pushed enabled states: the Open Recent submenu by its
+/// reserved id, then a check item, then a plain item; an id in none of
+/// them is ignored.
+fn apply_enabled<C: MenuSwitch, I: MenuSwitch, S: MenuSwitch>(
+    checks: &HashMap<String, C>,
+    items: &HashMap<String, I>,
+    recent: Option<&S>,
+    enabled: &HashMap<String, bool>,
+) {
+    for (id, value) in enabled {
+        if id == "submenu:open-recent" {
+            if let Some(submenu) = recent {
+                submenu.switch_enabled(*value);
+            }
+        } else if let Some(item) = checks.get(id) {
+            item.switch_enabled(*value);
+        } else if let Some(item) = items.get(id) {
+            item.switch_enabled(*value);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "menu_state_tests.rs"]
+mod menu_state_tests;
+
 /// Reflect webview state into the native menu bar: `checked` drives check
 /// marks (active tool radio group, Axes/Guides, open panes); `enabled` gates
 /// selection-dependent items (Group, Explode, …). Unknown ids are ignored so
@@ -1927,18 +1999,17 @@ fn sync_menu_state(
     }
     let state = app.state::<Mutex<MenuHandles>>();
     let guard = state.lock().map_err(|e| e.to_string())?;
-    for (id, value) in &checked {
-        if let Some(item) = guard.checks.get(id) {
-            let _ = item.set_checked(*value);
-        }
-    }
-    for (id, value) in &enabled {
-        if let Some(item) = guard.checks.get(id) {
-            let _ = item.set_enabled(*value);
-        } else if let Some(item) = guard.items.get(id) {
-            let _ = item.set_enabled(*value);
-        }
-    }
+    apply_checked(&guard.checks, &checked);
+    // A submenu is in neither handle map: Open Recent is held by
+    // `RecentState` so its entries can be rebuilt in place.
+    let recent = app.state::<Mutex<RecentState>>();
+    let recent = recent.lock().ok();
+    apply_enabled(
+        &guard.checks,
+        &guard.items,
+        recent.as_ref().map(|r| &r.submenu),
+        &enabled,
+    );
     for (id, value) in &text {
         if let Some(item) = guard.items.get(id) {
             let _ = item.set_text(value);
@@ -4231,12 +4302,22 @@ fn main() {
             // ----------------------------------------------------------------
             // File menu
             // ----------------------------------------------------------------
-            let file_new = MenuItemBuilder::with_id("file-new", lbl!("file-new"))
-                .accelerator("CmdOrCtrl+N")
-                .build(handle)?;
-            let file_open = MenuItemBuilder::with_id("file-open", lbl!("file-open"))
-                .accelerator("CmdOrCtrl+O")
-                .build(handle)?;
+            let file_new = gated_item(
+                handle,
+                &mut gated,
+                "file-new",
+                lbl!("file-new"),
+                Some("CmdOrCtrl+N"),
+                Some("CmdOrCtrl+N"),
+            )?;
+            let file_open = gated_item(
+                handle,
+                &mut gated,
+                "file-open",
+                lbl!("file-open"),
+                Some("CmdOrCtrl+O"),
+                Some("CmdOrCtrl+O"),
+            )?;
             // Registered as a GATED item: Import refuses while an explode
             // session is open (ExplodeSessionScope), and the frontend's
             // sync_menu_state push disables the native item to match the
@@ -4263,11 +4344,22 @@ fn main() {
             // STL — chosen there); there used to be a second "Export STL…"
             // item here, but the design calls for format choice handled in-dialog like
             // every other app.
-            let file_export =
-                MenuItemBuilder::with_id("file-export", lbl!("file-export")).build(handle)?;
-            let file_print = MenuItemBuilder::with_id("file-print", lbl!("file-print"))
-                .accelerator("CmdOrCtrl+P")
-                .build(handle)?;
+            let file_export = gated_item(
+                handle,
+                &mut gated,
+                "file-export",
+                lbl!("file-export"),
+                None,
+                None,
+            )?;
+            let file_print = gated_item(
+                handle,
+                &mut gated,
+                "file-print",
+                lbl!("file-print"),
+                Some("CmdOrCtrl+P"),
+                Some("CmdOrCtrl+P"),
+            )?;
             // "Open on Phone…" (qr.rs, workers/share-relay/README.md):
             // encrypts the document and uploads it to a cloud dead-drop,
             // showing a QR the phone scans to fetch and decrypt it. Always
@@ -4276,15 +4368,30 @@ fn main() {
             // empty document with a toast instead (the web MenuBar's
             // `openOnPhoneDisabled` gating, App.tsx's "open-on-phone"
             // action).
-            let file_open_on_phone =
-                MenuItemBuilder::with_id("file-open-on-phone", lbl!("file-open-on-phone"))
-                    .build(handle)?;
-            let file_save = MenuItemBuilder::with_id("file-save", lbl!("file-save"))
-                .accelerator("CmdOrCtrl+S")
-                .build(handle)?;
-            let file_save_as = MenuItemBuilder::with_id("file-save-as", lbl!("file-save-as"))
-                .accelerator("Shift+CmdOrCtrl+S")
-                .build(handle)?;
+            let file_open_on_phone = gated_item(
+                handle,
+                &mut gated,
+                "file-open-on-phone",
+                lbl!("file-open-on-phone"),
+                None,
+                None,
+            )?;
+            let file_save = gated_item(
+                handle,
+                &mut gated,
+                "file-save",
+                lbl!("file-save"),
+                Some("CmdOrCtrl+S"),
+                Some("CmdOrCtrl+S"),
+            )?;
+            let file_save_as = gated_item(
+                handle,
+                &mut gated,
+                "file-save-as",
+                lbl!("file-save-as"),
+                Some("Shift+CmdOrCtrl+S"),
+                Some("Shift+CmdOrCtrl+S"),
+            )?;
             // Throws away every change since the last save after one
             // confirmation (App.tsx's "revert-to-saved"). A GATED item: the
             // frontend's sync_menu_state push enables it only while the
@@ -4305,21 +4412,36 @@ fn main() {
             // MenuBar's `disabled` prop); the frontend no-ops with a toast on
             // a platform without a library backend, same posture as every
             // other native item that has no web-gated counterpart.
-            let file_save_to_library =
-                MenuItemBuilder::with_id("file-save-to-library", lbl!("file-save-to-library"))
-                    .build(handle)?;
+            let file_save_to_library = gated_item(
+                handle,
+                &mut gated,
+                "file-save-to-library",
+                lbl!("file-save-to-library"),
+                None,
+                None,
+            )?;
             // Deletes every unused palette material and component
             // definition as one undoable step (v1.1 assets lane). No
             // accelerator — a housekeeping action, not a frequent one. The
             // frontend confirms with a preview modal before committing; the
             // native item just opens that same flow (App.tsx's
             // "purge-unused" action).
-            let file_purge_unused =
-                MenuItemBuilder::with_id("file-purge-unused", lbl!("file-purge-unused"))
-                    .build(handle)?;
-            let file_close = MenuItemBuilder::with_id("file-close", lbl!("file-close"))
-                .accelerator("CmdOrCtrl+W")
-                .build(handle)?;
+            let file_purge_unused = gated_item(
+                handle,
+                &mut gated,
+                "file-purge-unused",
+                lbl!("file-purge-unused"),
+                None,
+                None,
+            )?;
+            let file_close = gated_item(
+                handle,
+                &mut gated,
+                "file-close",
+                lbl!("file-close"),
+                Some("CmdOrCtrl+W"),
+                Some("CmdOrCtrl+W"),
+            )?;
 
             // HIG File order (TextEdit/Pages shape): the document block
             // (New/Open/Open Recent), then Close + the save block, then
@@ -4452,27 +4574,40 @@ fn main() {
                 None,
                 None,
             )?;
-            let edit_select_all = accel(
-                MenuItemBuilder::with_id("edit-select-all", lbl!("edit-select-all")),
-                Some("CmdOrCtrl+A"),
-                None,
-            )
-            .build(handle)?;
-            let edit_select_none = accel(
-                MenuItemBuilder::with_id("edit-select-none", lbl!("edit-select-none")),
+            let edit_select_all = edit_item(
+                handle,
+                &mut gated,
+                "edit-select-all",
+                lbl!("edit-select-all"),
+                "CmdOrCtrl+A",
+            )?;
+            let edit_select_none = gated_item(
+                handle,
+                &mut gated,
+                "edit-select-none",
+                lbl!("edit-select-none"),
                 Some("Shift+CmdOrCtrl+A"),
                 None,
-            )
-            .build(handle)?;
+            )?;
             // No accelerator on any platform: SketchUp's own Shift+Cmd+I /
             // Ctrl+Shift+I is already claimed by Hew's Outliner toggle, so
             // Invert Selection is menu- and palette-only.
-            let edit_invert_selection =
-                MenuItemBuilder::with_id("edit-invert-selection", lbl!("edit-invert-selection"))
-                    .build(handle)?;
-            let edit_delete_guides =
-                MenuItemBuilder::with_id("edit-delete-guides", lbl!("edit-delete-guides"))
-                    .build(handle)?;
+            let edit_invert_selection = gated_item(
+                handle,
+                &mut gated,
+                "edit-invert-selection",
+                lbl!("edit-invert-selection"),
+                None,
+                None,
+            )?;
+            let edit_delete_guides = gated_item(
+                handle,
+                &mut gated,
+                "edit-delete-guides",
+                lbl!("edit-delete-guides"),
+                None,
+                None,
+            )?;
 
             // Object commands (previously buttons inside the Outliner panel —
             // they belong in the menu bar, enabled per selection via
@@ -4714,14 +4849,24 @@ fn main() {
             // ----------------------------------------------------------------
             // Make Solid… — always enabled (it works on the selection, or the whole
             // model when nothing is selected), so a plain item rather than `gated_item`.
-            let object_make_solid =
-                MenuItemBuilder::with_id("object-make-solid", lbl!("object-make-solid"))
-                    .build(handle)?;
+            let object_make_solid = gated_item(
+                handle,
+                &mut gated,
+                "object-make-solid",
+                lbl!("object-make-solid"),
+                None,
+                None,
+            )?;
             // Model Health… opens the floating window (docs/design/import-health.md),
             // or brings it forward; also always enabled, so a plain item.
-            let object_model_health =
-                MenuItemBuilder::with_id("object-model-health", lbl!("object-model-health"))
-                    .build(handle)?;
+            let object_model_health = gated_item(
+                handle,
+                &mut gated,
+                "object-model-health",
+                lbl!("object-model-health"),
+                None,
+                None,
+            )?;
             // Smooth ▸ Off / 1 / 2 / 3 (check items reflecting the selection's
             // level) / Bake Smooth, and Soften Edges… — selection-gated like
             // the booleans (docs/design/true-curves-ui-organization.md
@@ -4856,9 +5001,14 @@ fn main() {
             // Grid/Guides above, so it's built with `MenuItemBuilder`
             // directly (same shape as "edit-delete-guides" below) rather
             // than `check_item`.
-            let view_reset_axes =
-                MenuItemBuilder::with_id("view-reset-axes", lbl!("view-reset-axes"))
-                    .build(handle)?;
+            let view_reset_axes = gated_item(
+                handle,
+                &mut gated,
+                "view-reset-axes",
+                lbl!("view-reset-axes"),
+                None,
+                None,
+            )?;
             let view_grid = check_item(
                 handle,
                 &mut checks,
@@ -4926,12 +5076,14 @@ fn main() {
             // keeps that job; the palette isn't a tool and has no claim on the
             // SketchUp key scheme. (Ctrl+K still opens the palette off-macOS
             // as an unadvertised alias — the JS handler keeps it.)
-            let view_palette = accel(
-                MenuItemBuilder::with_id("view-palette", lbl!("view-palette")),
+            let view_palette = gated_item(
+                handle,
+                &mut gated,
+                "view-palette",
+                lbl!("view-palette"),
                 Some("CmdOrCtrl+/"),
                 Some("CmdOrCtrl+/"),
-            )
-            .build(handle)?;
+            )?;
 
             // The window's chrome — the tool rail's icons-only mode, the
             // whole right-hand tray, and the contextual dock — ahead of the
@@ -5040,8 +5192,14 @@ fn main() {
             // platform (no CmdOrCtrl, so it isn't gated behind
             // `nativeMenuOwnsModCombos`) — a native accelerator here would
             // double-fire alongside it on macOS.
-            let scenes_add =
-                MenuItemBuilder::with_id("scenes-add", lbl!("scenes-add")).build(handle)?;
+            let scenes_add = gated_item(
+                handle,
+                &mut gated,
+                "scenes-add",
+                lbl!("scenes-add"),
+                None,
+                None,
+            )?;
             let scenes_update = gated_item(
                 handle,
                 &mut gated,
@@ -5342,8 +5500,14 @@ fn main() {
                 None,
                 Some("Shift+F"),
             )?;
-            let tool_chamfer =
-                MenuItemBuilder::with_id("tool-chamfer", lbl!("tool-chamfer")).build(handle)?;
+            let tool_chamfer = gated_item(
+                handle,
+                &mut gated,
+                "tool-chamfer",
+                lbl!("tool-chamfer"),
+                None,
+                None,
+            )?;
             let tool_path_array = check_item(
                 handle,
                 &mut checks,
@@ -5570,12 +5734,22 @@ fn main() {
             // after the drag, so a persistent checkmark would be misleading
             // (matches the web `MenuBar`'s plain `MenuItem` for the same
             // entry).
-            let cam_zoom_window =
-                MenuItemBuilder::with_id("cam-zoom-window", lbl!("cam-zoom-window"))
-                    .build(handle)?;
-            let cam_zoom_extents =
-                MenuItemBuilder::with_id("cam-zoom-extents", lbl!("cam-zoom-extents"))
-                    .build(handle)?;
+            let cam_zoom_window = gated_item(
+                handle,
+                &mut gated,
+                "cam-zoom-window",
+                lbl!("cam-zoom-window"),
+                None,
+                None,
+            )?;
+            let cam_zoom_extents = gated_item(
+                handle,
+                &mut gated,
+                "cam-zoom-extents",
+                lbl!("cam-zoom-extents"),
+                None,
+                None,
+            )?;
             // No standalone fov-entry menu item (camera-playtest2.md §2 —
             // Kurt's playtest call): the lens is reachable only through
             // Zoom (typed-degree/mm entry, or Shift-drag/wheel — design
@@ -5592,22 +5766,70 @@ fn main() {
             )?;
 
             // Standard Views — axis-aligned + isometric framings.
-            let view_top =
-                MenuItemBuilder::with_id("cam-view-top", lbl!("cam-view-top")).build(handle)?;
-            let view_bottom = MenuItemBuilder::with_id("cam-view-bottom", lbl!("cam-view-bottom"))
-                .build(handle)?;
-            let view_front =
-                MenuItemBuilder::with_id("cam-view-front", lbl!("cam-view-front")).build(handle)?;
-            let view_back =
-                MenuItemBuilder::with_id("cam-view-back", lbl!("cam-view-back")).build(handle)?;
-            let view_left =
-                MenuItemBuilder::with_id("cam-view-left", lbl!("cam-view-left")).build(handle)?;
-            let view_right =
-                MenuItemBuilder::with_id("cam-view-right", lbl!("cam-view-right")).build(handle)?;
-            let view_iso =
-                MenuItemBuilder::with_id("cam-view-iso", lbl!("cam-view-iso")).build(handle)?;
-            let view_home =
-                MenuItemBuilder::with_id("cam-view-home", lbl!("cam-view-home")).build(handle)?;
+            let view_top = gated_item(
+                handle,
+                &mut gated,
+                "cam-view-top",
+                lbl!("cam-view-top"),
+                None,
+                None,
+            )?;
+            let view_bottom = gated_item(
+                handle,
+                &mut gated,
+                "cam-view-bottom",
+                lbl!("cam-view-bottom"),
+                None,
+                None,
+            )?;
+            let view_front = gated_item(
+                handle,
+                &mut gated,
+                "cam-view-front",
+                lbl!("cam-view-front"),
+                None,
+                None,
+            )?;
+            let view_back = gated_item(
+                handle,
+                &mut gated,
+                "cam-view-back",
+                lbl!("cam-view-back"),
+                None,
+                None,
+            )?;
+            let view_left = gated_item(
+                handle,
+                &mut gated,
+                "cam-view-left",
+                lbl!("cam-view-left"),
+                None,
+                None,
+            )?;
+            let view_right = gated_item(
+                handle,
+                &mut gated,
+                "cam-view-right",
+                lbl!("cam-view-right"),
+                None,
+                None,
+            )?;
+            let view_iso = gated_item(
+                handle,
+                &mut gated,
+                "cam-view-iso",
+                lbl!("cam-view-iso"),
+                None,
+                None,
+            )?;
+            let view_home = gated_item(
+                handle,
+                &mut gated,
+                "cam-view-home",
+                lbl!("cam-view-home"),
+                None,
+                None,
+            )?;
             let standard_views = SubmenuBuilder::with_id(
                 handle,
                 "submenu:standard-views",
@@ -5699,21 +5921,39 @@ fn main() {
                 None,
                 None,
             )?;
-            let help_report_bug =
-                MenuItemBuilder::with_id("help-report-bug", lbl!("help-report-bug"))
-                    .build(handle)?;
+            let help_report_bug = gated_item(
+                handle,
+                &mut gated,
+                "help-report-bug",
+                lbl!("help-report-bug"),
+                None,
+                None,
+            )?;
             // Opens the online user guide in the default browser — dispatched
             // to the frontend ("open-guide"), which routes through the opener
             // plugin (the WelcomeScreen's guide-link pattern).
-            let help_guide =
-                MenuItemBuilder::with_id("help-guide", lbl!("help-guide")).build(handle)?;
+            let help_guide = gated_item(
+                handle,
+                &mut gated,
+                "help-guide",
+                lbl!("help-guide"),
+                None,
+                None,
+            )?;
             // Follow a bug report: opens the Sent Reports list. Relabeled
             // "Sent Reports (n new)…" from follow.rs when replies are unread.
-            let help_sent_reports = MenuItemBuilder::with_id(
+            let help_sent_reports = gated_item(
+                handle,
+                &mut gated,
                 follow::MENU_ID,
-                follow::menu_text_with(lbl!("help-sent-reports"), lbl!("help-sent-reports-new"), 0),
-            )
-            .build(handle)?;
+                &follow::menu_text_with(
+                    lbl!("help-sent-reports"),
+                    lbl!("help-sent-reports-new"),
+                    0,
+                ),
+                None,
+                None,
+            )?;
 
             let help_menu = SubmenuBuilder::with_id(handle, "submenu:help", lbl!("submenu:help"))
                 .item(&help_guide)

@@ -13,6 +13,8 @@ import { useLingui } from '@lingui/react/macro'
 import { isBuiltInItem, materialSubline } from '../../library/libraryModel'
 import type { LibraryItem } from '../../library/types'
 import type { MarkedState } from '../../library/libraryUpdates'
+import { pulseBusy } from '../../api/busyState'
+import { useBusyReason } from '../busyReason'
 import { LibraryMark } from '../LibraryMark'
 import { SourceMark } from '../SourceMark'
 import { CubeGlyph, WarningGlyph } from './icons'
@@ -68,6 +70,7 @@ export function LibraryTile({
   onOpenMenu,
 }: LibraryTileProps) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const displayName = item.displayName
   const failure = item.error
   const isMaterial = item.category === 'material'
@@ -84,6 +87,10 @@ export function LibraryTile({
       data-filename={item.file.fileName}
       onClick={onSelect}
       onDoubleClick={() => {
+        if (busyReason !== undefined) {
+          pulseBusy()
+          return
+        }
         if (!item.error) onActivateDefault()
       }}
       onContextMenu={(e) => {
@@ -128,6 +135,8 @@ export function LibraryTile({
           <button
             type="button"
             className="hwlib__tile-action-btn"
+            disabled={busyReason !== undefined}
+            title={busyReason}
             onClick={(e) => {
               e.stopPropagation()
               onActivateDefault()

@@ -6,7 +6,7 @@
  * VCB entry, retype, and Esc. Mirrors the fake-WasmScene pattern used by
  * PushPullTool.test.ts.
  */
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import * as THREE from 'three'
 import { OffsetTool } from './OffsetTool'
 import type { Snap } from './types'
@@ -21,6 +21,7 @@ import { isSessionGhost } from './transformPreview'
 import { PREVIEW_DETACHED_FALLBACK, PREVIEW_DRAW_JOINED_FALLBACK } from './previewTint'
 import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import { describeEndedWindow, draftHistoryScene } from '../test/endedWindowSuite'
 
 /** Ray straight down at (x, y). */
 function rayAt(x: number, y: number): Ray {
@@ -872,15 +873,19 @@ describe('OffsetTool — retype the distance after the commit', () => {
     expect(onFaceImprint).toHaveBeenCalledTimes(2)
   })
 
-  it('a zero typed distance is refused with the usual toast; a new pick closes the window', () => {
+  it('a zero typed distance is blocked, not toasted (lost-actions D43); a new pick closes the window', () => {
     const scene = makeRetypeScene({ regionPick: makeRegionPick(9n, 7n) })
-    const { tool, onToast } = makeTool(scene)
+    const { tool, onToast, onMeasurement } = makeTool(scene)
     tool.onPointerDown(null, rayAt(1, 1))
     tool.onPointerMove(null, rayAt(1, 0.5))
     tool.onPointerDown(null, rayAt(1, 0.5))
     typeIn(tool, '0')
     expect(scene.scene_undo).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledWith('Move more before committing the offset')
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({
+      code: 'TypedZeroDistance',
+      reason: 'Type a distance other than 0.',
+    })
     tool.onPointerDown(null, rayAt(1, 1)) // picks again → window closed
     expect(tool.capturingInput()).toBe(true)
   })
@@ -993,5 +998,190 @@ describe('OffsetTool — a locked thing refuses with the Unlock toast', () => {
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayAt(1, 1))
     expect(onToast).toHaveBeenCalledWith('Locked', 'LockedHint:object:3')
     expect(tool.capturingInput()).toBe(false)
+  })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Offset',
+  message: 'Offset already finished. Click to start again.',
+  retypeValue: '0.2',
+  bufferKey: 'm',
+  bufferText: '1m',
+  make: () => {
+    const h = draftHistoryScene(makeWasmScene({ regionPick: makeRegionPick(9n, 7n) }))
+    const { tool, onCommit, onToast, onMeasurement } = makeTool(h.scene)
+    tool.onPointerDown(null, rayAt(1, 1))
+    tool.onPointerMove(null, rayAt(1, 0.5))
+    tool.onPointerDown(null, rayAt(1, 0.5))
+    onMeasurement.mockClear()
+    return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => tool.onPointerDown(null, rayAt(1, 1)) }
+  },
+})
+
+// ---------------------------------------------------------------------------
+// lost-actions D43: a typed zero distance, in the idle retype window and in the
+// dragging stage, is shown blocked (at Enter, or after 500 ms with no key) and
+// never toasts. The "Move more before committing" toast stays for a drag that
+// is released without moving.
+describe('OffsetTool — typed zero (D43)', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  type Spy = ReturnType<typeof vi.fn>
+  const ZERO = { code: 'TypedZeroDistance', reason: 'Type a distance other than 0.' }
+  const press = (tool: OffsetTool, k: string) => tool.onKey(makeKeyEvent(k))
+  const typeKeys = (tool: OffsetTool, text: string) => { for (const ch of text) press(tool, ch) }
+  const shownText = (m: Spy): string | undefined => m.mock.calls.at(-1)?.[0]
+  const shownBlocked = (m: Spy) => m.mock.calls.at(-1)?.[1]?.blocked
+  const blockedCalls = (m: Spy) => m.mock.calls.filter((c) => c[1]?.blocked !== undefined)
+
+  /** An anchor pressed on a region, the drag in progress, nothing committed. */
+  function dragging() {
+    const h = draftHistoryScene(makeWasmScene({ regionPick: makeRegionPick(9n, 7n) }))
+    const made = makeTool(h.scene)
+    made.tool.onPointerDown(null, rayAt(1, 1))
+    made.onMeasurement.mockClear()
+    return { ...made, ...h, offsets: () => offsetCalls(h.scene).length }
+  }
+
+  /** A committed offset, the retype window open on it. */
+  function committed() {
+    const h = draftHistoryScene(makeWasmScene({ regionPick: makeRegionPick(9n, 7n) }))
+    const made = makeTool(h.scene)
+    made.tool.onPointerDown(null, rayAt(1, 1))
+    made.tool.onPointerMove(null, rayAt(1, 0.5))
+    made.tool.onPointerDown(null, rayAt(1, 0.5))
+    made.onMeasurement.mockClear()
+    return { ...made, ...h, offsets: () => offsetCalls(h.scene).length }
+  }
+
+  it('Enter on 0 during a drag blocks it, with no toast, and the drag goes on', () => {
+    const { tool, onMeasurement, onToast, offsets } = dragging()
+    press(tool, '0')
+    press(tool, 'Enter')
+    expect(shownText(onMeasurement)).toContain('0')
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.frozen).toBeFalsy()
+    expect(tool.capturingInput()).toBe(true)
+    expect(offsets()).toBe(0)
+    expect(onToast).not.toHaveBeenCalled()
+    press(tool, 'Enter') // D34: nothing more happens
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('goes blocked after 500 ms with no key, not before', () => {
+    const { tool, onMeasurement } = dragging()
+    press(tool, '0')
+    vi.advanceTimersByTime(499)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(shownText(onMeasurement)).toContain('0')
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+  })
+
+  it('every edit restarts the timer and clears the red', () => {
+    const { tool, onMeasurement } = dragging()
+    press(tool, '0')
+    vi.advanceTimersByTime(400)
+    press(tool, '0')
+    vi.advanceTimersByTime(499)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    press(tool, 'Backspace')
+    expect(shownText(onMeasurement)).toContain('0')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+  })
+
+  it('0 is a prefix of 0.5: finishing it applies it', () => {
+    const { tool, onMeasurement, onToast, offsets } = dragging()
+    press(tool, '0')
+    vi.advanceTimersByTime(500)
+    typeKeys(tool, '.5')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    vi.advanceTimersByTime(2000)
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    press(tool, 'Enter')
+    expect(offsets()).toBe(1)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('a value that is not zero never goes blocked', () => {
+    const { tool, onMeasurement } = dragging()
+    typeKeys(tool, '5')
+    vi.advanceTimersByTime(2000)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+  })
+
+  it.each([
+    ['Backspace to empty', (tool: OffsetTool) => press(tool, 'Backspace')],
+    ['Escape', (tool: OffsetTool) => press(tool, 'Escape')],
+    ['cancel (tool switch)', (tool: OffsetTool) => tool.cancel()],
+  ])('%s before the pause: nothing turns red later', (_name, act) => {
+    const { tool, onMeasurement } = dragging()
+    press(tool, '0')
+    act(tool)
+    expect(shownText(onMeasurement)).toBe('')
+    vi.advanceTimersByTime(2000)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+    expect(shownText(onMeasurement)).toBe('')
+  })
+
+  it('Escape during the drag cancels the gesture, blocked or not', () => {
+    const { tool, onMeasurement, offsets } = dragging()
+    press(tool, '0')
+    press(tool, 'Enter')
+    press(tool, 'Escape')
+    expect(tool.capturingInput()).toBe(false)
+    expect(shownText(onMeasurement)).toBe('')
+    expect(offsets()).toBe(0)
+  })
+
+  it('a click that lands on the boundary (a zero drag distance) still toasts "Move more"', () => {
+    const { tool, onToast, offsets } = dragging()
+    tool.onPointerMove(null, rayAt(2, 1))
+    tool.onPointerDown(null, rayAt(2, 1))
+    expect(onToast).toHaveBeenCalledWith('Move more before committing the offset')
+    expect(offsets()).toBe(0)
+  })
+
+  it('in the retype window: blocked at Enter, no toast, the window stays usable', () => {
+    const { tool, onMeasurement, onToast, scene, offsets } = committed()
+    press(tool, '0')
+    press(tool, 'Enter')
+    expect(shownText(onMeasurement)).toContain('0')
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    typeKeys(tool, '.2')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    press(tool, 'Enter')
+    expect(scene.scene_undo).toHaveBeenCalledTimes(1)
+    expect(offsets()).toBe(2)
+  })
+
+  it('in the retype window: blocked after the pause; Escape clears it', () => {
+    const { tool, onMeasurement } = committed()
+    press(tool, '0')
+    vi.advanceTimersByTime(499)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    press(tool, 'Escape')
+    expect(shownText(onMeasurement)).toBe('')
+    vi.advanceTimersByTime(2000)
+    expect(shownText(onMeasurement)).toBe('')
+  })
+
+  it('a window that ends takes the pending zero with it', () => {
+    const { tool, onMeasurement, foreignWrite } = committed()
+    press(tool, '0')
+    foreignWrite()
+    ;(tool as { onDocumentChanged?: () => void }).onDocumentChanged!()
+    vi.advanceTimersByTime(2000)
+    expect(shownText(onMeasurement)).toBe('')
+    expect(blockedCalls(onMeasurement)).toEqual([])
   })
 })

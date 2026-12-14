@@ -21,7 +21,8 @@
 import { i18n } from '@lingui/core'
 import type { MessageDescriptor } from '@lingui/core'
 import { msg, t } from '@lingui/core/macro'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { BlockedEntry } from '../tools/types'
 
 /** Bottom of the view die and its pips, from the viewport's top edge
  *  (ViewDie.tsx: 16 px inset + 76 px die + 6 px gap + 16 px pips). */
@@ -97,6 +98,13 @@ export interface MeasurementBoxProps {
    *  Defaults to false (every other tool). */
   frozen?: boolean
   /**
+   * A typed value that cannot be applied (lost-actions D32): the value shows
+   * in the error color, the reason on a line under it, the value is marked
+   * `aria-invalid` and described by the reason. The caret stays. Never set
+   * together with `frozen`.
+   */
+  blocked?: BlockedEntry
+  /**
    * Shop-mode playtest finding 4: the editor's top-right docking sits
    * directly under Shop Mode's own ⋯ menu button, hiding the readout behind
    * it in both orientations. `'shop'` (opt-in, default `'editor'` so the
@@ -162,12 +170,14 @@ export function MeasurementBox({
   value,
   label: labelOverride,
   frozen = false,
+  blocked,
   variant = 'editor',
   bottomOffsetPx = 0,
   orientation = 'portrait',
   position = 'bottom-right',
 }: MeasurementBoxProps) {
   const boxRef = useRef<HTMLDivElement>(null)
+  const reasonId = useId()
   const [lift, setLift] = useState(BOX_EDGE_PX)
   const bottomDocked = variant === 'editor' && position === 'bottom-right' && value !== ''
   // Re-measure against the contextual dock on every render, on resize, and
@@ -210,6 +220,12 @@ export function MeasurementBox({
   if (value === '') return null
   const toolLabel = VCB_LABEL[toolName]
   const label = labelOverride ?? (toolLabel !== undefined ? i18n._(toolLabel) : t`Value`)
+  const invalidProps =
+    blocked === undefined ? {} : { 'aria-invalid': true as const, 'aria-describedby': reasonId }
+  const reasonLine = (color: string, extra: React.CSSProperties = {}): React.ReactNode =>
+    blocked === undefined ? null : (
+      <span id={reasonId} role="status" style={{ flexBasis: '100%', fontSize: '11px', color, ...extra }}>{blocked.reason}</span>
+    )
 
   if (variant === 'shop') {
     const positionStyle: React.CSSProperties =
@@ -240,9 +256,10 @@ export function MeasurementBox({
             bottom: `calc(env(safe-area-inset-bottom, 0px) + ${bottomOffsetPx}px + 14px)`,
           }
     return (
-      <div style={{ ...shopChipChromeStyle, ...positionStyle }}>
+      <div style={{ ...shopChipChromeStyle, ...(blocked === undefined ? {} : { flexWrap: 'wrap' as const }), ...positionStyle }}>
         <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--shop-dock-text)', whiteSpace: 'nowrap' }}>{label}</span>
         <span
+          {...invalidProps}
           style={{
             fontFamily: 'var(--font-family-mono)',
             fontSize: 'var(--font-size-measurement, 14px)',
@@ -256,7 +273,7 @@ export function MeasurementBox({
             // (tokensContrast.test.ts's "dock-text-strong-on-dock" pair, one
             // ratio per theme) — the same pairing `topStripPillStyle` and
             // the isolate banner's label already use on this exact surface.
-            color: 'var(--shop-dock-text-strong)',
+            color: blocked === undefined ? 'var(--shop-dock-text-strong)' : 'var(--danger-base)',
             whiteSpace: 'nowrap',
           }}
         >
@@ -265,6 +282,7 @@ export function MeasurementBox({
             <span aria-hidden="true" className="hew-vcb-caret" style={{ color: 'var(--shop-accent)' }}>|</span>
           )}
         </span>
+        {reasonLine('var(--danger-base)')}
       </div>
     )
   }
@@ -280,6 +298,7 @@ export function MeasurementBox({
         display: 'flex',
         alignItems: 'center',
         gap: '8px',
+        flexWrap: blocked === undefined ? undefined : 'wrap',
         padding: '6px 12px',
         background: 'var(--surface-overlay)',
         border: '1px solid var(--border-strong)',
@@ -291,6 +310,7 @@ export function MeasurementBox({
     >
       <span style={{ fontSize: '11px', color: 'var(--text-faint)', whiteSpace: 'nowrap' }}>{label}</span>
       <span
+        {...invalidProps}
         // A dimension value is a number with a unit: `1200mm`, `3' 6"`,
         // `1:50`, or a list of them. It keeps its own left-to-right order
         // inside the mirrored interface — its minus sign stays on the digit
@@ -301,7 +321,7 @@ export function MeasurementBox({
           fontFamily: 'var(--font-family-mono)',
           fontSize: 'var(--font-size-measurement, 14px)',
           fontWeight: 600,
-          color: 'var(--text-primary)',
+          color: blocked === undefined ? 'var(--text-primary)' : 'var(--danger-base)',
           whiteSpace: 'nowrap',
         }}
       >
@@ -310,6 +330,7 @@ export function MeasurementBox({
           <span aria-hidden="true" className="hew-vcb-caret" style={{ color: 'var(--accent-base)' }}>|</span>
         )}
       </span>
+      {reasonLine('var(--danger-base)')}
     </div>
   )
 }

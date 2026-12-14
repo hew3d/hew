@@ -32,6 +32,7 @@ import { formatNumber } from '../i18n/format'
 import { formatLength } from '../settings/units'
 import { isComposingKey } from '../input/keyboard'
 import { useLengthDisplay } from '../settings/useLengthDisplay'
+import { useBusyReason } from './busyReason'
 
 interface RescaleConfirmDialogProps {
   /** The real, currently-measured distance between the two picked points. */
@@ -137,6 +138,7 @@ export function RescaleConfirmDialog({
 }: RescaleConfirmDialogProps) {
   useLengthDisplay()
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const scopeLabel = scope?.label ?? ''
   const heading = scope === null ? t`Resize the model?` : t`Resize ${scopeLabel}?`
   const ariaLabel = scope === null ? t`Resize the model` : t`Resize ${scopeLabel}`
@@ -192,7 +194,13 @@ export function RescaleConfirmDialog({
           <button style={CANCEL_BUTTON_STYLE} onClick={onCancel}>
             {t`Cancel`}
           </button>
-          <button style={CONFIRM_BUTTON_STYLE} onClick={onConfirm} autoFocus>
+          <button
+            style={CONFIRM_BUTTON_STYLE}
+            disabled={busyReason !== undefined}
+            title={busyReason}
+            onClick={onConfirm}
+            autoFocus
+          >
             {t`Resize`}
           </button>
         </div>

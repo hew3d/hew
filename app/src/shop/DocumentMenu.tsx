@@ -66,12 +66,15 @@ export interface DocumentMenuProps {
   arBusy: boolean
   onViewInAr: () => void
   onUseFullEditor: () => void
+  /** Set while a running command holds the document: every row that opens,
+   *  saves, prints, exports or reloads is disabled and gives this reason. */
+  blockedReason?: string
   /** Extra rows drawn after the menu's own, and the run for one of them. */
   extraRows?: ExtraItem[]
   onRunExtra?: (id: string) => void
 }
 
-export function DocumentMenu({ open, docName, orientation, onClose, onOpen, onOpenScanner, onOpenRecents, onSaveCopy, onPrint, showViewInAr, arBusy, onViewInAr, onUseFullEditor, extraRows = [], onRunExtra }: DocumentMenuProps) {
+export function DocumentMenu({ open, docName, orientation, onClose, onOpen, onOpenScanner, onOpenRecents, onSaveCopy, onPrint, showViewInAr, arBusy, onViewInAr, onUseFullEditor, blockedReason, extraRows = [], onRunExtra }: DocumentMenuProps) {
   const { t } = useLingui()
   const hasExtra = extraRows.length > 0
   return (
@@ -85,13 +88,13 @@ export function DocumentMenu({ open, docName, orientation, onClose, onOpen, onOp
         </span>
       </div>
 
-      <MenuItem icon={<UploadIcon size={19} />} label={t`Open…`} onClick={onOpen} />
-      <MenuItem icon={<QrIcon size={19} />} label={t`Open from desktop…`} onClick={onOpenScanner} />
-      <MenuItem icon={<ClockIcon size={19} />} label={t`Recent models…`} onClick={onOpenRecents} />
-      {docName !== null && <MenuItem icon={<SaveCopyIcon size={19} />} label={t`Save a copy (.hew)`} onClick={onSaveCopy} />}
-      {docName !== null && <MenuItem icon={<PrinterIcon size={19} />} label={t`Print…`} onClick={onPrint} />}
-      {showViewInAr && <MenuItem icon={<ArCubeIcon size={19} />} label={arBusy ? t`Preparing…` : t`View in AR…`} onClick={onViewInAr} />}
-      <MenuItem icon={<FullEditorIcon size={19} />} label={t`Use full editor`} onClick={onUseFullEditor} last={!hasExtra} />
+      <MenuItem blockedReason={blockedReason} icon={<UploadIcon size={19} />} label={t`Open…`} onClick={onOpen} />
+      <MenuItem blockedReason={blockedReason} icon={<QrIcon size={19} />} label={t`Open from desktop…`} onClick={onOpenScanner} />
+      <MenuItem blockedReason={blockedReason} icon={<ClockIcon size={19} />} label={t`Recent models…`} onClick={onOpenRecents} />
+      {docName !== null && <MenuItem blockedReason={blockedReason} icon={<SaveCopyIcon size={19} />} label={t`Save a copy (.hew)`} onClick={onSaveCopy} />}
+      {docName !== null && <MenuItem blockedReason={blockedReason} icon={<PrinterIcon size={19} />} label={t`Print…`} onClick={onPrint} />}
+      {showViewInAr && <MenuItem blockedReason={blockedReason} icon={<ArCubeIcon size={19} />} label={arBusy ? t`Preparing…` : t`View in AR…`} onClick={onViewInAr} />}
+      <MenuItem blockedReason={blockedReason} icon={<FullEditorIcon size={19} />} label={t`Use full editor`} onClick={onUseFullEditor} last={!hasExtra} />
       {extraRows.map((item, i) => (
         <ExtraMenuRow key={item.id} item={item} last={i === extraRows.length - 1} onRun={(id) => onRunExtra?.(id)} />
       ))}

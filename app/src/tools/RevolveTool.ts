@@ -27,7 +27,8 @@
  */
 
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import { t } from '@lingui/core/macro'
+import type { Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import { sameRay, type Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -42,7 +43,7 @@ import { isDraftRef, readPlaneUnits, regionRingEdges, resolveDraft } from './pla
 import { LineSlot } from './previewLines'
 import { buildMeshPreview } from './meshPreview'
 import { cueColors, pathHoverColors } from './FollowMeTool'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import {
   editShapeBuffer,
   isBareModifier,
@@ -72,7 +73,6 @@ import {
 
 export type OnRevolveCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 const AXIS_NOT_IN_PLANE = 'The axis has to lie in the plane of the shape. Move the axis onto that plane.'
 const GHOST_COLOR = 0xee8800
@@ -162,7 +162,7 @@ export class RevolveTool implements Tool {
     private readonly onMeasurementCb: OnMeasurement = () => { /* no-op */ },
     initialSelection: readonly NodeRef[] = [],
   ) {
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isShapeInputKey })
     this.profileLine = new LineSlot(preview, 996)
     this.hoverLine = new LineSlot(preview, 995)
     this.axisLine = new LineSlot(preview, 997)
@@ -270,25 +270,86 @@ export class RevolveTool implements Tool {
   }
 
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.typed !== ''
+    return this.capturingInput() || this.typed !== '' || this._endedText !== ''
   }
+
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the `ended` state (D39). */
+  private _endedText: string = ''
 
   capturesKey(key: string): boolean {
     if (this.stage.kind === 'angle') return key === 'Enter' || isShapeInputKey(key)
     if (this.stage.kind === 'axis') return false
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     return this.retype.isOpen && idleRetypeCapturesKey(key, this.typed, isShapeInputKey)
   }
 
+  /** Quietly close the retype window and clear its entry (a pointer press, a
+   *  tool switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
-    this.retype.close()
-    if (this.stage.kind === 'pick-profile' && this.typed !== '') {
+    this.retype.reset()
+    if (this.stage.kind === 'pick-profile' && (this.typed !== '' || this._endedText !== '')) {
+      this.typed = ''
+      this._endedText = ''
+      this.onMeasurementCb('')
+    }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'pick-profile') return
+    this.retype.end()
+    if (this.typed !== '') {
       this.typed = ''
       this.onMeasurementCb('')
     }
   }
 
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'pick-profile' || !this.retype.check()) return
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'pick-profile' || !this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Revolve already finished. Click to start again.` }
+    this.onMeasurementCb(shapeReadout(text, 'angle'), { blocked })
+  }
+
+  /** Found too late: the window is over and the typed text goes back into
+   *  the red buffer (D41). Nothing is applied or toasted. */
+  private _showEndedFrom(buf: string): void {
+    let shown: string | null = null
+    for (const ch of buf) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
   onHistoryChanged(): void {
-    this.retype.close()
+    // The host disarms the window before this call (Viewport's
+    // disarmActivePostCommitWindow): an ended window keeps its red buffer.
+    if (this.retype.status() !== 'ended') this.retype.close()
   }
 
   onDocumentReset(): void {
@@ -325,6 +386,7 @@ export class RevolveTool implements Tool {
     this.previewProblem = ''
     this.missNotified = false
     this.retype.close()
+    this._endedText = ''
     this._clearAll()
     this.onMeasurementCb('')
     clearPreview(this.preview)
@@ -410,7 +472,15 @@ export class RevolveTool implements Tool {
       this._angleKey(ev)
       return
     }
-    if (this.stage.kind === 'pick-profile') this._retypeKey(ev)
+    if (this.stage.kind === 'pick-profile') {
+      // ── Ended window: typed keys show blocked (D39) ──
+      this._checkRetype()
+      if (this.retype.status() === 'ended') {
+        if (this.retype.endedCaptures(ev.key)) this._showEnded(this.retype.endedKey(ev.key))
+        return
+      }
+      this._retypeKey(ev)
+    }
   }
 
   private _angleKey(ev: KeyboardEvent): void {
@@ -463,14 +533,14 @@ export class RevolveTool implements Tool {
           this.onToast(SEGMENTS_RANGE)
           return
         }
-        if (this._retypeApply({ segments: token.n })) {
+        if (this._retypeApply({ segments: token.n }, buf)) {
           this.note = `Segments set to ${token.n}.`
           this.noteRay = this.lastRay
         }
         return
       }
       const angle = parseAngleBuffer(buf)
-      if (angle !== null) this._retypeApply({ angle: angle.radians })
+      if (angle !== null) this._retypeApply({ angle: angle.radians }, buf)
       return
     }
     if (isShapeInputKey(ev.key)) {
@@ -822,7 +892,8 @@ export class RevolveTool implements Tool {
     this.previewProblem = ''
     this._clearAll()
     this.onMeasurementCb('')
-    if (typeof this.wasmScene.history_generation === 'function') this.retype.arm(spec)
+    // Arming is part of the commit, not a foreign write (D36).
+    if (typeof this.wasmScene.history_generation === 'function') this.retype.ownWrite(() => this.retype.arm(spec))
     this.onCommit(id)
   }
 
@@ -833,7 +904,7 @@ export class RevolveTool implements Tool {
   }
 
   /** Redoes the last revolve with `change`; true when the redo committed. */
-  private _retypeApply(change: { angle?: number; segments?: number }): boolean {
+  private _retypeApply(change: { angle?: number; segments?: number }, typedText: string): boolean {
     const spec0 = this.retype.spec
     if (spec0 === null) return false
     const next: RetypeSpec = {
@@ -857,7 +928,7 @@ export class RevolveTool implements Tool {
       () => next,
     )
     if (outcome === 'stale') {
-      this.onToast(retypeStaleMessage('revolve'))
+      this._showEndedFrom(typedText)
       return false
     }
     if (result.id !== null) this.onCommit(result.id)

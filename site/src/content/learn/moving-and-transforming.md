@@ -51,7 +51,7 @@ By default a copy is a **linked copy**: it shares its shape with the original, s
 
 Sketch shapes copy too, keeping their curve identity — a copied circle is a true circle, center snap and all. Copy a shape within its plane and the duplicate is redrawn the way hand drawing would be, so if it lands on other lines they split each other exactly as drawn lines would. That holds on a solid's face too: copy a shape across a face, or past its edge, and the copy splits into a part on the face and a part beyond. Copy a shape *off* its plane — lifting a ground profile straight up, say — and the copy arrives on a new sketch on the plane it landed on, with the original untouched (handy for [Follow Me](/learn/follow-me/): copy a profile up instead of moving the only one you have).
 
-**Retyping after the commit:** once the destination click lands, type a length and press `Enter` again — the move (or copy) you just made redoes at the new distance along the same direction, positive keeping it and negative flipping it — as many times as you like, until you click a new base point, press `Esc`, or switch tools. One `Undo` afterward removes the whole move, no matter how many times you retyped it.
+**Retyping after the commit:** once the destination click lands, type a length and press `Enter` again — the move (or copy) you just made redoes at the new distance along the same direction, positive keeping it and negative flipping it — as many times as you like, until you click a new base point, press `Esc`, switch tools, or make any other change to the model (an undo included). A length typed after that shows in red with "Move already finished. Click to start again." and is not applied; see [Typing exact values](/learn/drawing/#typing-exact-values). One `Undo` afterward removes the whole move, no matter how many times you retyped it.
 
 **Array copy:** right after a copy commits, type a multiplier and press `Enter`:
 
@@ -63,7 +63,7 @@ Sketch shapes copy too, keeping their curve identity — a copied circle is a tr
 
 The gesture stays live until you start something else, so if `5x` turns out wrong, type `8x` or `4/` instead and the array re-resolves. However many copies it made, the whole array is **one undo step**. An array follows the kind of copy it continues: after a linked copy, `5x` makes five linked copies; after an independent copy, five independent ones. Arrays work for drawn shapes too: a Move or Rotate copy of a shape takes `3x` and `3/`, on the ground or on a face, and the whole array is still one undo step.
 
-The retyped-distance window and the array window share one typed buffer: right after a copy commits, a plain length retypes the distance and `3x`/`3/` makes an array — either one applies to that same commit. Once you've typed an array, the gesture stays hot for another array spec (`8x` after `5x`, say), but the plain-distance retype closes; make a fresh copy to retype a distance again.
+The retyped-distance window and the array window share one typed buffer: right after a copy commits, a plain length retypes the distance and `3x`/`3/` makes an array — either one applies to that same commit. Once you've typed an array, the gesture stays hot for another array spec (`8x` after `5x`, say), but the plain-distance retype closes; make a fresh copy to retype a distance again. An undo or any other change to the model ends the array window too, and an array typed after that shows in red with "The copies are already placed. Click to start again."
 
 ## Rotate (`Q`)
 
@@ -77,7 +77,7 @@ Rotate puts a **protractor** — a round dial — under your cursor. The dial li
 
 The live angle snaps to 15° increments as you sweep. For any other angle, type degrees (e.g. `22.5`, negative allowed) and press `Enter`.
 
-Type degrees again right after the commit and Hew redoes the rotation about that same pivot and axis — positive keeps the direction you just rotated, negative flips it — repeatable until you click to start a new rotation, press `Esc`, or switch tools; one `Undo` removes the whole rotation. Rotate's copy toggle and its ×N/`÷N` array window work exactly like Move's (above), sharing the same typed buffer.
+Type degrees again right after the commit and Hew redoes the rotation about that same pivot and axis — positive keeps the direction you just rotated, negative flips it — repeatable until you click to start a new rotation, press `Esc`, switch tools, or make any other change to the model; one `Undo` removes the whole rotation. Degrees typed after that show in red with "Rotate already finished. Click to start again." Rotate's copy toggle and its ×N/`÷N` array window work exactly like Move's (above), sharing the same typed buffer.
 
 ## Scale (`S`)
 
@@ -97,7 +97,7 @@ By default the grip **opposite** the one you grabbed stays anchored — grab the
 
 **Exact values:** type a plain number (`0.5`, `2.54`) and press `Enter` for a factor on the driven axis or axes — a corner grip's one typed value drives all three. Type a length instead (`50mm`, `8"`) and Hew reads it as a **target dimension**: the driven axis scales to land at exactly that size, computed against the box's current extent. On an edge grip, type two of these separated by a comma (`2,3` or `24cm,24cm`) to set each axis in turn, lower axis first, and a list on a face or corner grip is refused with a short note saying how many values that grip takes.
 
-**Retyping after the commit:** once a grip-drag click commits, type another factor or dimension and press `Enter` — the scale redoes about the same pivot and the same driven axis or axes, measuring a typed dimension against the box's size *before* that first scale, so `50mm` means exactly what it would have meant mid-drag. Repeat as many times as you like, until you drag a different grip, press `Esc`, or switch tools; one `Undo` removes the whole scale.
+**Retyping after the commit:** once a grip-drag click commits, type another factor or dimension and press `Enter` — the scale redoes about the same pivot and the same driven axis or axes, measuring a typed dimension against the box's size *before* that first scale, so `50mm` means exactly what it would have meant mid-drag. Repeat as many times as you like, until you drag a different grip, press `Esc`, switch tools, or make any other change to the model; one `Undo` removes the whole scale. A value typed after that shows in red with "Scale already finished. Click to start again."
 
 Scaling a component instance scales that instance alone — the shared definition and every sibling instance are untouched, even for a non-uniform stretch.
 

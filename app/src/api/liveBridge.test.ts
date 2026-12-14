@@ -577,6 +577,25 @@ describe('installLiveBridge', () => {
     expect(started3).toBeGreaterThan(started5)
   })
 
+  // Lost actions D6/D7: the store carries the display name the deps give.
+  it.each([
+    ['the name the deps callback gives', (id: string) => (id === 'com.example.lib' ? 'Parts Library' : null), 'Parts Library'],
+    ['null when the callback knows none', () => null, null],
+    ['null without the callback', undefined, null],
+  ] as const)('holds the busy state with pluginName: %s', async (_name, lookup, expected) => {
+    if (lookup !== undefined) deps.pluginDisplayName = lookup
+    installLiveBridge(deps)
+    await flush()
+    fire('hew://api-connection-open', { connId: 3 })
+    scene.api_complete_forward.mockReturnValue('{"jsonrpc":"2.0","id":9,"error":{"code":-32000}}')
+    scene.api_dispatch.mockReturnValueOnce(JSON.stringify({ pending: { token: 4, forward: mutatingForward } }))
+    fire('hew://api-frame', { connId: 3, frame: '{"jsonrpc":"2.0","id":9,"method":"com.example.lib.mut"}' })
+    const busy = getBusy()
+    expect(busy).not.toBeNull()
+    expect(busy?.pluginName).toBe(expected)
+    busy?.cancel()
+  })
+
   it('hew://api-abort aborts the compound held for that connection and answers the forward once', async () => {
     installLiveBridge(deps)
     await flush()
@@ -621,7 +640,7 @@ describe('installLiveBridge', () => {
     fire('hew://api-connection-open', { connId: 3 })
     fire('hew://api-connection-open', { connId: 5 })
     scene.busy.mockReturnValue(true)
-    setBusy({ plugin: 'org.hew3d.harness', label: 'test', startedAt: 0, cancel: () => {} })
+    setBusy({ plugin: 'org.hew3d.harness', pluginName: null, label: 'test', startedAt: 0, cancel: () => {} })
     // Connection 3 waits with a plugin command, 5 with a read behind it.
     fire('hew://api-frame', { connId: 3, frame: '{"jsonrpc":"2.0","id":9,"method":"com.example.lib.mut"}' })
     fire('hew://api-frame', { connId: 5, frame: '{"jsonrpc":"2.0","id":1,"method":"hew.query.scene"}' })
@@ -656,7 +675,7 @@ describe('installLiveBridge', () => {
     fire('hew://api-connection-open', { connId: 3 })
     fire('hew://api-connection-open', { connId: 5 })
     scene.busy.mockReturnValue(true)
-    setBusy({ plugin: 'org.hew3d.harness', label: 'test', startedAt: 0, cancel: () => {} })
+    setBusy({ plugin: 'org.hew3d.harness', pluginName: null, label: 'test', startedAt: 0, cancel: () => {} })
     fire('hew://api-frame', {
       connId: 3,
       frame: '{"jsonrpc":"2.0","id":1,"method":"hew.attr.set","params":{"target":"document","ns":"a","key":"k","value":1}}',
@@ -676,7 +695,7 @@ describe('installLiveBridge', () => {
     await flush()
     fire('hew://api-connection-open', { connId: 3 })
     scene.busy.mockReturnValue(true)
-    setBusy({ plugin: 'org.hew3d.harness', label: 'test', startedAt: 0, cancel: () => {} })
+    setBusy({ plugin: 'org.hew3d.harness', pluginName: null, label: 'test', startedAt: 0, cancel: () => {} })
     fire('hew://api-frame', { connId: 3, frame: '{"jsonrpc":"2.0","id":1,"method":"hew.query.scene"}' })
     expect(scene.api_dispatch).not.toHaveBeenCalled()
     scene.busy.mockReturnValue(false)

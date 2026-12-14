@@ -23,6 +23,7 @@
 import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useLingui } from '@lingui/react/macro'
+import { useBusyReason } from '../panels/busyReason'
 import { PrintPage, PrintRoot } from '../print/PrintDocument'
 import { ExtraPageRows } from '../print/ExtraPageRows'
 import { mmToPx } from '../print/layout'
@@ -314,10 +315,16 @@ function PrintSheetPanel({ orientation, onClose, ...controllerProps }: Omit<Prin
       </div>
     )
 
+  // While a running command holds the document, the writing buttons are off
+  // with its reason; closing the sheet stays live.
+  const busyReason = useBusyReason()
+  const writeBlocked = busyReason !== undefined
+  const printable = canPrint && !writeBlocked
+
   const buttons = (
     <>
-      <button type="button" disabled={!canPrint} onMouseDown={keepFieldFocus} onClick={() => void c.doSavePdf()} style={saveButtonStyle(canPrint)}>{t`Save PDF…`}</button>
-      <button type="button" disabled={!canPrint} onMouseDown={keepFieldFocus} onClick={() => void c.doPrint()} style={printButtonStyle(canPrint)}>{t`Print…`}</button>
+      <button type="button" disabled={!printable} title={busyReason} onMouseDown={keepFieldFocus} onClick={() => { if (printable) void c.doSavePdf() }} style={saveButtonStyle(printable)}>{t`Save PDF…`}</button>
+      <button type="button" disabled={!printable} title={busyReason} onMouseDown={keepFieldFocus} onClick={() => { if (printable) void c.doPrint() }} style={printButtonStyle(printable)}>{t`Print…`}</button>
     </>
   )
 

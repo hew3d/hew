@@ -70,7 +70,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap } from './types'
+import type { Tool, Snap, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import {
   screenConstantWorldHalf,
@@ -96,7 +96,6 @@ export type OnSectionDelete = () => void
 export type OnSectionCancelOffset = () => void
 export type GetCurrentSectionPlane = () => SectionPlane | null
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Net world-space movement (meters) along the plane's normal that turns a
  * press-on-the-widget into a genuine sweep rather than a plain click

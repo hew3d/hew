@@ -6,7 +6,6 @@ import { BUSY_REFUSED } from '../../busyCard'
 import { buildTreeIndexMap, nodeKey, nodeRefFromJs, resolveLabel } from '../../panels/treeModel'
 import { parseKernelErrorCode } from '../../kernelErrors'
 import { formatLengthLimit, typedReadout } from '../../settings/units'
-import { retypeStaleMessage } from '../retypeWindow'
 import { inHistoryBracket } from '../transformSelection'
 import { runDraft, refreshAfterDraft } from '../draftCommit'
 import { editCurveBuffer, isCurveInputKey, type CurveToken } from '../curveInput'
@@ -65,6 +64,11 @@ export class CommitStage {
   }
 
   commitTargets(targets: ArmTarget[], profile: FilletProfile, amount: Amount, grips?: GripState, gripChain: GripChain | null = null): void {
+    // The commit refreshes the document: that is not another write (D36).
+    this.c.retype.ownWrite(() => this.commitTargetsOwn(targets, profile, amount, grips, gripChain))
+  }
+
+  private commitTargetsOwn(targets: ArmTarget[], profile: FilletProfile, amount: Amount, grips: GripState | undefined, gripChain: GripChain | null): void {
     const resolved = resolve(targets[0], amount, profile)
     if ('error' in resolved) {
       this.c.hooks.onToast(resolved.error)
@@ -338,7 +342,8 @@ export class CommitStage {
 
   retypeKey(key: string): void {
     if (key === 'Enter') {
-      const token = this.c.size.parseTyped(this.c.retypeTyped)
+      const typed = this.c.retypeTyped
+      const token = this.c.size.parseTyped(typed)
       this.c.retypeTyped = ''
       this.c.measure('')
       if (token === null) return
@@ -346,7 +351,7 @@ export class CommitStage {
         this.c.size.applySegmentsOverride(token.n)
         return
       }
-      this.retypeSize(token)
+      this.retypeSize(token, typed)
       return
     }
     if (!isCurveInputKey(key)) return
@@ -354,13 +359,13 @@ export class CommitStage {
     this.c.measure(this.c.retypeTyped === '' ? '' : typedReadout(this.c.retypeTyped))
   }
 
-  retypeSize(token: CurveToken): void {
+  retypeSize(token: CurveToken, typedText = ''): void {
     const outcome = this.c.retype.apply(
       (hot) => this.recommit(hot, token),
       (hot) => this.recommit(hot, hot.token),
       (hot) => ({ ...hot, token }),
     )
-    if (outcome === 'stale') this.c.hooks.onToast(retypeStaleMessage('fillet'))
+    if (outcome === 'stale') this.c.carryIntoEnded(typedText)
   }
 
   recommit(hot: RetypeSpec, token: CurveToken | null): boolean {

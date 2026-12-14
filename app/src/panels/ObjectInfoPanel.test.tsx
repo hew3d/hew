@@ -1176,7 +1176,7 @@ describe('ObjectInfoPanel - Segments while a plugin command holds the document (
     const input = screen.getByLabelText('Segments') as HTMLInputElement
     fireEvent.change(input, { target: { value: '48' } })
     expect(input.value).toBe('48')
-    act(() => setBusy({ plugin: 'com.example.parts', label: 'Cut list', startedAt: 0, cancel: () => {} }))
+    act(() => setBusy({ plugin: 'com.example.parts', pluginName: null, label: 'Cut list', startedAt: 0, cancel: () => {} }))
     fireEvent.blur(input)
     expect(draftBegin).not.toHaveBeenCalled()
     expect((screen.getByLabelText('Segments') as HTMLInputElement).value).toBe('24')

@@ -943,7 +943,7 @@ describe('TapeMeasureTool — scoped-rescale arm gate (adversarial-review findin
     expect(onRescaleArmed).not.toHaveBeenCalled()
     expect(onToast).toHaveBeenCalledTimes(1)
     const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(last).toEqual([formatLength(2), true]) // frozen original reading restored
+    expect(last).toEqual([formatLength(2), { frozen: true }]) // frozen original reading restored
 
     // The recall itself survives — a fresh in-scope measurement (or a
     // widened scope) could still use it; this mirrors `cancelRescale`'s own
@@ -1273,7 +1273,7 @@ describe('TapeMeasureTool — persistent frozen readout', () => {
     tool.onPointerDown(makeSnap({ x: 2, y: 0, z: 0, kind: 'endpoint' }), RAY) // commit
 
     const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(last).toEqual([formatLength(2), true])
+    expect(last).toEqual([formatLength(2), { frozen: true }])
   })
 
   it('cancel() after a frozen commit clears the readout', () => {
@@ -1287,7 +1287,7 @@ describe('TapeMeasureTool — persistent frozen readout', () => {
     tool.cancel()
 
     const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(last).toEqual(['', false])
+    expect(last).toEqual(['', { frozen: false }])
   })
 })
 
@@ -1314,7 +1314,7 @@ describe('TapeMeasureTool — retroactive rescale recall', () => {
     pressKey(tool, '5')
 
     const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(last[1]).toBe(false)
+    expect(last[1]).toEqual({ frozen: false })
     expect(last[0]).toContain('5')
   })
 
@@ -1370,7 +1370,7 @@ describe('TapeMeasureTool — retroactive rescale recall', () => {
     expect(guidePoints.length).toBe(0)
     expect(onGuideCreated).not.toHaveBeenCalled()
     const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(last).toEqual([formatLength(2), true])
+    expect(last).toEqual([formatLength(2), { frozen: true }])
 
     // The recall survives — typing and confirming again re-arms it.
     pressKey(tool, '5')
@@ -1398,7 +1398,7 @@ describe('TapeMeasureTool — retroactive rescale recall', () => {
 
     expect(tool.capturesKey('5')).toBe(false)
     const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(last).toEqual(['', false])
+    expect(last).toEqual(['', { frozen: false }])
   })
 
   it('starting a new gesture clears the old recall — aborting the new one does not resurrect it', () => {
@@ -1419,12 +1419,12 @@ describe('TapeMeasureTool — retroactive rescale recall', () => {
     pressKey(tool, 'Escape')
 
     const afterFirstEscape = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(afterFirstEscape).toEqual([formatLength(2), true])
+    expect(afterFirstEscape).toEqual([formatLength(2), { frozen: true }])
     expect(tool.capturesKey('5')).toBe(true) // recall still there
 
     pressKey(tool, 'Escape') // buffer now empty — ordinary idle Escape (no plane lock set)
     const afterSecondEscape = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(afterSecondEscape).toEqual(['', false])
+    expect(afterSecondEscape).toEqual(['', { frozen: false }])
     expect(tool.capturesKey('5')).toBe(false) // the plain cancel() dropped the recall too
   })
 
@@ -1493,7 +1493,7 @@ describe('TapeMeasureTool — retroactive rescale recall', () => {
     // leaving the widget permanently blank instead of showing 2 m again.
     tool.cancelRescale()
     const last = onMeasurement.mock.calls[onMeasurement.mock.calls.length - 1]
-    expect(last).toEqual([formatLength(2), true])
+    expect(last).toEqual([formatLength(2), { frozen: true }])
   })
 
   it('forgetRecall is a no-op while a LIVE-gesture rescale confirmation is armed (Fix 1)', () => {
@@ -1560,7 +1560,7 @@ describe('TapeMeasureTool — measureOnly (shop-mode playtest finding 2)', () =>
     expect(onGuideCreated).not.toHaveBeenCalled()
     // The readout still shows the real distance — measuring works, only the
     // guide commit is suppressed.
-    expect(onMeasurement).toHaveBeenCalledWith(formatLength(3), false)
+    expect(onMeasurement).toHaveBeenCalledWith(formatLength(3), { frozen: false })
   })
 
   it('parallel-guide mode (first click on an edge): commits nothing either', () => {
@@ -1909,7 +1909,7 @@ describe('TapeMeasureTool — starts from an edge-crossing snap (#51b)', () => {
     tool.onPointerMove(top, RAY)
     tool.onPointerDown(top, RAY)
     expect(points[1]).toEqual([CROSSING, [CROSSING[0], CROSSING[1], 0.5]])
-    expect(onMeasurement).toHaveBeenCalledWith(formatLength(0.5 - CROSSING[2]), false)
+    expect(onMeasurement).toHaveBeenCalledWith(formatLength(0.5 - CROSSING[2]), { frozen: false })
   })
 
   it('in the editor, measures from the crossing too instead of starting a parallel guide', () => {
@@ -1928,7 +1928,7 @@ describe('TapeMeasureTool — starts from an edge-crossing snap (#51b)', () => {
     tool.onPointerMove(top, RAY)
     tool.onPointerDown(top, RAY)
     expect(points[1]).toEqual([CROSSING, [CROSSING[0], CROSSING[1], 0.5]])
-    expect(onMeasurement).toHaveBeenCalledWith(formatLength(0.5 - CROSSING[2]), false)
+    expect(onMeasurement).toHaveBeenCalledWith(formatLength(0.5 - CROSSING[2]), { frozen: false })
     expect(onGuideCreated).not.toHaveBeenCalled()
   })
 

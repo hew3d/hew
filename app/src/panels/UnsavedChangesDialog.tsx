@@ -28,6 +28,8 @@ import { historyLabel } from '../i18n/historyLabels'
 import type { Scene } from '../wasm/loader'
 import { parseContentHistoryEntries, entriesSinceSaved, describeChangeCount } from './changesModel'
 import { isComposingKey } from '../input/keyboard'
+import { getBusy, pulseBusy } from '../api/busyState'
+import { useBusyReason } from './busyReason'
 
 export type UnsavedChangesDecision = 'save' | 'dont-save' | 'cancel'
 
@@ -127,9 +129,15 @@ const SAVE_BUTTON_STYLE: React.CSSProperties = {
 
 export function UnsavedChangesDialog({ scene, reasons, onSave, onDontSave, onCancel }: UnsavedChangesDialogProps) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const [saving, setSaving] = useState(false)
 
   const handleSave = useCallback(() => {
+    // A plugin command holds the document: the save does not start (D17).
+    if (getBusy() !== null) {
+      pulseBusy()
+      return
+    }
     setSaving(true)
     void onSave().then((ok) => {
       // On success the caller's own awaited flow continues past this
@@ -218,7 +226,13 @@ export function UnsavedChangesDialog({ scene, reasons, onSave, onDontSave, onCan
           <button style={DONT_SAVE_BUTTON_STYLE} onClick={onDontSave} disabled={saving}>
             <Trans>Don&rsquo;t Save</Trans>
           </button>
-          <button style={SAVE_BUTTON_STYLE} onClick={handleSave} disabled={saving} autoFocus>
+          <button
+            style={SAVE_BUTTON_STYLE}
+            onClick={handleSave}
+            disabled={saving || busyReason !== undefined}
+            title={busyReason}
+            autoFocus
+          >
             {saving ? t`Saving…` : t`Save`}
           </button>
         </div>

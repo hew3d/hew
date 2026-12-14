@@ -148,6 +148,34 @@ textarea,
   }
 }
 
+/* The busy notice answering a blocked attempt (panels/BusyNotice.tsx). Two
+ * identical animations under two names: switching between them replays the
+ * emphasis on each pulse without remounting the strip, which would drop
+ * focus from Cancel. The keyframes carry the strip's own centering. Under
+ * prefers-reduced-motion the border changes instead. */
+.busy-notice-pulse-a { animation: busy-notice-pulse-a 0.45s ease-out; }
+.busy-notice-pulse-b { animation: busy-notice-pulse-b 0.45s ease-out; }
+
+@keyframes busy-notice-pulse-a {
+  from { box-shadow: 0 0 0 6px var(--accent-strong); transform: translateX(-50%) scale(1.06); }
+}
+
+@keyframes busy-notice-pulse-b {
+  from { box-shadow: 0 0 0 6px var(--accent-strong); transform: translateX(-50%) scale(1.06); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy-notice-pulse-a,
+  .busy-notice-pulse-b {
+    animation: none;
+    border-color: var(--accent-strong) !important;
+  }
+  /* Each pulse must look different from the last: the ring alternates
+   * between outside and inside the strip. */
+  .busy-notice-pulse-a { box-shadow: 0 0 0 3px var(--accent-strong) !important; }
+  .busy-notice-pulse-b { box-shadow: inset 0 0 0 3px var(--accent-strong) !important; }
+}
+
 /* Shop Mode chrome motion (design_handoff_shop_mode/README.md's "Motion
  * summary" table) — a handful of small, reusable classes rather than
  * per-component inline `<style>` blocks, following this file's existing
@@ -325,4 +353,10 @@ html[lang='ar'] [data-preview-tag]::after {
 [data-drop-cue='not-allowed'] {
   outline: 3px solid var(--danger-base);
   outline-offset: -3px;
+}
+
+/* The wait cursor over the viewport while a plugin command holds the document
+   (a model tool in hand). The canvas carries its tool's cursor inline. */
+.viewport-busy canvas {
+  cursor: wait !important;
 }

@@ -7,6 +7,7 @@ import { setLengthUnit, getLengthUnit, setPrecision, DEFAULT_PRECISION } from '.
 import type { Scene as WasmScene } from '../wasm/loader'
 import { setPickRenderMode } from './pickPolicy'
 import type { Ray } from '../viewport/math'
+import { describeEndedWindow, draftHistoryScene } from '../test/endedWindowSuite'
 
 // A ray straight down the -Z axis from above the origin (tuple-shaped, as the
 // real Viewport supplies — the tool indexes ray.origin[0..2]).
@@ -955,4 +956,21 @@ describe('PolygonTool — a space after the side count', () => {
     expect(onToast).not.toHaveBeenCalled()
     expect(tool.sideCount).toBe(8)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Polygon',
+  message: 'Polygon already finished. Click to start again.',
+  retypeValue: '3',
+  bufferKey: 's',
+  bufferText: '8s',
+  make: () => {
+    const h = draftHistoryScene(makeWasmScene())
+    const { tool, onCommit, onToast, onMeasurement } = makeTool(h.scene)
+    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 1 }), RAY)
+    onMeasurement.mockClear()
+    return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => tool.onPointerDown(makeSnap({ x: 9, y: 9 }), RAY) }
+  },
 })

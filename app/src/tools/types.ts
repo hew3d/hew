@@ -35,6 +35,15 @@ export type EditContext =
  *  a `setEditContext` call is a genuine context change (which should abort
  *  any in-progress gesture, mirroring the old `setActiveContext`'s
  *  re-assertion guard) or a no-op re-push of the same context. */
+/** Why a typed value is shown in the error color (lost-actions D32, D33). */
+export type BlockedEntryCode = 'RetypeEnded' | 'TypedZeroDistance' | 'TypedValueUnused'
+export type BlockedEntry = { code: BlockedEntryCode; reason: string }
+
+/** The one measurement callback every tool reports through (D32). `frozen`
+ *  is a finished reading kept on screen (Tape Measure); `blocked` is a typed
+ *  value that cannot be applied. The two are never set together. */
+export type OnMeasurement = (text: string, opts?: { frozen?: boolean; blocked?: BlockedEntry }) => void
+
 export function editContextEq(a: EditContext, b: EditContext): boolean {
   if (a.kind !== b.kind) return false
   if (a.kind === 'top') return true
@@ -454,6 +463,21 @@ export interface Tool {
   capturesKey?(key: string): boolean
 
   /**
+   * (optional) The document changed (`ViewportApi.documentChanged`, called
+   * from the app's change handler). A tool with a post-commit retype window
+   * checks it and, if another write ended it, clears its measurement
+   * (lost-actions D37 b).
+   */
+  onDocumentChanged?(): void
+
+  /**
+   * (optional) The host ended the post-commit window (Undo, Redo, delete):
+   * the tool moves it to `ended` and clears its measurement (D38). The
+   * Viewport falls back to `disarmRetype()` for a tool without it.
+   */
+  endRetype?(): void
+
+  /**
    * (optional) Called on a double-click BEFORE the Viewport's default
    * "enter context" gesture. Return `true` if the tool consumed the
    * double-click (e.g. LineTool ending a chain) so the Viewport skips
@@ -507,6 +531,15 @@ export interface Tool {
    * gate reads `capturingInput()`.
    */
   gestureInFlight?(): boolean
+
+  /**
+   * (optional) Whether busy beginning has a gesture or typed entry to cancel
+   * (lost-actions D26). Absent, `gestureInFlight()` decides. A tool whose
+   * gesture state overlaps its post-commit retype window (Line's anchored
+   * chain after a typed segment) says false while only the window is open, so
+   * the cancel does not close it (D40).
+   */
+  busyCancels?(): boolean
 
   /**
    * (optional) Called right after a drag-release was delivered as the

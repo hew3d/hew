@@ -21,6 +21,7 @@ import { clampBlendSegments } from './filletMath'
 import { resetFilletSettingsForTest, getFilletCornerOnly, getFilletMeasurementLabelOverride, getFilletSettings, setFilletProfile, setFilletCorners, setFilletSegmentsOverride } from './filletSettings'
 import type { Ray } from '../viewport/math'
 import { setLengthUnit, typedReadout } from '../settings/units'
+import { describeEndedWindow } from '../test/endedWindowSuite'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 
@@ -2774,4 +2775,40 @@ describe('Fillet: a made-at-the-limit note', () => {
     h.tool.onPointerMove(null, down(0.5, 0.004))
     expect(h.tool.statusHint()).not.toContain('Made a')
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table, against
+// the real kernel: a foreign write is a second box made through the scene, and
+// an aborted write is a history bracket that is opened, written to and aborted.
+describeEndedWindow({
+  name: 'Fillet',
+  message: 'Fillet already finished. Click to start again.',
+  retypeValue: '5',
+  bufferKey: 'm',
+  bufferText: '5m',
+  make: () => {
+    const h = setup()
+    makeBox(h.scene, 1, 1, 0.5)
+    click(h, down(0.5, 0.004), [100, 100])
+    for (const k of ['1', '0']) h.tool.onKey(key(k))
+    h.tool.onKey(key('Enter'))
+    const undo = vi.spyOn(h.scene, 'scene_undo')
+    h.hooks.onMeasurement.mockClear()
+    h.hooks.onToast.mockClear()
+    h.hooks.onCommit.mockClear()
+    return {
+      tool: h.tool,
+      onMeasurement: h.hooks.onMeasurement,
+      onToast: h.hooks.onToast,
+      onCommit: h.hooks.onCommit,
+      foreignWrite: () => { makeBox(h.scene, 1, 1, 0.5, 10, 10) },
+      abortedWrite: () => {
+        h.scene.history_bracket_open()
+        makeBox(h.scene, 1, 1, 0.5, 20, 20)
+        h.scene.history_bracket_abort()
+      },
+      undos: () => undo.mock.calls.length,
+      press: () => click(h, down(5, 5), [300, 300]),
+    }
+  },
 })

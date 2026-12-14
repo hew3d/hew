@@ -41,6 +41,8 @@ import {
 import { validateGlyphOutlines } from '../text/outlineValidation'
 import { formatLengthIn, getLengthUnit, getLengthUnitSuffix, parseLengthToMeters } from '../settings/units'
 import { isComposingKey } from '../input/keyboard'
+import { getBusy, pulseBusy } from '../api/busyState'
+import { useBusyReason } from './busyReason'
 
 export interface TextDialogResult {
   text: string
@@ -308,6 +310,7 @@ type SectionKind = 'bundled' | 'system' | 'user'
 
 export function TextDialog({ onPlace, onCancel }: TextDialogProps) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- sample text placed into the model (the product name), not interface copy
   const [text, setText] = useState('Hew')
   const [heightText, setHeightText] = useState(() => formatLengthIn(DEFAULT_HEIGHT_M, getLengthUnit(), 'exact'))
@@ -528,6 +531,11 @@ export function TextDialog({ onPlace, onCancel }: TextDialogProps) {
 
   const handlePlace = () => {
     if (!canPlace || heightMeters === null || depthMeters === null || selectedFont === null) return
+    // A plugin command holds the document: the text is kept, nothing is placed.
+    if (getBusy() !== null) {
+      pulseBusy()
+      return
+    }
     setPlacing(true)
     setError(null)
     onPlace({ text, font: selectedFont, heightMeters, depthMeters })
@@ -707,8 +715,9 @@ export function TextDialog({ onPlace, onCancel }: TextDialogProps) {
             <Trans>Cancel</Trans>
           </button>
           <button
-            style={{ ...PLACE_BUTTON_STYLE, opacity: canPlace ? 1 : 0.5, cursor: canPlace ? 'pointer' : 'default' }}
-            disabled={!canPlace}
+            style={{ ...PLACE_BUTTON_STYLE, opacity: canPlace && busyReason === undefined ? 1 : 0.5, cursor: canPlace && busyReason === undefined ? 'pointer' : 'default' }}
+            disabled={!canPlace || busyReason !== undefined}
+            title={busyReason}
             onClick={handlePlace}
           >
             <Trans>OK</Trans>

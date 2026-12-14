@@ -8,6 +8,7 @@
 import { plural } from '@lingui/core/macro'
 import { useLingui } from '@lingui/react/macro'
 import { BAR_STYLE, BUTTON_STYLE, PRIMARY_STYLE } from './FollowNoticeBar'
+import { useBusyReason } from './busyReason'
 
 export interface LibraryUpdateBarProps {
   /** Library parts with a newer version (one per Library item). */
@@ -21,6 +22,7 @@ export interface LibraryUpdateBarProps {
 
 export function LibraryUpdateBar({ count, onUpdateAll, onReview, onLater, busy = false }: LibraryUpdateBarProps) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   if (count <= 0) return null
   const message = plural(count, {
     one: '# part has a newer version in the Library.',
@@ -29,7 +31,14 @@ export function LibraryUpdateBar({ count, onUpdateAll, onReview, onLater, busy =
   return (
     <div style={BAR_STYLE} role="status" data-testid="library-update-bar">
       <span style={{ flex: 1 }}>{message}</span>
-      <button type="button" style={PRIMARY_STYLE} disabled={busy} data-testid="library-update-all" onClick={onUpdateAll}>
+      <button
+        type="button"
+        style={PRIMARY_STYLE}
+        disabled={busy || busyReason !== undefined}
+        title={busyReason}
+        data-testid="library-update-all"
+        onClick={onUpdateAll}
+      >
         {t`Update All`}
       </button>
       <button type="button" style={BUTTON_STYLE} disabled={busy} data-testid="library-update-review" onClick={onReview}>

@@ -210,6 +210,9 @@ export const APP_ERROR_CODES = [
   'NestedComponentInContext',
   'RegionNotPushable',
   'RegionSliver',
+  'RetypeEnded',
+  'TypedValueUnused',
+  'TypedZeroDistance',
   'UnsupportedFileType',
 ] as const
 

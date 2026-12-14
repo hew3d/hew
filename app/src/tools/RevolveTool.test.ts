@@ -11,6 +11,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import type { NodeRef } from '../panels/treeModel'
 import { draftRef } from './planeUnits'
+import { describeEndedWindow, shiftableHistory } from '../test/endedWindowSuite'
 
 // The profile: a 1 x 1 square in the XZ plane (y = 0), from x = 1 to 2.
 const RING = [1, 0, 0, 2, 0, 0, 2, 0, 1, 1, 0, 1]
@@ -393,18 +394,24 @@ describe('RevolveTool — refusals and edges', () => {
     expect(t.onToast).not.toHaveBeenCalled()
   })
 
-  it('a stale retype (the model changed since) closes the window with a toast and touches nothing', () => {
+  it('a retype after the model changed ends the window (lost-actions D35): red with no toast, nothing touched', () => {
     const t = setup()
     toAngleStage(t)
     t.tool.onKey(key('Enter'))
     t.scene.history_generation.mockReturnValue(999n) // something else happened
+    t.onMeasurement.mockClear()
     typeText(t.tool, '45')
     t.tool.onKey(key('Enter'))
-    expect(t.onToast).toHaveBeenCalledTimes(1)
-    expect(t.onToast.mock.calls[0][0]).toMatch(/Dimension entry ended/)
+    expect(t.onToast).not.toHaveBeenCalled()
     expect(t.scene.scene_undo).not.toHaveBeenCalled()
     expect(t.scene.revolve).toHaveBeenCalledTimes(1)
-    expect(t.tool.capturesKey('9')).toBe(false)
+    // The keys are still the tool's, and the box shows them red.
+    expect(t.tool.capturesKey('9')).toBe(true)
+    expect(t.onMeasurement.mock.calls.at(-1)?.[0]).toContain('45')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({
+      code: 'RetypeEnded',
+      reason: 'Revolve already finished. Click to start again.',
+    })
   })
 
   describe('preselection', () => {
@@ -488,4 +495,30 @@ describe('RevolveTool — refusals and edges', () => {
       expect(setup({}, [stale]).tool.statusHint()).toMatch(PICK_HINT)
     })
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Revolve',
+  message: 'Revolve already finished. Click to start again.',
+  retypeValue: '45',
+  bufferKey: 'd',
+  bufferText: '45d',
+  make: () => {
+    const t = setup()
+    const shift = shiftableHistory(t.scene)
+    toAngleStage(t)
+    t.tool.onKey(key('Enter')) // a full turn
+    t.onMeasurement.mockClear()
+    return {
+      tool: t.tool,
+      onMeasurement: t.onMeasurement,
+      onToast: t.onToast,
+      onCommit: t.onCommit,
+      foreignWrite: shift.foreignWrite,
+      abortedWrite: shift.abortedWrite,
+      undos: () => t.scene.scene_undo.mock.calls.length,
+      press: () => t.tool.onPointerDown(null, RAY),
+    }
+  },
 })

@@ -12,6 +12,7 @@ import { msg } from '@lingui/core/macro'
 import type { MessageDescriptor } from '@lingui/core'
 import { useLingui } from '@lingui/react/macro'
 import { isMac, isWindows } from '../../platform'
+import { useBusyReason } from '../busyReason'
 
 /** "Reveal in the OS file manager" label, worded per platform. Exported so
  * `LibraryDetailPane`'s matching manage-row button can't drift from this
@@ -89,6 +90,7 @@ export function LibraryMenu({
   onDeleteRequest,
 }: LibraryMenuProps) {
   const { t, i18n } = useLingui()
+  const busyReason = useBusyReason()
   const sourceName = fromSource?.name ?? ''
   // Popover pinned just under the anchor button, left-aligned; both axes
   // are clamped to the viewport so a bottom-row (or right-click-anywhere)
@@ -123,11 +125,16 @@ export function LibraryMenu({
     ...(maxHeight !== null ? { maxHeight, overflowY: 'auto', overscrollBehavior: 'contain' } : {}),
   }
 
-  function item(label: string, onClick: () => void, extra?: { danger?: boolean }) {
+  // `writes`: the entry puts the item into the open model, so it is off while
+  // a plugin command holds the document (D16) and says why.
+  function item(label: string, onClick: () => void, extra?: { danger?: boolean; writes?: boolean }) {
+    const off = extra?.writes === true && busyReason !== undefined
     return (
       <button
         type="button"
         className={`hwlib__menu-item${extra?.danger ? ' hwlib__menu-item--danger' : ''}`}
+        disabled={off}
+        title={off ? busyReason : undefined}
         onClick={() => {
           onClick()
           onClose()
@@ -149,8 +156,8 @@ export function LibraryMenu({
         {canView3D && onView3D !== undefined && item(t`View in 3D`, onView3D)}
         {!errored && (
           <>
-            {canEdit && item(t`Edit`, onEdit)}
-            {item(t`Open as document`, onOpenAsDocument)}
+            {canEdit && item(t`Edit`, onEdit, { writes: true })}
+            {item(t`Open as document`, onOpenAsDocument, { writes: true })}
             {item(t`Add to collection`, onAddToCollection)}
             {item(t`Rename`, onRename)}
             <div className="hwlib__menu-divider" />

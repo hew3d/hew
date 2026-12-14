@@ -22,6 +22,8 @@ import { rankEntries } from './search'
 import { getRecent, recordRun, subscribe as subscribeRecent } from './recency'
 import { useKeymap } from '../keymap/useKeymap'
 import { isComposingKey } from '../input/keyboard'
+import { busyBlocks } from '../busy/commandClass'
+import { useBusyReason } from '../panels/busyReason'
 
 export interface CommandPaletteProps {
   open: boolean
@@ -110,12 +112,18 @@ export function CommandPalette({ open, onClose, onRun, extraEntries, gates, init
     row?.scrollIntoView?.({ block: 'nearest' })
   }, [open, selectedIndex, shown])
 
-  const isDisabled = (entry: PaletteEntry): boolean =>
-    entry.gate !== undefined && (gates?.[entry.gate] ?? false) === false
+  // A held document blocks rows apart from the gates, and its reason is the
+  // one shown.
+  const busyReason = useBusyReason()
+  const isBusyBlocked = (entry: PaletteEntry): boolean => busyBlocks(entry.id, busyReason !== undefined)
 
-  /** Why a gated entry is greyed: most need a selection; Unlock All never does. */
-  const disabledReason = (entry: PaletteEntry): string =>
-    entry.gate === 'canUnlockAll' ? t`nothing is locked` : t`needs a selection`
+  const isDisabled = (entry: PaletteEntry): boolean =>
+    isBusyBlocked(entry) || (entry.gate !== undefined && (gates?.[entry.gate] ?? false) === false)
+
+  /** Why an entry is greyed: the held document, else its gate (most need a
+   *  selection; Unlock All never does). */
+  const disabledReason = (entry: PaletteEntry): string | undefined =>
+    isBusyBlocked(entry) ? busyReason : entry.gate === 'canUnlockAll' ? t`nothing is locked` : t`needs a selection`
 
   const run = (entry: PaletteEntry) => {
     if (isDisabled(entry)) return

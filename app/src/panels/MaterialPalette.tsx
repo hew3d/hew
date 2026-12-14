@@ -41,6 +41,8 @@ import { MATERIAL_SENTINEL } from '../tools/PaintTool'
 import { libraryStore } from '../io/libraryStore'
 import { isComposingKey } from '../input/keyboard'
 import { compareNames } from './nameSort'
+import { pulseBusy } from '../api/busyState'
+import { useBusyReason } from './busyReason'
 
 interface Props {
   scene: WasmScene
@@ -194,6 +196,8 @@ export function MaterialPalette({
   onDeleteMaterial,
 }: Props) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
+  const busy = busyReason !== undefined
   // Suppress the docRev-triggers-re-render lint — we intentionally use it to
   // re-query material_ids from the WASM scene on each document change.
   void docRev
@@ -299,6 +303,11 @@ export function MaterialPalette({
   // `RENAME_DOUBLE_CLICK_MS` open the editor, wherever in the row they land.
   const lastSwatchClickRef = useRef<{ id: bigint; at: number } | null>(null)
   function clickSwatch(id: bigint, name: string) {
+    // A held palette selects nothing and opens no editor (D16).
+    if (busy) {
+      pulseBusy()
+      return
+    }
     if (editingMaterialId === id) return // clicks inside the open editor are its own
     const now = Date.now()
     const last = lastSwatchClickRef.current
@@ -312,6 +321,10 @@ export function MaterialPalette({
   }
   function startRename(id: bigint, currentName: string) {
     if (onRenameMaterial === undefined) return
+    if (busy) {
+      pulseBusy()
+      return
+    }
     setEditingMaterialId(id)
     setEditingText(currentName)
     setEditingError(null)
@@ -323,6 +336,11 @@ export function MaterialPalette({
   }
   function commitRename(id: bigint, currentName: string) {
     if (onRenameMaterial === undefined) return
+    // A held name keeps its text and commits nothing (D10, D16).
+    if (busy) {
+      pulseBusy()
+      return
+    }
     const next = editingText.trim()
     if (next.length === 0 || next === currentName) {
       cancelRename()
@@ -355,6 +373,11 @@ export function MaterialPalette({
   // onPointerUp/onKeyUp/onBlur has fired.
   function commitAlpha() {
     if (draggingAlpha === null || selectedMaterialInfo === undefined) return
+    // A drag still under way when busy begins is dropped, not written (D16).
+    if (busy) {
+      setDraggingAlpha(null)
+      return
+    }
     scene.set_material_alpha(currentMaterialId, draggingAlpha)
     setDraggingAlpha(null)
     // onAlphaCommitted (Viewport.syncMaterialOpacity) updates the built
@@ -374,6 +397,10 @@ export function MaterialPalette({
   useEffect(() => setDraggingSurface(null), [currentMaterialId])
   function commitSurface() {
     if (draggingSurface === null || selectedMaterialInfo === undefined) return
+    if (busy) {
+      setDraggingSurface(null)
+      return
+    }
     scene.set_material_pbr(currentMaterialId, draggingSurface.metallic, draggingSurface.roughness)
     setDraggingSurface(null)
     onAlphaCommitted()
@@ -413,6 +440,10 @@ export function MaterialPalette({
   const [pendingFile, setPendingFile] = useState<File | null>(null)
 
   function handleAddColor() {
+    if (busy) {
+      pulseBusy()
+      return
+    }
     if (newColorHex === null) return // disabled in the UI until a color is chosen
     const name = newColorName.trim() || `Color ${materialIds.length + 1}`
     const hex = newColorHex.replace('#', '')
@@ -430,6 +461,10 @@ export function MaterialPalette({
   }
 
   async function handleAddTexture() {
+    if (busy) {
+      pulseBusy()
+      return
+    }
     setTexError(null)
     const file = pendingFile
     if (file === null) {
@@ -532,8 +567,12 @@ export function MaterialPalette({
         style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
       >
         <div
-          onClick={() => onSelectMaterial(MATERIAL_SENTINEL)}
-          title={t`Default (unpainted)`}
+          onClick={() => {
+            if (busy) pulseBusy()
+            else onSelectMaterial(MATERIAL_SENTINEL)
+          }}
+          aria-disabled={busy ? 'true' : undefined}
+          title={busyReason ?? t`Default (unpainted)`}
           style={{
             ...SWATCH_STYLE,
             background: '#cccccc',
@@ -573,7 +612,12 @@ export function MaterialPalette({
         const name = info.name()
 
         return (
-          <div key={id.toString()} onClick={() => clickSwatch(id, name)}>
+          <div
+            key={id.toString()}
+            onClick={() => clickSwatch(id, name)}
+            aria-disabled={busy ? 'true' : undefined}
+            title={busyReason}
+          >
             <div
               ref={selected ? selectedRowRef : undefined}
               style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
@@ -591,6 +635,7 @@ export function MaterialPalette({
                   autoFocus
                   aria-label={t`Rename material ${name}`}
                   value={editingText}
+                  readOnly={busy}
                   onChange={(e) => setEditingText(e.target.value)}
                   onFocus={(e) => e.currentTarget.select()}
                   onKeyDown={(e) => {
@@ -640,6 +685,8 @@ export function MaterialPalette({
                     e.stopPropagation()
                     startRename(id, name)
                   }}
+                  disabled={busy}
+                  title={busyReason}
                   aria-label={t`Rename material ${name}`}
                   style={{
                     background: 'none',
@@ -662,6 +709,8 @@ export function MaterialPalette({
                     e.stopPropagation()
                     onDeleteMaterial(id)
                   }}
+                  disabled={busy}
+                  title={busyReason}
                   aria-label={t`Delete material ${name}`}
                   style={{
                     background: 'none',
@@ -703,7 +752,7 @@ export function MaterialPalette({
           min="0"
           max="255"
           step="1"
-          disabled={selectedMaterialInfo === undefined}
+          disabled={selectedMaterialInfo === undefined || busy}
           value={draggingAlpha ?? selectedMaterialInfo?.a() ?? 255}
           onChange={(e) => setDraggingAlpha(Number(e.target.value))}
           onPointerUp={commitAlpha}
@@ -714,7 +763,10 @@ export function MaterialPalette({
               ? t`Opacity for ${selectedName}`
               : t`Opacity (select a material swatch first)`
           }
-          title={selectedMaterialInfo === undefined ? t`Select a material swatch to adjust its opacity` : undefined}
+          title={
+            busyReason ??
+            (selectedMaterialInfo === undefined ? t`Select a material swatch to adjust its opacity` : undefined)
+          }
           style={{
             flex: 1,
             opacity: selectedMaterialInfo === undefined ? 0.4 : 1,
@@ -742,7 +794,8 @@ export function MaterialPalette({
               min="0"
               max="100"
               step="1"
-              disabled={selectedMaterialInfo === undefined}
+              disabled={selectedMaterialInfo === undefined || busy}
+              title={busyReason}
               value={Math.round(value * 100)}
               onChange={(e) => {
                 const v = Number(e.target.value) / 100
@@ -781,7 +834,12 @@ export function MaterialPalette({
           with a working library backend (desktop, or a browser with
           origin-private storage). */}
       {selectedMaterialInfo !== undefined && onSaveToLibrary !== undefined && libraryStore().available() && (
-        <button style={BTN_STYLE} onClick={() => onSaveToLibrary(currentMaterialId)}>
+        <button
+          style={BTN_STYLE}
+          disabled={busy}
+          title={busyReason}
+          onClick={() => onSaveToLibrary(currentMaterialId)}
+        >
           <Trans>Save to Library</Trans>
         </button>
       )}
@@ -797,6 +855,7 @@ export function MaterialPalette({
             ref={newColorNameInputRef}
             type="text"
             value={newColorName}
+            readOnly={busy}
             onChange={(e) => setNewColorName(e.target.value)}
             placeholder={t`Name…`}
             style={INPUT_STYLE}
@@ -864,7 +923,8 @@ export function MaterialPalette({
               opacity: newColorHex === null ? 0.5 : 1,
               cursor: newColorHex === null ? 'not-allowed' : 'pointer',
             }}
-            disabled={newColorHex === null}
+            disabled={newColorHex === null || busy}
+            title={busyReason}
             onClick={handleAddColor}
           >
             <Trans>+ Add color</Trans>
@@ -880,6 +940,7 @@ export function MaterialPalette({
           <input
             type="text"
             value={texName}
+            readOnly={busy}
             onChange={(e) => setTexName(e.target.value)}
             placeholder={t`Name…`}
             style={INPUT_STYLE}
@@ -898,6 +959,7 @@ export function MaterialPalette({
               inputMode="decimal"
               aria-label={t`Texture width`}
               value={texWorldW}
+              readOnly={busy}
               onChange={(e) => setTexWorldW(e.target.value)}
               style={{ ...INPUT_STYLE, width: '60px' }}
             />
@@ -907,6 +969,7 @@ export function MaterialPalette({
               inputMode="decimal"
               aria-label={t`Texture height`}
               value={texWorldH}
+              readOnly={busy}
               onChange={(e) => setTexWorldH(e.target.value)}
               style={{ ...INPUT_STYLE, width: '60px' }}
             />
@@ -919,7 +982,12 @@ export function MaterialPalette({
           {texError !== null && (
             <span style={{ color: 'var(--status-leaky)', fontSize: '10px' }}>{texError}</span>
           )}
-          <button style={BTN_STYLE} onClick={() => { void handleAddTexture() }}>
+          <button
+            style={BTN_STYLE}
+            disabled={busy}
+            title={busyReason}
+            onClick={() => { void handleAddTexture() }}
+          >
             <Trans>+ Add texture</Trans>
           </button>
         </>

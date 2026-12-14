@@ -24,12 +24,16 @@
  * changes, so one stranded under someone else's compound is released when
  * that one ends. Each stranded compound is reported once.
  *
+ * The busy store is never left empty while one of these is open: a caller
+ * normally publishes who is working, and when none has, a nameless state
+ * stands in until the last compound closes.
+ *
  * Every-build code: with the plugin host off there is at most one compound
  * open at a time, the bridge's, and this is the same begin, end and abort.
  */
 
 import type { Scene } from '../wasm/loader'
-import { subscribeBusy } from './busyState'
+import { getBusy, setBusy, subscribeBusy, type BusyState } from './busyState'
 
 export interface OpenCompound {
   readonly kernelToken: bigint
@@ -49,6 +53,8 @@ interface Stack {
   reported: Set<bigint>
   /** Set while a stranded compound waits: unsubscribes the retry. */
   retry: (() => void) | null
+  /** The nameless busy state this module published, while it stands. */
+  fallback: BusyState | null
 }
 
 /** Stranded tokens kept at most; older ones are forgotten. */
@@ -60,7 +66,7 @@ const listeners = new Set<() => void>()
 function stackOf(scene: Scene): Stack {
   let st = stacks.get(scene)
   if (st === undefined) {
-    st = { open: [], stranded: [], reported: new Set(), retry: null }
+    st = { open: [], stranded: [], reported: new Set(), retry: null, fallback: null }
     stacks.set(scene, st)
   }
   return st
@@ -89,7 +95,19 @@ export function subscribeCompounds(fn: () => void): () => void {
 export function beginCompound(scene: Scene, conn: number, forwardToken: number, unwind: () => void): OpenCompound {
   const kernelToken = scene.compound_begin(conn, BigInt(forwardToken))
   const entry: OpenCompound = { kernelToken, forwardToken, unwind }
-  stackOf(scene).open.push(entry)
+  const st = stackOf(scene)
+  st.open.push(entry)
+  if (getBusy() === null) {
+    st.fallback = {
+      plugin: '',
+      pluginName: null,
+      label: null,
+      startedAt: performance.now(),
+      // Ending the outermost one ends everything above it.
+      cancel: () => st.open[0]?.unwind(),
+    }
+    setBusy(st.fallback)
+  }
   changed()
   return entry
 }
@@ -119,7 +137,10 @@ const strand = (scene: Scene, st: Stack, entry: OpenCompound): void => {
   remove(st, entry)
   st.stranded.push(entry.kernelToken)
   if (st.stranded.length > MAX_STRANDED) st.stranded.shift()
-  st.retry ??= subscribeBusy(() => sweep(scene, st))
+  st.retry ??= subscribeBusy(() => {
+    sweep(scene, st)
+    release(scene, st)
+  })
 }
 
 const settled = (st: Stack): void => {
@@ -145,6 +166,20 @@ function unwindAbove(scene: Scene, st: Stack, entry: OpenCompound): void {
       abortCompound(scene, top)
     }
   }
+}
+
+/** Takes this module's own busy state down once nothing is open and the
+ * scene is free. A state anyone else published is left alone. */
+function release(scene: Scene, st: Stack): void {
+  if (st.fallback === null || st.open.length > 0) return
+  try {
+    if (scene.busy()) return
+  } catch {
+    return
+  }
+  const mine = st.fallback
+  st.fallback = null
+  if (getBusy() === mine) setBusy(null)
 }
 
 /**
@@ -215,6 +250,7 @@ export function endCompound(scene: Scene, entry: OpenCompound): string {
     throw err
   } finally {
     sweep(scene, st)
+    release(scene, st)
     changed()
   }
 }
@@ -234,6 +270,7 @@ export function abortCompound(scene: Scene, entry: OpenCompound): void {
     strand(scene, st, entry)
   } finally {
     sweep(scene, st)
+    release(scene, st)
     changed()
   }
 }

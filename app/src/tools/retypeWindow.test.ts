@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { EndedEntry, RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 
 /** A history stand-in: the generation moves on every recorded action, undo,
  *  and redo, like the kernel's; `record()` is "the tool committed something". */
@@ -75,7 +75,7 @@ describe('RetypeWindow', () => {
     expect(depth).toBe(6)
   })
 
-  it('stale: an intervening recorded action closes the window and nothing is undone', () => {
+  it('stale: an intervening recorded action ends the window and nothing is undone', () => {
     const scene = makeScene()
     const w = new RetypeWindow<Spec>(scene)
     w.arm({ size: 1 })
@@ -85,6 +85,9 @@ describe('RetypeWindow', () => {
     expect(scene.scene_undo).not.toHaveBeenCalled()
     expect(recommit).not.toHaveBeenCalled()
     expect(w.isOpen).toBe(false)
+    // The tool puts the typed text back into the ended buffer (D41).
+    expect(w.status()).toBe('ended')
+    expect(w.endedKey('5')).toBe('5')
   })
 
   it('failed with nothing recorded: a redo restores the original and the window stays open', () => {
@@ -259,8 +262,338 @@ describe('RetypeWindow — refusal rollback by generation', () => {
   })
 })
 
-describe('retypeStaleMessage', () => {
-  it('names the shape', () => {
-    expect(retypeStaleMessage('circle')).toContain('circle')
+// docs/design/lost-actions.md D35, D36: the ended state.
+describe('RetypeWindow status', () => {
+  it('starts none; arm and armFrom open it; close leaves none', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    expect(w.status()).toBe('none')
+    w.arm({ size: 1 })
+    expect(w.status()).toBe('open')
+    w.close()
+    expect(w.status()).toBe('none')
+    const g0 = scene.history_generation()
+    scene.record()
+    w.armFrom({ size: 1 }, g0)
+    expect(w.status()).toBe('open')
+  })
+
+  it('isStale is true only for an open window whose generation moved', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    expect(w.isStale()).toBe(false)
+    w.arm({ size: 1 })
+    expect(w.isStale()).toBe(false)
+    scene.record()
+    expect(w.isStale()).toBe(true)
+    // Asking does not change anything.
+    expect(w.status()).toBe('open')
+    w.end()
+    expect(w.isStale()).toBe(false)
+    w.reset()
+    expect(w.isStale()).toBe(false)
+  })
+
+  it('check ends an open stale window once, and answers whether it changed', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    expect(w.check()).toBe(false)
+    w.arm({ size: 1 })
+    expect(w.check()).toBe(false)
+    expect(w.status()).toBe('open')
+    scene.record()
+    expect(w.check()).toBe(true)
+    expect(w.status()).toBe('ended')
+    expect(w.isOpen).toBe(false)
+    expect(w.check()).toBe(false)
+    expect(w.status()).toBe('ended')
+  })
+
+  it('an ended window cannot be retyped or retracted', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.arm({ size: 1 })
+    w.end()
+    const recommit = vi.fn(() => true)
+    expect(w.apply(recommit, () => true, (s) => s)).not.toBe('ok')
+    expect(w.retract()).not.toBe('ok')
+    expect(recommit).not.toHaveBeenCalled()
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
+
+  it('end moves open to ended and leaves the others; reset goes to none from anywhere', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.end()
+    expect(w.status()).toBe('none')
+    w.arm({ size: 1 })
+    w.end()
+    expect(w.status()).toBe('ended')
+    w.end()
+    expect(w.status()).toBe('ended')
+    w.reset()
+    expect(w.status()).toBe('none')
+    w.arm({ size: 1 })
+    w.reset()
+    expect(w.status()).toBe('none')
+    expect(w.isOpen).toBe(false)
+  })
+})
+
+describe('RetypeWindow.ownWrite (D36)', () => {
+  it('check is false while the tool writes, and the return value passes through', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.arm({ size: 1 })
+    const answer = w.ownWrite(() => {
+      scene.record()
+      expect(w.check()).toBe(false)
+      expect(w.status()).toBe('open')
+      w.arm({ size: 2 })
+      return 7
+    })
+    expect(answer).toBe(7)
+    expect(w.check()).toBe(false)
+    expect(w.status()).toBe('open')
+  })
+
+  it('nests, and a write left unarmed is found after the outermost returns', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.arm({ size: 1 })
+    w.ownWrite(() => {
+      w.ownWrite(() => {})
+      scene.record()
+      expect(w.check()).toBe(false)
+    })
+    expect(w.check()).toBe(true)
+    expect(w.status()).toBe('ended')
+  })
+
+  it('a throwing write does not leave check switched off', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.arm({ size: 1 })
+    expect(() => w.ownWrite(() => { throw new Error('boom') })).toThrow('boom')
+    scene.record()
+    expect(w.check()).toBe(true)
+  })
+
+  it('apply runs inside it: a check made by the re-commit or restore does not end the window', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.arm({ size: 1 })
+    const seen: boolean[] = []
+    const write = () => { scene.record(); seen.push(w.check()); return true }
+    expect(w.apply(write, write, () => ({ size: 2 }))).toBe('ok')
+    // A refused re-commit that recorded something, then the restore.
+    expect(w.apply(() => { write(); return false }, write, (s) => s)).toBe('failed')
+    expect(seen).toEqual([false, false, false])
+    expect(w.status()).toBe('open')
+  })
+
+  it('retract runs inside it', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    const seen: boolean[] = []
+    scene.scene_undo.mockImplementation(() => {
+      scene.record()
+      seen.push(w.check())
+      return { free: vi.fn() }
+    })
+    w.arm({ size: 1 })
+    expect(w.retract()).toBe('ok')
+    expect(seen).toEqual([false])
+    expect(w.status()).toBe('none')
+  })
+})
+
+describe.each([
+  ['RetypeWindow', () => {
+    const w = new RetypeWindow<Spec>(makeScene())
+    return { w, arm: () => w.arm({ size: 1 }), armFrom: () => w.armFrom({ size: 1 }, 0n) }
+  }],
+  ['EndedEntry', () => {
+    const w = new EndedEntry()
+    return { w, arm: () => w.arm(), armFrom: () => w.arm() }
+  }],
+] as const)('%s: the ended buffer (D35, D39)', (_name, make) => {
+  const ended = () => {
+    const k = make()
+    k.arm()
+    k.w.end()
+    return k
+  }
+
+  it('captures digits, minus and point; the editing keys only once something is typed', () => {
+    const { w } = ended()
+    for (const k of ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '.']) {
+      expect(w.endedCaptures(k), k).toBe(true)
+    }
+    for (const k of ['Backspace', 'Enter', 'Escape', ' ', 'm', 'p', 'q']) {
+      expect(w.endedCaptures(k), k).toBe(false)
+    }
+    expect(w.endedKey('5')).toBe('5')
+    for (const k of ['Backspace', 'Enter', 'Escape', '3']) expect(w.endedCaptures(k), k).toBe(true)
+    for (const k of [' ', 'm', 'p']) expect(w.endedCaptures(k), k).toBe(false)
+  })
+
+  it('captures nothing when it is not ended', () => {
+    const { w, arm } = make()
+    expect(w.endedCaptures('5')).toBe(false)
+    arm()
+    expect(w.endedCaptures('5')).toBe(false)
+  })
+
+  it('builds the text, Enter changes nothing, Backspace edits, empty is null', () => {
+    const { w } = ended()
+    expect(w.endedKey('5')).toBe('5')
+    expect(w.endedKey('0')).toBe('50')
+    expect(w.endedKey('Enter')).toBe('50')
+    expect(w.status()).toBe('ended')
+    expect(w.endedKey('Backspace')).toBe('5')
+    expect(w.endedKey('Backspace')).toBe(null)
+    expect(w.status()).toBe('ended')
+    expect(w.endedCaptures('Backspace')).toBe(false)
+    expect(w.endedKey('-')).toBe('-')
+    expect(w.endedKey('.')).toBe('-.')
+  })
+
+  it('Escape clears and leaves none', () => {
+    const { w } = ended()
+    w.endedKey('5')
+    expect(w.endedKey('Escape')).toBe(null)
+    expect(w.status()).toBe('none')
+  })
+
+  it.each(['arm', 'armFrom'] as const)('%s opens it and clears the old buffer', (how) => {
+    const k = ended()
+    k.w.endedKey('5')
+    k[how]()
+    expect(k.w.status()).toBe('open')
+    k.w.end()
+    expect(k.w.endedCaptures('Backspace')).toBe(false)
+    expect(k.w.endedKey('7')).toBe('7')
+  })
+
+  it('reset clears the buffer', () => {
+    const { w, arm } = ended()
+    w.endedKey('5')
+    w.reset()
+    expect(w.status()).toBe('none')
+    arm()
+    w.end()
+    expect(w.endedKey('7')).toBe('7')
+  })
+})
+
+// Fable's ruling Q1 (impl/FABLE-A1.md): the ended state takes what the open
+// window took, and nothing more. The owner passes two predicates: `opener`
+// (keys taken with an empty buffer) and `buffer` (keys taken only while the
+// buffer is non-empty). With no predicates the defaults are the ones above:
+// digits, `-` and `.` open it, and nothing else is a buffer key.
+//
+// Names chosen here (the design leaves them open): `new EndedEntry({ opener,
+// buffer })` and `new RetypeWindow(scene, { buffer })`, both fields optional.
+describe.each([
+  ['RetypeWindow', (keys: { opener?: (k: string) => boolean; buffer?: (k: string) => boolean }) => {
+    const w = new RetypeWindow<Spec>(makeScene(), keys)
+    return { w, arm: () => w.arm({ size: 1 }) }
+  }],
+  ['EndedEntry', (keys: { opener?: (k: string) => boolean; buffer?: (k: string) => boolean }) => {
+    const w = new EndedEntry(keys)
+    return { w, arm: () => w.arm() }
+  }],
+] as const)('%s: the two predicates of the ended state (Q1)', (_name, make) => {
+  const lengthKey = (k: string) => /^[0-9.\-'"/ mckftinMCKFTIN]$/.test(k)
+  const arrayOpener = (k: string) => /^[0-9.\-xX*/]$/.test(k)
+
+  const ended = (keys: Parameters<typeof make>[0]) => {
+    const k = make(keys)
+    k.arm()
+    k.w.end()
+    return k
+  }
+
+  it('the no-argument constructor still works, with the default predicates', () => {
+    const k = make({})
+    k.arm()
+    k.w.end()
+    expect(k.w.endedCaptures('5')).toBe(true)
+    expect(k.w.endedCaptures('m')).toBe(false)
+    k.w.endedKey('5')
+    expect(k.w.endedCaptures('m')).toBe(false)
+  })
+
+  it('the tool\'s own buffer keys, such as the m of 50mm, are captured while the buffer is non-empty, and not before', () => {
+    const { w } = ended({ buffer: lengthKey })
+    expect(w.endedCaptures('m')).toBe(false)
+    expect(w.endedKey('5')).toBe('5')
+    expect(w.endedKey('0')).toBe('50')
+    expect(w.endedCaptures('m')).toBe(true)
+    expect(w.endedKey('m')).toBe('50m')
+    expect(w.endedKey('m')).toBe('50mm')
+    expect(w.endedCaptures('p')).toBe(false)
+    expect(w.endedCaptures('q')).toBe(false)
+  })
+
+  it('a buffer key that is not an opener does not open the buffer', () => {
+    const { w } = ended({ buffer: lengthKey })
+    expect(w.endedCaptures('m')).toBe(false)
+    expect(w.endedKey('m')).toBe(null)
+    expect(w.status()).toBe('ended')
+  })
+
+  it('the opener predicate decides what an empty buffer takes: x, X, * and / for an array window', () => {
+    const { w } = ended({ opener: arrayOpener, buffer: arrayOpener })
+    for (const k of ['x', 'X', '*', '/', '3', '-', '.']) expect(w.endedCaptures(k), k).toBe(true)
+    for (const k of ['m', ',', 'a']) expect(w.endedCaptures(k), k).toBe(false)
+    expect(w.endedKey('3')).toBe('3')
+    expect(w.endedKey('x')).toBe('3x')
+  })
+
+  it('a comma is a buffer key only where the owner says so (Move, not Rotate)', () => {
+    const move = ended({ opener: arrayOpener, buffer: (k) => arrayOpener(k) || k === ',' })
+    expect(move.w.endedCaptures(',')).toBe(false)
+    move.w.endedKey('3')
+    expect(move.w.endedCaptures(',')).toBe(true)
+    expect(move.w.endedKey(',')).toBe('3,')
+
+    const rotate = ended({ opener: arrayOpener, buffer: arrayOpener })
+    rotate.w.endedKey('3')
+    expect(rotate.w.endedCaptures(',')).toBe(false)
+  })
+
+  it('with an empty buffer none of Backspace, Delete, Enter and Escape is captured; with text all four are', () => {
+    const { w } = ended({ buffer: lengthKey })
+    for (const k of ['Backspace', 'Delete', 'Enter', 'Escape']) expect(w.endedCaptures(k), k).toBe(false)
+    w.endedKey('5')
+    for (const k of ['Backspace', 'Delete', 'Enter', 'Escape']) expect(w.endedCaptures(k), k).toBe(true)
+  })
+
+  it('Delete edits like Backspace', () => {
+    const { w } = ended({ buffer: lengthKey })
+    w.endedKey('5')
+    w.endedKey('0')
+    expect(w.endedKey('Delete')).toBe('5')
+    expect(w.endedKey('Delete')).toBe(null)
+    expect(w.endedCaptures('Delete')).toBe(false)
+  })
+
+  it('Space is never captured, whatever the predicates say and whatever the buffer holds', () => {
+    const { w } = ended({ opener: () => true, buffer: () => true })
+    expect(w.endedCaptures(' ')).toBe(false)
+    w.endedKey('5')
+    expect(w.endedCaptures(' ')).toBe(false)
+    expect(w.endedKey(' ')).toBe('5')
+  })
+
+  it('Escape clears the buffer and leaves none', () => {
+    const { w } = ended({ buffer: lengthKey })
+    w.endedKey('5')
+    w.endedKey('m')
+    expect(w.endedKey('Escape')).toBe(null)
+    expect(w.status()).toBe('none')
+    expect(w.endedCaptures('5')).toBe(false)
   })
 })

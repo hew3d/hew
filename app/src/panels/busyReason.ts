@@ -5,12 +5,21 @@
  * document is held, `undefined` when it is free. The control is disabled
  * and shows the string as its tooltip, so nothing is refused after a click.
  */
+import { createContext, useContext } from 'react'
 import { i18n } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import { useBusy } from '../api/busyState'
 
+/** The reason as another window sent it. The desktop Library window holds no
+ *  document, so its own busy state never fills: it provides what the document
+ *  window told it. */
+export const SentBusyReason = createContext<string | undefined>(undefined)
+
 export function useBusyReason(): string | undefined {
+  const sent = useContext(SentBusyReason)
   const busy = useBusy()
+  if (sent !== undefined) return sent
   if (busy === null) return undefined
-  return i18n._(msg`A plugin is working on the document. Editing is off until it finishes.`)
+  const name = busy.label ?? busy.pluginName
+  return name === null ? i18n._(msg`Waiting for a plugin to finish`) : i18n._(msg`Waiting for ${name} to finish`)
 }

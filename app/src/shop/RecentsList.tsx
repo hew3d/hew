@@ -18,6 +18,8 @@ export interface RecentsListProps {
   onOpen: (entry: RecentEntry) => void
   /** Cap the rows shown (the empty state shows 5; the sheet shows all). */
   limit?: number
+  /** Why a recent model cannot be opened right now; disables every row. */
+  blockedReason?: string
 }
 
 const recentRowStyle: React.CSSProperties = {
@@ -42,12 +44,12 @@ const recentThumbImageStyle: React.CSSProperties = {
   width: '46px', height: '46px', borderRadius: '8px', flexShrink: 0, objectFit: 'cover',
 }
 
-export function RecentsList({ entries, onOpen, limit }: RecentsListProps) {
+export function RecentsList({ entries, onOpen, limit, blockedReason }: RecentsListProps) {
   const shown = limit === undefined ? entries : entries.slice(0, limit)
   return (
     <>
       {shown.map((entry) => (
-        <button key={entry.id} type="button" className="shop-press" onClick={() => onOpen(entry)} style={recentRowStyle}>
+        <button key={entry.id} type="button" className="shop-press" onClick={() => onOpen(entry)} disabled={blockedReason !== undefined} title={blockedReason} style={blockedReason === undefined ? recentRowStyle : { ...recentRowStyle, cursor: 'default', opacity: 0.5 }}>
           {entry.thumbnail !== undefined ? (
             <img data-testid="shop-recent-thumb" src={entry.thumbnail} alt="" aria-hidden="true" style={recentThumbImageStyle} />
           ) : (

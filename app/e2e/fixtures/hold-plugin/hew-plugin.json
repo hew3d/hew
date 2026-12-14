@@ -1,0 +1,36 @@
+{
+  "manifest": 1,
+  "id": "com.example.hold-test",
+  "name": "Hold Test",
+  "version": "0.1.0",
+  "description": "A test plugin that holds the document until it is released. For tests and playtests only.",
+  "api": 1,
+  "main": "dist/background.js",
+  "permissions": ["model.read", "model.write"],
+  "activation": ["on_command"],
+  "contributes": {
+    "actions": [
+      { "id": "hold", "label": "Hold the Document", "command": "hold" },
+      { "id": "hold-write", "label": "Hold With a Write", "command": "hold_write" },
+      { "id": "open-panel", "label": "Hold Test Panel", "command": "ui.open:main" }
+    ],
+    "menus": { "tools": ["hold", "hold-write", "open-panel"] },
+    "windows": [{ "id": "main", "title": "Hold Test", "html": "ui/index.html", "min": [120, 80], "default": [180, 100] }],
+    "commands": [
+      {
+        "id": "hold",
+        "class": "mutating",
+        "label": "Hold the Document",
+        "summary": "Holds the document until released.",
+        "timeout_ms": 50000
+      },
+      {
+        "id": "hold_write",
+        "class": "mutating",
+        "label": "Hold With a Write",
+        "summary": "Draws one box, then holds the document until released.",
+        "timeout_ms": 50000
+      }
+    ]
+  }
+}

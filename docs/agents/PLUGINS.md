@@ -491,7 +491,7 @@ the plugin answers (HEW_API.md §6.1). What a handler can rely on:
   of time is answered `-32003` with `reason: "timeout"`, its compound
   aborted, and its plugin stopped. Longer work runs as a job
   that answers the command at once.
-- **Cancel.** After a quarter second the app shows a notice naming the
+- **Cancel.** While the command runs the app shows a notice naming the
   command (by its label, else the plugin) with Cancel. Cancel aborts the
   compound and answers the caller `-32000` `plugin_command_cancelled`.
 

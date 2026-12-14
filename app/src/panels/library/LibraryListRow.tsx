@@ -13,6 +13,8 @@ import { categoryTypeLabel, formatBytes, isBuiltInItem } from '../../library/lib
 import type { LibraryItem } from '../../library/types'
 import type { LibraryListColWidths } from './LibraryListHead'
 import type { MarkedState } from '../../library/libraryUpdates'
+import { pulseBusy } from '../../api/busyState'
+import { useBusyReason } from '../busyReason'
 import { LibraryMark } from '../LibraryMark'
 import { SourceMark } from '../SourceMark'
 import { CubeGlyph, WarningGlyph } from './icons'
@@ -60,6 +62,7 @@ export function LibraryListRow({
   onOpenMenu,
 }: LibraryListRowProps) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const displayName = item.displayName
   const failure = item.error
   const isMaterial = item.category === 'material'
@@ -76,6 +79,10 @@ export function LibraryListRow({
       data-filename={item.file.fileName}
       onClick={onSelect}
       onDoubleClick={() => {
+        if (busyReason !== undefined) {
+          pulseBusy()
+          return
+        }
         if (!item.error) onActivateDefault()
       }}
       onContextMenu={(e) => {

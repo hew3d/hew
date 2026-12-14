@@ -38,7 +38,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap } from './types'
+import type { Tool, Snap, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
@@ -53,7 +53,6 @@ const VERTEX_PICK_FRACTION = 0.01
 
 export type OnVertexMoveCommit = () => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Ghost line color — matches the sketch preview ghost used by MoveTool/transformPreview. */
 const SKETCH_LINE_COLOR = 0x2266cc

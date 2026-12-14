@@ -9,6 +9,7 @@ import { PathArrayTool } from './PathArrayTool'
 import type { NodeRef } from '../panels/treeModel'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
+import { describeEndedWindow, shiftableHistory } from '../test/endedWindowSuite'
 
 const RAY: Ray = { origin: [0, 0, 5], direction: [0, 0, -1] }
 const BOX: NodeRef = { kind: 'object', id: 7n }
@@ -233,4 +234,36 @@ describe('PathArrayTool', () => {
     expect(calls).toHaveLength(0)
     expect(onToast).toHaveBeenCalledTimes(2)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Array along Path',
+  message: 'Array along Path already finished. Click to start again.',
+  retypeValue: '9',
+  bufferKey: '%',
+  bufferText: '100%',
+  make: () => {
+    const { scene } = makeScene()
+    const shift = shiftableHistory(scene)
+    const onCommit = vi.fn()
+    const onToast = vi.fn()
+    const onMeasurement = vi.fn()
+    const tool = new PathArrayTool(scene as unknown as WasmScene, new THREE.Group(), null, [BOX], onCommit, onToast, onMeasurement)
+    tool.setFaceEligibility(() => true)
+    tool.onPointerDown(null, RAY)
+    type(tool, '4')
+    enter(tool)
+    onMeasurement.mockClear()
+    return {
+      tool,
+      onMeasurement,
+      onToast,
+      onCommit,
+      foreignWrite: shift.foreignWrite,
+      abortedWrite: shift.abortedWrite,
+      undos: () => scene.scene_undo.mock.calls.length,
+      press: () => tool.onPointerDown(null, RAY),
+    }
+  },
 })

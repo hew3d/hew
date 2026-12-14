@@ -11,6 +11,7 @@ import type { NodeRef } from '../panels/treeModel'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import type { PlaneUnitsScene } from './planeUnits'
+import { describeEndedWindow, shiftableHistory } from '../test/endedWindowSuite'
 
 const RAY: Ray = { origin: [3, 3, 5], direction: [0, 0, -1] }
 /** Sideways at the region's height: its closest point on the depth line is t = 0.2. */
@@ -297,4 +298,40 @@ describe('ProjectTool', () => {
     expect(onToast).toHaveBeenCalledOnce()
     expect(scene.project_imprint).not.toHaveBeenCalled()
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Project',
+  message: 'Project already finished. Click to start again.',
+  retypeValue: '5mm',
+  bufferKey: 'm',
+  bufferText: '2mm',
+  make: () => {
+    const { scene } = makeScene()
+    const shift = shiftableHistory(scene)
+    const onCommit = vi.fn()
+    const onToast = vi.fn()
+    const onMeasurement = vi.fn()
+    const tool = new ProjectTool(scene as unknown as WasmScene, new THREE.Group(), [SKETCH], onCommit, onToast, onMeasurement)
+    tool.setFaceEligibility(() => true)
+    tool.onPointerDown(null, RAY) // draws the imprint, starts the depth stage
+    type(tool, '2mm')
+    tool.onKey(key('Enter'))
+    onMeasurement.mockClear()
+    return {
+      tool,
+      onMeasurement,
+      onToast,
+      onCommit,
+      foreignWrite: shift.foreignWrite,
+      abortedWrite: shift.abortedWrite,
+      undos: () => scene.scene_undo.mock.calls.length,
+      press: () => {
+        // A click on empty space: nothing under the pointer, so no imprint and no new depth stage.
+        ;(scene as { pick_face: () => undefined }).pick_face = () => undefined
+        tool.onPointerDown(null, RAY)
+      },
+    }
+  },
 })

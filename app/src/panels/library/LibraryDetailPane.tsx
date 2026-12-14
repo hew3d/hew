@@ -22,6 +22,7 @@ import { Trans, useLingui } from '@lingui/react/macro'
 import { revealLabel } from './LibraryMenu'
 import { isComposingKey } from '../../input/keyboard'
 import { friendlyErrorText } from '../../kernelErrors'
+import { useBusyReason } from '../busyReason'
 
 /** Sentinel `<option>` value for "New collection…" — a leading NUL makes it
  * impossible to collide with a real collection path (`normalizeCollectionPath`
@@ -144,6 +145,7 @@ export function LibraryDetailPane({
   onCancelDelete,
 }: LibraryDetailPaneProps) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const [nameDraft, setNameDraft] = useState(item?.displayName ?? '')
   const [addingKeyword, setAddingKeyword] = useState(false)
   const [keywordDraft, setKeywordDraft] = useState('')
@@ -259,7 +261,13 @@ export function LibraryDetailPane({
           <Trans>Built-in profile. Use it in the Fillet tool, or save a copy to edit.</Trans>
         </p>
         <div className="hwlib__manage-row">
-          <button type="button" className={btnClass('hwlib__btn-primary')} onClick={onPrimaryAction}>
+          <button
+            type="button"
+            className={btnClass('hwlib__btn-primary')}
+            disabled={busyReason !== undefined}
+            title={busyReason}
+            onClick={onPrimaryAction}
+          >
             <Trans>Use</Trans>
           </button>
           <button type="button" className={btnClass('hwlib__btn-secondary')} onClick={onSecondaryAction}>
@@ -514,14 +522,32 @@ export function LibraryDetailPane({
       {actionError !== null && <div className="hwlib__action-error">{actionError}</div>}
 
       <div className="hwlib__actions">
-        <button type="button" className={btnClass('hwlib__btn-primary')} onClick={onPrimaryAction}>
+        <button
+          type="button"
+          className={btnClass('hwlib__btn-primary')}
+          disabled={busyReason !== undefined}
+          title={busyReason}
+          onClick={onPrimaryAction}
+        >
           {labels.primary}
         </button>
-        <button type="button" className={btnClass('hwlib__btn-secondary')} onClick={onSecondaryAction}>
+        <button
+          type="button"
+          className={btnClass('hwlib__btn-secondary')}
+          disabled={busyReason !== undefined}
+          title={busyReason}
+          onClick={onSecondaryAction}
+        >
           {labels.secondary}
         </button>
         {isMaterial && (
-          <button type="button" className={btnClass('hwlib__btn-secondary')} onClick={onOpenAsDocument}>
+          <button
+            type="button"
+            className={btnClass('hwlib__btn-secondary')}
+            disabled={busyReason !== undefined}
+            title={busyReason}
+            onClick={onOpenAsDocument}
+          >
             <Trans>Open as document</Trans>
           </button>
         )}
@@ -530,7 +556,8 @@ export function LibraryDetailPane({
             type="button"
             className={btnClass('hwlib__btn-secondary')}
             data-testid="library-edit"
-            title={t`Open this item to change it. Saving updates the Library.`}
+            disabled={busyReason !== undefined}
+            title={busyReason ?? t`Open this item to change it. Saving updates the Library.`}
             onClick={onEdit}
           >
             <Trans>Edit</Trans>

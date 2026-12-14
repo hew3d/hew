@@ -23,6 +23,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { buildTagTree, collectTagDescendantNodes, filterTagKeys, tagPathKey, type TagTreeNode } from './tagModel'
 import { nodeRefFromJs, nodeKindToNumber, type NodeRef } from './treeModel'
 import { isComposingKey } from '../input/keyboard'
+import { pulseBusy } from '../api/busyState'
 
 /** A palette "jump to tag" request: which row to reveal (expand ancestors,
  * scroll into view, briefly highlight). `nonce` distinguishes repeat jumps
@@ -134,6 +135,11 @@ export function TagsPanel({ scene, docRev, hiddenTagPaths, onToggleTagPath, onDe
     cancelRename()
   }
   const clickRow = (node: TagTreeNode) => {
+    // Selecting is blocked while a plugin command holds the document (D16).
+    if (busyReason !== undefined) {
+      pulseBusy()
+      return
+    }
     const key = tagPathKey(node.path)
     const now = Date.now()
     const last = lastClickRef.current
@@ -414,6 +420,8 @@ function TagRow({
         data-testid="tag-row"
         data-active={isActive ? 'true' : 'false'}
         aria-current={isActive ? 'true' : undefined}
+        aria-disabled={busyReason !== undefined ? 'true' : undefined}
+        title={busyReason}
         onClick={() => {
           if (!isEditing) onClickRow(node)
         }}

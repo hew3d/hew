@@ -18,9 +18,9 @@ Before you click, the face Push/Pull will move is tinted and outlined under the 
 
 You can also press on the face, drag, and let go: letting go commits the push/pull at that depth, and a distance typed right after still redoes it.
 
-Press `Esc` at any point to cancel. Committing with no real distance is refused ("Move more before committing push/pull").
+Press `Esc` at any point to cancel. Committing with no real distance is refused ("Move more before committing push/pull"). A typed `0` is caught before that: it turns red in the Measurements box with "Type a distance other than 0." when you press `Enter` or pause for half a second, during the drag or right after a push/pull. Keep typing and the red clears.
 
-Type a distance right after that click commits, too: the push/pull you just made redoes at the new distance — a positive number keeps the direction you just pushed or pulled, a negative one flips it — as many times as you like, until you click another face, press `Esc`, or switch tools. A double-click repeats the last distance in one step. One `Undo` afterward removes the whole push/pull, no matter how many times you retyped it.
+Type a distance right after that click commits, too: the push/pull you just made redoes at the new distance — a positive number keeps the direction you just pushed or pulled, a negative one flips it — as many times as you like, until you click another face, press `Esc`, switch tools, or make any other change to the model (an undo included). A number typed after that shows in red with "Push/Pull already finished. Click to start again." and is not applied; [Typing exact values](/learn/drawing/#typing-exact-values) in the Drawing chapter covers it. A double-click repeats the last distance in one step. One `Undo` afterward removes the whole push/pull, no matter how many times you retyped it.
 
 While dragging, you can rest the cursor on any precise snap point in the scene (an endpoint, midpoint, edge, guide, or guide crossing) and the extrusion depth borrows that point's height. That's how you pull one box exactly up to the level of another.
 

@@ -14,6 +14,7 @@ import { sagittaForDisplayedRadius } from './displayedValue'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { setPickRenderMode } from './pickPolicy'
 import type { Ray } from '../viewport/math'
+import { describeEndedWindow, draftHistoryScene } from '../test/endedWindowSuite'
 
 // A ray straight down the -Z axis from above the origin (tuple-shaped, as the
 // real Viewport supplies — the tool indexes ray.origin[0..2]).
@@ -1239,4 +1240,23 @@ describe('ArcTool — a length that cannot be read is refused, never rewritten',
     expect(segments.length).toBe(0)
     expect(onToast).toHaveBeenCalledWith(expect.stringContaining(text))
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Arc',
+  message: 'Arc already finished. Click to start again.',
+  retypeValue: '1',
+  bufferKey: 'm',
+  bufferText: '1m',
+  make: () => {
+    const h = draftHistoryScene(makeWasmScene().scene)
+    const { tool, onCommit, onToast, onMeasurement } = makeTool(h.scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 0 }), RAY)
+    tool.onPointerMove(makeSnap({ x: 1, y: 0.5 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 1, y: 0.5 }), RAY)
+    onMeasurement.mockClear()
+    return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => tool.onPointerDown(makeSnap({ x: 9, y: 9 }), RAY) }
+  },
 })

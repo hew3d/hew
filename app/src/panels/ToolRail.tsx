@@ -31,6 +31,7 @@ import chevronRightSvg from '@material-symbols/svg-400/outlined/chevron_right.sv
 import searchSvg from '@material-symbols/svg-400/outlined/search.svg?raw'
 import { ExtraIcon } from './ExtraIcon'
 import { extraTip, type ExtraItem } from './extraItems'
+import { useBusyBlock } from '../busy/commandClass'
 
 /** Content width of the rail (the container adds its own padding and
  * hairline border): wide shows names and shortcut chips, narrow fits one
@@ -318,6 +319,8 @@ function ToolRow({
   const shortcut = railShortcutLabel(toolSpec(name).actionId)
   const rtl = useIsRtl()
   const label = toolLabel(name)
+  // While the document is held, a blocked tool's tooltip is the reason alone.
+  const blocked = useBusyBlock(toolSpec(name).actionId)
 
   return (
     <button
@@ -325,7 +328,8 @@ function ToolRow({
       role="radio"
       aria-checked={active}
       aria-label={label}
-      title={railTitle(label, shortcut, previewBuild && isPreviewTool(name))}
+      disabled={blocked !== undefined}
+      title={blocked ?? railTitle(label, shortcut, previewBuild && isPreviewTool(name))}
       onClick={onSelect}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -338,12 +342,13 @@ function ToolRow({
         border: 'none',
         width: '100%',
         textAlign: 'start',
-        cursor: 'pointer',
+        cursor: blocked === undefined ? 'pointer' : 'default',
+        opacity: blocked === undefined ? undefined : 0.5,
         fontFamily: 'var(--font-family-ui)',
         fontSize: 'var(--font-size-tool-row)',
         fontWeight: active ? 600 : 400,
         color: active ? 'var(--accent-text-on-tint)' : 'var(--text-secondary)',
-        background: active ? 'var(--accent-tint-15)' : hovered ? 'var(--surface-hover)' : 'transparent',
+        background: active ? 'var(--accent-tint-15)' : hovered && blocked === undefined ? 'var(--surface-hover)' : 'transparent',
         // The active marker rides the row's leading edge, which is the right
         // edge in a mirrored layout. A box-shadow cannot be logical, so the
         // signed offset comes from the current direction.

@@ -76,6 +76,8 @@ import { LibraryTile, tileElementId } from './library/LibraryTile'
 import { isComposingKey } from '../input/keyboard'
 import { LibraryViewer, type LibraryViewerHandle } from '../viewer/LibraryViewer'
 import { parseKernelErrorCode } from '../kernelErrors'
+import { getBusy, pulseBusy } from '../api/busyState'
+import { useBusyReason } from './busyReason'
 import { horizontalSign } from '../i18n/direction'
 
 /** Persisted grid/list view choice — one key, shared by every window that
@@ -362,6 +364,12 @@ export function LibraryDialog({
   sideRequest,
 }: LibraryDialogProps) {
   const { t } = useLingui()
+  // In the desktop Library window this is what the document window sent. The
+  // ref is for the key, double-click and native-menu paths, which can run
+  // from an earlier render's closure.
+  const busyReason = useBusyReason()
+  const busyReasonRef = useRef(busyReason)
+  busyReasonRef.current = busyReason
   const [items, setItems] = useState<LibraryItem[]>([])
   const [loading, setLoading] = useState(true)
   const [unavailable, setUnavailable] = useState(false)
@@ -969,6 +977,7 @@ export function LibraryDialog({
     const bytes = await store.read(file)
     const [hash, summary] = await Promise.all([sha256Hex(bytes), readItemSummary(bytes)])
     bytesRef.current.set(file, bytes)
+    if (writeBlocked()) return
     onInsert(buildLibraryItem({ fileName: file, size: bytes.length, mtimeMs: Date.now() }, summary, hash), bytes)
   }
   async function handleUpdateFromSource(item: LibraryItem) {
@@ -1048,9 +1057,22 @@ export function LibraryDialog({
   function bytesFor(item: LibraryItem): Uint8Array | undefined {
     return bytesRef.current.get(item.file.fileName)
   }
+  /** D21 floor: a write that a key or a double-click reaches while a plugin
+   * command holds the document pulses the busy notice and does nothing. The
+   * disabled controls never get here; this catches the keyboard and the
+   * native menu. */
+  function writeBlocked(): boolean {
+    if (getBusy() === null && busyReasonRef.current === undefined) return false
+    pulseBusy()
+    return true
+  }
+  function handleEdit(item: LibraryItem) {
+    if (writeBlocked()) return
+    onEdit?.(item)
+  }
   function handleInsert(item: LibraryItem) {
     const bytes = bytesFor(item)
-    if (bytes) onInsert(item, bytes)
+    if (bytes && !writeBlocked()) onInsert(item, bytes)
   }
   /** The `'window'` variant's ⋯/right-click menu: a STOCK native context
    * menu via the shell (`../library/nativeChrome`), mapping picks onto the
@@ -1071,8 +1093,12 @@ export function LibraryDialog({
         ]
       : [
           ...view3D,
-          ...(canEdit(item) ? [{ id: 'edit', label: t`Edit` }] : []),
-          { id: 'open', label: item.category === 'profile' ? t`Open for Editing` : t`Open as Document` },
+          ...(canEdit(item) ? [{ id: 'edit', label: t`Edit`, disabled: busyReasonRef.current !== undefined }] : []),
+          {
+            id: 'open',
+            label: item.category === 'profile' ? t`Open for Editing` : t`Open as Document`,
+            disabled: busyReasonRef.current !== undefined,
+          },
           { id: 'rename', label: t`Rename` },
           { id: 'collection', label: t`Add to Collection` },
           { id: 'sep1', label: '', separator: true },
@@ -1090,7 +1116,7 @@ export function LibraryDialog({
     const picked = await popupNativeMenu(entries)
     if (picked === 'view3d') handleView3D(item)
     else if (picked === 'open') handleOpenAsDocument(item)
-    else if (picked === 'edit') onEdit?.(item)
+    else if (picked === 'edit') handleEdit(item)
     else if (picked === 'rerender') void handleRerenderThumbnail(item)
     else if (picked === 'removeSourceInfo') handleRemoveSourceInfo(item)
     else if (picked === 'updateSource') void handleUpdateFromSource(item)
@@ -1120,17 +1146,18 @@ export function LibraryDialog({
 
   function handleOpenAsDocument(item: LibraryItem) {
     const bytes = bytesFor(item)
-    if (bytes) onOpenAsDocument(item, bytes)
+    if (bytes && !writeBlocked()) onOpenAsDocument(item, bytes)
   }
   function handlePaintWith(item: LibraryItem) {
     const bytes = bytesFor(item)
-    if (bytes) onPaintWith(item, bytes)
+    if (bytes && !writeBlocked()) onPaintWith(item, bytes)
   }
   function handleAddToPalette(item: LibraryItem) {
     const bytes = bytesFor(item)
-    if (bytes) onAddToPalette(item, bytes)
+    if (bytes && !writeBlocked()) onAddToPalette(item, bytes)
   }
   function handleUseProfile(item: LibraryItem) {
+    if (writeBlocked()) return
     onUseProfile?.(item, isBuiltInItem(item) ? null : (bytesFor(item) ?? null))
   }
   function runDefaultAction(item: LibraryItem) {
@@ -2000,7 +2027,7 @@ export function LibraryDialog({
               onSecondaryAction={() => selectedItem && runOtherAction(selectedItem)}
               onOpenAsDocument={() => selectedItem && handleOpenAsDocument(selectedItem)}
               canEdit={canEdit(selectedItem)}
-              onEdit={() => selectedItem && onEdit?.(selectedItem)}
+              onEdit={() => selectedItem && handleEdit(selectedItem)}
               onReRenderThumbnail={() => selectedItem && void handleRerenderThumbnail(selectedItem)}
               onReveal={() => selectedItem && void handleReveal(selectedItem)}
               onDownload={() => selectedItem && handleDownload(selectedItem)}
@@ -2062,7 +2089,7 @@ export function LibraryDialog({
             onUpdateFromSource={() => void handleUpdateFromSource(menuItem)}
             onUnlinkFromSource={() => void handleUnlinkFromSource(menuItem)}
             onClose={() => setMenuFor(null)}
-            onEdit={() => onEdit?.(menuItem)}
+            onEdit={() => handleEdit(menuItem)}
             onOpenAsDocument={() => handleOpenAsDocument(menuItem)}
             onAddToCollection={() => setSelectedFileName(menuItem.file.fileName)}
             onRename={() => setSelectedFileName(menuItem.file.fileName)}

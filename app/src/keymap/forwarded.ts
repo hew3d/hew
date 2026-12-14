@@ -19,6 +19,8 @@
  * dispatcher's `run`, as a menu click does.
  */
 
+import { getBusy, pulseBusy } from '../api/busyState'
+import { busyBlocks } from '../busy/commandClass'
 import { TOOL_ACTIONS } from '../tools/toolActions'
 import { resolveKeydown, type KeydownFields } from './dispatch'
 import { dispatchContext, mountedDispatchOptions } from './useKeymap'
@@ -101,6 +103,11 @@ export function dispatchForwardedKey(key: ForwardedKey, options: { allowHistory:
   if (o.allow !== undefined && !o.allow(res.id)) return null
   const cls = forwardClassOf(res.id)
   if (cls === 'never' || (cls === 'history' && !options.allowHistory)) return null
+  // A plugin command holds the document: say so rather than run it.
+  if (busyBlocks(res.id, o.busyNow?.() ?? getBusy() !== null)) {
+    pulseBusy()
+    return null
+  }
   o.run(res.id)
   return res.id
 }

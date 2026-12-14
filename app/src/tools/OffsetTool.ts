@@ -31,7 +31,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -39,7 +39,7 @@ import { rayPlaneIntersect, type V3 } from '../viewport/geoHelpers'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength } from './displayedValue'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { makeFatSegments, disposeFatSegments, PREVIEW_LINE_STYLE } from '../viewport/fatLine'
@@ -91,7 +91,6 @@ const EDGE_PICK_FRACTION = 0.01
 export type OnOffsetCommit = (target: OffsetTarget) => void
 export type OnFaceImprint = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 type Stage =
   | { kind: 'idle' }
@@ -210,6 +209,13 @@ export class OffsetTool implements Tool {
   /** VCB buffer — raw string being typed by the user. */
   private typed: string = ''
 
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the `ended` state (D39). */
+  private _endedText: string = ''
+  /** True while the typed buffer shows red as a zero distance (D43). */
+  private _zeroBlocked = false
+  private _zeroTimer: ReturnType<typeof setTimeout> | null = null
+
   /** The offset just committed, redoable at a typed distance until the next
    *  pointer action, Escape, tool switch, or other document mutation (see
    *  `RetypeSpec` and retypeWindow.ts). */
@@ -232,7 +238,7 @@ export class OffsetTool implements Tool {
     this.onToast = onToast
     this.onFaceImprint = onFaceImprint
     this.onMeasurementCb = onMeasurement
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
   }
 
   // ── Optional Tool interface extensions ────────────────────────────────────
@@ -240,7 +246,7 @@ export class OffsetTool implements Tool {
   /** Armed for Escape's purposes while dragging or while a post-commit
    *  distance is being typed (see `toolHasArmedGesture` in tools/types.ts). */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.typed !== ''
+    return this.capturingInput() || this.typed !== '' || this._endedText !== ''
   }
 
   /** Per-key capture (see Tool.capturesKey): a drag keeps the whole
@@ -248,18 +254,112 @@ export class OffsetTool implements Tool {
    *  distance needs (`idleRetypeCapturesKey`). */
   capturesKey(key: string): boolean {
     if (this.capturingInput()) return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (!this.retype.isOpen) return false
     return idleRetypeCapturesKey(key, this.typed, isLengthInputKey)
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`). */
+  /** Quietly close the retype window and clear its entry (a pointer press, a
+   *  tool switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
-    this.retype.close()
-    if (this.stage.kind === 'idle' && this.typed !== '') {
+    this.retype.reset()
+    this._clearZero()
+    if (this.stage.kind === 'idle' && (this.typed !== '' || this._endedText !== '')) {
+      this.typed = ''
+      this._endedText = ''
+      this.onMeasurementCb('')
+    }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'idle') return
+    this._clearZero()
+    this.retype.end()
+    if (this.typed !== '') {
       this.typed = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    this._clearZero()
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    this._clearZero()
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Offset already finished. Click to start again.` }
+    this.onMeasurementCb(typedLengthReadout(text), { blocked })
+  }
+
+  // ── Typed zero (D43) ──
+
+  private _clearZero(): void {
+    if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
+    this._zeroTimer = null
+    this._zeroBlocked = false
+  }
+
+  /** The typed buffer reads as a distance under the tool's threshold. */
+  private _typedIsZero(): boolean {
+    const m = parseLengthToMeters(this.typed)
+    return m !== null && Math.abs(m) < 1e-6
+  }
+
+  /** Show the typed buffer, red when it is a blocked zero. */
+  private _emitTyped(): void {
+    if (this._zeroBlocked) {
+      const blocked: BlockedEntry = { code: 'TypedZeroDistance', reason: t`Type a distance other than 0.` }
+      this.onMeasurementCb(typedLengthReadout(this.typed), { blocked })
+    } else {
+      this.onMeasurementCb(typedLengthReadout(this.typed))
+    }
+  }
+
+  /** An edit: the red clears, and a zero goes red again after 500 ms with no
+   *  key (`0` is a prefix of `0.5`). */
+  private _typedEdited(): void {
+    this._clearZero()
+    this._emitTyped()
+    if (this._typedIsZero()) {
+      this._zeroTimer = setTimeout(() => {
+        this._zeroTimer = null
+        if (this.typed !== '' && this._typedIsZero()) this._blockZero()
+      }, 500)
+    }
+  }
+
+  /** Enter, or the pause, on a zero: red, no toast, nothing applied. */
+  private _blockZero(): void {
+    if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
+    this._zeroTimer = null
+    this._zeroBlocked = true
+    this._emitTyped()
   }
 
   capturingInput(): boolean {
@@ -378,6 +478,12 @@ export class OffsetTool implements Tool {
       this.cancel()
       return
     }
+    // ── Ended window: typed keys show blocked (D39) ──
+    this._checkRetype()
+    if (this.stage.kind === 'idle' && this.retype.status() === 'ended' && this.retype.endedCaptures(ev.key)) {
+      this._showEnded(this.retype.endedKey(ev.key))
+      return
+    }
     // Idle retype window (see `RetypeSpec`).
     if (this.stage.kind === 'idle' && this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
       if (ev.key === 'Enter') {
@@ -388,13 +494,23 @@ export class OffsetTool implements Tool {
           this.onToast(refusal) // the entry stays, for Backspace to correct
           return
         }
+        if (meters !== null && Math.abs(meters) < 1e-6) {
+          this._blockZero() // the entry stays, for Backspace to correct
+          return
+        }
         this.typed = ''
+        this._clearZero()
         this.onMeasurementCb('')
-        if (meters !== null) this._retypeDistance(meters)
+        if (meters !== null) this._retypeDistance(meters, buf)
         return
       }
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(this.typed === '' ? '' : typedLengthReadout(this.typed))
+      if (this.typed === '') {
+        this._clearZero()
+        this.onMeasurementCb('')
+      } else {
+        this._typedEdited()
+      }
       return
     }
 
@@ -402,18 +518,21 @@ export class OffsetTool implements Tool {
 
     if (ev.key === 'Enter') {
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) this._commitFromTyped(meters)
+      if (meters !== null && Math.abs(meters) < 1e-6) this._blockZero()
+      else if (meters !== null) this._commitFromTyped(meters)
       else if (this.typed !== '') this._refuse(this.typed)
       return
     }
     if (isEntryKey(this.typed, ev.key, isLengthInputKey)) {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(typedLengthReadout(this.typed))
+      this._typedEdited()
     }
   }
 
   cancel(): void {
     this.retype.close()
+    this._clearZero()
+    this._endedText = ''
     this.stage = { kind: 'idle' }
     this.typed = ''
     this._clearPreview()
@@ -564,6 +683,7 @@ export class OffsetTool implements Tool {
     planeNormal: V3,
   ): void {
     this.typed = ''
+    this._clearZero()
     this.stage = {
       kind: 'dragging',
       target,
@@ -691,13 +811,17 @@ export class OffsetTool implements Tool {
 
     this.stage = { kind: 'idle' }
     this.typed = ''
+    this._clearZero()
     this._clearPreview()
     this.onMeasurementCb('')
 
     const genBefore = this.wasmScene.history_generation()
-    if (this._commitTarget(target, distance)) {
-      this.retype.armFrom({ target, distance }, genBefore)
-    }
+    // The commit refreshes the document: that is not another write (D36).
+    this.retype.ownWrite(() => {
+      if (this._commitTarget(target, distance)) {
+        this.retype.armFrom({ target, distance }, genBefore)
+      }
+    })
   }
 
   /**
@@ -705,20 +829,23 @@ export class OffsetTool implements Tool {
    * positive value, the opposite for a negative one — through the shared
    * window (undo the commit, re-commit, roll back on refusal).
    */
-  private _retypeDistance(d: number): void {
+  private _retypeDistance(d: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
-    if (Math.abs(d) < 1e-6) {
-      this.onToast(t`Move more before committing the offset`)
-      return
-    }
+    // A zero never gets here: Enter blocks it first (D43).
+    if (Math.abs(d) < 1e-6) return
     const signed = (spec.distance < 0 ? -1 : 1) * d
     const outcome = this.retype.apply(
       (hot) => this._commitTarget(hot.target, signed),
       (hot) => this._commitTarget(hot.target, hot.distance),
       (hot) => ({ ...hot, distance: signed }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('offset'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      let shown: string | null = null
+      for (const ch of typedText) shown = this.retype.endedKey(ch)
+      this._showEnded(shown)
+    }
   }
 
   /** The kernel commit for `target` at `distance` — ONE draft on the
@@ -748,7 +875,7 @@ export class OffsetTool implements Tool {
    * otherwise the signed live distance (inward reads negative). */
   private _reportMeasurement(distance: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(typedLengthReadout(this.typed))
+      this._emitTyped()
       return
     }
     this.onMeasurementCb(formatLength(distance))

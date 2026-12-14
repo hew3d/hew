@@ -72,7 +72,7 @@ A texture lands on a face at its default size and orientation, which is rarely w
 
 A dashed rectangle marks where the tile would sit at its natural size — that outline **is** 1× scale, at whatever angle the texture currently leans. The measurement box reads the same thing as numbers, `×1.00  0.0°`: scale relative to the material's natural size, and the angle measured from the face's own axes. Both are absolute — they describe where the texture *is*, not how far some drag has traveled.
 
-`Enter` commits the whole session as one undo step; `Esc` puts it back exactly where you started.
+`Enter` commits the whole session as one undo step; `Esc` puts it back exactly where you started. If the model changes some other way while the pins are up (an undo, for example), the session ends. The pins go away, and a note beside the cursor reads "Position Texture ended because the model changed. Click the face to start again."
 
 You can type instead of dragging, any time the pins are up — no need to hold anything:
 

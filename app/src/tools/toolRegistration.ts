@@ -19,7 +19,7 @@ import type { NodeRef, SelItem } from '../panels/treeModel'
 import type { RefreshTouched } from '../viewport/SceneRenderer'
 import type { Ray } from '../viewport/math'
 import type { TouchedIds } from './offsetShared'
-import type { Snap, StrokeSample, Tool } from './types'
+import type { OnMeasurement, Snap, StrokeSample, Tool } from './types'
 import type { ToolName } from './toolIcons'
 
 /** What a tool factory may use. Every member reads live viewport state at
@@ -58,7 +58,7 @@ export interface ToolContext {
   /** Show a toast; `code` is a kernel error code for log capture. */
   toast(message: string, code?: string): void
   /** Show the typed-value readout. */
-  measurement(text: string): void
+  measurement: OnMeasurement
   /** Run a long edit behind the busy card; false when it was refused. */
   busy(message: string, work: () => void): boolean | void
 

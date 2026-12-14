@@ -15,6 +15,7 @@ import { worldPerPixelPerspective, worldPerPixelOrtho } from '../viewport/math'
 import type { DrawingAxes } from './drawingAxes'
 import { SiblingPreviewMirror } from '../viewport/siblingPreview'
 import { isSessionGhost } from './transformPreview'
+import { describeEndedWindow, describeEndedArrayWindow, shiftableHistory, type EndedArrayFixture } from '../test/endedWindowSuite'
 
 // `isMac` is a load-time constant read from `navigator.platform`, so this
 // whole file mocks `../platform` to `isMac: true` (macOS) rather than
@@ -1415,7 +1416,7 @@ describe('RotateTool — ×N / /N array copy', () => {
     expect(t.onArrayCommit).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses the refinement when the HISTORY moved since the copy (history-generation guard)', () => {
+  it('ends the window when the HISTORY moved since the copy (history-generation guard), and shows the ×3 red', () => {
     const t = makeTool()
     commitOneCopy(t)
 
@@ -1427,7 +1428,10 @@ describe('RotateTool — ×N / /N array copy', () => {
 
     expect(t.wasmScene.scene_undo).not.toHaveBeenCalled()
     expect(t.wasmScene.duplicate_selection_array).toHaveBeenCalledTimes(1)
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('the model changed'))
+    // The window ended (lost-actions D35, D41): no toast; the ×3 sits red.
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[0]).toBe('×3')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'RetypeEnded', reason: 'The copies are already placed. Click to start again.' })
   })
 
   it('refuses a count above the kernel cap with a toast, before any undo fires', () => {
@@ -1737,7 +1741,7 @@ describe('RotateTool — array history edge cases', () => {
     typeKeys(t.tool, '45'); t.tool.onKey(makeKeyEvent('Enter')) // relay refused
     t.onToast.mockClear()
     typeKeys(t.tool, '5x'); t.tool.onKey(makeKeyEvent('Enter'))
-    expect(t.onToast).not.toHaveBeenCalledWith(expect.stringContaining('Array entry ended'), undefined)
+    expect(t.onToast).not.toHaveBeenCalled()
     expect(t.wasmScene.duplicate_selection_array.mock.calls.at(-1)![3]).toBe(5)
   })
 
@@ -1982,4 +1986,42 @@ describe('RotateTool — keys that used to commit still do', () => {
     expect(onToast).not.toHaveBeenCalled()
     expect(wasmScene.transform_selection).toHaveBeenCalledTimes(1)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared tables: the
+// plain angle window, and the array window a copy arms.
+function rotateEndedFixture(copy: boolean): EndedArrayFixture {
+  const t = makeTool()
+  const shift = shiftableHistory(t.wasmScene)
+  if (copy) t.tool.onKey(makeKeyEvent('Alt'))
+  runNinetyDegreeGesture(t.tool)
+  t.onMeasurement.mockClear()
+  return {
+    tool: t.tool,
+    onMeasurement: t.onMeasurement,
+    onToast: t.onToast,
+    onCommit: t.onCommit,
+    onArrayCommit: t.onArrayCommit,
+    foreignWrite: shift.foreignWrite,
+    abortedWrite: shift.abortedWrite,
+    undos: () => t.wasmScene.scene_undo.mock.calls.length,
+    copies: () => t.wasmScene.duplicate_selection_array.mock.calls.length,
+    press: () => t.tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), rayThrough(0, 0)),
+  }
+}
+
+describeEndedWindow({
+  name: 'Rotate',
+  message: 'Rotate already finished. Click to start again.',
+  retypeValue: '45',
+  bufferKey: null, // the angle buffer takes plain numbers only
+  bufferText: '45',
+  make: () => rotateEndedFixture(false),
+})
+
+describeEndedArrayWindow({
+  name: 'Rotate',
+  message: 'The copies are already placed. Click to start again.',
+  comma: false,
+  make: () => rotateEndedFixture(true),
 })

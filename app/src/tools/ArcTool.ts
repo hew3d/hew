@@ -96,7 +96,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, SnapConstraint, EditContext } from './types'
+import type { Tool, Snap, SnapConstraint, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -109,7 +109,7 @@ import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } 
 import { segmentLength, directionBetween, rehomePlaneNormal } from './lineInput'
 import { editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
 import { runDraft, addDraftSegment, refreshAfterDraft, draftTargetFromSketchTarget, faceDrawsDetached } from './draftCommit'
@@ -137,7 +137,6 @@ export type ArcCommitResult = {
 export type OnArcCommit = (result: ArcCommitResult) => void
 export type OnFaceImprint = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Measurement-line hint shown when a commit click lands with a flat bulge. */
 function flatBulgeHint(): string {
@@ -332,6 +331,12 @@ export class ArcTool implements Tool {
   private onFaceImprint: OnFaceImprint
   private onToast: OnToast
   private onMeasurementCb: OnMeasurement
+  /** The caller's readout, undecorated: the ended box carries a `blocked`
+   *  reason, which `DetachedMode.report` does not pass on. */
+  private readonly onMeasurementRaw: OnMeasurement
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the ended state (D39). */
+  private _endedText = ''
   /** Detached mode (Ctrl/Cmd tap): the next arc joins nothing. */
   private readonly sep: DetachedMode
 
@@ -433,7 +438,8 @@ export class ArcTool implements Tool {
     this.onToast = onToast
     this.sep = new DetachedMode(onMeasurement, onDetachedChange)
     this.onMeasurementCb = this.sep.report
-    this.retype = new RetypeWindow(wasmScene)
+    this.onMeasurementRaw = onMeasurement
+    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
   }
 
   /** Set the active editing context (entered object), or null for top level. */
@@ -1035,7 +1041,7 @@ export class ArcTool implements Tool {
    * not "capturing input" but IS armed for Escape's purposes.
    */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.idlePlaneLock !== null || this.pin.current !== null || this.typed !== ''
+    return this.capturingInput() || this.idlePlaneLock !== null || this.pin.current !== null || this.typed !== '' || this._endedText !== ''
   }
 
   /**
@@ -1045,18 +1051,72 @@ export class ArcTool implements Tool {
    */
   capturesKey(key: string): boolean {
     if (this.capturingInput()) return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (!this.retype.isOpen) return false
     return idleRetypeCapturesKey(key, this.typed, isLengthInputKey)
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`). */
+  /** Quietly close the retype window — a pointer press, a tool switch. The
+   *  host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
     this.retype.close()
-    if (!this.capturingInput() && this.typed !== '') {
+    if (!this.capturingInput() && (this.typed !== '' || this._endedText !== '')) {
       this.typed = ''
+      this._endedText = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (!this._isIdle() || !this.retype.isOpen) return
+    this.retype.end()
+    this.typed = ''
+    this.onMeasurementCb('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (!this._isIdle() || !this.retype.check()) return
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  private _isIdle(): boolean {
+    return this.planeStage.kind === 'idle' && this.faceStage.kind === 'idle'
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (!this._isIdle() || !this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Arc already finished. Click to start again.` }
+    this.onMeasurementRaw(this.sep.decorate(typedLengthReadout(text)), { blocked })
+  }
+
+  /** Drop the ended buffer and its box (Escape, a tool switch). */
+  private _dropEnded(): void {
+    if (this._endedText === '') return
+    this._endedText = ''
+    this.onMeasurementCb('')
   }
 
   /** Say why an entry holding a number could not be committed. */
@@ -1072,11 +1132,14 @@ export class ArcTool implements Tool {
       // Idle with an active plane lock: Escape clears the lock FIRST — only
       // a second Escape (already idle, unlocked) falls through to today's
       // idle-Escape behavior (design §5.2).
-      if (!this.capturingInput() && this.typed !== '' && this.retype.isOpen) {
+      if (!this.capturingInput() && (this.typed !== '' || this._endedText !== '') && this.retype.status() !== 'none') {
         this.disarmRetype()
         return
       }
-      if (!this.capturingInput()) this.retype.close()
+      if (!this.capturingInput()) {
+        this.retype.close()
+        this._dropEnded()
+      }
       if (!this.capturingInput() && (this.idlePlaneLock !== null || this.pin.current !== null)) {
         this.idlePlaneLock = null
         this.pin.clear()
@@ -1096,6 +1159,12 @@ export class ArcTool implements Tool {
     }
 
     if (!this.capturingInput()) {
+      // Ended window: typed keys it takes show blocked (D39); the rest falls through.
+      this._checkRetype()
+      if (this.retype.status() === 'ended' && this.retype.endedCaptures(ev.key)) {
+        this._showEnded(this.retype.endedKey(ev.key))
+        return
+      }
       // Idle retype window (see `RetypeSpec`): the keys `capturesKey` admits
       // edit the buffer; Enter redraws the just-committed arc at that bulge.
       if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
@@ -1109,7 +1178,7 @@ export class ArcTool implements Tool {
           }
           this.typed = ''
           this.onMeasurementCb('')
-          if (meters !== null) this._retypeBulge(Math.abs(meters))
+          if (meters !== null) this._retypeBulge(Math.abs(meters), buf)
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
@@ -1268,6 +1337,7 @@ export class ArcTool implements Tool {
     this.lastSnap = null
     this.refs.endGesture()
     this.retype.close()
+    this._endedText = ''
     this.planeStage = { kind: 'idle' }
     this.faceStage = { kind: 'idle' }
     this.typed = ''
@@ -1360,7 +1430,7 @@ export class ArcTool implements Tool {
       this.onMeasurementCb(flatBulgeHint())
       return
     }
-    const committed = this._commitPlaneChain(target, chain, plane)
+    const committed = this.retype.ownWrite(() => this._commitPlaneChain(target, chain, plane))
     this.planeStage = { kind: 'idle' }
     this.typed = ''
     this._lastPlaneCursor = null
@@ -1410,7 +1480,7 @@ export class ArcTool implements Tool {
     this._lastSagittaSign = null
     this._clearPreview()
     this.onMeasurementCb('')
-    if (this._commitFace(object, face, normal, verts, sign * distance)) {
+    if (this.retype.ownWrite(() => this._commitFace(object, face, normal, verts, sign * distance))) {
       this.retype.arm({ mode: 'face', object, face, normal, a, b, s: sign * distance, completion: this.completion, detached: this._faceDetached(object) })
     }
   }
@@ -1421,7 +1491,7 @@ export class ArcTool implements Tool {
    * through the shared window, so the result is exactly what a third click
    * at that bulge would have produced.
    */
-  private _retypeBulge(d: number): void {
+  private _retypeBulge(d: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
     if (d < ARC_MIN_SAGITTA_M) {
@@ -1440,7 +1510,12 @@ export class ArcTool implements Tool {
       (hot) => this._commitHot(hot, hot.s),
       (hot) => ({ ...hot, s }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('arc'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      let shown: string | null = null
+      for (const ch of typedText) shown = this.retype.endedKey(ch)
+      this._showEnded(shown)
+    }
   }
 
   /** The chain (plane) or polyline (face) for the hot arc at sagitta `s`,
@@ -1522,7 +1597,7 @@ export class ArcTool implements Tool {
       // An open retype window owns the readout (its buffer, or the flat-bulge
       // hint a refused retype just showed): the key router's re-hover after
       // each captured key must not wipe it.
-      if (this.typed === '' && !this.retype.isOpen) this.onMeasurementCb('')
+      if (this.typed === '' && !this.retype.isOpen && this._endedText === '') this.onMeasurementCb('')
       return
     }
     const { plane } = this.planeStage
@@ -1534,7 +1609,7 @@ export class ArcTool implements Tool {
       // An open retype window owns the readout (its buffer, or the flat-bulge
       // hint a refused retype just showed): the key router's re-hover after
       // each captured key must not wipe it.
-      if (this.typed === '' && !this.retype.isOpen) this.onMeasurementCb('')
+      if (this.typed === '' && !this.retype.isOpen && this._endedText === '') this.onMeasurementCb('')
       return
     }
     this._lastPlaneCursor = cursor
@@ -1660,7 +1735,7 @@ export class ArcTool implements Tool {
       }
     }
 
-    const committed = this._commitPlaneChain(target, chain, plane)
+    const committed = this.retype.ownWrite(() => this._commitPlaneChain(target, chain, plane))
     this.planeStage = { kind: 'idle' }
     this.typed = ''
     this._lastPlaneCursor = null
@@ -1914,13 +1989,13 @@ export class ArcTool implements Tool {
     if (this.faceStage.kind === 'idle') {
       this._trackIdleHover(snap, ray)
       this._clearPreview()
-      if (this.typed === '') this.onMeasurementCb('')
+      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       return
     }
     const cursor = this._faceCursor(snap, ray)
     if (cursor === null) {
       this._clearPreview()
-      if (this.typed === '') this.onMeasurementCb('')
+      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       return
     }
 
@@ -2022,7 +2097,7 @@ export class ArcTool implements Tool {
     this._lastSagittaSign = null
     this._clearPreview()
     this.onMeasurementCb('')
-    if (this._commitFace(object, face, normal, verts, s)) {
+    if (this.retype.ownWrite(() => this._commitFace(object, face, normal, verts, s))) {
       this.retype.arm({ mode: 'face', object, face, normal, a, b, s, completion: this.completion, detached: this._faceDetached(object) })
     }
   }

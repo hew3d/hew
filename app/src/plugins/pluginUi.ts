@@ -54,12 +54,13 @@ export function createPluginUi({
       }
       return revision
     },
-    view({ app, theme }) {
+    view({ app, theme, busyReason }) {
       return viewContributions(store.snapshot(), {
         when: whenContextFrom(app),
         theme,
         toolbarShown: (key) => toolbarShown(...splitKey(key)),
         ...(noWindows?.now() === true ? { noWindows: true } : {}),
+        ...(busyReason === undefined ? {} : { busyReason }),
       })
     },
     async run(itemId, app) {

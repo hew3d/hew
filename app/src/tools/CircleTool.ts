@@ -59,7 +59,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, SnapConstraint, EditContext } from './types'
+import type { Tool, Snap, SnapConstraint, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -71,7 +71,7 @@ import { displayedLength, isFreePick } from './displayedValue'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { editLengthBuffer, isLengthInputKey, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
 import type { SketchTarget } from './sketchGesture'
@@ -121,7 +121,6 @@ export type OnToast = (message: string, code?: string) => void
 export const circleKeptAsDrawingMessage = (): string =>
   t`Part of the circle is too thin to make a face, so it stays as drawing. Move it a little so it sits clear, or draw it larger.`
 
-export type OnMeasurement = (text: string) => void
 
 /** Plane stage: waiting for first click, or waiting for second click, on a
  *  frozen `DrawPlane`/`SketchTarget`. `natural` (design §2a) is the plane/
@@ -230,6 +229,12 @@ export class CircleTool implements Tool {
   private onFaceImprint: OnFaceImprint
   private onToast: OnToast
   private onMeasurementCb: OnMeasurement
+  /** The caller's readout, undecorated: the ended box carries a `blocked`
+   *  reason, which `DetachedMode.report` does not pass on. */
+  private readonly onMeasurementRaw: OnMeasurement
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the ended state (D39). */
+  private _endedText = ''
   /** Detached mode (Ctrl/Cmd tap): the next circle joins nothing. */
   private readonly sep: DetachedMode
 
@@ -320,7 +325,8 @@ export class CircleTool implements Tool {
     this.onToast = onToast
     this.sep = new DetachedMode(onMeasurement, onDetachedChange)
     this.onMeasurementCb = this.sep.report
-    this.retype = new RetypeWindow(wasmScene)
+    this.onMeasurementRaw = onMeasurement
+    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
   }
 
   /** The single editing-context channel (component-edit-parity.md phase A1;
@@ -843,7 +849,7 @@ export class CircleTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       const { center, normal } = this.faceStage
@@ -852,7 +858,7 @@ export class CircleTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       this._lastFaceCursor = cursorOnPlane
@@ -862,7 +868,7 @@ export class CircleTool implements Tool {
         this._reportMeasurement(center, cursorOnPlane)
       } else {
         this._clearPreview()
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       }
     } else {
       // Plane mode
@@ -871,7 +877,7 @@ export class CircleTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       const { plane, center } = this.planeStage
@@ -882,7 +888,7 @@ export class CircleTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       this._lastPlaneCursor = cursor
@@ -896,7 +902,7 @@ export class CircleTool implements Tool {
           this._reportMeasurement(center, cursor)
         } else {
           this._clearPreview()
-          if (this.typed === '') this.onMeasurementCb('')
+          if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         }
       } else {
         const verts = circlePolygonFace(center, cursor, plane.normal, faceSegments(center, cursor))
@@ -905,7 +911,7 @@ export class CircleTool implements Tool {
           this._reportMeasurement(center, cursor)
         } else {
           this._clearPreview()
-          if (this.typed === '') this.onMeasurementCb('')
+          if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         }
       }
     }
@@ -944,7 +950,7 @@ export class CircleTool implements Tool {
    * but IS armed for Escape's purposes.
    */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.idlePlaneLock !== null || this.pin.current !== null || this.typed !== ''
+    return this.capturingInput() || this.idlePlaneLock !== null || this.pin.current !== null || this.typed !== '' || this._endedText !== ''
   }
 
   /**
@@ -954,18 +960,72 @@ export class CircleTool implements Tool {
    */
   capturesKey(key: string): boolean {
     if (this.capturingInput()) return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (!this.retype.isOpen) return false
     return idleRetypeCapturesKey(key, this.typed, isLengthInputKey)
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`). */
+  /** Quietly close the retype window — a pointer press, a tool switch. The
+   *  host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
     this.retype.close()
-    if (!this.capturingInput() && this.typed !== '') {
+    if (!this.capturingInput() && (this.typed !== '' || this._endedText !== '')) {
       this.typed = ''
+      this._endedText = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (!this._isIdle() || !this.retype.isOpen) return
+    this.retype.end()
+    this.typed = ''
+    this.onMeasurementCb('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (!this._isIdle() || !this.retype.check()) return
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  private _isIdle(): boolean {
+    return this.planeStage.kind === 'idle' && this.faceStage.kind === 'idle'
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (!this._isIdle() || !this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Circle already finished. Click to start again.` }
+    this.onMeasurementRaw(this.sep.decorate(typedLengthReadout(text)), { blocked })
+  }
+
+  /** Drop the ended buffer and its box (Escape, a tool switch). */
+  private _dropEnded(): void {
+    if (this._endedText === '') return
+    this._endedText = ''
+    this.onMeasurementCb('')
   }
 
   /** Say why an entry holding a number could not be committed. */
@@ -985,7 +1045,10 @@ export class CircleTool implements Tool {
         this.disarmRetype()
         return
       }
-      if (!this.capturingInput()) this.retype.close()
+      if (!this.capturingInput()) {
+        this.retype.close()
+        this._dropEnded()
+      }
       if (!this.capturingInput() && (this.idlePlaneLock !== null || this.pin.current !== null)) {
         this.idlePlaneLock = null
         this.pin.clear()
@@ -1005,6 +1068,12 @@ export class CircleTool implements Tool {
     }
 
     if (!this.capturingInput()) {
+      // Ended window: typed keys it takes show blocked (D39); the rest falls through.
+      this._checkRetype()
+      if (this.retype.status() === 'ended' && this.retype.endedCaptures(ev.key)) {
+        this._showEnded(this.retype.endedKey(ev.key))
+        return
+      }
       // Idle retype window (see `RetypeSpec`): the keys `capturesKey` admits
       // edit the buffer; Enter resizes the just-committed circle.
       if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
@@ -1018,7 +1087,7 @@ export class CircleTool implements Tool {
           }
           this.typed = ''
           this.onMeasurementCb('')
-          if (meters !== null) this._retypeRadius(Math.abs(meters))
+          if (meters !== null) this._retypeRadius(Math.abs(meters), buf)
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
@@ -1116,6 +1185,7 @@ export class CircleTool implements Tool {
     this.lastSnap = null
     this.refs.endGesture()
     this.retype.close()
+    this._endedText = ''
     this.planeStage = { kind: 'idle' }
     this.faceStage = { kind: 'idle' }
     this.typed = ''
@@ -1234,7 +1304,7 @@ export class CircleTool implements Tool {
       this._lastPlaneCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
-      if (this._commitPlaneCircle(plane, target, center, rim)) {
+      if (this.retype.ownWrite(() => this._commitPlaneCircle(plane, target, center, rim))) {
         this.retype.arm({ mode: 'plane', plane, target, center, rim, detached: this.sep.on })
       }
     } else if (this.faceStage.kind === 'anchored') {
@@ -1265,7 +1335,7 @@ export class CircleTool implements Tool {
       this._lastFaceCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
-      if (this._commitFaceCircle(object, face, center, rim, normal)) {
+      if (this.retype.ownWrite(() => this._commitFaceCircle(object, face, center, rim, normal))) {
         this.retype.arm({ mode: 'face', object, face, normal, center, rim, detached: this._faceDetached(object) })
       }
     }
@@ -1276,7 +1346,7 @@ export class CircleTool implements Tool {
    * window: the new rim sits `r` along the committed center→rim direction,
    * so a retyped circle is indistinguishable from one clicked there.
    */
-  private _retypeRadius(r: number): void {
+  private _retypeRadius(r: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
     const { center, rim } = spec
@@ -1293,7 +1363,12 @@ export class CircleTool implements Tool {
       (hot) => this._commitHot(hot, hot.rim),
       (hot) => ({ ...hot, rim: newRim }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('circle'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      let shown: string | null = null
+      for (const ch of typedText) shown = this.retype.endedKey(ch)
+      this._showEnded(shown)
+    }
   }
 
   /** Lay a circle with `rim` down through the hot record's own commit path. */
@@ -1348,7 +1423,7 @@ export class CircleTool implements Tool {
       // A free pick commits the DISPLAYED radius, exactly as if typed.
       if (this._commitDisplayed(pickSnap, center, cursor)) return
 
-      const committed = this._commitPlaneCircle(plane, target, center, cursor)
+      const committed = this.retype.ownWrite(() => this._commitPlaneCircle(plane, target, center, cursor))
       this.planeStage = { kind: 'idle' }
       this.typed = ''
       this._lastPlaneCursor = null
@@ -1454,7 +1529,7 @@ export class CircleTool implements Tool {
       this._clearPreview()
       this.onMeasurementCb('')
 
-      if (this._commitFaceVerts(object, face, verts, center)) {
+      if (this.retype.ownWrite(() => this._commitFaceVerts(object, face, verts, center))) {
         this.retype.arm({ mode: 'face', object, face, normal, center, rim: cursorOnPlane, detached: this._faceDetached(object) })
       }
     }

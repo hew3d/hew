@@ -25,6 +25,9 @@ export interface ForwardRouter {
    * know and drops whatever it says later.
    */
   serve(fwd: ForwardRequestJson, signal: AbortSignal): Promise<ForwardReplyJson>
+  /** The name plugin `id` is shown by, or null when it has none: never its
+   * id. Optional; a router without it names no plugin. */
+  displayName?(id: string): string | null
 }
 
 let current: ForwardRouter | null = null

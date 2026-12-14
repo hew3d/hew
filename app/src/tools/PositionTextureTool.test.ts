@@ -13,7 +13,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import * as THREE from 'three'
 import { PositionTextureTool } from './PositionTextureTool'
-import type { Snap } from './types'
+import type { Snap, Tool } from './types'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import {
@@ -105,6 +105,12 @@ interface SceneOpts {
 
 const FACE_NORMAL: [number, number, number] = [0, 0, 1]
 const FACE_ANCHOR: [number, number, number] = [0, 0, 0]
+
+/** The tool as the Tool interface sees it (its optional hooks). */
+const asTool = (t: PositionTextureTool): Tool => t
+
+/** lost-actions D42: what the cursor shows after the session ended on a model change. */
+const ENDED_HINT = 'Position Texture ended because the model changed. Click the face to start again.'
 
 /** The session basis the tool uses — `tessellatePlaneBasis`, the ABSOLUTE
  *  rotation reference (the axes an untextured face's default projection
@@ -1325,7 +1331,7 @@ describe('PositionTextureTool — Esc revert', () => {
     expect(onCommit).not.toHaveBeenCalled()
   })
 
-  it('sibling: a COMMIT attempt (not a cancel) after the same unrelated generation bump still toasts and aborts', () => {
+  it('sibling: a COMMIT attempt (not a cancel) after the same unrelated generation bump ends the session, with no toast', () => {
     let gen = 0n
     const scene = texturedFixtureScene({ historyGeneration: () => gen })
     const { tool, onToast, onCommit } = makeTool(scene)
@@ -1340,8 +1346,9 @@ describe('PositionTextureTool — Esc revert', () => {
 
     expect(scene.set_face_uv_frame).not.toHaveBeenCalled()
     expect(onCommit).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledTimes(1)
-    expect(onToast.mock.calls[0][0]).toMatch(/model changed/i)
+    // The floor ends the session without a toast (lost-actions D42).
+    expect(onToast).not.toHaveBeenCalled()
+    expect(asTool(tool).hoverHint!()).toBe(ENDED_HINT)
   })
 })
 
@@ -1365,7 +1372,7 @@ describe('PositionTextureTool — an explicit pre-existing frame seeds the sessi
 })
 
 describe('PositionTextureTool — history-generation guard (mid-session external mutation)', () => {
-  it('commit-blocked: a generation change between the drag and Enter aborts with no kernel write', () => {
+  it('commit-blocked: a generation change between the drag and Enter ends the session with no kernel write and no toast', () => {
     let gen = 0n
     const scene = texturedFixtureScene({ historyGeneration: () => gen })
     const { tool, onToast, onCommit } = makeTool(scene)
@@ -1380,8 +1387,8 @@ describe('PositionTextureTool — history-generation guard (mid-session external
 
     expect(scene.set_face_uv_frame).not.toHaveBeenCalled()
     expect(onCommit).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledTimes(1)
-    expect(onToast.mock.calls[0][0]).toMatch(/model changed/i)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(asTool(tool).hoverHint!()).toBe(ENDED_HINT)
 
     onToast.mockClear()
     tool.onKey(keyEvent('Enter'))
@@ -1403,7 +1410,7 @@ describe('PositionTextureTool — history-generation guard (mid-session external
     tool.onPointerDown(makeSnap(), rayAt(50, 50))
 
     expect(scene.set_face_uv_frame).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast).not.toHaveBeenCalled()
   })
 
   it('drag-blocked: a generation change mid-drag aborts AND reverts the in-place preview back to the original frame', () => {
@@ -1418,7 +1425,7 @@ describe('PositionTextureTool — history-generation guard (mid-session external
     previewFaceUv.mockClear()
     tool.onPointerMove(makeSnap(), rayAt(3, 0)) // guarded: abort + revert
 
-    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast).not.toHaveBeenCalled()
     expect(previewFaceUv).toHaveBeenCalledTimes(1)
     const reverted = previewFaceUv.mock.calls[0][2] as UvFrameComponents
     const planar = planarDefaultFrame(FACE_NORMAL, 1, 1)
@@ -1438,12 +1445,12 @@ describe('PositionTextureTool — history-generation guard (mid-session external
     gen = 1n
     tool.onPointerUp(makeSnap(), rayAt(2, 0))
 
-    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast).not.toHaveBeenCalled()
     expect(tool.capturingInput()).toBe(false) // session closed
     expect(scene.set_face_uv_frame).not.toHaveBeenCalled()
   })
 
-  it('a recycled object/face handle at abort time skips the preview patch entirely but still toasts and closes the session', () => {
+  it('a recycled object/face handle at abort time skips the preview patch entirely but still ends the session without a toast', () => {
     let gen = 0n
     let faceResolves = true
     const faceMaterial = makeFaceMaterial(9n, MATERIAL_SENTINEL)
@@ -1462,7 +1469,7 @@ describe('PositionTextureTool — history-generation guard (mid-session external
     tool.onKey(keyEvent('Enter'))
 
     expect(previewFaceUv).not.toHaveBeenCalled() // nothing left to patch
-    expect(onToast).toHaveBeenCalledTimes(1)
+    expect(onToast).not.toHaveBeenCalled()
     expect(tool.capturingInput()).toBe(false)
   })
 })
@@ -1729,5 +1736,125 @@ describe('PositionTextureTool — a degree word typed mid-entry', () => {
     for (const key of ['d', 'e', 'g', 'r', 's', '°']) expect(tool.capturesKey(key)).toBe(false)
     press(tool, '4')
     for (const key of ['e', 'g', 'r', 's', 'q']) expect(tool.capturesKey(key)).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// lost-actions D42: the session ends when the model changes, not when the next
+// key or click finds out, and it says so without a toast.
+describe('PositionTextureTool — the session ends when the model changes (D42)', () => {
+  /** A session open and idle on the textured face, history at generation 0. */
+  function open() {
+    let gen = 0n
+    const scene = texturedFixtureScene({ historyGeneration: () => gen })
+    const made = makeTool(scene)
+    enterIdle(made.tool)
+    return { ...made, scene, bump: () => { gen += 1n }, setGen: (g: bigint) => { gen = g } }
+  }
+
+  it('onDocumentChanged with a moved generation ends the session at once: handles removed, box cleared, no toast', () => {
+    const { tool, gizmoGroup, onToast, onMeasurement, bump } = open()
+    expect(gizmoMeshes(gizmoGroup).length).toBe(3)
+    expect(tool.capturingInput()).toBe(true)
+    bump()
+    asTool(tool).onDocumentChanged!()
+    expect(gizmoMeshes(gizmoGroup)).toHaveLength(0)
+    expect(tool.capturingInput()).toBe(false)
+    expect(onMeasurement.mock.calls.at(-1)?.[0]).toBe('')
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('it puts the face back as it was before the session (the in-place preview is reverted), as the floor does', () => {
+    let gen = 0n
+    const scene = texturedFixtureScene({ historyGeneration: () => gen })
+    const { tool, previewFaceUv } = makeTool(scene)
+    tool.onPointerDown(makeSnap(), rayAt(0, 0))
+    tool.onPointerMove(makeSnap(), rayAt(2, 0))
+    tool.onPointerUp(makeSnap(), rayAt(2, 0))
+    gen = 1n
+    previewFaceUv.mockClear()
+    asTool(tool).onDocumentChanged!()
+    expect(previewFaceUv).toHaveBeenCalledTimes(1)
+    const reverted = previewFaceUv.mock.calls[0][2] as UvFrameComponents
+    const planar = planarDefaultFrame(FACE_NORMAL, 1, 1)
+    expect(reverted.u0).toBeCloseTo(planar.u0)
+    expect(reverted.v0).toBeCloseTo(planar.v0)
+    expect(scene.set_face_uv_frame).not.toHaveBeenCalled()
+  })
+
+  it('hoverHint says why, in the exact words, until the next press', () => {
+    const { tool, bump } = open()
+    expect(asTool(tool).hoverHint!()).toBeNull()
+    bump()
+    asTool(tool).onDocumentChanged!()
+    expect(asTool(tool).hoverHint!()).toBe(ENDED_HINT)
+    // It stays through hovering (the cursor is moving about the face).
+    tool.onPointerMove(makeSnap(), rayAt(1, 1))
+    expect(asTool(tool).hoverHint!()).toBe(ENDED_HINT)
+    // The next press starts again: the hint goes.
+    tool.onPointerDown(makeSnap(), rayAt(0, 0))
+    expect(asTool(tool).hoverHint!()).toBeNull()
+  })
+
+  it('the press that follows starts a fresh session on the new generation: Enter then commits, with no abort', () => {
+    const { tool, scene, onToast, onCommit, bump } = open()
+    bump()
+    asTool(tool).onDocumentChanged!()
+    tool.onPointerDown(makeSnap(), rayAt(0, 0))
+    tool.onPointerMove(makeSnap(), rayAt(2, 0))
+    tool.onPointerUp(makeSnap(), rayAt(2, 0))
+    expect(tool.capturingInput()).toBe(true)
+    tool.onKey(keyEvent('Enter'))
+    expect(scene.set_face_uv_frame).toHaveBeenCalledTimes(1)
+    expect(onCommit).toHaveBeenCalledTimes(1)
+    expect(onToast).not.toHaveBeenCalled()
+    expect(asTool(tool).hoverHint!()).toBeNull()
+  })
+
+  it('a document change that moved no history leaves the session alone (D40)', () => {
+    const { tool, gizmoGroup, onToast } = open()
+    asTool(tool).onDocumentChanged!()
+    expect(gizmoMeshes(gizmoGroup)).toHaveLength(3)
+    expect(tool.capturingInput()).toBe(true)
+    expect(asTool(tool).hoverHint!()).toBeNull()
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('a generation that moved and came back (a cancelled command) leaves it alone too', () => {
+    const { tool, gizmoGroup, bump, setGen } = open()
+    bump()
+    setGen(0n)
+    asTool(tool).onDocumentChanged!()
+    expect(gizmoMeshes(gizmoGroup)).toHaveLength(3)
+    expect(asTool(tool).hoverHint!()).toBeNull()
+  })
+
+  it('with no session, a change does nothing and sets no hint', () => {
+    let gen = 0n
+    const { tool, onToast } = makeTool(texturedFixtureScene({ historyGeneration: () => gen }))
+    gen = 5n
+    asTool(tool).onDocumentChanged!()
+    expect(asTool(tool).hoverHint!()).toBeNull()
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('the floor: a write entry point that finds the generation moved ends the session with the same hint and no toast', () => {
+    const { tool, gizmoGroup, scene, onToast, onCommit, bump } = open()
+    bump() // nothing told the tool
+    tool.onKey(keyEvent('Enter'))
+    expect(scene.set_face_uv_frame).not.toHaveBeenCalled()
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    expect(gizmoMeshes(gizmoGroup)).toHaveLength(0)
+    expect(asTool(tool).hoverHint!()).toBe(ENDED_HINT)
+  })
+
+  it('Escape and a tool switch after the session ended do nothing loud', () => {
+    const { tool, onToast, bump } = open()
+    bump()
+    asTool(tool).onDocumentChanged!()
+    tool.onKey(keyEvent('Escape'))
+    tool.cancel()
+    expect(onToast).not.toHaveBeenCalled()
   })
 })

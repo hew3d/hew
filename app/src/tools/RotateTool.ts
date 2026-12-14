@@ -115,7 +115,7 @@
 import { formatNumber } from '../i18n/format'
 import { plural, t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { ClickAcquire, Tool, Snap, EditContext } from './types'
+import type { ClickAcquire, Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { displayedAngleDeg } from './displayedValue'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
@@ -157,7 +157,7 @@ import {
   parseArraySpec,
 } from './moveInput'
 import { angleReadout, isEntryKey, isNumericInputKey, parseAngle, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
+import { EndedEntry, RetypeWindow, isTypedEntryKey } from './retypeWindow'
 import { buildGuidePreview, withGuidePreviews } from './guidePreview'
 import { GuideTarget, type OnGuideCommit } from './guideTarget'
 import { axisColorForDirection, axisColorsForTheme } from '../viewport/axisColors'
@@ -174,7 +174,6 @@ import { DashedLink } from './dashedLink'
  *  carried (the rotated ones, or their copies); both become the selection. */
 export type OnRotateCommit = (nodes: NodeRef[], guides: readonly bigint[]) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 export type { OnCopyModeChange } from './copyMode'
 
 type Vec3 = [number, number, number]
@@ -254,6 +253,11 @@ interface Spoke {
  * MoveTool: one idle buffer, routed by what it parses as.
  */
 type RetypeSpec = { nodes: NodeRef[]; guide: bigint | null; guides: bigint[]; pivot: Vec3; axis: Vec3; theta: number; copyState: CopyState; linked: boolean }
+
+/** The array window's keys (Q1): the digits, `-`, `.`, and the `x`, `X`, `*`
+ *  and `/` tokens. Rotate's array buffer takes no comma (Move's does). */
+const isArrayToken = (k: string): boolean => k === 'x' || k === 'X' || k === '*' || k === '/'
+const isArrayKey = (k: string): boolean => isTypedEntryKey(k) || isArrayToken(k)
 
 /** What an array resolve placed: node copies with the carried guides'
  *  copies, or a lone guide's (the last one). */
@@ -454,6 +458,13 @@ export class RotateTool implements Tool {
   } | null = null
   /** Array-copy VCB buffer ("x3" / "/3"), live only while `arrayHot` is set. */
   private arrayTyped: string = ''
+  /** The ended state of the array window (a copy arms both windows; when they
+   *  end, this is the one that shows and takes keys). */
+  private readonly endedArray = new EndedEntry({ opener: isArrayKey, buffer: isArrayKey })
+  /** True when the window that ended was the array window (D35). */
+  private endedAsArray = false
+  /** The text of the ended buffer, as last shown (non-empty only when ended). */
+  private _endedText = ''
 
   /** The ×N / /N spec the array window last resolved, or null while the hot
    *  copy is still a single copy — an angle typed afterwards re-spaces the
@@ -592,6 +603,8 @@ export class RotateTool implements Tool {
   capturesKey(key: string): boolean {
     if (this.stage.kind === 'ref') return true
     if (this.stage.kind === 'pivot') return key === 'Delete' || key === 'Backspace'
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this._endedCaptures(key)
     if (this.arrayHot === null && !this.retype.isOpen) return false
     const arrayKey = key === 'x' || key === 'X' || key === '*' || key === '/'
     if ((key >= '0' && key <= '9') || key === '-' || key === '.') return true
@@ -604,14 +617,14 @@ export class RotateTool implements Tool {
   /** Armed for Escape's purposes while a gesture is live, the array window
    *  is open, or a post-commit angle is being typed. */
   hasArmedGesture(): boolean {
-    return this.stage.kind !== 'idle' || this.arrayHot !== null || this.typed !== ''
+    return this.stage.kind !== 'idle' || this.arrayHot !== null || this.typed !== '' || this._endedText !== ''
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`), alongside
-   *  `disarmArray`. */
+  /** Quietly close the retype window and clear its entry (a pointer press, a
+   *  tool switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
     this.retype.close()
+    this._closeEnded()
     if (this.stage.kind === 'idle' && this.typed !== '') {
       this.typed = ''
       this.onMeasurementCb('')
@@ -625,8 +638,9 @@ export class RotateTool implements Tool {
    * before an explicit delete/undo/redo command).
    */
   disarmArray(): void {
-    // An explicit document command ends the retype window too — same reason.
-    this.retype.close()
+    // An explicit document command ends the retype window too (D38), so the
+    // array window goes to its ended state before anything closes it.
+    this.endRetype()
     if (this.arrayHot === null && this.arrayTyped === '') return
     this.arrayHot = null
     this.arrayTyped = ''
@@ -771,6 +785,7 @@ export class RotateTool implements Tool {
   onPointerDown(snap: Snap | null, ray: Ray): void {
     // Any pointer action ends the retype window — the next rotation begins.
     this.retype.close()
+    this._closeEnded()
     if (snap === null) return
 
     if (this.stage.kind === 'idle') {
@@ -884,6 +899,17 @@ export class RotateTool implements Tool {
       return
     }
 
+    // ── Ended window: typed keys show blocked, Enter does nothing (D39) ──
+    // Only what the ended state takes returns here; Shift and the arrows
+    // still reach the axis-lock code below.
+    if (this.stage.kind === 'idle') {
+      this._checkRetype()
+      if (this.retype.status() === 'ended' && this._endedCaptures(ev.key)) {
+        this._showEnded(this._endedKey(ev.key))
+        return
+      }
+    }
+
     // ── Array-copy VCB (×N / /N), while a copy commit is "hot" ──
     // Only intercepts when the window is actually armed — an idle Rotate
     // with no hot window still needs Shift/arrow inference-locking below
@@ -907,7 +933,7 @@ export class RotateTool implements Tool {
           return
         }
         const deg = parseAngle(buf)
-        if (deg !== null && this.retype.isOpen) this._retypeAngle(deg)
+        if (deg !== null && this.retype.isOpen) this._retypeAngle(deg, buf)
         return
       }
       // Array tokens: the full grammar while a copy is hot; otherwise an
@@ -1175,6 +1201,11 @@ export class RotateTool implements Tool {
    *  Opens the retype window on the result — a plain rotation or a copy
    *  (whose array window opens alongside). */
   private _commit(allNodes: NodeRef[], guide: bigint | null, guides: bigint[], pivot: Vec3, axis: Vec3, theta: number): boolean {
+    // The commit refreshes the document: that is not another write (D36).
+    return this.retype.ownWrite(() => this._commitGesture(allNodes, guide, guides, pivot, axis, theta))
+  }
+
+  private _commitGesture(allNodes: NodeRef[], guide: bigint | null, guides: bigint[], pivot: Vec3, axis: Vec3, theta: number): boolean {
     if (guide !== null) return this._commitGuide(guide, pivot, axis, theta)
     try {
       // Drawn shapes on a selected object ride with it (see `dropRidingDrafts`).
@@ -1334,7 +1365,7 @@ export class RotateTool implements Tool {
    * direction for a positive value, the opposite for a negative one — about
    * the same pivot and axis, through the shared window.
    */
-  private _retypeAngle(deg: number): void {
+  private _retypeAngle(deg: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
     const theta = (spec.theta < 0 ? -1 : 1) * (deg * Math.PI) / 180
@@ -1345,8 +1376,95 @@ export class RotateTool implements Tool {
       (hot) => (arrayed ? this._relayArray(hot, hot.theta) : this._commitHot(hot, hot.theta)),
       (hot) => ({ ...hot, theta }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('rotation'))
-    else if (outcome === 'failed') this._restampArrayWindow()
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      this._noteEnded()
+      this._carryIntoEnded(typedText)
+    } else if (outcome === 'failed') this._restampArrayWindow()
+  }
+
+  /** The window just ended: a hot array becomes the array window's ended
+   *  state, which shows the array sentence (D35, D41). */
+  private _noteEnded(): void {
+    if (this.arrayHot !== null) {
+      this.arrayHot = null
+      this.endedArray.arm()
+      this.endedArray.end()
+      this.endedAsArray = true
+    } else {
+      this.endedAsArray = false
+    }
+  }
+
+  /** Drop the ended state and its box (a press, a cancel, a tool switch). */
+  private _closeEnded(): void {
+    this.endedArray.reset()
+    this.endedAsArray = false
+    if (this._endedText !== '') {
+      this._endedText = ''
+      this.onMeasurementCb('')
+    }
+  }
+
+  private _endedCaptures(key: string): boolean {
+    return this.endedAsArray ? this.endedArray.endedCaptures(key) : this.retype.endedCaptures(key)
+  }
+
+  private _endedKey(key: string): string | null {
+    return this.endedAsArray ? this.endedArray.endedKey(key) : this.retype.endedKey(key)
+  }
+
+  private _carryIntoEnded(typed: string): void {
+    let shown: string | null = null
+    for (const ch of typed) shown = this._endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = this.endedAsArray
+      ? { code: 'RetypeEnded', reason: t`The copies are already placed. Click to start again.` }
+      : { code: 'RetypeEnded', reason: t`Rotate already finished. Click to start again.` }
+    this.onMeasurementCb(this.endedAsArray ? text.replace(/[xX*]/g, '×') : angleReadout(text), { blocked })
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    this._noteEnded()
+    this.typed = ''
+    this.arrayTyped = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.isOpen) return
+    this.retype.end()
+    this._noteEnded()
+    this.typed = ''
+    this.arrayTyped = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a): a value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    this.arrayTyped = ''
+    this._noteEnded()
+    this._carryIntoEnded(carried)
   }
 
   /** After a refused retype whose window survived (the document was put
@@ -1504,7 +1622,13 @@ export class RotateTool implements Tool {
    * earlier `×M` always divides the ORIGINAL sweep, never the last resolve's.
    */
   private _resolveArray(): void {
+    // The resolve refreshes the document: that is not another write (D36).
+    this.retype.ownWrite(() => this._resolveArrayOwn())
+  }
+
+  private _resolveArrayOwn(): void {
     const hot = this.arrayHot
+    const typedText = this.arrayTyped
     const spec = parseArraySpec(this.arrayTyped)
     this.arrayTyped = ''
     this.onMeasurementCb('')
@@ -1520,8 +1644,10 @@ export class RotateTool implements Tool {
     }
 
     if (this.wasmScene.history_generation().toString() !== hot.historyGen) {
-      this.arrayHot = null
-      this.onToast(t`Array entry ended — the model changed since the copy`)
+      // Found too late: the window is over and the text goes back (D41).
+      this.retype.end()
+      this._noteEnded()
+      this._carryIntoEnded(typedText)
       return
     }
 
@@ -1570,6 +1696,9 @@ export class RotateTool implements Tool {
 
   private _resetToIdle(): void {
     this.retype.close()
+    this.endedArray.reset()
+    this.endedAsArray = false
+    this._endedText = ''
     this.stage = { kind: 'idle' }
     this.lockedNormal = null
     this.candidateNormal = null

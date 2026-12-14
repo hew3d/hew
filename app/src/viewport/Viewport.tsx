@@ -69,6 +69,11 @@ import { isVisiblePartSnap, isClearFaceSnap, classifyTapeHold } from './tapePart
 import * as inputRecorder from '../recording/inputRecorder'
 import { isViewerEvent } from '../viewer/viewerRoot'
 import { isHeldModifierKey } from './heldModifierKey'
+import { getBusy, pulseBusy, subscribeBusy } from '../api/busyState'
+import { busyBlocks, busyClass } from '../busy/commandClass'
+import { TOOL_ACTIONS } from '../tools/toolActions'
+import { isTypedEntryKey } from '../tools/retypeWindow'
+import { typedValueUnusedMessage } from './typedValueUnused'
 import { ToolController } from '../tools/ToolController'
 import type { ToolContext, ToolRegistration } from '../tools/toolRegistration'
 import { toolRegistration } from '../tools/registrations'
@@ -147,7 +152,7 @@ import {
 import { shouldSkipToolSwitch } from './toolSwitchGuard'
 import { effectiveHidden, isPickHidden, isolationBaseline, resolveIsolation, sameTargets, sameView, type IsolationBaseline, type IsolationScene, type IsolationTarget, type IsolationView } from './isolation'
 import { worldBoundsForSelection } from '../panels/objectBounds'
-import type { Snap, SnapConstraint, StrokeSample, StrokeSolid, Tool, EditContext } from '../tools/types'
+import type { Snap, SnapConstraint, StrokeSample, StrokeSolid, Tool, EditContext, OnMeasurement } from '../tools/types'
 import { toolHasArmedGesture } from '../tools/types'
 import { rayPlaneIntersect, subV3, addV3, perpComponentV3, type V3 } from './geoHelpers'
 import { readAnnotation, commitAnnotationText, initialEditorText, type AnnotationSnapshot } from './annotationEdit'
@@ -158,7 +163,7 @@ import { baseBindingFor, desiredDragState, switchDragTo, orbitDragState, setPrec
 import { MarqueeProjector, WINDOW_COVERAGE_MIN, boundsCoverage, emptyScreenBounds, normalizedRect, type MarqueeMode, type MarqueeRect, type ScreenBounds } from './marquee'
 import { applyAffineToPoint, composeAffine, type Affine } from '../tools/transformMath'
 import { dragMoveGuides, dragMoveTargets, exceedsDragThreshold } from './dragMove'
-import { DragCommitGate } from './dragCommit'
+import { DragCommitGate, gestureInFlight } from './dragCommit'
 import {
   loupePress,
   loupeMove,
@@ -608,7 +613,7 @@ interface Props {
    *  `frozen` (Tape Measure only, tape-measure-rework part 1) is true when
    *  `text` is a finished reading kept on screen for reference rather than a
    *  live typed buffer — every other tool's callback never passes it. */
-  onMeasurement?: (text: string, frozen?: boolean) => void
+  onMeasurement?: OnMeasurement
   /** Fired when the Tape Measure tool arms a "resize the model?" confirmation
    *  (design tool-parity §3): the parent renders the confirmation modal and
    *  resolves it via `ViewportApi.confirmPendingRescale` /
@@ -980,6 +985,12 @@ export interface ViewportApi {
    * — Move's armed array window owns its buffer keys but never Space.
    */
   isCapturingInput: (key?: string) => boolean
+  /**
+   * The document changed: tell the active tool, which ends a post-commit
+   * retype window that another write made stale (lost-actions D37 b). The
+   * other direction from the `onDocumentChanged` prop.
+   */
+  documentChanged: () => void
   /** Trigger scene undo (same as Cmd/Ctrl+Z keyboard shortcut). */
   runUndo: () => void
   /** Trigger scene redo (same as Shift+Cmd/Ctrl+Z keyboard shortcut). */
@@ -2539,6 +2550,16 @@ export function mapUndoRedoError(err: unknown): { code: string; message: string 
   const rawMsg = err instanceof Error ? err.message : String(err)
   return { code, message: kernelErrorMessage(code, rawMsg) }
 }
+
+/** The tools that only move the camera: those whose command stays live while
+ *  a plugin command holds the document (busy/commandClass.ts). */
+const CAMERA_TOOL_NAMES: ReadonlySet<string> = new Set(
+  TOOL_ACTIONS.filter((a) => busyClass(a.id) === 'live').map((a) => a.tool),
+)
+
+/** `KeyboardEvent.key` values of keys that only modify another key. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- KeyboardEvent.key identifiers
+const BARE_MODIFIER_KEYS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'NumLock'])
 
 export default function Viewport({
   onBusy,
@@ -6184,7 +6205,9 @@ export default function Viewport({
       if ('forgetRecall' in activeTool) {
         (activeTool as { forgetRecall(): void }).forgetRecall()
       }
-      if ('disarmRetype' in activeTool) {
+      if (activeTool.endRetype !== undefined) {
+        activeTool.endRetype()
+      } else if ('disarmRetype' in activeTool) {
         (activeTool as { disarmRetype(): void }).disarmRetype()
       }
     }
@@ -8550,6 +8573,9 @@ export default function Viewport({
         // opens one.
         if (fovEntryBuffer !== null) return true
         if (key !== undefined && fovEntryCapturesKey(key)) return true
+        // While busy a model tool takes no typed entry (D45).
+        if (busyDropsToolInput()) return false
+        if (hostBuffer !== '' && (key === undefined || hostBufferTakes(key))) return true
         const t = toolController.activeTool
         // With a key, honor a tool's per-key capture (Tool.capturesKey) so
         // App-level shortcut gates (Space→Select, Delete/Backspace) agree
@@ -8662,7 +8688,7 @@ export default function Viewport({
             onDone?.(placed)
           },
           handleToast,
-          (text: string) => { onMeasurementRef.current?.(text) },
+          (text, opts) => { onMeasurementRef.current?.(text, opts) },
         )
         toolController.setTool(tool)
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- ToolName identifier
@@ -8697,7 +8723,7 @@ export default function Viewport({
         toolController.setTool(tool)
       }
 
-      apiRefRef.current.current = { refreshSelectionColors: () => { sceneRenderer.refreshSelectionColors(); scheduleRender() }, runBoolean, operandTriangles, runGroup, runUngroup, runReparent, runDelete, runMakeComponent, runPlaceInstance, runExplodeInstance, runMakeUnique, runFlipAlong, runOpenExplodeSession, runOpenExplodeSessionOrFallback: openExplodeSessionOrFallback, runCloseExplodeSession, explodeSessionInstance: () => explodeSessionInstanceRef.current, runOpenGroupSession, runCloseGroupSession, runCloseInnermostSession, sessionStack: () => [...sessionStackRef.current], sessionMembers: () => (sessionDirectMembersRef.current === null ? null : [...sessionDirectMembersRef.current]), hasArmedGesture: () => toolHasArmedGesture(toolController.activeTool), confirmPendingRescale, cancelPendingRescale, notifyLoaded, refreshScene, refreshSketches, refreshSessionScope, syncMaterialOpacity, isCapturingInput, runUndo, runRedo, zoomExtents, zoomToWorldBounds, setHealthOverlay, setStandardView, setViewDirection, orbitDrag, endOrbitDrag, subscribeCameraOrientation, setCamera, captureFrame, renderPrintPages, getPrintView, computePrintExtent, getSelectedIds: () => sceneRenderer.getSelectedIds(), getHiddenIds: () => ({ objects: [...baseHidden.objects], instances: [...baseHidden.instances] }), getEffectiveHiddenIds, isolate, clearIsolation, setFramingInset: (rightPx: number, leftPx = 0) => { framingInset = { left: leftPx, right: rightPx } }, refreshIsolation, getIsolation: () => {
+      apiRefRef.current.current = { refreshSelectionColors: () => { sceneRenderer.refreshSelectionColors(); scheduleRender() }, runBoolean, operandTriangles, runGroup, runUngroup, runReparent, runDelete, runMakeComponent, runPlaceInstance, runExplodeInstance, runMakeUnique, runFlipAlong, runOpenExplodeSession, runOpenExplodeSessionOrFallback: openExplodeSessionOrFallback, runCloseExplodeSession, explodeSessionInstance: () => explodeSessionInstanceRef.current, runOpenGroupSession, runCloseGroupSession, runCloseInnermostSession, sessionStack: () => [...sessionStackRef.current], sessionMembers: () => (sessionDirectMembersRef.current === null ? null : [...sessionDirectMembersRef.current]), hasArmedGesture: () => toolHasArmedGesture(toolController.activeTool), confirmPendingRescale, cancelPendingRescale, notifyLoaded, refreshScene, refreshSketches, refreshSessionScope, syncMaterialOpacity, isCapturingInput, documentChanged: () => { toolController.activeTool.onDocumentChanged?.() }, runUndo, runRedo, zoomExtents, zoomToWorldBounds, setHealthOverlay, setStandardView, setViewDirection, orbitDrag, endOrbitDrag, subscribeCameraOrientation, setCamera, captureFrame, renderPrintPages, getPrintView, computePrintExtent, getSelectedIds: () => sceneRenderer.getSelectedIds(), getHiddenIds: () => ({ objects: [...baseHidden.objects], instances: [...baseHidden.instances] }), getEffectiveHiddenIds, isolate, clearIsolation, setFramingInset: (rightPx: number, leftPx = 0) => { framingInset = { left: leftPx, right: rightPx } }, refreshIsolation, getIsolation: () => {
         const isolation = isolationCtl.state()
         return isolation === null ? null : [...isolation.targets]
       }, collectAnnotationDrawing: () => sceneRenderer.collectAnnotationDrawing(), worldToScreen: worldToScreenPx, getDrawPlaneCue: () => drawPlaneCueLayer.current, getFaceCue: () => faceCueLayer.current, getDrawPlaneState, pipClick, pipEnabled, pipWillRelease, subscribeDrawPlaneState, getHoverHighlight: () => sceneRenderer.getHoverHighlight(), rayAtCanvasPoint, frameCount: () => renderScheduler.frameCount, getCamera, getCameraState, applyCameraState, tweenCameraState, cancelCameraTween, setSectionPlane, setHomeFraming, goHomeView, setHidden, selectAll, invertSelection, setAxesVisible, setPartAxesVisible, getPartAxesInfo, setGridVisible, setViewStyle, getBackdropInfo, setRenderMode, getRenderMode: () => sceneRenderer.getRenderMode(), setGuidesVisible, setTangentEdgesVisible, getTangentEdgeInfo: () => sceneRenderer.getTangentEdgeInfo(), deleteAllGuides, resetAxes, commitAnnotationEditorText, cancelAnnotationEditor, getAnnotationLabel, getInstanceRenderedInherited: (id: bigint) => sceneRenderer.debugInstanceInherited(id), getAnnotationTextWorldPosition, toggleSectionActive, getSectionState, getSectionRenderInfo, exportGlb, exportStl, export3mf, exportUsdz, toggleProjection, getProjection: () => rig.projection, setFov, armTextPlacement, armLibraryPlacement, armImagePlacement, clearSnapHold: () => snapService.clearHold(), setFlyLatched, toggleFlyLatched: () => setFlyLatched(!flyLatched), getFlyState: () => ({ ...flyState }) }
@@ -8737,7 +8763,7 @@ export default function Viewport({
       scheduleRender,
       reportToolHint,
       toast: handleToast,
-      measurement: (text) => { onMeasurementRef.current?.(text) },
+      measurement: (text, opts) => { onMeasurementRef.current?.(text, opts) },
       busy: (message, work) => {
         const run = onBusyRef.current
         if (run === undefined) {
@@ -8902,7 +8928,7 @@ export default function Viewport({
         // Typed-precision readout while a pin is grabbed (paint-tool design
         // §3 addendum; paint-playtest2 §1) — same status-bar measurement
         // callback every other typed-VCB tool feeds.
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )
       // Scope the tool to the current editing context (paint-playtest2 §2):
       // positioning an instanced face requires being INSIDE the component,
@@ -8958,7 +8984,7 @@ export default function Viewport({
           selectLanded(nodes, guides)
         },
         handleToast,
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
         (id: bigint) => sceneRenderer.getInstanceGroup(id),
         // Durable copy toggle → badge the Move cursor with a `+` (the same
         // cursorFor pipeline the tool-switch cursor uses).
@@ -9035,7 +9061,7 @@ export default function Viewport({
         },
         handleToast,
         (id: bigint) => sceneRenderer.getInstanceGroup(id),
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
         // Durable copy toggle → badge the Rotate cursor with a `+` (see
         // makeMoveTool).
         (state) => {
@@ -9076,7 +9102,7 @@ export default function Viewport({
         },
         handleToast,
         (id: bigint) => sceneRenderer.getInstanceGroup(id),
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )
       tool.setSelectionAcquirer(acquireTransformTargets, releaseTransformTargets)
       tool.setSelectedGuides(selectedGuidesRef.current)
@@ -9126,7 +9152,7 @@ export default function Viewport({
         // its own `OnMeasurement` type now carries; every other tool below
         // still passes just `text`, which leaves `frozen` `undefined` (and
         // so falsy) on their calls, unchanged.
-        (text: string, frozen?: boolean) => { onMeasurementRef.current?.(text, frozen) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
         // Resize-the-model arm (design tool-parity §3): bubble up to the
         // parent, which renders the confirmation modal and resolves it via
         // ViewportApi.confirmPendingRescale/cancelPendingRescale below.
@@ -9179,7 +9205,7 @@ export default function Viewport({
           scheduleRender()
         },
         handleToast,
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )
     }
 
@@ -9193,7 +9219,7 @@ export default function Viewport({
           scheduleRender()
         },
         handleToast,
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )
     }
 
@@ -9232,7 +9258,7 @@ export default function Viewport({
           )
         },
         handleToast,
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )
       applyEditContext(tool, computeEditContext(wasmScene, activeContextRef.current))
       tool.setFaceEligibility(faceDrawEligible)
@@ -9306,7 +9332,7 @@ export default function Viewport({
           scheduleRender()
         },
         handleToast,
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )
     }
 
@@ -9354,7 +9380,7 @@ export default function Viewport({
         // Look Around/Walk below.
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool names are identifiers
         () => switchToolRef.current?.('Select'),
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
         (message: string) => { onToastRef.current?.(message) },
       )
     }
@@ -9368,7 +9394,7 @@ export default function Viewport({
         applyWalkthroughPose,
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool names are identifiers
         () => switchToolRef.current?.('Select'),
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
         (message: string) => { onToastRef.current?.(message) },
       )
     }
@@ -9382,7 +9408,7 @@ export default function Viewport({
         applyWalkthroughPose,
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool names are identifiers
         () => switchToolRef.current?.('Select'),
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
         (message: string) => { onToastRef.current?.(message) },
       )
     }
@@ -9401,7 +9427,7 @@ export default function Viewport({
           scheduleRender()
         },
         handleToast,
-        (text: string) => { onMeasurementRef.current?.(text) },
+        (text, opts) => { onMeasurementRef.current?.(text, opts) },
       )
     }
 
@@ -9484,6 +9510,7 @@ export default function Viewport({
       // `toolController.activeToolName`, which several branches below
       // deliberately overwrite with 'Select'.
       lastAppliedToolNameRef.current = toolName
+      clearHostBuffer()
       // A tool switch always wins over a stale shift-pan state: if the user
       // changes tools while Shift happens to be held, the explicit
       // mouseButtons.LEFT/cursor this switch sets below must not later be
@@ -9726,6 +9753,7 @@ export default function Viewport({
       // (makeMoveTool), both routed through the same cursorFor pipeline.
       lastToolCursorName = toolName
       renderer.domElement.style.cursor = cursorFor(toolName)
+      syncWaitCursor()
       // The outgoing tool's drawing-plane cue (if any) no longer applies —
       // don't wait for the next pointer move to hide it (design §6 bullet 1).
       drawPlaneCueLayer.clear()
@@ -10198,7 +10226,7 @@ export default function Viewport({
       // Move's Shift-held axis lock, and the draw tools' idle plane pin
       // (planePin.ts). Idempotent under keydown autorepeat.
       const at = toolController.activeTool
-      if ('setShiftHeld' in at) {
+      if ('setShiftHeld' in at && !busyDropsToolInput()) {
         (at as { setShiftHeld(held: boolean): void }).setShiftHeld(true)
         // A pin changes the status hint and the plane cue without any
         // pointer movement to re-poll them. A tool that follows the view
@@ -10279,6 +10307,30 @@ export default function Viewport({
     }
     window.addEventListener('keydown', onShiftKeyDown)
     window.addEventListener('keyup', onShiftKeyUp)
+    // A modifier pressed while a plugin command holds the document never
+    // reached the tool. The press is noted; the next pointer move once busy
+    // has ended reads the modifier state off that event and replays it, so a
+    // key the person is still holding takes effect without a re-press.
+    let modifierDroppedByBusy = false
+    function noteModifierDuringBusy(ev: KeyboardEvent): void {
+      if (isViewerEvent(ev)) return
+      if (ev.key !== 'Shift' && ev.key !== 'Alt' && ev.key !== 'Control' && ev.key !== 'Meta') return
+      if (busyDropsToolInput()) modifierDroppedByBusy = true
+    }
+    window.addEventListener('keydown', noteModifierDuringBusy, true)
+    function replayModifiersAfterBusy(ev: PointerEvent): void {
+      if (!modifierDroppedByBusy || busyDropsToolInput()) return
+      modifierDroppedByBusy = false
+      const mk = (key: string): KeyboardEvent =>
+        new KeyboardEvent('keydown', { key, shiftKey: ev.shiftKey, altKey: ev.altKey, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey })
+      /* oxlint-disable lingui/no-unlocalized-strings -- DOM key names, not copy */
+      if (ev.shiftKey) onShiftKeyDown(mk('Shift'))
+      if (ev.altKey) onAltKeyDown(mk('Alt'))
+      if (ev.ctrlKey) onGuideSuppressKeyDown(mk('Control'))
+      else if (ev.metaKey) onGuideSuppressKeyDown(mk('Meta'))
+      /* oxlint-enable lingui/no-unlocalized-strings */
+      if (ev.altKey && (ev.ctrlKey || ev.metaKey)) applyPrecision(true)
+    }
 
     // Precise orbit: Ctrl/⌘ HELD = no inertia (see `preciseOrbitHeld`).
     // Keydown (not autorepeat) enters it — also stopping any coasting tail
@@ -10369,14 +10421,14 @@ export default function Viewport({
     const ctrlTap = new CleanModifierTap<Tool>((key) => key === 'Control')
     function onCtrlKeyDown(ev: KeyboardEvent): void {
       // A tap armed outside is over once a key lands in a viewer.
-      if (isViewerEvent(ev)) {
+      if (isViewerEvent(ev) || busyDropsToolInput()) {
         ctrlTap.reset()
         return
       }
       ctrlTap.onKeyDown(ev, toolController.activeTool)
     }
     function onCtrlKeyUp(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) {
+      if (isViewerEvent(ev) || busyDropsToolInput()) {
         ctrlTap.reset()
         return
       }
@@ -10429,14 +10481,14 @@ export default function Viewport({
     // Meta on every platform.
     const modeModifierTap = new CleanModifierTap<Tool>((key) => key === 'Control' || key === 'Meta')
     function onModeModifierKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) {
+      if (isViewerEvent(ev) || busyDropsToolInput()) {
         modeModifierTap.reset()
         return
       }
       modeModifierTap.onKeyDown(ev, toolController.activeTool)
     }
     function onModeModifierKeyUp(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) {
+      if (isViewerEvent(ev) || busyDropsToolInput()) {
         modeModifierTap.reset()
         return
       }
@@ -10480,7 +10532,7 @@ export default function Viewport({
     // (macOS) both work, per this codebase's `metaKey || ctrlKey` convention
     // (see platform.ts).
     function onGuideSuppressKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      if (isViewerEvent(ev) || busyDropsToolInput()) return
       if (ev.key !== 'Control' && ev.key !== 'Meta') return
       const at = toolController.activeTool
       if ('setGuideCreationSuppressed' in at) {
@@ -10521,7 +10573,7 @@ export default function Viewport({
     // THIS handler is the one that changed the cursor.
     let paintEyedropperActive = false
     function onAltKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      if (isViewerEvent(ev) || busyDropsToolInput()) return
       if ((ev.key === 'Control' || ev.key === 'Meta') && ev.altKey) return
       if (ev.key !== 'Alt') return
       const at = toolController.activeTool
@@ -10556,7 +10608,7 @@ export default function Viewport({
     // Registered tools' own modifier holds (Fillet's Alt tap and Ctrl hold):
     // the active tool's registration reads the real key events.
     function onRegisteredToolKeyDown(ev: KeyboardEvent): void {
-      if (isViewerEvent(ev)) return
+      if (isViewerEvent(ev) || busyDropsToolInput()) return
       const active = activeRegistration()
       active?.reg.onKeyDown?.(active.tool, ev, toolContext)
     }
@@ -10565,6 +10617,11 @@ export default function Viewport({
       // A held modifier let go in a viewer is no tap: the tool forgets the
       // hold. Other keys from a viewer are the viewer's, not the tool's.
       if (isViewerEvent(ev)) {
+        if (isHeldModifierKey(ev.key)) active?.reg.onWindowBlur?.(active.tool)
+        return
+      }
+      // Busy: the same, so a release completes no tap.
+      if (busyDropsToolInput()) {
         if (isHeldModifierKey(ev.key)) active?.reg.onWindowBlur?.(active.tool)
         return
       }
@@ -10721,7 +10778,7 @@ export default function Viewport({
     }
     function onPrecisionKey(ev: KeyboardEvent): void {
       const held = precisionHeld(ev)
-      if (held && isViewerEvent(ev)) return
+      if (held && (isViewerEvent(ev) || busyDropsToolInput())) return
       applyPrecision(held)
     }
     function onWindowBlurClearsPrecision(): void {
@@ -11143,6 +11200,7 @@ export default function Viewport({
       pointerRestClient.x = ev.clientX
       pointerRestClient.y = ev.clientY
       heldButtons = ev.buttons
+      replayModifiersAfterBusy(ev)
 
       // Shift-fov drag owns the pointer for its whole gesture — armed at
       // pointerdown by onFovDragPointerDownCapture (camera-playtest2.md §3).
@@ -11648,6 +11706,7 @@ export default function Viewport({
       // orbits switch as well.
       lastPointerClient.x = ev.clientX
       lastPointerClient.y = ev.clientY
+      clearHostBuffer()
       if (ev.button !== 0) {
         // A press of another button (the right-button fly hold, a middle
         // orbit) sits between two left clicks and breaks any double-click
@@ -11658,9 +11717,11 @@ export default function Viewport({
         return
       }
       // A plugin command holds the document (docs/agents/PLUGINS.md
-      // "Compounds"): no gesture starts. The busy notice explains why once
-      // the command has run a quarter second.
-      if (wasmScene.busy()) return
+      // "Compounds"): a model tool starts no gesture.
+      if (busyDropsToolInput()) {
+        pulseBusy()
+        return
+      }
       // Adversarial-review finding 4: a second finger's own press must not
       // disturb a readOnly gesture (the tape loupe, or its Select-tool
       // `deferredTapDrag` stand-in) already armed by a DIFFERENT pointer —
@@ -11981,6 +12042,12 @@ export default function Viewport({
       // gesture's UX role in Shop Mode; context entry via sessions is purely
       // an editing concept with no read-only equivalent.
       if (readOnlyRef.current) return
+      // Busy: no double click acts. Under a camera tool it would only enter
+      // or leave a context, which is no camera move, so it says nothing.
+      if (documentBusy()) {
+        if (!cameraToolActive()) pulseBusy()
+        return
+      }
       const [ndcX, ndcY] = pointerToNDC(ev, renderer.domElement)
       const ray = makeWorldRay(ndcX, ndcY, camera)
 
@@ -12129,14 +12196,145 @@ export default function Viewport({
       }
     }
 
+    // The host's typed-value buffer (D44): typed-entry keys no tool takes.
+    // `isCapturingInput` is true for the keys it edits while it is non-empty.
+    let hostBuffer = ''
+    const reportHostBuffer = (): void => {
+      if (hostBuffer === '') {
+        onMeasurementRef.current?.('')
+        return
+      }
+      // typedValueUnusedMessage switches on the tool ID, so the fallback must
+      // stay the ID, not the translated toolLabel(); the sentence it returns
+      // is the translated part.
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool ID, matched by typedValueUnusedMessage
+      const toolId = lastAppliedToolNameRef.current ?? 'Select'
+      onMeasurementRef.current?.(hostBuffer, {
+        blocked: { code: 'TypedValueUnused', reason: typedValueUnusedMessage(toolId) },
+      })
+    }
+    const clearHostBuffer = (): void => {
+      if (hostBuffer === '') return
+      hostBuffer = ''
+      reportHostBuffer()
+    }
+    /** The most the host buffer holds: a longer entry means nothing. */
+    const HOST_BUFFER_MAX = 24
+    // Focus leaving the viewport (the window loses it, or another control
+    // takes it) ends the typed entry, so Enter and digits are not swallowed
+    // later, on a control that never saw them.
+    const onHostBufferFocusIn = (ev: FocusEvent): void => {
+      const t = ev.target as Node | null
+      if (t !== null && !el.contains(t)) clearHostBuffer()
+    }
+    document.addEventListener('focusin', onHostBufferFocusIn)
+    window.addEventListener('blur', clearHostBuffer)
+    const hostBufferTakes = (key: string): boolean =>
+      isTypedEntryKey(key) || key === 'Backspace' || key === 'Enter' || key === 'Escape'
+    // ------------------------------------------------------------------ busy
+    // While a plugin command holds the document (docs/design/lost-actions.md
+    // D24 to D27) a model tool takes no input; a camera tool is untouched,
+    // and so is mouse navigation. The store and the scene are both asked:
+    // the kernel is held a moment before the store says so.
+    function documentBusy(): boolean {
+      return getBusy() !== null || wasmScene.busy()
+    }
+    /** Whether a camera tool is in hand. Orbit, Pan, Zoom and Zoom Window
+     *  leave the controller on Select, so the requested name is asked, and
+     *  a tool armed straight on the controller (a placement) overrides it. */
+    function cameraToolActive(): boolean {
+      const name = lastAppliedToolNameRef.current ?? 'Select'
+      const held = toolController.activeToolName
+      return CAMERA_TOOL_NAMES.has(name) && (held === name || held === 'Select')
+    }
+    function busyDropsToolInput(): boolean {
+      return documentBusy() && !cameraToolActive()
+    }
+    /** The wait cursor: a class whose stylesheet rule beats the canvas's
+     *  inline cursor, which stays the tool's own. */
+    function syncWaitCursor(): void {
+      el.classList.toggle('viewport-busy', getBusy() !== null && !cameraToolActive())
+    }
+    /** A key a model tool would have taken is dropped, with a pulse unless
+     *  it is a modifier or a camera command's chord. */
+    /** A focused button, link, select or ARIA control keeps the keys that
+     *  move through or activate it. */
+    function focusedControlOwnsKey(target: HTMLElement, key: string): boolean {
+      if (target === el || target === renderer.domElement || target === document.body) return false
+      if (!/^(Tab|Enter| |Arrow.*|Home|End|PageUp|PageDown)$/.test(key)) return false
+      // Arrows, Home, End and Page keys belong to a focused control only when
+      // it is a roving-focus widget; a plain button or link does not consume
+      // them, so a model key pressed there must still pulse.
+      if (/^(Arrow.*|Home|End|PageUp|PageDown)$/.test(key)) {
+        return target.closest(
+          '[role="tablist"], [role="tab"], [role="menu"], [role="menubar"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="listbox"], [role="option"], [role="tree"], [role="treeitem"], [role="slider"], [role="radiogroup"], [role="radio"], [role="spinbutton"], [role="grid"], select, input[type="range"], input[type="radio"]',
+        ) !== null
+      }
+      return target.closest('button, a[href], select, summary, [role="button"], [role="treeitem"], [role="menuitem"], [role="tab"], [role="option"], [role="row"], [role="listitem"], [tabindex]') !== null
+    }
+    function dropToolKey(ev: KeyboardEvent): void {
+      const target = ev.target as HTMLElement
+      const isTyping = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
+      const fieldOrDialogOwnsKeys = keyboardBelongsToFieldOrDialog(ev.target)
+      // The page must not scroll on Space.
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- KeyboardEvent.key identifier
+      const onControl = focusedControlOwnsKey(target, ev.key)
+      if (ev.key === ' ' && !isTyping && !fieldOrDialogOwnsKeys && !onControl) ev.preventDefault()
+      if (ev.metaKey || ev.ctrlKey || BARE_MODIFIER_KEYS.has(ev.key)) return
+      // Nothing was blocked for a key a field, a dialog or a focused control
+      // owns, nor for the repeats of one already pulsed.
+      if (fieldOrDialogOwnsKeys || onControl || ev.repeat) return
+      if (isTyping && ev.key.startsWith('Arrow')) return
+      const chord = ev.altKey ? null : chordFromEvent(ev, isMac)
+      const command = chord === null ? undefined : commandForChord(chordToString(chord))
+      if (command === undefined || busyBlocks(command, true)) pulseBusy()
+    }
+    function busyHasGestureToCancel(tool: Tool): boolean {
+      return tool.busyCancels !== undefined ? tool.busyCancels() : gestureInFlight(tool)
+    }
+    /** Busy has begun: a gesture or typed entry in progress is cancelled, so
+     *  that nothing is committed into a held document (D26). Writes nothing
+     *  to the kernel. */
+    function cancelForBusy(): void {
+      if (cameraToolActive()) return
+      abortDragMove()
+      clearMarquee()
+      deferredTapDrag = null
+      _cancelAnnotationDrag()
+      cancelTapeLoupe()
+      endDragCommit()
+      ctrlTap.reset()
+      modeModifierTap.reset()
+      multiClick.reset()
+      const active = activeRegistration()
+      active?.reg.onWindowBlur?.(active.tool)
+      const tool = toolController.activeTool
+      // A one-shot placement ends the way Escape ends it, which hands the
+      // tool back to Select; a bare cancel() would leave it armed and spent.
+      if (tool instanceof LibraryPlaceTool || tool instanceof PlaceImageTool) {
+        tool.onKey(new KeyboardEvent('keydown', { key: 'Escape' }))
+      } else if (busyHasGestureToCancel(tool)) {
+        tool.cancel()
+      }
+      // A finished shape's post-commit retype window is not a gesture: a
+      // cancel() would close it, so a tool without one is left as it is (D26, D40).
+      onMeasurementRef.current?.('')
+      reportToolHint()
+      updatePointerCues(toolController.activeTool)
+      scheduleRender()
+    }
+
     // ------------------------------------------------------------------ keyboard
     function onKeyDown(ev: KeyboardEvent): void {
-      // A plugin command holds the document: no tool key acts on it.
-      if (wasmScene.busy()) return
       // Keystrokes inside an input-method composition are not commands
       // and must never reach a tool's typed buffer or its Enter/Escape
       // handling (docs/LOCALIZATION.md "Keyboard and input methods").
       if (isComposingKey(ev)) return
+      // A plugin command holds the document: no tool key acts on it.
+      if (busyDropsToolInput()) {
+        dropToolKey(ev)
+        return
+      }
       // Field of View typed entry (design §2) takes priority over everything
       // below while the Zoom camera mode is active and a digit has started
       // the buffer — mirrors how a real tool's capturesKey pre-empts the
@@ -12147,6 +12345,17 @@ export default function Viewport({
       }
 
       const isMod = ev.metaKey || ev.ctrlKey
+
+      // The host buffer owns typed-entry keys, Backspace, Enter and Escape
+      // while it is non-empty (D44); a focused field or dialog keeps its own.
+      if (hostBuffer !== '' && !isMod && !ev.altKey && hostBufferTakes(ev.key) && !keyboardBelongsToFieldOrDialog(ev.target)) {
+        if (ev.key === 'Escape') hostBuffer = ''
+        else if (ev.key === 'Backspace') hostBuffer = hostBuffer.slice(0, -1)
+        else if (ev.key !== 'Enter' && hostBuffer.length < HOST_BUFFER_MAX) hostBuffer += ev.key
+        ev.preventDefault()
+        reportHostBuffer()
+        return
+      }
 
       // A key that commits or ends the gesture mid-drag (a typed Enter,
       // Escape) spends the armed click-drag-release (dragCommit.ts): the
@@ -12236,6 +12445,11 @@ export default function Viewport({
           scheduleRender()
           return
         }
+        // Leaving a context is not a camera move.
+        if (documentBusy()) {
+          pulseBusy()
+          return
+        }
         onExitContextRef.current?.()
         return
       }
@@ -12255,6 +12469,10 @@ export default function Viewport({
           if (followsViewPlane(activeTool)) reResolveAtHeldPointer()
           updatePointerCues(activeTool)
           scheduleRender()
+          return
+        }
+        if (documentBusy()) {
+          pulseBusy()
           return
         }
         runCloseInnermostSession()
@@ -12311,6 +12529,20 @@ export default function Viewport({
 
       const target = ev.target as HTMLElement
       const isTyping = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
+      // A typed-entry key nothing takes (no tool capture, no binding, not a
+      // camera tool) starts the host buffer, shown blocked (D44).
+      if (
+        !isMod && !ev.altKey && !isTyping && !fieldOrDialogOwnsKeys && isTypedEntryKey(ev.key) &&
+        !cameraToolActive()
+      ) {
+        const chord = chordFromEvent(ev, isMac)
+        if (chord === null || commandForChord(chordToString(chord)) === undefined) {
+          hostBuffer = ev.key
+          ev.preventDefault()
+          reportHostBuffer()
+          return
+        }
+      }
       // A keymap command's chord (keymap/: the tool letters, Space, the
       // digits, Delete, …) never reaches the tool — the app's keymap
       // dispatcher runs it; tools' onKey treats bare letters as typed
@@ -12442,6 +12674,16 @@ export default function Viewport({
       // Zoom Window owns the pointer for its whole gesture — see onPointerDown.
       if (zoomWindowActive) {
         finishZoomWindowDrag(ev)
+        return
+      }
+      // The release of a press made before the document was held. It ends
+      // the press, so a gesture still armed is cleared rather than left to
+      // follow the pointer with no button down.
+      if (busyDropsToolInput()) {
+        abortDragMove()
+        clearMarquee()
+        deferredTapDrag = null
+        endDragCommit()
         return
       }
       // Tape loupe release (round-3 playtest finding 4) — owns this
@@ -13313,8 +13555,22 @@ export default function Viewport({
     })
     resizeObserver.observe(el)
 
+    let wasBusy = getBusy() !== null
+    const unsubscribeBusyStore = subscribeBusy(() => {
+      const busy = getBusy() !== null
+      if (busy && !wasBusy) {
+        clearHostBuffer()
+        cancelForBusy()
+      }
+      wasBusy = busy
+      syncWaitCursor()
+    })
+    syncWaitCursor()
+
     // ------------------------------------------------------------------ cleanup
     return () => {
+      unsubscribeBusyStore()
+      el.classList.remove('viewport-busy')
       unsubscribeCopiesLinked()
       setDraftSolidSelector(null)
       renderScheduler.cancel()
@@ -13339,6 +13595,9 @@ export default function Viewport({
       window.removeEventListener('pointercancel', onCameraPointerUp, true)
       // Don't leave the parent thinking a drag is still active mid-teardown.
       if (cameraDragActive) onCameraDragChangeRef.current?.(false)
+      document.removeEventListener('focusin', onHostBufferFocusIn)
+      window.removeEventListener('blur', clearHostBuffer)
+      window.removeEventListener('keydown', noteModifierDuringBusy, true)
       window.removeEventListener('keydown', onShiftKeyDown)
       window.removeEventListener('keyup', onShiftKeyUp)
       window.removeEventListener('keydown', onPreciseModifierKeyDown)

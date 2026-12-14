@@ -8,6 +8,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import * as THREE from 'three'
 import { TapeMeasureTool } from './TapeMeasureTool'
+import { describeEndedWindow, shiftableHistory } from '../test/endedWindowSuite'
 import type { Snap } from './types'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
@@ -55,8 +56,9 @@ function setup() {
   const stub = makeStub()
   const onToast = vi.fn()
   const onMeasurement = vi.fn()
+  const onCommit = vi.fn()
   const tool = new TapeMeasureTool(
-    stub.scene as unknown as WasmScene, new THREE.Group(), vi.fn(), onToast, onMeasurement, vi.fn(), vi.fn(), false,
+    stub.scene as unknown as WasmScene, new THREE.Group(), onCommit, onToast, onMeasurement, vi.fn(), vi.fn(), false,
   )
   const place = () => {
     tool.onPointerDown(snap({ x: 1, y: 0, z: 0, kind: 'on-edge', elementKind: 'edge', object: 7n, element: 3n }), RAY)
@@ -67,23 +69,25 @@ function setup() {
     const calls = onMeasurement.mock.calls
     return calls.length === 0 ? '' : String(calls[calls.length - 1][0])
   }
-  return { ...stub, tool, onToast, onMeasurement, place, lastReadout }
+  return { ...stub, tool, onToast, onCommit, onMeasurement, place, lastReadout }
 }
 
 describe('TapeMeasureTool retype at the tool level (round 4)', () => {
-  it('A4/C2 stale: the model changed since the guide -> one "Dimension entry ended" toast, no scene_undo, entry and readout cleared', () => {
+  it('A4/C2 stale: another write came after the guide -> typed keys show red (RetypeEnded), no toast, no scene_undo, no new guide', () => {
     const s = setup()
     s.place()
     expect(s.adds).toHaveLength(1)
     s.bump() // a plugin or live write moved the history generation
     typeAndEnter(s.tool, '7')
-    expect(s.onToast).toHaveBeenCalledTimes(1)
-    expect(s.onToast).toHaveBeenCalledWith(expect.stringContaining('Dimension entry ended'))
+    expect(s.onToast).not.toHaveBeenCalled()
     expect(s.scene.scene_undo).not.toHaveBeenCalled()
     expect(s.adds).toHaveLength(1)
-    expect((s.tool as unknown as { typed: string }).typed).toBe('')
-    // No frozen or typed leftover of the refused distance.
-    expect(s.lastReadout()).toBe('')
+    // The 7 is kept, shown blocked, with the tool's sentence (Enter changed nothing).
+    expect(s.lastReadout()).toContain('7')
+    expect(s.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({
+      code: 'RetypeEnded',
+      reason: 'Tape Measure already finished. Click to start again.',
+    })
   })
 
   it('A3/C2 failed: the retype add is refused after scene_undo -> the old guide is restored and the readout is not the refused distance', () => {
@@ -114,4 +118,29 @@ describe('TapeMeasureTool retype at the tool level (round 4)', () => {
     expect(s.adds).toHaveLength(1)
     expect(s.adds[0][1]).toBeCloseTo(2.5, 9)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Tape Measure',
+  message: 'Tape Measure already finished. Click to start again.',
+  retypeValue: '7',
+  bufferKey: 'm',
+  bufferText: '5m',
+  make: () => {
+    const s = setup()
+    const shift = shiftableHistory(s.scene)
+    s.place()
+    s.onMeasurement.mockClear()
+    return {
+      tool: s.tool,
+      onMeasurement: s.onMeasurement,
+      onToast: s.onToast,
+      onCommit: s.onCommit,
+      foreignWrite: shift.foreignWrite,
+      abortedWrite: shift.abortedWrite,
+      undos: () => s.scene.scene_undo.mock.calls.length,
+      press: () => s.tool.onPointerDown(snap({ x: 3, y: 3, z: 0 }), RAY),
+    }
+  },
 })

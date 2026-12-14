@@ -548,17 +548,20 @@ describe('ProtractorTool — retype window yields empty-buffer keys and clears o
     expect(tool.capturesKey('Enter')).toBe(true)
   })
 
+  // forgetRecall (host undo/redo/delete) and its alias disarmRetype end the window: digits are still
+  // captured, shown red. A document reset cancels outright, so nothing is captured.
   it.each([
-    ['undo/redo/delete (forgetRecall / disarmRetype)', ['forgetRecall', 'disarmRetype']],
-    ['document reset (onDocumentReset)', ['onDocumentReset']],
-  ])('D7: retype after %s does nothing', (_label, hooks) => {
+    ['undo/redo/delete (forgetRecall)', ['forgetRecall'], true],
+    ['disarm (disarmRetype)', ['disarmRetype'], true],
+    ['document reset (onDocumentReset)', ['onDocumentReset'], false],
+  ])('D7: retype after %s does nothing', (_label, hooks, capturesDigit) => {
     const { tool, wasmScene } = commitTyped('30')
     runHooks(tool, hooks)
     ;(wasmScene.add_guide_line as ReturnType<typeof vi.fn>).mockClear()
     for (const ch of '45') tool.onKey(makeKeyEvent(ch))
     tool.onKey(makeKeyEvent('Enter'))
     expect(wasmScene.add_guide_line).not.toHaveBeenCalled()
-    expect(tool.capturesKey('4')).toBe(false)
+    expect(tool.capturesKey('4')).toBe(capturesDigit)
   })
 })
 

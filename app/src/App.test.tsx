@@ -7387,3 +7387,46 @@ describe('App — open-plugins', () => {
     expect((libraryWindowCalls()[1][1] as { side?: string } | undefined)?.side).toBeUndefined()
   })
 })
+
+// docs/design/lost-actions.md D32 and D37 (b): App tells the viewport the
+// document changed, and its measurement callback forwards a blocked value.
+describe('App — the measurement box and the viewport are told', () => {
+  function viewportProps(): {
+    onMeasurement: (text: string, opts?: { frozen?: boolean; blocked?: { code: string; reason: string } }) => void
+    onDocumentChanged: () => void
+    apiRef?: { current: Record<string, unknown> | null }
+  } {
+    const calls = vi.mocked(Viewport).mock.calls
+    return calls[calls.length - 1][0] as never
+  }
+
+  it('a blocked value shows with its reason; the next plain reading clears it', async () => {
+    await renderAndLoad()
+    const reason = 'Push/Pull already finished. Click to start again.'
+    act(() => viewportProps().onMeasurement('50', { blocked: { code: 'RetypeEnded', reason } }))
+    expect(screen.getByText(reason)).toBeInTheDocument()
+    expect(document.querySelector('[aria-invalid="true"]')?.textContent).toContain('50')
+    expect(document.querySelector('.hew-vcb-caret')).not.toBeNull()
+    act(() => viewportProps().onMeasurement('51'))
+    expect(screen.queryByText(reason)).toBeNull()
+    expect(document.querySelector('[aria-invalid="true"]')).toBeNull()
+  })
+
+  it('a frozen reading still hides the caret', async () => {
+    await renderAndLoad()
+    act(() => viewportProps().onMeasurement('1m', { frozen: true }))
+    expect(screen.getByText('1m')).toBeInTheDocument()
+    expect(document.querySelector('.hew-vcb-caret')).toBeNull()
+  })
+
+  it('a document change reaches viewportApi.documentChanged', async () => {
+    await renderAndLoad()
+    const documentChanged = vi.fn()
+    const ref = viewportProps().apiRef
+    act(() => {
+      if (ref !== undefined) ref.current = { documentChanged, sessionStack: () => [], sessionMembers: () => null }
+    })
+    act(() => viewportProps().onDocumentChanged())
+    expect(documentChanged).toHaveBeenCalled()
+  })
+})

@@ -47,7 +47,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, SnapConstraint, EditContext } from './types'
+import type { Tool, Snap, SnapConstraint, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -68,7 +68,7 @@ import { ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, 
 import { ineligibleFacePlane, FacePickCache, defaultFaceEligible, worldFaceNormal, worldFacePlane, snapOnObjectBoundary, type FaceEligible, type FaceThroughPick, cursorOnFrozenPlane, firstPointOnFace } from './faceDraw'
 import { pickRenderMode } from './pickPolicy'
 import { displayedLength, isFreePick } from './displayedValue'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { PlanePin } from './planePin'
 
 /** Smallest side, in metres, a ground rectangle may commit with. See the
@@ -102,7 +102,6 @@ export type RectangleCommitResult = {
 export type OnRectangleCommit = (result: RectangleCommitResult) => void
 export type OnFaceImprint = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Plane stage: waiting for first click, or waiting for second click, on a
  *  frozen `DrawPlane`/`SketchTarget`. `natural` (design §2a) is the plane/
@@ -262,6 +261,12 @@ export class RectangleTool implements Tool {
    *  Separate from `typed` (the anchored-stage buffer) so the two windows
    *  can never bleed into each other. */
   private retypeTyped: string = ''
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the ended state (D39). */
+  private _endedText = ''
+  /** The caller's readout, undecorated: the ended box carries a `blocked`
+   *  reason, which `DetachedMode.report` does not pass on. */
+  private readonly onMeasurementRaw: OnMeasurement
 
   /** Last rubber-band cursor positions, tracked for typed-entry sign/direction */
   private _lastPlaneCursor: V3 | null = null
@@ -324,7 +329,8 @@ export class RectangleTool implements Tool {
     this.onToast = onToast
     this.sep = new DetachedMode(onMeasurement, onDetachedChange)
     this.onMeasurementCb = this.sep.report
-    this.retype = new RetypeWindow(wasmScene)
+    this.onMeasurementRaw = onMeasurement
+    this.retype = new RetypeWindow(wasmScene, { buffer: isDimsBufferKey })
   }
 
   /** The single editing-context channel (component-edit-parity.md phase A1;
@@ -853,7 +859,7 @@ export class RectangleTool implements Tool {
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key, which must not wipe the
         // dimensions being typed.
-        if (this.retypeTyped === '') this.onMeasurementCb('')
+        if (this.retypeTyped === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       const { anchor, normal } = this.faceStage
@@ -878,7 +884,7 @@ export class RectangleTool implements Tool {
       if (this.planeStage.kind !== 'anchored') {
         this._trackIdleHover(snap, ray)
         this._clearPreview()
-        if (this.retypeTyped === '') this.onMeasurementCb('') // see the face-mode note
+        if (this.retypeTyped === '' && this._endedText === '') this.onMeasurementCb('') // see the face-mode note
         return
       }
       const { plane, anchor } = this.planeStage
@@ -948,6 +954,8 @@ export class RectangleTool implements Tool {
    */
   capturesKey(key: string): boolean {
     if (this.capturingInput()) return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (!this.retype.isOpen) return false
     return idleRetypeCapturesKey(key, this.retypeTyped, isDimsBufferKey)
   }
@@ -962,7 +970,7 @@ export class RectangleTool implements Tool {
    * "capturing input" but IS armed for Escape's purposes.
    */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.idlePlaneLock !== null || this.pin.current !== null || this.retypeTyped !== ''
+    return this.capturingInput() || this.idlePlaneLock !== null || this.pin.current !== null || this.retypeTyped !== '' || this._endedText !== ''
   }
 
   /**
@@ -974,11 +982,57 @@ export class RectangleTool implements Tool {
    */
   disarmRetype(): void {
     this.retype.close()
-    if (this.retypeTyped !== '') {
+    if (this.retypeTyped !== '' || this._endedText !== '') {
       this.retypeTyped = ''
+      this._endedText = ''
       this.onMeasurementCb('')
     }
   }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (!this._isIdle() || !this.retype.isOpen) return
+    this.retype.end()
+    this.retypeTyped = ''
+    this.onMeasurementCb('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (!this._isIdle() || !this.retype.check()) return
+    this.retypeTyped = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  private _isIdle(): boolean {
+    return this.planeStage.kind === 'idle' && this.faceStage.kind === 'idle'
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (!this._isIdle() || !this.retype.check()) return
+    const carried = this.retypeTyped
+    this.retypeTyped = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Rectangle already finished. Click to start again.` }
+    this.onMeasurementRaw(this.sep.decorate(typedReadout(text)), { blocked })
+  }
+
 
   /** Say why a typed size could not be committed: unreadable, or readable
    *  but not a size. */
@@ -1000,7 +1054,7 @@ export class RectangleTool implements Tool {
       // armed: it closes quietly and Escape goes on to its usual meaning
       // (plane lock, then the host's context pop), so a rectangle just
       // drawn never costs an extra Escape.
-      if (!this.capturingInput() && this.retypeTyped !== '') {
+      if (!this.capturingInput() && (this.retypeTyped !== '' || this._endedText !== '')) {
         this.disarmRetype()
         return
       }
@@ -1027,12 +1081,18 @@ export class RectangleTool implements Tool {
     }
 
     if (!this.capturingInput()) {
+      // Ended window: typed keys it takes show blocked (D39); the rest falls through.
+      this._checkRetype()
+      if (this.retype.status() === 'ended' && this.retype.endedCaptures(ev.key)) {
+        this._showEnded(this.retype.endedKey(ev.key))
+        return
+      }
       // Idle retype window (see `RetypeHot`): the keys `capturesKey` admits
       // edit the buffer; Enter resizes the just-committed rectangle.
       if (this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.retypeTyped, ev.key))) {
         if (ev.key === 'Enter') {
           const dims = parseDimensionsToMeters(this.retypeTyped)
-          if (dims !== null) this._retypeCommit(dims[0], dims[1])
+          if (dims !== null) this._retypeCommit(dims[0], dims[1], this.retypeTyped)
           else if (this.retypeTyped !== '') this._refuse(this.retypeTyped)
           return
         }
@@ -1141,6 +1201,7 @@ export class RectangleTool implements Tool {
     this.typed = ''
     this.retype.close()
     this.retypeTyped = ''
+    this._endedText = ''
     this._lastPlaneCursor = null
     this._lastFaceCursor = null
     this.idlePlaneLock = null
@@ -1284,7 +1345,7 @@ export class RectangleTool implements Tool {
       this._lastPlaneCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
-      if (this._commitPlaneRectangle(target, corners, plane)) {
+      if (this.retype.ownWrite(() => this._commitPlaneRectangle(target, corners, plane))) {
         this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on })
       }
     } else if (this.faceStage.kind === 'anchored') {
@@ -1300,7 +1361,7 @@ export class RectangleTool implements Tool {
       this._lastFaceCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
-      if (this._commitFaceCorners(object, face, corners)) {
+      if (this.retype.ownWrite(() => this._commitFaceCorners(object, face, corners))) {
         this._armRetype({ mode: 'face', object, face, normal, anchor, far: corners[2], detached: this._faceDetached(object) })
       }
     }
@@ -1342,7 +1403,7 @@ export class RectangleTool implements Tool {
    * for the final rectangle, as if it had been drawn that size. The window
    * stays open afterwards so another size can be typed.
    */
-  private _retypeCommit(w: number, d: number): void {
+  private _retypeCommit(w: number, d: number, typedText: string): void {
     const spec = this.retype.spec
     this.retypeTyped = ''
     this.onMeasurementCb('')
@@ -1357,7 +1418,12 @@ export class RectangleTool implements Tool {
       },
       (hot) => ({ ...hot, far: corners[2] }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('rectangle'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      let shown: string | null = null
+      for (const ch of typedText) shown = this.retype.endedKey(ch)
+      this._showEnded(shown)
+    }
   }
 
   /** Lay `corners` down through the hot record's own commit path. */
@@ -1442,7 +1508,7 @@ export class RectangleTool implements Tool {
         this._clearPreview()
         this.onMeasurementCb('')
         const corners = rectangleCorners([anchor[0], anchor[1]], [cursor[0], cursor[1]])
-        if (this._commitPlaneRectangle(target, corners, plane)) {
+        if (this.retype.ownWrite(() => this._commitPlaneRectangle(target, corners, plane))) {
           this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on })
         }
       } else {
@@ -1454,7 +1520,7 @@ export class RectangleTool implements Tool {
         this._lastPlaneCursor = null
         this._clearPreview()
         this.onMeasurementCb('')
-        if (this._commitPlaneRectangle(target, corners, plane)) {
+        if (this.retype.ownWrite(() => this._commitPlaneRectangle(target, corners, plane))) {
           this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on })
         }
       }
@@ -1541,7 +1607,7 @@ export class RectangleTool implements Tool {
       this._clearPreview()
       this.onMeasurementCb('')
 
-      if (this._commitFaceCorners(object, face, corners)) {
+      if (this.retype.ownWrite(() => this._commitFaceCorners(object, face, corners))) {
         this._armRetype({ mode: 'face', object, face, normal, anchor, far: corners[2], detached: this._faceDetached(object) })
       }
     }

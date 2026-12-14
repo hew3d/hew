@@ -3,10 +3,12 @@
 
 import * as THREE from 'three'
 import type { Scene as WasmScene } from '../../wasm/loader'
-import type { Snap } from '../types'
+import type { Snap, BlockedEntry } from '../types'
 import { type Ray } from '../../viewport/math'
 import { RetypeWindow } from '../retypeWindow'
-import { type CurveToken } from '../curveInput'
+import { type CurveToken, isCurveInputKey } from '../curveInput'
+import { t } from '@lingui/core/macro'
+import { typedReadout } from '../../settings/units'
 import { setFilletMeasurementLabelOverride, type FilletProfile } from '../filletSettings'
 import { FilletGrips } from '../filletGrips'
 import { FilletLabels } from '../filletLabels'
@@ -174,7 +176,7 @@ export class FilletContext {
     this.plans = new ChainPlans(wasmScene, () => this.historyToken())
     this.previewGroup = previewGroup
     this.hooks = hooks
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isCurveInputKey })
     this.schedule = opts.schedule ?? ((cb) => { requestAnimationFrame(() => cb()) })
     this.now = opts.now ?? (() => performance.now())
     this.defer =
@@ -193,9 +195,28 @@ export class FilletContext {
 
   /** Every readout update also publishes the label that goes with it, so the
    *  measurement box names a held grip's value ("Stop", "Position"). */
-  measure(text: string): void {
+  measure(text: string, blocked?: BlockedEntry): void {
     setFilletMeasurementLabelOverride(this.heldGripLabel())
-    this.hooks.onMeasurement(text)
+    if (blocked === undefined) this.hooks.onMeasurement(text)
+    else this.hooks.onMeasurement(text, { blocked })
+  }
+
+  /** Show the ended buffer in the error color; null hides the box (D39). */
+  showEndedText(text: string | null): void {
+    this.retypeTyped = text ?? ''
+    if (text === null) {
+      this.measure('')
+      return
+    }
+    this.measure(typedReadout(text), { code: 'RetypeEnded', reason: t`Fillet already finished. Click to start again.` })
+  }
+
+  /** Put keys typed into the open window into the ended buffer, so a value
+   *  half typed when the window ended is not lost (D37, D41). */
+  carryIntoEnded(typed: string): void {
+    let shown: string | null = null
+    for (const ch of typed) shown = this.retype.endedKey(ch)
+    this.showEndedText(shown)
   }
 
   heldGripLabel(): string | null {

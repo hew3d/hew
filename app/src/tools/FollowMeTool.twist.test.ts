@@ -10,6 +10,7 @@ import { FollowMeTool } from './FollowMeTool'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import { requiresPreview } from '../test/requiresPreview'
+import { describeEndedWindow, shiftableHistory } from '../test/endedWindowSuite'
 
 const RAY: Ray = { origin: [0, 0, 5], direction: [0, 0, -1] }
 
@@ -284,4 +285,36 @@ describe('FollowMeTool — a length in the retype window', () => {
     expect(onToast).not.toHaveBeenCalled()
     expect(scene.scene_undo).not.toHaveBeenCalled()
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+// A real retype here is the twist grammar, so those cases need its Preview feature.
+describeEndedWindow({
+  name: 'Follow Me',
+  message: 'Follow Me already finished. Click to start again.',
+  retypeValue: '30°',
+  retypeFeature: 'follow-me-twist',
+  bufferKey: 'm',
+  bufferText: '5m',
+  make: () => {
+    const scene = makeScene()
+    const shift = shiftableHistory(scene)
+    const onCommit = vi.fn()
+    const onToast = vi.fn()
+    const onMeasurement = vi.fn()
+    const tool = new FollowMeTool(scene as unknown as WasmScene, new THREE.Group(), onCommit, onToast, onMeasurement, [])
+    tool.onPointerDown(null, RAY) // path
+    tool.onPointerDown(null, RAY) // profile: commits
+    onMeasurement.mockClear()
+    return {
+      tool,
+      onMeasurement,
+      onToast,
+      onCommit,
+      foreignWrite: shift.foreignWrite,
+      abortedWrite: shift.abortedWrite,
+      undos: () => scene.scene_undo.mock.calls.length,
+      press: () => tool.onPointerDown(null, RAY),
+    }
+  },
 })

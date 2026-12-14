@@ -21,7 +21,7 @@
  */
 
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeRef } from '../panels/treeModel'
@@ -33,14 +33,14 @@ import { buildMeshPreview } from './meshPreview'
 import { LineSlot } from './previewLines'
 import { cueColors, pathHoverColors } from './FollowMeTool'
 import { pickRegionAt, regionRing, ringSegments, type RegionHit } from './profilePick'
-import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow } from './retypeWindow'
+import { t } from '@lingui/core/macro'
 import { projectSourceOf, type ProjectSource } from './projectSource'
 import { takeTouched, type TouchedIds } from './offsetShared'
 import type { PlaneUnitsScene } from './planeUnits'
 
 export type OnProjectCommit = (touched: TouchedIds) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 export type FaceEligible = (object: bigint, instance: bigint | undefined) => boolean
 
 /** 0 cuts straight along the projection; 1 follows the surface. */
@@ -101,6 +101,9 @@ export class ProjectTool implements Tool {
   /** Its outline, kept on screen while the target is picked. */
   private readonly pickedLine: LineSlot
   private readonly retype: RetypeWindow<DepthSpec>
+  /** The text of the ended window's buffer, as last shown. Non-empty only in
+   *  the ended state (lost-actions D39). */
+  private _endedText = ''
   private faceEligible: FaceEligible | null = null
   private activeContext: bigint | null = null
 
@@ -115,7 +118,7 @@ export class ProjectTool implements Tool {
     this.selection = selection
     this.hoverLine = new LineSlot(preview, 995)
     this.pickedLine = new LineSlot(preview, 994)
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
   }
 
   setFaceEligibility(pred: FaceEligible | null): void {
@@ -172,22 +175,28 @@ export class ProjectTool implements Tool {
   }
 
   hasArmedGesture(): boolean {
-    return this.inDepthStage || this.buffer !== '' || this.retype.isOpen || this.picked !== null
+    return this.inDepthStage || this.buffer !== '' || this.retype.isOpen || this.picked !== null || this._endedText !== ''
   }
 
   capturesKey(key: string): boolean {
     if (key === ' ') return false // Space always resets to Select
     if (this.inDepthStage) return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (this.retype.isOpen) {
       return (key >= '0' && key <= '9') || key === '-' || key === '.' || (this.buffer !== '' && (key === 'Enter' || isLengthInputKey(key)))
     }
     return false
   }
 
-  /** Quietly end the post-commit window (the host calls this before an
-   *  explicit undo, redo or delete). */
+  /** Quietly close the window and clear its entry (a pointer press, a tool
+   *  switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
     this.retype.close()
+    if (this._endedText !== '') {
+      this._endedText = ''
+      this.onMeasurement('')
+    }
     // The depth stage rides on the imprint, a committed step: an undo (or
     // delete) can remove the faces it points at, so it ends with the window.
     if (this.inDepthStage) {
@@ -204,6 +213,49 @@ export class ProjectTool implements Tool {
   private _setBuffer(text: string): void {
     this.buffer = text
     this.onMeasurement(text === '' ? '' : typedReadout(text))
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.inDepthStage || !this.retype.isOpen) return
+    this.retype.end()
+    this._setBuffer('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.inDepthStage || !this.retype.check()) return
+    this.buffer = ''
+    this._endedText = ''
+    this.onMeasurement('')
+  }
+
+  /** Key-time staleness (D37 a): a value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.inDepthStage || !this.retype.check()) return
+    const carried = this.buffer
+    this.buffer = ''
+    this._carryIntoEnded(carried)
+  }
+
+  private _carryIntoEnded(typed: string): void {
+    let shown: string | null = null
+    for (const ch of typed) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurement('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Project already finished. Click to start again.` }
+    this.onMeasurement(typedReadout(text), { blocked })
   }
 
   // ---------------------------------------------------------------- pointer
@@ -299,6 +351,10 @@ export class ProjectTool implements Tool {
 
   onPointerDown(_snap: Snap | null, ray: Ray): void {
     this.retype.close()
+    if (this._endedText !== '') {
+      this._endedText = ''
+      this.onMeasurement('')
+    }
     if (this.buffer !== '') this._setBuffer('')
     if (this.inDepthStage) {
       this._commitDepth()
@@ -494,10 +550,13 @@ export class ProjectTool implements Tool {
       this.onToast('Move or type a depth first.')
       return
     }
-    const genBefore = this.wasmScene.history_generation()
-    if (!this._invokeDepth(spec)) return
-    this._endDepthStage()
-    this.retype.armFrom(spec, genBefore)
+    // The commit refreshes the document: that is not another write (D36).
+    this.retype.ownWrite(() => {
+      const genBefore = this.wasmScene.history_generation()
+      if (!this._invokeDepth(spec)) return
+      this._endDepthStage()
+      this.retype.armFrom(spec, genBefore)
+    })
   }
 
   private _endDepthStage(): void {
@@ -515,6 +574,7 @@ export class ProjectTool implements Tool {
   // --------------------------------------------------------------- keyboard
 
   onKey(ev: KeyboardEvent): void {
+    this._checkRetype()
     if (ev.key === 'Escape') {
       if (this.buffer !== '') {
         this._setBuffer('')
@@ -532,6 +592,11 @@ export class ProjectTool implements Tool {
     if (ev.key === 'Alt') {
       if (ev.repeat) return
       this._toggleMode()
+      return
+    }
+    // Ended window: typed keys show blocked, Enter does nothing (D39).
+    if (this.retype.status() === 'ended') {
+      if (this.retype.endedCaptures(ev.key)) this._showEnded(this.retype.endedKey(ev.key))
       return
     }
     const idle = !this.inDepthStage
@@ -556,7 +621,7 @@ export class ProjectTool implements Tool {
     const next: ProjectMode = this.mode === 0 ? 1 : 0
     if (this.retype.isOpen) {
       this.mode = next
-      this._retypeWith({ mode: next })
+      this._retypeWith({ mode: next }, this.buffer)
       return
     }
     this.mode = next
@@ -565,7 +630,7 @@ export class ProjectTool implements Tool {
 
   /** Re-commit the last depth with some values changed: one undo step either
    *  way, and a refused value leaves what was there. */
-  private _retypeWith(change: Partial<Pick<DepthSpec, 'depth' | 'mode'>>): void {
+  private _retypeWith(change: Partial<Pick<DepthSpec, 'depth' | 'mode'>>, typedText: string): void {
     const old = this.retype.spec
     if (old === null) return
     const next: DepthSpec = { ...old, ...change }
@@ -574,7 +639,11 @@ export class ProjectTool implements Tool {
       (s) => this._invokeDepth(s),
       () => next,
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('depth'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      this._setBuffer('')
+      this._carryIntoEnded(typedText)
+    }
   }
 
   private _enter(): void {
@@ -585,8 +654,9 @@ export class ProjectTool implements Tool {
       return
     }
     if (this.retype.isOpen && meters !== null) {
+      const typedText = this.buffer
       this._setBuffer('')
-      this._retypeWith({ depth: meters })
+      this._retypeWith({ depth: meters }, typedText)
       return
     }
     if (meters !== null) {
@@ -601,6 +671,7 @@ export class ProjectTool implements Tool {
 
   cancel(): void {
     this.retype.close()
+    this._endedText = ''
     this._endDepthStage()
     this._clearHover()
     this.onMeasurement('')

@@ -45,8 +45,6 @@
  * a brand-new plane.
  */
 
-import { t } from '@lingui/core/macro'
-
 export interface RetypeScene {
   history_generation(): bigint
   scene_undo(): { free(): void }
@@ -59,10 +57,147 @@ export interface RetypeScene {
 
 export type RetypeOutcome = 'ok' | 'stale' | 'failed' | 'closed'
 
+/** `open`: a commit can be retyped. `ended`: the window is over but the tool
+ *  still takes typed keys and shows them blocked (lost-actions D35, D39).
+ *  `none`: nothing. */
+export type RetypeStatus = 'open' | 'ended' | 'none'
+
+/** Whether a key edits a typed-entry buffer: digits, `-` and `.`. */
+export function isTypedEntryKey(key: string): boolean {
+  return (key >= '0' && key <= '9') || key === '-' || key === '.'
+}
+
+/**
+ * The ended state and its buffer, without a window behind it: what a
+ * `RetypeWindow` uses inside and what the array windows in Move and Rotate
+ * use in place of their stale toasts (D35). `arm` opens it, `end` ends it,
+ * `endedKey` edits the text the box shows blocked.
+ */
+/** The two key predicates an owner gives the ended state (Q1): `opener` is
+ *  taken with an empty buffer, `buffer` only while the buffer holds text.
+ *  The defaults are digits, `-` and `.`, and no letters. */
+export interface EndedKeys {
+  opener?: (key: string) => boolean
+  buffer?: (key: string) => boolean
+}
+
+export class EndedEntry {
+  private state: RetypeStatus = 'none'
+  private text = ''
+  private readonly opener: (key: string) => boolean
+  private readonly bufferKey: (key: string) => boolean
+
+  constructor(keys: EndedKeys = {}) {
+    this.opener = keys.opener ?? isTypedEntryKey
+    this.bufferKey = keys.buffer ?? isTypedEntryKey
+  }
+
+  status(): RetypeStatus {
+    return this.state
+  }
+
+  /** Open it: clears the ended buffer. */
+  arm(): void {
+    this.state = 'open'
+    this.text = ''
+  }
+
+  /** open -> ended; the others are left as they are. */
+  end(): void {
+    if (this.state === 'open') this.state = 'ended'
+  }
+
+  /** Any state -> none, buffer cleared. */
+  reset(): void {
+    this.state = 'none'
+    this.text = ''
+  }
+
+  /** True for what the open window took (Q1): the opener keys, and while the
+   *  buffer is non-empty the owner's buffer keys, Backspace, Delete, Enter
+   *  and Escape. Space never. */
+  endedCaptures(key: string): boolean {
+    if (this.state !== 'ended' || key === ' ') return false
+    if (this.text === '') return this.opener(key)
+    return key === 'Backspace' || key === 'Delete' || key === 'Enter' || key === 'Escape' || this.bufferKey(key)
+  }
+
+  /** Edit the ended buffer; returns the text to show, or null when empty.
+   *  Enter changes nothing. Escape clears it and leaves `none`. A key that
+   *  is not captured changes nothing. */
+  endedKey(key: string): string | null {
+    if (this.state !== 'ended') return null
+    if (this.endedCaptures(key)) {
+      if (key === 'Escape') {
+        this.reset()
+        return null
+      }
+      if (key === 'Backspace' || key === 'Delete') this.text = this.text.slice(0, -1)
+      else if (key !== 'Enter') this.text += key
+    }
+    return this.text === '' ? null : this.text
+  }
+}
+
 export class RetypeWindow<Spec> {
   private hot: { spec: Spec; historyGen: string; entries: number } | null = null
+  /** The ended state and buffer; `hot` is non-null exactly while it is open. */
+  private readonly entry: EndedEntry
+  /** Depth of `ownWrite` calls in progress. */
+  private writing = 0
 
-  constructor(private readonly scene: RetypeScene) {}
+  constructor(private readonly scene: RetypeScene, keys: EndedKeys = {}) {
+    this.entry = new EndedEntry(keys)
+  }
+
+  status(): RetypeStatus {
+    return this.hot !== null ? 'open' : this.entry.status() === 'ended' ? 'ended' : 'none'
+  }
+
+  /** Open, and the generation moved since it was stamped. False while the
+   *  tool's own write runs (`ownWrite`). */
+  isStale(): boolean {
+    return this.hot !== null && this.writing === 0 && this.gen() !== this.hot.historyGen
+  }
+
+  /** Open and stale -> ended. True if it changed. */
+  check(): boolean {
+    if (!this.isStale()) return false
+    this.end()
+    return true
+  }
+
+  /** open -> ended (the host disarms); the other states are left as they are. */
+  end(): void {
+    if (this.hot === null) return
+    this.hot = null
+    this.entry.end()
+  }
+
+  /** Any state -> none: the tool's own press, Escape. Clears the ended buffer. */
+  reset(): void {
+    this.hot = null
+    this.entry.reset()
+  }
+
+  /** Run the tool's own commit or re-arm: `check()` is false while it runs, so
+   *  a refresh the write causes cannot end the window (D36). */
+  ownWrite<T>(fn: () => T): T {
+    this.writing += 1
+    try {
+      return fn()
+    } finally {
+      this.writing -= 1
+    }
+  }
+
+  endedCaptures(key: string): boolean {
+    return this.hot === null && this.entry.endedCaptures(key)
+  }
+
+  endedKey(key: string): string | null {
+    return this.hot === null ? this.entry.endedKey(key) : null
+  }
 
   /** The committed geometry the window would retype, or null when closed. */
   get spec(): Spec | null {
@@ -80,6 +215,7 @@ export class RetypeWindow<Spec> {
    *  the commit is at hand. */
   arm(spec: Spec, entries = 1): void {
     this.hot = { spec, historyGen: this.gen(), entries: Math.max(1, entries) }
+    this.entry.arm()
   }
 
   /** `arm` with the entry count measured as the generation delta since
@@ -90,7 +226,7 @@ export class RetypeWindow<Spec> {
   }
 
   close(): void {
-    this.hot = null
+    this.reset()
   }
 
   /**
@@ -104,8 +240,14 @@ export class RetypeWindow<Spec> {
     const hot = this.hot
     if (hot === null) return 'closed'
     this.hot = null
-    if (this.gen() !== hot.historyGen) return 'stale'
-    for (let i = 0; i < hot.entries; i += 1) this.scene.scene_undo().free()
+    if (this.gen() !== hot.historyGen) {
+      this.entry.end()
+      return 'stale'
+    }
+    this.entry.reset()
+    this.ownWrite(() => {
+      for (let i = 0; i < hot.entries; i += 1) this.scene.scene_undo().free()
+    })
     return 'ok'
   }
 
@@ -125,9 +267,19 @@ export class RetypeWindow<Spec> {
     const hot = this.hot
     if (hot === null) return 'closed'
     if (this.gen() !== hot.historyGen) {
-      this.hot = null
+      // Over, but the tool puts the typed text back into the ended buffer (D41).
+      this.end()
       return 'stale'
     }
+    return this.ownWrite(() => this.applyOpen(hot, recommit, restore, next))
+  }
+
+  private applyOpen(
+    hot: { spec: Spec; historyGen: string; entries: number },
+    recommit: (spec: Spec) => boolean,
+    restore: (spec: Spec) => boolean,
+    next: (spec: Spec) => Spec,
+  ): RetypeOutcome {
     for (let i = 0; i < hot.entries; i += 1) this.scene.scene_undo().free()
     const genAfterUndo = this.genN()
     const depthAfterUndo = this.depth()
@@ -182,28 +334,6 @@ export class RetypeWindow<Spec> {
 
   private genN(): bigint {
     return this.scene.history_generation()
-  }
-}
-
-/** The toast every tool shows when `apply` answers 'stale'. */
-export function retypeStaleMessage(shape: string): string {
-  switch (shape) {
-    case 'line':
-      return t`Dimension entry ended — the model changed since the line was drawn`
-    case 'arc':
-      return t`Dimension entry ended — the model changed since the arc was drawn`
-    case 'circle':
-      return t`Dimension entry ended — the model changed since the circle was drawn`
-    case 'polygon':
-      return t`Dimension entry ended — the model changed since the polygon was drawn`
-    case 'rectangle':
-      return t`Dimension entry ended — the model changed since the rectangle was drawn`
-    case 'offset':
-      return t`Dimension entry ended — the model changed since the offset was drawn`
-    case 'push/pull':
-      return t`Dimension entry ended — the model changed since the push/pull was drawn`
-    default:
-      return t`Dimension entry ended — the model changed since the ${shape} was drawn`
   }
 }
 

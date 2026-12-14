@@ -57,6 +57,7 @@ import { InlineIcon } from './InlineIcon'
 import { containerFreezeCause, frozenCause, frozenReason, isLockableKind, isLocked, higherSince, isNewerOnly, newerNeedsMessage, newerPadlockTitle, newerSinceFor } from '../lock/lockModel'
 import type { LibraryLink } from '../library/libraryUpdates'
 import { LibraryMark } from './LibraryMark'
+import { pulseBusy } from '../api/busyState'
 import { linkedCountLabel, unlinkLabel, unlinkAllLabel, makeComponentLabel, selectAllCopiesLabel } from '../linkedCopyCopy'
 
 interface Props {
@@ -1904,11 +1905,19 @@ function Row({
     <div
       ref={rowRef}
       data-drop-target={dropTargetKey}
-      // While a plugin holds the document a drag cannot move anything: the
-      // row says why (the drag itself is gated in the drag handler).
+      // While a plugin holds the document a drag cannot move anything, and a
+      // row cannot be selected or entered: the row says why, and a click or
+      // double-click only pulses the busy notice (D16).
+      aria-disabled={busyReason !== undefined ? 'true' : undefined}
       title={busyReason}
-      onClick={(e) => onClick(e.shiftKey || e.ctrlKey || e.metaKey)}
-      onDoubleClick={onDoubleClick}
+      onClick={(e) => {
+        if (busyReason !== undefined) pulseBusy()
+        else onClick(e.shiftKey || e.ctrlKey || e.metaKey)
+      }}
+      onDoubleClick={() => {
+        if (busyReason !== undefined) pulseBusy()
+        else onDoubleClick?.()
+      }}
       onPointerDown={onRowPointerDown}
       onMouseEnter={() => setRowHovered(true)}
       onMouseLeave={() => setRowHovered(false)}

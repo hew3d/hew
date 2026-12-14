@@ -7,6 +7,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import { setPickRenderMode } from './pickPolicy'
 import type { Ray } from '../viewport/math'
 import { draftMock } from './draftMock'
+import { describeEndedWindow, draftHistoryScene } from '../test/endedWindowSuite'
 
 /** A ray straight down (−Z) through world (x, y) — hits a z=1 top face at (x, y, 1). */
 function rayThrough(x: number, y: number): Ray {
@@ -851,4 +852,29 @@ describe('LineTool — keys that must not change what was already good', () => {
     const call = (scene.draft_add_segment as ReturnType<typeof vi.fn>).mock.calls[0]
     expect(call[4]).toBeCloseTo(1.6764, 6)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table. A
+// chain is still being drawn while the window is open, so Line owns the whole
+// keyboard whatever its buffer holds (`capturesWhileDrawing`).
+describeEndedWindow({
+  name: 'Line',
+  message: 'Line already finished. Click to start again.',
+  retypeValue: '3',
+  bufferKey: 'm',
+  bufferText: '5m',
+  capturesWhileDrawing: true,
+  make: () => {
+    const h = draftHistoryScene(makeWasmScene())
+    const { tool, onCommit, onToast, onMeasurement } = makeTool(h.scene)
+    const clickAt = (x: number, y: number, px: number, py: number) => {
+      tool.onPointerMove(makeSnap({ x, y, z: 0 }), rayThrough(x, y))
+      tool.onPointerScreenMove(px, py)
+      tool.onPointerDown(makeSnap({ x, y, z: 0 }), rayThrough(x, y))
+    }
+    clickAt(0, 0, 100, 100)
+    clickAt(1, 0, 200, 100)
+    onMeasurement.mockClear()
+    return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => clickAt(5, 5, 400, 300) }
+  },
 })

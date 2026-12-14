@@ -13,6 +13,7 @@ import type { Ray } from '../viewport/math'
 import type { NodeRef } from '../panels/treeModel'
 import type { Snap } from './types'
 import type { DeformMode } from './deformMode'
+import { describeEndedWindow, shiftableHistory } from '../test/endedWindowSuite'
 
 const OBJECT = 5n
 const selection: NodeRef[] = [{ kind: 'object', id: OBJECT }]
@@ -792,4 +793,31 @@ describe('DeformTool — Bend to Path', () => {
     t.tool.onPointerDown(null, down(0.5, 0))
     expect(t.tool.statusHint()).toMatch(/solid/i)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Deform',
+  message: 'Deform already finished. Click to start again.',
+  retypeValue: '60',
+  bufferKey: 's',
+  bufferText: '6s',
+  make: () => {
+    const t = setup('twist')
+    const shift = shiftableHistory(t.scene)
+    grabTop(t)
+    typeText(t.tool, '30')
+    t.tool.onKey(key('Enter'))
+    t.onMeasurement.mockClear()
+    return {
+      tool: t.tool,
+      onMeasurement: t.onMeasurement,
+      onToast: t.onToast,
+      onCommit: t.onCommit,
+      foreignWrite: shift.foreignWrite,
+      abortedWrite: shift.abortedWrite,
+      undos: () => t.scene.scene_undo.mock.calls.length,
+      press: () => t.tool.onPointerDown(null, down(50, 50)), // empty space: starts no new stage
+    }
+  },
 })

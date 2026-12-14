@@ -21,13 +21,14 @@
 
 import * as THREE from 'three'
 import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { nodeKindToNumber, nodeRefFromJs, type NodeRef } from '../panels/treeModel'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
 import { makeFatSegments, disposeFatSegments, PREVIEW_LINE_STYLE } from '../viewport/fatLine'
-import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow } from './retypeWindow'
+import { t } from '@lingui/core/macro'
 import { buildSelectionPreview } from './transformSelection'
 import { clearPreview } from './transformPreview'
 import { editCurveBuffer, isCurveInputKey, parseArrayInput } from './curveInput'
@@ -38,12 +39,14 @@ import { worldBoundsForSelection } from '../panels/objectBounds'
 
 export type OnPathArrayCommit = (created: NodeRef[]) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** The count the ghosts show before one is typed. */
 const DEFAULT_COUNT = 5
 /** Ghosts drawn at most: a long array previews its first copies only. */
 const GHOST_CAP = 60
+/** The keys the open window's buffer takes once it holds text: the curve
+ *  grammar, plus the `X` and `*` that mean "times". */
+const isArrayBufferKey = (key: string): boolean => key === 'X' || key === '*' || isCurveInputKey(key)
 
 interface ArraySpec {
   path: PathTarget
@@ -68,6 +71,9 @@ export class PathArrayTool implements Tool {
   private note: string | null = null
   private missNotified = false
   private readonly retype: RetypeWindow<ArraySpec>
+  /** The text of the ended window's buffer, as last shown. Non-empty only in
+   *  the ended state (lost-actions D39). */
+  private _endedText = ''
   private ghosts: THREE.Group | null = null
   private pathLine: LineSegments2 | null = null
   private hoverLine: LineSegments2 | null = null
@@ -85,7 +91,7 @@ export class PathArrayTool implements Tool {
     private readonly onMeasurement: OnMeasurement = () => { /* no-op */ },
     private readonly instanceGroupGetter: ((id: bigint) => THREE.Group | null) | null = null,
   ) {
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isArrayBufferKey })
   }
 
   /** Replace the face-eligibility rule (the Viewport passes the shared
@@ -131,21 +137,71 @@ export class PathArrayTool implements Tool {
   }
 
   hasArmedGesture(): boolean {
-    return this.buffer !== '' || this.path !== null || this.retype.isOpen
+    return this.buffer !== '' || this.path !== null || this.retype.isOpen || this._endedText !== ''
   }
 
   capturesKey(key: string): boolean {
     if (key === ' ') return false // Space always resets to Select
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (this.buffer === '') {
       return (this.path !== null || this.retype.isOpen) && key >= '0' && key <= '9'
     }
     return key === 'Enter' || key === 'Backspace' || key === 'X' || key === '*' || isCurveInputKey(key)
   }
 
-  /** Quietly end the post-commit window (the host calls this before an
-   *  explicit undo, redo or delete). */
+  /** Quietly close the window and clear its entry (a pointer press, a tool
+   *  switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
     this.retype.close()
+    if (this.buffer !== '' || this._endedText !== '') {
+      this.buffer = ''
+      this._endedText = ''
+      this.onMeasurement('')
+    }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (!this.retype.isOpen) return
+    this.retype.end()
+    this._setBuffer('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (!this.retype.check()) return
+    this.buffer = ''
+    this._endedText = ''
+    this.onMeasurement('')
+  }
+
+  /** Key-time staleness (D37 a): a value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (!this.retype.check()) return
+    const carried = this.buffer
+    this.buffer = ''
+    this._carryIntoEnded(carried)
+  }
+
+  private _carryIntoEnded(typed: string): void {
+    let shown: string | null = null
+    for (const ch of typed) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurement('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Array along Path already finished. Click to start again.` }
+    this.onMeasurement(text, { blocked })
   }
 
   // --------------------------------------------------------------- pointer
@@ -170,6 +226,7 @@ export class PathArrayTool implements Tool {
   onPointerDown(_snap: Snap | null, ray: Ray): void {
     // Any pointer action ends the retype window and drops a half-typed value.
     this.retype.close()
+    this._endedText = ''
     this._setBuffer('')
     if (this.copyables().length === 0) {
       this.onToast('Select what to copy first.')
@@ -202,6 +259,7 @@ export class PathArrayTool implements Tool {
   // -------------------------------------------------------------- keyboard
 
   onKey(ev: KeyboardEvent): void {
+    this._checkRetype()
     if (ev.key === 'Escape') {
       if (this.buffer !== '') this._setBuffer('')
       else this.cancel()
@@ -216,6 +274,11 @@ export class PathArrayTool implements Tool {
       this._enter()
       return
     }
+    // Ended window: typed keys show blocked, Enter does nothing (D39).
+    if (this.retype.status() === 'ended') {
+      if (this.retype.endedCaptures(ev.key)) this._showEnded(this.retype.endedKey(ev.key))
+      return
+    }
     if (!this.capturesKey(ev.key)) return
     this._setBuffer(editCurveBuffer(this.buffer, ev.key))
   }
@@ -227,7 +290,7 @@ export class PathArrayTool implements Tool {
 
   private _setAlign(on: boolean): void {
     if (this.retype.isOpen) {
-      this._retype({ align: on })
+      this._retype({ align: on }, this.buffer)
       return
     }
     this.align = on
@@ -237,6 +300,7 @@ export class PathArrayTool implements Tool {
   /** Apply the typed token: a ramp is stored, a count commits. */
   private _enter(): void {
     if (this.buffer === '') return
+    const typedText = this.buffer
     const token = parseArrayInput(this.buffer, 'm')
     this._setBuffer('')
     if ('error' in token) {
@@ -244,7 +308,7 @@ export class PathArrayTool implements Tool {
       return
     }
     if (token.kind === 'ramp') {
-      if (this.retype.isOpen) this._retype({ from: token.from, to: token.to })
+      if (this.retype.isOpen) this._retype({ from: token.from, to: token.to }, typedText)
       else {
         this.from = token.from
         this.to = token.to
@@ -262,7 +326,7 @@ export class PathArrayTool implements Tool {
       return
     }
     if (this.retype.isOpen) {
-      this._retype({ count: token.n })
+      this._retype({ count: token.n }, typedText)
       return
     }
     this.count = token.n
@@ -278,15 +342,18 @@ export class PathArrayTool implements Tool {
   private _commit(): void {
     if (this.path === null) return
     const spec: ArraySpec = { path: this.path, count: this.count, from: this.from, to: this.to, align: this.align }
-    const genBefore = this.wasmScene.history_generation()
-    if (!this._invoke(spec)) return
-    this._clearGhosts()
-    this.retype.armFrom(spec, genBefore)
+    // The commit refreshes the document: that is not another write (D36).
+    this.retype.ownWrite(() => {
+      const genBefore = this.wasmScene.history_generation()
+      if (!this._invoke(spec)) return
+      this._clearGhosts()
+      this.retype.armFrom(spec, genBefore)
+    })
   }
 
   /** Re-commit with some values changed: one undo step either way, and a
    *  refused size leaves the array that was there. */
-  private _retype(change: Partial<Omit<ArraySpec, 'path'>>): void {
+  private _retype(change: Partial<Omit<ArraySpec, 'path'>>, typedText: string): void {
     const old = this.retype.spec
     if (old === null) return
     const next: ArraySpec = { ...old, ...change }
@@ -295,7 +362,11 @@ export class PathArrayTool implements Tool {
       (s) => this._invoke(s),
       () => next,
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('array'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      this._setBuffer('')
+      this._carryIntoEnded(typedText)
+    }
   }
 
   /** One `array_along_path` call; true when the kernel accepted it. */
@@ -469,6 +540,7 @@ export class PathArrayTool implements Tool {
 
   cancel(): void {
     this.retype.close()
+    this._endedText = ''
     this.path = null
     this.problem = null
     this.note = null

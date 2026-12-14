@@ -47,6 +47,8 @@ const mockScene = {
   // (The full health_report_json is the panel's, read only while its window is open.)
   health_summary_json: () =>
     '{"counts":{"objects":0,"solids":0,"flat_sheets":0,"bent_sheets":0,"cappable":0,"holes":0,"mixed":0,"non_manifold":0},"open":[]}',
+  // No running command holds the document (the real Scene always has busy()).
+  busy: () => false,
   can_scene_undo: () => false,
   can_scene_redo: () => false,
   // Lane C (docs/design/v1.1-cycle.md): this mock is not a real, stateful

@@ -1788,7 +1788,7 @@ describe('the plugin host, at the edges of a command', () => {
       expect((await reply).error?.data?.refusal).toBe('plugin_command_cancelled')
       // Something else holds the document now.
       h.scene.compounds.push({ kernel: 999n, forward: 999 })
-      setBusy({ plugin: 'someone.else', label: null, startedAt: 0, cancel: () => {} })
+      setBusy({ plugin: 'someone.else', pluginName: null, label: null, startedAt: 0, cancel: () => {} })
       read.open(new TextEncoder().encode(ID).buffer as ArrayBuffer)
       await flush(60)
       expect(h.host.states()[ID]).toBe('activating')
@@ -2893,7 +2893,7 @@ describe('the plugin host, an event while a realm unloads for idleness', () => {
   /** Another command takes the document, and gives it back. */
   const holdDocument = (): void => {
     h.scene.compounds.push({ kernel: 1n, forward: 999 })
-    setBusy({ plugin: 'someone.else', label: null, startedAt: 0, cancel: () => {} })
+    setBusy({ plugin: 'someone.else', pluginName: null, label: null, startedAt: 0, cancel: () => {} })
   }
   const freeDocument = (): void => {
     h.scene.compounds.splice(0)
@@ -3153,7 +3153,7 @@ describe('the plugin host, an event after an idle-unloaded realm has gone, while
     await call(h, `${ID}.greet`)
     await flush(20)
     h.scene.compounds.push({ kernel: 1n, forward: 999 })
-    setBusy({ plugin: 'someone.else', label: null, startedAt: 0, cancel: () => {} })
+    setBusy({ plugin: 'someone.else', pluginName: null, label: null, startedAt: 0, cancel: () => {} })
     await until(() => expect(sent(h, 0, 'unload')).toEqual([{ t: 'unload', reason: 'idle' }]))
     await until(() => expect(h.realms[0].channel.remove).toHaveBeenCalled())
     await flush(20)
@@ -9349,7 +9349,7 @@ describe('the plugin host, the byte channel (CB-SURFACE-CONTRACT.md 8, C33 to C3
    *  a forward waits in the host until it is let go. */
   function holdDocument(): () => Promise<void> {
     const token = h.scene.compound_begin(0, 999n)
-    setBusy({ plugin: 'someone.else', label: null, startedAt: 0, cancel: () => {} })
+    setBusy({ plugin: 'someone.else', pluginName: null, label: null, startedAt: 0, cancel: () => {} })
     return async () => {
       h.scene.compound_end(token as bigint)
       setBusy(null)
@@ -11793,4 +11793,64 @@ describe("a blocked plugin's surfaces show the list's reason (I46)", () => {
     await h.host.sync()
     await kit().settle()
   }
+})
+
+// Lost actions D6/D7: the busy store carries the plugin's display name for
+// the notice and the reason text, never its id.
+describe('the busy store names the plugin of a forward the host owns', () => {
+  let h: Harness
+  beforeEach((ctx) => {
+    requiresPreview(ctx, 'plugins')
+    setBusy(null)
+  })
+  afterEach(() => h?.host.dispose())
+
+  async function busyDuringTag(over: Partial<Record<string, unknown>>, files: Record<string, string> = {}) {
+    // The handler holds the document until the test has looked at the store.
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    h = harness({
+      list: [{ kind: 'installed', installed: installed(), manifest: manifest(over), previous_version: null }],
+      main: (hew) =>
+        hew.commands.handle('tag', async () => {
+          await gate
+          return { done: true }
+        }),
+      readFile: async (id, path) => {
+        if (!path.startsWith('locales/')) return new TextEncoder().encode(id).buffer as ArrayBuffer
+        const text = files[path.slice('locales/'.length)]
+        if (text === undefined) throw new PluginError('io', `no such file: ${path}`)
+        return new TextEncoder().encode(text).buffer as ArrayBuffer
+      },
+    })
+    await h.host.sync()
+    await new Promise((r) => setTimeout(r, 5))
+    await flush(60)
+    const reply = call(h, `${ID}.tag`)
+    await vi.waitFor(() => expect(getBusy()).not.toBeNull())
+    const busy = getBusy()
+    release()
+    await reply
+    expect(getBusy()).toBeNull()
+    return busy
+  }
+
+  it("holds the manifest's name", async () => {
+    const busy = await busyDuringTag({})
+    expect(busy).toMatchObject({ plugin: ID, pluginName: 'Hello' })
+  })
+
+  it('holds a { $t } name as the catalog spells it', async () => {
+    const busy = await busyDuringTag(
+      { name: { $t: 'name' }, locales: { default: 'en', catalogs: 'locales' } },
+      { 'en.json': JSON.stringify({ name: 'Part Labels' }) },
+    )
+    expect(busy?.pluginName).toBe('Part Labels')
+  })
+
+  it('holds null, not the id, when the plugin has no name to show', async () => {
+    const busy = await busyDuringTag({ name: { $t: 'name' }, locales: { default: 'en', catalogs: 'locales' } })
+    expect(busy).not.toBeNull()
+    expect(busy?.pluginName).toBeNull()
+  })
 })

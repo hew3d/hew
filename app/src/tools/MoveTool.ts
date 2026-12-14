@@ -88,7 +88,7 @@
 import { formatNumber } from '../i18n/format'
 import { plural, t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { ClickAcquire, Tool, Snap, EditContext, SnapConstraint } from './types'
+import type { ClickAcquire, Tool, Snap, EditContext, SnapConstraint, OnMeasurement } from './types'
 import { editContextEq } from './types'
 import { allFree, isDraftRef, planeOfCtx } from './planeUnits'
 import { worldFacePlane } from './faceDraw'
@@ -117,7 +117,7 @@ import {
   type ArraySpec,
 } from './moveInput'
 import { isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, EndedEntry, isTypedEntryKey } from './retypeWindow'
 import { buildGuidePreview, withGuidePreviews } from './guidePreview'
 import { GuideTarget, type OnGuideCommit } from './guideTarget'
 import type { NodeRef } from '../panels/treeModel'
@@ -134,7 +134,6 @@ import { DashedLink } from './dashedLink'
  *  carried (the moved ones, or their copies); both become the selection. */
 export type OnMoveCommit = (nodes: NodeRef[], guides: readonly bigint[]) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 export type { OnCopyModeChange } from './copyMode'
 
 /** Axis guide colours matching the world axis convention */
@@ -176,6 +175,11 @@ type Stage =
 type ArrayLanding = { nodes: NodeRef[]; guides: bigint[] } | { guide: bigint }
 
 type RetypeSpec = { nodes: NodeRef[]; guide: bigint | null; guides: bigint[]; vector: [number, number, number]; copyState: CopyState; linked: boolean }
+
+/** The keys the open window takes, which the ended one takes too (Q1). */
+const isArrayToken = (k: string): boolean => k === 'x' || k === 'X' || k === '*' || k === '/'
+const isArrayOpener = (k: string): boolean => isTypedEntryKey(k) || isArrayToken(k)
+const isArrayBufferKey = (k: string): boolean => isArrayOpener(k) || k === ','
 
 /** A node copy's kernel result: the node copies and the carried guides'. */
 type CopyResult = { nodes: NodeRef[]; guides: bigint[] }
@@ -316,6 +320,13 @@ export class MoveTool implements Tool {
    *  next pointer action, Escape, tool switch, or other document mutation
    *  (see `RetypeSpec` and retypeWindow.ts). */
   private readonly retype: RetypeWindow<RetypeSpec>
+  /** The ended state of the array window (a copy arms both windows; when they
+   *  end, this is the one that shows and takes keys). */
+  private readonly endedArray = new EndedEntry({ opener: isArrayOpener, buffer: isArrayBufferKey })
+  /** True when the window that ended was the array window (D35). */
+  private endedAsArray = false
+  /** The text of the ended buffer, as last shown. */
+  private _endedText = ''
 
   /** THREE.js LineSegments for the axis guide drawn in the preview group */
   private guideLine: THREE.LineSegments | null = null
@@ -430,7 +441,7 @@ export class MoveTool implements Tool {
     this.onCommit = onCommit
     this.onToast = onToast
     this.onMeasurementCb = onMeasurement
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: (k) => isArrayToken(k) || isLengthInputKey(k) })
     this.instanceGroupGetter = instanceGroupGetter
     this.onCopyModeChange = onCopyModeChange
     this.onArrayCommit = onArrayCommit ?? onCommit
@@ -559,6 +570,8 @@ export class MoveTool implements Tool {
    */
   capturesKey(key: string): boolean {
     if (this.stage.kind === 'base') return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this._endedCaptures(key)
     // After a refused click (a locked thing) digits belong to nobody: they
     // are ignored rather than jumping the view.
     if (this.refusedClick && ((key >= '0' && key <= '9') || key === '-' || key === '.')) return true
@@ -579,18 +592,100 @@ export class MoveTool implements Tool {
   /** Armed for Escape's purposes while a gesture is live, the array window
    *  is open, or a post-commit value is being typed. */
   hasArmedGesture(): boolean {
-    return this.stage.kind === 'base' || this.arrayHot !== null || this.typed !== ''
+    return this.stage.kind === 'base' || this.arrayHot !== null || this.typed !== '' || this._endedText !== ''
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`), alongside
-   *  `disarmArray`. */
+  /** Quietly close the retype window and clear its entry (a pointer press, a
+   *  tool switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
-    this.retype.close()
-    if (this.stage.kind === 'idle' && this.typed !== '') {
+    this._closeRetype()
+    if (this.stage.kind === 'idle' && (this.typed !== '' || this._endedText !== '')) {
       this.typed = ''
+      this._endedText = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** Close both windows and drop the ended state: none (D35). */
+  private _closeRetype(): void {
+    this.retype.close()
+    this.endedArray.reset()
+    this.endedAsArray = false
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.isOpen) return
+    this.retype.end()
+    this._noteEnded()
+    this.typed = ''
+    this.arrayTyped = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    this._noteEnded()
+    this.typed = ''
+    this.arrayTyped = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    const carried = this.typed || this.arrayTyped
+    this.typed = ''
+    this.arrayTyped = ''
+    this._noteEnded()
+    this._carryIntoEnded(carried)
+  }
+
+  /** The window just ended: a hot array becomes the array window's ended
+   *  state, which shows the array sentence (D35, D41). */
+  private _noteEnded(): void {
+    if (this.arrayHot !== null) {
+      this.arrayHot = null
+      this.endedArray.arm()
+      this.endedArray.end()
+      this.endedAsArray = true
+    } else {
+      this.endedAsArray = false
+    }
+  }
+
+  private _endedCaptures(key: string): boolean {
+    return this.endedAsArray ? this.endedArray.endedCaptures(key) : this.retype.endedCaptures(key)
+  }
+
+  private _endedKey(key: string): string | null {
+    return this.endedAsArray ? this.endedArray.endedKey(key) : this.retype.endedKey(key)
+  }
+
+  private _carryIntoEnded(typed: string): void {
+    let shown: string | null = null
+    for (const ch of typed) shown = this._endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const reason = this.endedAsArray
+      ? t`The copies are already placed. Click to start again.`
+      : t`Move already finished. Click to start again.`
+    const shown = /[xX*]/.test(text) || this.endedAsArray ? text.replace(/[xX]/g, '×').replace(',', ', ') : typedLengthReadout(text)
+    this.onMeasurementCb(shown, { blocked: { code: 'RetypeEnded', reason } })
   }
 
 
@@ -603,8 +698,9 @@ export class MoveTool implements Tool {
    * simply no longer exists.
    */
   disarmArray(): void {
-    // An explicit document command ends the retype window too — same reason.
-    this.retype.close()
+    // An explicit document command ends the window: the array window becomes
+    // the ended array state, so typed keys after it show blocked (D38).
+    this.endRetype()
     if (this.arrayHot === null && this.arrayTyped === '') return
     this.arrayHot = null
     this.arrayTyped = ''
@@ -694,9 +790,10 @@ export class MoveTool implements Tool {
     // Any pointer action ends the retype window — the next move begins —
     // and a half-typed post-commit value must not leak into the next
     // gesture's own length buffer.
-    this.retype.close()
-    if (this.stage.kind === 'idle' && this.typed !== '') {
+    this._closeRetype()
+    if (this.stage.kind === 'idle' && (this.typed !== '' || this._endedText !== '')) {
       this.typed = ''
+      this._endedText = ''
       this.onMeasurementCb('')
     }
     if (snap === null) return
@@ -828,6 +925,12 @@ export class MoveTool implements Tool {
     // retype window (a distance after any commit) share one buffer — see
     // `RetypeSpec`. Enter routes by what the buffer parses as.
     if (this.stage.kind === 'idle') {
+      // Ended window: typed keys show blocked, Enter does nothing (D39).
+      this._checkRetype()
+      if (this.retype.status() === 'ended') {
+        if (this._endedCaptures(ev.key)) this._showEnded(this._endedKey(ev.key))
+        return
+      }
       if (this.arrayHot === null && !this.retype.isOpen) return
       if (ev.key === 'Enter') {
         const buf = this.typed
@@ -845,7 +948,7 @@ export class MoveTool implements Tool {
           return
         }
         const meters = parseLengthToMeters(buf)
-        if (meters !== null && this.retype.isOpen) this._retypeDistance(meters)
+        if (meters !== null && this.retype.isOpen) this._retypeDistance(meters, buf)
         return
       }
       if (this._arrowsAreGridKeys(ev.key)) {
@@ -934,7 +1037,8 @@ export class MoveTool implements Tool {
   /** Commit the move via translationAffine, then reset to idle. */
   private _commitAndReset(nodes: NodeRef[], guide: bigint | null, guides: bigint[], tx: number, ty: number, tz: number): void {
     this._resetToIdle()
-    this._commit(nodes, guide, guides, tx, ty, tz)
+    // The commit refreshes the document: that is not another write (D36).
+    this.retype.ownWrite(() => this._commit(nodes, guide, guides, tx, ty, tz))
   }
 
   /**
@@ -982,7 +1086,8 @@ export class MoveTool implements Tool {
   }
 
   private _resetToIdle(): void {
-    this.retype.close()
+    this._closeRetype()
+    this._endedText = ''
     this.stage = { kind: 'idle' }
     this.lockAxis = null
     this.shiftAxisLock = false
@@ -1148,7 +1253,7 @@ export class MoveTool implements Tool {
    * negative value flips it) through the shared window: undo the commit,
    * re-commit under the copy toggle it was made with, roll back on refusal.
    */
-  private _retypeDistance(d: number): void {
+  private _retypeDistance(d: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
     const [vx, vy, vz] = spec.vector
@@ -1162,8 +1267,11 @@ export class MoveTool implements Tool {
       (hot) => (arrayed ? this._relayArray(hot, hot.vector) : this._commitHot(hot, hot.vector)),
       (hot) => ({ ...hot, vector: v }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('move'))
-    else if (outcome === 'failed') this._restampArrayWindow()
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      this._noteEnded()
+      this._carryIntoEnded(typedText)
+    } else if (outcome === 'failed') this._restampArrayWindow()
   }
 
   /** After a refused retype whose window survived (the document was put
@@ -1473,7 +1581,13 @@ export class MoveTool implements Tool {
    * The gesture stays hot afterwards so a different count can be re-entered.
    */
   private _resolveArray(override?: ArraySpec, axis2?: 0 | 1 | 2 | null): void {
+    // The resolve refreshes the document: that is not another write (D36).
+    this.retype.ownWrite(() => this._resolveArrayOwn(override, axis2))
+  }
+
+  private _resolveArrayOwn(override?: ArraySpec, axis2?: 0 | 1 | 2 | null): void {
     const current = this.arrayHot
+    const typedText = this.arrayTyped
     const spec = override ?? parseArraySpec(this.arrayTyped)
     this.arrayTyped = ''
     this.onMeasurementCb('')
@@ -1512,8 +1626,10 @@ export class MoveTool implements Tool {
     // tag visibility) don't move it, so decluttering the scene mid-gesture
     // keeps the window open.
     if (this.wasmScene.history_generation().toString() !== current.historyGen) {
-      this.arrayHot = null
-      this.onToast(t`Array entry ended — the model changed since the copy`)
+      // Found too late: the window is over and the text goes back (D41).
+      this.retype.end()
+      this._noteEnded()
+      this._carryIntoEnded(typedText)
       return
     }
 

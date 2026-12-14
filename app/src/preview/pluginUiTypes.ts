@@ -120,6 +120,9 @@ export interface ItemView {
   icon: string | null
   enabled: boolean
   title: string | null
+  /** Why no item can run while a plugin command holds the document; shown
+   *  in place of `title`. Absent when the document is free. */
+  blockedReason?: string
 }
 
 export type MenuNodeView = ItemView | { kind: 'separator' } | { kind: 'submenu'; label: string; items: MenuNodeView[] }
@@ -173,7 +176,7 @@ export interface PluginUi {
   revision(): number
   /** `locale` is Hew's language: it keys the caller's cache and no text
    *  is picked by it (each plugin has its own language, D35). */
-  view(input: { app: WhenAppState; locale?: string; theme: 'light' | 'dark' }): ContributionsView
+  view(input: { app: WhenAppState; locale?: string; theme: 'light' | 'dark'; busyReason?: string }): ContributionsView
   /** Runs the item the person clicked. Call it only for a real click. */
   run(itemId: string, app: WhenAppState): Promise<ActionOutcome>
   /** `key` is a `ToolbarView.key`. */
@@ -194,7 +197,7 @@ export interface NativeMenuPushStart {
   platform: { isTauri: boolean; isMac: boolean }
   ui: PluginUi
   /** The window state the view is made from, read at each push. */
-  input(): { app: WhenAppState; locale?: string; theme: 'light' | 'dark' }
+  input(): { app: WhenAppState; locale?: string; theme: 'light' | 'dark'; busyReason?: string }
   /** Calls `fn` each time this window gains focus; returns how to stop. */
   onFocus(fn: () => void): () => void
   /** The shell's `invoke`. What `spec` holds is the push's own affair. */

@@ -100,6 +100,8 @@ import { worldBoundsForSelection } from './objectBounds'
 import { kernelErrorMessage, parseKernelErrorCode } from '../kernelErrors'
 import type { IsolationTarget } from '../viewport/isolation'
 import { isComposingKey } from '../input/keyboard'
+import { getBusy, pulseBusy } from '../api/busyState'
+import { useBusyReason } from './busyReason'
 
 interface Props {
   scene: WasmScene
@@ -304,6 +306,16 @@ export function ModelHealthPanel({
   const [mendPreview, setMendPreview] = useState<MendPreview | null>(null)
   /** Which batch button is running (disables the rest). */
   const [busy, setBusy] = useState<string | null>(null)
+  /** The plugin reason while a plugin command holds the document (D10). */
+  const holdReason = useBusyReason()
+  const held = holdReason !== undefined
+  /** A repair or batch does not start while a plugin command holds the
+   *  document; the attempt pulses the notice instead (D21). */
+  const refuseIfHeld = (): boolean => {
+    if (getBusy() === null) return false
+    pulseBusy()
+    return true
+  }
   /** Per-row warning lines from the last batch's refusals. */
   const [warnings, setWarnings] = useState<Map<bigint, string>>(new Map())
   /** The Thicken… dialog's rows while it is open. */
@@ -415,6 +427,11 @@ export function ModelHealthPanel({
   }
 
   const selectRow = (row: HealthRow): void => {
+    // A held row selects nothing: it answers with the busy notice (D16).
+    if (holdReason !== undefined) {
+      pulseBusy()
+      return
+    }
     // A typed merge distance belongs to the object it was typed for.
     if (currentRow !== row) {
       setDistanceText(null)
@@ -444,6 +461,7 @@ export function ModelHealthPanel({
   /** Run a kernel repair; a refusal toasts its plain-language copy and leaves
    *  the row alone. Returns the call's result, or null when refused. */
   const repair = <T,>(call: () => T): { value: T } | null => {
+    if (refuseIfHeld()) return null
     try {
       const value = call()
       onGeometryChanged()
@@ -473,11 +491,17 @@ export function ModelHealthPanel({
     // A split shape's undo label counts shapes, not pieces.
     const label = kind === 'repair' ? () => UNDO_LABEL.rejoin(1) : (n: number) => batchLabel(kind, n)
     if (ops.length === 0 || busy !== null) return
+    if (refuseIfHeld()) return
     setBusy(busyKey)
     setWarnings(new Map())
     setPreview(null)
     // Let the busy state paint before the synchronous run.
     setTimeout(() => {
+      // A plugin command that took the document after the click: nothing runs.
+      if (getBusy() !== null) {
+        setBusy(null)
+        return
+      }
       try {
         const result = runBatch(scene, label, ops, options)
         setWarnings(new Map(result.failed.map((f) => [f.object, failureLine(kind, f.explanation)])))
@@ -539,11 +563,17 @@ export function ModelHealthPanel({
   /** Run Mend on `ops` as one undo step behind the busy card. */
   const executeMend = (opsOf: BatchOp[] | (() => BatchOp[]), busyKey: string): void => {
     if ((Array.isArray(opsOf) && opsOf.length === 0) || busy !== null) return
+    if (refuseIfHeld()) return
     setBusy(busyKey)
     setWarnings(new Map())
     setPreview(null)
     setMendPreview(null)
     const work = (): void => {
+      // A plugin command that took the document after the click: nothing runs.
+      if (getBusy() !== null) {
+        setBusy(null)
+        return
+      }
       try {
         // Mend all reads every census here, behind the busy card, not while rendering.
         const ops = Array.isArray(opsOf) ? opsOf : opsOf()
@@ -645,6 +675,8 @@ export function ModelHealthPanel({
         tabIndex={0}
         data-health-row={row.object.toString()}
         aria-pressed={selected}
+        aria-disabled={held ? 'true' : undefined}
+        title={holdReason}
         onClick={() => selectRow(row)}
         onKeyDown={(e) => onRowKeyDown(e, row)}
         style={{
@@ -673,7 +705,7 @@ export function ModelHealthPanel({
         {selected && (
           <span style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }} data-health-actions>
             {canCloseRow(row) && (
-              <button type="button" title={TOOLTIP.close(rowPlacements(row))} style={ACTION_BUTTON_STYLE} {...previewProps([row])} onClick={(e) => { e.stopPropagation(); closeRow(row, null) }}>
+              <button type="button" title={holdReason ?? TOOLTIP.close(rowPlacements(row))} disabled={held} style={ACTION_BUTTON_STYLE} {...previewProps([row])} onClick={(e) => { e.stopPropagation(); closeRow(row, null) }}>
                 {ACTION.close}
               </button>
             )}
@@ -681,9 +713,9 @@ export function ModelHealthPanel({
               <button
                 type="button"
                 data-health-mend
-                title={TOOLTIP.mend(rowPlacements(row))}
+                title={holdReason ?? TOOLTIP.mend(rowPlacements(row))}
                 style={ACTION_BUTTON_STYLE}
-                disabled={busy !== null || mendChoiceNow.error !== null || mendLine === null || censusError !== null || distanceText !== distanceSettled}
+                disabled={held || busy !== null || mendChoiceNow.error !== null || mendLine === null || censusError !== null || distanceText !== distanceSettled}
                 {...mendPreviewProps([row], mendChoiceNow.plan)}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -696,9 +728,9 @@ export function ModelHealthPanel({
             {classifyRow(row, inSplit(row)) === 'flatPanels' && (
               <button
                 type="button"
-                title={TOOLTIP.addThickness}
+                title={holdReason ?? TOOLTIP.addThickness}
                 style={ACTION_BUTTON_STYLE}
-                disabled={busy !== null}
+                disabled={held || busy !== null}
                 onClick={(e) => { e.stopPropagation(); setThickenRows([row]) }}
               >
                 {ACTION.addThickness}
@@ -707,8 +739,9 @@ export function ModelHealthPanel({
             {thisRimClosable && (
               <button
                 type="button"
-                title={TOOLTIP.closeThis(rowPlacements(row))}
+                title={holdReason ?? TOOLTIP.closeThis(rowPlacements(row))}
                 style={ACTION_BUTTON_STYLE}
+                disabled={held}
                 {...previewProps([row], [currentRim])}
                 onClick={(e) => { e.stopPropagation(); closeRow(row, [currentRim]) }}
               >
@@ -719,9 +752,9 @@ export function ModelHealthPanel({
               <button
                 type="button"
                 data-health-remove-degenerate
-                title={TOOLTIP.removeDegenerate(rowPlacements(row))}
+                title={holdReason ?? TOOLTIP.removeDegenerate(rowPlacements(row))}
                 style={ACTION_BUTTON_STYLE}
-                disabled={busy !== null}
+                disabled={held || busy !== null}
                 onClick={(e) => { e.stopPropagation(); execute('degenerate', [removeDegenerateOp(row)], `degenerate:${row.object}`) }}
               >
                 {ACTION.removeDegenerate}
@@ -730,8 +763,9 @@ export function ModelHealthPanel({
             {!solidRow && (
               <button
                 type="button"
-                title={row.accepted ? TOOLTIP.unkeep(rowPlacements(row)) : TOOLTIP.keep(rowPlacements(row))}
+                title={holdReason ?? (row.accepted ? TOOLTIP.unkeep(rowPlacements(row)) : TOOLTIP.keep(rowPlacements(row)))}
                 style={ACTION_BUTTON_STYLE}
+                disabled={held}
                 onClick={(e) => { e.stopPropagation(); markRow(row, !row.accepted) }}
               >
                 {row.accepted ? ACTION.unkeep : ACTION.keep}
@@ -858,10 +892,10 @@ export function ModelHealthPanel({
     <button
       {...extra}
       type="button"
-      title={title}
+      title={holdReason ?? title}
       data-health-batch={busyKey}
       style={ACTION_BUTTON_STYLE}
-      disabled={busy !== null || extra.disabled === true}
+      disabled={held || busy !== null || extra.disabled === true}
       onClick={onClick}
     >
       {busy === busyKey ? PANEL.working : label}
@@ -1129,7 +1163,13 @@ export function ModelHealthPanel({
           style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-secondary, #ccc)' }}
         >
           <span>{LOOK_ALIKE.notice(lookAlikeCount)}</span>
-          <button type="button" style={ACTION_BUTTON_STYLE} title={LOOK_ALIKE.actionTitle} onClick={onLinkLookAlikes}>
+          <button
+            type="button"
+            style={ACTION_BUTTON_STYLE}
+            title={holdReason ?? LOOK_ALIKE.actionTitle}
+            disabled={held}
+            onClick={onLinkLookAlikes}
+          >
             {LOOK_ALIKE.action}
           </button>
         </div>
@@ -1137,6 +1177,7 @@ export function ModelHealthPanel({
       {thickenRows !== null && (
         <ThickenDialog
           count={thickenRows.length}
+          busyReason={holdReason}
           onCancel={() => setThickenRows(null)}
           onConfirm={(distance, centered) => {
             const rows = thickenRows

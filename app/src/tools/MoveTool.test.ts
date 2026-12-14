@@ -30,6 +30,7 @@ import { ctxGround, ctxOfPlane, draftRef } from './planeUnits'
 import { applyAffineToPoint } from './transformMath'
 import { SiblingPreviewMirror } from '../viewport/siblingPreview'
 import { isSessionGhost } from './transformPreview'
+import { describeEndedWindow, describeEndedArrayWindow, shiftableHistory, type EndedArrayFixture } from '../test/endedWindowSuite'
 
 // The tool tests below were written when every copy was independent; with
 // "Copies are linked" off the primary copy is that same independent copy.
@@ -876,7 +877,7 @@ describe('MoveTool — ×N / /N array copy', () => {
     expect(t.scene.scene_undo).toHaveBeenCalledTimes(2)
   })
 
-  it('refuses the refinement when the HISTORY moved even though the content hash did not (net-zero edit pair)', () => {
+  it('ends the window when the HISTORY moved even though the content hash did not (net-zero edit pair)', () => {
     // The adversarial-review reproduction: a tag added then removed leaves
     // state_hash identical while pushing two real undo actions. A hash
     // guard passes here — and its undo would silently eat the tag edit,
@@ -890,13 +891,16 @@ describe('MoveTool — ×N / /N array copy', () => {
 
     expect(t.scene.scene_undo).not.toHaveBeenCalled()
     expect(t.scene.duplicate_selection_array).toHaveBeenCalledTimes(1)
-    // Closing the window is announced, not a silent no-op Enter.
-    expect(t.onToast).toHaveBeenCalledWith(
-      expect.stringContaining('the model changed'),
-    )
-    // The window is over: further array input is inert.
+    // The window ended (lost-actions D35, D41): no toast; the typed x3 sits
+    // red in the box with the array sentence, and Enter changed nothing.
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[0]).toBe('×3')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({ code: 'RetypeEnded', reason: 'The copies are already placed. Click to start again.' })
+    // The window is over: no further array input is applied.
     typeKeys(t.tool, 'x3')
     expect(t.tool.capturingInput()).toBe(false)
+    t.tool.onKey(makeKeyEvent('Enter'))
+    expect(t.scene.duplicate_selection_array).toHaveBeenCalledTimes(1)
   })
 
   it('survives view-state changes that move the hash but not the history (hide/eye toggles)', () => {
@@ -1275,7 +1279,7 @@ describe('MoveTool — retype the distance after the commit', () => {
     expect(dupCalls[2][3]).toBe(3)
   })
 
-  it('Escape closes the window; a stale generation is reported', () => {
+  it('Escape closes the window; a stale generation ends it, shown red', () => {
     const t = makeTool()
     beginGestureLockedX(t.tool)
     typeKeys(t.tool, '2')
@@ -1291,7 +1295,13 @@ describe('MoveTool — retype the distance after the commit', () => {
     typeKeys(t.tool, '4')
     t.tool.onKey(makeKeyEvent('Enter'))
     expect(t.scene.scene_undo).not.toHaveBeenCalled()
-    expect(t.onToast).toHaveBeenCalledWith(expect.stringContaining('move'))
+    // The window ended (lost-actions D35): no toast, the 4 sits red in the box.
+    expect(t.onToast).not.toHaveBeenCalled()
+    expect(t.onMeasurement.mock.calls.at(-1)?.[0]).toContain('4')
+    expect(t.onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({
+      code: 'RetypeEnded',
+      reason: 'Move already finished. Click to start again.',
+    })
   })
 })
 
@@ -1567,7 +1577,7 @@ describe('MoveTool — array history edge cases', () => {
     typeKeys(t.tool, '4'); t.tool.onKey(makeKeyEvent('Enter')) // relay refused
     t.onToast.mockClear()
     typeKeys(t.tool, '5x'); t.tool.onKey(makeKeyEvent('Enter'))
-    expect(t.onToast).not.toHaveBeenCalledWith(expect.stringContaining('Array entry ended'), undefined)
+    expect(t.onToast).not.toHaveBeenCalled()
     expect(t.scene.duplicate_selection_array.mock.calls.at(-1)![3]).toBe(5)
   })
 
@@ -2290,4 +2300,44 @@ describe('MoveTool — keys after the commit', () => {
     t.tool.onKey(makeKeyEvent('Enter'))
     expect(t.scene.transform_selection).toHaveBeenCalledTimes(2)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared tables: the
+// plain distance window, and the array window a copy arms.
+function moveEndedFixture(copy: boolean): EndedArrayFixture {
+  const t = makeTool()
+  const shift = shiftableHistory(t.scene)
+  if (copy) t.tool.onKey(makeKeyEvent('Alt'))
+  beginGestureLockedX(t.tool)
+  typeKeys(t.tool, '2')
+  t.tool.onKey(makeKeyEvent('Enter'))
+  t.onMeasurement.mockClear()
+  return {
+    tool: t.tool,
+    onMeasurement: t.onMeasurement,
+    onToast: t.onToast,
+    onCommit: t.onCommit,
+    onArrayCommit: t.onArrayCommit,
+    foreignWrite: shift.foreignWrite,
+    abortedWrite: shift.abortedWrite,
+    undos: () => t.scene.scene_undo.mock.calls.length,
+    copies: () => t.scene.duplicate_selection_array.mock.calls.length,
+    press: () => t.tool.onPointerDown(makeSnap(0, 0, 0), rayThrough(0, 0)),
+  }
+}
+
+describeEndedWindow({
+  name: 'Move',
+  message: 'Move already finished. Click to start again.',
+  retypeValue: '3',
+  bufferKey: 'm',
+  bufferText: '5m',
+  make: () => moveEndedFixture(false),
+})
+
+describeEndedArrayWindow({
+  name: 'Move',
+  message: 'The copies are already placed. Click to start again.',
+  comma: true,
+  make: () => moveEndedFixture(true),
 })

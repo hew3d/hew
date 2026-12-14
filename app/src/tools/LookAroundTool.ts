@@ -22,7 +22,7 @@
  */
 
 import { t } from '@lingui/core/macro'
-import type { Tool, Snap } from './types'
+import type { Tool, Snap, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import { getLengthUnit } from '../settings/units'
 import { eyeHeightCapturesKey, eyeHeightHandleKey } from './cameraEyeHeightVcb'
@@ -38,7 +38,6 @@ export type GetForward = () => V3
 export type GetEyeHeight = () => number
 export type SetEyeHeight = (height: number) => void
 export type ApplyPose = (eye: V3, forward: V3) => void
-export type OnMeasurement = (text: string) => void
 
 /** Extracts the pitch (radians above horizontal) from an arbitrary (not
  * necessarily unit) forward vector — the sibling of `headingFromForward`

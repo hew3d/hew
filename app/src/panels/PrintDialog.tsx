@@ -28,6 +28,7 @@ import {
 import { formatLengthIn, LENGTH_SYSTEM_OF, parseLengthToMeters, type LengthFormat } from '../settings/units'
 import { isComposingKey } from '../input/keyboard'
 import { useIsRtl } from '../i18n/direction'
+import { useBusyReason } from './busyReason'
 
 export interface PrintDialogProps extends PrintControllerProps {
   onClose: () => void
@@ -56,8 +57,10 @@ export function PrintDialog({ onClose, ...controllerProps }: PrintDialogProps) {
   const c = usePrintController(controllerProps)
   const doPrint = c.doPrint
   const canPrint = c.canPrint
+  // Enter is a second route to Print: it waits out a running command too.
+  const busyReason = useBusyReason()
   usePrintDialogKeys(onClose, () => {
-    if (canPrint) void doPrint()
+    if (canPrint && busyReason === undefined) void doPrint()
   })
   return <DesktopPrintDialog c={c} onClose={onClose} />
 }
@@ -242,6 +245,10 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
   const { t } = useLingui()
   const rtl = useIsRtl()
   const { opts, setOpts, format, job, plan, scenes, hasSelection, status, progress, error, busy, canPrint, previewPages, vectorNote, summary, printed, presets, presetIndex, isNudged, hasPrintFallback } = c
+  // While a running command holds the document, the writing buttons are off
+  // with its reason; Cancel and close stay live.
+  const busyReason = useBusyReason()
+  const writeBlocked = busyReason !== undefined
 
   // A checked set can hold the job to one orientation: the control then
   // shows it, takes no input, and says which set decided.
@@ -818,8 +825,8 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
           </div>
           <div className="hwprint__footer-actions">
             <button type="button" className="hwprint__btn hwprint__btn--ghost" onClick={onClose}>{status === 'sent' || status === 'saved' ? t`Done` : t`Cancel`}</button>
-            <button type="button" className="hwprint__btn hwprint__btn--savepdf" onMouseDown={keepFieldFocus} onClick={() => void c.doSavePdf()} disabled={!canPrint} data-testid="print-save-pdf">{t`Save PDF…`}</button>
-            <button type="button" className="hwprint__btn hwprint__btn--print" onMouseDown={keepFieldFocus} onClick={() => void c.doPrint()} disabled={!canPrint} data-testid="print-confirm">{t`Print…`}</button>
+            <button type="button" className="hwprint__btn hwprint__btn--savepdf" onMouseDown={keepFieldFocus} onClick={() => { if (!writeBlocked) void c.doSavePdf() }} disabled={!canPrint || writeBlocked} title={busyReason} data-testid="print-save-pdf">{t`Save PDF…`}</button>
+            <button type="button" className="hwprint__btn hwprint__btn--print" onMouseDown={keepFieldFocus} onClick={() => { if (!writeBlocked) void c.doPrint() }} disabled={!canPrint || writeBlocked} title={busyReason} data-testid="print-confirm">{t`Print…`}</button>
           </div>
         </div>
       </div>

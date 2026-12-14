@@ -89,7 +89,7 @@
 import { formatNumber } from '../i18n/format'
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap } from './types'
+import type { Tool, Snap, OnMeasurement, BlockedEntry } from './types'
 import type { Ray } from '../viewport/math'
 import { displayedAngleDeg, isFreePick } from './displayedValue'
 import {
@@ -100,7 +100,7 @@ import {
   LEGACY_REFERENCE_FOV_DEG,
   LEGACY_REFERENCE_VIEWPORT_HEIGHT_PX,
 } from '../viewport/math'
-import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow } from './retypeWindow'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editNumericBuffer } from './moveInput'
 import { angleReadout, isEntryKey, isNumericInputKey, parseAngle, refusalFor, typeInto } from './typedEntry'
@@ -118,7 +118,6 @@ import { getDrawingAxes } from './drawingAxes'
 
 export type OnGuideCreated = () => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Neutral (off-axis) preview color — matches TapeMeasure's guide preview. */
 const NEUTRAL_PREVIEW_COLOR = 0x9933cc
@@ -216,6 +215,9 @@ export class ProtractorTool implements Tool {
   /** The guide's own history entry (retypeWindow.ts); the spec is the
    *  committed guide's apex and direction. */
   private _window: RetypeWindow<{ apex: [number, number, number]; dir: [number, number, number] }>
+  /** The text of the ended window's buffer, as last shown. Non-empty only in
+   *  the ended state (lost-actions D39). */
+  private _endedText = ''
 
   /** THREE.js LineSegments for the preview guide line. */
   private previewLine: THREE.LineSegments | null = null
@@ -266,6 +268,8 @@ export class ProtractorTool implements Tool {
    *  (digits and '.', then once a buffer is open also '-', Backspace and Enter) are owned, until the next click. */
   capturesKey(key: string): boolean {
     if (this.stage.kind !== 'idle') return true
+    this._checkRetype()
+    if (this._window.status() === 'ended') return this._window.endedCaptures(key)
     if (this._recall === null) return false
     // Empty buffer: a digit, '.' or '-' (a negative angle) opens it, so only
     // Backspace and Enter fall through to their global meanings (delete, etc.).
@@ -276,7 +280,7 @@ export class ProtractorTool implements Tool {
 
   /** Escape belongs to the tool while a gesture is live or a retype buffer is open. */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.typed !== ''
+    return this.capturingInput() || this.typed !== '' || this._endedText !== ''
   }
 
   /** Drop the post-commit retype window (and any half-typed angle). Called
@@ -285,16 +289,70 @@ export class ProtractorTool implements Tool {
    *  gesture alone. */
   forgetRecall(): void {
     if (this.stage.kind !== 'idle') return
-    if (this._recall === null && this.typed === '') return
+    // The host calls this before `endRetype`: an open guide window ends here
+    // (typed keys after it show blocked) instead of being closed quietly.
+    this.endRetype()
+    if (this._recall === null && this.typed === '' && this._endedText === '') return
+    // A second disarm with text in the ended buffer clears the buffer too, so
+    // the hidden box and the buffer agree (review D15).
+    if (this._endedText !== '') this._window.close()
     this._recall = null
-      this._window.close()
     this.typed = ''
+    this._endedText = ''
     this.onMeasurementCb('')
   }
 
   /** Same hook under the name the Viewport's post-commit sweep also calls. */
   disarmRetype(): void {
     this.forgetRecall()
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'idle' || !this._window.isOpen) return
+    this._window.end()
+    this._recall = null
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'idle' || !this._window.check()) return
+    this._recall = null
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a): a value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'idle' || !this._window.check()) return
+    this._recall = null
+    const carried = this.typed
+    this.typed = ''
+    this._carryIntoEnded(carried)
+  }
+
+  private _carryIntoEnded(typed: string): void {
+    let shown: string | null = null
+    for (const ch of typed) shown = this._window.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Protractor already finished. Click to start again.` }
+    this.onMeasurementCb(angleReadout(text), { blocked })
   }
 
   /** A new or loaded document replaced the Scene: rewind completely. */
@@ -412,6 +470,7 @@ export class ProtractorTool implements Tool {
     if (this.stage.kind === 'idle') {
       this._recall = null
       this._window.close()
+      this._endedText = ''
       this.typed = ''
       this.onMeasurementCb('')
       const apex: [number, number, number] = [snap.x, snap.y, snap.z]
@@ -500,6 +559,15 @@ export class ProtractorTool implements Tool {
       }
       this._refreshIdleDiskFromLastKnown()
       return
+    }
+
+    // Ended window: typed keys show blocked, Enter does nothing (D39).
+    if (this.stage.kind === 'idle') {
+      this._checkRetype()
+      if (this._window.status() === 'ended' && this._window.endedCaptures(ev.key)) {
+        this._showEnded(this._window.endedKey(ev.key))
+        return
+      }
     }
 
     if (this.stage.kind === 'idle' && this._recall !== null && this.capturesKey(ev.key)) {
@@ -595,11 +663,14 @@ export class ProtractorTool implements Tool {
    * Commit the angular guide: a line through `apex` along `dir`.
    */
   private _commitGuide(apex: [number, number, number], dir: [number, number, number]): boolean {
-    const genBefore = this.wasmScene.history_generation()
-    const ok = this._addGuide(apex, dir)
-    this._resetToIdle()
-    if (ok) this._window.armFrom({ apex, dir }, genBefore)
-    return ok
+    // The commit refreshes the document: that is not another write (D36).
+    return this._window.ownWrite(() => {
+      const genBefore = this.wasmScene.history_generation()
+      const ok = this._addGuide(apex, dir)
+      this._resetToIdle()
+      if (ok) this._window.armFrom({ apex, dir }, genBefore)
+      return ok
+    })
   }
 
   /** Lay one guide line down; false (after a toast) when the kernel refused. */
@@ -649,6 +720,7 @@ export class ProtractorTool implements Tool {
     typedDeg: number,
   ): void {
     const dir = this._angleDir(r.planeNormal, r.baselineDir, r.sign, typedDeg)
+    const typedText = this.typed
     this.typed = ''
     const outcome = this._window.apply(
       (hot) => this._addGuide(hot.apex, dir),
@@ -656,10 +728,9 @@ export class ProtractorTool implements Tool {
       (hot) => ({ ...hot, dir }),
     )
     if (outcome === 'stale') {
-      this.onToast(retypeStaleMessage('guide'))
+      // Found too late: the window is over and the text goes back (D41).
       this._recall = null
-      this._window.close()
-      this.onMeasurementCb('')
+      this._carryIntoEnded(typedText)
     } else if (outcome === 'failed') {
       // The typed angle was refused (the old guide is back); don't show it.
       this.onMeasurementCb('')
@@ -695,6 +766,7 @@ export class ProtractorTool implements Tool {
   private _resetToIdle(): void {
     this.stage = { kind: 'idle' }
     this.typed = ''
+    this._endedText = ''
     this._clearPreviewLine()
     this._clearPreviewDisk()
     this.candidateNormal = null

@@ -25,6 +25,9 @@ interface ConfirmDialogProps {
   /** Cancel, not the confirm button, takes the keyboard focus (and so
    *  Enter) when the dialog opens: for an action that throws work away. */
   cancelDefault?: boolean
+  /** Why the action cannot run now: the confirm button is disabled and
+   *  shows this. */
+  disabledReason?: string
   onConfirm: () => void
   onCancel: () => void
 }
@@ -98,7 +101,7 @@ const CONFIRM_BUTTON_DANGER_STYLE: React.CSSProperties = {
   background: 'var(--danger-base, #a33)',
 }
 
-export function ConfirmDialog({ heading, body, confirmLabel, danger = false, cancelDefault = false, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({ heading, body, confirmLabel, danger = false, cancelDefault = false, disabledReason, onConfirm, onCancel }: ConfirmDialogProps) {
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (isComposingKey(e)) return
@@ -132,7 +135,12 @@ export function ConfirmDialog({ heading, body, confirmLabel, danger = false, can
             <Trans>Cancel</Trans>
           </button>
           <button
-            style={danger ? CONFIRM_BUTTON_DANGER_STYLE : CONFIRM_BUTTON_STYLE}
+            style={{
+              ...(danger ? CONFIRM_BUTTON_DANGER_STYLE : CONFIRM_BUTTON_STYLE),
+              ...(disabledReason !== undefined ? { opacity: 0.5, cursor: 'default' } : {}),
+            }}
+            disabled={disabledReason !== undefined}
+            title={disabledReason}
             onClick={onConfirm}
             autoFocus={!cancelDefault}
           >

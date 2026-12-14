@@ -17,7 +17,7 @@
  */
 
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeRef } from '../panels/treeModel'
@@ -32,7 +32,6 @@ import { defaultWallThickness, disposeFill, ringFill, ringSegments, takeTouched,
 
 export type OnShellCommit = (touched: TouchedIds) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 export type FaceEligible = (object: bigint, instance: bigint | undefined) => boolean
 
 /** The spec JSON the wasm methods take. Face handles are u64 and can exceed

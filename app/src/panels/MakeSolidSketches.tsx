@@ -15,6 +15,8 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { HealthOverlay } from '../health/healthReport'
 import { WIZARD } from '../health/healthCopy'
 import { kernelErrorMessage, parseKernelErrorCode } from '../kernelErrors'
+import { getBusy, pulseBusy } from '../api/busyState'
+import { useBusyReason } from './busyReason'
 import { cellOutcomeMessage, parseCell, solidToSelect, type CellOutcome, type DraftReport } from '../tools/draftCommit'
 import type { NodeRef } from './treeModel'
 import { edgesOfCurveRef, readPlaneUnits, type PlaneEdge, type PlaneUnitsScene } from '../tools/planeUnits'
@@ -171,6 +173,7 @@ interface Props {
 const WIDTH = 420
 
 export function MakeSolidSketches({ scene, sketchIds, docRev = 0, docGeneration = 0, onClose, onWidthChange, onHealthOverlay, onGeometryChanged, onSelectObject, onToast, escapeBusy }: Props) {
+  const busyReason = useBusyReason()
   const [decline, setDecline] = useState<Decline | null>(null)
   const [working, setWorking] = useState(false)
   const overlayRef = useRef(onHealthOverlay)
@@ -215,6 +218,11 @@ export function MakeSolidSketches({ scene, sketchIds, docRev = 0, docGeneration 
 
   const run = (): void => {
     if (working) return
+    // A plugin command holds the document: the cells are not made (D21).
+    if (getBusy() !== null) {
+      pulseBusy()
+      return
+    }
     setWorking(true)
     try {
       let raw: { cells?: Array<Record<string, unknown>> }
@@ -298,7 +306,14 @@ export function MakeSolidSketches({ scene, sketchIds, docRev = 0, docGeneration 
         <button type="button" style={BUTTON_STYLE} onClick={onClose}>
           {WIZARD.close}
         </button>
-        <button type="button" style={PRIMARY_STYLE} disabled={working} onClick={run} autoFocus>
+        <button
+          type="button"
+          style={PRIMARY_STYLE}
+          disabled={working || busyReason !== undefined}
+          title={busyReason}
+          onClick={run}
+          autoFocus
+        >
           {working ? WIZARD.working : WIZARD.fix}
         </button>
       </div>

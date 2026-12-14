@@ -101,7 +101,7 @@
 import { t } from '@lingui/core/macro'
 import { formatNumber } from '../i18n/format'
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import { screenConstantWorldHalfFromWorldPerPixel } from '../viewport/math'
@@ -179,7 +179,6 @@ const POINT_SNAP_KINDS = new Set([
 
 export type OnPositionCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Called on every live preview frame. Implemented by Viewport as a thin
  *  wrapper over `SceneRenderer.previewFaceUv`. */
@@ -307,6 +306,13 @@ export class PositionTextureTool implements Tool {
   private onMeasurementCb: OnMeasurement
 
   private session: Session | null = null
+  /** True from a session ended by a model change until the next press (D42). */
+  private endedByChange = false
+  /** Depth of the tool's own commit in progress. Its write moves the history
+   *  generation, and the commit hook's refresh calls `onDocumentChanged`
+   *  synchronously; an own write is not a foreign one, so `_historyMoved`
+   *  reads false while it runs (the D36 `ownWrite` pattern). */
+  private writing = 0
 
   private pinMesh: THREE.Mesh | null = null
   private handleMesh: THREE.Mesh | null = null
@@ -474,6 +480,10 @@ export class PositionTextureTool implements Tool {
   }
 
   onPointerDown(_snap: Snap | null, ray: Ray): void {
+    // A press that finds the model changed ends the old session, then starts
+    // a fresh one on the new generation (D42).
+    if (this.session !== null && this._historyMoved()) this._endSession()
+    this.endedByChange = false
     if (this.session === null) {
       this._tryEnter(ray)
       return
@@ -558,6 +568,19 @@ export class PositionTextureTool implements Tool {
       this.typed = typeInto(this.typed, ev.key, editScaleOrRotateBuffer)
       this._reportTypedOrLiveAbsolute(this._typedKind())
     }
+  }
+
+  /** The document changed: a session whose generation moved ends now, with no
+   *  key or click needed (D42). A change that moved no history, or a command
+   *  that was cancelled and rewound it, leaves the session alone (D40). */
+  onDocumentChanged(): void {
+    if (this.session === null || !this._historyMoved()) return
+    this._endSession()
+  }
+
+  /** Why the session is gone, until the next press (D42). */
+  hoverHint(): string | null {
+    return this.endedByChange ? t`Position Texture ended because the model changed. Click the face to start again.` : null
   }
 
   cancel(): void {
@@ -856,15 +879,17 @@ export class PositionTextureTool implements Tool {
     if (this._abortIfHistoryMoved()) return
     if (s.dirty) {
       const frame = local2DToFrame(s.workingLocal, s.anchor, s.uAx, s.vAx)
-      try {
-        this.wasmScene.set_face_uv_frame(s.object, s.face, new Float64Array(frameToArray(frame)))
-        this.onCommit(s.object)
-      } catch (err) {
-        this._handleError(err)
-        // Re-render the object's real committed state so the preview and
-        // the (un-committed) document cannot drift.
-        this.onCommit(s.object)
-      }
+      this._ownWrite(() => {
+        try {
+          this.wasmScene.set_face_uv_frame(s.object, s.face, new Float64Array(frameToArray(frame)))
+          this.onCommit(s.object)
+        } catch (err) {
+          this._handleError(err)
+          // Re-render the object's real committed state so the preview and
+          // the (un-committed) document cannot drift.
+          this.onCommit(s.object)
+        }
+      })
     }
     this._resetTyped()
     this.onMeasurementCb('')
@@ -927,18 +952,44 @@ export class PositionTextureTool implements Tool {
    * entry points — never from Escape/`cancel()` (see `_cancelSession`).
    */
   private _abortIfHistoryMoved(): boolean {
+    if (this.session === null || !this._historyMoved()) return false
+    this._endSession()
+    return true
+  }
+
+  /** The session is open and the history generation moved since it opened.
+   *  False while the tool's own commit runs (`_ownWrite`). */
+  private _historyMoved(): boolean {
     const s = this.session
-    if (s === null || this.wasmScene.history_generation().toString() === s.historyGen) return false
+    return s !== null && this.writing === 0 && this.wasmScene.history_generation().toString() !== s.historyGen
+  }
+
+  /** Run the tool's own commit: a refresh the write causes cannot end the
+   *  session it is committing. */
+  private _ownWrite(fn: () => void): void {
+    this.writing += 1
+    try {
+      fn()
+    } finally {
+      this.writing -= 1
+    }
+  }
+
+  /** End the session because the model changed: revert the in-place preview
+   *  (unless the handle no longer resolves), remove the handles, and leave
+   *  the hint for `hoverHint`. No toast (D42). */
+  private _endSession(): void {
+    const s = this.session
+    if (s === null) return
     if (this._faceStillResolves(s.object, s.face)) {
       const revert = local2DToFrame(s.originalLocal, s.anchor, s.uAx, s.vAx)
       this.previewFaceUv(s.object, s.face, revert)
     }
-    this.onToast(t`Position Texture ended — the model changed since positioning started`)
     this._resetTyped()
     this.onMeasurementCb('')
     this._clearGizmo()
     this.session = null
-    return true
+    this.endedByChange = true
   }
 
   /** World-space equivalent of the `DRAG_MOVE_THRESHOLD_PX` click/drag
@@ -1253,8 +1304,8 @@ export class PositionTextureTool implements Tool {
    * permanently (every later press re-enters the same dead branch). Every
    * refusal therefore toasts WHY, clears the buffer, and restores the live
    * readout; the session (and any held grab) stays open. The only early
-   * returns exempt from this rule are `_abortIfHistoryMoved` (which toasts
-   * and closes the whole session itself, buffer included) and the
+   * returns exempt from this rule are `_abortIfHistoryMoved` (which ends
+   * the whole session itself, with no toast, buffer included) and the
    * unreachable no-session guard.
    *
    * BLAST RADIUS: refusals are reachable ONLY from `onKey`'s Enter branch
@@ -1291,7 +1342,7 @@ export class PositionTextureTool implements Tool {
   private _applyTypedAbsolute(kind: 'scaleRotate' | 'shear'): void {
     const s = this.session
     if (s === null) return // unreachable via onKey; nothing typed to refuse
-    if (this._abortIfHistoryMoved()) return // toasts + closes the session itself
+    if (this._abortIfHistoryMoved()) return // ends the session itself, with no toast
     const parsed = parseScaleOrRotate(this.typed, this.typedMode)
     if (parsed === null) {
       this._refuseTyped(t`Could not read that value — type degrees, or a scale like 2x`)
@@ -1359,7 +1410,7 @@ export class PositionTextureTool implements Tool {
    * silent swallow that would wedge Enter).
    */
   private _commitTypedTranslate(grab: Extract<Grab, { kind: 'translate' }>): void {
-    if (this._abortIfHistoryMoved()) return // toasts + closes the session itself
+    if (this._abortIfHistoryMoved()) return // ends the session itself, with no toast
     const meters = parseLengthToMeters(this.typed)
     if (meters === null) {
       this._refuseTyped(t`Could not read that length`)

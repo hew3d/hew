@@ -82,7 +82,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, SnapConstraint, EditContext } from './types'
+import type { Tool, Snap, SnapConstraint, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -94,7 +94,7 @@ import { displayedLength, isFreePick } from './displayedValue'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { editPolygonBuffer, isPolygonInputKey, parsePolygonSideCount, nextIdlePlaneLock, axisLockColorName, radiusReadout, arrowToAxis } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { segmentLength } from './lineInput'
 import type { SketchTarget } from './sketchGesture'
 import { DetachedMode, type OnDetachedChange } from './detachedMode'
@@ -134,7 +134,6 @@ export type PolygonCommitResult = {
 export type OnPolygonCommit = (result: PolygonCommitResult) => void
 export type OnFaceImprint = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 /** Fired when the typed `<n>s` grammar changes the side count, so the
  *  Viewport can persist it (session-lived, like PaintTool's material). */
 export type OnSideCountChange = (sides: number) => void
@@ -246,6 +245,12 @@ export class PolygonTool implements Tool {
   private onFaceImprint: OnFaceImprint
   private onToast: OnToast
   private onMeasurementCb: OnMeasurement
+  /** The caller's readout, undecorated: the ended box carries a `blocked`
+   *  reason, which `DetachedMode.report` does not pass on. */
+  private readonly onMeasurementRaw: OnMeasurement
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the ended state (D39). */
+  private _endedText = ''
   /** Detached mode (Ctrl/Cmd tap): the next polygon joins nothing. */
   private readonly sep: DetachedMode
   private onSideCountChangeCb: OnSideCountChange
@@ -344,8 +349,9 @@ export class PolygonTool implements Tool {
     this.onToast = onToast
     this.sep = new DetachedMode(onMeasurement, onDetachedChange)
     this.onMeasurementCb = this.sep.report
+    this.onMeasurementRaw = onMeasurement
     this.onSideCountChangeCb = onSideCountChange
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isPolygonInputKey })
   }
 
   /** The current side count. */
@@ -880,7 +886,7 @@ export class PolygonTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       const cursorOnPlane = this._faceCursor(snap, ray)
@@ -888,7 +894,7 @@ export class PolygonTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       this._lastFaceCursor = cursorOnPlane
@@ -900,7 +906,7 @@ export class PolygonTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       const { plane, center } = this.planeStage
@@ -911,7 +917,7 @@ export class PolygonTool implements Tool {
         this._clearPreview()
         // An open retype buffer owns the readout: the key router re-runs
         // this hover after every captured key and must not wipe it.
-        if (this.typed === '') this.onMeasurementCb('')
+        if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
         return
       }
       this._lastPlaneCursor = cursor
@@ -952,7 +958,7 @@ export class PolygonTool implements Tool {
    * but IS armed for Escape's purposes.
    */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.idlePlaneLock !== null || this.pin.current !== null || this.typed !== ''
+    return this.capturingInput() || this.idlePlaneLock !== null || this.pin.current !== null || this.typed !== '' || this._endedText !== ''
   }
 
   /**
@@ -963,18 +969,78 @@ export class PolygonTool implements Tool {
    */
   capturesKey(key: string): boolean {
     if (this.capturingInput()) return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (!this.retype.isOpen) return false
     return idleRetypeCapturesKey(key, this.typed, isPolygonInputKey)
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`). */
+  /** Quietly close the retype window — a pointer press, a tool switch. The
+   *  host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
     this.retype.close()
-    if (!this.capturingInput() && this.typed !== '') {
+    if (!this.capturingInput() && (this.typed !== '' || this._endedText !== '')) {
       this.typed = ''
+      this._endedText = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (!this._isIdle() || !this.retype.isOpen) return
+    this.retype.end()
+    this.typed = ''
+    this.onMeasurementCb('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (!this._isIdle() || !this.retype.check()) return
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  private _isIdle(): boolean {
+    return this.planeStage.kind === 'idle' && this.faceStage.kind === 'idle'
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (!this._isIdle() || !this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Polygon already finished. Click to start again.` }
+    this.onMeasurementRaw(this.sep.decorate(this._endedReadout(text)), { blocked })
+  }
+
+  /** The ended buffer's readout: a completed `<n>s` shows as typed, else a length. */
+  private _endedReadout(text: string): string {
+    if (parsePolygonSideCount(text) !== null) return text
+    return typedLengthReadout(text)
+  }
+
+  /** Drop the ended buffer and its box (Escape, a tool switch). */
+  private _dropEnded(): void {
+    if (this._endedText === '') return
+    this._endedText = ''
+    this.onMeasurementCb('')
   }
 
   /** Say why an entry holding a number could not be committed. */
@@ -994,7 +1060,10 @@ export class PolygonTool implements Tool {
         this.disarmRetype()
         return
       }
-      if (!this.capturingInput()) this.retype.close()
+      if (!this.capturingInput()) {
+        this.retype.close()
+        this._dropEnded()
+      }
       if (!this.capturingInput() && (this.idlePlaneLock !== null || this.pin.current !== null)) {
         this.idlePlaneLock = null
         this.pin.clear()
@@ -1014,6 +1083,12 @@ export class PolygonTool implements Tool {
     }
 
     if (!this.capturingInput()) {
+      // Ended window: typed keys it takes show blocked (D39); the rest falls through.
+      this._checkRetype()
+      if (this.retype.status() === 'ended' && this.retype.endedCaptures(ev.key)) {
+        this._showEnded(this.retype.endedKey(ev.key))
+        return
+      }
       // Idle retype window (see `RetypeSpec`): the keys `capturesKey` admits
       // edit the buffer; Enter redraws the just-committed polygon — `Ns`
       // with a new side count, a length with a new circumradius.
@@ -1029,8 +1104,8 @@ export class PolygonTool implements Tool {
           }
           this.typed = ''
           this.onMeasurementCb('')
-          if (n !== null) this._retypeSides(clampSides(n))
-          else if (meters !== null) this._retypeRadius(Math.abs(meters))
+          if (n !== null) this._retypeSides(clampSides(n), buf)
+          else if (meters !== null) this._retypeRadius(Math.abs(meters), buf)
           return
         }
         this.typed = typeInto(this.typed, ev.key, (b, k) => editPolygonBuffer(b, k, getLengthUnit()))
@@ -1146,6 +1221,7 @@ export class PolygonTool implements Tool {
     this.lastSnap = null
     this.refs.endGesture()
     this.retype.close()
+    this._endedText = ''
     this.planeStage = { kind: 'idle' }
     this.faceStage = { kind: 'idle' }
     this.typed = ''
@@ -1273,7 +1349,7 @@ export class PolygonTool implements Tool {
       this._lastPlaneCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
-      if (this._commitPlanePolygon(plane, target, center, rim)) {
+      if (this.retype.ownWrite(() => this._commitPlanePolygon(plane, target, center, rim))) {
         this.retype.arm({ mode: 'plane', plane, target, center, rim, sides: this.sides, detached: this.sep.on })
       }
     } else if (this.faceStage.kind === 'anchored') {
@@ -1304,7 +1380,7 @@ export class PolygonTool implements Tool {
       this._lastFaceCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
-      if (this._commitFacePolygon(object, face, rim, center, normal)) {
+      if (this.retype.ownWrite(() => this._commitFacePolygon(object, face, rim, center, normal))) {
         this.retype.arm({ mode: 'face', object, face, normal, center, rim, sides: this.sides, detached: this._faceDetached(object) })
       }
     }
@@ -1314,7 +1390,7 @@ export class PolygonTool implements Tool {
    * Redraw the just-committed polygon with circumradius `r`: the new rim
    * sits `r` along the committed center→rim direction, same side count.
    */
-  private _retypeRadius(r: number): void {
+  private _retypeRadius(r: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
     const { center, rim } = spec
@@ -1326,7 +1402,7 @@ export class PolygonTool implements Tool {
       center[1] + (rim[1] - center[1]) * k,
       center[2] + (rim[2] - center[2]) * k,
     ]
-    this._retypeApply(newRim, spec.sides)
+    this._retypeApply(newRim, spec.sides, typedText)
   }
 
   /**
@@ -1334,19 +1410,24 @@ export class PolygonTool implements Tool {
    * and rim vertex. The count also becomes the session default, exactly as
    * an `Ns` typed mid-gesture does.
    */
-  private _retypeSides(sides: number): void {
+  private _retypeSides(sides: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
-    this._retypeApply(spec.rim, sides)
+    this._retypeApply(spec.rim, sides, typedText)
   }
 
-  private _retypeApply(rim: V3, sides: number): void {
+  private _retypeApply(rim: V3, sides: number, typedText: string): void {
     const outcome = this.retype.apply(
       (hot) => this._commitHot(hot, rim, sides),
       (hot) => this._commitHot(hot, hot.rim, hot.sides),
       (hot) => ({ ...hot, rim, sides }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('polygon'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      let shown: string | null = null
+      for (const ch of typedText) shown = this.retype.endedKey(ch)
+      this._showEnded(shown)
+    }
     const kept = this.retype.spec
     if (kept !== null) {
       this.sides = kept.sides
@@ -1408,7 +1489,7 @@ export class PolygonTool implements Tool {
       // A free pick commits the DISPLAYED circumradius, exactly as if typed.
       if (this._commitDisplayed(pickSnap, center, cursor)) return
 
-      const committed = this._commitPlanePolygon(plane, target, center, cursor)
+      const committed = this.retype.ownWrite(() => this._commitPlanePolygon(plane, target, center, cursor))
       this.planeStage = { kind: 'idle' }
       this.typed = ''
       this._lastPlaneCursor = null
@@ -1527,7 +1608,7 @@ export class PolygonTool implements Tool {
       this._clearPreview()
       this.onMeasurementCb('')
 
-      if (this._commitFacePolygon(object, face, cursorOnPlane, center, normal)) {
+      if (this.retype.ownWrite(() => this._commitFacePolygon(object, face, cursorOnPlane, center, normal))) {
         this.retype.arm({ mode: 'face', object, face, normal, center, rim: cursorOnPlane, sides: this.sides, detached: this._faceDetached(object) })
       }
     }
@@ -1585,7 +1666,7 @@ export class PolygonTool implements Tool {
       this._reportMeasurement(center, cursor)
     } else {
       this._clearPreview()
-      if (this.typed === '') this.onMeasurementCb('')
+      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
     }
   }
 
@@ -1600,7 +1681,7 @@ export class PolygonTool implements Tool {
       this._reportMeasurement(center, cursor)
     } else {
       this._clearPreview()
-      if (this.typed === '') this.onMeasurementCb('')
+      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
     }
   }
 

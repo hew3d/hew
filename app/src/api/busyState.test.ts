@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getBusy, setBusy, subscribeBusy, type BusyState } from './busyState'
+import { getBusy, getBusyPulse, pulseBusy, setBusy, subscribeBusy, type BusyState } from './busyState'
 
 const state = (label: string | null): BusyState => ({
   plugin: 'com.example.parts',
+  pluginName: 'Parts Lists',
   label,
   startedAt: 0,
   cancel: () => {},
@@ -31,5 +32,20 @@ describe('busyState', () => {
     unsubscribe()
     setBusy(state('x'))
     expect(listener).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('pulseBusy (D9)', () => {
+  afterEach(() => setBusy(null))
+
+  it('adds one to the pulse counter each time, and leaves the busy state alone', () => {
+    const busy = state('Cut list')
+    setBusy(busy)
+    const before = getBusyPulse()
+    pulseBusy()
+    expect(getBusyPulse()).toBe(before + 1)
+    pulseBusy()
+    expect(getBusyPulse()).toBe(before + 2)
+    expect(getBusy()).toBe(busy)
   })
 })

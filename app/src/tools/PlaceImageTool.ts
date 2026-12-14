@@ -32,7 +32,7 @@
  */
 
 import * as THREE from 'three'
-import type { Tool, Snap, SnapConstraint } from './types'
+import type { Tool, Snap, SnapConstraint, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import type { V3 } from '../viewport/geoHelpers'
@@ -77,7 +77,6 @@ export type OnImagePlaced = (result: PlacedImage) => void
  *  `OnDone` for `byUser`. */
 export type OnImageDone = (placed: boolean, byUser: boolean) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** The ghost's width before the first click, in meters. */
 export const PROVISIONAL_WIDTH_M = 1

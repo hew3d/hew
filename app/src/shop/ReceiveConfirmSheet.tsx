@@ -37,6 +37,8 @@ export interface ReceiveConfirmSheetProps {
   orientation: ShopOrientation
   onCancel: () => void
   onOpen: () => void
+  /** Why the model cannot be opened right now; disables Open, not Cancel. */
+  blockedReason?: string
 }
 
 /** Display-only cap on the untrusted shared name — long enough that a real
@@ -56,7 +58,7 @@ function truncateForDisplay(name: string): string {
     : name
 }
 
-export function ReceiveConfirmSheet({ name, orientation, onCancel, onOpen }: ReceiveConfirmSheetProps) {
+export function ReceiveConfirmSheet({ name, orientation, onCancel, onOpen, blockedReason }: ReceiveConfirmSheetProps) {
   const { t } = useLingui()
   if (name === null) return null
 
@@ -129,6 +131,8 @@ export function ReceiveConfirmSheet({ name, orientation, onCancel, onOpen }: Rec
           <button
             type="button"
             onClick={onOpen}
+            disabled={blockedReason !== undefined}
+            title={blockedReason}
             style={{
               flex: 1, height: '48px',
               // --shop-accent-fill, not --shop-accent (tokens.css's own doc
@@ -136,7 +140,8 @@ export function ReceiveConfirmSheet({ name, orientation, onCancel, onOpen }: Rec
               // needs the darker, >=4.5:1 terracotta, same reasoning as
               // every other primary-action button in Shop Mode's chrome.
               background: 'var(--shop-accent-fill)', color: 'var(--shop-on-accent)',
-              border: 'none', borderRadius: '13px', cursor: 'pointer',
+              border: 'none', borderRadius: '13px', cursor: blockedReason === undefined ? 'pointer' : 'default',
+              opacity: blockedReason === undefined ? 1 : 0.5,
               fontFamily: 'var(--font-family-ui)', fontSize: '15px', fontWeight: 600,
             }}
           >

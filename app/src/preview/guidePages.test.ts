@@ -55,6 +55,8 @@ export const UNAMBIGUOUS: RegExp[] = [
   /\bhew\.permissions\.request\b/,
   /\b[Oo]ptional permissions?\b/,
   /Allow more for this plugin/,
+  // Hew holding the document for a running plugin command.
+  /\b[Ww]hile a plugin( command)? (runs|is running)\b/,
 ]
 
 /** Everyday words that are also a tool name: matched only in the shapes the

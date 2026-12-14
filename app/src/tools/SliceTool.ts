@@ -68,7 +68,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import {
@@ -91,7 +91,6 @@ import type { FaceEligible } from './faceDraw'
 /** `placement` is set when the slice went through a linked copy: select that copy, not the shared part. */
 export type OnSliceCommitted = (objectId: bigint, placement?: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Neutral (off-axis) preview color — matches Protractor/TapeMeasure's guide preview. */
 const NEUTRAL_PREVIEW_COLOR = 0x9933cc

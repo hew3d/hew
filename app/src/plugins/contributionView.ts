@@ -53,6 +53,9 @@ export interface ViewEnv {
   /** Plugin windows cannot open here (the Windows desktop, CB-RULINGS
    *  R43): `ui.open:` actions are left out, as in Shop Mode. */
   noWindows?: boolean
+  /** Set while a plugin command holds the document: every item is then
+   *  disabled and carries this as its `blockedReason`. */
+  busyReason?: string
 }
 
 const has = (o: object, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key)
@@ -243,7 +246,14 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
     return action === undefined ? null : actionItem(action)
   }
 
-  const items = (refs: readonly string[]): ItemView[] => refs.map(item).filter((i): i is ItemView => i !== null)
+  /** `i` as drawn while the document is held. */
+  const held = (i: ItemView): ItemView => (env.busyReason === undefined ? i : { ...i, enabled: false, blockedReason: env.busyReason })
+
+  const items = (refs: readonly string[]): ItemView[] =>
+    refs
+      .map(item)
+      .filter((i): i is ItemView => i !== null)
+      .map(held)
 
   const menu = (entries: readonly MenuEntry[] | undefined): MenuNodeView[] =>
     tidy(
@@ -281,7 +291,10 @@ function pluginPart(p: ContributedPlugin, env: ViewEnv) {
     palette: (): ItemView[] =>
       list(p.manifest.contributes?.actions)
         .map(actionItem)
-        .filter((i): i is ItemView => i !== null && i.enabled),
+        // Left out for its own reasons only: what the held document
+        // disables is still listed.
+        .filter((i): i is ItemView => i !== null && i.enabled)
+        .map(held),
   }
 }
 

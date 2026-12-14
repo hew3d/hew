@@ -9,6 +9,7 @@ import { useEffect } from 'react'
 import { Trans } from '@lingui/react/macro'
 import { t } from '@lingui/core/macro'
 import { isComposingKey } from '../input/keyboard'
+import { useBusyReason } from './busyReason'
 import { leftoverBodyText, leftoverLines, leftoverLineText, type Leftover } from '../newer/newerData'
 
 interface LeftoverDialogProps {
@@ -74,6 +75,7 @@ const CLEAN_STYLE: React.CSSProperties = {
 }
 
 export function LeftoverDialog({ leftovers, onKeep, onCleanUp }: LeftoverDialogProps) {
+  const busyReason = useBusyReason()
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isComposingKey(e)) return
@@ -100,7 +102,13 @@ export function LeftoverDialog({ leftovers, onKeep, onCleanUp }: LeftoverDialogP
           </ul>
         </div>
         <div style={BUTTON_ROW_STYLE}>
-          <button style={CLEAN_STYLE} onClick={onCleanUp} data-testid="leftover-clean-up">
+          <button
+            style={CLEAN_STYLE}
+            disabled={busyReason !== undefined}
+            title={busyReason}
+            onClick={onCleanUp}
+            data-testid="leftover-clean-up"
+          >
             <Trans>Clean up</Trans>
           </button>
           <button style={KEEP_STYLE} onClick={onKeep} autoFocus data-testid="leftover-keep">

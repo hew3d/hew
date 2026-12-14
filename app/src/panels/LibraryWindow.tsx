@@ -27,6 +27,7 @@ import type { LibraryItem } from '../library/types'
 import type { MarkedState } from '../library/libraryUpdates'
 import { defaultSourcesBinding } from '../library/sourcesDeps'
 import { LibraryDialog, type LibrarySideRequest } from './LibraryDialog'
+import { SentBusyReason } from './busyReason'
 import { useTextFieldMenuActions } from '../clipboard/useTextFieldMenuActions'
 
 /** The payload document windows push (and this window consumes). */
@@ -37,6 +38,9 @@ interface PlacementsPush {
   /** Content hashes of the document palette's live entries (decimal
    * strings) — the "in palette" badge's comparison set. */
   paletteHashes?: string[]
+  /** Why the document cannot be written right now (a plugin command holds
+   * it), or `null` when it can. */
+  busyReason?: string | null
 }
 
 /** The action payload this window dispatches to the active document window
@@ -101,6 +105,7 @@ export function LibraryWindow() {
   const [placements, setPlacements] = useState<Record<string, number>>({})
   const [linkStates, setLinkStates] = useState<Record<string, MarkedState>>({})
   const paletteHashesRef = useRef<Set<string>>(new Set())
+  const [busyReason, setBusyReason] = useState<string | undefined>(undefined)
   const requested = useRef(false)
   // Which side the shell asked for: the hash for a window it has just made,
   // `library-show-side` for one that already exists. LibraryDialog decides
@@ -132,6 +137,7 @@ export function LibraryWindow() {
         setPlacements(parsed.placements ?? {})
         setLinkStates(parsed.linkStates ?? {})
         paletteHashesRef.current = new Set(parsed.paletteHashes ?? [])
+        setBusyReason(parsed.busyReason ?? undefined)
       } catch {
         /* a malformed push is ignored; the next one wins */
       }
@@ -148,34 +154,36 @@ export function LibraryWindow() {
   }, [])
 
   return (
-    <LibraryDialog
-      open
-      variant="window"
-      sideRequest={sideRequest}
-      sources={defaultSourcesBinding()}
-      onClose={() => {
-        void getCurrentWindow().close()
-      }}
-      placements={placements}
-      linkStates={linkStates}
-      onReviewUpdates={() => dispatchReview()}
-      onInsert={(item) => dispatch('insert', item, true)}
-      onOpenAsDocument={(item) => dispatch('open', item, true)}
-      onEdit={(item) => dispatch('edit', item, true)}
-      onPaintWith={(item) => dispatch('paint', item, true)}
-      onAddToPalette={(item) => dispatch('add-palette', item, false)}
-      onUseProfile={(item) => dispatch('use-profile', item, true)}
-      onSaveProfileCopy={(item) => dispatch('save-copy', item, true)}
-      // The badge compares kernel content hashes: the document window
-      // pushes its palette's hashes; the item's ride in its own summary.
-      materialInPalette={async (bytes) => {
-        const summary = await readItemSummary(bytes)
-        const have = paletteHashesRef.current
-        return (
-          summary.material_entries.length > 0 &&
-          summary.material_entries.every((m) => have.has(m.content_hash))
-        )
-      }}
-    />
+    <SentBusyReason.Provider value={busyReason}>
+      <LibraryDialog
+        open
+        variant="window"
+        sideRequest={sideRequest}
+        sources={defaultSourcesBinding()}
+        onClose={() => {
+          void getCurrentWindow().close()
+        }}
+        placements={placements}
+        linkStates={linkStates}
+        onReviewUpdates={() => dispatchReview()}
+        onInsert={(item) => dispatch('insert', item, true)}
+        onOpenAsDocument={(item) => dispatch('open', item, true)}
+        onEdit={(item) => dispatch('edit', item, true)}
+        onPaintWith={(item) => dispatch('paint', item, true)}
+        onAddToPalette={(item) => dispatch('add-palette', item, false)}
+        onUseProfile={(item) => dispatch('use-profile', item, true)}
+        onSaveProfileCopy={(item) => dispatch('save-copy', item, true)}
+        // The badge compares kernel content hashes: the document window
+        // pushes its palette's hashes; the item's ride in its own summary.
+        materialInPalette={async (bytes) => {
+          const summary = await readItemSummary(bytes)
+          const have = paletteHashesRef.current
+          return (
+            summary.material_entries.length > 0 &&
+            summary.material_entries.every((m) => have.has(m.content_hash))
+          )
+        }}
+      />
+    </SentBusyReason.Provider>
   )
 }

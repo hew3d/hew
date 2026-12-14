@@ -5,7 +5,7 @@
  * first-class interactable"). Mirrors the fake-WasmScene pattern used by
  * CircleTool.test.ts/ArcTool.test.ts.
  */
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as THREE from 'three'
@@ -16,6 +16,7 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { Ray } from '../viewport/math'
 import { ctxOfPlane } from './planeUnits'
 import { planeUnitsMock, type MockListing } from './planeUnitsMock'
+import { describeEndedWindow, shiftableHistory } from '../test/endedWindowSuite'
 
 const RAY: Ray = { origin: [0, 0, 5], direction: [0, 0, -1] }
 
@@ -1189,14 +1190,15 @@ describe('PushPullTool — retype the distance after the commit', () => {
     expect(scene.scene_undo).toHaveBeenCalledTimes(1)
   })
 
-  it('a zero typed distance is refused with the usual toast and nothing is undone', () => {
+  it('a zero typed distance shows as blocked, with no toast, and nothing is undone', () => {
     const scene = makeRetypeScene({ facePick: makeFacePick(3n, 4n) })
-    const { tool, onToast } = makeTool(scene)
+    const { tool, onToast, onMeasurement } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 2, kind: 'endpoint' }), RAY)
     typeIn(tool, '0')
     expect(scene.scene_undo).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledWith('Move more before committing push/pull')
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked?.code).toBe('TypedZeroDistance')
   })
 })
 
@@ -2167,4 +2169,371 @@ describe('PushPullTool — no words left over from the drag before', () => {
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
     expect(tool.hoverHint()).toBeNull()
   })
+})
+
+// ---------------------------------------------------------------------------
+// docs/design/lost-actions.md D35 to D39 and D43: a window that ended, and a
+// typed zero.
+
+/** A scene whose history moves with every commit, undo and redo, and when the
+ *  test says someone else wrote (`foreignWrite`). */
+function makeHistoryScene() {
+  const base = makeWasmScene({ facePick: makeFacePick(3n, 4n) }) as unknown as Record<string, unknown>
+  let gen = 1n
+  const basePush = base.push_pull as (...args: unknown[]) => unknown
+  const scene = {
+    ...base,
+    history_generation: vi.fn(() => gen),
+    push_pull: vi.fn((...args: unknown[]) => { const r = basePush(...args); gen += 1n; return r }),
+    scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+    scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+  }
+  return { scene: scene as unknown as WasmScene, foreignWrite: () => { gen += 1n } }
+}
+
+const press = (tool: PushPullTool, k: string) => tool.onKey({ key: k } as KeyboardEvent)
+const typeKeys = (tool: PushPullTool, text: string) => { for (const ch of text) press(tool, ch) }
+
+type Spy = ReturnType<typeof vi.fn>
+const shownText = (onMeasurement: Spy): string | undefined => onMeasurement.mock.calls.at(-1)?.[0]
+const shownBlocked = (onMeasurement: Spy) => onMeasurement.mock.calls.at(-1)?.[1]?.blocked
+
+const ENDED = { code: 'RetypeEnded', reason: 'Push/Pull already finished. Click to start again.' }
+const ZERO = { code: 'TypedZeroDistance', reason: 'Type a distance other than 0.' }
+
+/** A push of 2 committed by two clicks, the retype window open on it. */
+function committed() {
+  const history = makeHistoryScene()
+  const made = makeTool(history.scene)
+  made.tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+  made.tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 2, kind: 'endpoint' }), RAY)
+  made.onMeasurement.mockClear()
+  const pushes = () => (history.scene.push_pull as Spy).mock.calls.length
+  return { ...made, ...history, pushes }
+}
+
+describe('PushPullTool — the retype window ends when the model changes (D36 to D39)', () => {
+  it('another write: onDocumentChanged ends it with no key, and the box clears', () => {
+    const { tool, onMeasurement, foreignWrite } = committed()
+    press(tool, '5')
+    expect(shownText(onMeasurement)).toContain('5')
+    foreignWrite()
+    tool.onDocumentChanged!()
+    expect(shownText(onMeasurement)).toBe('')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+  })
+
+  it('then typed keys show blocked, Enter does nothing, and nothing toasts', () => {
+    const { tool, onMeasurement, onToast, scene, foreignWrite, pushes } = committed()
+    foreignWrite()
+    tool.onDocumentChanged!()
+    expect(tool.capturesKey('5')).toBe(true)
+    typeKeys(tool, '50')
+    expect(shownText(onMeasurement)).toContain('50')
+    expect(shownBlocked(onMeasurement)).toEqual(ENDED)
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.frozen).toBeFalsy()
+    press(tool, 'Enter')
+    expect(shownText(onMeasurement)).toContain('50')
+    expect(shownBlocked(onMeasurement)).toEqual(ENDED)
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(pushes()).toBe(1)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('found at key time when nothing told the tool (D37 a)', () => {
+    const { tool, onMeasurement, onToast, scene, foreignWrite } = committed()
+    foreignWrite()
+    expect(tool.capturesKey('7')).toBe(true)
+    press(tool, '7')
+    expect(shownText(onMeasurement)).toContain('7')
+    expect(shownBlocked(onMeasurement)).toEqual(ENDED)
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('a value half typed when the model changed is never applied or toasted at Enter', () => {
+    const { tool, onToast, scene, foreignWrite, pushes } = committed()
+    press(tool, '3')
+    foreignWrite()
+    press(tool, 'Enter')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(pushes()).toBe(1)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('endRetype, the host disarm, ends it (D38)', () => {
+    const { tool, onMeasurement, scene, onToast } = committed()
+    press(tool, '5')
+    tool.endRetype!()
+    expect(shownText(onMeasurement)).toBe('')
+    typeKeys(tool, '20')
+    expect(shownText(onMeasurement)).toContain('20')
+    expect(shownBlocked(onMeasurement)).toEqual(ENDED)
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('digits 1 to 6 are the tool\'s while ended, so they join the buffer (D39)', () => {
+    const { tool, onMeasurement } = committed()
+    tool.endRetype!()
+    for (const k of ['1', '2', '3', '4', '5', '6']) expect(tool.capturesKey(k), k).toBe(true)
+    typeKeys(tool, '123456')
+    expect(shownText(onMeasurement)).toContain('123456')
+    expect(tool.capturesKey('p')).toBe(false)
+    expect(tool.capturesKey(' ')).toBe(false)
+  })
+
+  it('Backspace edits; empty hides the box and Enter is not the tool\'s', () => {
+    const { tool, onMeasurement } = committed()
+    tool.endRetype!()
+    expect(tool.capturesKey('Backspace')).toBe(false)
+    typeKeys(tool, '50')
+    expect(tool.capturesKey('Backspace')).toBe(true)
+    press(tool, 'Backspace')
+    expect(shownText(onMeasurement)).toContain('5')
+    expect(shownText(onMeasurement)).not.toContain('50')
+    expect(shownBlocked(onMeasurement)).toEqual(ENDED)
+    press(tool, 'Backspace')
+    expect(shownText(onMeasurement)).toBe('')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    expect(tool.capturesKey('Enter')).toBe(false)
+  })
+
+  it.each([
+    ['Escape', (tool: PushPullTool) => press(tool, 'Escape')],
+    ['a pointer press', (tool: PushPullTool) => tool.onPointerDown(null, RAY)],
+    ['cancel (tool switch)', (tool: PushPullTool) => tool.cancel()],
+  ])('%s clears the ended entry', (_name, act) => {
+    const { tool, onMeasurement, scene } = committed()
+    tool.endRetype!()
+    typeKeys(tool, '50')
+    // The press must not pick the face again and start a drag.
+    ;(scene.pick_face as Spy).mockReturnValue(undefined)
+    act(tool)
+    expect(shownText(onMeasurement)).toBe('')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    expect(tool.capturesKey('5')).toBe(false)
+  })
+
+  it('Escape ends it even with nothing typed', () => {
+    const { tool } = committed()
+    tool.endRetype!()
+    press(tool, 'Escape')
+    expect(tool.capturesKey('5')).toBe(false)
+  })
+
+  it('the tool\'s own commit and retypes do not end it, though each tells it the document changed (D36)', () => {
+    const { tool, onCommit, onMeasurement, scene, pushes } = committed()
+    onCommit.mockImplementation(() => tool.onDocumentChanged!())
+    // The first commit too: a fresh one with the notice arriving inside it.
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 2, kind: 'endpoint' }), RAY)
+    typeKeys(tool, '3')
+    press(tool, 'Enter')
+    typeKeys(tool, '4')
+    press(tool, 'Enter')
+    expect(scene.scene_undo).toHaveBeenCalledTimes(2)
+    expect(pushes()).toBe(4)
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    press(tool, '5')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    expect(shownText(onMeasurement)).toContain('5')
+  })
+
+  it('a document change that moved no history leaves it open (D40)', () => {
+    const { tool, onMeasurement, scene, pushes } = committed()
+    press(tool, '3')
+    tool.onDocumentChanged!()
+    expect(shownText(onMeasurement)).toContain('3')
+    press(tool, 'Enter')
+    expect(scene.scene_undo).toHaveBeenCalledTimes(1)
+    expect(pushes()).toBe(2)
+  })
+
+  it('a tool with nothing committed is not disturbed by a change', () => {
+    const { scene, foreignWrite } = makeHistoryScene()
+    const { tool, onMeasurement } = makeTool(scene)
+    foreignWrite()
+    tool.onDocumentChanged!()
+    tool.endRetype!()
+    expect(tool.capturesKey('5')).toBe(false)
+    expect(onMeasurement.mock.calls.filter((c) => c[1]?.blocked !== undefined)).toEqual([])
+  })
+})
+
+describe('PushPullTool — typed zero (D43)', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  /** A drag in progress on a face, nothing committed. */
+  function dragging() {
+    const { scene } = makeHistoryScene()
+    const made = makeTool(scene)
+    made.tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    made.onMeasurement.mockClear()
+    return { ...made, scene, pushes: () => (scene.push_pull as Spy).mock.calls.length }
+  }
+  const blockedCalls = (onMeasurement: Spy) => onMeasurement.mock.calls.filter((c) => c[1]?.blocked !== undefined)
+
+  it('Enter on 0 during a drag blocks it, with no toast, and the drag goes on', () => {
+    const { tool, onMeasurement, onToast, pushes } = dragging()
+    press(tool, '0')
+    press(tool, 'Enter')
+    expect(shownText(onMeasurement)).toContain('0')
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.frozen).toBeFalsy()
+    expect(tool.capturingInput()).toBe(true)
+    expect(pushes()).toBe(0)
+    expect(onToast).not.toHaveBeenCalled()
+    // Enter again does nothing (D34).
+    press(tool, 'Enter')
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('goes blocked after 500 ms with no key, not before', () => {
+    const { tool, onMeasurement } = dragging()
+    press(tool, '0')
+    vi.advanceTimersByTime(499)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(shownText(onMeasurement)).toContain('0')
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+  })
+
+  it('every edit restarts the timer and clears the red', () => {
+    const { tool, onMeasurement } = dragging()
+    press(tool, '0')
+    vi.advanceTimersByTime(400)
+    press(tool, '0')
+    vi.advanceTimersByTime(499)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    press(tool, 'Backspace')
+    expect(shownText(onMeasurement)).toContain('0')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+  })
+
+  it('0 is a prefix of 0.5: finishing it applies it', () => {
+    const { tool, onMeasurement, onToast, scene, pushes } = dragging()
+    press(tool, '0')
+    vi.advanceTimersByTime(500)
+    typeKeys(tool, '.5')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    expect(shownText(onMeasurement)).toContain('0.5')
+    vi.advanceTimersByTime(2000)
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    press(tool, 'Enter')
+    expect(pushes()).toBe(1)
+    expect((scene.push_pull as Spy).mock.calls[0][2]).toBeCloseTo(0.5)
+    expect(onToast).not.toHaveBeenCalled()
+  })
+
+  it('a value that is not zero never goes blocked', () => {
+    const { tool, onMeasurement } = dragging()
+    typeKeys(tool, '5')
+    vi.advanceTimersByTime(2000)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+  })
+
+  it.each([
+    ['Backspace to empty', (tool: PushPullTool) => press(tool, 'Backspace')],
+    ['Escape', (tool: PushPullTool) => press(tool, 'Escape')],
+    ['cancel (tool switch)', (tool: PushPullTool) => tool.cancel()],
+    ['the committing click', (tool: PushPullTool) => tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 2, kind: 'endpoint' }), RAY)],
+  ])('%s before the pause: nothing turns red later', (_name, act) => {
+    const { tool, onMeasurement } = dragging()
+    press(tool, '0')
+    act(tool)
+    expect(shownText(onMeasurement)).toBe('')
+    vi.advanceTimersByTime(2000)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+    expect(shownText(onMeasurement)).toBe('')
+  })
+
+  it('Escape during the drag cancels the gesture, blocked or not', () => {
+    const { tool, onMeasurement, pushes } = dragging()
+    press(tool, '0')
+    press(tool, 'Enter')
+    press(tool, 'Escape')
+    expect(tool.capturingInput()).toBe(false)
+    expect(shownText(onMeasurement)).toBe('')
+    expect(pushes()).toBe(0)
+  })
+
+  it('a drag released without moving still toasts', () => {
+    const { tool, onToast, pushes } = dragging()
+    tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0, kind: 'endpoint' }), RAY)
+    expect(onToast).toHaveBeenCalledWith('Move more before committing push/pull')
+    expect(pushes()).toBe(0)
+  })
+
+  it('in the retype window: blocked at Enter, no toast, the window stays usable', () => {
+    const { tool, onMeasurement, onToast, scene, pushes } = committed()
+    press(tool, '0')
+    press(tool, 'Enter')
+    expect(shownText(onMeasurement)).toContain('0')
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(onToast).not.toHaveBeenCalled()
+    typeKeys(tool, '.5')
+    expect(shownBlocked(onMeasurement)).toBeUndefined()
+    press(tool, 'Enter')
+    expect(scene.scene_undo).toHaveBeenCalledTimes(1)
+    expect(pushes()).toBe(2)
+    expect((scene.push_pull as Spy).mock.calls[1][2]).toBeCloseTo(0.5)
+  })
+
+  it('in the retype window: blocked after the pause; Escape clears it', () => {
+    const { tool, onMeasurement } = committed()
+    press(tool, '0')
+    vi.advanceTimersByTime(499)
+    expect(blockedCalls(onMeasurement)).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(shownBlocked(onMeasurement)).toEqual(ZERO)
+    press(tool, 'Escape')
+    expect(shownText(onMeasurement)).toBe('')
+    vi.advanceTimersByTime(2000)
+    expect(shownText(onMeasurement)).toBe('')
+  })
+
+  it('a window that ends takes the pending zero with it', () => {
+    const { tool, onMeasurement, foreignWrite } = committed()
+    press(tool, '0')
+    foreignWrite()
+    tool.onDocumentChanged!()
+    vi.advanceTimersByTime(2000)
+    expect(shownText(onMeasurement)).toBe('')
+    expect(blockedCalls(onMeasurement)).toEqual([])
+  })
+})
+
+// The shared table of the ended window, run on the tool that has it first: this
+// proves the table itself (a failure here is a defect in the table, not in a
+// tool that has not been changed yet).
+describeEndedWindow({
+  name: 'Push/Pull',
+  message: 'Push/Pull already finished. Click to start again.',
+  retypeValue: '3',
+  bufferKey: 'm',
+  bufferText: '5m',
+  make: () => {
+    const c = committed()
+    const shift = shiftableHistory(c.scene)
+    return {
+      tool: c.tool,
+      onMeasurement: c.onMeasurement,
+      onToast: c.onToast,
+      onCommit: c.onCommit,
+      foreignWrite: shift.foreignWrite,
+      abortedWrite: shift.abortedWrite,
+      undos: () => (c.scene.scene_undo as Spy).mock.calls.length,
+      press: () => {
+        // The press must not pick the face again and start a drag.
+        ;(c.scene.pick_face as Spy).mockReturnValue(undefined)
+        c.tool.onPointerDown(null, RAY)
+      },
+    }
+  },
 })

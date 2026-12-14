@@ -79,7 +79,7 @@
 import { formatNumber } from '../i18n/format'
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { ClickAcquire, Tool, Snap, EditContext } from './types'
+import type { ClickAcquire, Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { displayedFactor, isFreePick } from './displayedValue'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
@@ -97,7 +97,7 @@ import { withGuidePreviews } from './guidePreview'
 import { surfaceSketchTransformReports } from './draftCommit'
 import { editLengthBuffer, isLengthInputKey, parseDistance } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { rayPlaneIntersect } from '../viewport/geoHelpers'
 import { axisColorsForTheme } from '../viewport/axisColors'
@@ -109,7 +109,6 @@ import { collectLeafIds, isDraftKind, nodeRefFromJs } from '../panels/treeModel'
  *  both become the selection. */
 export type OnScaleCommit = (nodes: NodeRef[], guides: readonly bigint[]) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 type Vec3 = [number, number, number]
 
@@ -370,6 +369,10 @@ export class ScaleTool implements Tool {
    * length-with-units target dimension; see `_isBareFactor`). */
   private typed: string = ''
 
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the `ended` state (D39). */
+  private _endedText: string = ''
+
   /** The scale just committed, redoable at a typed factor/dimension until
    *  the next pointer action, Escape, tool switch, or other document
    *  mutation (see `RetypeSpec` and retypeWindow.ts). */
@@ -476,7 +479,7 @@ export class ScaleTool implements Tool {
     this.onToast = onToast
     this.instanceGroupGetter = instanceGroupGetter
     this.onMeasurementCb = onMeasurement
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isScaleInputKey })
 
   }
 
@@ -668,7 +671,7 @@ export class ScaleTool implements Tool {
   /** Armed for Escape's purposes while dragging or while a post-commit
    *  value is being typed (see `toolHasArmedGesture` in tools/types.ts). */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.typed !== ''
+    return this.capturingInput() || this.typed !== '' || this._endedText !== ''
   }
 
   /** Per-key capture (see Tool.capturesKey): a drag keeps the whole
@@ -677,20 +680,65 @@ export class ScaleTool implements Tool {
    *  right after a list's comma. */
   capturesKey(key: string): boolean {
     if (this.capturingInput()) return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (!this.retype.isOpen) return false
     // A space right after a list's comma is part of the list being typed.
     if (key === ' ' && this.typed.endsWith(',')) return true
     return idleRetypeCapturesKey(key, this.typed, isScaleInputKey)
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`). */
+  /** Quietly close the retype window and clear its entry (a pointer press, a
+   *  tool switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
-    this.retype.close()
-    if (this.stage.kind === 'idle' && this.typed !== '') {
+    this.retype.reset()
+    if (this.stage.kind === 'idle' && (this.typed !== '' || this._endedText !== '')) {
+      this.typed = ''
+      this._endedText = ''
+      this.onMeasurementCb('')
+    }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'idle') return
+    this.retype.end()
+    if (this.typed !== '') {
       this.typed = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Scale already finished. Click to start again.` }
+    this.onMeasurementCb(this._typedReadoutOf(text), { blocked })
   }
 
   capturingInput(): boolean {
@@ -747,6 +795,12 @@ export class ScaleTool implements Tool {
     // (gated on `!isMod`) never routes it to a tool's onKey. It arrives via
     // `toggleCenterAnchor()`, driven by a dedicated Ctrl listener in the
     // Viewport (the same reason Shift has its own listener).
+    // ── Ended window: typed keys show blocked (D39) ──
+    this._checkRetype()
+    if (this.stage.kind === 'idle' && this.retype.status() === 'ended' && this.retype.endedCaptures(ev.key)) {
+      this._showEnded(this.retype.endedKey(ev.key))
+      return
+    }
     // Idle retype window (see `RetypeSpec`).
     if (this.stage.kind === 'idle' && this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
       if (ev.key === 'Enter') {
@@ -794,6 +848,7 @@ export class ScaleTool implements Tool {
 
   cancel(): void {
     this.retype.close()
+    this._endedText = ''
     // Reset to idle and clear EVERYTHING in the shared preview group — the
     // drag ghost AND the idle gizmo (both live there). Crucially does NOT
     // redraw the gizmo: cancel() is also the hook ToolController.setTool()
@@ -1506,20 +1561,20 @@ export class ScaleTool implements Tool {
   }
 
   private _reportTyped(): void {
-    if (this.typed.includes(',')) {
+    this.onMeasurementCb(this._typedReadoutOf(this.typed))
+  }
+
+  /** The readout of a typed buffer, as the open window shows it. */
+  private _typedReadoutOf(buf: string): string {
+    if (buf.includes(',')) {
       // A comma list: each part reads as its own value (a bare factor or a length).
-      this.onMeasurementCb(
-        this.typed
-          .split(',')
-          .map((p) => p.trim())
-          .map((p) => (p === '' ? '' : this._isBareFactor(p) ? `×${bareFactor(p)}` : typedLengthReadout(p, getLengthUnit())))
-          .join(', '),
-      )
-      return
+      return buf
+        .split(',')
+        .map((p) => p.trim())
+        .map((p) => (p === '' ? '' : this._isBareFactor(p) ? `×${bareFactor(p)}` : typedLengthReadout(p, getLengthUnit())))
+        .join(', ')
     }
-    this.onMeasurementCb(
-      this._isBareFactor(this.typed) ? `×${bareFactor(this.typed)}` : typedLengthReadout(this.typed, getLengthUnit()),
-    )
+    return this._isBareFactor(buf) ? `×${bareFactor(buf)}` : typedLengthReadout(buf, getLengthUnit())
   }
 
   /** Commit the scale from the typed VCB buffer, then reset to idle. A typed
@@ -1566,7 +1621,10 @@ export class ScaleTool implements Tool {
   /** Commit, then open the retype window on the result (an identity scale
    *  records nothing and opens nothing). */
   private _commitAndArm(spec: RetypeSpec): void {
-    if (this._commit(spec.nodes, spec.guides, spec.pivot, spec.factors)) this.retype.arm(spec)
+    // The commit refreshes the document: that is not another write (D36).
+    this.retype.ownWrite(() => {
+      if (this._commit(spec.nodes, spec.guides, spec.pivot, spec.factors)) this.retype.arm(spec)
+    })
   }
 
   /**
@@ -1586,7 +1644,7 @@ export class ScaleTool implements Tool {
     // would otherwise misread as a refusal and redo the old scale.
     if (factors.every((f) => Math.abs(f - 1) < 1e-9)) {
       const outcome = this.retype.retract()
-      if (outcome === 'stale') this.onToast(retypeStaleMessage('scale'))
+      if (outcome === 'stale') this._showEndedFrom(buf)
       if (outcome === 'ok') {
         this.onCommit(spec.nodes, spec.guides)
         if (spec.nodes.length > 0) this._showGizmo(spec.nodes)
@@ -1598,7 +1656,15 @@ export class ScaleTool implements Tool {
       (hot) => this._commit(hot.nodes, hot.guides, hot.pivot, hot.factors),
       (hot) => ({ ...hot, factors }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('scale'))
+    if (outcome === 'stale') this._showEndedFrom(buf)
+  }
+
+  /** Found too late: the window is over and the typed text goes back into
+   *  the red buffer (D41). Nothing is applied or toasted. */
+  private _showEndedFrom(buf: string): void {
+    let shown: string | null = null
+    for (const ch of buf) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
   }
 
   /** `_parseTypedFactors` over explicit grip axes and box extent instead of

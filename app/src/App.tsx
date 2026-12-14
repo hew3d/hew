@@ -26,6 +26,7 @@ import { AnnotationEditor } from './viewport/AnnotationEditor'
 import { SnapDot } from './viewport/SnapDot'
 import { createInferenceStore, useInferenceInfo, type InferenceStore } from './viewport/inferenceStore'
 import { MeasurementBox } from './viewport/MeasurementBox'
+import type { BlockedEntry, OnMeasurement } from './tools/types'
 import { ViewDie } from './viewport/ViewDie'
 import { GeoReferenceInfo } from './panels/GeoReferenceInfo'
 import { DocumentTree, type LinkedCopyActions } from './panels/DocumentTree'
@@ -59,7 +60,11 @@ interface OpenStepProgress {
 import { TagsPanel } from './panels/TagsPanel'
 import { ComponentsPanel, PurgeUnusedButton } from './panels/ComponentsPanel'
 import { ConfirmDialog } from './panels/ConfirmDialog'
-import { useBusy } from './api/busyState'
+import { getBusy, pulseBusy, subscribeBusy, useBusy } from './api/busyState'
+import { busyBlocks } from './busy/commandClass'
+import { NATIVE_MENU_COMMANDS, NATIVE_MENU_NEVER_GREYED } from './i18n/nativeMenuCommands'
+import { useBusyReason } from './panels/busyReason'
+import { forwardRouter } from './api/forwardRouter'
 import { BusyNotice } from './panels/BusyNotice'
 import { ScenesPanel, ScenesAddButton, useSceneRenameState } from './panels/ScenesPanel'
 import { ObjectInfoPanel } from './panels/ObjectInfoPanel'
@@ -765,6 +770,8 @@ export default function App() {
    *  typed buffer — every other tool's callback never passes `frozen`, so
    *  this stays false for them. */
   const [measurementFrozen, setMeasurementFrozen] = useState(false)
+  /** Set when `measurement` is a typed value that cannot be applied (D32). */
+  const [measurementBlocked, setMeasurementBlocked] = useState<BlockedEntry | undefined>(undefined)
   /** Live inference-cursor info for the tooltip chip. */
   const [inferenceStore] = useState(createInferenceStore)
   const setInferenceInfo = inferenceStore.set
@@ -802,6 +809,17 @@ export default function App() {
    * reverts) the instant it happens — so this exists purely to force a real
    * re-application of an explicit reselect, not to paper over any drift. */
   const [toolActivationSeq, setToolActivationSeq] = useState(0)
+  /** Whether a plugin command holds the document now: the store, or the
+   *  scene itself, which a stale store must not hide (lost-actions D5). */
+  const heldNow = useCallback((): boolean => getBusy() !== null || sceneRef.current?.busy() === true, [])
+  /** The floor under every control that writes (D21): while the document is
+   *  held it pulses the busy notice and answers true. */
+  const pulseIfHeld = useCallback((): boolean => {
+    if (!heldNow()) return false
+    pulseBusy()
+    return true
+  }, [heldNow])
+
   /** The one entry point every camera-tool selection (Camera menu, native
    * menu, keyboard shortcut) should go
    * through — see `toolActivationSeq`'s doc comment. Scoped to the camera
@@ -810,6 +828,12 @@ export default function App() {
    * a multi-click Line chain). Only a tool's keyboard shortcut does that,
    * on purpose (the keymap dispatcher's `run` below). */
   const activateTool = useCallback((name: ToolName) => {
+    // A camera tool is live; a model tool is not (a tool without a command
+    // id counts as a model tool).
+    if (busyBlocks(toolActionId(name) ?? '', heldNow())) {
+      pulseBusy()
+      return
+    }
     setActiveTool(name)
     if (CAMERA_HANDOFF_TOOL_NAMES.has(name)) setToolActivationSeq((s) => s + 1)
   }, [])
@@ -935,6 +959,7 @@ export default function App() {
   // the whole-object path that the removed "Fill selected object" button used
   // to serve — the status bar spells out the Ctrl/Cmd-click shortcut.
   const handleSelectMaterial = (id: bigint) => {
+    if (pulseIfHeld()) return
     setCurrentMaterialId(id)
     setActiveTool('Paint')
   }
@@ -1905,9 +1930,10 @@ export default function App() {
     setToolName(name === 'LibraryPlace' || name === 'PlaceImage' ? 'Select' : name)
   }, [])
 
-  const handleMeasurement = useCallback((text: string, frozen = false) => {
+  const handleMeasurement = useCallback<OnMeasurement>((text, opts) => {
     setMeasurement(text)
-    setMeasurementFrozen(frozen)
+    setMeasurementFrozen(opts?.frozen === true)
+    setMeasurementBlocked(opts?.blocked)
   }, [])
 
   const handleInferenceChange = useCallback((info: InferenceInfo | null) => {
@@ -2182,6 +2208,7 @@ export default function App() {
   )
 
   const handleCommitAnnotationEditor = useCallback((text: string) => {
+    if (pulseIfHeld()) return
     viewportApi.current?.commitAnnotationEditorText(text)
     setAnnotationEditor(null)
     setDocRev((r) => r + 1)
@@ -2569,6 +2596,7 @@ export default function App() {
   /** Add Scene from a menu: reveal the Scenes section first, so the new
    *  row's rename field is mounted when the hook focuses it. */
   const addSceneFromMenu = () => {
+    if (pulseIfHeld()) return
     showTray()
     setShowScenes(true)
     scenesRename.add()
@@ -2664,6 +2692,9 @@ export default function App() {
     // Every commit, undo, and redo reconciles here: subscribers hear of it
     // (docs/agents/HEW_API.md §4.5).
     if (sceneRef.current !== null) pumpEvents(sceneRef.current)
+    // Tell the active tool, which ends a retype window another write made
+    // stale (lost-actions D37 b).
+    viewportApi.current?.documentChanged?.()
     // The warning about data an edit would drop reads after the change landed.
     if (!suppressDirtyRef.current) newerWarnRef.current?.()
   }, [activeContext, trimContextPath, armAutosaveTick, pruneSelection])
@@ -2766,6 +2797,7 @@ export default function App() {
         : Promise.resolve({ ok: false, refusal: 'window_not_ready', message: 'the window is still starting' }),
     getScene: () => sceneRef.current,
     isOpeningDocument: () => skpOpenStepsRef.current,
+    pluginDisplayName: (id) => forwardRouter()?.displayName?.(id) ?? null,
     getViewportApi: () => viewportApi.current,
     reconcile: () => reconcileRef.current(),
     // A live `hew.scenes.apply` drives the SAME activation path the Scenes
@@ -3017,6 +3049,9 @@ export default function App() {
   const deferOpenFailureRef = useRef(false)
   // Desktop drag over the window with only files Hew cannot use (see the native drag-drop effect).
   const [dropNotAllowed, setDropNotAllowed] = useState(false)
+  // A file is being dragged over the window: while a plugin holds the
+  // document that is refused with the same cue (lost-actions D30).
+  const [fileDragOver, setFileDragOver] = useState(false)
   const deferredOpenFailureRef = useRef<{ message: string; code: string | null } | null>(null)
   const toastOpenFailure = useCallback((message: string, refusal: boolean, code?: string | null) => {
     if (deferOpenFailureRef.current && refusal) {
@@ -4048,6 +4083,7 @@ export default function App() {
   // ---------------------------------------------------------------- document lifecycle
 
   const newDocument = useCallback(async () => {
+    if (pulseIfHeld()) return
     const scene = sceneRef.current
     if (scene === null) return
     if (!isPristineDocument(docSessionRef.current, scene)) {
@@ -4069,6 +4105,8 @@ export default function App() {
         }
       }
       if (!(await confirmDiscard())) return
+      // A hold may have begun while the dialog was up.
+      if (pulseIfHeld()) return
     }
     // Pristine (or web fallback): reset in place — a pristine document is
     // reused rather than spawning a second empty one.
@@ -4079,7 +4117,7 @@ export default function App() {
       setDocSession(afterOpen(null, Date.now()))
       if (discardsUnsaved) void clearRecoverySnapshot()
     }
-  }, [confirmDiscard, applyLoadedBytes, clearRecoverySnapshot])
+  }, [confirmDiscard, applyLoadedBytes, clearRecoverySnapshot, pulseIfHeld])
 
   // Show the STL units-chooser modal and resolve with the chosen unit_scale,
   // or null if the user cancels (Escape / backdrop click / Cancel button).
@@ -4114,6 +4152,8 @@ export default function App() {
     if (pick.kind === 'stl') {
       const chosen = await promptStlUnits(pick.name)
       if (chosen === null) return
+      // A hold may have begun while the units dialog was up.
+      if (pulseIfHeld()) return
       stlUnitScale = chosen
     }
 
@@ -4396,7 +4436,7 @@ export default function App() {
   // importDocument's explicit, import-only dialog feeds.
   const openDocument = useCallback(async () => {
     const scene = sceneRef.current
-    if (scene === null) return
+    if (scene === null || pulseIfHeld()) return
     // Re-entrancy guard: shared with importDocument (see openInFlightRef) —
     // a second gesture started while this one is mid-flight (e.g. Ctrl+K
     // behind the STL units modal) would otherwise orphan it. A ref (not
@@ -4415,6 +4455,7 @@ export default function App() {
       const opensNewWindow = !pristine && isTauri
       if (!pristine && !opensNewWindow) {
         if (!(await confirmDiscard())) return
+        if (pulseIfHeld()) return
       }
 
       let pick: OpenPick | null
@@ -4430,6 +4471,8 @@ export default function App() {
         return
       }
       if (pick === null) return // user cancelled — current document unchanged
+      // A hold may have begun while the picker was up.
+      if (pulseIfHeld()) return
 
       // Already open in another window? Focus it and stop — never a second
       // window on the same file (a `.hew` or `.skp` pick; an import lands as
@@ -4439,6 +4482,8 @@ export default function App() {
         typeof pick.handle === 'string' &&
         (await focusExistingWindowFor(pick.handle))
       ) return
+      // A hold may have begun during that round trip.
+      if (pulseIfHeld()) return
 
       if (opensNewWindow) {
         // Every Tauri pick (hew or import) carries a real filesystem path —
@@ -4455,6 +4500,7 @@ export default function App() {
           }
         }
         if (!(await confirmDiscard())) return
+        if (pulseIfHeld()) return
       }
 
       if (pick.kind === 'hew') {
@@ -4494,7 +4540,7 @@ export default function App() {
     } finally {
       openInFlightRef.current = false
     }
-  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runImportPick, runOpenSkp])
+  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runImportPick, runOpenSkp, pulseIfHeld])
 
   // File ▸ Import…'s explicit, import-only dialog (no `.hew` in its filter) —
   // kept alongside the unified Open dialog above for users who specifically
@@ -4502,7 +4548,7 @@ export default function App() {
   // steps once a pick is in hand.
   const importDocument = useCallback(async () => {
     const scene = sceneRef.current
-    if (scene === null) return
+    if (scene === null || pulseIfHeld()) return
     // Importing into the current document restructures it (new top-level
     // nodes at minimum) — refused outright by the kernel only while a
     // COMPONENT frame is open (`ExplodeSessionScope`; a group-only stack
@@ -4537,6 +4583,7 @@ export default function App() {
       const opensNewWindow = !pristine && isTauri
       if (!pristine && !opensNewWindow) {
         if (!(await confirmDiscard())) return
+        if (pulseIfHeld()) return
       }
 
       // Known limitation: openForImport() couples the picker with the file read
@@ -4557,6 +4604,8 @@ export default function App() {
         return
       }
       if (pick === null) return // user cancelled — current document unchanged
+      // A hold may have begun while the picker was up.
+      if (pulseIfHeld()) return
 
       if (opensNewWindow) {
         // Every Tauri import pick carries a real filesystem path (see
@@ -4572,13 +4621,14 @@ export default function App() {
           }
         }
         if (!(await confirmDiscard())) return
+        if (pulseIfHeld()) return
       }
 
       await runImportPick(scene, pick)
     } finally {
       openInFlightRef.current = false
     }
-  }, [confirmDiscard, handleToast, runImportPick, componentFrameOpen])
+  }, [confirmDiscard, handleToast, runImportPick, componentFrameOpen, pulseIfHeld])
 
   // Place Image (File ▸ Import Image…, a picture dropped on the viewport):
   // arm the placement gesture with the picture. Unlike File ▸ Import…, it
@@ -4589,6 +4639,7 @@ export default function App() {
   // note; it is not refused. `at` is a drop point (client pixels): the ghost
   // starts there.
   const startImagePlacement = useCallback(async (fileName: string, bytes: Uint8Array, at?: { clientX: number; clientY: number }) => {
+    if (pulseIfHeld()) return
     // The kernel refuses an import while a component is open
     // (ExplodeSessionScope); say so now rather than after two clicks.
     if (componentFrameOpen) {
@@ -4610,6 +4661,8 @@ export default function App() {
       return
     }
     if (token !== imagePlacementTokenRef.current) return
+    // A hold may have begun while the picture was being prepared.
+    if (pulseIfHeld()) return
     if (!prepared.ok) {
       handleToast(kernelErrorMessage(prepared.code, ''), prepared.code)
       return
@@ -4627,9 +4680,10 @@ export default function App() {
       },
       at,
     )
-  }, [componentFrameOpen, handleToast, t])
+  }, [componentFrameOpen, handleToast, pulseIfHeld, t])
 
   const importImage = useCallback(async () => {
+    if (pulseIfHeld()) return
     if (componentFrameOpen) {
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- kernel error code
       handleToast(kernelErrorMessage('ExplodeSessionScope', ''), 'ExplodeSessionScope')
@@ -4646,8 +4700,9 @@ export default function App() {
       return
     }
     if (picked === null) return
+    if (pulseIfHeld()) return
     await startImagePlacement(picked.name, picked.bytes)
-  }, [componentFrameOpen, handleToast, startImagePlacement, t])
+  }, [componentFrameOpen, handleToast, pulseIfHeld, startImagePlacement, t])
 
   // Scene thumbnail cache (docs/design/scenes.md §5 "Add"): persist the
   // controller's CURRENT thumbnail map under the just-written bytes' own
@@ -4926,8 +4981,8 @@ export default function App() {
   )
 
   const saveDocument = useCallback(
-    (): Promise<boolean> => saveToRef(docSession.currentRef),
-    [docSession.currentRef, saveToRef],
+    (): Promise<boolean> => (pulseIfHeld() ? Promise.resolve(false) : saveToRef(docSession.currentRef)),
+    [docSession.currentRef, saveToRef, pulseIfHeld],
   )
 
   // Save As's in-app format choice (the native picker follows it). Resolves
@@ -4949,7 +5004,7 @@ export default function App() {
   }, [])
 
   const saveAsDocument = useCallback(async (): Promise<boolean> => {
-    if (skpOpenStepsRef.current) return false
+    if (pulseIfHeld() || skpOpenStepsRef.current) return false
     const scene = sceneRef.current
     if (scene === null) return false
     // The format comes from the platform's save panel on the desktop (its
@@ -4976,9 +5031,10 @@ export default function App() {
       format = chosen.format
       compat = takesCompat(chosen.format) && chosen.compat
     }
-    // The dialog may have been open when an open started: it does not write
-    // a half-built document, however it was answered.
-    if (skpOpenStepsRef.current) return false
+    // The dialog may have been open when an open or a plugin command
+    // started: it does not write a half-built document, however it was
+    // answered.
+    if (skpOpenStepsRef.current || pulseIfHeld()) return false
     pushCameraStateToScene(scene)
     const identityAtSave = documentIdentityRef.current
     scene.ensure_document_id()
@@ -5158,6 +5214,8 @@ export default function App() {
         const discardsUnsaved = docSessionRef.current.dirty
         // A Library item opened as a document gives up its remote note (design 7.2).
         const opened = (await noteDroppedFor(path, (p) => libraryStore().nameForPath(p))) ? await withoutNoteOrReport(bytes) : bytes
+        // A hold may have begun during the waits above.
+        if (pulseIfHeld()) return false
         if (opened !== null && applyLoadedBytes(opened, { name: basenameOf(path), label: OPEN_FILE_LABELS.hew, path })) {
           landed = true
           const openedRef: FileRef = { name: basenameOf(path), format: 'hew', handle: path }
@@ -5184,6 +5242,7 @@ export default function App() {
       let landed = false
       try {
         const buf = await readFile()
+        if (pulseIfHeld()) return false
         landed = await runOpenSkp(scene, { name: basenameOf(path), bytes: new Uint8Array(buf), handle: path })
       } finally {
         if (!landed) {
@@ -5194,6 +5253,7 @@ export default function App() {
       return landed
     }
     const buf = await readFile()
+    if (pulseIfHeld()) return false
     const bytes = new Uint8Array(buf)
     const { resolveImportPickFromPath } = await import('./io/tauriFileHost')
     let pick: ImportPick
@@ -5209,7 +5269,7 @@ export default function App() {
     }
     await runImportPick(scene, pick)
     return true
-  }, [applyLoadedBytes, clearRecoverySnapshot, runImportPick, runOpenSkp, toastOpenFailure, bindLibraryItemForPath, withoutNoteOrReport, documentWritesSettled])
+  }, [applyLoadedBytes, clearRecoverySnapshot, runImportPick, runOpenSkp, toastOpenFailure, bindLibraryItemForPath, withoutNoteOrReport, documentWritesSettled, pulseIfHeld])
 
   // File ▸ Revert to Saved, after its confirmation (and the live API's
   // `hew.doc.revert`, which asks none): read the saved file again, load it
@@ -5291,6 +5351,8 @@ export default function App() {
       handleToast(message)
       return { ok: false, message, shown: true }
     }
+    // A hold may have begun during the waits above.
+    if (pulseIfHeld()) return { ok: false, message: t`Revert canceled: the document changed while the file was being read.`, shown: true }
     let landed: boolean
     const editing = libraryEditRef.current
     if (isSkpFormat(ref.format)) {
@@ -5323,7 +5385,7 @@ export default function App() {
     }
     handleToast(t`Reverted to the saved file.`)
     return { ok: true }
-  }, [applyLoadedBytes, runOpenSkp, clearRecoverySnapshot, handleToast, setLibraryEdit, documentWritesSettled, readLatestSession, t])
+  }, [applyLoadedBytes, runOpenSkp, clearRecoverySnapshot, handleToast, setLibraryEdit, documentWritesSettled, readLatestSession, t, pulseIfHeld])
 
   // Tauri-only. The entry point for every "open this path" gesture that can
   // land on a window the user may already be working in: native/in-app "Open
@@ -5357,7 +5419,10 @@ export default function App() {
         const buf = await invoke<ArrayBuffer>('read_file', { path })
         const bytes = new Uint8Array(buf)
         // A Library item opened as a copy gives up its remote note (design 7.2, decision 36).
-        const ok = applyLoadedBytes(await withoutRemoteNote(bytes), { name: basenameOf(path), label: OPEN_FILE_LABELS.hew })
+        const noteless = await withoutRemoteNote(bytes)
+        // A hold may have begun during the read.
+        if (pulseIfHeld()) return
+        const ok = applyLoadedBytes(noteless, { name: basenameOf(path), label: OPEN_FILE_LABELS.hew })
         if (ok) setDocSession(afterImport(name ?? t`Library Item`, Date.now()))
       } catch (err) {
         const message = t`Couldn't open the library item: ${ph({ reason: err instanceof Error ? err.message : String(err) })}`
@@ -5365,16 +5430,20 @@ export default function App() {
         else handleToast(message)
       }
     },
-    [applyLoadedBytes, handleToast, toastOpenFailure],
+    [applyLoadedBytes, handleToast, toastOpenFailure, pulseIfHeld],
   )
   const openLibraryCopyRef = useRef(openLibraryCopy)
   useEffect(() => { openLibraryCopyRef.current = openLibraryCopy }, [openLibraryCopy])
 
   const openPath = useCallback(async (path: string) => {
     const scene = sceneRef.current
-    if (scene === null) return
+    // An open made inside the window is blocked while the document is held;
+    // one from outside waits first (`openFromOutside`).
+    if (scene === null || pulseIfHeld()) return
     // Already open in some window (this one included)? Focus it, done.
     if (await focusExistingWindowFor(path)) return
+    // A hold may have begun during the await.
+    if (pulseIfHeld()) return
     const pristine = isPristineDocument(docSessionRef.current, scene)
     if (!pristine) {
       try {
@@ -5386,9 +5455,39 @@ export default function App() {
         // fall through to a guarded in-place replace, same as openDocument.
       }
       if (!(await confirmDiscard())) return
+      if (pulseIfHeld()) return
     }
     await openPathInPlace(path)
-  }, [confirmDiscard, openPathInPlace])
+  }, [confirmDiscard, openPathInPlace, pulseIfHeld])
+
+  // A file the OS or a second launch hands over while a plugin holds the
+  // document is kept, and opened when the document is free again, in the
+  // order it arrived (lost-actions D22). Cancel frees it too.
+  const outsideTailRef = useRef<Promise<void>>(Promise.resolve())
+  const outsideWaitingRef = useRef(0)
+  const whenFree = useCallback((): Promise<void> => new Promise((resolve) => {
+    if (!heldNow()) {
+      resolve()
+      return
+    }
+    const unsubscribe = subscribeBusy(() => {
+      if (heldNow()) return
+      unsubscribe()
+      resolve()
+    })
+  }), [heldNow])
+  const openFromOutside = useCallback((path: string): Promise<void> => {
+    if (outsideWaitingRef.current === 0 && !heldNow()) return openPathRef.current(path)
+    outsideWaitingRef.current++
+    const run = outsideTailRef.current
+      .then(async () => {
+        await whenFree()
+        await openPathRef.current(path)
+      })
+      .finally(() => { outsideWaitingRef.current-- })
+    outsideTailRef.current = run.catch(() => { /* the caller's to report */ })
+    return run
+  }, [heldNow, whenFree])
 
   // ---------------------------------------------------------------- Open Recent (in-app menu; Linux web menu,  port)
   // The recents list is owned by the Rust shell (recents.json). The native
@@ -5420,10 +5519,13 @@ export default function App() {
   // `cargo run -p kernel --example build_samples`). A sample opens like an
   // import: no file handle, so Save always prompts for a location.
   const openSample = useCallback(async (sample: SampleEntry) => {
+    if (pulseIfHeld()) return
     try {
       const res = await fetch(`samples/${sample.file}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const bytes = new Uint8Array(await res.arrayBuffer())
+      // A hold may have begun during the fetch.
+      if (pulseIfHeld()) return
       if (applyLoadedBytes(bytes)) {
         setDocSession(afterImport(sample.title, Date.now()))
         LogStore.log.info('app', `Opened sample ${sample.file}`)
@@ -5431,7 +5533,7 @@ export default function App() {
     } catch (err: unknown) {
       handleToast(t`Couldn't open the sample: ${ph({ reason: friendlyErrorText(err) })}`)
     }
-  }, [applyLoadedBytes, handleToast])
+  }, [applyLoadedBytes, handleToast, pulseIfHeld])
   const clearRecent = useCallback(() => {
     import('@tauri-apps/api/core')
       .then(({ invoke }) => invoke('clear_recent'))
@@ -5453,6 +5555,7 @@ export default function App() {
   }, [welcomeOpen])
 
   const openWebRecent = useCallback((entry: RecentEntry) => {
+    if (pulseIfHeld()) return
     // A recorded `.skp` re-opens through the open-skp path (no handle: the
     // shelf stores bytes, so Save asks where to write).
     if (entry.format !== undefined && entry.format !== 'hew') {
@@ -5554,7 +5657,7 @@ export default function App() {
 
   const handleRecover = useCallback(() => {
     const listings = recoveryPrompt
-    if (listings === null || listings.length === 0) return
+    if (listings === null || listings.length === 0 || pulseIfHeld()) return
     void (async () => {
       // One snapshot loads here; every other one opens in its own window
       // (new_window parks the slot for the new webview to claim at mount).
@@ -5623,10 +5726,12 @@ export default function App() {
   // every undo/redo entry point — menu, palette, AND the viewport's own
   // Cmd+Z/Cmd+Shift+Z keydown, which never passes through these handlers.
   const handleUndo = useCallback(() => {
+    if (pulseIfHeld()) return
     viewportApi.current?.runUndo()
   }, [])
 
   const handleRedo = useCallback(() => {
+    if (pulseIfHeld()) return
     viewportApi.current?.runRedo()
   }, [])
 
@@ -5880,6 +5985,7 @@ export default function App() {
   // (disabled via `editGates.canDrawText`) and the command-palette/native-
   // menu dispatch route through this one function.
   const openTextDialog = useCallback(() => {
+    if (pulseIfHeld()) return
     if (componentFrameOpen) {
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- kernel error code identifier
       handleToast(kernelErrorMessage('ExplodeSessionScope', ''), 'ExplodeSessionScope')
@@ -5889,6 +5995,7 @@ export default function App() {
   }, [componentFrameOpen, handleToast])
 
   const handleTextPlace = useCallback((result: TextDialogResult) => {
+    if (pulseIfHeld()) return
     setTextDialogOpen(false)
     const { text, font, heightMeters, depthMeters } = result
     const contours = layoutGlyphRun(font.font, text, heightMeters)
@@ -6104,7 +6211,7 @@ export default function App() {
   const handleLibraryUpdate = useCallback(
     async (request: { definitions: string[] } | { all: true }): Promise<void> => {
       const scene = sceneRef.current
-      if (scene === null || libraryUpdateBusy) return
+      if (scene === null || libraryUpdateBusy || pulseIfHeld()) return
       setLibraryUpdateBusy(true)
       try {
         const before = libLinks.links
@@ -6224,11 +6331,13 @@ export default function App() {
     documentSaved: !docSession.dirty,
   })
   const resolvedTheme = useSyncExternalStore(subscribeResolvedTheme, getResolvedTheme)
+  // Set while a plugin command holds the document: plugin items are disabled.
+  const busyReason = useBusyReason()
   const pluginView = useMemo(
-    () => pluginUi?.view({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme }) ?? null,
+    () => pluginUi?.view({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme, busyReason }) ?? null,
     // The state `pluginAppState` reads is listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pluginUi, pluginUiRevision, selection, sessionStack, activeContext, activeTool, docSession.dirty, activeI18n.locale, resolvedTheme],
+    [pluginUi, pluginUiRevision, selection, sessionStack, activeContext, activeTool, docSession.dirty, activeI18n.locale, resolvedTheme, busyReason],
   )
   /** What the view adds to the menu bar, rail and dock; nothing without one. */
   const pluginProps = useMemo(() => {
@@ -6265,8 +6374,8 @@ export default function App() {
   // macOS desktop: what the plugins contribute also goes to the native menu
   // bar. The push reads the window state through a ref, as it is when it
   // sends; it pushes by itself when the contributions change and on focus.
-  const nativeMenuInputRef = useRef(() => ({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme }))
-  nativeMenuInputRef.current = () => ({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme })
+  const nativeMenuInputRef = useRef(() => ({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme, busyReason }))
+  nativeMenuInputRef.current = () => ({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme, busyReason })
   const nativeMenuPushRef = useRef<{ refresh(): void } | null>(null)
   /** Called when this window gains focus, by the native menu's own focus
    *  subscription below. */
@@ -6303,7 +6412,7 @@ export default function App() {
   // The state `when` reads changed; the list is `pluginView`'s own.
   useEffect(() => {
     nativeMenuPushRef.current?.refresh()
-  }, [selection, sessionStack, activeContext, activeTool, docSession.dirty, activeI18n.locale, resolvedTheme])
+  }, [selection, sessionStack, activeContext, activeTool, docSession.dirty, activeI18n.locale, resolvedTheme, busyReason])
 
   const paletteExtraEntries = useMemo(
     () => [
@@ -6381,6 +6490,9 @@ export default function App() {
       },
     ) => {
       const target = saveToLibraryTarget
+      // A profile copy writes only the Library: live during a hold. Anything
+      // that reads the model is held.
+      if (target?.kind !== 'profile' && pulseIfHeld()) return
       setSaveToLibraryTarget(null)
       const scene = sceneRef.current
       if (scene === null || target === null) return
@@ -6666,7 +6778,7 @@ export default function App() {
   const handleSaveMaterialToLibrary = useCallback(
     (materialId: bigint) => {
       const scene = sceneRef.current
-      if (scene === null) return
+      if (scene === null || pulseIfHeld()) return
       const info = scene.material_info(materialId)
       const name = info?.name() ?? 'Material'
       const id = crypto.randomUUID()
@@ -6711,6 +6823,7 @@ export default function App() {
 
   const onLibraryInsert = useCallback(
     (item: LibraryItem, bytes: Uint8Array) => {
+      if (pulseIfHeld()) return
       setShowLibrary(false)
       if (refuseInsertIntoLibraryEdit()) return
       void (async () => {
@@ -6753,6 +6866,7 @@ export default function App() {
   // than silently discarding the current document.
   const onLibraryOpenAsDocument = useCallback(
     (item: LibraryItem, bytes: Uint8Array) => {
+      if (pulseIfHeld()) return
       setShowLibrary(false)
       void (async () => {
         const scene = sceneRef.current
@@ -6879,6 +6993,7 @@ export default function App() {
 
   const onLibraryEdit = useCallback(
     (item: LibraryItem) => {
+      if (pulseIfHeld()) return
       const editing = libraryEditRef.current
       if (editing !== null && editing.fileName === item.file.fileName && editing.ref === docSessionRef.current.currentRef) {
         setShowLibrary(false)
@@ -6968,6 +7083,7 @@ export default function App() {
 
   const onLibraryPaintWith = useCallback(
     (_item: LibraryItem, bytes: Uint8Array) => {
+      if (pulseIfHeld()) return
       const scene = sceneRef.current
       if (scene === null) return
       let ids: BigUint64Array
@@ -6998,6 +7114,7 @@ export default function App() {
 
   const onLibraryAddToPalette = useCallback(
     (item: LibraryItem, bytes: Uint8Array) => {
+      if (pulseIfHeld()) return
       const scene = sceneRef.current
       if (scene === null) return
       let ids: BigUint64Array
@@ -7019,6 +7136,7 @@ export default function App() {
   /** Library ▸ Use on a profile: arm the Fillet tool with it. */
   const onLibraryUseProfile = useCallback(
     (item: LibraryItem, bytes: Uint8Array | null) => {
+      if (pulseIfHeld()) return
       void (async () => {
         let profile: ReturnType<typeof shapeProfile> | null = null
         if (bytes === null) {
@@ -7032,12 +7150,13 @@ export default function App() {
           handleToast(kernelErrorMessage('InvalidProfile', ''), 'InvalidProfile')
           return
         }
+        if (pulseIfHeld()) return
         setFilletProfile(profile)
         setShowLibrary(false)
         setActiveTool('Fillet')
       })()
     },
-    [handleToast],
+    [handleToast, pulseIfHeld],
   )
 
   /** The "Detected width" row of a profile save prompt, from the bytes it
@@ -7065,6 +7184,7 @@ export default function App() {
     [profileWidthRows],
   )
   const onLibrarySaveProfileCopy = useCallback(
+    // Writes only the Library, never the document: live during a hold.
     (item: LibraryItem) => {
       setShowLibrary(false)
       openSaveBuiltInCopy(item.file.fileName, item.displayName)
@@ -7075,6 +7195,7 @@ export default function App() {
   /** The Fillet card's "Save profile…" (under More shapes): the selected drawn chain, else a
    *  copy of the built-in profile that is current. */
   const openSaveProfile = useCallback(() => {
+    // Writes only the Library, never the document: live during a hold.
     const scene = sceneRef.current
     if (scene === null) return
     const chain = selectionChain(scene, selectedIds)
@@ -7233,6 +7354,7 @@ export default function App() {
   }, [handleToast, pushCameraStateToScene])
 
   const handleExportFormat = useCallback((format: ExportFormat, stlSegmentsPerTurn: number, svg?: SvgExportOptions, skpCompat = false, cages?: boolean) => {
+    if (pulseIfHeld()) return
     setExportDialogOpen(false)
     exportCagesRef.current = cages === true && behaviorEnabled('export-cages') ? true : undefined
     if (isSkpExportFormat(format)) {
@@ -7252,6 +7374,7 @@ export default function App() {
   // format list and the chosen format's options in it (io/savePanel.ts);
   // in the browser, which has no such panel, the in-app Export dialog.
   const openExport = useCallback(async () => {
+    if (pulseIfHeld()) return
     if (!hasNativeSavePanel() || fileHostRef.current.writeTo === undefined) {
       setExportDialogOpen(true)
       return
@@ -7519,7 +7642,7 @@ export default function App() {
   // sees the current `selectedIds` (the ref is reassigned fresh every render;
   // see the Fast-Refresh note above `menuActionRef`).
   const deleteSelection = () => {
-    if (selection.length === 0) return
+    if (pulseIfHeld() || selection.length === 0) return
     // Locked items are left behind: the delete runs on the rest (OW-1).
     // Guides and annotations carry no lock and always go; a lone one is
     // named by its kind in the Undo step (`runDelete`).
@@ -7878,17 +8001,10 @@ export default function App() {
       return
     }
     // A plugin command holds the document (docs/agents/PLUGINS.md
-    // "Compounds"): only window focus, settings, updates, and help run.
-    // The palette's actions come through here too.
-    if (
-      sceneRef.current?.busy() &&
-      !(
-        payload.startsWith('win-focus:') ||
-        payload === 'app-settings' ||
-        payload === 'app-check-updates' ||
-        payload.startsWith('help-')
-      )
-    ) {
+    // "Compounds"): a command that would act on it pulses the busy notice
+    // and does nothing (busy/commandClass.ts).
+    if (busyBlocks(payload, heldNow())) {
+      pulseBusy()
       return
     }
     // A plugin's item (menu bar, rail, dock, palette, native menu): the
@@ -8350,6 +8466,7 @@ export default function App() {
     onLibrarySaveProfileCopy,
     openLibraryReview,
     handleToast,
+    pulseIfHeld,
   })
   libraryBridgeRef.current = {
     onLibraryInsert,
@@ -8361,6 +8478,7 @@ export default function App() {
     onLibrarySaveProfileCopy,
     openLibraryReview,
     handleToast,
+    pulseIfHeld,
   }
   useEffect(() => {
     if (!isTauri) return
@@ -8382,6 +8500,10 @@ export default function App() {
           }
           const fileName = payload.fileName
           if (fileName === undefined) return
+          // Insert, open, edit, paint, add to palette and use profile are
+          // floored here: the Library window may not have heard of the hold.
+          const writes = ['insert', 'open', 'edit', 'paint', 'add-palette', 'use-profile'].includes(payload.action ?? '')
+          if (writes && bridge.pulseIfHeld()) return
           // A built-in profile is not a file: it is read from the kernel.
           if (fileName.startsWith('builtin:')) {
             const bundled = (await bundledProfiles()).find((p) => p.id === fileName)
@@ -8408,6 +8530,8 @@ export default function App() {
             // scrapes `case '…':` labels out of this file as menu action
             // ids, and these are library-window verbs, not palette actions.
             const action = payload.action
+            // A command can take the document while the item is read.
+            if (writes && bridge.pulseIfHeld()) return
             if (action === 'insert') bridge.onLibraryInsert(item, bytes)
             else if (action === 'open') bridge.onLibraryOpenAsDocument(item, bytes)
             else if (action === 'edit') bridge.onLibraryEdit(item)
@@ -8449,7 +8573,7 @@ export default function App() {
         // active one's into the Library (adversarial review).
         void import('@tauri-apps/api/core').then(({ invoke }) =>
           invoke('library_push_placements', {
-            payload: JSON.stringify({ placements: libraryPlacements, linkStates: libraryItemStates, paletteHashes }),
+            payload: JSON.stringify({ placements: libraryPlacements, linkStates: libraryItemStates, paletteHashes, busyReason: busyReason ?? null }),
           }),
         ).catch(() => { /* the Library window may simply not exist */ })
       }
@@ -8466,7 +8590,7 @@ export default function App() {
       cancelled = true
       unlisteners.forEach((u) => u())
     }
-  }, [libraryPlacements, libraryItemStates])
+  }, [libraryPlacements, libraryItemStates, busyReason])
 
   // ---------------------------------------------------------------- menu-open-path listener (Tauri only)
   // Emitted by Rust when a recent-file menu item is clicked, or when a file
@@ -8480,7 +8604,7 @@ export default function App() {
     // Window-scoped for the same multi-window reason as menu-action above.
     import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) => {
       return getCurrentWebviewWindow().listen<string>('menu-open-path', (event) => {
-        openPathRef.current(event.payload)
+        void openFromOutside(event.payload)
       })
     }).then((fn) => {
       if (cancelled) { fn(); return }
@@ -8646,7 +8770,7 @@ export default function App() {
                 // review's silent-overwrite path).
                 await openLibraryCopyRef.current(windowOpen.path, windowOpen.name)
               } else {
-                await openPathRef.current(windowOpen.path)
+                await openFromOutside(windowOpen.path)
               }
             } finally {
               deferOpenFailureRef.current = false
@@ -8671,7 +8795,7 @@ export default function App() {
             return
           }
           if (path != null) {
-            await openPathRef.current(path)
+            await openFromOutside(path)
             return
           }
           const { getCurrentWindow } = await import('@tauri-apps/api/window')
@@ -8780,16 +8904,20 @@ export default function App() {
       .then(({ getCurrentWebview }) =>
         getCurrentWebview().onDragDropEvent((event) => {
           if (event.payload.type === 'enter') {
+            setFileDragOver(true)
             const paths = event.payload.paths
             setDropNotAllowed(paths.length > 0 && paths.every((p) => classifyDroppedFile(p) === 'unsupported'))
             return
           }
           if (event.payload.type === 'leave') {
+            setFileDragOver(false)
             setDropNotAllowed(false)
             return
           }
           if (event.payload.type === 'drop') {
+            setFileDragOver(false)
             setDropNotAllowed(false)
+            if (pulseIfHeld()) return
             // The first droppable file in drop order wins, as on the web: a
             // document or model opens or imports through openPath (which
             // dispatches on extension); a picture arms Place Image at the
@@ -8856,19 +8984,15 @@ export default function App() {
     isMac,
     nativeMenu: isTauri && isMac,
     run: (id) => {
-      // A plugin command holds the document (docs/agents/PLUGINS.md
-      // "Compounds"): no shortcut acts on it, a tool's key included. The
-      // chord was already swallowed, so the browser does not act on it
-      // either.
-      if (sceneRef.current?.busy()) return
       // A tool's key restarts the tool even when it is already active
       // (SketchUp's habit): it drops a sticky idle plane lock or a half-made
       // gesture. A tool mid-measurement keeps its letters through
       // `toolCapturesKey`, so this never cuts a typed entry short.
-      if (isToolAction(id)) setToolActivationSeq((s) => s + 1)
+      if (isToolAction(id) && !busyBlocks(id, heldNow())) setToolActivationSeq((s) => s + 1)
       menuActionRef.current(id)
     },
     welcomeOpen: () => welcomeOpenRef.current,
+    busyNow: heldNow,
     toolCapturesKey: (key) => viewportApi.current?.isCapturingInput?.(key) ?? false,
   })
 
@@ -9028,6 +9152,18 @@ export default function App() {
       'edit-undo': canUndo && !pluginBusy,
       'edit-redo': canRedo && !pluginBusy,
     }
+    // Lost actions D29: while a plugin holds the document, every native item
+    // whose command is blocked greys; each one is named every push, so it
+    // returns to its own condition when the run ends (an item the shell is
+    // never told about keeps its last state). On macOS the clipboard items
+    // and Select All/None must keep reaching text fields (they are built
+    // ungated there); elsewhere they grey like the rest. Settings stays live.
+    for (const [id, command] of Object.entries(NATIVE_MENU_COMMANDS)) {
+      if (NATIVE_MENU_NEVER_GREYED.has(id) && (isMac || id === 'app-settings')) continue
+      enabled[id] = (enabled[id] ?? true) && !busyBlocks(command, pluginBusy)
+    }
+    // D22: the Open Recent submenu greys whole.
+    enabled['submenu:open-recent'] = !pluginBusy
     // "Undo Push/Pull" / "Redo Move" (docs/design/v1.1-cycle.md).
     const text: Record<string, string> = { 'edit-undo': undoLabel, 'edit-redo': redoLabel }
     loadMenuBridge()
@@ -9076,16 +9212,34 @@ export default function App() {
   ])
 
   // ---------------------------------------------------------------- drag-drop open
+  // The busy notice pulses once per file drag while the document is held
+  // (lost-actions Q2): on the drag's enter, or on the first dragover that
+  // finds it held. Cleared when the drag leaves the surface or drops.
+  const dragPulsedRef = useRef(false)
   const handleDragOver = useCallback((ev: React.DragEvent) => {
     ev.preventDefault()
-    ev.dataTransfer.dropEffect = 'copy'
+    const held = heldNow()
+    ev.dataTransfer.dropEffect = held ? 'none' : 'copy'
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- DataTransfer type name
+    if (!ev.dataTransfer.types?.includes('Files')) return
+    setFileDragOver(true)
+    if (held && !dragPulsedRef.current) {
+      dragPulsedRef.current = true
+      pulseBusy()
+    }
+  }, [heldNow])
+  const handleDragLeave = useCallback((ev: React.DragEvent) => {
+    // Moving between the surface's own children is not leaving it.
+    if (ev.relatedTarget instanceof Node && ev.currentTarget.contains(ev.relatedTarget)) return
+    dragPulsedRef.current = false
+    setFileDragOver(false)
   }, [])
 
   // A dropped model (.stl, .dae, .glb, .gltf) imports through the same steps
   // as File ▸ Import…: the same gates, then runImportPick (STL asks its units).
   const importDroppedModel = useCallback(async (pick: ImportPick) => {
     const scene = sceneRef.current
-    if (scene === null) return
+    if (scene === null || pulseIfHeld()) return
     if (componentFrameOpen) {
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- kernel error code identifier
       handleToast(kernelErrorMessage('ExplodeSessionScope', ''), 'ExplodeSessionScope')
@@ -9102,6 +9256,7 @@ export default function App() {
   }, [componentFrameOpen, confirmDiscard, handleToast, runImportPick])
 
   const openDroppedPath = useCallback(async (path: string) => {
+    if (pulseIfHeld()) return
     if (classifyDroppedFile(path) === 'import-model' && componentFrameOpen) {
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- kernel error code identifier
       handleToast(kernelErrorMessage('ExplodeSessionScope', ''), 'ExplodeSessionScope')
@@ -9123,6 +9278,9 @@ export default function App() {
 
   const handleDrop = useCallback(async (ev: React.DragEvent) => {
     ev.preventDefault()
+    setFileDragOver(false)
+    dragPulsedRef.current = false
+    if (pulseIfHeld()) return
     // The first dropped file Hew can use. Any dropped file it cannot use
     // (alone or beside a usable one) toasts once.
     const files = Array.from(ev.dataTransfer.files)
@@ -9411,6 +9569,7 @@ export default function App() {
    *  editor). Returns inline error text or null on success, mirroring
    *  handleRenameTag. */
   const handleRenameMaterial = useCallback((id: bigint, name: string): string | null => {
+    if (pulseIfHeld()) return null
     const scene = sceneRef.current
     if (scene === null) return t`No document.`
     try {
@@ -9445,6 +9604,7 @@ export default function App() {
    *  one used on any face/object-base opens the confirm dialog naming how
    *  many (docs/design/v1.1-cycle.md Lane A). */
   const handleDeleteMaterial = useCallback((id: bigint) => {
+    if (pulseIfHeld()) return
     const scene = sceneRef.current
     if (scene === null) return
     const info = scene.material_info(id)
@@ -9461,6 +9621,7 @@ export default function App() {
 
   /** Rename a component definition from the Components panel. */
   const handleRenameComponent = useCallback((id: bigint, name: string): string | null => {
+    if (pulseIfHeld()) return null
     const scene = sceneRef.current
     if (scene === null) return t`No document.`
     try {
@@ -9490,6 +9651,7 @@ export default function App() {
    *  deletes immediately; one with instances opens the confirm dialog
    *  naming how many. */
   const handleDeleteComponent = useCallback((id: bigint) => {
+    if (pulseIfHeld()) return
     const scene = sceneRef.current
     if (scene === null) return
     const rawName = scene.component_name(id)
@@ -9512,6 +9674,7 @@ export default function App() {
    *  to purge" outright when there is nothing pending — no modal for a
    *  no-op. */
   const requestPurgeUnused = useCallback(() => {
+    if (pulseIfHeld()) return
     const scene = sceneRef.current
     if (scene === null) return
     const materialIds = Array.from(scene.unused_materials())
@@ -9529,6 +9692,7 @@ export default function App() {
   }, [handleToast, t])
 
   const confirmPurgeUnused = useCallback(() => {
+    if (pulseIfHeld()) return
     const scene = sceneRef.current
     setPendingPurgePreview(null)
     if (scene === null) return
@@ -9553,6 +9717,8 @@ export default function App() {
       t`Purged ${plural(purgedDefinitions, { one: '# definition', other: '# definitions' })}, ${plural(purgedMaterials, { one: '# material', other: '# materials' })}.`,
     )
   }, [refreshAfterPanelMutation, handleToast])
+
+  const dropCue = dropNotAllowed || (fileDragOver && pluginBusy)
 
   if (error !== null) {
     return (
@@ -9759,7 +9925,7 @@ export default function App() {
   /** Runs a linked-copy scene operation: a typed refusal is a toast, never a silent no-op. */
   const runLinkedOp = (op: (scene: NonNullable<typeof sceneRef.current>) => void): boolean => {
     const scene = sceneRef.current
-    if (scene === null) return false
+    if (scene === null || pulseIfHeld()) return false
     try {
       op(scene)
     } catch (err) {
@@ -9817,14 +9983,16 @@ export default function App() {
 
   /** Outliner row actions for a linked copy (the row's "Copies" menu). */
   const linkedRowActions: LinkedCopyActions = {
-    onUnlink: (node) => handleUnlink(false, node),
-    onUnlinkAll: (node) => handleUnlink(true, node),
-    onSelectCopies: (node) => handleSelectAllCopies(node),
+    onUnlink: (node) => { if (!pulseIfHeld()) handleUnlink(false, node) },
+    onUnlinkAll: (node) => { if (!pulseIfHeld()) handleUnlink(true, node) },
+    onSelectCopies: (node) => { if (!pulseIfHeld()) handleSelectAllCopies(node) },
     onMakeComponent: (node) => {
+      if (pulseIfHeld()) return
       if (blockedWhileEditing(componentFrameOpen, handleToast)) return
       if (node.kind === 'instance') setPromoteTarget({ instance: node.id, defaultName: linkedLabelOf(node.id) })
     },
     onRename: (node, name) => {
+      if (pulseIfHeld()) return
       if (blockedWhileEditing(componentFrameOpen, handleToast)) return
       if (node.kind === 'instance' && name.trim() !== linkedLabelOf(node.id)) runLinkedOp((s) => renameLinkedCopy(s, node.id, name))
     },
@@ -9963,12 +10131,12 @@ export default function App() {
     const steps = lockToastSteps(scene, code, selectedIds)
     if (steps === undefined) return undefined
     return steps.map(({ action, node }): ToastAction => {
-      if (action === 'unlock') return { label: t`Unlock`, run: () => void applyLock([node], false) }
+      if (action === 'unlock') return { label: t`Unlock`, run: () => { if (!pulseIfHeld()) applyLock([node], false) } }
       return {
         label: t`Make Unique`,
         run: () => {
           const s = sceneRef.current
-          if (s === null) return
+          if (s === null || pulseIfHeld()) return
           if (s.is_linked(node.id)) {
             // Make Unique keeps the placement's id, so the selection stays.
             runLinkedOp((sc) => makeUniqueCopy(sc, node.id))
@@ -10024,12 +10192,12 @@ export default function App() {
         onOpen={openDocument}
         onSave={saveDocument}
         onSaveAs={saveAsDocument}
-        onRevertToSaved={() => setRevertPromptOpen(true)}
+        onRevertToSaved={() => { if (!pulseIfHeld()) setRevertPromptOpen(true) }}
         revertToSavedDisabled={!revertable}
         onImport={importDocument}
         onImportImage={() => void importImage()}
         onExport={() => void openExport()}
-        onPrint={() => setPrintDialogOpen(true)}
+        onPrint={() => { if (!pulseIfHeld()) setPrintDialogOpen(true) }}
         onSaveToLibrary={() => menuActionRef.current('save-to-library-doc')}
         saveToLibraryDisabled={!libraryStore().available()}
         onPurgeUnused={() => menuActionRef.current('purge-unused')}
@@ -10079,6 +10247,7 @@ export default function App() {
           activateTool(name as ToolName)
         }}
         onSelectDeformMode={(mode) => {
+          if (pulseIfHeld()) return
           setDeformMode(mode as 'twist' | 'bend' | 'taper' | 'bend-to-path')
           activateTool('Deform')
         }}
@@ -10118,8 +10287,8 @@ export default function App() {
         onScenesAdd={addSceneFromMenu}
         onScenesUpdate={() => menuActionRef.current('scenes-update')}
         sceneUpdateEnabled={scenes.activeSid !== null}
-        onScenesNext={() => scenes.next()}
-        onScenesPrevious={() => scenes.previous()}
+        onScenesNext={() => { if (!pulseIfHeld()) scenes.next() }}
+        onScenesPrevious={() => { if (!pulseIfHeld()) scenes.previous() }}
         scenesNavEnabled={scenes.entries.length > 0}
         sceneTransitionsChecked={sceneTransitionsOn}
         onToggleSceneTransitions={() => setSceneTransitions(!sceneTransitionsOn)}
@@ -10130,7 +10299,7 @@ export default function App() {
         onToggleAxes={() => {
           // The axes flag is recorded in the document's view style, which a
           // running plugin command holds (docs/agents/PLUGINS.md "Compounds").
-          if (sceneRef.current?.busy()) return
+          if (pulseIfHeld()) return
           setShowAxes((v) => !v)
         }}
         showPartAxes={showPartAxes}
@@ -10143,10 +10312,10 @@ export default function App() {
         onToggleWireframe={toggleWireframe}
         onToggleGuides={() => setShowGuides((v) => !v)}
         onToggleTangentEdges={() => setTangentEdgesVisible((v) => !v)}
-        onDeleteGuides={() => viewportApi.current?.deleteAllGuides()}
+        onDeleteGuides={() => { if (!pulseIfHeld()) viewportApi.current?.deleteAllGuides() }}
         sectionPlaneChecked={sectionPlaneMenuState.checked}
         sectionPlaneExists={sectionPlaneMenuState.exists}
-        onToggleSectionActive={() => viewportApi.current?.toggleSectionActive()}
+        onToggleSectionActive={() => { if (!pulseIfHeld()) viewportApi.current?.toggleSectionActive() }}
         onDelete={deleteSelection}
         onEditAction={(id) => menuActionRef.current(id)}
         editGates={{
@@ -10190,7 +10359,7 @@ export default function App() {
         onSentReports={() => handleSentReports()}
         sentReportsNew={sentReportsNew}
         onCheckForUpdates={updaterAvailable ? handleCheckForUpdates : undefined}
-        onOpenOnPhone={isTauri ? () => setPhoneShareOpen(true) : undefined}
+        onOpenOnPhone={isTauri ? () => { if (!pulseIfHeld()) setPhoneShareOpen(true) } : undefined}
         openOnPhoneDisabled={phoneShareDisabled}
         onEnterShopMode={!isTauri && isCoarsePointer() ? handleEnterShopMode : undefined}
         windowList={isTauri ? windowList : undefined}
@@ -10291,9 +10460,11 @@ export default function App() {
           onRunExtra={(id) => menuActionRef.current(id)}
         />
         <div
-          style={{ flex: 1, minWidth: 0, position: 'relative', cursor: dropNotAllowed ? 'not-allowed' : undefined }}
-          data-drop-cue={dropNotAllowed ? 'not-allowed' : undefined}
+          style={{ flex: 1, minWidth: 0, position: 'relative', cursor: dropCue ? 'not-allowed' : undefined }}
+          data-drop-cue={dropCue ? 'not-allowed' : undefined}
+          onDragEnter={handleDragOver}
           onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           // The inference cursor (snap dot + tooltip chip) tracks the pointer
           // inside the viewport; once the pointer leaves for the rail/tray it
@@ -10393,6 +10564,7 @@ export default function App() {
                       : undefined
                 }
                 frozen={measurementFrozen}
+                blocked={measurementBlocked}
                 position={measurementsPosition}
               />
             )}
@@ -10406,14 +10578,15 @@ export default function App() {
           <div style={{ display: 'contents' }} onPointerOver={() => setInferenceInfo(null)}>
             <SelectionPathStrip
               crumbs={pathCrumbs}
-              onSelect={handlePathSelect}
-              onModel={handlePathModel}
+              onSelect={(node) => { if (!pulseIfHeld()) handlePathSelect(node) }}
+              onModel={() => { if (!pulseIfHeld()) handlePathModel() }}
               onFrame={(depth) => {
+                if (pulseIfHeld()) return
                 // The innermost open frame has nothing to close.
                 if (frameClickAction(depth, sessionStack.length, activeContext.length) === 'noop') return
                 handleSetPathDepth(depth + 1)
               }}
-              onEnter={enterNode}
+              onEnter={(node) => { if (!pulseIfHeld()) enterNode(node) }}
             />
           </div>
 
@@ -10863,14 +11036,14 @@ export default function App() {
               sessionStack={sessionStack}
               sessionMembers={sessionMembers}
               onSelect={handleOutlinerSelect}
-              onEnterContext={enterNode}
-              onExitContext={handleExitToModel}
-              onSetContextDepth={handleSetPathDepth}
+              onEnterContext={(node) => { if (!pulseIfHeld()) enterNode(node) }}
+              onExitContext={() => { if (!pulseIfHeld()) handleExitToModel() }}
+              onSetContextDepth={(depth) => { if (!pulseIfHeld()) handleSetPathDepth(depth) }}
               hiddenKeys={hiddenKeys}
-              onToggleHidden={handleToggleHidden}
-              onSetHiddenMany={handleSetHiddenMany}
-              onReparent={handleReparent}
-              onUnlock={(node) => void applyLock([node], false)}
+              onToggleHidden={(node) => { if (!pulseIfHeld()) handleToggleHidden(node) }}
+              onSetHiddenMany={(nodes, hidden) => { if (!pulseIfHeld()) handleSetHiddenMany(nodes, hidden) }}
+              onReparent={(nodes, group) => { if (!pulseIfHeld()) handleReparent(nodes, group) }}
+              onUnlock={(node) => { if (!pulseIfHeld()) applyLock([node], false) }}
               onDropRefused={(reason) => handleToast(reason)}
               linkedActions={linkedRowActions}
               libraryLinks={libLinks.byDefinition}
@@ -10915,11 +11088,11 @@ export default function App() {
               scene={state.scene}
               docRev={docRev}
               hiddenTagPaths={hiddenTagPaths}
-              onToggleTagPath={handleToggleTagPath}
-              onDeleteTag={handleDeleteTag}
+              onToggleTagPath={(path) => { if (!pulseIfHeld()) handleToggleTagPath(path) }}
+              onDeleteTag={(path) => { if (!pulseIfHeld()) handleDeleteTag(path) }}
               revealTag={revealTag}
               onSelectNodes={handleReplaceSelection}
-              onRenameTag={handleRenameTag}
+              onRenameTag={(path, segment) => (pulseIfHeld() ? null : handleRenameTag(path, segment))}
             />
           </TraySection>
           <TraySection
@@ -10956,6 +11129,7 @@ export default function App() {
           copies={cutScope.copies}
           onCancel={() => setCutScope(null)}
           onChoose={(scope) => {
+            if (pulseIfHeld()) return
             const pending = cutScope
             setCutScope(null)
             runBooleanScoped(pending.op, pending.nodes, scope)
@@ -11113,6 +11287,7 @@ export default function App() {
         <StlUnitsDialog
           fileName={pendingStlImport.name}
           onChoose={(unitScale, value) => {
+            if (pulseIfHeld()) return
             setLastStlImportUnit(value)
             setPendingStlImport(null)
             stlUnitsResolveRef.current?.(unitScale)
@@ -11197,7 +11372,9 @@ export default function App() {
           confirmLabel={t`Revert`}
           danger
           cancelDefault
+          disabledReason={busyReason}
           onConfirm={() => {
+            if (pulseIfHeld()) return
             setRevertPromptOpen(false)
             void revertToSaved().then((r) => {
               if (!r.ok && r.shown !== true) handleToast(r.message)
@@ -11215,7 +11392,9 @@ export default function App() {
           body={t`"${libraryItemGoneName}" was removed from the Library while you were editing it. Save it back to the Library as an item again, or cancel and nothing is saved.`}
           confirmLabel={t`Save back to Library`}
           cancelDefault
+          disabledReason={busyReason}
           onConfirm={() => {
+            if (pulseIfHeld()) return
             libraryItemGone.resolve(true)
             setLibraryItemGone(null)
           }}
@@ -11235,7 +11414,9 @@ export default function App() {
           body={materialDeleteBody}
           confirmLabel={t`Delete`}
           danger
+          disabledReason={busyReason}
           onConfirm={() => {
+            if (pulseIfHeld()) return
             const { id, name } = pendingMaterialDelete
             setPendingMaterialDelete(null)
             doDeleteMaterial(id, name)
@@ -11252,7 +11433,9 @@ export default function App() {
           body={componentDeleteBody}
           confirmLabel={t`Delete`}
           danger
+          disabledReason={busyReason}
           onConfirm={() => {
+            if (pulseIfHeld()) return
             const { id, name } = pendingComponentDelete
             setPendingComponentDelete(null)
             doDeleteComponent(id, name)
@@ -11275,6 +11458,7 @@ export default function App() {
           }
           confirmLabel={t`Purge`}
           danger
+          disabledReason={busyReason}
           onConfirm={confirmPurgeUnused}
           onCancel={() => setPendingPurgePreview(null)}
         />
@@ -11287,6 +11471,7 @@ export default function App() {
           opened={reportOpened}
           onClose={() => setImportReport(null)}
           onMakeSolid={() => {
+            if (pulseIfHeld()) return
             setImportReport(null)
             openMakeSolid('import')
           }}
@@ -11299,7 +11484,7 @@ export default function App() {
         <SaveFormatDialog
           initial={saveFormatPrompt.initial}
           initialCompat={saveFormatPrompt.compat}
-          onChoose={settleSaveFormat}
+          onChoose={(answer) => { if (!pulseIfHeld()) settleSaveFormat(answer) }}
           onCancel={() => settleSaveFormat(null)}
         />
       )}
@@ -11325,6 +11510,7 @@ export default function App() {
           leftovers={leftoverPrompt}
           onKeep={() => setLeftoverPrompt(null)}
           onCleanUp={() => {
+            if (pulseIfHeld()) return
             const scene = sceneRef.current
             setLeftoverPrompt(null)
             if (scene === null) return
@@ -11479,11 +11665,13 @@ export default function App() {
           // oxlint-disable-next-line lingui/no-unlocalized-strings -- file-format names
           formatLabel={solidWarning.format === 'stl' ? 'STL' : '3MF'}
           onExport={() => {
+            if (pulseIfHeld()) return
             const format = solidWarning.format
             setSolidWarning(null)
             void (format === 'stl' ? doExportStl() : doExport3mf())
           }}
           onMakeSolid={() => {
+            if (pulseIfHeld()) return
             // Cancels the export and opens Make Solid on the offenders
             // (component members are objects too, so their ids work as is).
             const ids = solidWarning.ids
@@ -11720,6 +11908,7 @@ export default function App() {
           buttonLabel={t`Make component`}
           hint={null}
           onSave={(name) => {
+            if (pulseIfHeld()) return
             const target = promoteTarget
             setPromoteTarget(null)
             runLinkedOp((s) => promoteToComponent(s, target.instance, name))

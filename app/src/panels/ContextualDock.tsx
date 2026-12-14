@@ -42,6 +42,8 @@ import { deriveDockContext, dockVerbsFor, dockChipLabel, dockVerbLabel, isDockVe
 import { ExtraIcon } from './ExtraIcon'
 import { extraTip, type ExtraItem } from './extraItems'
 import type { NodeRef } from './treeModel'
+import { busyBlocks } from '../busy/commandClass'
+import { useBusyReason } from './busyReason'
 
 const NON_TOOL_ICON_SVG: Record<string, string> = {
   'edit-delete': inkEraserSvg,
@@ -99,10 +101,13 @@ interface DockItemProps {
   /** Whether it is the active tool; absent for an extra verb, which is not one. */
   selected?: boolean
   disabled?: boolean
+  /** The document is held: the tooltip says so, so the pointer must reach
+   *  the disabled button. */
+  held?: boolean
   onRun: (id: string) => void
 }
 
-function DockItem({ id, label, icon, title, note, selected, disabled, onRun }: DockItemProps) {
+function DockItem({ id, label, icon, title, note, selected, disabled, held, onRun }: DockItemProps) {
   const [hovered, setHovered] = useState(false)
   const isDisabled = disabled === true
   const isSelected = selected === true
@@ -129,7 +134,7 @@ function DockItem({ id, label, icon, title, note, selected, disabled, onRun }: D
         background: isSelected ? 'var(--accent-tint-18)' : hovered && !isDisabled ? 'var(--surface-hover)' : 'transparent',
         color: isSelected ? 'var(--accent-text-strong)' : 'var(--text-secondary)',
         opacity: isDisabled ? 0.4 : 1,
-        pointerEvents: isDisabled ? 'none' : undefined,
+        pointerEvents: isDisabled && held !== true ? 'none' : undefined,
         cursor: isDisabled ? 'default' : 'pointer',
         fontFamily: 'var(--font-family-ui)',
       }}
@@ -151,16 +156,18 @@ function DockItem({ id, label, icon, title, note, selected, disabled, onRun }: D
   )
 }
 
-/** A first-party verb, as a dock item. */
-function VerbItem({ verb, selected, disabled, onRun }: { verb: DockVerb; selected: boolean; disabled: boolean; onRun: (id: string) => void }) {
+/** A first-party verb, as a dock item. `blocked` is why the held document
+ *  blocks it, shown in place of its name. */
+function VerbItem({ verb, selected, disabled, blocked, onRun }: { verb: DockVerb; selected: boolean; disabled: boolean; blocked: string | undefined; onRun: (id: string) => void }) {
   return (
     <DockItem
       id={verb.id}
       label={dockVerbLabel(verb)}
       icon={<VerbIcon verb={verb} />}
-      title={dockVerbLabel(verb)}
+      title={blocked ?? dockVerbLabel(verb)}
       selected={selected}
-      disabled={disabled}
+      disabled={disabled || blocked !== undefined}
+      held={blocked !== undefined}
       onRun={onRun}
     />
   )
@@ -168,7 +175,7 @@ function VerbItem({ verb, selected, disabled, onRun }: { verb: DockVerb; selecte
 
 /** An extra verb, as a dock item: named, with its note and its state. Only
  *  its own `enabled` greys it. */
-function ExtraVerbItem({ item, onRun }: { item: ExtraItem; onRun: (id: string) => void }) {
+function ExtraVerbItem({ item, held, onRun }: { item: ExtraItem; held: boolean; onRun: (id: string) => void }) {
   return (
     <DockItem
       id={item.id}
@@ -177,6 +184,7 @@ function ExtraVerbItem({ item, onRun }: { item: ExtraItem; onRun: (id: string) =
       title={extraTip(item)}
       note={item.note}
       disabled={!item.enabled}
+      held={held}
       onRun={onRun}
     />
   )
@@ -222,6 +230,7 @@ export function ContextualDock({
   gates,
   extraVerbs = [],
 }: ContextualDockProps) {
+  const busyReason = useBusyReason()
   const baseContext = deriveDockContext(selectedIds, others)
   // Hover only ever promotes 'empty' -> 'sketch' — any other context (an
   // actual selection, or null for guides or annotations alone) is left untouched.
@@ -296,11 +305,12 @@ export function ContextualDock({
           verb={verb}
           selected={verb.id === activeToolId}
           disabled={!isDockVerbEnabled(verb, hoverPreviewOnly)}
+          blocked={busyBlocks(verb.id, busyReason !== undefined) ? busyReason : undefined}
           onRun={onRun}
         />
       ))}
       {extraVerbs.map((item) => (
-        <ExtraVerbItem key={`extra:${item.id}`} item={item} onRun={onRun} />
+        <ExtraVerbItem key={`extra:${item.id}`} item={item} held={busyReason !== undefined} onRun={onRun} />
       ))}
     </div>
   )

@@ -2,6 +2,7 @@
 /** Shared types of the Fillet tool and its stages. */
 
 import type { BlendPreviewer } from './previewer'
+import type { BlockedEntry } from '../types'
 import { type Ray } from '../../viewport/math'
 import { type CurveToken } from '../curveInput'
 import { type FilletProfile } from '../filletSettings'
@@ -230,7 +231,7 @@ export interface FilletHooks {
   /** A sketch or a face drawing changed (a 2D corner). */
   onSketchChange(): void
   onToast(message: string, code?: string): void
-  onMeasurement(text: string): void
+  onMeasurement(text: string, opts?: { blocked?: BlockedEntry }): void
   /** The tool changed the preview outside a pointer event (frame coalescing). */
   requestRender(): void
   /** Run a long commit behind the busy card (shown and painted first).

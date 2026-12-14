@@ -186,7 +186,7 @@ Offset works the same on the ground and on a face. On the ground, the offset out
 
 If the distance is more than the shape can absorb — an inward offset past the middle, or an arc squeezed to nothing — the preview disappears and committing is refused with a message; nothing is committed halfway.
 
-Type a distance right after the click commits too: the offset you just made redoes at the new distance — positive keeps the same inward or outward direction, negative flips it — as many times as you like, until you click a face or profile, press `Esc`, or switch tools.
+Type a distance right after the click commits too: the offset you just made redoes at the new distance — positive keeps the same inward or outward direction, negative flips it — as many times as you like, until you click a face or profile, press `Esc`, switch tools, or make any other change to the model. A typed `0` is not a distance Offset can use: it turns red with "Type a distance other than 0." when you press `Enter` or pause for half a second, and nothing is committed. Keep typing (`0.5`, say) and the red clears.
 
 ## Editing a sketch
 
@@ -241,6 +241,10 @@ There's no input box to click, and none appears. With a tool mid-gesture, start 
 - Feet-inches-fractions, SketchUp style: `5'3"`, `5' 3-1/2"`, `3 1/2"`, `5/8"`.
 
 **Right after the click, too.** Any measurement you can type *before* a shape's committing click, you can also type immediately *after* it: the shape you just drew redraws at the new value, in place — same anchor point, same direction, same everything except the number you changed. Retype and press `Enter` again as many times as you like, until you click, press `Esc`, switch tools, or make any other change to the model (an undo included); a single undo afterward removes the shape entirely, no matter how many times you retyped it. Each tool's section above notes exactly what redraws.
+
+**When it's too late to retype.** The moment one of those things ends the retype, the value in the Measurements box goes away. A number typed after that shows in red with the reason under it, for example "Rectangle already finished. Click to start again." `Enter` does nothing to a red value, `Backspace` edits it, and `Esc` or a click clears it. A late value is never applied, because Hew won't take back your other change to make room for it. A change that Undo doesn't track, such as switching scenes or changing the view style, doesn't end the retype.
+
+A number typed while the active tool has nothing to apply it to shows in red the same way, with a reason such as "Select has no value to type right now." While a red value is showing, the number keys that switch tools (`1` to `6` by default) add to the value. With nothing typed, they switch tools as usual.
 
 The modify tools work the same way right after *their* commit: Push/Pull, Offset (above), Move, Rotate, and Scale each redo the operation you just made at a newly typed value rather than starting a fresh one. [Push/Pull](/learn/push-pull/) and [Move, Rotate, and Scale](/learn/moving-and-transforming/) cover exactly what redoes for each.
 

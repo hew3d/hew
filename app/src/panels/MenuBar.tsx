@@ -24,6 +24,7 @@ import { i18n, type MessageDescriptor } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { useBusyReason } from './busyReason'
+import { busyBlocks } from '../busy/commandClass'
 import { toolLabel, toolSpec, type ToolName } from '../tools/toolRegistry'
 import { DRAW_MENU, TOOLS_MENU, type MenuEntry } from './toolsMenuModel'
 import { isPreviewAction, isPreviewTool, previewBuild } from '../preview'
@@ -710,6 +711,14 @@ function previewTagFor(preview: boolean): string | undefined {
   return previewBuild && preview ? PREVIEW_TAG : undefined
 }
 
+/** The busy reason that blocks command `command` right now, or `undefined`
+ *  when it can run or names no command (lost-actions D11). Same table and
+ *  reason text as `useBusyBlock`, which needs an id. */
+function useRowBlock(command: string | undefined): string | undefined {
+  const reason = useBusyReason()
+  return command !== undefined && busyBlocks(command, reason !== undefined) ? reason : undefined
+}
+
 interface MenuItemProps {
   label: string
   shortcut?: string
@@ -718,23 +727,28 @@ interface MenuItemProps {
   preview?: boolean
   /** The row's tooltip. */
   title?: string
+  /** The command id the row runs. Blocked while the document is held
+   *  (D11): the row greys and its tooltip is the busy reason. */
+  command?: string
   onClick: () => void
 }
 
-function MenuItem({ label, shortcut, disabled = false, preview = false, title, onClick }: MenuItemProps) {
+function MenuItem({ label, shortcut, disabled = false, preview = false, title, command, onClick }: MenuItemProps) {
   const [hovered, setHovered] = useState(false)
+  const block = useRowBlock(command)
+  const off = disabled || block !== undefined
   return (
     <div
-      title={title}
+      title={block ?? title}
       style={{
-        ...MENU_ITEM_STYLE(disabled),
-        background: hovered && !disabled ? 'var(--accent-tint-15, #3a5e9e)' : 'transparent',
+        ...MENU_ITEM_STYLE(off),
+        background: hovered && !off ? 'var(--accent-tint-15, #3a5e9e)' : 'transparent',
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onMouseDown={(e) => {
         e.preventDefault() // don't steal focus
-        if (!disabled) onClick()
+        if (!off) onClick()
       }}
     >
       {/* Empty check gutter, same width as CheckMenuItem's — every row is
@@ -897,22 +911,29 @@ interface CheckMenuItemProps {
   disabled?: boolean
   /** A Preview feature's item: carries the "Preview" tag (preview builds only). */
   preview?: boolean
+  /** The row's tooltip (`MenuItem`'s `title`). */
+  title?: string
+  /** The command id the row runs; blocked while the document is held (D11). */
+  command?: string
   onClick: () => void
 }
 
-function CheckMenuItem({ label, shortcut, checked, disabled = false, preview = false, onClick }: CheckMenuItemProps) {
+function CheckMenuItem({ label, shortcut, checked, disabled = false, preview = false, title, command, onClick }: CheckMenuItemProps) {
   const [hovered, setHovered] = useState(false)
+  const block = useRowBlock(command)
+  const off = disabled || block !== undefined
   return (
     <div
+      title={block ?? title}
       style={{
-        ...MENU_ITEM_STYLE(disabled),
-        background: hovered && !disabled ? 'var(--accent-tint-15, #3a5e9e)' : 'transparent',
+        ...MENU_ITEM_STYLE(off),
+        background: hovered && !off ? 'var(--accent-tint-15, #3a5e9e)' : 'transparent',
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onMouseDown={(e) => {
         e.preventDefault()
-        if (!disabled) onClick()
+        if (!off) onClick()
       }}
     >
       <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }} data-preview-tag={previewTagFor(preview)}>
@@ -1102,6 +1123,7 @@ export function MenuBar({
               shortcut={entry.showKey === false ? undefined : keyFor(entry.tool)}
               checked={activeTool === entry.tool}
               preview={isPreviewTool(entry.tool)}
+              command={toolSpec(entry.tool).actionId}
               onClick={withClose(() => onSelectTool?.(entry.tool))}
             />
           )
@@ -1111,6 +1133,7 @@ export function MenuBar({
               key={entry.actionId}
               label={i18n._(entry.label)}
               preview={isPreviewAction(entry.actionId)}
+              command={entry.actionId}
               onClick={withClose(() => onSelectTool?.(entry.selectName))}
             />
           )
@@ -1121,6 +1144,7 @@ export function MenuBar({
               label={i18n._(entry.label)}
               checked={activeTool === 'Deform' && deformMode === entry.mode}
               preview={isPreviewAction(entry.actionId)}
+              command={entry.actionId}
               onClick={withClose(() => onSelectDeformMode?.(entry.mode))}
             />
           )
@@ -1199,8 +1223,8 @@ export function MenuBar({
         <MenuTrigger id="file" label={t`File`} openMenu={openMenu} onToggle={toggle} onActivate={activate} />
         {openMenu === 'file' && (
           <DropdownPanel>
-            <MenuItem label={t`New`} shortcut={sc('new')} onClick={withClose(onNew)} />
-            <MenuItem label={t`Open…`} shortcut={sc('open')} onClick={withClose(onOpen)} />
+            <MenuItem label={t`New`} command="new" shortcut={sc('new')} onClick={withClose(onNew)} />
+            <MenuItem label={t`Open…`} command="open" shortcut={sc('open')} onClick={withClose(onOpen)} />
             {recentFiles !== undefined && (
               <SubMenu label={t`Open Recent`}>
                 {recentFiles.length === 0 ? (
@@ -1211,6 +1235,7 @@ export function MenuBar({
                       <MenuItem
                         key={p}
                         label={baseName(p)}
+                        command="open"
                         onClick={withClose(() => onOpenRecent?.(p))}
                       />
                     ))}
@@ -1226,13 +1251,13 @@ export function MenuBar({
                 then Print… and any extra items — with Exit still the
                 absolute last item on Windows/Linux. */}
             {onClose !== undefined && (
-              <MenuItem label={t`Close`} shortcut={sc('close')} onClick={withClose(onClose)} />
+              <MenuItem label={t`Close`} command="close" shortcut={sc('close')} onClick={withClose(onClose)} />
             )}
-            <MenuItem label={t`Save`} shortcut={sc('save')} onClick={withClose(onSave)} />
-            <MenuItem label={t`Save As…`} shortcut={sc('save-as')} onClick={withClose(onSaveAs)} />
+            <MenuItem label={t`Save`} command="save" shortcut={sc('save')} onClick={withClose(onSave)} />
+            <MenuItem label={t`Save As…`} command="save-as" shortcut={sc('save-as')} onClick={withClose(onSaveAs)} />
             {onRevertToSaved !== undefined && (
               <MenuItem
-                label={t`Revert to Saved`}
+                label={t`Revert to Saved`} command="revert-to-saved"
                 shortcut={sc('revert-to-saved')}
                 disabled={revertToSavedDisabled}
                 onClick={withClose(onRevertToSaved)}
@@ -1240,7 +1265,7 @@ export function MenuBar({
             )}
             {onSaveToLibrary !== undefined && (
               <MenuItem
-                label={t`Save to Library…`}
+                label={t`Save to Library…`} command="save-to-library-doc"
                 shortcut={sc('save-to-library-doc')}
                 disabled={saveToLibraryDisabled}
                 onClick={withClose(onSaveToLibrary)}
@@ -1249,30 +1274,30 @@ export function MenuBar({
             {onPurgeUnused !== undefined && (
               <>
                 <div style={SEPARATOR_STYLE} />
-                <MenuItem label={t`Purge Unused…`} shortcut={sc('purge-unused')} onClick={withClose(onPurgeUnused)} />
+                <MenuItem label={t`Purge Unused…`} command="purge-unused" shortcut={sc('purge-unused')} onClick={withClose(onPurgeUnused)} />
               </>
             )}
             <div style={SEPARATOR_STYLE} />
             <MenuItem
-              label={t`Import…`}
+              label={t`Import…`} command="import"
               shortcut={sc('import')}
               disabled={editGates?.canImport === false}
               onClick={withClose(onImport)}
             />
             {onImportImage !== undefined && (
               <MenuItem
-                label={t`Import Image…`}
+                label={t`Import Image…`} command="import-image"
                 shortcut={sc('import-image')}
                 disabled={editGates?.canImport === false}
                 onClick={withClose(onImportImage)}
               />
             )}
-            <MenuItem label={t`Export…`} shortcut={sc('export')} onClick={withClose(onExport)} />
+            <MenuItem label={t`Export…`} command="export" shortcut={sc('export')} onClick={withClose(onExport)} />
             {onOpenOnPhone !== undefined && (
               <>
                 <div style={SEPARATOR_STYLE} />
                 <MenuItem
-                  label={t`Open on Phone…`}
+                  label={t`Open on Phone…`} command="open-on-phone"
                   shortcut={sc('open-on-phone')}
                   disabled={openOnPhoneDisabled}
                   onClick={withClose(onOpenOnPhone)}
@@ -1280,7 +1305,7 @@ export function MenuBar({
               </>
             )}
             <div style={SEPARATOR_STYLE} />
-            <MenuItem label={t`Print…`} shortcut={sc('print')} onClick={withClose(onPrint)} />
+            <MenuItem label={t`Print…`} command="print" shortcut={sc('print')} onClick={withClose(onPrint)} />
             {renderExtraTail('file')}
             {onExit !== undefined && (
               <>
@@ -1300,96 +1325,96 @@ export function MenuBar({
             <MenuItem
               label={canUndo && undoLabel !== undefined ? undoLabel : t`Undo`}
               shortcut={sc('undo')}
-              disabled={!canUndo || busyReason !== undefined}
-              title={busyReason}
+              disabled={!canUndo}
+              command="undo"
               onClick={withClose(onUndo)}
             />
             <MenuItem
               label={canRedo && redoLabel !== undefined ? redoLabel : t`Redo`}
               shortcut={sc('redo')}
-              disabled={!canRedo || busyReason !== undefined}
-              title={busyReason}
+              disabled={!canRedo}
+              command="redo"
               onClick={withClose(onRedo)}
             />
             <div style={SEPARATOR_STYLE} />
             <MenuItem
-              label={t`Cut`}
+              label={t`Cut`} command="edit-cut"
               shortcut={sc('edit-cut')}
               disabled={!(editGates?.hasStructuralSelection ?? false)}
               onClick={withClose(() => onEditAction?.('edit-cut'))}
             />
             <MenuItem
-              label={t`Copy`}
+              label={t`Copy`} command="edit-copy"
               shortcut={sc('edit-copy')}
               disabled={!(editGates?.hasStructuralSelection ?? false)}
               onClick={withClose(() => onEditAction?.('edit-copy'))}
             />
             <MenuItem
-              label={t`Paste`}
+              label={t`Paste`} command="edit-paste"
               shortcut={sc('edit-paste')}
               disabled={!(editGates?.clipboardHasContent ?? false)}
               onClick={withClose(() => onEditAction?.('edit-paste'))}
             />
             <MenuItem
-              label={t`Paste In Place`}
+              label={t`Paste In Place`} command="edit-paste-in-place"
               shortcut={sc('edit-paste-in-place')}
               disabled={!(editGates?.clipboardHasContent ?? false)}
               onClick={withClose(() => onEditAction?.('edit-paste-in-place'))}
             />
             <MenuItem
-              label={t`Paste independent`}
+              label={t`Paste independent`} command="edit-paste-independent"
               disabled={!(editGates?.clipboardHasContent ?? false)}
               onClick={withClose(() => onEditAction?.('edit-paste-independent'))}
             />
             {copiesLinked === false && (
               <MenuItem
-                label={t`Paste linked`}
+                label={t`Paste linked`} command="edit-paste-linked"
                 disabled={!(editGates?.clipboardHasContent ?? false)}
                 onClick={withClose(() => onEditAction?.('edit-paste-linked'))}
               />
             )}
             <div style={SEPARATOR_STYLE} />
             <MenuItem
-              label={t`Delete`}
+              label={t`Delete`} command="edit-delete"
               shortcut={sc('edit-delete')}
               onClick={withClose(() => onDelete?.())}
             />
             <MenuItem
-              label={t`Select All`}
+              label={t`Select All`} command="edit-select-all"
               shortcut={sc('edit-select-all')}
               onClick={withClose(() => onEditAction?.('edit-select-all'))}
             />
             <MenuItem
-              label={t`Select None`}
+              label={t`Select None`} command="edit-select-none"
               shortcut={sc('edit-select-none')}
               onClick={withClose(() => onEditAction?.('edit-select-none'))}
             />
             <MenuItem
-              label={t`Invert Selection`}
+              label={t`Invert Selection`} command="edit-invert-selection"
               shortcut={sc('edit-invert-selection')}
               onClick={withClose(() => onEditAction?.('edit-invert-selection'))}
             />
             <div style={SEPARATOR_STYLE} />
             <MenuItem
-              label={t`Lock`}
+              label={t`Lock`} command="edit-lock"
               disabled={!(editGates?.canLock ?? false)}
               onClick={withClose(() => onEditAction?.('edit-lock'))}
             />
             <SubMenu label={t`Unlock`}>
               <MenuItem
-                label={t`Selected`}
+                label={t`Selected`} command="edit-unlock-selected"
                 disabled={!(editGates?.canUnlock ?? false)}
                 onClick={withClose(() => onEditAction?.('edit-unlock-selected'))}
               />
               <MenuItem
-                label={t`All`}
+                label={t`All`} command="edit-unlock-all"
                 disabled={!(editGates?.canUnlockAll ?? false)}
                 onClick={withClose(() => onEditAction?.('edit-unlock-all'))}
               />
             </SubMenu>
             <div style={SEPARATOR_STYLE} />
             <MenuItem
-              label={t`Delete Guide Lines`}
+              label={t`Delete Guide Lines`} command="edit-delete-guides"
               shortcut={sc('edit-delete-guides')}
               onClick={withClose(() => onDeleteGuides?.())}
             />
@@ -1409,100 +1434,100 @@ export function MenuBar({
         {openMenu === 'object' && (
           <DropdownPanel>
             <MenuItem
-              label={t`Group`}
+              label={t`Group`} command="edit-group"
               shortcut={sc('edit-group')}
               disabled={!(editGates?.canGroup ?? false)}
               onClick={withClose(() => onEditAction?.('edit-group'))}
             />
             <MenuItem
-              label={t`Ungroup`}
+              label={t`Ungroup`} command="edit-ungroup"
               shortcut={sc('edit-ungroup')}
               disabled={!(editGates?.canUngroup ?? false)}
               onClick={withClose(() => onEditAction?.('edit-ungroup'))}
             />
             <div style={SEPARATOR_STYLE} />
             <MenuItem
-              label={t`Make Component`}
+              label={t`Make Component`} command="edit-make-component"
               shortcut={sc('edit-make-component')}
               disabled={!((editGates?.canMakeComponent ?? false) || (editGates?.canPromote ?? false))}
               onClick={withClose(() => onEditAction?.('edit-make-component'))}
             />
             <MenuItem
-              label={t`Make Unique`}
+              label={t`Make Unique`} command="edit-make-unique"
               shortcut={sc('edit-make-unique')}
               disabled={!(editGates?.canMakeUnique ?? false)}
               onClick={withClose(() => onEditAction?.('edit-make-unique'))}
             />
             <MenuItem
-              label={t`Unlink`}
+              label={t`Unlink`} command="edit-unlink"
               disabled={!(editGates?.canUnlink ?? false)}
               onClick={withClose(() => onEditAction?.('edit-unlink'))}
             />
             <MenuItem
-              label={t`Unlink all`}
+              label={t`Unlink all`} command="edit-unlink-all"
               disabled={!(editGates?.canUnlinkAll ?? false)}
               onClick={withClose(() => onEditAction?.('edit-unlink-all'))}
             />
             <MenuItem
-              label={t`Link identical copies`}
+              label={t`Link identical copies`} command="edit-link-identical-copies"
               disabled={!(editGates?.canLinkSimilar ?? false)}
               onClick={withClose(() => onEditAction?.('edit-link-identical-copies'))}
             />
             <MenuItem
-              label={t`Select all copies`}
+              label={t`Select all copies`} command="edit-select-all-copies"
               disabled={!(editGates?.canUnlinkAll ?? false)}
               onClick={withClose(() => onEditAction?.('edit-select-all-copies'))}
             />
             <SubMenu label={t`Flip Along`}>
               <MenuItem
-                label={t`Red`}
+                label={t`Red`} command="edit-flip-red"
                 disabled={!(editGates?.canFlip ?? false)}
                 onClick={withClose(() => onEditAction?.('edit-flip-red'))}
               />
               <MenuItem
-                label={t`Green`}
+                label={t`Green`} command="edit-flip-green"
                 disabled={!(editGates?.canFlip ?? false)}
                 onClick={withClose(() => onEditAction?.('edit-flip-green'))}
               />
               <MenuItem
-                label={t`Blue`}
+                label={t`Blue`} command="edit-flip-blue"
                 disabled={!(editGates?.canFlip ?? false)}
                 onClick={withClose(() => onEditAction?.('edit-flip-blue'))}
               />
             </SubMenu>
             <MenuItem
-              label={t`Place Copy`}
+              label={t`Place Copy`} command="edit-place-copy"
               shortcut={sc('edit-place-copy')}
               disabled={!(editGates?.canPlaceCopy ?? false)}
               onClick={withClose(() => onEditAction?.('edit-place-copy'))}
             />
             <MenuItem
-              label={t`Explode`}
+              label={t`Explode`} command="edit-explode"
               shortcut={sc('edit-explode')}
               disabled={!(editGates?.canExplode ?? false)}
               onClick={withClose(() => onEditAction?.('edit-explode'))}
             />
             <MenuItem
-              label={t`Save Selection to Library…`}
+              label={t`Save Selection to Library…`} command="save-to-library"
               shortcut={sc('save-to-library')}
               disabled={!(editGates?.canSaveSelectionToLibrary ?? false)}
               onClick={withClose(() => onEditAction?.('save-to-library'))}
             />
             <div style={SEPARATOR_STYLE} />
             <MenuItem
-              label={t`Union`}
+              label={t`Union`} command="edit-union"
               shortcut={sc('edit-union')}
               disabled={!(editGates?.canBoolean ?? false)}
               onClick={withClose(() => onEditAction?.('edit-union'))}
             />
             <MenuItem
-              label={t`Subtract`}
+              label={t`Subtract`} command="edit-subtract"
               shortcut={sc('edit-subtract')}
               disabled={!(editGates?.canBoolean ?? false)}
               onClick={withClose(() => onEditAction?.('edit-subtract'))}
             />
             <MenuItem
-              label={t`Intersect`}
+              label={t`Intersect`} command="edit-intersect"
               shortcut={sc('edit-intersect')}
               disabled={!(editGates?.canBoolean ?? false)}
               onClick={withClose(() => onEditAction?.('edit-intersect'))}
@@ -1519,6 +1544,7 @@ export function MenuBar({
                     checked={editGates?.smoothLevel === level}
                     disabled={!(editGates?.canSmooth ?? false)}
                     preview={isPreviewAction(id)}
+                    command={id}
                     onClick={withClose(() => onEditAction?.(id))}
                   />
                 ))}
@@ -1526,6 +1552,7 @@ export function MenuBar({
                 {bakeOffered ? (
                   <MenuItem
                     label={t`Bake Smooth`}
+                    command={BAKE_SMOOTH_ACTION}
                     disabled={!(editGates?.canSmooth ?? false)}
                     preview={isPreviewAction(BAKE_SMOOTH_ACTION)}
                     onClick={withClose(() => onEditAction?.(BAKE_SMOOTH_ACTION))}
@@ -1536,6 +1563,7 @@ export function MenuBar({
             {softenOffered ? (
               <MenuItem
                 label={t`Soften Edges…`}
+                command={SOFTEN_EDGES_ACTION}
                 disabled={!(editGates?.canSoften ?? false)}
                 preview={isPreviewAction(SOFTEN_EDGES_ACTION)}
                 onClick={withClose(() => onEditAction?.(SOFTEN_EDGES_ACTION))}
@@ -1543,12 +1571,12 @@ export function MenuBar({
             ) : null}
             {smoothLevels.length > 0 || bakeOffered || softenOffered ? <div style={SEPARATOR_STYLE} /> : null}
             <MenuItem
-              label={MENU.makeSolid}
+              label={MENU.makeSolid} command="make-solid"
               shortcut={sc('make-solid')}
               onClick={withClose(() => onEditAction?.('make-solid'))}
             />
             <MenuItem
-              label={MENU.modelHealthItem}
+              label={MENU.modelHealthItem} command="model-health"
               shortcut={sc('model-health')}
               onClick={withClose(() => onEditAction?.('model-health'))}
             />
@@ -1563,35 +1591,35 @@ export function MenuBar({
         {openMenu === 'view' && (
           <DropdownPanel>
             <CheckMenuItem
-              label={t`Axes`}
+              label={t`Axes`} command="toggle-axes"
               shortcut={sc('toggle-axes')}
               checked={showAxes}
               onClick={withClose(() => onToggleAxes?.())}
             />
             <CheckMenuItem
-              label={t`Part Axes`}
+              label={t`Part Axes`} command="toggle-part-axes"
               checked={showPartAxes}
               onClick={withClose(() => onTogglePartAxes?.())}
             />
             <MenuItem
-              label={t`Reset Drawing Axes`}
+              label={t`Reset Drawing Axes`} command="reset-axes"
               shortcut={sc('reset-axes')}
               onClick={withClose(() => onResetAxes?.())}
             />
             <CheckMenuItem
-              label={t`Grid`}
+              label={t`Grid`} command="toggle-grid"
               shortcut={sc('toggle-grid')}
               checked={showGrid}
               onClick={withClose(() => onToggleGrid?.())}
             />
             <CheckMenuItem
-              label={t`Guides`}
+              label={t`Guides`} command="toggle-guides"
               shortcut={sc('toggle-guides')}
               checked={showGuides}
               onClick={withClose(() => onToggleGuides?.())}
             />
             <CheckMenuItem
-              label={t`Tangent Edges`}
+              label={t`Tangent Edges`} command="toggle-tangent-edges"
               checked={showTangentEdges}
               onClick={withClose(() => onToggleTangentEdges?.())}
             />
@@ -1600,20 +1628,20 @@ export function MenuBar({
                 the placed cut — SketchUp's own View ▸ Section Cuts vs
                 Tools ▸ Section Plane naming split. */}
             <CheckMenuItem
-              label={t`Section Cut`}
+              label={t`Section Cut`} command="toggle-section-active"
               shortcut={sc('toggle-section-active')}
               checked={sectionPlaneChecked}
               disabled={!sectionPlaneExists}
               onClick={withClose(() => onToggleSectionActive?.())}
             />
             <CheckMenuItem
-              label={t`X-ray`}
+              label={t`X-ray`} command="toggle-xray"
               shortcut={sc('toggle-xray')}
               checked={xray}
               onClick={withClose(() => onToggleXray?.())}
             />
             <CheckMenuItem
-              label={t`Wireframe`}
+              label={t`Wireframe`} command="toggle-wireframe"
               shortcut={sc('toggle-wireframe')}
               checked={wireframe}
               onClick={withClose(() => onToggleWireframe?.())}
@@ -1628,19 +1656,19 @@ export function MenuBar({
                 set-and-forget layout choices, and SketchUp reserves no key
                 for its trays either. */}
             <CheckMenuItem
-              label={t`Compact Tool Rail`}
+              label={t`Compact Tool Rail`} command="toggle-compact-rail"
               shortcut={sc('toggle-compact-rail')}
               checked={compactRail}
               onClick={withClose(() => onToggleCompactRail?.())}
             />
             <CheckMenuItem
-              label={t`Tray`}
+              label={t`Tray`} command="toggle-tray"
               shortcut={sc('toggle-tray')}
               checked={showTray}
               onClick={withClose(() => onToggleTray?.())}
             />
             <CheckMenuItem
-              label={t`Contextual Dock`}
+              label={t`Contextual Dock`} command="toggle-dock"
               shortcut={sc('toggle-dock')}
               checked={showDock}
               onClick={withClose(() => onToggleDock?.())}
@@ -1659,31 +1687,31 @@ export function MenuBar({
             )}
             <div style={SEPARATOR_STYLE} />
             <CheckMenuItem
-              label={t`Model Info`}
+              label={t`Model Info`} command="toggle-model-info"
               shortcut={sc('toggle-model-info')}
               checked={showModelInfo}
               onClick={withClose(() => onToggleModelInfo?.())}
             />
             <CheckMenuItem
-              label={t`Object Info`}
+              label={t`Object Info`} command="toggle-object-info"
               shortcut={sc('toggle-object-info')}
               checked={showObjectInfo}
               onClick={withClose(() => onToggleObjectInfo?.())}
             />
             <CheckMenuItem
-              label={t`Materials`}
+              label={t`Materials`} command="toggle-materials"
               shortcut={sc('toggle-materials')}
               checked={showMaterials}
               onClick={withClose(() => onToggleMaterials?.())}
             />
             <CheckMenuItem
-              label={t`Components`}
+              label={t`Components`} command="toggle-components"
               shortcut={sc('toggle-components')}
               checked={showComponents}
               onClick={withClose(() => onToggleComponents?.())}
             />
             <CheckMenuItem
-              label={t`Tags`}
+              label={t`Tags`} command="toggle-tags"
               shortcut={sc('toggle-tags')}
               checked={showTags}
               onClick={withClose(() => onToggleTags?.())}
@@ -1691,42 +1719,42 @@ export function MenuBar({
             <div style={SEPARATOR_STYLE} />
             <SubMenu label={t`Scenes`}>
               <CheckMenuItem
-                label={t`Scenes Panel`}
+                label={t`Scenes Panel`} command="toggle-scenes"
                 shortcut={sc('toggle-scenes')}
                 checked={showScenes}
                 onClick={withClose(() => onToggleScenes?.())}
               />
               <div style={SEPARATOR_STYLE} />
-              <MenuItem label={t`Add Scene`} shortcut={sc('scenes-add')} onClick={withClose(() => onScenesAdd?.())} />
+              <MenuItem label={t`Add Scene`} command="scenes-add" shortcut={sc('scenes-add')} onClick={withClose(() => onScenesAdd?.())} />
               <MenuItem
-                label={t`Update Scene`}
+                label={t`Update Scene`} command="scenes-update"
                 shortcut={sc('scenes-update')}
                 disabled={!sceneUpdateEnabled}
                 onClick={withClose(() => onScenesUpdate?.())}
               />
               <div style={SEPARATOR_STYLE} />
               <MenuItem
-                label={t`Next Scene`}
+                label={t`Next Scene`} command="scenes-next"
                 shortcut={sc('scenes-next')}
                 disabled={!scenesNavEnabled}
                 onClick={withClose(() => onScenesNext?.())}
               />
               <MenuItem
-                label={t`Previous Scene`}
+                label={t`Previous Scene`} command="scenes-previous"
                 shortcut={sc('scenes-previous')}
                 disabled={!scenesNavEnabled}
                 onClick={withClose(() => onScenesPrevious?.())}
               />
               <div style={SEPARATOR_STYLE} />
               <CheckMenuItem
-                label={t`Scene Transitions`}
+                label={t`Scene Transitions`} command="scenes-transitions"
                 shortcut={sc('scenes-transitions')}
                 checked={sceneTransitionsChecked}
                 onClick={withClose(() => onToggleSceneTransitions?.())}
               />
             </SubMenu>
             <CheckMenuItem
-              label={t`Changes`}
+              label={t`Changes`} command="toggle-changes"
               shortcut={sc('toggle-changes')}
               checked={showChanges}
               onClick={withClose(() => onToggleChanges?.())}
@@ -1736,13 +1764,19 @@ export function MenuBar({
             )}
             {onOpenPalette !== undefined && (
               <MenuItem
-                label={t`Command Palette…`}
+                label={t`Command Palette…`} command="open-palette"
                 shortcut={sc('open-palette')}
                 onClick={withClose(onOpenPalette)}
               />
             )}
             {onEnterShopMode !== undefined && (
-              <MenuItem label={t`Shop Mode`} onClick={withClose(() => onEnterShopMode())} />
+              // Shop Mode reloads the window, which would drop the held document.
+              <MenuItem
+                label={t`Shop Mode`}
+                disabled={busyReason !== undefined}
+                title={busyReason}
+                onClick={withClose(() => onEnterShopMode())}
+              />
             )}
             {renderExtraTail('view')}
           </DropdownPanel>
@@ -1755,19 +1789,19 @@ export function MenuBar({
         {openMenu === 'camera' && (
           <DropdownPanel>
             <CheckMenuItem
-              label={toolLabel(T.Orbit)}
+              label={toolLabel(T.Orbit)} command="tool-orbit"
               shortcut={keyFor(T.Orbit)}
               checked={activeTool === T.Orbit}
               onClick={withClose(() => onSelectTool?.(T.Orbit))}
             />
             <CheckMenuItem
-              label={toolLabel(T.Pan)}
+              label={toolLabel(T.Pan)} command="tool-pan"
               shortcut={keyFor(T.Pan)}
               checked={activeTool === T.Pan}
               onClick={withClose(() => onSelectTool?.(T.Pan))}
             />
             <CheckMenuItem
-              label={toolLabel(T.Zoom)}
+              label={toolLabel(T.Zoom)} command="tool-zoom"
               shortcut={keyFor(T.Zoom)}
               checked={activeTool === T.Zoom}
               onClick={withClose(() => onSelectTool?.(T.Zoom))}
@@ -1779,19 +1813,19 @@ export function MenuBar({
                 bare-letter shortcut in v1 (SketchUp ships none for these
                 either), same as Zoom Window below. */}
             <CheckMenuItem
-              label={toolLabel(T.PositionCamera)}
+              label={toolLabel(T.PositionCamera)} command="tool-position-camera"
               shortcut={keyFor(T.PositionCamera)}
               checked={activeTool === T.PositionCamera}
               onClick={withClose(() => onSelectTool?.(T.PositionCamera))}
             />
             <CheckMenuItem
-              label={toolLabel(T.Walk)}
+              label={toolLabel(T.Walk)} command="tool-walk"
               shortcut={keyFor(T.Walk)}
               checked={activeTool === T.Walk}
               onClick={withClose(() => onSelectTool?.(T.Walk))}
             />
             <CheckMenuItem
-              label={toolLabel(T.LookAround)}
+              label={toolLabel(T.LookAround)} command="tool-look-around"
               shortcut={keyFor(T.LookAround)}
               checked={activeTool === T.LookAround}
               onClick={withClose(() => onSelectTool?.(T.LookAround))}
@@ -1800,7 +1834,7 @@ export function MenuBar({
                 button to fly under any tool; this entry LATCHES the same
                 flight on for trackpads (§10) — a check, not a tool. */}
             <CheckMenuItem
-              label={t`Fly`}
+              label={t`Fly`} command="toggle-fly"
               shortcut={sc('toggle-fly')}
               checked={flyChecked ?? false}
               onClick={withClose(() => onToggleFly?.())}
@@ -1811,33 +1845,33 @@ export function MenuBar({
                 (typed-degree/mm entry, or Shift-drag/wheel — camera.md §2,
                 camera-playtest2.md §3), never a separate menu item. */}
             <MenuItem
-              label={toolLabel(T.ZoomWindow)}
+              label={toolLabel(T.ZoomWindow)} command="tool-zoom-window"
               shortcut={keyFor(T.ZoomWindow)}
               onClick={withClose(() => onSelectTool?.(T.ZoomWindow))}
             />
             <MenuItem
-              label={t`Zoom Extents`}
+              label={t`Zoom Extents`} command="zoom-extents"
               shortcut={sc('zoom-extents')}
               onClick={withClose(() => onZoomExtents?.())}
             />
             <div style={SEPARATOR_STYLE} />
             <CheckMenuItem
-              label={t`Parallel Projection`}
+              label={t`Parallel Projection`} command="toggle-parallel-projection"
               shortcut={sc('toggle-parallel-projection')}
               checked={parallelProjectionChecked}
               onClick={withClose(() => onToggleParallelProjection?.())}
             />
             <div style={SEPARATOR_STYLE} />
             <SubMenu label={t`Standard Views`}>
-              <MenuItem label={t`Top`} shortcut={sc('view-top')} onClick={withClose(() => onStandardView?.('top'))} />
-              <MenuItem label={t`Bottom`} shortcut={sc('view-bottom')} onClick={withClose(() => onStandardView?.('bottom'))} />
-              <MenuItem label={t`Front`} shortcut={sc('view-front')} onClick={withClose(() => onStandardView?.('front'))} />
-              <MenuItem label={t({ context: 'view', message: 'Back' })} shortcut={sc('view-back')} onClick={withClose(() => onStandardView?.('back'))} />
-              <MenuItem label={t`Left`} shortcut={sc('view-left')} onClick={withClose(() => onStandardView?.('left'))} />
-              <MenuItem label={t`Right`} shortcut={sc('view-right')} onClick={withClose(() => onStandardView?.('right'))} />
+              <MenuItem label={t`Top`} command="view-top" shortcut={sc('view-top')} onClick={withClose(() => onStandardView?.('top'))} />
+              <MenuItem label={t`Bottom`} command="view-bottom" shortcut={sc('view-bottom')} onClick={withClose(() => onStandardView?.('bottom'))} />
+              <MenuItem label={t`Front`} command="view-front" shortcut={sc('view-front')} onClick={withClose(() => onStandardView?.('front'))} />
+              <MenuItem label={t({ context: 'view', message: 'Back' })} command="view-back" shortcut={sc('view-back')} onClick={withClose(() => onStandardView?.('back'))} />
+              <MenuItem label={t`Left`} command="view-left" shortcut={sc('view-left')} onClick={withClose(() => onStandardView?.('left'))} />
+              <MenuItem label={t`Right`} command="view-right" shortcut={sc('view-right')} onClick={withClose(() => onStandardView?.('right'))} />
               <div style={SEPARATOR_STYLE} />
-              <MenuItem label={t`Iso`} shortcut={sc('view-iso')} onClick={withClose(() => onStandardView?.('iso'))} />
-              <MenuItem label={t`Home`} shortcut={sc('view-home')} onClick={withClose(() => onHomeView?.())} />
+              <MenuItem label={t`Iso`} command="view-iso" shortcut={sc('view-iso')} onClick={withClose(() => onStandardView?.('iso'))} />
+              <MenuItem label={t`Home`} command="view-home" shortcut={sc('view-home')} onClick={withClose(() => onHomeView?.())} />
             </SubMenu>
             {renderExtraTail('camera')}
           </DropdownPanel>
@@ -1854,7 +1888,7 @@ export function MenuBar({
             {renderMenuEntries(DRAW_MENU)}
             <div style={SEPARATOR_STYLE} />
             <MenuItem
-              label={t`3D Text…`}
+              label={t`3D Text…`} command="draw-3d-text"
               shortcut={sc('draw-3d-text')}
               disabled={editGates?.canDrawText === false}
               onClick={withClose(() => onDrawText?.())}
@@ -1901,7 +1935,7 @@ export function MenuBar({
             <DropdownPanel>
               {onToggleLibrary !== undefined && (
                 <CheckMenuItem
-                  label={t`Library`}
+                  label={t`Library`} command="toggle-library"
                   shortcut={sc('open-library')}
                   checked={showLibrary}
                   onClick={withClose(() => onToggleLibrary())}
@@ -1947,22 +1981,23 @@ export function MenuBar({
             )}
             {onOpenGuide !== undefined && (
               <>
-                <MenuItem label={t`Hew Help`} shortcut={sc('open-guide')} onClick={withClose(onOpenGuide)} />
+                <MenuItem label={t`Hew Help`} command="open-guide" shortcut={sc('open-guide')} onClick={withClose(onOpenGuide)} />
                 <div style={SEPARATOR_STYLE} />
               </>
             )}
             <MenuItem
-              label={t`Report Bug…`}
+              label={t`Report Bug…`} command="report-bug"
               shortcut={sc('report-bug')}
               onClick={withClose(() => onReportBug?.())}
             />
             <MenuItem
               label={sentReportsNew > 0 ? t`Sent Reports (${sentReportsNew} new)…` : t`Sent Reports…`}
+              command="sent-reports"
               shortcut={sc('sent-reports')}
               onClick={withClose(() => onSentReports?.())}
             />
             <CheckMenuItem
-              label={t`Debug Log`}
+              label={t`Debug Log`} command="toggle-debug-log"
               shortcut={sc('toggle-debug-log')}
               checked={showDebugLog}
               onClick={withClose(() => onToggleDebugLog?.())}

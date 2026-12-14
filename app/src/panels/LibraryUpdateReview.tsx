@@ -27,6 +27,7 @@ import {
   type UpdateOutcome,
 } from '../library/libraryUpdates'
 import { BUTTON_STYLE, PRIMARY_STYLE } from './FollowNoticeBar'
+import { useBusyReason } from './busyReason'
 
 export interface LibraryUpdateReviewProps {
   links: readonly LibraryLink[]
@@ -79,6 +80,8 @@ export function LibraryUpdateReview({
   onClose,
 }: LibraryUpdateReviewProps) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
+  const writesBlocked = busy || busyReason !== undefined
   const rows = reviewRows(links, itemName)
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const isChecked = (row: ReviewRow): boolean => !row.locked && (overrides[row.key] ?? defaultChecked(row))
@@ -193,7 +196,8 @@ export function LibraryUpdateReview({
           <button
             type="button"
             style={BUTTON_STYLE}
-            disabled={busy || !anyNewer}
+            disabled={writesBlocked || !anyNewer}
+            title={busyReason}
             onClick={onUpdateAllNewer}
             data-testid="library-review-update-newer"
           >
@@ -202,7 +206,8 @@ export function LibraryUpdateReview({
           <button
             type="button"
             style={PRIMARY_STYLE}
-            disabled={busy || checkedRows.length === 0}
+            disabled={writesBlocked || checkedRows.length === 0}
+            title={busyReason}
             onClick={() => onUpdateSelected(checkedRows.flatMap((r) => r.definitions))}
             data-testid="library-review-update-selected"
           >

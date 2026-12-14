@@ -2,6 +2,8 @@
  *  hook for everything that shows a shortcut. */
 
 import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { getBusy } from '../api/busyState'
+import { busyBlocks } from '../busy/commandClass'
 import { resolveKeydown, type DispatchContext } from './dispatch'
 import { commandForChord, currentKeymap, subscribeKeymap, type Keymap } from './keymap'
 import { nativeChord } from './nativeMenu'
@@ -17,6 +19,9 @@ export interface KeymapDispatchOptions {
   /** Read on every keydown: the active tool claims `key` for its typed
    *  measurement. */
   toolCapturesKey?: (key: string) => boolean
+  /** A plugin command holds the document; read on every keydown. Defaults
+   *  to the busy store. */
+  busyNow?: () => boolean
   /** Restricts which commands this surface runs (Shop Mode's three tools);
    *  a chord of any other command is left alone. */
   allow?: (id: string) => boolean
@@ -40,6 +45,7 @@ export function dispatchContext(o: KeymapDispatchOptions): DispatchContext {
     dialogOpen: dialogOwnsKeyboard,
     commandForChord,
     nativeChord,
+    blockedNow: (id) => busyBlocks(id, o.busyNow?.() ?? getBusy() !== null),
   }
 }
 

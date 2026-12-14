@@ -186,9 +186,12 @@ export class FilletTool implements Tool {
   capturesKey(key: string): boolean {
     const idle = this.c.stage.kind === 'idle'
     if (this.typingElsewhere()) return false
+    this.checkRetype()
     this.refreshHover()
     if (!idle) return this.stageCapturesKey(key)
     if (this.c.collected.length > 0 && (isDigitStart(key) || this.c.retypeTyped !== '')) return true
+    // An ended window takes typed keys before a hovered edge does (D39).
+    if (this.c.retype.status() === 'ended' && this.c.retype.endedCaptures(key)) return true
     if (this.c.hover.kind === 'blend' && (key === 'Delete' || key === 'Backspace')) return true
     if (this.typingPicksHover(key)) return true
     if (this.c.retype.isOpen) return idleRetypeCapturesKey(key, this.c.retypeTyped, isCurveInputKey)
@@ -202,6 +205,7 @@ export class FilletTool implements Tool {
    *  easily, picks only when there is no fillet to retype. */
   private typingPicksHover(key: string): boolean {
     if (!isDigitStart(key) || this.c.retypeTyped !== '' || this.c.collected.length > 0) return false
+    if (this.c.retype.status() === 'ended') return false
     const k = this.c.hover.kind
     if (k === 'corner') return cornerProfileOk()
     return k === 'edge' || (k === 'face' && !this.c.retype.isOpen)
@@ -226,14 +230,43 @@ export class FilletTool implements Tool {
     return isCurveInputKey(key)
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete. */
+  /** Quietly close the retype window and clear its entry (a pointer press,
+   *  Escape, a tool switch). The host uses `endRetype` for Undo, Redo and
+   *  deletes. */
   disarmRetype(): void {
     // A note describes the model as it was before what is about to run.
     this.c.note = null
     this.c.retype.close()
     this.c.retypeTyped = ''
     if (this.c.stage.kind === 'idle') this.c.measure('')
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.c.stage.kind !== 'idle') return
+    this.c.note = null
+    if (!this.c.retype.isOpen) return
+    this.c.retype.end()
+    this.c.retypeTyped = ''
+    this.c.measure('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.c.stage.kind !== 'idle' || !this.c.retype.check()) return
+    this.c.retypeTyped = ''
+    this.c.measure('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer. */
+  private checkRetype(): void {
+    if (this.c.stage.kind !== 'idle' || !this.c.retype.check()) return
+    const carried = this.c.retypeTyped
+    this.c.retypeTyped = ''
+    this.c.carryIntoEnded(carried)
   }
 
   setEditContext(ctx: EditContext): void {
@@ -402,6 +435,7 @@ export class FilletTool implements Tool {
     this.flushMove()
     this.attach()
     this.c.retype.close()
+    if (this.c.retypeTyped !== '' && this.c.stage.kind === 'idle') this.c.measure('')
     this.c.retypeTyped = ''
     if (this.altHeld) this.pointerDuringAlt = true
     this.c.lastRay = ray
@@ -480,6 +514,7 @@ export class FilletTool implements Tool {
     const key = ev.key
     if (key === 'Alt' || key === 'Shift' || key === 'Control' || key === 'Meta') return
     this.c.note = null
+    this.checkRetype()
     const pending = this.activationKeyPending
     this.activationKeyPending = false
     if (pending && (key === 'F' || key === 'f')) return
@@ -545,6 +580,11 @@ export class FilletTool implements Tool {
 
     // Idle.
     this.refreshHover()
+    // Ended window: typed keys show blocked, Enter does nothing (D39).
+    if (this.c.retype.status() === 'ended' && this.c.retype.endedCaptures(key)) {
+      this.c.showEndedText(this.c.retype.endedKey(key))
+      return
+    }
     if (this.c.hover.kind === 'blend' && (key === 'Delete' || key === 'Backspace')) {
       this.c.edit.removeHovered(this.c.hover)
       return
@@ -588,7 +628,7 @@ export class FilletTool implements Tool {
       this.resetStage()
       return
     }
-    if (this.c.retype.isOpen || this.c.retypeTyped !== '') {
+    if (this.c.retype.isOpen || this.c.retype.status() === 'ended' || this.c.retypeTyped !== '') {
       this.disarmRetype()
       return
     }
@@ -713,7 +753,9 @@ export class FilletTool implements Tool {
   onHistoryChanged(): void {
     this.c.note = null
     this.c.dropBlendNotes()
-    this.c.retype.close()
+    // The host disarms the window before this call (Viewport's
+    // disarmActivePostCommitWindow): an ended window keeps its red buffer.
+    if (this.c.retype.status() !== 'ended') this.c.retype.close()
     this.c.retypeTyped = ''
     if (this.c.stage.kind !== 'idle') this.resetStage()
     this.c.collected = []

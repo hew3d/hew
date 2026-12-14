@@ -59,6 +59,8 @@ import {
 import type { ThickenSide } from '../health/thickenSettings'
 import { rowNode } from './ModelHealthPanel'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
+import { getBusy, pulseBusy } from '../api/busyState'
+import { useBusyReason } from './busyReason'
 import type { IsolationTarget } from '../viewport/isolation'
 
 interface Props {
@@ -264,6 +266,7 @@ interface Outcome {
 
 export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGeneration = 0, onClose, onWidthChange, onIsolate, onClearIsolation, onHealthOverlay, onGeometryChanged, onToast, onBusy, isolationLost = 0, escapeBusy }: Props) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const readScopeIds = (): bigint[] | null =>
     scope === 'import' ? Array.from(scene.last_import_object_ids()) : scopeIsPicked(scope) ? [...(objectIds ?? [])] : null
   const readPlan = (): FixPlan =>
@@ -457,6 +460,11 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
 
   // ---- applying
   const apply = (use: FixChoices): void => {
+    // A plugin command holds the document: nothing is applied (D21).
+    if (getBusy() !== null) {
+      pulseBusy()
+      return
+    }
     // A thickness that doesn't parse is the person's to fix before anything runs.
     const first = planCommands(plan, use)
     if (!first.ok) {
@@ -468,6 +476,12 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
     const run = (): void => {
       // Cancelled before anything was sent: nothing changes.
       if (cancelledRef.current) {
+        setWorking(false)
+        return
+      }
+      // A plugin command began while this run waited for its paint.
+      if (getBusy() !== null) {
+        pulseBusy()
         setWorking(false)
         return
       }
@@ -924,7 +938,14 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
           <button type="button" style={BUTTON_STYLE} onClick={() => go(1)}>
             {WIZARD.stepByStep}
           </button>
-          <button type="button" style={PRIMARY_STYLE} disabled={working} onClick={() => apply(defaultChoices(scope))} autoFocus>
+          <button
+            type="button"
+            style={PRIMARY_STYLE}
+            disabled={working || busyReason !== undefined}
+            title={busyReason}
+            onClick={() => apply(defaultChoices(scope))}
+            autoFocus
+          >
             {working ? WIZARD.working : WIZARD.acceptRecommended}
           </button>
         </>
@@ -936,7 +957,14 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
           <button type="button" style={BUTTON_STYLE} disabled={working} onClick={() => go(-1)}>
             {WIZARD.back}
           </button>
-          <button type="button" style={PRIMARY_STYLE} disabled={working} onClick={() => apply(choices)} autoFocus>
+          <button
+            type="button"
+            style={PRIMARY_STYLE}
+            disabled={working || busyReason !== undefined}
+            title={busyReason}
+            onClick={() => apply(choices)}
+            autoFocus
+          >
             {working ? WIZARD.working : WIZARD.fix}
           </button>
         </>

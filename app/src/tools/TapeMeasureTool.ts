@@ -201,9 +201,9 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext, SnapConstraint } from './types'
+import type { Tool, Snap, EditContext, SnapConstraint, OnMeasurement, BlockedEntry } from './types'
 import type { Ray } from '../viewport/math'
-import { RetypeWindow, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow } from './retypeWindow'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, arrowToAxis, axisLockColorName, axisLockColorNameCapitalized } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
@@ -289,7 +289,7 @@ function attributionOf(snap: Snap): GeometryAttribution {
 
 export type OnGuideCreated = () => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string, frozen?: boolean) => void
+export type { OnMeasurement }
 
 /** Info describing an armed "resize the model?" confirmation (design
  *  tool-parity §3), passed to `OnRescaleArmed` so the Viewport/App can render
@@ -823,7 +823,7 @@ export class TapeMeasureTool implements Tool {
    *  `_resetToIdle`'s next clearing pass. */
   private _pushReadout(text: string, frozen: boolean): void {
     this._lastReadout = text
-    this.onMeasurementCb(text, frozen)
+    this.onMeasurementCb(text, { frozen })
   }
 
   /** A completed two-click measurement that is still a valid rescale
@@ -862,6 +862,9 @@ export class TapeMeasureTool implements Tool {
    *  `scene_undo()` retracts exactly the guide this tool just placed. The
    *  spec is the committed guide's origin and direction. */
   private _guideWindow: RetypeWindow<{ origin: [number, number, number]; dir: [number, number, number] }>
+  /** The text of the ended guide window's buffer, as last shown. Non-empty
+   *  only in the ended state (lost-actions D39). */
+  private _endedText = ''
 
   /** The last COMPLETED two-click measurement's endpoints, kept so Shop
    *  Mode's touch flow can re-place either one (`getMovableEndpoints`/
@@ -924,7 +927,7 @@ export class TapeMeasureTool implements Tool {
     onGesturePoint: OnGesturePoint = () => { /* no-op */ },
   ) {
     this.wasmScene = wasmScene
-    this._guideWindow = new RetypeWindow(wasmScene)
+    this._guideWindow = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
     this.preview = previewGroup
     this.onGuideCreated = onGuideCreated
     this.onToast = onToast
@@ -959,6 +962,8 @@ export class TapeMeasureTool implements Tool {
    *  selective about which keys it owns. */
   capturesKey(key: string): boolean {
     if (this.stage.kind !== 'idle') return true
+    this._checkRetype()
+    if (this._guideWindow.status() === 'ended') return this._guideWindow.endedCaptures(key)
     return this._idleCapturesKey(key)
   }
 
@@ -970,7 +975,7 @@ export class TapeMeasureTool implements Tool {
    *  edit context (tape-measure-rework part 2 / component-edit-parity.md
    *  phase A2's precedence). */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.typed !== '' || this._recall !== null || this.idlePlaneLock !== null
+    return this.capturingInput() || this.typed !== '' || this._recall !== null || this.idlePlaneLock !== null || this._endedText !== ''
   }
 
   /** See `Tool.snapProjected` — two meanings, one per stage that can produce
@@ -1161,7 +1166,21 @@ export class TapeMeasureTool implements Tool {
   }
 
   onPointerDown(snap: Snap | null, ray: Ray): void {
-    if (snap === null) return
+    if (snap === null) {
+      // A press with no snap still closes the guide-recall window like the
+      // other tools' presses do (review D17).
+      if (this.stage.kind === 'idle') {
+        this._clearGuideRecall()
+        this._clearEnded()
+        // The idle typed buffer goes with the window, as on a press with a
+        // snap; its readout is cleared with it.
+        if (this.typed !== '') {
+          this.typed = ''
+          this._pushReadout('', false)
+        }
+      }
+      return
+    }
 
     if (this.stage.kind === 'idle') {
       // Starting any new gesture invalidates whatever was previously
@@ -1169,6 +1188,7 @@ export class TapeMeasureTool implements Tool {
       // points are about to be superseded as "the last thing measured".
       this._recall = null
       this._clearGuideRecall()
+      this._clearEnded()
       this.typed = ''
       this._lastCommitted = null
 
@@ -1333,6 +1353,14 @@ export class TapeMeasureTool implements Tool {
     if (this.stage.kind === 'pendingRescale') return
 
     if (this.stage.kind === 'idle') {
+      // The guide's retype window ended: typed keys show blocked, Enter does
+      // nothing (D39).
+      this._checkRetype()
+      if (this._guideWindow.status() === 'ended' && this._guideWindow.endedCaptures(ev.key)) {
+        this._showEnded(this._guideWindow.endedKey(ev.key))
+        return
+      }
+
       // An OPEN retroactive-rescale typed buffer (tape-measure-rework part 2)
       // owns the keyboard FIRST — before the arrow-key plane-lock check
       // below ever runs. Without this ordering, an arrow key pressed mid-
@@ -1351,7 +1379,7 @@ export class TapeMeasureTool implements Tool {
           const meters = parseLengthToMeters(this.typed)
           if (this._guideRecall !== null) {
             // An unparseable value is refused with its reason (`_refuse`), as it is mid-gesture.
-            if (meters !== null) this._retypeGuide(meters)
+            if (meters !== null) this._retypeGuide(meters, this.typed)
             else this._refuse(this.typed)
           } else if (meters !== null) this._armRescaleFromRecall(meters)
           else this._refuse(this.typed)
@@ -1474,6 +1502,7 @@ export class TapeMeasureTool implements Tool {
     this.idlePlaneLock = null
     this._recall = null
     this._clearGuideRecall()
+    this._clearEnded()
     this._lastCommitted = null
     this._resetToIdle('clear')
     // Shop-mode adversarial review finding 3: `cancel()` (an explicit Esc,
@@ -1568,10 +1597,72 @@ export class TapeMeasureTool implements Tool {
    *  only state this method's contract makes sense for. */
   forgetRecall(): void {
     if (this.stage.kind === 'pendingRescale') return
-    if (this._recall === null && this._guideRecall === null && this._lastReadout === '' && this.typed === '') return
+    // The host calls this before `endRetype`: an open guide window ends here
+    // (typed keys after it show blocked) instead of being closed quietly.
+    this.endRetype()
+    if (this._recall === null && this._guideRecall === null && this._lastReadout === '' && this.typed === '' && this._endedText === '') return
     this._recall = null
-    this._clearGuideRecall()
+    // A second disarm with text in the ended buffer clears the buffer too, so
+    // the hidden box and the buffer agree (review D15).
+    const hadEndedText = this._endedText !== ''
+    this._clearGuideRecall(this._guideWindow.status() === 'ended' && !hadEndedText)
+    this._endedText = ''
     this.typed = ''
+    this._pushReadout('', false)
+  }
+
+  /** The host disarms (Undo, Redo, delete): the guide window ends, and typed
+   *  keys after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'idle' || !this._guideWindow.isOpen) return
+    this._guideWindow.end()
+    this._guideRecall = null
+    this.typed = ''
+    this._pushReadout('', false)
+  }
+
+  /** The document changed: a guide window another write made stale ends now,
+   *  with no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'idle' || !this._guideWindow.check()) return
+    this._guideRecall = null
+    this.typed = ''
+    this._endedText = ''
+    this._pushReadout('', false)
+  }
+
+  /** Key-time staleness (D37 a): a value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'idle' || !this._guideWindow.check()) return
+    this._guideRecall = null
+    const carried = this.typed
+    this.typed = ''
+    this._carryIntoEnded(carried)
+  }
+
+  private _carryIntoEnded(typed: string): void {
+    let shown: string | null = null
+    for (const ch of typed) shown = this._guideWindow.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this._pushReadout('', false)
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Tape Measure already finished. Click to start again.` }
+    this._lastReadout = ''
+    this.onMeasurementCb(typedLengthReadout(text), { blocked })
+  }
+
+  /** Leave the ended state quietly (a press, Escape, a tool switch). */
+  private _clearEnded(): void {
+    if (this._endedText === '') return
+    this._endedText = ''
     this._pushReadout('', false)
   }
 
@@ -2003,7 +2094,7 @@ export class TapeMeasureTool implements Tool {
 
   /** Place a corrected parallel guide at `dist` from the tapped edge, along
    *  the remembered offset direction (see `_guideRecall`). */
-  private _retypeGuide(dist: number): void {
+  private _retypeGuide(dist: number, typed: string): void {
     const r = this._guideRecall
     if (r === null) return
     const origin = pointAlong(r.edgePoint, r.dir, dist)
@@ -2016,9 +2107,9 @@ export class TapeMeasureTool implements Tool {
       (hot) => ({ ...hot, origin }),
     )
     if (outcome === 'stale') {
-      this.onToast(retypeStaleMessage('guide'))
-      this._clearGuideRecall()
-      this._pushReadout('', true)
+      // The window ended under the typed value: keep it, shown blocked.
+      this._guideRecall = null
+      this._carryIntoEnded(typed)
       return
     }
     if (outcome === 'failed') {
@@ -2029,14 +2120,16 @@ export class TapeMeasureTool implements Tool {
     if (outcome === 'closed') {
       // Nothing of ours to take back (the first commit never landed).
       const genBefore = this.wasmScene.history_generation()
-      if (this._addGuide(origin, r.edgeDir)) this._guideWindow.armFrom({ origin, dir: r.edgeDir }, genBefore)
+      this._guideWindow.ownWrite(() => {
+        if (this._addGuide(origin, r.edgeDir)) this._guideWindow.armFrom({ origin, dir: r.edgeDir }, genBefore)
+      })
     }
     this._pushReadout(formatLength(dist), true)
   }
 
-  private _clearGuideRecall(): void {
+  private _clearGuideRecall(keepEnded = false): void {
     this._guideRecall = null
-    this._guideWindow.close()
+    if (!keepEnded) this._guideWindow.close()
   }
 
   /** Lay one guide line down; false (after a toast) when the kernel refused. */
@@ -2075,7 +2168,7 @@ export class TapeMeasureTool implements Tool {
     // playtest finding 2) is the SAME gate, permanently on.
     let placed = false
     const genBefore = this.wasmScene.history_generation()
-    if (this.createGuides && !this._measureOnly) placed = this._addGuide(origin, dir)
+    if (this.createGuides && !this._measureOnly) placed = this._guideWindow.ownWrite(() => this._addGuide(origin, dir))
     const guided = this.createGuides && !this._measureOnly
     this._resetToIdle()
     if (guided && edgePoint !== null) {

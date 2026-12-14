@@ -81,16 +81,19 @@ export function MenuPanel({ open, orientation, anchor, onClose, scrimTestId, pan
 /** A single icon + label row, shared by both menus' document-action-style
  *  rows (`DocumentMenu.tsx`'s Open…/Save a copy/etc., `SettingsMenu.tsx` no
  *  longer has any of these itself but keeps the type for consistency). */
-export function MenuItem({ icon, label, onClick, last }: { icon: React.ReactNode; label: string; onClick: () => void; last?: boolean }) {
+export function MenuItem({ icon, label, onClick, last, blockedReason }: { icon: React.ReactNode; label: string; onClick: () => void; last?: boolean; blockedReason?: string }) {
+  const off = blockedReason !== undefined
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={off}
+      title={blockedReason}
       style={{
         display: 'flex', alignItems: 'center', gap: '12px', width: '100%', height: '52px', padding: '0 16px',
         background: 'none', border: 'none', borderBottom: last ? 'none' : '1px solid var(--shop-hairline-2)',
         fontFamily: 'var(--font-family-ui)', fontSize: '15px', fontWeight: 500, color: 'var(--shop-text)',
-        cursor: 'pointer', textAlign: 'left',
+        cursor: off ? 'default' : 'pointer', textAlign: 'left', ...(off ? { opacity: 0.5 } : {}),
       }}
     >
       <span aria-hidden="true" style={{ color: 'var(--shop-text-muted)', display: 'flex', flexShrink: 0 }}>{icon}</span>

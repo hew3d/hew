@@ -9,8 +9,8 @@
  *    not a prop the test would have to pass;
  *  - "disabled" is the native `disabled` attribute, a read-only field, or a
  *    control that is absent; a mutating handler never reaches the kernel;
- *  - "with the reason" is a tooltip (title) or visible text that names the
- *    plugin ("plugin" appears in it, case-insensitive).
+ *  - "with the reason" is a tooltip (title) or visible text saying
+ *    "Waiting for <command label> to finish".
  */
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -23,13 +23,14 @@ import type { Scene as WasmScene } from '../wasm/loader'
 import type { NodeRef } from './treeModel'
 
 const hold = (): void =>
-  act(() => setBusy({ plugin: 'com.example.parts', label: 'Cut list', startedAt: 0, cancel: () => {} }))
+  act(() => setBusy({ plugin: 'com.example.parts', pluginName: 'Parts Lists', label: 'Cut list', startedAt: 0, cancel: () => {} }))
 
 afterEach(() => act(() => setBusy(null)))
 
 const reasonOf = (el: HTMLElement): string =>
   `${el.getAttribute('title') ?? ''} ${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('aria-description') ?? ''}`
-const namesThePlugin = (text: string): boolean => /plugin/i.test(text)
+/** D7: the reason names the running command by its label. */
+const namesThePlugin = (text: string): boolean => /Waiting for Cut list to finish/.test(text)
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const makeScene = (o: Record<string, any> = {}): WasmScene =>

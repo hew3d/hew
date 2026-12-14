@@ -8,6 +8,7 @@ import { setLengthUnit, getLengthUnit, setPrecision, DEFAULT_PRECISION } from '.
 import type { Scene as WasmScene } from '../wasm/loader'
 import { setPickRenderMode } from './pickPolicy'
 import type { Ray } from '../viewport/math'
+import { describeEndedWindow, draftHistoryScene } from '../test/endedWindowSuite'
 
 // A ray straight down the -Z axis from above the origin (tuple-shaped, as the
 // real Viewport supplies — the tool indexes ray.origin[0..2]).
@@ -433,15 +434,20 @@ describe('CircleTool — retype the radius after the rim click', () => {
     expect(scene.scene_undo).not.toHaveBeenCalled() // a fresh commit, not a retype
   })
 
-  it('an intervening action makes the retype stale: a toast, nothing undone', () => {
+  it('an intervening action ends the window (lost-actions D35): the typed radius shows red, no toast, nothing undone', () => {
     const scene = makeRetypeScene()
-    const { tool, onToast } = makeTool(scene)
+    const { tool, onToast, onMeasurement } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 0, y: 0 }), RAY)
     tool.onPointerDown(makeSnap({ x: 1, y: 0 }), RAY)
     scene.__bump()
     typeLen(tool, '3')
     expect(scene.scene_undo).not.toHaveBeenCalled()
-    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('circle'))
+    expect(onToast).not.toHaveBeenCalled()
+    expect(onMeasurement.mock.calls.at(-1)?.[0]).toContain('3')
+    expect(onMeasurement.mock.calls.at(-1)?.[1]?.blocked).toEqual({
+      code: 'RetypeEnded',
+      reason: 'Circle already finished. Click to start again.',
+    })
   })
 
   it('a face circle retypes through a fresh face draft with the new radius', () => {
@@ -860,4 +866,21 @@ describe('CircleTool — layout keys are not captured', () => {
     tool.onKey(makeKeyEvent('5'))
     for (const key of ['ь', 'ｍ', '&']) expect(tool.capturesKey(key)).toBe(false)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Circle',
+  message: 'Circle already finished. Click to start again.',
+  retypeValue: '3',
+  bufferKey: 'm',
+  bufferText: '5m',
+  make: () => {
+    const h = draftHistoryScene(makeWasmScene())
+    const { tool, onCommit, onToast, onMeasurement } = makeTool(h.scene)
+    tool.onPointerDown(makeSnap({ x: 0, y: 0 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 1, y: 0 }), RAY)
+    onMeasurement.mockClear()
+    return { tool, onCommit, onToast, onMeasurement, foreignWrite: h.foreignWrite, abortedWrite: h.abortedWrite, undos: h.undos, press: () => tool.onPointerDown(makeSnap({ x: 9, y: 9 }), RAY) }
+  },
 })

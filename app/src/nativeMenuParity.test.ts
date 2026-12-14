@@ -30,6 +30,7 @@ import { PSEUDO_LOCALE, SHIPPED_LOCALES } from './i18n/locales'
 import { NATIVE_ALIASES, NATIVE_COMMANDS, JS_FIRST, PINNED_NATIVE_CHORDS } from './keymap/nativeMenu'
 import { chordToAccelerator, parseChord } from './keymap/chord'
 import { actionOffered } from './curveActions'
+import { isClassified } from './busy/commandClass'
 
 const MAIN_RS = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -85,7 +86,7 @@ describe('native menu parity', () => {
     for (const [tool, id] of Object.entries(TOOL_MENU_IDS)) {
       const binding =
         new RegExp(`let\\s+(\\w+)\\s*=\\s*check_item\\([^;]*?"${id}"`, 's').exec(source) ??
-        new RegExp(`let\\s+(\\w+)\\s*=\\s*MenuItemBuilder::with_id\\("${id}"`, 's').exec(source)
+        new RegExp(`let\\s+(\\w+)\\s*=\\s*(?:MenuItemBuilder::with_id\\(\\s*|gated_item\\(\\s*handle,\\s*&mut \\w+,\\s*)"${id}"`, 's').exec(source)
       expect(binding, `no check_item/MenuItemBuilder binding found for ${tool} (${id})`).not.toBeNull()
       const variable = (binding as RegExpExecArray)[1]
       if (!source.includes(`.item(&${variable})`)) {
@@ -204,7 +205,7 @@ describe('native menu parity — non-tool commands', () => {
     const missing: string[] = []
     for (const [action, id] of Object.entries(NON_TOOL_MENU_ACTIONS)) {
       const binding = new RegExp(
-        `let\\s+(\\w+)\\s*=\\s*MenuItemBuilder::with_id\\(\\s*"${id}"`,
+        `let\\s+(\\w+)\\s*=\\s*(?:MenuItemBuilder::with_id\\(\\s*|gated_item\\(\\s*handle,\\s*&mut \\w+,\\s*)"${id}"`,
         's',
       ).exec(source)
       expect(binding, `no MenuItemBuilder binding found for ${action} (${id})`).not.toBeNull()
@@ -365,7 +366,7 @@ describe('Library menu items parity (Window ▸ Library, File ▸ Save to Librar
 
   it('file-save-to-library is built as a plain item, attached to a submenu, and dispatches to save-to-library-doc', () => {
     const binding = new RegExp(
-      `let\\s+(\\w+)\\s*=\\s*MenuItemBuilder::with_id\\(\\s*"file-save-to-library"`,
+      `let\\s+(\\w+)\\s*=\\s*(?:MenuItemBuilder::with_id\\(\\s*|gated_item\\(\\s*handle,\\s*&mut \\w+,\\s*)"file-save-to-library"`,
       's',
     ).exec(source)
     expect(binding, 'no MenuItemBuilder binding found for file-save-to-library').not.toBeNull()
@@ -414,7 +415,7 @@ describe('Components/Purge Unused menu items parity (v1.1 assets lane)', () => {
 
   it('file-purge-unused is built as a plain item, attached to a submenu, and dispatches to purge-unused', () => {
     const binding = new RegExp(
-      `let\\s+(\\w+)\\s*=\\s*MenuItemBuilder::with_id\\(\\s*"file-purge-unused"`,
+      `let\\s+(\\w+)\\s*=\\s*(?:MenuItemBuilder::with_id\\(\\s*|gated_item\\(\\s*handle,\\s*&mut \\w+,\\s*)"file-purge-unused"`,
       's',
     ).exec(source)
     expect(binding, 'no MenuItemBuilder binding found for file-purge-unused').not.toBeNull()
@@ -917,5 +918,72 @@ describe('native menu parity \u2014 plugin items stay outside the table', () => 
     expect(arm, 'no plugin arm in on_menu_event').toBeGreaterThan(-1)
     expect(guard).toBeGreaterThan(-1)
     expect(arm).toBeLessThan(guard)
+  })
+})
+
+/**
+ * Lost actions D29: the shell greys a blocked command's native item, so App
+ * has to name each item by the command it runs. `NATIVE_MENU_COMMANDS`
+ * (`i18n/nativeMenuCommands.ts`, native item id -> command id) is that table;
+ * it is held here to `menu_action_for` and to the items main.rs builds.
+ */
+describe('native item to command map (lost actions D29)', () => {
+  const source = readFileSync(MAIN_RS, 'utf8')
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n')
+    // The one item built under a constant (follow.rs).
+    .replaceAll('follow::MENU_ID,', '"help-sent-reports",')
+
+  // A glob, not an import: a missing module fails these tests, not the file.
+  const modules = import.meta.glob<{ NATIVE_MENU_COMMANDS: Readonly<Record<string, string>> }>(
+    './i18n/nativeMenuCommands.ts',
+    { eager: true },
+  )
+  const map = (): Readonly<Record<string, string>> => {
+    const found = Object.values(modules)[0]?.NATIVE_MENU_COMMANDS
+    expect(found, 'app/src/i18n/nativeMenuCommands.ts must export NATIVE_MENU_COMMANDS').toBeDefined()
+    return found!
+  }
+
+  /** `menu_action_for`'s arms. */
+  const arms = (): Record<string, string> => {
+    const start = source.indexOf('fn menu_action_for(')
+    const body = source.slice(start, source.indexOf('_ => return None', start))
+    return Object.fromEntries([...body.matchAll(/"([^"]+)"\s*=>\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]))
+  }
+
+  /** Every item id the shell builds into its own menu. */
+  const builtIds = (): string[] => [
+    ...new Set(
+      [
+        ...source.matchAll(/MenuItemBuilder::with_id\(\s*(?:format!\(\s*)?"([^"]+)"/g),
+        ...source.matchAll(/\b(?:gated_item|check_item|edit_item)\(\s*handle,\s*&mut \w+,\s*"([^"]+)"/g),
+      ].map((m) => m[1]),
+    ),
+  ]
+
+  /** First-party items that run no app command: the updater's, and the
+   *  Recent submenu's (disabled whole, D22) and the window list. */
+  const noCommand = (id: string) =>
+    id === 'app-check-updates' || id === 'recent-clear' || id.startsWith('recent:') || id.startsWith('win-focus:')
+
+  it('reads the shell (so the checks below are not vacuous)', () => {
+    expect(Object.keys(arms()).length).toBeGreaterThan(100)
+    expect(builtIds().length).toBeGreaterThan(100)
+    expect(Object.keys(arms()).filter((id) => !builtIds().includes(id))).toEqual([])
+  })
+
+  it('names exactly the command each dispatch arm runs', () => {
+    expect({ ...map() }).toEqual(arms())
+  })
+
+  it('covers every item the shell builds that runs a command', () => {
+    const table = map()
+    expect(builtIds().filter((id) => !noCommand(id) && table[id] === undefined)).toEqual([])
+  })
+
+  it('maps only to classified command ids', () => {
+    expect(Object.values(map()).filter((command) => !isClassified(command))).toEqual([])
   })
 })

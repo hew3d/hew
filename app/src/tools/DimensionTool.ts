@@ -89,7 +89,7 @@
 import { t } from '@lingui/core/macro'
 import { shownAnnotationIds } from '../viewport/shownAnnotations'
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
 import {
@@ -174,7 +174,6 @@ const ALIGN_FALLBACK_TOLERANCE_M = 0.15
 
 export type OnAnnotationCreated = () => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Minimum world-space offset magnitude a linear dimension's placement must
  * clear before it can be committed — below this the a1/b1 dimension line is

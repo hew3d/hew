@@ -30,7 +30,7 @@ Revolve spins a flat shape around a line, the way a lathe turns a bowl or a gobl
 3. Click an edge for the axis, or click two points. The axis has to lie in the same plane as the shape, or the status bar says "The axis has to lie in the plane of the shape."
 4. A full turn appears at once. Click to accept it, or move to pick a partial turn (it snaps to every 15°) and click. `Enter` takes the full turn.
 
-You can type instead of clicking: `90` or `90°` for the angle, `24s` for the number of facets around the turn. Type again right after and the result is redone.
+You can type instead of clicking: `90` or `90°` for the angle, `24s` for the number of facets around the turn. Type again right after and the result is redone. As with the drawing tools, that lasts until you click, press `Esc`, switch tools, or make any other change to the model; a value typed later shows in red with a reason such as "Revolve already finished. Click to start again." and is not applied. Deform, Project, and Array along Path below work the same way. [Typing exact values](/learn/drawing/#typing-exact-values) in the Drawing chapter covers the red value.
 
 The axis can run along an edge of the shape, so a half-profile makes a solid with a pole on the axis (a sphere, a cone, a goblet). A partial turn of a shape that touches the axis can't be built, and Hew says so; use a full turn, or move the shape off the axis. An axis that cuts through the middle of the shape is refused too.
 

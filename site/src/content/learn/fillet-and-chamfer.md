@@ -41,7 +41,7 @@ Moving the pointer around doesn't change the size. Only the handle and the keybo
 | `3,45°` | A chamfer that cuts 3 back on that face, at a 45° angle |
 | `8s` | Eight facets around each rounded corner (it sticks until you reload) |
 
-A bare number uses the units you've set for the model, like every other tool. Right after you finish, the number is still live: type another size and the fillet is redone at that size.
+A bare number uses the units you've set for the model, like every other tool. Right after you finish, the number is still live: type another size and the fillet is redone at that size. That lasts until you click, press `Esc`, switch tools, or make any other change to the model (an undo included). A size typed after that shows in red with "Fillet already finished. Click to start again." and is not applied. The message says Fillet for a chamfer, too. [Typing exact values](/learn/drawing/#typing-exact-values) in the Drawing chapter covers the red value.
 
 If the size you ask for is more than the edge can take, Hew uses the largest that fits and the status bar tells you what's in the way: "Radius limited to 14 mm by the adjacent face" or "by the neighboring edge," "by the hole in this face," "by the length of this edge," and so on. The preview in the model shows exactly what you'll get before you finish.
 

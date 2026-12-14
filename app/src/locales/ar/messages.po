@@ -1470,8 +1470,12 @@ msgid "A plugin is still working on this model. Wait for it to finish, or cancel
 msgstr "لا تزال إضافة تعمل على هذا النموذج. انتظر حتى تنتهي، أو ألغِها من الإشعار أعلى النافذة."
 
 #: src/panels/busyReason.ts
-msgid "A plugin is working on the document. Editing is off until it finishes."
-msgstr ""
+#~ msgid "A plugin is working on the document. Editing is off until it finishes."
+#~ msgstr ""
+
+#: src/panels/BusyNotice.tsx
+msgid "A plugin is working…"
+msgstr "إضافة قيد العمل…"
 
 #: src/kernelErrors.ts
 msgid "A plugin's commands could not be added: its manifest declares a command Hew cannot accept. Update or reinstall the plugin."
@@ -1852,6 +1856,14 @@ msgctxt "tool"
 msgid "Arc"
 msgstr "قوس"
 
+#: src/tools/ArcTool.ts
+msgid "Arc already finished. Click to start again."
+msgstr "أنهت أداة «قوس» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Arc has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «قوس» الآن."
+
 #: src/tools/planeUnits.ts
 msgctxt "drawn shape"
 msgid "Arc shape"
@@ -1870,10 +1882,18 @@ msgstr "معماري (5' 3-1/8\")"
 msgid "Array along Path"
 msgstr "مصفوفة على امتداد المسار"
 
+#: src/tools/PathArrayTool.ts
+msgid "Array along Path already finished. Click to start again."
+msgstr "أنهت أداة «مصفوفة على امتداد المسار» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Array along Path has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «مصفوفة على امتداد المسار» الآن."
+
 #: src/tools/MoveTool.ts
 #: src/tools/RotateTool.ts
-msgid "Array entry ended — the model changed since the copy"
-msgstr "انتهى إدخال المصفوفة — تغيّر النموذج بعد النسخ"
+#~ msgid "Array entry ended — the model changed since the copy"
+#~ msgstr "انتهى إدخال المصفوفة — تغيّر النموذج بعد النسخ"
 
 #: src/io/savePanel.ts
 msgid "As modeled (stored facets)"
@@ -2008,12 +2028,20 @@ msgstr "اثنِ مجسّمًا مصمتًا على هيئة قوس: انقر ط
 msgid "bend along path"
 msgstr "ثني على امتداد مسار"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Bend has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «ثني» الآن."
+
 #: src/i18n/nativeMenu.ts
 #: src/palette/curveEntries.ts
 #: src/panels/MenuBar.tsx
 #: src/panels/toolsMenuModel.ts
 msgid "Bend to Path"
 msgstr "ثني إلى مسار"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Bend to Path has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «ثني إلى مسار» الآن."
 
 #: src/panels/MenuBar.tsx
 msgid "BETA"
@@ -2238,6 +2266,10 @@ msgstr "سنتيمترات"
 msgid "Chamfer"
 msgstr "شطف"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Chamfer has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «شطف» الآن."
+
 #: src/i18n/historyLabels.ts
 msgid "Change component axes"
 msgstr "تغيير محاور المكوّن"
@@ -2388,6 +2420,14 @@ msgstr "دائرة"
 msgctxt "drawn shape"
 msgid "Circle"
 msgstr "دائرة"
+
+#: src/tools/CircleTool.ts
+msgid "Circle already finished. Click to start again."
+msgstr "أنهت أداة «دائرة» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Circle has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «دائرة» الآن."
 
 #: src/palette/registry.ts
 msgid "clean up"
@@ -3480,6 +3520,10 @@ msgstr "تحوير"
 msgid "Deform"
 msgstr "تحوير"
 
+#: src/tools/DeformTool.ts
+msgid "Deform already finished. Click to start again."
+msgstr "أنهت أداة «تحوير» عملها بالفعل. انقر للبدء من جديد."
+
 #: src/panels/ScenesPanel.tsx
 msgid "Delay (s)"
 msgstr "التأخير (ث)"
@@ -3740,36 +3784,40 @@ msgid "Dimension"
 msgstr "بعد"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the {shape} was drawn"
-msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم {shape}"
+#~ msgid "Dimension entry ended — the model changed since the {shape} was drawn"
+#~ msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم {shape}"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the arc was drawn"
-msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم القوس"
+#~ msgid "Dimension entry ended — the model changed since the arc was drawn"
+#~ msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم القوس"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the circle was drawn"
-msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم الدائرة"
+#~ msgid "Dimension entry ended — the model changed since the circle was drawn"
+#~ msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم الدائرة"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the line was drawn"
-msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم الخط"
+#~ msgid "Dimension entry ended — the model changed since the line was drawn"
+#~ msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم الخط"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the offset was drawn"
-msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم الإزاحة"
+#~ msgid "Dimension entry ended — the model changed since the offset was drawn"
+#~ msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم الإزاحة"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the polygon was drawn"
-msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم المضلع"
+#~ msgid "Dimension entry ended — the model changed since the polygon was drawn"
+#~ msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم المضلع"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the push/pull was drawn"
-msgstr "انتهى إدخال البعد — تغيّر النموذج منذ تنفيذ الدفع/السحب"
+#~ msgid "Dimension entry ended — the model changed since the push/pull was drawn"
+#~ msgstr "انتهى إدخال البعد — تغيّر النموذج منذ تنفيذ الدفع/السحب"
 
 #: src/tools/retypeWindow.ts
-msgid "Dimension entry ended — the model changed since the rectangle was drawn"
-msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم المستطيل"
+#~ msgid "Dimension entry ended — the model changed since the rectangle was drawn"
+#~ msgstr "انتهى إدخال البعد — تغيّر النموذج منذ رسم المستطيل"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Dimension has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «بعد» الآن."
 
 #: src/io/savePanel.ts
 #: src/panels/ExportDialog.tsx
@@ -4047,6 +4095,10 @@ msgstr "محاور الرسم"
 msgid "Drawing Axes"
 msgstr "محاور الرسم"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Drawing Axes has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «محاور الرسم» الآن."
+
 #: src/print/ExtraPageRows.tsx
 msgid "Drawing pages"
 msgstr ""
@@ -4127,6 +4179,10 @@ msgstr "تحرير المجموعة"
 #: src/tools/toolRegistry.ts
 msgid "Edit Vertex"
 msgstr "تحرير الرأس"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Edit Vertex has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تحرير الرأس» الآن."
 
 #: src/io/documentSession.ts
 msgid "Edited"
@@ -4233,6 +4289,10 @@ msgstr ""
 #: src/tools/toolRegistry.ts
 msgid "Eraser"
 msgstr "الممحاة"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Eraser has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «الممحاة» الآن."
 
 #. Escape key cap in the placement pill
 #: src/App.tsx
@@ -4483,6 +4543,14 @@ msgstr "ملء الصفحة بالنموذج"
 msgid "Fillet"
 msgstr "تقويس"
 
+#: src/tools/fillet/context.ts
+msgid "Fillet already finished. Click to start again."
+msgstr "أنهت أداة «تقويس» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Fillet has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تقويس» الآن."
+
 #: src/kernelErrorCopy/blend.ts
 msgid "Fillet needs a solid. This object has gaps."
 msgstr "يحتاج التقويس إلى مجسّم مصمت. في هذا الكائن فجوات."
@@ -4642,6 +4710,10 @@ msgstr "قلب على امتداد الأخضر"
 msgid "Flip Along Red"
 msgstr "قلب على امتداد الأحمر"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Flip has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «قلب» الآن."
+
 #: src/palette/registry.ts
 msgid "flip x"
 msgstr "قلب x"
@@ -4703,6 +4775,14 @@ msgstr "متابعة"
 #: src/tools/toolRegistry.ts
 msgid "Follow Me"
 msgstr "تتبّع"
+
+#: src/tools/FollowMeTool.ts
+msgid "Follow Me already finished. Click to start again."
+msgstr "أنهت أداة «تتبّع» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Follow Me has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تتبّع» الآن."
 
 #: src/kernelErrors.ts
 msgid "Follow Me needs a path. Select or click the line, curve, or face edge to follow."
@@ -6287,6 +6367,10 @@ msgctxt "tool"
 msgid "Line"
 msgstr "خط"
 
+#: src/tools/LineTool.ts
+msgid "Line already finished. Click to start again."
+msgstr "أنهت أداة «خط» عملها بالفعل. انقر للبدء من جديد."
+
 #: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
 msgid "Line art"
@@ -6307,6 +6391,10 @@ msgstr "طُبع الرسم الخطي كصورة نقطية ({reason})"
 #: src/palette/registry.ts
 msgid "line drawing"
 msgstr "رسم خطي"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Line has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «خط» الآن."
 
 #: src/palette/registry.ts
 msgid "lines only"
@@ -6451,6 +6539,10 @@ msgstr "توصيل"
 #: src/tools/toolRegistry.ts
 msgid "Loft"
 msgstr "توصيل"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Loft has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «توصيل» الآن."
 
 #: src/kernelErrorCopy/loft.ts
 msgid "Loft needs at least two shapes, or one shape and a point."
@@ -6944,6 +7036,10 @@ msgctxt "undo verb"
 msgid "Move"
 msgstr "تحريك"
 
+#: src/tools/MoveTool.ts
+msgid "Move already finished. Click to start again."
+msgstr "أنهت أداة «تحريك» عملها بالفعل. انقر للبدء من جديد."
+
 #: src/panels/ScenesPanel.tsx
 msgid "Move Down"
 msgstr "نقل لأسفل"
@@ -6955,6 +7051,10 @@ msgstr "تحريك محاور الرسم"
 #: src/i18n/historyLabels.ts
 msgid "Move guide"
 msgstr "تحريك خط إرشادي"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Move has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تحريك» الآن."
 
 #: src/i18n/historyLabels.ts
 msgid "Move imprint"
@@ -7626,8 +7726,16 @@ msgid "Offset {offsetX} mm, {offsetY} mm — click to center"
 msgstr "إزاحة {offsetX} mm، {offsetY} mm — انقر للتوسيط"
 
 #: src/tools/OffsetTool.ts
+msgid "Offset already finished. Click to start again."
+msgstr "أنهت أداة «إزاحة» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/tools/OffsetTool.ts
 msgid "Offset can’t cut a component’s member face yet — try a sketch region instead, or explode the instance."
 msgstr "لا يمكن للإزاحة قطع وجه عضو داخل مكوّن بعد — جرّب منطقة رسم بدلًا من ذلك، أو فكّك النسخة."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Offset has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «إزاحة» الآن."
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Offset locked to {axis} — {key} again or Down to release."
@@ -8132,6 +8240,10 @@ msgstr "الطلاء"
 msgid "Paint face"
 msgstr "طلاء وجه"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Paint has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «الطلاء» الآن."
+
 #: src/i18n/historyLabels.ts
 msgid "Paint instance"
 msgstr "طلاء نسخة"
@@ -8317,6 +8429,10 @@ msgstr "الأشكال الملصوقة"
 msgid "path array"
 msgstr "مصفوفة مسار"
 
+#: src/tools/PathArrayTool.ts
+#~ msgid "Path Array already finished. Click to start again."
+#~ msgstr ""
+
 #: src/palette/registry.ts
 msgid "pdf"
 msgstr "pdf"
@@ -8479,6 +8595,14 @@ msgctxt "drawn shape"
 msgid "Polygon"
 msgstr "مضلّع"
 
+#: src/tools/PolygonTool.ts
+msgid "Polygon already finished. Click to start again."
+msgstr "أنهت أداة «مضلّع» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Polygon has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «مضلّع» الآن."
+
 #: src/panels/PrintDialog.tsx
 msgid "Portrait"
 msgstr "عمودي"
@@ -8502,8 +8626,16 @@ msgid "Position Texture"
 msgstr "تحديد موضع الخامة"
 
 #: src/tools/PositionTextureTool.ts
-msgid "Position Texture ended — the model changed since positioning started"
-msgstr "انتهى تحديد موضع الخامة — تغير النموذج منذ بدء التحديد"
+#~ msgid "Position Texture ended — the model changed since positioning started"
+#~ msgstr "انتهى تحديد موضع الخامة — تغير النموذج منذ بدء التحديد"
+
+#: src/tools/PositionTextureTool.ts
+msgid "Position Texture ended because the model changed. Click the face to start again."
+msgstr "انتهى تحديد موضع الخامة لأن النموذج تغيّر. انقر الوجه للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Position Texture has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تحديد موضع الخامة» الآن."
 
 #: src/tools/PositionTextureTool.ts
 msgid "Position Texture is scoped to what you are editing — press Esc to step out first"
@@ -8604,6 +8736,14 @@ msgstr "إسقاط"
 msgid "Project"
 msgstr "إسقاط"
 
+#: src/tools/ProjectTool.ts
+msgid "Project already finished. Click to start again."
+msgstr "أنهت أداة «إسقاط» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Project has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «إسقاط» الآن."
+
 #: src/kernelErrorCopy/project.ts
 msgid "Project needs a closed shape. Close the drawing first."
 msgstr "يحتاج الإسقاط إلى شكل مغلق. أغلق الرسم أولاً."
@@ -8626,6 +8766,14 @@ msgstr "حماية"
 #: src/tools/toolRegistry.ts
 msgid "Protractor"
 msgstr "منقلة"
+
+#: src/tools/ProtractorTool.ts
+msgid "Protractor already finished. Click to start again."
+msgstr "أنهت أداة «منقلة» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Protractor has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «منقلة» الآن."
 
 #: src/palette/registry.ts
 msgid "pull"
@@ -8676,9 +8824,17 @@ msgstr "دفع/سحب"
 msgid "Push/Pull"
 msgstr "دفع/سحب"
 
+#: src/tools/PushPullTool.ts
+msgid "Push/Pull already finished. Click to start again."
+msgstr "أنهت أداة «دفع/سحب» عملها بالفعل. انقر للبدء من جديد."
+
 #: src/tools/pushPullBlendErrors.ts
 msgid "Push/Pull can't resize this fillet shape. Change it with the Fillet tool."
 msgstr "لا يستطيع دفع/سحب تغيير حجم شكل التقويس هذا. غيّره بأداة التقويس."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Push/Pull has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «دفع/سحب» الآن."
 
 #: src/kernelErrors.ts
 msgid "Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first."
@@ -8876,6 +9032,14 @@ msgstr "مستطيل"
 msgctxt "drawn shape"
 msgid "Rectangle"
 msgstr "مستطيل"
+
+#: src/tools/RectangleTool.ts
+msgid "Rectangle already finished. Click to start again."
+msgstr "أنهت أداة «مستطيل» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Rectangle has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «مستطيل» الآن."
 
 #. Color of the X axis in a status-bar hint, lowercase
 #: src/tools/moveInput.ts
@@ -9378,6 +9542,14 @@ msgstr "مراجعة…"
 msgid "Revolve"
 msgstr "تدوير حول محور"
 
+#: src/tools/RevolveTool.ts
+msgid "Revolve already finished. Click to start again."
+msgstr "أنهت أداة «تدوير حول محور» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Revolve has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تدوير حول محور» الآن."
+
 #: src/i18n/nativeMenu.ts
 #: src/panels/MenuBar.tsx
 #: src/print/printJob.ts
@@ -9409,6 +9581,14 @@ msgstr "تدوير"
 msgctxt "undo verb"
 msgid "Rotate"
 msgstr "تدوير"
+
+#: src/tools/RotateTool.ts
+msgid "Rotate already finished. Click to start again."
+msgstr "أنهت أداة «تدوير» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Rotate has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تدوير» الآن."
 
 #: src/tools/RotateTool.ts
 msgid "rotate instead"
@@ -9710,6 +9890,10 @@ msgctxt "undo verb"
 msgid "Scale"
 msgstr "تحجيم"
 
+#: src/tools/ScaleTool.ts
+msgid "Scale already finished. Click to start again."
+msgstr "أنهت أداة «تحجيم» عملها بالفعل. انقر للبدء من جديد."
+
 #: src/panels/PrintDialog.tsx
 msgid "Scale bar"
 msgstr "شريط مقياس الرسم"
@@ -9717,6 +9901,10 @@ msgstr "شريط مقياس الرسم"
 #: src/panels/RescaleConfirmDialog.tsx
 msgid "Scale factor: {factorText}"
 msgstr "معامل المقياس: {factorText}"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Scale has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تحجيم» الآن."
 
 #: src/print/usePrintController.ts
 msgid "Scale must be between 1:1000 and 20:1."
@@ -9871,6 +10059,10 @@ msgstr "مستوى المقطع"
 msgid "Section Plane"
 msgstr "مستوى المقطع"
 
+#: src/viewport/typedValueUnused.ts
+msgid "Section Plane has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «مستوى المقطع» الآن."
+
 #: src/palette/registry.ts
 msgid "See replies and the status of bug reports you sent from this computer."
 msgstr "اطّلع على الردود وحالة تقارير الأخطاء التي أرسلتها من هذا الكمبيوتر."
@@ -9975,6 +10167,10 @@ msgstr "تحديد كل شيء"
 #: src/palette/registry.ts
 msgid "Select everything that is not selected, and deselect what is."
 msgstr "تحديد كل ما لم يتم تحديده وإلغاء تحديد ما تم تحديده."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Select has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تحديد» الآن."
 
 #: src/App.tsx
 msgid "Select it and reveal it in the Outliner."
@@ -10159,6 +10355,10 @@ msgstr "مشترك بين كل نسخ هذا المكوّن"
 #: src/tools/toolRegistry.ts
 msgid "Shell"
 msgstr "قشرة"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Shell has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «قشرة» الآن."
 
 #: src/panels/MenuBar.tsx
 #: src/shop/DocumentMenu.tsx
@@ -10472,6 +10672,10 @@ msgstr "تشريح"
 msgctxt "tool"
 msgid "Slice"
 msgstr "تشريح"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Slice has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تشريح» الآن."
 
 #: src/palette/registry.ts
 msgid "slicer"
@@ -10869,6 +11073,14 @@ msgstr "القياس"
 msgid "Tape Measure"
 msgstr "شريط القياس"
 
+#: src/tools/TapeMeasureTool.ts
+msgid "Tape Measure already finished. Click to start again."
+msgstr "أنهت أداة «شريط القياس» عملها بالفعل. انقر للبدء من جديد."
+
+#: src/viewport/typedValueUnused.ts
+msgid "Tape Measure has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «شريط القياس» الآن."
+
 #: src/palette/curveEntries.ts
 msgid "taper"
 msgstr "تضييق تدريجي"
@@ -10879,6 +11091,10 @@ msgstr "تضييق تدريجي"
 #: src/panels/toolsMenuModel.ts
 msgid "Taper"
 msgstr "تضييق تدريجي"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Taper has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «تضييق تدريجي» الآن."
 
 #: src/palette/registry.ts
 msgid "template"
@@ -10917,6 +11133,10 @@ msgstr "نص"
 msgctxt "tool"
 msgid "Text"
 msgstr "نص"
+
+#: src/viewport/typedValueUnused.ts
+msgid "Text has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «نص» الآن."
 
 #: src/library/libraryModel.ts
 msgid "texture"
@@ -11313,6 +11533,11 @@ msgstr "انضم الشكل المغلق إلى المجسّم المصمت ال
 #: src/App.tsx
 msgid "The command looks for hew-cli where Hew installs by default, for the current user only. If it isn't there, see {guide}"
 msgstr "يبحث الأمر عن hew-cli في المكان الذي يُثبَّت فيه Hew افتراضيًا، للمستخدم الحالي فقط. إذا لم تكن الأداة هناك، فراجع {guide}"
+
+#: src/tools/MoveTool.ts
+#: src/tools/RotateTool.ts
+msgid "The copies are already placed. Click to start again."
+msgstr "النسخ موضوعة بالفعل. انقر للبدء من جديد."
 
 #: src/io/docFormat.ts
 msgid "The current SketchUp file format."
@@ -12331,6 +12556,10 @@ msgstr "لا يستطيع هذا النظام ضغط التقارير، لذا �
 msgid "This throws away everything you changed since the last save."
 msgstr "يؤدي هذا إلى التخلص من كل ما قمت بتغييره منذ آخر حفظ."
 
+#: src/viewport/typedValueUnused.ts
+msgid "This tool has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لهذه الأداة الآن."
+
 #: src/App.tsx
 msgid "This window is editing a Library item. Switch to a model window to insert it."
 msgstr "هذه النافذة مفتوحة لتحرير عنصر مكتبة. انتقل إلى نافذة نموذج لإدراجه."
@@ -12613,6 +12842,10 @@ msgstr "اِلوِ مجسّمًا مصمتًا حول طوله: انقر طرف�
 msgid "Twist and end scale need an open path."
 msgstr "يحتاج اللَّيّ وحجم النهاية إلى مسار مفتوح."
 
+#: src/viewport/typedValueUnused.ts
+msgid "Twist has no value to type right now."
+msgstr "لا توجد قيمة تُكتب لأداة «لَيّ» الآن."
+
 #: src/tools/FollowMeTool.ts
 msgid "Twist set to {noteTwist}."
 msgstr "تم تعيين اللَّيّ إلى {noteTwist}."
@@ -12654,6 +12887,11 @@ msgstr "اكتب 3x لإنشاء 3 نسخ، أو 3/ لتقسيم الزاوية 
 #: src/tools/TapeMeasureTool.ts
 msgid "Type a distance and press Enter to resize the model to it — or click a point to measure from."
 msgstr "اكتب مسافة واضغط Enter لتغيير حجم النموذج إليها — أو انقر على نقطة للقياس منها."
+
+#: src/tools/OffsetTool.ts
+#: src/tools/PushPullTool.ts
+msgid "Type a distance other than 0."
+msgstr "اكتب مسافة غير 0."
 
 #: src/tools/TapeMeasureTool.ts
 msgid "Type a length greater than zero to resize the model."
@@ -13168,6 +13406,14 @@ msgstr "W S للأمام/للخلف · A D للتحرك جانبياً · E Q ل
 #: src/panels/MaterialPalette.tsx
 msgid "W:"
 msgstr "العرض:"
+
+#: src/panels/busyReason.ts
+msgid "Waiting for {name} to finish"
+msgstr "في انتظار انتهاء {name}"
+
+#: src/panels/busyReason.ts
+msgid "Waiting for a plugin to finish"
+msgstr "في انتظار انتهاء إضافة"
 
 #: src/i18n/nativeMenu.ts
 msgid "Walk"

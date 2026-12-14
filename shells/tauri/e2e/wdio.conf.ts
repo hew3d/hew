@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
-import { existsSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
+import { tmpdir } from 'node:os'
+import { seedHoldPlugin } from './helpers/holdPlugin'
 
 /**
  * WebdriverIO + tauri-driver config for the **real desktop binary** (
@@ -44,6 +46,9 @@ const application =
 const nativeDriver = process.env.WEBKIT_WEBDRIVER
 
 let tauriDriver: ChildProcess | undefined
+/** A throwaway home for the app's data, so a run neither reads nor writes
+ *  the real profile (settings, autosaves, installed plugins). */
+let appHome: string | undefined
 
 // Poll a TCP port until something accepts a connection (or we give up). Used to
 // hold off the WebDriver session until tauri-driver has actually bound :4444 —
@@ -104,8 +109,24 @@ export const config: WebdriverIO.Config = {
   async beforeSession() {
     const args = ['--port', '4444']
     if (nativeDriver) args.push('--native-driver', nativeDriver)
+    appHome = mkdtempSync(resolve(tmpdir(), 'hew-e2e-'))
+    const pluginDir = resolve(appHome, 'plugins')
+    seedHoldPlugin(pluginDir)
+    // One library item, so the Library window has something to insert.
+    const libraryDir = resolve(appHome, 'library')
+    mkdirSync(libraryDir, { recursive: true })
+    copyFileSync(resolve(here, '../../../app/e2e/fixtures/filleted-box.hew'), resolve(libraryDir, 'Filleted Box.hew'))
     tauriDriver = spawn('tauri-driver', args, {
       stdio: [null, process.stdout, process.stderr],
+      // The app inherits these. Only a preview build reads HEW_PLUGIN_DIR.
+      env: {
+        ...process.env,
+        XDG_DATA_HOME: resolve(appHome, 'data'),
+        XDG_CONFIG_HOME: resolve(appHome, 'config'),
+        XDG_CACHE_HOME: resolve(appHome, 'cache'),
+        HEW_PLUGIN_DIR: pluginDir,
+        HEW_LIBRARY_DIR: libraryDir,
+      },
     })
     tauriDriver.once('error', (e) => {
       throw new Error(`wdio.conf: failed to spawn tauri-driver (is it installed?): ${e.message}`)
@@ -115,5 +136,6 @@ export const config: WebdriverIO.Config = {
   },
   afterSession() {
     tauriDriver?.kill()
+    if (appHome !== undefined) rmSync(appHome, { recursive: true, force: true })
   },
 }

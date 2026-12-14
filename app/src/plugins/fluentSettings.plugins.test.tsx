@@ -105,7 +105,7 @@ describe('the Fluent Settings page', () => {
     vi.useFakeTimers()
     try {
       render(<BusyNotice />)
-      act(() => setBusy({ plugin: 'com.example.parts', label: null, startedAt: performance.now(), cancel }))
+      act(() => setBusy({ plugin: 'com.example.parts', pluginName: null, label: null, startedAt: performance.now(), cancel }))
       act(() => {
         vi.advanceTimersByTime(300)
       })

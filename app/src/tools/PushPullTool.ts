@@ -14,7 +14,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext, SnapConstraint, HoverFace } from './types'
+import type { Tool, Snap, EditContext, SnapConstraint, HoverFace, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -24,7 +24,7 @@ import { pushPullBlendMessage } from './pushPullBlendErrors'
 import { effectsOf, effectsNoticeText, effectsPreviewText, type BlendEffects } from './fillet/effectsText'
 import { editLengthBuffer, isLengthInputKey } from './moveInput'
 import { extendsEntry, isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength } from './displayedValue'
 import { readHealthReport } from '../health/healthReport'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
@@ -219,7 +219,7 @@ type IdleTarget =
 
 export type OnPushPullCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
+export type { OnMeasurement }
 export type OnExtrudeAsNewModeChange = (on: boolean) => void
 
 type Stage =
@@ -294,6 +294,13 @@ export class PushPullTool implements Tool {
    *  retype window open it is the post-commit distance being typed. */
   private typed: string = ''
 
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the `ended` state (D39). */
+  private _endedText: string = ''
+  /** True while the typed buffer shows red as a zero distance (D43). */
+  private _zeroBlocked = false
+  private _zeroTimer: ReturnType<typeof setTimeout> | null = null
+
   /** The push/pull just committed, redoable at a typed distance until the
    *  next pointer action, Escape, tool switch, or other document mutation
    *  (see `RetypeSpec` and retypeWindow.ts). */
@@ -342,7 +349,7 @@ export class PushPullTool implements Tool {
     this.onCommit = onCommit
     this.onToast = onToast
     this.onMeasurementCb = onMeasurement
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
     this.onExtrudeAsNewModeChange = onExtrudeAsNewModeChange
   }
 
@@ -355,7 +362,7 @@ export class PushPullTool implements Tool {
   /** Armed for Escape's purposes while dragging or while a post-commit
    *  distance is being typed (see `toolHasArmedGesture` in tools/types.ts). */
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.typed !== ''
+    return this.capturingInput() || this.typed !== '' || this._endedText !== ''
   }
 
   /** Per-key capture (see Tool.capturesKey): a drag keeps the whole
@@ -363,18 +370,118 @@ export class PushPullTool implements Tool {
    *  distance needs (`idleRetypeCapturesKey`). */
   capturesKey(key: string): boolean {
     if (this.capturingInput()) return true
+    this._checkRetype()
+    if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
     if (!this.retype.isOpen) return false
     return idleRetypeCapturesKey(key, this.typed, isLengthInputKey)
   }
 
-  /** Quietly close the retype window — the host calls this before an
-   *  explicit undo/redo/delete (`disarmActivePostCommitWindow`). */
+  /** Quietly close the retype window and clear its entry (a pointer press, a
+   *  tool switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
-    this.retype.close()
-    if (this.stage.kind === 'idle' && this.typed !== '') {
+    // The document changed since the last pick: what was memoized for this ray
+    // describes the old model.
+    if (this.retype.status() === 'ended') {
+      this._idleTargetCache = null
+      this._pickCache.clear()
+    }
+    this.retype.reset()
+    this._clearZero()
+    if (this.stage.kind === 'idle' && (this.typed !== '' || this._endedText !== '')) {
+      this.typed = ''
+      this._endedText = ''
+      this.onMeasurementCb('')
+    }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'idle') return
+    this._clearZero()
+    this.retype.end()
+    if (this.typed !== '') {
       this.typed = ''
       this.onMeasurementCb('')
     }
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    this._clearZero()
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'idle' || !this.retype.check()) return
+    this._clearZero()
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Push/Pull already finished. Click to start again.` }
+    this.onMeasurementCb(typedLengthReadout(text), { blocked })
+  }
+
+  // ── Typed zero (D43) ──
+
+  private _clearZero(): void {
+    if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
+    this._zeroTimer = null
+    this._zeroBlocked = false
+  }
+
+  /** The typed buffer reads as a distance under the tool's threshold. */
+  private _typedIsZero(): boolean {
+    const m = parseLengthToMeters(this.typed)
+    return m !== null && Math.abs(m) < 1e-6
+  }
+
+  /** Show the typed buffer, red when it is a blocked zero. */
+  private _emitTyped(): void {
+    if (this._zeroBlocked) {
+      const blocked: BlockedEntry = { code: 'TypedZeroDistance', reason: t`Type a distance other than 0.` }
+      this.onMeasurementCb(this._typedReadout(), { blocked })
+    } else {
+      this.onMeasurementCb(this._typedReadout())
+    }
+  }
+
+  /** An edit: the red clears, and a zero goes red again after 500 ms with no
+   *  key (`0` is a prefix of `0.5`). */
+  private _typedEdited(): void {
+    this._clearZero()
+    this._emitTyped()
+    if (this._typedIsZero()) {
+      this._zeroTimer = setTimeout(() => {
+        this._zeroTimer = null
+        if (this.typed !== '' && this._typedIsZero()) this._blockZero()
+      }, 500)
+    }
+  }
+
+  /** Enter, or the pause, on a zero: red, no toast, nothing applied. */
+  private _blockZero(): void {
+    if (this._zeroTimer !== null) clearTimeout(this._zeroTimer)
+    this._zeroTimer = null
+    this._zeroBlocked = true
+    this._emitTyped()
   }
 
   /**
@@ -402,6 +509,7 @@ export class PushPullTool implements Tool {
     this.stage = { kind: 'idle' }
     this._hoverTarget = null
     this.typed = ''
+    this._clearZero()
     clearPreview(this.preview)
     this.onMeasurementCb('')
 
@@ -929,6 +1037,7 @@ export class PushPullTool implements Tool {
       const { target, anchor, distance } = this.stage
       this.stage = { kind: 'idle' }
       this.typed = ''
+      this._clearZero()
       clearPreview(this.preview)
       this.onMeasurementCb('')
 
@@ -969,6 +1078,13 @@ export class PushPullTool implements Tool {
     // Shift's axis lock each have their own listener). It arrives via
     // `toggleExtrudeAsNew()`, driven by a dedicated Ctrl/Cmd listener in the
     // Viewport.
+    // ── Ended window: typed keys show blocked (D39) ──
+    this._checkRetype()
+    if (this.stage.kind === 'idle' && this.retype.status() === 'ended' && this.retype.endedCaptures(ev.key)) {
+      this._showEnded(this.retype.endedKey(ev.key))
+      return
+    }
+
     // ── Idle retype window (see `RetypeSpec`) ──
     if (this.stage.kind === 'idle' && this.retype.isOpen && (this.capturesKey(ev.key) || extendsEntry(this.typed, ev.key))) {
       if (ev.key === 'Enter') {
@@ -979,13 +1095,23 @@ export class PushPullTool implements Tool {
           this.onToast(refusal) // the entry stays, for Backspace to correct
           return
         }
+        if (meters !== null && Math.abs(meters) < 1e-6) {
+          this._blockZero() // the entry stays, for Backspace to correct
+          return
+        }
         this.typed = ''
+        this._clearZero()
         this.onMeasurementCb('')
-        if (meters !== null) this._retypeDistance(meters)
+        if (meters !== null) this._retypeDistance(meters, buf)
         return
       }
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
-      this.onMeasurementCb(this.typed === '' ? '' : this._typedReadout())
+      if (this.typed === '') {
+        this._clearZero()
+        this.onMeasurementCb('')
+      } else {
+        this._typedEdited()
+      }
       return
     }
 
@@ -994,7 +1120,8 @@ export class PushPullTool implements Tool {
     // ── Numeric VCB ──
     if (ev.key === 'Enter') {
       const meters = parseLengthToMeters(this.typed)
-      if (meters !== null) this._commitFromTyped(meters)
+      if (meters !== null && Math.abs(meters) < 1e-6) this._blockZero()
+      else if (meters !== null) this._commitFromTyped(meters)
       else if (this.typed !== '') this._refuse(this.typed)
       return
     }
@@ -1005,7 +1132,7 @@ export class PushPullTool implements Tool {
       this.typed = typeInto(this.typed, ev.key, (b, k) => editLengthBuffer(b, k, getLengthUnit()))
       // Report the typed buffer as the measurement readout, tagged with the
       // current display unit so the user knows what they're typing in.
-      this.onMeasurementCb(this._typedReadout())
+      this._typedEdited()
     }
   }
 
@@ -1040,7 +1167,9 @@ export class PushPullTool implements Tool {
   private _lastHoverRay: Ray | null = null
 
   cancel(): void {
-    this.retype.close()
+    this.retype.reset()
+    this._clearZero()
+    this._endedText = ''
     this.stage = { kind: 'idle' }
     this.typed = ''
     this._effects = null
@@ -1101,6 +1230,7 @@ export class PushPullTool implements Tool {
     this.stage = { kind: 'idle' }
     this._hoverTarget = null
     this.typed = ''
+    this._clearZero()
     clearPreview(this.preview)
     this.onMeasurementCb('')
 
@@ -1255,10 +1385,13 @@ export class PushPullTool implements Tool {
    *  (entry count measured from the history generation, so a through
    *  push/pull that records a boolean's steps retracts them all). */
   private _commitAndArm(target: PushPullTarget, distance: number, anchor: [number, number, number]): void {
-    const genBefore = this.wasmScene.history_generation()
-    if (this._commit(target, distance)) {
-      this.retype.armFrom({ target, distance, extrudeAsNew: this.extrudeAsNewMode, anchor }, genBefore)
-    }
+    // The commit refreshes the document: that is not another write (D36).
+    this.retype.ownWrite(() => {
+      const genBefore = this.wasmScene.history_generation()
+      if (this._commit(target, distance)) {
+        this.retype.armFrom({ target, distance, extrudeAsNew: this.extrudeAsNewMode, anchor }, genBefore)
+      }
+    })
   }
 
   /**
@@ -1266,20 +1399,23 @@ export class PushPullTool implements Tool {
    * for a positive value, the opposite for a negative one — through the
    * shared window (undo the commit, re-commit, roll back on refusal).
    */
-  private _retypeDistance(d: number): void {
+  private _retypeDistance(d: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
-    if (Math.abs(d) < 1e-6) {
-      this.onToast(t`Move more before committing push/pull`)
-      return
-    }
+    // A zero never gets here: Enter blocks it first (D43).
+    if (Math.abs(d) < 1e-6) return
     const signed = (spec.distance < 0 ? -1 : 1) * d
     const outcome = this.retype.apply(
       (hot) => this._commitHot(hot, signed),
       (hot) => this._commitHot(hot, hot.distance),
       (hot) => ({ ...hot, distance: signed }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('push/pull'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      let shown: string | null = null
+      for (const ch of typedText) shown = this.retype.endedKey(ch)
+      this._showEnded(shown)
+    }
   }
 
   /** Lay the hot push/pull down at `distance`, under the Ctrl mode it was
@@ -1461,7 +1597,7 @@ export class PushPullTool implements Tool {
    */
   private _reportMeasurement(distance: number): void {
     if (this.typed !== '') {
-      this.onMeasurementCb(this._typedReadout())
+      this._emitTyped()
       return
     }
     this.onMeasurementCb(formatLength(distance))

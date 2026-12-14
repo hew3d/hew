@@ -83,7 +83,7 @@
 
 import { t } from '@lingui/core/macro'
 import * as THREE from 'three'
-import type { Tool, Snap, SnapConstraint, EditContext } from './types'
+import type { Tool, Snap, SnapConstraint, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import type { Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -96,7 +96,7 @@ import { getResolvedTheme } from '../settings/theme'
 import { formatLength, parseLengthToMeters, getLengthUnit, typedLengthReadout } from '../settings/units'
 import { arrowToAxis, editLengthBuffer, isLengthInputKey, pointAlong, nextIdlePlaneLock, axisLockColorName } from './moveInput'
 import { isEntryKey, refusalFor, typeInto } from './typedEntry'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import { displayedLength, isFreePick } from './displayedValue'
 import { segmentLength, directionBetween, rehomePlaneNormal, dotV3 } from './lineInput'
 import { ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, type DrawCursor } from './referenceLines'
@@ -114,7 +114,6 @@ import { isCoarsePointer } from '../platform'
 export type OnLineCommit = (sketchHandle: bigint) => void
 export type OnFaceImprint = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 /** Tolerance for colouring the rubber band by axis (tool-parity playtest2
  *  §2c) — a label/colour decision, not a snap decision (the kernel already
@@ -395,6 +394,13 @@ export class LineTool implements Tool {
   /** VCB buffer — raw string being typed by the user (length, in display units) */
   private typed: string = ''
 
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the ended state (D39). */
+  private _endedText = ''
+  /** The caller's readout, undecorated: the ended box carries a `blocked`
+   *  reason, which `DetachedMode.report` does not pass on. */
+  private readonly onMeasurementRaw: OnMeasurement
+
   /** The segment (or face-path point) just placed, resizable by a typed
    *  length until the pointer moves — see `RetypeSpec`. */
   private readonly retype: RetypeWindow<RetypeSpec>
@@ -619,7 +625,8 @@ export class LineTool implements Tool {
     this.onToast = onToast
     this.sep = new DetachedMode(onMeasurement, onDetachedChange)
     this.onMeasurementCb = this.sep.report
-    this.retype = new RetypeWindow(wasmScene)
+    this.onMeasurementRaw = onMeasurement
+    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
   }
 
   /** The single editing-context channel (component-edit-parity.md phase A1;
@@ -1292,7 +1299,7 @@ export class LineTool implements Tool {
     if (this.planeStage.kind !== 'anchored') {
       this._trackIdleHover(snap, ray)
       this._clearPreview()
-      if (this.typed === '') this.onMeasurementCb('')
+      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       return
     }
     const { plane, anchor } = this.planeStage
@@ -1300,7 +1307,7 @@ export class LineTool implements Tool {
     if (resolved === null) {
       this.lastSnap = null
       this._clearPreview()
-      if (this.typed === '') this.onMeasurementCb('')
+      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       return
     }
     const { point: cursor, snap: effectiveSnap } = resolved
@@ -1320,13 +1327,13 @@ export class LineTool implements Tool {
     if (this.faceStage.kind !== 'anchored') {
       this._trackIdleHover(snap, ray)
       this._clearPreview()
-      if (this.typed === '') this.onMeasurementCb('')
+      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       return
     }
     const cursor = this._faceCursor(snap, ray)
     if (cursor === null) {
       this._clearPreview()
-      if (this.typed === '') this.onMeasurementCb('')
+      if (this.typed === '' && this._endedText === '') this.onMeasurementCb('')
       return
     }
     this._lastFaceCursor = cursor
@@ -1468,6 +1475,7 @@ export class LineTool implements Tool {
     this._finishedByReclick = false
     // A new press ends the window; the segment it places re-arms it.
     this.retype.close()
+    this._dropEnded()
     // The phantom second pointerdown of a double-click (used to finish a
     // chain) is suppressed upstream in the Viewport by `ev.detail >= 2`, so a
     // genuine double-click places exactly one point then `onDoubleClick` ends
@@ -1499,6 +1507,7 @@ export class LineTool implements Tool {
    * but IS armed for Escape's purposes.
    */
   hasArmedGesture(): boolean {
+    if (this._endedText !== '') return true
     // A dragged line's held chain (`_dragDone`) is not armed: the tool reads
     // as idle to the host's guards (breadcrumbs, isolation, context pops).
     // Escape still reaches `onKey` whenever the host does not use it itself.
@@ -1513,13 +1522,25 @@ export class LineTool implements Tool {
     return !this._dragDone && this.capturingInput()
   }
 
+  /** Busy beginning (D26): the chain held anchored after a committed segment,
+   *  with its retype window open and nothing typed, is no gesture to cancel;
+   *  `cancel()` would close the window (D40). */
+  busyCancels(): boolean {
+    if (this.retype.isOpen && this.typed === '') return false
+    return this.gestureInFlight()
+  }
+
   /** Per-key capture (Tool.capturesKey): an anchored chain keeps the
    *  keyboard for a typed length, but Space still goes to Select unless a
    *  length is being typed (an imperial length such as `5' 2"` holds one).
    *  After a dragged line (`_dragDone`) only the retype buffer's keys are
    *  taken, as for a closed shape's idle retype window. */
   capturesKey(key: string): boolean {
-    if (this._dragDone) return this.retype.isOpen && idleRetypeCapturesKey(key, this.typed, isLengthInputKey)
+    if (this._dragDone) {
+      this._checkRetype()
+      if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
+      return this.retype.isOpen && idleRetypeCapturesKey(key, this.typed, isLengthInputKey)
+    }
     if (key === ' ') return this.capturingInput() && this.typed !== ''
     return this.capturingInput()
   }
@@ -1532,6 +1553,10 @@ export class LineTool implements Tool {
 
   onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
+      if (this.retype.status() === 'ended') {
+        this.retype.close()
+        this._dropEnded()
+      }
       // Esc from idle forgets the points the cursor rested on (design §3.2).
       if (!this.capturingInput()) this.refs.clearRing()
       // Idle with an active plane lock: Escape clears the lock FIRST — only
@@ -1545,6 +1570,13 @@ export class LineTool implements Tool {
         return
       }
       this._onEscape()
+      return
+    }
+
+    // Ended window: typed keys it takes show blocked (D39); the rest falls through.
+    this._checkRetype()
+    if (this.retype.status() === 'ended' && this.retype.endedCaptures(ev.key)) {
+      this._showEnded(this.retype.endedKey(ev.key))
       return
     }
 
@@ -1596,7 +1628,7 @@ export class LineTool implements Tool {
       }
       const meters = parseLengthToMeters(this.typed)
       if (meters === null) this._refuse(this.typed)
-      else if (this.retype.isOpen) this._retypeLast(meters)
+      else if (this.retype.isOpen) this._retypeLast(meters, this.typed)
       else this._commitTyped(meters)
       return
     }
@@ -1782,6 +1814,7 @@ export class LineTool implements Tool {
   private _endChain(): void {
     this._dragDone = false
     this.retype.close()
+    this._endedText = ''
     // Idle hovers never run `_planeCursor`, so a "projected" verdict left
     // by a ground chain's last hover would otherwise stick to every chip
     // until the tool changed — "Ground projected" included.
@@ -1892,6 +1925,7 @@ export class LineTool implements Tool {
     this._planeTracker.clearIdle()
     this._dragDone = false
     this.retype.close()
+    this._endedText = ''
     this._closedByClick = false
     this._finishedByReclick = false
     this._snapProjected = false
@@ -1971,6 +2005,7 @@ export class LineTool implements Tool {
 
   /** Report the live segment-length measurement from the last point to the cursor. */
   private _reportMeasurement(last: V3, cursor: V3): void {
+    if (this._endedText !== '') return
     if (this.typed !== '') {
       this.onMeasurementCb(this._typedReadout())
       return
@@ -2516,7 +2551,7 @@ export class LineTool implements Tool {
    * with the chain bookkeeping restored around it. Face mode: move the last
    * appended point — nothing has reached the kernel yet.
    */
-  private _retypeLast(distance: number): void {
+  private _retypeLast(distance: number, typedText: string): void {
     const spec = this.retype.spec
     if (spec === null) return
     // A signed length flips the segment to the other side of its start, as
@@ -2537,7 +2572,12 @@ export class LineTool implements Tool {
       (hot) => this._relaySegment(hot, hot.endpoint),
       (hot) => ({ ...hot, endpoint: newEnd }),
     )
-    if (outcome === 'stale') this.onToast(retypeStaleMessage('line'))
+    if (outcome === 'stale') {
+      // Found too late: the window is over and the text goes back (D41).
+      let shown: string | null = null
+      for (const ch of typedText) shown = this.retype.endedKey(ch)
+      this._showEnded(shown)
+    }
   }
 
   /** Re-lay the hot segment to `end` through the ordinary commit path, with
@@ -2574,7 +2614,55 @@ export class LineTool implements Tool {
    *  explicit undo/redo/delete (`disarmActivePostCommitWindow`). */
   disarmRetype(): void {
     this.retype.close()
+    this._dropEnded()
     this._dropDragDone()
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). A chain still being drawn keeps going. */
+  endRetype(): void {
+    if (!this.retype.isOpen) return
+    this.retype.end()
+    this.typed = ''
+    this.onMeasurementCb('')
+  }
+
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (!this.retype.check()) return
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (!this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Line already finished. Click to start again.` }
+    this.onMeasurementRaw(this.sep.decorate(typedLengthReadout(text)), { blocked })
+  }
+
+  /** Drop the ended buffer and its box (Escape, a press, a tool switch). */
+  private _dropEnded(): void {
+    if (this._endedText === '') return
+    this._endedText = ''
+    this.onMeasurementCb('')
   }
 
   // ------------------------------------------------------------------ preview

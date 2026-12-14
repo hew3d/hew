@@ -66,6 +66,10 @@ import { uiContextJson } from '../api/viewMirror'
 import { writeShellModeOverride, parseRecvParams, type RecvParams } from './shellMode'
 import { installShopTestHarness } from './testHarness'
 import { useShopPluginHost } from './usePluginHost'
+import { getBusy, pulseBusy, subscribeBusy } from '../api/busyState'
+import { busyBlocks } from '../busy/commandClass'
+import { BusyNotice } from '../panels/BusyNotice'
+import { useBusyReason } from '../panels/busyReason'
 import type { LiveBridgeDeps } from '../api/liveBridge'
 import { HintEngine, largestVisiblePart, testHintsSuppressed, type ActiveHint } from './hints'
 import { HintOverlay } from './HintOverlay'
@@ -112,7 +116,7 @@ import {
   ZoomExtentsIcon,
   type ShopIconProps,
 } from './icons'
-import type { Snap } from '../tools/types'
+import type { BlockedEntry, Snap } from '../tools/types'
 import { useKeymapDispatch } from '../keymap/useKeymap'
 import { isMac } from '../platform'
 import * as LogStore from '../log/LogStore'
@@ -137,6 +141,25 @@ type ShopToolName = 'Select' | 'Orbit' | 'Tape Measure'
 /** Keymap command id → Shop Mode tool (keymap/defaults.ts ids). */
 // oxlint-disable-next-line lingui/no-unlocalized-strings -- command ids and ToolName identifiers
 const SHOP_TOOL_BY_COMMAND: Readonly<Record<string, ShopToolName>> = { 'tool-select': 'Select', 'tool-orbit': 'Orbit', 'tool-tape-measure': 'Tape Measure' }
+
+/** The command id behind each tool segment, for its class while busy. */
+const SHOP_COMMAND_BY_TOOL = Object.fromEntries(
+  Object.entries(SHOP_TOOL_BY_COMMAND).map(([id, name]) => [name, id]),
+) as Record<ShopToolName, string>
+
+/** Resolves once no plugin command holds the document: a model already on
+ *  its way in (picked, scanned or confirmed before the command began) loads
+ *  then instead of being lost. */
+function whenFree(): Promise<void> {
+  if (getBusy() === null) return Promise.resolve()
+  return new Promise((resolve) => {
+    const off = subscribeBusy(() => {
+      if (getBusy() !== null) return
+      off()
+      resolve()
+    })
+  })
+}
 
 /** Long-press duration (ms) before an untouched, unmoved press on a part
  *  triggers isolate — comfortably past the ~300-500ms a deliberate
@@ -308,6 +331,16 @@ export function ShopApp() {
   sceneRef.current = scene
 
   const fileHostRef = useRef(makeFileHost())
+
+  // While a plugin command holds the document, every control that opens
+  // another document, saves, prints or exports is disabled with this reason.
+  const busyReason = useBusyReason()
+  /** The floor under those controls: pulses the notice and answers true. */
+  const pulseIfHeld = useCallback((): boolean => {
+    if (getBusy() === null && sceneRef.current?.busy?.() !== true) return false
+    pulseBusy()
+    return true
+  }, [])
   const viewportApi = useRef<ViewportApi | null>(null)
 
   // Document identity is display-only — Shop Mode tracks no dirty/save
@@ -648,6 +681,10 @@ export function ShopApp() {
     run: (id) => {
       const name = SHOP_TOOL_BY_COMMAND[id]
       if (name === undefined) return
+      if (busyBlocks(id, getBusy() !== null || sceneRef.current?.busy?.() === true)) {
+        pulseBusy()
+        return
+      }
       activateTool(name)
       // The key restarts the tool even when it is already active (the
       // editor's keymap `run` in App.tsx does the same).
@@ -675,6 +712,7 @@ export function ShopApp() {
   const [inferenceInfo, setInferenceInfo] = useState<InferenceInfo | null>(null)
   const [measurement, setMeasurement] = useState('')
   const [measurementFrozen, setMeasurementFrozen] = useState(false)
+  const [measurementBlocked, setMeasurementBlocked] = useState<BlockedEntry | undefined>(undefined)
 
   // Toast (design §9): single slot, in 180ms ease-out, auto-out after 4s
   // over 160ms (`.shop-toast-in`/`.shop-toast-out`, index.css). `leaving`
@@ -758,9 +796,10 @@ export function ShopApp() {
   // either caller (same pattern as `unitPickerOpen` above).
   const [scanSheetOpen, setScanSheetOpen] = useState(false)
   const openScanner = useCallback(() => {
+    if (pulseIfHeld()) return
     setDocumentMenuOpen(false)
     setScanSheetOpen(true)
-  }, [])
+  }, [pulseIfHeld])
   // Recent models sheet (`RecentsSheet.tsx`) — the offline recents list
   // reachable WHILE a document is open (playtest: getting back to a
   // scanned handoff after opening a local file used to mean killing the
@@ -768,9 +807,10 @@ export function ShopApp() {
   // the scanner above; reached from the Document menu.
   const [recentsSheetOpen, setRecentsSheetOpen] = useState(false)
   const openRecentsSheet = useCallback(() => {
+    if (pulseIfHeld()) return
     setDocumentMenuOpen(false)
     setRecentsSheetOpen(true)
-  }, [])
+  }, [pulseIfHeld])
 
   // ---------------------------------------------------------------- camera views (playtest finding 12)
   // `ViewsSheet.tsx`'s own module doc. Its open state lives up here, same
@@ -1262,6 +1302,9 @@ export function ShopApp() {
       )
       return
     }
+    // The drop is one-shot: a command that began during the fetch delays the
+    // load, it does not discard it.
+    await whenFree()
     const liveScene = sceneRef.current
     if (liveScene === null) return
     const loaded = loadUserHewBytes(liveScene, params.name, bytes)
@@ -1320,11 +1363,12 @@ export function ShopApp() {
   }, [])
 
   const confirmReceive = useCallback(() => {
+    if (pulseIfHeld()) return
     const params = pendingReceive
     setPendingReceive(null)
     if (params === null) return
     void receiveDrop(params, 'link')
-  }, [pendingReceive, receiveDrop])
+  }, [pendingReceive, receiveDrop, pulseIfHeld])
 
   const cancelReceive = useCallback(() => {
     // The hash was already stripped at mount (the effect above), so
@@ -1343,8 +1387,11 @@ export function ShopApp() {
   // above.
   const handleScanDecoded = useCallback((params: RecvParams) => {
     setScanSheetOpen(false)
+    // A scan that decodes while busy fetches nothing (the one-shot relay
+    // drop is left in place) and pulses the notice (lost-actions Q4c).
+    if (pulseIfHeld()) return
     void receiveDrop(params, 'scanner')
-  }, [receiveDrop])
+  }, [receiveDrop, pulseIfHeld])
 
   // Semantic E2E harness `window.__hew_shop_test` (testHarness.ts) — loads a
   // fixture document without automating a real OS file picker, the same
@@ -1401,7 +1448,7 @@ export function ShopApp() {
   const shopPluginExtras = (root: 'shop.document' | 'shop.settings') => {
     if (pluginUi === null) return []
     const app = shopPluginApp(activeTool, activeContext)
-    return flattenExtra(extraMenuFrom(pluginUi.view({ app, locale: i18n.locale, theme: resolvedTheme }).roots[root]))
+    return flattenExtra(extraMenuFrom(pluginUi.view({ app, locale: i18n.locale, theme: resolvedTheme, busyReason }).roots[root]))
   }
   // One row per plugin list, ahead of the plugins' own document items; only
   // with a document open, as the Print row.
@@ -1460,7 +1507,7 @@ export function ShopApp() {
 
   const openDocument = useCallback(async () => {
     const liveScene = sceneRef.current
-    if (liveScene === null) return
+    if (liveScene === null || pulseIfHeld()) return
     setDocumentMenuOpen(false)
     let pick: OpenPick | null
     try {
@@ -1477,6 +1524,10 @@ export function ShopApp() {
       return
     }
     if (pick === null) return // user cancelled
+    // A pick that comes back while a command holds the document loads
+    // nothing and pulses the notice (lost-actions Q4c): the picker queues
+    // nothing.
+    if (pulseIfHeld()) return
     if (pick.kind === 'skp') {
       // A SketchUp file opens read-only, like a `.hew`: `open_skp` loads it
       // into the blank document (the one kernel call that creates objects,
@@ -1498,14 +1549,14 @@ export function ShopApp() {
       return
     }
     applyOpenedBytes(liveScene, pick.name, pick.bytes)
-  }, [showToast, applyOpenedBytes, openSkpBytes, t])
+  }, [showToast, applyOpenedBytes, openSkpBytes, pulseIfHeld, t])
 
   // Offline recents (design §"Offline recents"): tap a row in the empty
   // state's Recents list. The bytes are already in hand (IndexedDB, not a
   // re-fetch), so this skips straight to loadHewBytes — no picker round trip.
   const openRecentEntry = useCallback((entry: RecentEntry) => {
     const liveScene = sceneRef.current
-    if (liveScene === null) return
+    if (liveScene === null || pulseIfHeld()) return
     setDocumentMenuOpen(false)
     if (entry.format !== undefined && entry.format !== 'hew') {
       void openSkpBytes(liveScene, entry.name, entry.bytes)
@@ -1517,15 +1568,16 @@ export function ShopApp() {
       return
     }
     applyOpenedBytes(liveScene, entry.name, entry.bytes)
-  }, [showToast, applyOpenedBytes, openSkpBytes, t])
+  }, [showToast, applyOpenedBytes, openSkpBytes, pulseIfHeld, t])
 
   // "Use full editor": persist the override and reload — the editor's own
   // "Shop Mode" entry point (design's symmetric affordance) is a later
   // stage's addition to App.tsx, not this effort's.
   const useFullEditor = useCallback(() => {
+    if (pulseIfHeld()) return
     writeShellModeOverride('editor')
     window.location.reload()
-  }, [])
+  }, [pulseIfHeld])
 
   // "Save a copy (.hew)" (design §4's durable "Keep on this phone → Save
   // to Files" path): a plain anchor-download of whatever's currently
@@ -1533,19 +1585,21 @@ export function ShopApp() {
   // (module doc). A no-op if nothing is loaded (the menu item itself is
   // hidden in that case — see the render below).
   const saveCopy = useCallback(() => {
+    if (pulseIfHeld()) return
     setDocumentMenuOpen(false)
     const bytes = lastBytesRef.current
     if (bytes === null || docName === null) return
     anchorDownload(bytes, stripKnownExtension(docName))
-  }, [docName])
+  }, [docName, pulseIfHeld])
 
   // ---------------------------------------------------------------- Print… (docs/design/printing.md §9c)
   const [printOpen, setPrintOpen] = useState(false)
   const printHostRef = useRef(makePrintHost())
   const openPrint = useCallback(() => {
+    if (pulseIfHeld()) return
     setDocumentMenuOpen(false)
     setPrintOpen(true)
-  }, [])
+  }, [pulseIfHeld])
   /** Save PDF… on the phone: the share sheet when it can take a file (iOS
    * "Save to Files"), else the web file host's download. */
   const savePdfBytes = useCallback(async (bytes: Uint8Array, name: string): Promise<boolean> => {
@@ -2004,9 +2058,10 @@ export function ShopApp() {
   // wrapper around `setScanSheetOpen`, `viewInAr` itself has no menu-close
   // concern — it's also called from nowhere else that would want one).
   const viewInArFromDocumentMenu = useCallback(() => {
+    if (pulseIfHeld()) return
     setDocumentMenuOpen(false)
     void viewInAr()
-  }, [viewInAr])
+  }, [viewInAr, pulseIfHeld])
 
   const hasDocument = docName !== null
   // The plugin's list, drawn where the Parts sheet is while one is open, in
@@ -2263,9 +2318,10 @@ export function ShopApp() {
               if (node.kind === 'object' || node.kind === 'group' || node.kind === 'instance') isolateNode(node)
             }}
             onInferenceChange={setInferenceInfo}
-            onMeasurement={(text, frozen) => {
+            onMeasurement={(text, opts) => {
               setMeasurement(text)
-              setMeasurementFrozen(frozen ?? false)
+              setMeasurementFrozen(opts?.frozen === true)
+              setMeasurementBlocked(opts?.blocked)
             }}
             onTapeMeasurePoints={(points) => setTapeAnchors([...points])}
             onRescaleArmed={handleRescaleArmed}
@@ -2314,6 +2370,7 @@ export function ShopApp() {
           toolName={activeTool}
           value={measurement}
           frozen={measurementFrozen}
+          blocked={measurementBlocked}
           variant="shop"
           orientation={orientation}
           // Playtest fix 5: both docking spots clear the live Parts sheet via
@@ -2328,6 +2385,7 @@ export function ShopApp() {
         {inspectCardEl}
         {tapeMeasureOverlayEl}
         {hintOverlayEl}
+        <BusyNotice />
 
         {/* Invisible — purely a measurement anchor for PartsSheet's detent
             math (see `sheetAreaRef`'s doc comment above). */}
@@ -2366,7 +2424,14 @@ export function ShopApp() {
                 {t`Shop Mode`}
               </span>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%', maxWidth: '320px', marginTop: '8px' }}>
-                <button type="button" className="shop-press" onClick={openDocument} style={emptyPrimaryButtonStyle}>
+                <button
+                  type="button"
+                  className="shop-press"
+                  onClick={openDocument}
+                  disabled={busyReason !== undefined}
+                  title={busyReason}
+                  style={busyReason === undefined ? emptyPrimaryButtonStyle : { ...emptyPrimaryButtonStyle, ...blockedStyle }}
+                >
                   <UploadIcon size={20} />
                   {t`Open a model…`}
                 </button>
@@ -2377,8 +2442,10 @@ export function ShopApp() {
                 <button
                   type="button"
                   className="shop-press"
-                  onClick={() => setScanSheetOpen(true)}
-                  style={emptyGhostButtonStyle}
+                  onClick={openScanner}
+                  disabled={busyReason !== undefined}
+                  title={busyReason}
+                  style={busyReason === undefined ? emptyGhostButtonStyle : { ...emptyGhostButtonStyle, ...blockedStyle }}
                 >
                   <QrIcon size={20} />
                   {t`From your desktop…`}
@@ -2394,7 +2461,7 @@ export function ShopApp() {
                 }}>
                   {t`Recents`}
                 </span>
-                <RecentsList entries={recents} onOpen={openRecentEntry} limit={5} />
+                <RecentsList entries={recents} onOpen={openRecentEntry} limit={5} blockedReason={busyReason} />
               </div>
             )}
           </div>
@@ -2406,6 +2473,7 @@ export function ShopApp() {
           entries={recents}
           onClose={() => setRecentsSheetOpen(false)}
           onOpen={openRecentEntry}
+          blockedReason={busyReason}
         />
 
         <ScanSheet
@@ -2429,6 +2497,7 @@ export function ShopApp() {
           orientation={orientation}
           onCancel={cancelReceive}
           onOpen={confirmReceive}
+          blockedReason={busyReason}
         />
 
         {/* Top strip (design §1, split per the maintainer-approved "Idea 2"):
@@ -2502,6 +2571,7 @@ export function ShopApp() {
           onSaveCopy={saveCopy}
           onPrint={openPrint}
           onUseFullEditor={useFullEditor}
+          blockedReason={busyReason}
           // Task 2 dropped the dock/rail AR button — this row is now its
           // only home (module doc). `showViewInAr` bundles BOTH gates the
           // old button had (iOS Safari, AND a document actually open) into
@@ -2672,6 +2742,7 @@ export function ShopApp() {
               <div style={{ display: 'flex', gap: '2px', background: 'color-mix(in srgb, var(--shop-dock-text-strong) 6%, transparent)', borderRadius: '13px', padding: '3px' }}>
                 {TOOL_SEGMENTS.map(({ name, label, ariaLabel, Icon }) => {
                   const active = activeTool === name
+                  const off = busyBlocks(SHOP_COMMAND_BY_TOOL[name], busyReason !== undefined)
                   return (
                     <button
                       key={name}
@@ -2679,7 +2750,9 @@ export function ShopApp() {
                       aria-label={i18n._(ariaLabel ?? label)}
                       className="shop-press"
                       onClick={() => activateTool(name)}
-                      style={segmentStyle(active)}
+                      disabled={off}
+                      title={off ? busyReason : undefined}
+                      style={off ? { ...segmentStyle(active), ...blockedStyle } : segmentStyle(active)}
                     >
                       <Icon size={18} />
                       <span aria-hidden="true">{i18n._(label)}</span>
@@ -2752,6 +2825,7 @@ export function ShopApp() {
             <div style={railDividerStyle} />
             {TOOL_SEGMENTS.map(({ name, ariaLabel, label, Icon }) => {
               const active = activeTool === name
+              const off = busyBlocks(SHOP_COMMAND_BY_TOOL[name], busyReason !== undefined)
               return (
                 <button
                   key={name}
@@ -2759,7 +2833,9 @@ export function ShopApp() {
                   aria-label={i18n._(ariaLabel ?? label)}
                   className="shop-press"
                   onClick={() => activateTool(name)}
-                  style={railSegmentStyle(active)}
+                  disabled={off}
+                  title={off ? busyReason : undefined}
+                  style={off ? { ...railSegmentStyle(active), ...blockedStyle } : railSegmentStyle(active)}
                 >
                   <Icon size={20} />
                 </button>
@@ -3066,6 +3142,9 @@ function railSegmentStyle(active: boolean): React.CSSProperties {
 const railDividerStyle: React.CSSProperties = {
   width: '36px', height: '1px', background: 'color-mix(in srgb, var(--shop-dock-text-strong) 12%, transparent)', margin: '3px 0', flexShrink: 0,
 }
+
+/** A control disabled while a plugin command holds the document. */
+const blockedStyle: React.CSSProperties = { cursor: 'default', opacity: 0.5 }
 
 const emptyPrimaryButtonStyle: React.CSSProperties = {
   height: '56px', borderRadius: 'var(--radius-hud, 15px)', border: 'none', cursor: 'pointer',

@@ -53,6 +53,8 @@ import { isComposingKey } from '../input/keyboard'
 import { compareNames } from './nameSort'
 import type { LibraryLink } from '../library/libraryUpdates'
 import { LibraryMark } from './LibraryMark'
+import { useBusyReason } from './busyReason'
+import { pulseBusy } from '../api/busyState'
 
 interface Props {
   scene: WasmScene
@@ -126,6 +128,7 @@ export function ComponentsPanel({
   onReviewLibraryUpdates,
 }: Props) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   // Suppress the docRev-triggers-re-render lint — intentionally re-queries
   // component_ids/definition_usage/component_name from the scene on every
   // document change, the same convention MaterialPalette follows.
@@ -241,6 +244,11 @@ export function ComponentsPanel({
     setEditingError(null)
   }
   function commitRename(id: bigint, currentName: string) {
+    // A held editor keeps its text and commits nothing (D10, D16).
+    if (busyReason !== undefined) {
+      pulseBusy()
+      return
+    }
     const next = editingText.trim()
     if (next.length === 0 || next === currentName) {
       cancelRename()
@@ -265,6 +273,15 @@ export function ComponentsPanel({
   // Rows carry their ORIGINAL (unfiltered) index, so an unnamed
   // definition's positional "Component N" fallback numbering stays stable
   // as the filter narrows the visible set, instead of renumbering.
+  // Selecting is not a write, but a plugin command holds the document: the
+  // row is blocked and a click or key pulses the busy notice instead (D16).
+  const selectInstances = (id: bigint) => {
+    if (busyReason !== undefined) {
+      pulseBusy()
+      return
+    }
+    onSelectNodes(Array.from(scene.instances_of(id)).map((iid) => ({ kind: 'instance' as const, id: iid })))
+  }
   const rows = componentIds.map((id, index) => {
     const rawName = scene.component_name(id)
     const name = rawName !== undefined && rawName.length > 0 ? rawName : entityLabel('instance', index)
@@ -355,6 +372,7 @@ export function ComponentsPanel({
                   autoFocus
                   aria-label={t`Rename component ${name}`}
                   value={editingText}
+                  readOnly={busyReason !== undefined}
                   onChange={(e) => setEditingText(e.target.value)}
                   onFocus={(e) => e.currentTarget.select()}
                   onKeyDown={(e) => {
@@ -387,12 +405,17 @@ export function ComponentsPanel({
                   role="button"
                   tabIndex={0}
                   data-testid="components-row-name"
-                  onClick={() => onSelectNodes(Array.from(scene.instances_of(id)).map((iid) => ({ kind: 'instance' as const, id: iid })))}
-                  onDoubleClick={() => startRename(id, name)}
+                  aria-disabled={busyReason !== undefined ? 'true' : undefined}
+                  title={busyReason}
+                  onClick={() => selectInstances(id)}
+                  onDoubleClick={() => {
+                    if (busyReason !== undefined) pulseBusy()
+                    else startRename(id, name)
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
-                      onSelectNodes(Array.from(scene.instances_of(id)).map((iid) => ({ kind: 'instance' as const, id: iid })))
+                      selectInstances(id)
                     }
                   }}
                   style={{
@@ -401,7 +424,7 @@ export function ComponentsPanel({
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
-                    cursor: 'pointer',
+                    cursor: busyReason !== undefined ? 'not-allowed' : 'pointer',
                     // Names were unreadably light before this pass — the
                     // same primary text color/weight the Outliner uses for
                     // names, at the panel's own (monospace, 11px) size.
@@ -425,6 +448,8 @@ export function ComponentsPanel({
                 <button
                   type="button"
                   onClick={() => startRename(id, name)}
+                  disabled={busyReason !== undefined}
+                  title={busyReason}
                   aria-label={t`Rename component ${name}`}
                   style={{ ...ICON_BUTTON_STYLE, fontSize: '11px' }}
                 >
@@ -435,6 +460,8 @@ export function ComponentsPanel({
                 <button
                   type="button"
                   onClick={() => onDeleteComponent(id)}
+                  disabled={busyReason !== undefined}
+                  title={busyReason}
                   aria-label={t`Delete component ${name}`}
                   style={{ ...ICON_BUTTON_STYLE, fontSize: '12px' }}
                 >
@@ -468,12 +495,14 @@ const HOVER_BG = 'var(--surface-hover)'
  * rather than a glyph a user might click by reflex. */
 export function PurgeUnusedButton({ onClick }: { onClick: () => void }) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const [hovered, setHovered] = useState(false)
   return (
     <button
       type="button"
       aria-label={t`Purge Unused…`}
-      title={t`Delete every unused material and component definition`}
+      disabled={busyReason !== undefined}
+      title={busyReason ?? t`Delete every unused material and component definition`}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onClick={(e) => {

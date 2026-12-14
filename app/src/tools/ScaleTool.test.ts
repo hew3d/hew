@@ -11,6 +11,7 @@ import { SiblingPreviewMirror } from '../viewport/siblingPreview'
 import { isSessionGhost } from './transformPreview'
 import { noteSketchTransformReport, setDraftSolidSelector } from './draftCommit'
 import { LINK_COLOR } from './dashedLink'
+import { describeEndedWindow, shiftableHistory } from '../test/endedWindowSuite'
 
 /** `updateGripScale` now takes a `worldPerPixel` callback (the CameraRig
  * form, docs/design/camera.md §1) instead of a raw `(camera, viewportH)`
@@ -1591,4 +1592,37 @@ describe('ScaleTool — a list is never rewritten and a refused one can be corre
     expect(a[0]).toBeCloseTo(4, 9)
     expect(a[10]).toBeCloseTo(5, 9)
   })
+})
+
+// The window that ended (lost-actions D35 to D41), on the shared table.
+describeEndedWindow({
+  name: 'Scale',
+  message: 'Scale already finished. Click to start again.',
+  retypeValue: '3',
+  bufferKey: 'm',
+  bufferText: '5m',
+  make: () => {
+    const ID = 9n
+    const t = makeTool([{ kind: 'object', id: ID } as NodeRef], makeBoxObjectsGroup(ID, [0, 0, 0], [2, 2, 1]))
+    let gen = 1n
+    t.wasmScene.history_generation.mockImplementation(() => gen)
+    t.wasmScene.transform_selection.mockImplementation(() => { gen += 1n })
+    const undo = vi.fn(() => { gen += 1n; return { free: vi.fn() } })
+    Object.assign(t.wasmScene, { scene_undo: undo, scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }) })
+    const shift = shiftableHistory(t.wasmScene)
+    t.tool.onPointerDown(makeSnap({ x: 1, y: 1, z: 1 }), rayAt([1, 1, 1]))
+    t.tool.onPointerMove(makeSnap({ x: 1, y: 1, z: 2 }), rayAt([1, 1, 2]))
+    t.tool.onPointerDown(makeSnap({ x: 1, y: 1, z: 2 }), rayAt([1, 1, 2]))
+    t.onMeasurement.mockClear()
+    return {
+      tool: t.tool,
+      onMeasurement: t.onMeasurement,
+      onToast: t.onToast,
+      onCommit: t.onCommit,
+      foreignWrite: shift.foreignWrite,
+      abortedWrite: shift.abortedWrite,
+      undos: () => undo.mock.calls.length,
+      press: () => t.tool.onPointerDown(makeSnap({ x: 50, y: 50, z: 50 }), rayAt([50, 50, 50])), // empty space: grabs no grip
+    }
+  },
 })

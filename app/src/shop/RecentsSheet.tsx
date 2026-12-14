@@ -16,9 +16,10 @@ export interface RecentsSheetProps {
   entries: RecentEntry[]
   onClose: () => void
   onOpen: (entry: RecentEntry) => void
+  blockedReason?: string
 }
 
-export function RecentsSheet({ open, orientation, entries, onClose, onOpen }: RecentsSheetProps) {
+export function RecentsSheet({ open, orientation, entries, onClose, onOpen, blockedReason }: RecentsSheetProps) {
   const { t } = useLingui()
   if (!open) return null
   const isLandscape = orientation === 'landscape'
@@ -63,7 +64,7 @@ export function RecentsSheet({ open, orientation, entries, onClose, onOpen }: Re
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '0 4px' }}>
-            <RecentsList entries={entries} onOpen={(entry) => { onOpen(entry); onClose() }} />
+            <RecentsList entries={entries} blockedReason={blockedReason} onOpen={(entry) => { onOpen(entry); onClose() }} />
           </div>
         )}
       </div>

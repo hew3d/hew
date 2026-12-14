@@ -29,7 +29,7 @@
  */
 
 import * as THREE from 'three'
-import type { Tool, Snap, EditContext } from './types'
+import type { Tool, Snap, EditContext, OnMeasurement, BlockedEntry } from './types'
 import { editContextEq } from './types'
 import { sameRay, type Ray } from '../viewport/math'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -43,7 +43,7 @@ import { buildMeshPreview } from './meshPreview'
 import { cueColors, pathHoverColors } from './FollowMeTool'
 import { pickEdgePath, edgePathPolyline, loopPolyline, polylineSegments, type PolylinePath } from './edgePathPick'
 import { pickFaceAt } from './profilePick'
-import { RetypeWindow, idleRetypeCapturesKey, retypeStaleMessage } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
 import {
   editShapeBuffer,
   isBareModifier,
@@ -82,6 +82,7 @@ import { axisFromPoints } from './revolveMath'
 import { getDeformMode, DEFORM_MODE_LABEL, type DeformMode } from './deformMode'
 import type { NodeRef } from '../panels/treeModel'
 import { i18n } from '@lingui/core'
+import { t } from '@lingui/core/macro'
 import { BUSY_REFUSED } from '../busyCard'
 
 /** Bend to Path's refusal of a drawn path that branches. */
@@ -90,7 +91,6 @@ const PATH_FORKS =
 
 export type OnDeformCommit = (objectId: bigint) => void
 export type OnToast = (message: string, code?: string) => void
-export type OnMeasurement = (text: string) => void
 
 const GHOST_COLOR = 0xee8800
 const AMOUNT_EPS = 1e-5
@@ -212,7 +212,7 @@ export class DeformTool implements Tool {
   ) {
     this.mode = mode
     this.selection = [...initialSelection]
-    this.retype = new RetypeWindow(wasmScene)
+    this.retype = new RetypeWindow(wasmScene, { buffer: isShapeInputKey })
     this.hoverLine = new LineSlot(preview, 995)
     this.pathLine = new LineSlot(preview, 996)
     this.axisLine = new LineSlot(preview, 997)
@@ -262,29 +262,91 @@ export class DeformTool implements Tool {
   }
 
   hasArmedGesture(): boolean {
-    return this.capturingInput() || this.typed !== ''
+    return this.capturingInput() || this.typed !== '' || this._endedText !== ''
   }
+
+  /** The text of the ended window's buffer, as last shown (the buffer itself
+   *  lives in `retype`). Non-empty only in the `ended` state (D39). */
+  private _endedText: string = ''
 
   capturesKey(key: string): boolean {
     if (this.stage.kind === 'drag' || this.stage.kind === 'path-ready') {
       return key === 'Enter' || (this.stage.kind === 'drag' && isShapeInputKey(key))
     }
-    if (this.stage.kind === 'pick-face' && this.retype.isOpen) {
-      return idleRetypeCapturesKey(key, this.typed, isShapeInputKey)
+    if (this.stage.kind === 'pick-face') {
+      this._checkRetype()
+      if (this.retype.status() === 'ended') return this.retype.endedCaptures(key)
+      return this.retype.isOpen && idleRetypeCapturesKey(key, this.typed, isShapeInputKey)
     }
     return false
   }
 
+  /** Quietly close the retype window and clear its entry (a pointer press, a
+   *  tool switch). The host uses `endRetype` for Undo, Redo and deletes. */
   disarmRetype(): void {
-    this.retype.close()
-    if (this.typed !== '' && this.stage.kind === 'pick-face') {
+    this.retype.reset()
+    if (this.stage.kind === 'pick-face' && (this.typed !== '' || this._endedText !== '')) {
+      this.typed = ''
+      this._endedText = ''
+      this.onMeasurementCb('')
+    }
+  }
+
+  /** The host disarms (Undo, Redo, delete): the window ends, and typed keys
+   *  after it show blocked (D38). */
+  endRetype(): void {
+    if (this.stage.kind !== 'pick-face') return
+    this.retype.end()
+    if (this.typed !== '') {
       this.typed = ''
       this.onMeasurementCb('')
     }
   }
 
+  /** The document changed: a window another write made stale ends now, with
+   *  no key needed, and its measurement clears (D37 b). */
+  onDocumentChanged(): void {
+    if (this.stage.kind !== 'pick-face' || !this.retype.check()) return
+    this.typed = ''
+    this._endedText = ''
+    this.onMeasurementCb('')
+  }
+
+  /** Key-time staleness (D37 a). A value half typed in the open window moves
+   *  into the ended buffer, so the keys already typed are not lost. */
+  private _checkRetype(): void {
+    if (this.stage.kind !== 'pick-face' || !this.retype.check()) return
+    const carried = this.typed
+    this.typed = ''
+    let shown: string | null = null
+    for (const ch of carried) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
+  /** Show the ended buffer, in the error color; null hides the box. The
+   *  readout follows the tool's current mode (the window's own spec is gone). */
+  private _showEnded(text: string | null): void {
+    this._endedText = text ?? ''
+    if (text === null) {
+      this.onMeasurementCb('')
+      return
+    }
+    const blocked: BlockedEntry = { code: 'RetypeEnded', reason: t`Deform already finished. Click to start again.` }
+    this.onMeasurementCb(typedEcho(this.mode as BoxMode, text, 0), { blocked })
+  }
+
+  /** Found too late: the window is over and the typed text goes back into
+   *  the red buffer (D41). Nothing is applied or toasted. */
+  private _showEndedFrom(buf: string): void {
+    let shown: string | null = null
+    for (const ch of buf) shown = this.retype.endedKey(ch)
+    this._showEnded(shown)
+  }
+
   onHistoryChanged(): void {
-    this.retype.close()
+    // The host disarms the window before this call (Viewport's
+    // disarmActivePostCommitWindow): an ended window keeps its red buffer.
+    if (this.retype.status() !== 'ended') this.retype.close()
     // Undo, redo or another edit may have changed any object's size.
     this.tooLarge.clear()
   }
@@ -337,6 +399,7 @@ export class DeformTool implements Tool {
     this.note = ''
     this._resetGesture()
     this.retype.close()
+    this._endedText = ''
     this.stage = { kind: 'pick-object' }
     this.missNotified = false
     this.gizmo.forget()
@@ -486,7 +549,15 @@ export class DeformTool implements Tool {
       this._dragKey(ev)
       return
     }
-    if (this.stage.kind === 'pick-face') this._retypeKey(ev)
+    if (this.stage.kind === 'pick-face') {
+      // ── Ended window: typed keys show blocked (D39) ──
+      this._checkRetype()
+      if (this.retype.status() === 'ended') {
+        if (this.retype.endedCaptures(ev.key)) this._showEnded(this.retype.endedKey(ev.key))
+        return
+      }
+      this._retypeKey(ev)
+    }
   }
 
   private _escape(): void {
@@ -819,7 +890,7 @@ export class DeformTool implements Tool {
       const token = parseShapeToken(buf)
       if (token !== null && token.kind === 'count') {
         this._committing(() => {
-          if (this._retypeApply({ ...spec, stations: token.n })) {
+          if (this._retypeApply({ ...spec, stations: token.n }, buf)) {
             this.note = `Stations set to ${token.n}.`
             this.noteRay = this.lastRay
           }
@@ -829,7 +900,7 @@ export class DeformTool implements Tool {
       const amount = typedAmount(spec.mode, buf)
       if (amount !== null) {
         this._committing(() => {
-          this._retypeApply({ ...spec, amount: sidedAmount(spec.mode, amount, spec.amount) })
+          this._retypeApply({ ...spec, amount: sidedAmount(spec.mode, amount, spec.amount) }, buf)
         }, buf)
         return
       }
@@ -872,7 +943,8 @@ export class DeformTool implements Tool {
       this._changed(object)
       this._resetGesture()
       this.stage = { kind: 'pick-face', object, box }
-      if (typeof this.wasmScene.history_generation === 'function') this.retype.arm(spec)
+      // Arming is part of the commit, not a foreign write (D36).
+      if (typeof this.wasmScene.history_generation === 'function') this.retype.ownWrite(() => this.retype.arm(spec))
       this.onCommit(object)
       this._refreshBox()
     }, typed)
@@ -928,7 +1000,7 @@ export class DeformTool implements Tool {
   }
 
   /** Redoes the last deform as `next`; true when the redo committed. */
-  private _retypeApply(next: RetypeSpec): boolean {
+  private _retypeApply(next: RetypeSpec, typedText: string): boolean {
     let committed = false
     // What was actually laid down: `next`, or `next` at the shape's limit.
     let used = next
@@ -945,7 +1017,7 @@ export class DeformTool implements Tool {
       () => used,
     )
     if (outcome === 'stale') {
-      this.onToast(retypeStaleMessage('deform'))
+      this._showEndedFrom(typedText)
       return false
     }
     if (committed) {

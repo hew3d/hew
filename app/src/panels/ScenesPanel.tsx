@@ -29,6 +29,8 @@ import {
 } from '../scenes/scenesModel'
 import type { ScenesController } from '../scenes/useScenesController'
 import { isComposingKey } from '../input/keyboard'
+import { pulseBusy } from '../api/busyState'
+import { useBusyReason } from './busyReason'
 
 export interface ScenesPanelProps {
   scenes: ScenesController
@@ -66,6 +68,7 @@ export function useSceneRenameState(scenes: ScenesController): SceneRenameState 
   const [editingText, setEditingText] = useState('')
   const [editingError, setEditingError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const busyReason = useBusyReason()
 
   useEffect(() => {
     if (editingSid === null) return
@@ -74,6 +77,10 @@ export function useSceneRenameState(scenes: ScenesController): SceneRenameState 
   }, [editingSid])
 
   const start = (entry: SceneEntry) => {
+    if (busyReason !== undefined) {
+      pulseBusy()
+      return
+    }
     setEditingSid(entry.sid)
     setEditingText(entry.name)
     setEditingError(null)
@@ -86,6 +93,11 @@ export function useSceneRenameState(scenes: ScenesController): SceneRenameState 
 
   const commit = () => {
     if (editingSid === null) return
+    // A held name keeps its text and commits nothing (D10, D16).
+    if (busyReason !== undefined) {
+      pulseBusy()
+      return
+    }
     const err = scenes.rename(editingSid, editingText)
     if (err !== null) {
       setEditingError(err)
@@ -96,6 +108,10 @@ export function useSceneRenameState(scenes: ScenesController): SceneRenameState 
   }
 
   const add = () => {
+    if (busyReason !== undefined) {
+      pulseBusy()
+      return
+    }
     // Predicted deterministically (mirrors the kernel's own `next_scene_name`
     // — `nextSceneName`'s own doc comment) so the rename input can open with
     // the right text selected in the SAME tick `add()` returns, rather than
@@ -115,12 +131,14 @@ export function useSceneRenameState(scenes: ScenesController): SceneRenameState 
  *  `headerRight`, alongside (not inside) the collapse-toggle button. */
 export function ScenesAddButton({ rename }: { rename: SceneRenameState }) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
   const [hovered, setHovered] = useState(false)
   return (
     <button
       type="button"
       aria-label={t`Add Scene`}
-      title={t`Add Scene`}
+      disabled={busyReason !== undefined}
+      title={busyReason ?? t`Add Scene`}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onClick={(e) => {
@@ -179,6 +197,7 @@ export function ScenesPanel({ scenes, rename }: ScenesPanelProps) {
   }, [entries, confirmDeleteSid])
 
   const confirmDeleteEntry = confirmDeleteSid === null ? null : entries.find((e) => e.sid === confirmDeleteSid) ?? null
+  const busyReason = useBusyReason()
 
   if (entries.length === 0) {
     return (
@@ -189,6 +208,8 @@ export function ScenesPanel({ scenes, rename }: ScenesPanelProps) {
         <button
           type="button"
           onClick={rename.add}
+          disabled={busyReason !== undefined}
+          title={busyReason}
           style={{
             height: 26,
             padding: '0 12px',
@@ -239,10 +260,20 @@ export function ScenesPanel({ scenes, rename }: ScenesPanelProps) {
             onEditingTextChange={rename.change}
             onCommitRename={rename.commit}
             onCancelRename={rename.cancel}
-            onCommitDescription={() => scenes.setDescription(entry.sid, descDraft)}
+            onCommitDescription={() => {
+              if (busyReason !== undefined) {
+                pulseBusy()
+                return
+              }
+              scenes.setDescription(entry.sid, descDraft)
+            }}
             onCommitTransition={(seconds) => scenes.setTransition(entry.sid, seconds)}
             onCommitDelay={(seconds) => scenes.setDelay(entry.sid, seconds)}
             onToggleProp={(prop) => {
+              if (busyReason !== undefined) {
+                pulseBusy()
+                return
+              }
               const bit = PROP_BIT[prop]
               const next = hasProp(entry, prop) ? entry.props & ~bit : entry.props | bit
               scenes.setProps(entry.sid, next)
@@ -259,6 +290,10 @@ export function ScenesPanel({ scenes, rename }: ScenesPanelProps) {
           name={confirmDeleteEntry.name}
           onCancel={() => setConfirmDeleteSid(null)}
           onConfirm={() => {
+            if (busyReason !== undefined) {
+              pulseBusy()
+              return
+            }
             const sid = confirmDeleteEntry.sid
             scenes.remove(sid)
             setConfirmDeleteSid(null)
@@ -343,6 +378,8 @@ function SceneRow({
   const [hovered, setHovered] = useState(false)
   const [chevronHovered, setChevronHovered] = useState(false)
   const [updateHovered, setUpdateHovered] = useState(false)
+  const busyReason = useBusyReason()
+  const busy = busyReason !== undefined
 
   const rowBg = isActive ? 'var(--accent-tint-15)' : hovered ? HOVER_BG : 'transparent'
 
@@ -354,6 +391,8 @@ function SceneRow({
         data-active={isActive ? 'true' : 'false'}
         data-drifted={isDrifted ? 'true' : 'false'}
         aria-current={isActive ? 'true' : undefined}
+        aria-disabled={busy ? 'true' : undefined}
+        title={busyReason}
         role="button"
         tabIndex={isEditing ? -1 : 0}
         aria-label={t`Scene ${sceneName}`}
@@ -361,16 +400,20 @@ function SceneRow({
           if (isEditing) return
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
-            onActivate()
+            if (busy) pulseBusy()
+            else onActivate()
           } else if (e.key === 'F2') {
             e.preventDefault()
-            onStartRename()
+            if (busy) pulseBusy()
+            else onStartRename()
           }
         }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onClick={() => {
-          if (!isEditing) onActivate()
+          if (isEditing) return
+          if (busy) pulseBusy()
+          else onActivate()
         }}
         style={{
           display: 'flex',
@@ -414,9 +457,14 @@ function SceneRow({
             ref={renameInputRef}
             value={editingText}
             aria-label={t`Scene name`}
+            readOnly={busy}
             onChange={(e) => onEditingTextChange(e.target.value)}
             onClick={(e) => e.stopPropagation()}
-            onBlur={onCancelRename}
+            onBlur={() => {
+              // A held name stays up with its text: losing focus to the
+              // notice's Cancel does not discard it (D16).
+              if (!busy) onCancelRename()
+            }}
             onKeyDown={(e) => {
               if (isComposingKey(e)) return
               if (e.key === 'Enter') {
@@ -444,7 +492,8 @@ function SceneRow({
           <span
             onDoubleClick={(e) => {
               e.stopPropagation()
-              onStartRename()
+              if (busy) pulseBusy()
+              else onStartRename()
             }}
             style={{
               flex: 1,
@@ -480,7 +529,8 @@ function SceneRow({
           <button
             type="button"
             aria-label={SCENE_COPY.updateTooltip}
-            title={SCENE_COPY.updateTooltip}
+            title={busyReason ?? SCENE_COPY.updateTooltip}
+            disabled={busy}
             onMouseEnter={() => setUpdateHovered(true)}
             onMouseLeave={() => setUpdateHovered(false)}
             onClick={(e) => {
@@ -628,6 +678,8 @@ function SceneDetails({
   onRequestDelete: () => void
 }) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
+  const busy = busyReason !== undefined
   return (
     <div
       style={{
@@ -643,6 +695,7 @@ function SceneDetails({
         value={descDraft}
         placeholder={SCENE_COPY.descriptionPlaceholder}
         aria-label={t`Scene description`}
+        readOnly={busy}
         onChange={(e) => onSetDescDraft(e.target.value)}
         onBlur={onCommitDescription}
         rows={2}
@@ -678,6 +731,7 @@ function SceneDetails({
         {SCENE_PROPS.map((prop) => (
           <label
             key={prop}
+            title={busyReason}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -688,7 +742,12 @@ function SceneDetails({
               cursor: 'pointer',
             }}
           >
-            <input type="checkbox" checked={hasProp(entry, prop)} onChange={() => onToggleProp(prop)} />
+            <input
+              type="checkbox"
+              checked={hasProp(entry, prop)}
+              disabled={busy}
+              onChange={() => onToggleProp(prop)}
+            />
             {PROP_LABEL[prop]}
           </label>
         ))}
@@ -699,17 +758,33 @@ function SceneDetails({
       )}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <DetailButton ariaLabel={t`Move Up`} disabled={index === 0} onClick={onMoveUp}>
+        <DetailButton
+          ariaLabel={t`Move Up`}
+          disabled={index === 0 || busy}
+          title={busyReason}
+          onClick={onMoveUp}
+        >
           ↑
         </DetailButton>
-        <DetailButton ariaLabel={t`Move Down`} disabled={index === count - 1} onClick={onMoveDown}>
+        <DetailButton
+          ariaLabel={t`Move Down`}
+          disabled={index === count - 1 || busy}
+          title={busyReason}
+          onClick={onMoveDown}
+        >
           ↓
         </DetailButton>
         <div style={{ flex: 1 }} />
         <DetailButton ariaLabel={t`Refresh thumbnail`} onClick={onRefreshThumbnail}>
           <Trans>Refresh thumbnail</Trans>
         </DetailButton>
-        <DetailButton ariaLabel={t`Delete`} onClick={onRequestDelete} colorVar="--scene-delete-text">
+        <DetailButton
+          ariaLabel={t`Delete`}
+          disabled={busy}
+          title={busyReason}
+          onClick={onRequestDelete}
+          colorVar="--scene-delete-text"
+        >
           <Trans>Delete</Trans>
         </DetailButton>
       </div>
@@ -731,28 +806,42 @@ function SecondsField({
   onCommit: (seconds: number | null) => void
 }) {
   const { t } = useLingui()
+  const busyReason = useBusyReason()
+  const busy = busyReason !== undefined
+  // Read by the effect below, which must not re-run when busy changes: a
+  // held draft survives both the held period and the release (D16).
+  const busyRef = useRef(busy)
+  busyRef.current = busy
   const shown = value === null ? '' : String(value)
   const [draft, setDraft] = useState(shown)
   // Follow the Scene when it changes underneath (another field commit, a
   // document load) without stomping a draft being typed.
   const [focused, setFocused] = useState(false)
   useEffect(() => {
-    if (!focused) setDraft(shown)
+    if (!focused && !busyRef.current) setDraft(shown)
   }, [shown, focused])
 
   const commit = () => {
+    if (busy) {
+      pulseBusy()
+      return
+    }
     const parsed = parseSecondsInput(draft)
     if (parsed === undefined) setDraft(shown)
     else onCommit(parsed)
   }
 
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, flex: 1, fontSize: 11.5, color: 'var(--text-secondary)' }}>
+    <label
+      title={busyReason}
+      style={{ display: 'flex', flexDirection: 'column', gap: 3, flex: 1, fontSize: 11.5, color: 'var(--text-secondary)' }}
+    >
       {label}
       <input
         type="text"
         inputMode="decimal"
         value={draft}
+        readOnly={busy}
         placeholder={t`Default`}
         onChange={(e) => setDraft(e.target.value)}
         onFocus={() => setFocused(true)}
@@ -792,12 +881,14 @@ function DetailButton({
   ariaLabel,
   onClick,
   disabled,
+  title,
   colorVar,
   children,
 }: {
   ariaLabel: string
   onClick: () => void
   disabled?: boolean
+  title?: string
   colorVar?: string
   children: React.ReactNode
 }) {
@@ -807,6 +898,7 @@ function DetailButton({
       type="button"
       aria-label={ariaLabel}
       disabled={disabled === true}
+      title={title}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onClick={(e) => {
@@ -845,6 +937,8 @@ function SceneDeleteDialog({
   onCancel: () => void
   onConfirm: () => void
 }) {
+  const busyReason = useBusyReason()
+  const busy = busyReason !== undefined
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isComposingKey(e)) return
@@ -859,12 +953,13 @@ function SceneDeleteDialog({
       } else if (e.key === 'Delete' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
         e.stopPropagation()
-        onConfirm()
+        if (busy) pulseBusy()
+        else onConfirm()
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onCancel, onConfirm])
+  }, [onCancel, onConfirm, busy])
 
   return (
     <div
@@ -921,6 +1016,8 @@ function SceneDeleteDialog({
           <button
             type="button"
             onClick={onConfirm}
+            disabled={busy}
+            title={busyReason}
             style={{
               padding: '6px 16px',
               borderRadius: 7,

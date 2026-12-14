@@ -24,6 +24,13 @@ files altogether says so under **Changed**.
 - Save PDF in the Print dialog opens its save panel in the folder of the document's file. It used to open in the folder the last file panel had used. For a document that has never been saved, the desktop app opens where it did before, and the browser opens where the last PDF from the Print dialog was saved.
 - The date on a printed page follows Hew's language. English Hew on a Japanese system used to print a Japanese date. Your region's date format is kept when it shares Hew's language, so British English still prints the day first.
 
+### Fixed
+
+- A value typed too late to redo a shape shows in red in the Measurements box, with the reason under it, such as "Push/Pull already finished. Click to start again." It used to be thrown away after `Enter` with "Dimension entry ended". The value in the box now goes away at the moment another change to the model, an undo included, ends the retype, so the box no longer offers a number that cannot apply. This covers the drawing tools, Push/Pull, Offset, Move, Rotate, Scale, Follow Me, Tape Measure, and Protractor. An array typed too late after a Move or Rotate copy reads "The copies are already placed. Click to start again."
+- A typed `0` in Push/Pull and Offset turns red with "Type a distance other than 0." when you press `Enter` or pause for half a second, and nothing is committed. It used to be refused after `Enter` with "Move more before committing". Keep typing, `0.5` for example, and the red clears.
+- A number typed while the active tool has nothing to apply it to shows in red with a reason such as "Select has no value to type right now." The digits used to be ignored or to switch tools one key at a time. A single `1` to `6` with nothing typed still switches tools.
+- Position Texture ends its session when the model changes under it, for example by an undo. The pins go away and a note beside the cursor reads "Position Texture ended because the model changed. Click the face to start again." The pins used to stay on screen until you next moved the mouse, clicked, or typed.
+
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 
 Every change in this release is a fix, and the largest group is about work that could be lost: a save that replaced a SketchUp file with the part of it Hew had managed to read, a recovery copy that was deleted before it had loaded, and several edits inside an open component or group that saved a file Hew could not open again. If you open SketchUp files in Hew or rely on crash recovery, update.

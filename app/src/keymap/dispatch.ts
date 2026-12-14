@@ -19,7 +19,8 @@
  *    tool is typing a measurement ("1cm", "5' 2-1/4\"": letters are unit
  *    suffixes there, digits are the value).
  * 6. On the macOS desktop a chord the native menu carries is left to it
- *    (`nativeMenu.ts`).
+ *    (`nativeMenu.ts`), unless a plugin command holds the document and the
+ *    command is blocked (`busy/commandClass.ts`).
  */
 
 import { isComposingKey } from '../input/keyboard'
@@ -38,6 +39,9 @@ export interface DispatchContext {
   commandForChord: (chord: string) => string | undefined
   /** The chord a command's native menu item carries now (`nativeMenu.ts`). */
   nativeChord: (id: string) => string | null
+  /** Command `id` is blocked while a plugin holds the document: its native
+   *  item is greyed and runs nothing. */
+  blockedNow?: (id: string) => boolean
 }
 
 /** What the dispatcher reads of a keydown: a real event, or the raw fields
@@ -79,8 +83,9 @@ export function resolveKeydown(ev: KeydownFields, ctx: DispatchContext): Resolut
   const id = ctx.commandForChord(text)
   if (id === undefined) return backspace ? { kind: 'swallow' } : { kind: 'ignore' }
 
-  // The native item carries exactly this chord: let the menu fire it.
-  if (ctx.nativeMenu && commandChord && !JS_FIRST.has(id) && ctx.nativeChord(id) === text) {
+  // The native item carries exactly this chord: let the menu fire it. A
+  // blocked command's item is greyed, so its chord is resolved here.
+  if (ctx.nativeMenu && commandChord && !JS_FIRST.has(id) && ctx.nativeChord(id) === text && ctx.blockedNow?.(id) !== true) {
     return { kind: 'ignore' }
   }
   return { kind: 'run', id }
