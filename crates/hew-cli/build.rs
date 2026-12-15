@@ -11,4 +11,7 @@ fn main() {
     if std::env::var_os("HEW_PREVIEW").is_some_and(|v| v == "1") {
         println!("cargo::rustc-cfg=hew_preview");
     }
+    // The git-derived version of a non-release build (docs/design/
+    // dev-version.md D10).
+    build_version::emit(std::env::var_os("HEW_PREVIEW").is_some_and(|v| v == "1"));
 }

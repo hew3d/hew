@@ -54,12 +54,12 @@ describe('MenuBar', () => {
 
   it('shows a passive BETA chip with the full version only in a beta build', () => {
     vi.stubGlobal('__HEW_BETA__', true)
-    vi.stubGlobal('__HEW_VERSION__', '1.3.1+beta.deadbeef')
+    vi.stubGlobal('__HEW_VERSION__', '1.6.0-pre.4.dev.1.gdeadbeef')
     try {
       render(<MenuBar {...defaultProps} />)
       const chip = screen.getByTestId('beta-chip')
       expect(chip).toHaveTextContent('BETA')
-      expect(chip).toHaveAttribute('title', '1.3.1+beta.deadbeef')
+      expect(chip).toHaveAttribute('title', '1.6.0-pre.4.dev.1.gdeadbeef')
       expect(chip.tagName).toBe('SPAN')
       expect(chip).not.toHaveAttribute('tabindex')
       expect(chip).not.toHaveAttribute('role')

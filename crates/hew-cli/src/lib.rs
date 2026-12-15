@@ -39,18 +39,28 @@ const _: () = assert!(
 
 /// The version this binary reports: the release tag's version when the
 /// release workflow stamped one at compile time (`HEW_RELEASE_VERSION`),
-/// else the crate's own.
+/// else the version derived from git by the build script
+/// (`HEW_DERIVED_VERSION`), else the crate's own.
 pub const VERSION: &str = version_from(
     option_env!("HEW_RELEASE_VERSION"),
+    option_env!("HEW_DERIVED_VERSION"),
     env!("CARGO_PKG_VERSION"),
 );
 
-/// `VERSION` from explicit inputs: the stamp when there is one, else the
-/// package version. An empty stamp counts as unset.
-pub const fn version_from(stamp: Option<&'static str>, package: &'static str) -> &'static str {
-    match stamp {
+/// `VERSION` from explicit inputs: the release stamp when there is one,
+/// else the derived version, else the package version. An empty value
+/// counts as unset.
+pub const fn version_from(
+    release: Option<&'static str>,
+    derived: Option<&'static str>,
+    package: &'static str,
+) -> &'static str {
+    match release {
         Some(v) if !v.is_empty() => v,
-        _ => package,
+        _ => match derived {
+            Some(v) if !v.is_empty() => v,
+            _ => package,
+        },
     }
 }
 
@@ -60,16 +70,32 @@ mod version_tests {
 
     #[test]
     fn version_from_prefers_the_stamp() {
-        assert_eq!(version_from(Some("1.5.0-pre.x"), "1.3.1"), "1.5.0-pre.x");
+        assert_eq!(
+            version_from(Some("1.5.0-pre.x"), Some("1.6.0-dev.1.gaaaaaaaa"), "1.3.1"),
+            "1.5.0-pre.x"
+        );
+    }
+
+    #[test]
+    fn version_from_uses_the_derived_version_before_the_package() {
+        assert_eq!(
+            version_from(None, Some("1.6.0-dev.1.gaaaaaaaa"), "1.3.1"),
+            "1.6.0-dev.1.gaaaaaaaa"
+        );
+        assert_eq!(
+            version_from(Some(""), Some("1.6.0-dev.1.gaaaaaaaa"), "1.3.1"),
+            "1.6.0-dev.1.gaaaaaaaa"
+        );
+        assert_eq!(version_from(None, Some(""), "1.3.1"), "1.3.1");
     }
 
     #[test]
     fn version_from_treats_an_empty_stamp_as_unset() {
-        assert_eq!(version_from(Some(""), "1.3.1"), "1.3.1");
+        assert_eq!(version_from(Some(""), None, "1.3.1"), "1.3.1");
     }
 
     #[test]
     fn version_from_falls_back_to_the_package_version() {
-        assert_eq!(version_from(None, "1.3.1"), "1.3.1");
+        assert_eq!(version_from(None, None, "1.3.1"), "1.3.1");
     }
 }

@@ -228,6 +228,28 @@ fn structurally_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     }
 }
 
+/// A hello reply's `app.version`, found at `/app/version` or, for a frame that
+/// compares the whole reply, at `/result/app/version`.
+const HELLO_VERSION_POINTERS: [&str; 2] = ["/app/version", "/result/app/version"];
+
+/// The transcripts record the version in the file (`CARGO_PKG_VERSION`); a
+/// build may report a derived or stamped one (`api::APP_VERSION`). A hello
+/// `app.version` equal to the file version is replaced with the reported one
+/// before comparing; every other field compares as recorded.
+fn expected_for_this_build(frame: &Frame) -> serde_json::Value {
+    let mut expected = frame.response.clone();
+    if frame.request.get("method").and_then(|m| m.as_str()) == Some("hew.meta.hello") {
+        for pointer in HELLO_VERSION_POINTERS {
+            if let Some(v) = expected.pointer_mut(pointer)
+                && v.as_str() == Some(env!("CARGO_PKG_VERSION"))
+            {
+                *v = serde_json::Value::String(api::APP_VERSION.to_string());
+            }
+        }
+    }
+    expected
+}
+
 /// Replays one transcript file against a fresh connection + document,
 /// comparing each response structurally.
 fn replay(path: &str) {
@@ -305,11 +327,11 @@ fn replay(path: &str) {
                 .cloned()
                 .unwrap_or_else(|| panic!("frame {i} ({}): nothing at {pointer}", frame.note)),
         };
+        let expected = expected_for_this_build(frame);
         assert!(
-            structurally_equal(&got, &frame.response),
-            "frame {i} diverged from the golden: {}\ngot:      {got}\nexpected: {}",
-            frame.note,
-            frame.response
+            structurally_equal(&got, &expected),
+            "frame {i} diverged from the golden: {}\ngot:      {got}\nexpected: {expected}",
+            frame.note
         );
     }
 }

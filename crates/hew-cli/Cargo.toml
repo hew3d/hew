@@ -18,6 +18,9 @@ path = "src/main.rs"
 # normal build; enabled for tests only, by the self dev-dependency below.
 test-loopback = []
 
+[build-dependencies]
+build-version.workspace = true
+
 [dependencies]
 api = { workspace = true }
 kernel = { workspace = true }

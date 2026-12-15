@@ -1417,17 +1417,33 @@ fn single_plugin_method<'r>(
 
 /// The app version `hew.meta.hello` reports: the release tag's version when
 /// the release workflow stamped one at compile time (`HEW_RELEASE_VERSION`),
-/// else this crate's own. A preview tag does not edit the crate version, so
-/// without the stamp a `1.5.0-pre.2` build would name the last release.
-const APP_VERSION: &str = app_version_from(
+/// else the version derived from git by the build script
+/// (`HEW_DERIVED_VERSION`), else this crate's own. A preview tag does not
+/// edit the crate version, so without the stamp a `1.5.0-pre.2` build would
+/// name the last release. A wasm build ignores the derived version: stamping
+/// it would rebuild the wasm kernel on every commit.
+pub const APP_VERSION: &str = app_version_from(
     option_env!("HEW_RELEASE_VERSION"),
+    DERIVED_VERSION,
     env!("CARGO_PKG_VERSION"),
 );
 
-const fn app_version_from(stamp: Option<&'static str>, package: &'static str) -> &'static str {
-    match stamp {
+#[cfg(not(target_arch = "wasm32"))]
+const DERIVED_VERSION: Option<&str> = option_env!("HEW_DERIVED_VERSION");
+#[cfg(target_arch = "wasm32")]
+const DERIVED_VERSION: Option<&str> = None;
+
+const fn app_version_from(
+    release: Option<&'static str>,
+    derived: Option<&'static str>,
+    package: &'static str,
+) -> &'static str {
+    match release {
         Some(v) if !v.is_empty() => v,
-        _ => package,
+        _ => match derived {
+            Some(v) if !v.is_empty() => v,
+            _ => package,
+        },
     }
 }
 
@@ -1532,11 +1548,21 @@ mod tests {
     #[test]
     fn hello_names_the_stamped_version_when_there_is_one() {
         assert_eq!(
-            app_version_from(Some("1.5.0-pre.2"), "1.4.0"),
+            app_version_from(Some("1.5.0-pre.2"), Some("1.6.0-dev.1.gaaaaaaaa"), "1.4.0"),
             "1.5.0-pre.2"
         );
-        assert_eq!(app_version_from(Some(""), "1.4.0"), "1.4.0");
-        assert_eq!(app_version_from(None, "1.4.0"), "1.4.0");
+        assert_eq!(app_version_from(Some(""), None, "1.4.0"), "1.4.0");
+        assert_eq!(app_version_from(None, None, "1.4.0"), "1.4.0");
+        let derived = Some("1.6.0-dev.1.gaaaaaaaa");
+        assert_eq!(
+            app_version_from(None, derived, "1.4.0"),
+            "1.6.0-dev.1.gaaaaaaaa"
+        );
+        assert_eq!(
+            app_version_from(Some(""), derived, "1.4.0"),
+            "1.6.0-dev.1.gaaaaaaaa"
+        );
+        assert_eq!(app_version_from(None, Some(""), "1.4.0"), "1.4.0");
     }
 
     fn req(id: i64, method: &str, params: serde_json::Value) -> Request {

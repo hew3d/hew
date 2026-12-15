@@ -1,0 +1,15 @@
+[package]
+name = "build-version"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The derived "now" version of a build that is not a tagged release
+# (docs/design/dev-version.md D9). Used as a build-dependency; no
+# dependencies of its own. `semver` is for the ordering tests only.
+
+[dependencies]
+
+[dev-dependencies]
+semver.workspace = true
+serde_json.workspace = true

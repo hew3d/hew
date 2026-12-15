@@ -5323,14 +5323,19 @@ mod tests {
 
     #[test]
     fn the_running_version_is_the_stamped_one_not_the_crates() {
-        // A release build stamps HEW_RELEASE_VERSION; the crate's own
-        // version is the last release's and must not be what is checked.
+        // A release build stamps HEW_RELEASE_VERSION and any other build
+        // may carry HEW_DERIVED_VERSION; the crate's own version is the
+        // last release's and must not be what is checked.
         assert_eq!(running_version().to_string(), crate::version::VERSION);
         let source = include_str!("plugins.rs");
         let crate_version = ["env!(\"CARGO_PKG", "_VERSION\")"].concat();
         let non_test = source.split("#[cfg(test)]").next().unwrap();
         assert!(!non_test.contains(&crate_version));
-        if let Some(stamp) = option_env!("HEW_RELEASE_VERSION").filter(|v| !v.is_empty()) {
+        // The lookup order is the release stamp, then the derived version.
+        let stamp = option_env!("HEW_RELEASE_VERSION")
+            .filter(|v| !v.is_empty())
+            .or(option_env!("HEW_DERIVED_VERSION").filter(|v| !v.is_empty()));
+        if let Some(stamp) = stamp {
             assert_eq!(running_version().to_string(), stamp);
         }
     }

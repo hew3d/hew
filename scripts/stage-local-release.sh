@@ -91,6 +91,9 @@ command -v zip >/dev/null || { echo "stage-local-release: zip is not installed (
 
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
 TAG="${TAG:-v${VERSION}-local}"
+# This stages a release of the file version: the builds below stamp it, not
+# a version derived from git (hew-cli --version must match the cask).
+export HEW_RELEASE_VERSION="$VERSION"
 
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"

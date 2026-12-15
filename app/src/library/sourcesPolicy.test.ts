@@ -142,6 +142,8 @@ function tempRoot(): string {
   mkdirSync(join(root, 'scripts'))
   cpSync(join(ROOT, 'scripts/check-production-artifacts.mjs'), join(root, 'scripts/check-production-artifacts.mjs'))
   cpSync(join(ROOT, 'scripts/check-format-probe.mjs'), join(root, 'scripts/check-format-probe.mjs'))
+  // tauri-policy.mjs imports the version derivation from the sibling scripts folder.
+  cpSync(join(ROOT, 'scripts/dev-version.mjs'), join(root, 'scripts/dev-version.mjs'))
   mkdirSync(join(root, 'shells'))
   // shells/tauri is a real directory with a copy of the wrapper script: the
   // wrapper only runs as the main module when it is not reached through a link.

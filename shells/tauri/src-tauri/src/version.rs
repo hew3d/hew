@@ -2,10 +2,13 @@
 //! payloads, the relay and report User-Agent, the live discovery file): the
 //! release tag's version when the release workflow stamped one at compile
 //! time (`HEW_RELEASE_VERSION`, the same stamp `hew-cli` and `hew-relay`
-//! read), else this crate's own. An empty stamp counts as unset.
+//! read), else the version derived from git by the build script
+//! (`HEW_DERIVED_VERSION`), else this crate's own. An empty value counts as
+//! unset.
 
 pub const VERSION: &str = version_from(
     option_env!("HEW_RELEASE_VERSION"),
+    option_env!("HEW_DERIVED_VERSION"),
     env!("CARGO_PKG_VERSION"),
 );
 
@@ -14,10 +17,17 @@ pub const VERSION: &str = version_from(
 #[cfg(hew_preview)]
 pub const PACKAGE: &str = env!("CARGO_PKG_VERSION");
 
-pub const fn version_from(stamp: Option<&'static str>, package: &'static str) -> &'static str {
-    match stamp {
+pub const fn version_from(
+    release: Option<&'static str>,
+    derived: Option<&'static str>,
+    package: &'static str,
+) -> &'static str {
+    match release {
         Some(v) if !v.is_empty() => v,
-        _ => package,
+        _ => match derived {
+            Some(v) if !v.is_empty() => v,
+            _ => package,
+        },
     }
 }
 
@@ -27,8 +37,12 @@ mod tests {
 
     #[test]
     fn the_stamp_wins_and_empty_or_missing_falls_back() {
-        assert_eq!(version_from(Some("1.5.0-pre.x"), "1.3.1"), "1.5.0-pre.x");
-        assert_eq!(version_from(Some(""), "1.3.1"), "1.3.1");
-        assert_eq!(version_from(None, "1.3.1"), "1.3.1");
+        let derived = Some("1.6.0-dev.1.gaaaaaaaa");
+        assert_eq!(version_from(Some("1.5.0-pre.x"), derived, "1.3.1"), "1.5.0-pre.x");
+        assert_eq!(version_from(Some(""), None, "1.3.1"), "1.3.1");
+        assert_eq!(version_from(None, None, "1.3.1"), "1.3.1");
+        assert_eq!(version_from(None, derived, "1.3.1"), "1.6.0-dev.1.gaaaaaaaa");
+        assert_eq!(version_from(Some(""), derived, "1.3.1"), "1.6.0-dev.1.gaaaaaaaa");
+        assert_eq!(version_from(None, Some(""), "1.3.1"), "1.3.1");
     }
 }

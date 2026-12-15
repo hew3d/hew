@@ -51,6 +51,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "api"
 version = "1.5.2"
 dependencies = [
+ "build-version",
  "kernel",
  "plugin-manifest",
  "serde",
@@ -444,6 +445,10 @@ checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
 dependencies = [
  "tinyvec",
 ]
+
+[[package]]
+name = "build-version"
+version = "1.5.2"
 
 [[package]]
 name = "bumpalo"
@@ -1795,6 +1800,7 @@ name = "hew"
 version = "1.5.2"
 dependencies = [
  "anyhow",
+ "build-version",
  "fontdb",
  "gtk",
  "library",

@@ -80,6 +80,7 @@ dependencies = [
 name = "api"
 version = "1.5.2"
 dependencies = [
+ "build-version",
  "kernel",
  "mesh-export",
  "plugin-manifest",
@@ -234,6 +235,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "build-version"
+version = "1.5.2"
+dependencies = [
+ "semver",
+ "serde_json",
 ]
 
 [[package]]
@@ -774,6 +783,7 @@ name = "hew-cli"
 version = "1.5.2"
 dependencies = [
  "api",
+ "build-version",
  "dae-import",
  "getrandom 0.4.4",
  "gltf-import",
@@ -807,6 +817,7 @@ name = "hew-relay"
 version = "1.5.2"
 dependencies = [
  "axum",
+ "build-version",
  "clap",
  "getrandom 0.4.4",
  "http-body-util",

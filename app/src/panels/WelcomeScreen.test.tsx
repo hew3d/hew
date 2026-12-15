@@ -34,10 +34,10 @@ describe('WelcomeScreen beta note', () => {
 
   it('shows the beta line with the version when built as a beta', () => {
     vi.stubGlobal('__HEW_BETA__', true)
-    vi.stubGlobal('__HEW_VERSION__', '1.3.1+beta.deadbeef')
+    vi.stubGlobal('__HEW_VERSION__', '1.6.0-pre.4.dev.1.gdeadbeef')
     render(<WelcomeScreen {...makeProps()} />)
     expect(screen.getByTestId('welcome-beta-note')).toHaveTextContent(
-      'Beta build 1.3.1+beta.deadbeef. Files saved here may not open in the released Hew.',
+      'Beta build 1.6.0-pre.4.dev.1.gdeadbeef. Files saved here may not open in the released Hew.',
     )
   })
 

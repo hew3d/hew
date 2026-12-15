@@ -25,6 +25,7 @@ members = [
     "crates/hew-relay",
     "crates/plugin-manifest",
     "crates/plugin-host",
+    "crates/build-version",
 ]
 # The Tauri host crate is deliberately NOT a workspace member: it drags
 # desktop-only dependencies into `cargo test --workspace` and would slow the
@@ -68,6 +69,7 @@ image-import = { path = "crates/image-import" }
 library = { path = "crates/library" }
 plugin-manifest = { path = "crates/plugin-manifest" }
 plugin-host = { path = "crates/plugin-host" }
+build-version = { path = "crates/build-version" }
 # Clean-room SketchUp .skp reader (the 2026 container and the 2017 format):
 # a crates.io semver pin on the hosted Skpwright releases, so CI resolves it
 # like any other dependency. No Trimble SDK material anywhere in its chain

@@ -15,7 +15,7 @@ export function isBetaBuild(): boolean {
   return typeof __HEW_BETA__ !== 'undefined' && __HEW_BETA__ === true
 }
 
-/** The full version string, including any `+beta.<sha>` stamp. */
+/** The app's version string, as stamped at build time. */
 export function appVersionString(): string {
   return typeof __HEW_VERSION__ !== 'undefined' ? __HEW_VERSION__ : '0.0.0'
 }

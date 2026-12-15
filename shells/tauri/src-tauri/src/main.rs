@@ -17,8 +17,8 @@ use std::time::Instant;
 use menu_labels::MenuLabels;
 use tauri::{
     menu::{
-        CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItem, MenuItemBuilder, MenuItemKind,
-        PredefinedMenuItem, SubmenuBuilder,
+        AboutMetadata, CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItem, MenuItemBuilder,
+        MenuItemKind, PredefinedMenuItem, SubmenuBuilder,
     },
     Emitter, Manager,
 };
@@ -4138,9 +4138,23 @@ fn main() {
                 predefined.push((key.to_string(), item.clone()));
                 item
             };
+            // The About panel's version comes from the stamped version, not
+            // the crate's own (a preview tag does not edit it). The other
+            // fields match what Tauri's default About metadata fills in.
+            let about_metadata = AboutMetadata {
+                name: Some(handle.package_info().name.clone()),
+                version: Some(version::VERSION.to_string()),
+                copyright: handle.config().bundle.copyright.clone(),
+                authors: handle.config().bundle.publisher.clone().map(|p| vec![p]),
+                ..Default::default()
+            };
             let predef_about = predef(
                 "predefined:about",
-                PredefinedMenuItem::about(handle, Some(lbl!("predefined:about")), None)?,
+                PredefinedMenuItem::about(
+                    handle,
+                    Some(lbl!("predefined:about")),
+                    Some(about_metadata),
+                )?,
             );
             let predef_services = predef(
                 "predefined:services",

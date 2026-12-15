@@ -11,6 +11,7 @@ license = "AGPL-3.0-only"
 
 [build-dependencies]
 tauri-build = { version = "2.6.2", features = [] }
+build-version = { path = "../../../crates/build-version" }
 
 [dependencies]
 # The Hew Library's on-disk layout (docs/agents/HEW_API.md §8.1;

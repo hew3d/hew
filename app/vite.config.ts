@@ -6,23 +6,16 @@ import { readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
 import { resolveBuildStamp } from './src/buildVersion'
 import { parsePreviewFlag } from './src/preview/parseFlag'
+import { readDerivedVersion } from '../scripts/dev-version.mjs'
 
-// The app version's single source of truth is package.json; inject it at build
-// time so exports (STL/3MF) and bug-report bundles carry the real version. The
+// package.json's version is the fallback app version; the stamp below replaces
+// it for release and derived builds. A beta build changes only the beta flag. It is injected at build time so
+// exports (STL/3MF) and bug-report bundles carry the real version. The
 // consumers declare `__HEW_VERSION__` and fall back to '0.0.0' when this define
 // is absent (a bare `tsc`/vitest run without the config's define step).
 const pkgVersion = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
 ).version as string
-
-// Only the CI job that deploys the beta web app sets HEW_BETA_SHA. It stamps
-// the version as `<version>+beta.<sha>` and flips `__HEW_BETA__`, which the
-// UI reads for its beta cue (src/buildVersion.ts). Every other build is plain.
-const { version: appVersion, beta: isBeta } = resolveBuildStamp(
-  pkgVersion,
-  process.env.HEW_BETA_SHA,
-  process.env.HEW_RELEASE_VERSION,
-)
 
 // Help ▸ Report Bug's web path posts same-origin to `/report/` (docs/design/
 // report-bug.md §8), which only a production `app.hew3d.com` deploy actually
@@ -71,6 +64,24 @@ function stripPreviewRegistry(): Plugin {
   // production build that thinks it can send reports off a bare static host.
   export default defineConfig(({ command }) => {
     const previewOn = previewFlag(command)
+    // A build with HEW_RELEASE_VERSION takes that version. Any other build
+    // takes the derived "now" version: the value an orchestrating script
+    // exported (the pipeline and the desktop wrapper compute it once), or else
+    // one read from git here with this command's preview flag. `null` means no
+    // derivation, and the build keeps package.json's version. Only the CI job
+    // that deploys the beta web app sets HEW_BETA_SHA; it flips `__HEW_BETA__`
+    // (src/buildVersion.ts) and leaves the version string alone.
+    const releaseVersion = process.env.HEW_RELEASE_VERSION
+    const derivedVersion =
+      releaseVersion?.trim()
+        ? undefined
+        : process.env.HEW_DERIVED_VERSION?.trim() || readDerivedVersion({ preview: previewOn }) || undefined
+    const { version: appVersion, beta: isBeta } = resolveBuildStamp(
+      pkgVersion,
+      process.env.HEW_BETA_SHA,
+      releaseVersion,
+      derivedVersion,
+    )
     return {
     define: {
       __HEW_PREVIEW__: JSON.stringify(previewOn),

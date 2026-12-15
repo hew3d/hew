@@ -406,7 +406,7 @@ pub fn permission_warnings(permissions: &[PermissionName]) -> Vec<String> {
 /// Whether `range` admits `running`, with the one pre-release rule every
 /// host follows. A preview build of X.Y.Z counts as X.Y.Z: the range is
 /// checked against the running version with its pre-release and build
-/// metadata stripped (`1.5.0-pre.2+beta.ab12` satisfies `>=1.5.0`). Under
+/// metadata stripped (`1.5.0-pre.2.dev.3.gab12ef34` satisfies `>=1.5.0`). Under
 /// strict semver no pre-release satisfies `>=1.5.0`, so no plugin could ever
 /// target the build that first carries an API. A range that names a
 /// pre-release of the running X.Y.Z itself (`>=1.5.0-pre.3`) is honored as

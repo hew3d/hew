@@ -7,6 +7,10 @@ license.workspace = true
 # The Hew API's logical command bus (docs/agents/HEW_API.md §1, §3): a pure,
 # kernel-class crate — no UI, no I/O, no network (DEVELOPMENT.md rule 1).
 # Transports live in hosts; this crate owns everything contractual.
+[build-dependencies]
+# The git-derived version of a non-release build (docs/design/dev-version.md).
+build-version.workspace = true
+
 [dependencies]
 kernel.workspace = true
 # `hew.query.mesh` reads an object's render buffers (docs/agents/HEW_API.md

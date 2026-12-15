@@ -72,8 +72,12 @@ jobs:
       run:
         shell: bash
     steps:
+      # Full history and tags: the build derives its version from
+      # `git describe` (scripts/dev-version.mjs).
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       # There is deliberately no Rust build cache. A Windows one is large,
       # the repository's cache space is shared with ci.yml, and nothing
@@ -112,8 +116,9 @@ jobs:
       # the preview flavor. A preview build has no updater, so it needs no
       # signing key.
       #
-      # As in release.yml, the version is stamped, so that the installer's
-      # name, the app and hew-cli never read as the release they follow.
+      # The version is derived from git on the preview base
+      # (scripts/dev-version.mjs --preview), so that the installer's name,
+      # the app and hew-cli never read as the release they follow.
       # The app's identifier is a release's, so installing a nightly
       # replaces an installed Hew.
       - name: Build the preview installer
@@ -121,10 +126,9 @@ jobs:
           HEW_PREVIEW: '1'
         run: |
           set -euo pipefail
-          base="$(node -p "require('./shells/tauri/src-tauri/tauri.conf.json').version")"
-          version="$base-nightly.$GITHUB_RUN_NUMBER"
+          version="$(node scripts/dev-version.mjs --preview)"
           printf '{"version": "%s"}\n' "$version" > "$RUNNER_TEMP/nightly-version.json"
-          HEW_RELEASE_VERSION="$version" pnpm --dir shells/tauri build \
+          HEW_DERIVED_VERSION="$version" pnpm --dir shells/tauri build \
             --bundles nsis --config "$RUNNER_TEMP/nightly-version.json"
 
       - name: Check the installer's flavor and policy

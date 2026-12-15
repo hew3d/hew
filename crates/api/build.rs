@@ -12,4 +12,12 @@ fn main() {
     if std::env::var_os("HEW_PREVIEW").is_some_and(|v| v == "1") {
         println!("cargo::rustc-cfg=hew_preview");
     }
+    // The git-derived version of a non-release build (docs/design/
+    // dev-version.md D10). Not for a wasm build (D15): stamping anything
+    // the wasm kernel compiles would rebuild it on every commit.
+    if std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32") {
+        println!("cargo::rerun-if-env-changed=HEW_PREVIEW");
+    } else {
+        build_version::emit(std::env::var_os("HEW_PREVIEW").is_some_and(|v| v == "1"));
+    }
 }

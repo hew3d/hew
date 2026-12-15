@@ -1,0 +1,163 @@
+[
+  {
+    "name": "case 1",
+    "preview": true,
+    "pre": "v1.6.0-pre.4-1-gf21768dd",
+    "release": "v1.5.2-29-gf21768dd",
+    "expect": "1.6.0-pre.4.dev.1.gf21768dd"
+  },
+  {
+    "name": "case 2",
+    "preview": false,
+    "pre": "v1.6.0-pre.4-1-gf21768dd",
+    "release": "v1.5.2-29-gf21768dd",
+    "expect": "1.6.0-dev.29.gf21768dd"
+  },
+  {
+    "name": "case 3",
+    "preview": true,
+    "pre": "v1.6.0-pre.4-0-gaaaaaaaa",
+    "release": "v1.5.2-28-gaaaaaaaa",
+    "expect": "1.6.0-pre.4"
+  },
+  {
+    "name": "case 4",
+    "preview": false,
+    "pre": "v1.6.0-pre.4-0-gaaaaaaaa",
+    "release": "v1.5.2-28-gaaaaaaaa",
+    "expect": "1.6.0-dev.28.gaaaaaaaa"
+  },
+  {
+    "name": "case 5",
+    "preview": true,
+    "pre": "v1.6.0-pre.5-0-gaaaaaaaa",
+    "release": "v1.6.0-0-gaaaaaaaa",
+    "expect": "1.6.0"
+  },
+  {
+    "name": "case 6",
+    "preview": true,
+    "pre": "v1.6.0-pre.5-3-gaaaaaaaa",
+    "release": "v1.6.0-3-gaaaaaaaa",
+    "expect": "1.7.0-dev.3.gaaaaaaaa"
+  },
+  {
+    "name": "case 7",
+    "preview": false,
+    "pre": "v1.6.0-pre.5-3-gaaaaaaaa",
+    "release": "v1.6.0-3-gaaaaaaaa",
+    "expect": "1.7.0-dev.3.gaaaaaaaa"
+  },
+  {
+    "name": "case 8",
+    "preview": true,
+    "pre": "v1.5.0-pre.plugin-m2-7-gaaaaaaaa",
+    "release": "v1.4.0-40-gaaaaaaaa",
+    "expect": "1.5.0-pre.plugin-m2.dev.7.gaaaaaaaa"
+  },
+  {
+    "name": "case 9",
+    "preview": true,
+    "pre": "v1.5.0-pre.plugin-m2-90-gaaaaaaaa",
+    "release": "v1.5.2-29-gaaaaaaaa",
+    "expect": "1.6.0-dev.29.gaaaaaaaa"
+  },
+  {
+    "name": "case 10",
+    "preview": true,
+    "pre": "v1.6.0-pre.4-30-gaaaaaaaa",
+    "release": "v1.5.3-2-gaaaaaaaa",
+    "expect": "1.6.0-pre.4.dev.30.gaaaaaaaa"
+  },
+  {
+    "name": "case 11",
+    "preview": true,
+    "pre": "v1.0.0-pre.1-4-gaaaaaaaa",
+    "release": null,
+    "expect": "1.0.0-pre.1.dev.4.gaaaaaaaa"
+  },
+  {
+    "name": "case 12",
+    "preview": true,
+    "pre": null,
+    "release": "v1.5.2-29-gaaaaaaaa",
+    "expect": "1.6.0-dev.29.gaaaaaaaa"
+  },
+  {
+    "name": "case 13",
+    "preview": false,
+    "pre": "v1.6.0-pre.4-1-gaaaaaaaa",
+    "release": null,
+    "expect": null
+  },
+  {
+    "name": "case 14",
+    "preview": true,
+    "pre": null,
+    "release": null,
+    "expect": null
+  },
+  {
+    "name": "case 15",
+    "preview": true,
+    "pre": "v1.6.0-pre.4-1-g01234567",
+    "release": "v1.5.2-29-g01234567",
+    "expect": "1.6.0-pre.4.dev.1.g01234567"
+  },
+  {
+    "name": "case 16",
+    "preview": true,
+    "pre": "v1.6.0-pre.04-1-gaaaaaaaa",
+    "release": "v1.5.2-29-gaaaaaaaa",
+    "expect": "1.6.0-dev.29.gaaaaaaaa"
+  },
+  {
+    "name": "case 17",
+    "preview": false,
+    "pre": null,
+    "release": "v1.6-3-gaaaaaaaa",
+    "expect": null
+  },
+  {
+    "name": "case 18",
+    "preview": false,
+    "pre": null,
+    "release": "garbage",
+    "expect": null
+  },
+  {
+    "name": "case 19",
+    "preview": true,
+    "pre": "v1.6.0-pre.4-1-gf21768dd0a",
+    "release": "v1.5.2-29-gf21768dd0a",
+    "expect": "1.6.0-pre.4.dev.1.gf21768dd0a"
+  },
+  {
+    "name": "case 20: dotted pre label is absent",
+    "preview": true,
+    "pre": "v1.6.0-pre.4.1-1-gf21768dd",
+    "release": "v1.5.2-29-gaaaaaaaa",
+    "expect": "1.6.0-dev.29.gaaaaaaaa"
+  },
+  {
+    "name": "case 21: leading-zero major",
+    "preview": false,
+    "pre": null,
+    "release": "v01.5.0-3-gaaaaaaaa",
+    "expect": null
+  },
+  {
+    "name": "case 22: leading-zero patch",
+    "preview": false,
+    "pre": null,
+    "release": "v1.5.00-3-gaaaaaaaa",
+    "expect": null
+  },
+  {
+    "name": "case 23: huge major",
+    "preview": false,
+    "pre": null,
+    "release": "v99999999999999999999.1.0-3-gaaaaaaaa",
+    "expect": null
+  }
+]

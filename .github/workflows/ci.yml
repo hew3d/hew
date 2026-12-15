@@ -697,8 +697,12 @@ jobs:
       cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
+      # Full history and tags: the build derives its version from
+      # `git describe` (scripts/dev-version.mjs).
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Set up JS toolchain
         uses: ./.github/actions/setup-js
@@ -742,14 +746,20 @@ jobs:
             echo "STALE=1" >> "$GITHUB_ENV"
           fi
 
-      # app build + CSP <meta> injection. HEW_BETA_SHA stamps the version as
-      # `<version>+beta.<sha>` so testers can quote exactly which build they
-      # ran. The `${GITHUB_SHA::8}` is bash parameter expansion, evaluated by
-      # the shell at run time, not by the workflow expression parser.
+      # app build + CSP <meta> injection. The version is derived from git
+      # (scripts/dev-version.mjs), for example `1.6.0-dev.29.gf21768dd`, and
+      # passed as HEW_DERIVED_VERSION so testers can quote exactly which
+      # build they ran. HEW_BETA_SHA only flips the beta flag and carries the
+      # commit. The `${GITHUB_SHA::8}` is bash parameter expansion, evaluated
+      # by the shell at run time, not by the workflow expression parser.
       - name: Build web shell (beta stamp)
         if: env.STALE != '1'
         run: |
-          HEW_BETA_SHA="${GITHUB_SHA::8}" pnpm --dir shells/web build
+          set -euo pipefail
+          version="$(node scripts/dev-version.mjs)"
+          echo "BETA_VERSION=$version" >> "$GITHUB_ENV"
+          HEW_DERIVED_VERSION="$version" HEW_BETA_SHA="${GITHUB_SHA::8}" \
+            pnpm --dir shells/web build
 
       # A separate, complete headers file (not an append to the production
       # one) so everything beta serves is reviewable in one place.
@@ -784,6 +794,6 @@ jobs:
           npx wrangler@4 pages deploy shells/web/dist \
             --project-name=hew-app-beta --branch=main --commit-dirty=true \
             2>&1 | tee wrangler.log
-          version="$(node -p "require('./app/package.json').version")+beta.${GITHUB_SHA::8}"
+          version="$BETA_VERSION"
           url="$(grep -Eo 'https://[^ ]+' wrangler.log | tail -n 1 || true)"
           echo "::notice::Deployed beta $version to ${url:-an unknown URL (wrangler printed none)}."

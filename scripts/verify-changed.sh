@@ -236,6 +236,14 @@ if has '^app/' || [ "$SURFACE" = 1 ] || [ "$JS_DEPS" = 1 ]; then
   fi
 fi
 
+# The derivation's JS side: the CLI and its type file, the shared vectors the
+# JS test reads, and the Tauri policy that calls the CLI. The app block above
+# does not run for these (they sit outside app/), so their tests run here.
+if has '^(scripts/dev-version\.mjs|scripts/dev-version\.d\.mts|crates/build-version/tests/vectors\.json|shells/tauri/scripts/tauri-policy\.mjs)$'; then
+  step "HEW_PREVIEW=1 vitest run src/devVersion.test.ts src/preview/wall.test.ts (derived version, desktop wrapper, preview)"
+  HEW_PREVIEW=1 pnpm --dir app exec vitest run src/devVersion.test.ts src/preview/wall.test.ts
+fi
+
 # ---------------------------------------------------------------------------
 # Browser: the smoke specs plus every changed spec (not the visual goldens)
 # ---------------------------------------------------------------------------

@@ -144,9 +144,19 @@ running app's version, which a release build takes from its tag (the
 desktop shell and the web app built for a tag are both stamped with it,
 so a `1.5.0-pre.2` build reports `1.5.0-pre.2`, not the version last
 released). A build that is not made from a tag, such as a local
-`pnpm --dir shells/tauri dev`, reports the version in the source tree,
-which is the last release's; set `HEW_RELEASE_VERSION=1.5.0-pre.2` when
-building to test a plugin that names a newer range. The check is made in one place, `plugin_host::hew_version_ok`,
+`pnpm --dir shells/tauri dev`, derives its version from git: the nearest
+tag, the number of commits since it and the commit. A preview build `N`
+commits after `vX.Y.Z-pre.L` reports `X.Y.Z-pre.L.dev.N.g<sha>`
+(`1.6.0-pre.4.dev.1.gf21768dd`), so it already counts as the X.Y.Z it
+leads to and a plugin that names that range needs no setup. When a
+release tag gives the higher version, a preview build reports what a
+non-preview build always does, `X.(Y+1).0-dev.N.g<sha>`: the next minor
+after the last release. Do not set `HEW_RELEASE_VERSION` for a local
+build. If you exported it to test a plugin against a newer range, unset
+it: it still overrides the derived version. A leftover
+`HEW_DERIVED_VERSION` also wins, silently, so unset that too. A build that cannot read the
+tags (no git, a shallow clone, a source archive) reports the version in
+the source tree, which is the last release's. The check is made in one place, `plugin_host::hew_version_ok`,
 and every install, update, rollback and listing goes through it. Under
 strict semver no pre-release satisfies `>=1.5.0`, which would leave no
 plugin able to target the build that first carries an API, so a preview

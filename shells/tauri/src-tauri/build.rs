@@ -9,6 +9,9 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(hew_updater)");
     println!("cargo::rerun-if-env-changed=HEW_PREVIEW");
     let preview = std::env::var_os("HEW_PREVIEW").is_some_and(|v| v == "1");
+    // The git-derived version of a non-release build (docs/design/
+    // dev-version.md D10).
+    build_version::emit(preview);
     if preview {
         println!("cargo::rustc-cfg=hew_preview");
         // The base64 SHA-256 of the plugin realm's boot script, which the

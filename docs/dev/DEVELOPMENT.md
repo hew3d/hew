@@ -291,10 +291,33 @@ is on `ready`, so a list filtered to `main` does not show it.
 to `main`, and on a push to `ready` once `land` has moved `main`, after the
 twelve gate jobs (`wasm`, `rust`, `release-gate`, `web`, `tauri`, `replay`,
 `e2e-chromium`, `e2e-wall`, `e2e-visual`, `relay-contract`,
-`bug-intake-tests`, `wasm-release`) are green. Builds that deploy there set `HEW_BETA_SHA`, which stamps the
-version as `<version>+beta.<sha>` and switches on the in-app beta cues and
+`bug-intake-tests`, `wasm-release`) are green. Builds that deploy there set `HEW_BETA_SHA`, which switches on the in-app beta cues and
 the "Hew Beta" PWA name. Releases, local builds, E2E builds and the
-self-hosting tarball never set it, so they are unchanged. The two Workers
+self-hosting tarball never set it. It does not change the version: the
+beta carries the derived version described below, with no `+beta` suffix.
+
+**A build that is not made from a tag derives its version from git.** With
+no `HEW_RELEASE_VERSION` set, a build `N` commits after release tag
+`vX.Y.Z` reports `X.(Y+1).0-dev.N.g<sha>` (`1.6.0-dev.29.gf21768dd`). A
+preview build takes the higher of that and
+`X.Y.Z-pre.L.dev.N.g<sha>`, counted from the nearest `vX.Y.Z-pre.L` tag
+(`1.6.0-pre.4.dev.1.gf21768dd`). A build exactly on a tag reports the
+tag's version, with one exception: a preview build takes the higher of its two
+candidates, so one on a release tag that has a newer pre-release tag beneath
+it reports that pre-release line's version. Uncommitted changes do not alter it. `hew-cli --version`,
+`hew-relay`, the desktop shell, the web UI and the hello's `app.version`
+in native builds carry the derived version. Saved files, mesh exports and
+the wasm kernel's hello keep the version in the source tree. So does the
+whole build when nothing can be derived: git is missing, the clone is
+shallow, or the tree is not a checkout of this repository.
+`HEW_RELEASE_VERSION` overrides the derived version everywhere, so leave
+it unset outside a release build. A leftover `HEW_DERIVED_VERSION` also
+wins, silently, so unset it too. The Rust build scripts derive through
+`crates/build-version` and the web build through
+`scripts/dev-version.mjs`; `node scripts/dev-version.mjs [--preview]`
+prints the version. The beta deploy and the Windows nightly run that
+command and fail when it derives nothing; the nightly no longer adds a
+`-nightly.<run>` suffix. The two Workers
 that serve same-origin routes, share-relay and bug-intake, carry
 `beta.hew3d.com` routes in their `wrangler.toml`; redeploy each with
 `npx wrangler deploy` whenever those routes change. The beta is deliberately

@@ -8,19 +8,19 @@ describe('resolveBuildStamp', () => {
     }
   })
 
-  it('appends +beta.<sha> when the sha is present', () => {
+  it('sets the beta flag without changing the version string when the sha is present', () => {
     expect(resolveBuildStamp('1.3.1', '18eb47ad')).toEqual({
-      version: '1.3.1+beta.18eb47ad',
+      version: '1.3.1',
       beta: true,
     })
   })
 
   it('trims the sha', () => {
-    expect(resolveBuildStamp('1.3.1', '  deadbeef\n').version).toBe('1.3.1+beta.deadbeef')
+    expect(resolveBuildStamp('1.3.1', '  deadbeef\n')).toEqual({ version: '1.3.1', beta: true })
   })
 
   it('accepts hyphens and mixed case', () => {
-    expect(resolveBuildStamp('1.3.1', 'Ab-9').version).toBe('1.3.1+beta.Ab-9')
+    expect(resolveBuildStamp('1.3.1', 'Ab-9')).toEqual({ version: '1.3.1', beta: true })
   })
 
   it('throws on characters outside [0-9A-Za-z-], dots included', () => {
@@ -34,7 +34,7 @@ describe('resolveBuildStamp', () => {
       version: '1.5.0-pre.2',
       beta: false,
     })
-    expect(resolveBuildStamp('1.4.0', 'ab12', '1.5.0').version).toBe('1.5.0+beta.ab12')
+    expect(resolveBuildStamp('1.4.0', 'ab12', '1.5.0')).toEqual({ version: '1.5.0', beta: true })
   })
 
   it('ignores an empty release stamp and rejects a malformed one', () => {
@@ -43,6 +43,45 @@ describe('resolveBuildStamp', () => {
     }
     for (const v of ['v1.5.0', '1.5', '1.5.0+x', 'latest', '01.5.0', '1.05.0-pre.1']) {
       expect(() => resolveBuildStamp('1.4.0', undefined, v)).toThrow(/HEW_RELEASE_VERSION/)
+    }
+  })
+
+  it('takes a derived version over package.json, and the release version over both', () => {
+    expect(resolveBuildStamp('1.4.0', undefined, undefined, '1.6.0-dev.29.gf21768dd').version).toBe(
+      '1.6.0-dev.29.gf21768dd',
+    )
+    expect(resolveBuildStamp('1.4.0', undefined, '  ', '1.6.0-pre.4.dev.1.gf21768dd').version).toBe(
+      '1.6.0-pre.4.dev.1.gf21768dd',
+    )
+    expect(resolveBuildStamp('1.4.0', undefined, '1.5.0-pre.2', '1.6.0-dev.29.gf21768dd').version).toBe(
+      '1.5.0-pre.2',
+    )
+    expect(resolveBuildStamp('1.4.0', undefined, undefined, '').version).toBe('1.4.0')
+    expect(resolveBuildStamp('1.4.0', undefined, undefined, '  ').version).toBe('1.4.0')
+  })
+
+  it('accepts the four derived forms and rejects anything else', () => {
+    for (const v of [
+      '1.6.0',
+      '1.6.0-dev.29.gf21768dd',
+      '1.6.0-pre.4',
+      '1.6.0-pre.4.dev.1.gf21768dd',
+      '1.5.0-pre.plugin-m2.dev.7.gaaaaaaaa',
+    ]) {
+      expect(resolveBuildStamp('1.4.0', undefined, undefined, v).version).toBe(v)
+    }
+    for (const v of [
+      'v1.6.0-dev.29.gf21768dd',
+      '1.6.0-dev.29',
+      '1.6.0-dev.0.gf21768dd',
+      '1.6.0-pre.04',
+      '1.6.0-dev.29.gabc',
+      '1.6.0+beta.deadbeef',
+      '1.6.0-pre.4.dev.0.gf21768dd',
+      '1.6.0-pre.a.b',
+      'garbage',
+    ]) {
+      expect(() => resolveBuildStamp('1.4.0', undefined, undefined, v)).toThrow(/HEW_DERIVED_VERSION/)
     }
   })
 })

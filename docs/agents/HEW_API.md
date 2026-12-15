@@ -245,8 +245,13 @@ documents:
 ```
 
 `app.version` is the version of the build that answers: a release or
-preview build reports its tag's version (`1.5.0-pre.2`), a build made
-from source reports the version in the source tree.
+preview build reports its tag's version (`1.5.0-pre.2`), and a build
+made from source between tags reports a version derived from git:
+`1.6.0-pre.4.dev.1.gf21768dd` for a preview build one commit after
+`v1.6.0-pre.4`, `1.6.0-dev.29.gf21768dd` for a non-preview build 29
+commits after `v1.5.2`. A build that cannot read the tags, and the hello
+of a host running the wasm kernel, report the version in the source
+tree.
 
 Any request before a successful `hello` is rejected with `-32004` (not
 ready). A host that cannot serve the client's requested protocol version

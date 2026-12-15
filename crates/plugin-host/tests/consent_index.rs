@@ -181,6 +181,16 @@ const RANGES: &[(&str, &str, bool)] = &[
     (">1.5.0-pre.2", "1.5.0-pre.2", false),
     (">=1.5.0-pre.3", "1.5.0", true),
     (">=1.4.0-pre.1", "1.5.0-pre.2", true),
+    // A derived "now" version (docs/design/dev-version.md section 6).
+    (">=1.6.0", "1.6.0-pre.4.dev.1.gf21768dd", true),
+    ("^1.6", "1.6.0-pre.4.dev.1.gf21768dd", true),
+    (">=1.6.0-pre.3", "1.6.0-pre.4.dev.1.gf21768dd", true),
+    (">=1.5, <2", "1.6.0-pre.4.dev.1.gf21768dd", true),
+    (">=1.7.0", "1.6.0-pre.4.dev.1.gf21768dd", false),
+    (">=1.6.0-pre.5", "1.6.0-pre.4.dev.1.gf21768dd", false),
+    (">=1.6.0", "1.6.0-dev.29.gf21768dd", true),
+    (">=1.5, <2", "1.6.0-dev.29.gf21768dd", true),
+    (">=1.6.0-pre.3", "1.6.0-dev.29.gf21768dd", false),
 ];
 
 #[test]
