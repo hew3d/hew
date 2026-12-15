@@ -338,6 +338,23 @@ test.describe('Fly ▸ hold the right mouse button (docs/design/fly-navigation.m
 })
 
 test.describe('Fly ▸ latched from Camera ▸ Fly, for trackpads (docs/design/fly-navigation.md §10)', () => {
+  test('Camera ▸ Fly remains available with right-button pan enabled', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('hew.settings.rightButtonPan', 'true'))
+    await setupUnlocked(page)
+    await poseLookingAlongX(page)
+    const before = await readCameraState(page)
+    await page.getByRole('button', { name: 'Camera' }).click()
+    await page.getByText('Fly', { exact: true }).click()
+    await expect(flyHint(page)).toBeVisible()
+    await page.keyboard.down('w')
+    await page.waitForTimeout(1000)
+    await page.keyboard.up('w')
+    const after = await readCameraState(page)
+    expect(Math.hypot(...sub(after.eye, before.eye))).toBeGreaterThan(0.15)
+    await page.keyboard.press('Escape')
+    await expect(flyHint(page)).toHaveCount(0)
+  })
+
   test('Camera ▸ Fly latches flight on: keys move, scrolling looks, pinching sets speed, Esc exits', async ({ page }) => {
     await setup(page)
     await poseLookingAlongX(page)
