@@ -182,6 +182,14 @@ export const getDecimalMarkSetting = decimalMark.get
 export const setDecimalMarkSetting = decimalMark.set
 export const subscribeDecimalMarkSetting = decimalMark.subscribe
 
+/** Use right-drag for pan instead of hold-to-fly (Fly remains in the menu). */
+const rightButtonPan = makeSetting<boolean>(
+  'hew.settings.rightButtonPan', 'rightButtonPan', false, parseBool, String,
+)
+export const getRightButtonPan = rightButtonPan.get
+export const setRightButtonPan = rightButtonPan.set
+export const subscribeRightButtonPan = rightButtonPan.subscribe
+
 /**
  * Whether a camera move should animate. Off when the requested duration is
  * zero, the OS asks for reduced motion, or Smooth camera moves is off (which

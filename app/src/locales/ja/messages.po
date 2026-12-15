@@ -8266,6 +8266,10 @@ msgstr "ほかのプラグインコマンド…"
 msgid "more room"
 msgstr "作業領域を広げる"
 
+#: src/settings/ViewPane.tsx
+#~ msgid "Mouse navigation"
+#~ msgstr ""
+
 #: src/palette/registry.ts
 msgid "mouselook"
 msgstr "マウスで見回す"
@@ -9785,6 +9789,10 @@ msgctxt "tool"
 msgid "Pan"
 msgstr "パン"
 
+#: src/settings/settingsList.ts
+msgid "Pan with the right mouse button"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "panels"
 msgstr "パネル"
@@ -11288,6 +11296,10 @@ msgstr "右矢印"
 msgctxt "view"
 msgid "Right"
 msgstr "右面"
+
+#: src/settings/settingsList.ts
+msgid "Right-drag pans instead of flying. Use Camera › Fly to enter flight mode."
+msgstr ""
 
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx

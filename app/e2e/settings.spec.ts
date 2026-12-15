@@ -48,7 +48,7 @@ const CATEGORIES = ['draw', 'modify', 'inspect', 'camera', 'file', 'edit', 'view
 const WEB_ITEMS: Record<string, string[]> = {
   general: ['language', 'show-welcome'],
   units: ['units-preview', 'units-system', 'units-format', 'units-decimal-mark', 'units-precision'],
-  view: ['view-zoom-speed', 'view-smooth-camera', 'view-tool-hints', 'view-tool-pointer', 'view-measurements-position'],
+  view: ['view-zoom-speed', 'view-smooth-camera', 'view-right-button-pan', 'view-tool-hints', 'view-tool-pointer', 'view-measurements-position'],
   editing: ['editing-copies-linked', 'editing-linked-notices'],
   appearance: ['theme'],
   library: ['library-folder', 'library-check-updates', 'library-check-sources', 'library-sources'],

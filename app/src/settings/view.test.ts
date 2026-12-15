@@ -92,7 +92,7 @@ describe('settings-changed from another window (desktop shell)', () => {
     })
     vi.resetModules()
     const fresh = await import('./view')
-    await vi.waitFor(() => expect(callbacks).toHaveLength(10))
+    await vi.waitFor(() => expect(callbacks).toHaveLength(11))
     const handlers = callbacks
     expect(handlers.length).toBeGreaterThan(0)
     const cb = vi.fn()
@@ -106,6 +106,8 @@ describe('settings-changed from another window (desktop shell)', () => {
     expect(fresh.getSmoothCamera()).toBe(false)
     expect(fresh.getMeasurementsPosition()).toBe('bottom-right')
     expect(fresh.getShowToolHints()).toBe(false)
+    send({ rightButtonPan: true })
+    expect(fresh.getRightButtonPan()).toBe(true)
     send({ showPartAxes: true })
     expect(fresh.getShowPartAxes()).toBe(true)
     send({ hideRestOfModel: true })

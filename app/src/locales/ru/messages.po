@@ -8058,6 +8058,10 @@ msgstr "Другие команды плагинов…"
 msgid "more room"
 msgstr "больше места"
 
+#: src/settings/ViewPane.tsx
+#~ msgid "Mouse navigation"
+#~ msgstr ""
+
 #: src/palette/registry.ts
 msgid "mouselook"
 msgstr "обзор мышью"
@@ -9515,6 +9519,10 @@ msgstr "Сдвиг вида"
 msgctxt "tool"
 msgid "Pan"
 msgstr "Сдвиг вида"
+
+#: src/settings/settingsList.ts
+msgid "Pan with the right mouse button"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "panels"
@@ -10999,6 +11007,10 @@ msgstr "Справа"
 msgctxt "view"
 msgid "Right"
 msgstr "Справа"
+
+#: src/settings/settingsList.ts
+msgid "Right-drag pans instead of flying. Use Camera › Fly to enter flight mode."
+msgstr ""
 
 #: src/i18n/dialogText.ts
 #: src/plugins/confirmSheets.tsx

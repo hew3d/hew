@@ -21,6 +21,7 @@ const ICONS: Record<SettingId, IconName> = {
   'units-precision': 'decimal',
   'view-zoom-speed': 'wheel',
   'view-smooth-camera': 'camera',
+  'view-right-button-pan': 'wheel',
   'view-tool-hints': 'hint',
   'view-tool-pointer': 'pointer',
   'view-measurements-position': 'measure',

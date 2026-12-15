@@ -56,16 +56,19 @@ import {
   DEFAULT_ZOOM_WHEEL_STOP,
   ZOOM_WHEEL_LABELS,
   getMeasurementsPosition,
+  getRightButtonPan,
   getShowToolHints,
   getShowToolPointer,
   getSmoothCamera,
   getZoomWheelStop,
   setMeasurementsPosition,
+  setRightButtonPan,
   setShowToolHints,
   setShowToolPointer,
   setSmoothCamera,
   setZoomWheelStop,
   subscribeMeasurementsPosition,
+  subscribeRightButtonPan,
   subscribeShowToolHints,
   subscribeShowToolPointer,
   subscribeSmoothCamera,
@@ -146,6 +149,7 @@ export type SettingId =
   | 'units-precision'
   | 'view-zoom-speed'
   | 'view-smooth-camera'
+  | 'view-right-button-pan'
   | 'view-tool-hints'
   | 'view-tool-pointer'
   | 'view-measurements-position'
@@ -501,6 +505,15 @@ export const SETTINGS_ITEMS: readonly SettingsItem[] = [
     description: msg`Views, scenes, and zoom fly into place, and orbiting coasts to a stop. Turn this off and the camera jumps straight there and stops the moment you let go.`,
     defaultValue: true,
     binding: storeBinding(getSmoothCamera, setSmoothCamera, subscribeSmoothCamera),
+  }),
+  toggle({
+    id: 'view-right-button-pan',
+    page: 'view',
+    order: 25,
+    label: msg`Pan with the right mouse button`,
+    description: msg`Right-drag pans instead of flying. Use Camera › Fly to enter flight mode.`,
+    defaultValue: false,
+    binding: storeBinding(getRightButtonPan, setRightButtonPan, subscribeRightButtonPan),
   }),
   toggle({
     id: 'view-tool-hints',
