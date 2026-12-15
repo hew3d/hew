@@ -6,8 +6,7 @@
  *   - OrbitControls with SketchUp-style bindings:
  *       middle-drag  → orbit
  *       wheel        → dolly toward cursor
- *     (right-drag is Fly — docs/design/fly-navigation.md — not a pan;
- *      pan is Shift+middle-drag or the Pan tool)
+ *     (right-drag pans by default; it can instead be assigned to Fly)
  *   - CueLayer (snap-point overlay, rebuilt each pointer move)
  *   - SnapService (wraps Scene.snap with ground-plane fallback)
  *   - SceneRenderer (live object + sketch geometry, refreshed after commits)
@@ -9780,8 +9779,8 @@ export default function Viewport({
     // tools' hover highlight stays off until every button is up.
     let heldButtons = 0
     function configureControls(c: OrbitControls): void {
-      // Right-drag normally belongs to Fly. When the user opts into the
-      // older pan gesture, OrbitControls owns it outside latched Fly mode.
+      // Right-drag pans by default. The setting can give it to Fly instead;
+      // OrbitControls owns it outside latched Fly mode when pan is enabled.
       // Projection changes rebuild the controls through this function.
       c.mouseButtons = {
         LEFT: null,

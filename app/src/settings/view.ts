@@ -166,7 +166,7 @@ export const subscribeSmoothCamera = smoothCamera.subscribe
 
 /** Use right-drag for pan instead of hold-to-fly (Fly remains in the menu). */
 const rightButtonPan = makeSetting<boolean>(
-  'hew.settings.rightButtonPan', 'rightButtonPan', false, parseBool, String,
+  'hew.settings.rightButtonPan', 'rightButtonPan', true, parseBool, String,
 )
 export const getRightButtonPan = rightButtonPan.get
 export const setRightButtonPan = rightButtonPan.set

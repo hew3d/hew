@@ -12,7 +12,7 @@ import {
 beforeEach(() => {
   setZoomWheelStop(2)
   setSmoothCamera(true)
-  setRightButtonPan(false)
+  setRightButtonPan(true)
   setShowToolHints(true)
   setShowToolPointer(true)
   setMeasurementsPosition('top-right')
@@ -52,13 +52,13 @@ describe('ViewPane', () => {
     expect(getShowToolPointer()).toBe(false)
   })
 
-  it('opts into right-button panning and persists it', () => {
+  it('allows switching right-button pan off and persists it', () => {
     render(<ViewPane />)
     const checkbox = screen.getByRole('checkbox', { name: 'Pan with the right mouse button' })
-    expect(checkbox).not.toBeChecked()
+    expect(checkbox).toBeChecked()
     fireEvent.click(checkbox)
-    expect(getRightButtonPan()).toBe(true)
-    expect(localStorage.getItem('hew.settings.rightButtonPan')).toBe('true')
+    expect(getRightButtonPan()).toBe(false)
+    expect(localStorage.getItem('hew.settings.rightButtonPan')).toBe('false')
   })
 
   it('the radio sets the Measurements box position', () => {
