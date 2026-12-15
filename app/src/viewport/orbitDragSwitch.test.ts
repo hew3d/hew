@@ -61,6 +61,8 @@ describe('baseBindingFor / desiredDragState', () => {
     expect(baseBindingFor(1, null)).toBe('rotate')
     expect(baseBindingFor(2, null)).toBe(null)
     expect(baseBindingFor(2, MOUSE.PAN)).toBe(null)
+    expect(baseBindingFor(2, null, true)).toBe('pan')
+    expect(desiredDragState('pan', true)).toBe('rotate')
     expect(baseBindingFor(1, MOUSE.PAN)).toBe('rotate')
   })
 

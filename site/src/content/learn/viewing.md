@@ -17,6 +17,10 @@ Camera navigation never interrupts your work. With any tool active, at any momen
 | Zoom | **Scroll wheel** — zooms toward the cursor |
 | Fly | Hold the **right mouse button** and press `W` to move forward — see [Fly](#fly) below |
 
+Prefer right-drag to pan? In Settings ▸ View, enable **Pan with the right
+mouse button**. Shift switches that drag to orbit. With this option on, use
+Camera ▸ Fly to enter flight mode instead of holding the right button.
+
 Zooming follows the cursor, so point at what you want to get closer to and scroll. Orbiting pivots around whatever is under the cursor when you start the drag, and each scroll step covers a fixed fraction of the distance to the surface you're pointing at — so a small detail on a large model is a few scrolls away, and orbiting around it keeps it on screen. The camera has gentle inertia. Hold `⌘` (Mac) or `Ctrl` (Windows, Linux) during a drag for a precise orbit or pan instead: the camera tracks the pointer 1:1 with no inertia for as long as the key is held. Pressing it while the view is still coasting from a released drag stops it dead.
 
 ## With the camera tools
