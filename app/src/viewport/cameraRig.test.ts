@@ -188,6 +188,13 @@ describe('CameraRig — ortho framing (frameOrthoToRadius)', () => {
     expect(rig.orthographic.left).toBeCloseTo(-4.8 * 1.5, 9)
     expect(rig.orthographic.zoom).toBe(1)
   })
+
+  it('fits a sphere in a narrow available viewport', () => {
+    const rig = new CameraRig(2)
+    rig.frameOrthoToRadius(4, 1.2, 2, 0.5)
+    expect(rig.orthographic.top).toBeCloseTo(9.6, 9)
+    expect(rig.orthographic.right).toBeCloseTo(19.2, 9)
+  })
 })
 
 describe('CameraRig — ortho framing under a held scene frame', () => {
@@ -202,11 +209,12 @@ describe('CameraRig — ortho framing under a held scene frame', () => {
 })
 
 describe('CameraRig — perspectiveFramingDistance', () => {
-  it('matches radius * margin / tanHalfFov', () => {
+  it('fits the entire sphere within the limiting field of view', () => {
     const rig = new CameraRig(1)
     rig.setFov(60)
     const d = rig.perspectiveFramingDistance(5, 1.2)
-    expect(d).toBeCloseTo((5 * 1.2) / tanHalfFovRad(60), 9)
+    expect(d).toBeCloseTo((5 * 1.2) / Math.sin(Math.PI / 6), 9)
+    expect(rig.perspectiveFramingDistance(5, 1.2, 0.5)).toBeGreaterThan(d)
   })
 })
 
