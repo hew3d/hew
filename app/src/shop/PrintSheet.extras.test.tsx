@@ -10,10 +10,11 @@
  */
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Scene as WasmScene } from '../wasm/loader'
 import { PrintSheet, type PrintSheetProps } from './PrintSheet'
 import type { ViewportApi } from '../viewport/Viewport'
 import type { PrintHost } from '../print/printHost'
-import { setPrintPrefs, DEFAULT_PRINT_PREFS } from '../settings/print'
+import { getPrintPrefs, setPrintPrefs, DEFAULT_PRINT_PREFS } from '../settings/print'
 import { buildPrintPdf } from '../print/pdf'
 import type { AnnotationDrawing } from '../viewport/SceneRenderer'
 import { extraPage, extraRow, fakeExtras, type FakeExtras } from '../plugins/printExtrasFake'
@@ -39,14 +40,14 @@ function createFakeApi() {
   }
 }
 
-function renderSheet(extras: FakeExtras | null | undefined, api = createFakeApi()) {
+function renderSheet(extras: FakeExtras | null | undefined, api = createFakeApi(), getScene: PrintSheetProps['getScene'] = () => null) {
   const printHost: PrintHost = { print: vi.fn().mockResolvedValue(undefined) }
   const savePdf = vi.fn().mockResolvedValue(true)
   const props: PrintSheetProps = {
     open: true,
     orientation: 'portrait',
     getViewportApi: () => api as unknown as ViewportApi,
-    getScene: () => null,
+    getScene,
     getScenes: () => [],
     documentName: 'bridge.hew',
     sceneName: null,
@@ -93,6 +94,33 @@ describe('PrintSheet with extra page rows', () => {
   it('has no cut-list checkbox, as before', () => {
     renderSheet(fakeExtras({ rows: [extraRow()] }))
     expect(screen.queryByRole('checkbox', { name: /Cut list/ })).not.toBeInTheDocument()
+  })
+
+  it('a paper-live view with the saved cut list on gives no cut list page, and the saved setting stays on (C10)', async () => {
+    setPrintPrefs({ ...getPrintPrefs(), cutList: true })
+    mockCutListRows.mockReturnValue([{ label: 'Leg', section: '', size: '1 x 2 x 3', depth: 0 }])
+    const { savePdf } = renderSheet(
+      fakeExtras({ rows: [extraRow()], drawingPagesBox: 'off', cutListBox: 'off', pages: [extraPage('P1', 'paper')] }),
+      createFakeApi(),
+      () => ({} as unknown as WasmScene),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save PDF…' }))
+    await waitFor(() => expect(savePdf).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(buildPrintPdf).mock.calls[0][0].pages).toHaveLength(1)
+    expect(getPrintPrefs().cutList).toBe(true)
+  })
+
+  it('with the view saved and the setting on, the cut list page still prints from the sheet (today)', async () => {
+    setPrintPrefs({ ...getPrintPrefs(), cutList: true })
+    mockCutListRows.mockReturnValue([{ label: 'Leg', section: '', size: '1 x 2 x 3', depth: 0 }])
+    const { savePdf } = renderSheet(
+      fakeExtras({ rows: [extraRow({ checked: false })], drawingPagesBox: 'hidden', cutListBox: 'saved' }),
+      createFakeApi(),
+      () => ({} as unknown as WasmScene),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save PDF…' }))
+    await waitFor(() => expect(savePdf).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(buildPrintPdf).mock.calls[0][0].pages).toHaveLength(2)
   })
 
   it('shows the "Drawing pages" box when the store says so', () => {

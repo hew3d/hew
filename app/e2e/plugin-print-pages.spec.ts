@@ -1,6 +1,6 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { isProductionShape, WALL_SKIP } from './helpers/preview'
-import { bootWithPlugins, closeLibrary, installPackage, logLines, observe } from './helpers/pluginRealm'
+import { bootWithPlugins, closeLibrary, EXAMPLES_DIR, installPackage, logLines, observe } from './helpers/pluginRealm'
 import {
   PART_NAMES,
   PLUGIN_NAME,
@@ -13,13 +13,16 @@ import {
   printView,
   rowCheck,
   rowOf,
+  savedCutList,
   setChecked,
   toastsSeen,
   typeOption,
   watchToasts,
 } from './helpers/partLabels'
 import { installFileStore, nextSave, saveAsViaMenu, type FileStore } from './helpers/pluginStage'
+import { mediaBoxes } from './helpers/pdfBoxes'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 /**
  * The Part Labels example's print pages (M5-PLAN section 8, playtest steps
@@ -219,6 +222,8 @@ test('steps 10-12: the drawing page toggles, the cut list page first, and unchec
   await expect(dialog.getByRole('checkbox', { name: /^Cut list page/ })).toBeChecked()
   await expect(drawingPagesBox(dialog)).toHaveCount(1)
   await expect(drawingPagesBox(dialog)).not.toBeChecked()
+  // The tick went to the paper-live view, not the saved setting (a fresh profile starts false).
+  expect(await savedCutList(page), 'the saved cutList stayed false').toBe(false)
 
   // Step 12: both plugin sets off: the Drawing pages box is gone, the drawing page is back.
   await setChecked(dialog.getByRole('checkbox', { name: LABEL_ROW }), false)
@@ -381,5 +386,196 @@ test('step 43: the diagram heading reads the saved name "Cabinet" and the title 
   const heading = JSON.stringify((await printView(page))?.pages ?? [])
   expect(heading).toContain('Cabinet')
   expect(heading, 'no extension on the heading').not.toContain('Cabinet.hew')
+  await expectNoRefusalToast(page, info)
+})
+
+// ------------------------------------------------- cut list page (K3, section 8)
+
+/** The page count the row shows ("… 6 pages"). */
+async function rowPages(dialog: Locator, pageName: string): Promise<number> {
+  const text = (await rowOf(dialog, pageName).textContent()) ?? ''
+  return Number(text.match(/(\d+) pages?/)?.[1] ?? 0)
+}
+
+/** The "Cut list page" box in the Include row. */
+const cutListCheck = (dialog: Locator): Locator => dialog.getByRole('checkbox', { name: /^Cut list page/ })
+
+/** The preview pages whose furniture carries "Cut list". */
+const cutListPages = (dialog: Locator): Locator => dialog.getByTestId('print-preview-page').filter({ hasText: 'Cut list' })
+
+/** Rows 1 to 9 of section 8, in order in one profile: the cut list box and the saved setting across the paper-live sets. */
+test('rows 1-9: the cut list page follows the paper sets and the saved setting is written only with no paper set checked', async ({ page }, info) => {
+  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
+  await setUp(page)
+  let dialog = await openPrintFromMenu(page)
+  let labels = 0
+  let withCut = 0
+
+  await test.step('row 1: nothing checked, tick Cut list page: summary "+ 1 cut list", saved cutList true', async () => {
+    await setChecked(cutListCheck(dialog), true)
+    await expect(dialog).toHaveAttribute('data-summary', /\+ 1 cut list/)
+    await expect.poll(() => savedCutList(page)).toBe(true)
+  })
+
+  await test.step('row 2: check Labels: Cut list page and Drawing pages unticked, no cut list page, label pages alone, saved still true', async () => {
+    await setChecked(rowCheck(dialog, PAGE_LABELS), true)
+    await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+    labels = await rowPages(dialog, PAGE_LABELS)
+    await expect(cutListCheck(dialog)).not.toBeChecked()
+    await expect(drawingPagesBox(dialog)).not.toBeChecked()
+    await expect(cutListPages(dialog)).toHaveCount(0)
+    await expect.poll(() => previewPageCount(dialog)).toBe(labels)
+    await expect.poll(() => savedCutList(page)).toBe(true)
+  })
+
+  await test.step('row 3: change the paper size and back: saved cutList still true, box still unticked', async () => {
+    const paper = dialog.getByLabel('Paper', { exact: true })
+    const values = await paper.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))
+    const first = await paper.inputValue()
+    const other = values.find((v) => v !== first)!
+    await paper.selectOption(other)
+    await paper.selectOption(first)
+    await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+    await expect(cutListCheck(dialog)).not.toBeChecked()
+    await expect.poll(() => savedCutList(page)).toBe(true)
+  })
+
+  await test.step('row 4: tick Cut list page: one page more than row 2, first page carries Cut list and Page 1, portrait, saved true', async () => {
+    await setChecked(cutListCheck(dialog), true)
+    await expect.poll(() => previewPageCount(dialog)).toBe(labels + 1)
+    withCut = labels + 1
+    const first = dialog.getByTestId('print-preview-page').first()
+    await expect(first).toContainText('Cut list')
+    await expect(first).toContainText('Page 1')
+    await expect(dialog).toHaveAttribute('data-orientation', 'portrait')
+    await expect.poll(() => savedCutList(page)).toBe(true)
+  })
+
+  await test.step('row 5: tick Drawing pages: the count grows; the cut list page follows the drawing pages and comes before the label pages', async () => {
+    await setChecked(drawingPagesBox(dialog), true)
+    await expect(cutListCheck(dialog)).toBeChecked()
+    await expect.poll(() => previewPageCount(dialog)).toBeGreaterThan(withCut)
+    const total = await previewPageCount(dialog)
+    const texts = await dialog.getByTestId('print-preview-page').allTextContents()
+    const cut = texts.findIndex((t) => t.includes('Cut list'))
+    expect(cut, 'the cut list page is the page after the drawing pages').toBe(total - labels - 1)
+    expect(cut, 'drawing pages come before the cut list page').toBeGreaterThanOrEqual(1)
+  })
+
+  await test.step('row 6: untick Cut list page and Drawing pages: label pages alone, saved still true', async () => {
+    await setChecked(cutListCheck(dialog), false)
+    await setChecked(drawingPagesBox(dialog), false)
+    await expect.poll(() => previewPageCount(dialog)).toBe(labels)
+    await expect.poll(() => savedCutList(page)).toBe(true)
+  })
+
+  await test.step('row 7: tick Cut list page, close, reopen after the Labels row shows a count: box unticked, label pages alone', async () => {
+    await setChecked(cutListCheck(dialog), true)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    dialog = await openPrintFromMenu(page)
+    await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+    await expect(cutListCheck(dialog)).not.toBeChecked()
+    await expect.poll(() => previewPageCount(dialog)).toBe(labels)
+  })
+
+  await test.step('row 8: uncheck Labels: Cut list page ticked again from the saved setting, drawing pages back, summary "+ 1 cut list"', async () => {
+    await setChecked(rowCheck(dialog, PAGE_LABELS), false)
+    await expect(cutListCheck(dialog)).toBeChecked()
+    await expect(drawingPagesBox(dialog)).toHaveCount(0)
+    await expect(dialog).toHaveAttribute('data-summary', /\+ 1 cut list/)
+    await expect.poll(() => previewPageCount(dialog)).toBeGreaterThan(1)
+  })
+
+  await test.step('row 9: check Cutting diagram only: Cut list page stays ticked and a page carries Cut list', async () => {
+    await setChecked(rowCheck(dialog, PAGE_DIAGRAM), true)
+    await expect(cutListCheck(dialog)).toBeChecked()
+    await expect(cutListPages(dialog)).toHaveCount(1)
+    await expect(rowOf(dialog, PAGE_DIAGRAM)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+  })
+  await expectNoRefusalToast(page, info)
+})
+
+/** Row 10: Labels and Cut list page, Save PDF: one page more than the label pages, every page portrait. */
+test('row 10: Save PDF with Labels and Cut list page writes one page more than the label pages, every page portrait', async ({ page }, info) => {
+  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
+  const store = await setUp(page)
+  const dialog = await openPrintFromMenu(page)
+  await setChecked(rowCheck(dialog, PAGE_LABELS), true)
+  await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+  const labels = await rowPages(dialog, PAGE_LABELS)
+  await setChecked(cutListCheck(dialog), true)
+  await expect.poll(() => previewPageCount(dialog)).toBe(labels + 1)
+
+  await nextSave(page, 'part-labels-row10.pdf')
+  await dialog.getByTestId('print-save-pdf').click()
+  await expect(page.locator('[data-status=saved]')).toBeVisible({ timeout: 60_000 })
+  const written = store.files.get('part-labels-row10.pdf')
+  expect(written, 'the PDF written through the save picker').toBeDefined()
+  const boxes = mediaBoxes(Buffer.from(written!))
+  observe(info, 'row-10-mediaboxes', { labels, boxes })
+  expect(boxes.length, 'the label pages and the cut list page').toBe(labels + 1)
+  for (const b of boxes) expect(b.h, 'every page is portrait').toBeGreaterThan(b.w)
+  await expectNoRefusalToast(page, info)
+})
+
+/** Row 12: Debug "bad" with Drawing pages off reads "Nothing to print"; the cut list page alone makes the buttons work. */
+test('row 12: Debug "bad" with Drawing pages off reads "Nothing to print" and disables Print; ticking Cut list page enables them with one page', async ({ page }, info) => {
+  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
+  await setUp(page)
+  const dialog = await openPrintFromMenu(page)
+  // The saved setting on: with no paper set checked, the box writes it.
+  await setChecked(cutListCheck(dialog), true)
+  await expect.poll(() => savedCutList(page)).toBe(true)
+
+  await setChecked(rowCheck(dialog, PAGE_LABELS), true)
+  await expect(cutListCheck(dialog)).not.toBeChecked()
+  await expect(drawingPagesBox(dialog)).not.toBeChecked()
+  await rowOf(dialog, PAGE_LABELS).getByRole('combobox', { name: 'Debug', exact: true }).selectOption({ label: 'Bad' })
+  await expect(rowOf(dialog, PAGE_LABELS)).toContainText(`${PLUGIN_NAME} could not make these pages`, { timeout: 30_000 })
+  await expect(dialog.getByText('Nothing to print', { exact: true })).toBeVisible()
+  await expect(dialog.getByTestId('print-confirm')).toBeDisabled()
+  await expect(dialog.getByTestId('print-save-pdf')).toBeDisabled()
+  expect(await toastsSeen(page), 'no toast').toEqual([])
+
+  await setChecked(cutListCheck(dialog), true)
+  await expect(dialog.getByTestId('print-confirm')).toBeEnabled()
+  await expect(dialog.getByTestId('print-save-pdf')).toBeEnabled()
+  await expect.poll(() => previewPageCount(dialog)).toBe(1)
+  await expect(cutListPages(dialog)).toHaveCount(1)
+  await expectNoRefusalToast(page, info)
+})
+
+/** Row 14: a Labels set that drops its orientation takes Auto as portrait, with no note; the first page carries Cut list. */
+test('row 14: a Labels set without orientation: Auto is portrait, no note, and the first preview page carries Cut list', async ({ page }, info) => {
+  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
+  const manifest = JSON.parse(readFileSync(join(EXAMPLES_DIR, 'part-labels', 'hew-plugin.json'), 'utf8')) as {
+    contributes: { printPages: { orientation?: string }[] }
+  }
+  delete manifest.contributes.printPages[0]!.orientation
+  await setUp(page, PART_NAMES, { 'hew-plugin.json': JSON.stringify(manifest, null, 2) })
+  const dialog = await openPrintFromMenu(page)
+  await dialog.getByTestId('print-orientation').getByRole('button', { name: 'Auto', exact: true }).click()
+  await setChecked(rowCheck(dialog, PAGE_LABELS), true)
+  await setChecked(cutListCheck(dialog), true)
+  await setChecked(drawingPagesBox(dialog), false)
+  await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+  await expect(dialog.getByTestId('print-orientation-note')).toHaveCount(0)
+  await expect(dialog).toHaveAttribute('data-orientation', 'portrait')
+  await expect(dialog.getByTestId('print-preview-page').first()).toContainText('Cut list')
+  await expectNoRefusalToast(page, info)
+})
+
+/** Row 15: switching to Scaled keeps the cut list page ticked and on the preview. */
+test('row 15: with Labels and Cut list page checked, switching to Scaled keeps the box ticked and a page carries Cut list', async ({ page }, info) => {
+  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
+  await setUp(page)
+  const dialog = await openPrintFromMenu(page)
+  await setChecked(rowCheck(dialog, PAGE_LABELS), true)
+  await expect(rowOf(dialog, PAGE_LABELS)).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+  await setChecked(cutListCheck(dialog), true)
+  await dialog.getByTestId('print-mode').getByRole('button', { name: 'Scaled', exact: true }).click()
+  await expect(cutListCheck(dialog)).toBeChecked()
+  await expect(cutListPages(dialog)).toHaveCount(1)
   await expectNoRefusalToast(page, info)
 })

@@ -98,6 +98,10 @@ export interface PrintController {
   cutPageCount: number
   /** Rows, options and the "Drawing pages" box; null when nothing supplies them. */
   extras: ExtraPages | null
+  /** Whether the "Cut list page" box is ticked (C5: the saved setting, or the per-job choice while a whole-paper set is live). */
+  cutListOn: boolean
+  /** Ticks or unticks "Cut list page", writing the choice where the box's state lives (C5). */
+  setCutList: (on: boolean) => void
   /** The orientation a checked set holds the whole job to, and the name of
    * that set; null when the person's own choice applies. */
   orientationLock: ExtraPagesView['orientation']
@@ -342,7 +346,7 @@ export function usePlanContext({
   )
 }
 
-const NO_VIEW: ExtraPagesView = { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden', orientation: null }
+const NO_VIEW: ExtraPagesView = { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden', cutListBox: 'saved', orientation: null }
 const noSubscribe = (): (() => void) => () => undefined
 const noSnapshot = (): ExtraPagesView => NO_VIEW
 
@@ -440,6 +444,19 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     setRevision((r) => r + 1)
   }, [])
 
+  // The "Cut list page" box writes to the store while a whole-paper set is live (C5), else to the saved setting.
+  const setCutList = useCallback(
+    (on: boolean) => {
+      if (store !== null && view.cutListBox !== 'saved') {
+        if (statusRef.current === 'rendering') return
+        store.setCutListPage(on)
+        return
+      }
+      setOpts((o) => ({ ...o, cutList: on }))
+    },
+    [store, view.cutListBox, setOpts],
+  )
+
   // ---- plan (pure, cheap): every option change and every viewport read.
   // Resolved once per open (and per `revision`), NOT per render — App
   // re-renders often and a fresh array would re-plan and re-render previews.
@@ -449,13 +466,15 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
   useEffect(() => {
     if (opts.mode === 'scaled' && opts.extent === 'selection' && !hasSelection) setOptsState((o) => ({ ...o, extent: 'model' }))
   }, [hasSelection, opts.mode, opts.extent])
+  // The effective "Cut list page" value (C5): the saved setting, unless a whole-paper set is live.
+  const cutListOn = view.cutListBox === 'saved' ? opts.cutList : view.cutListBox === 'on'
   // Cut-list rows (when on) — their page count feeds the job's numbering.
   const cutRows = useMemo(() => {
-    if (!opts.cutList) return []
+    if (!cutListOn) return []
     const scene = getScene()
     return scene === null ? [] : cutListRows(scene, format)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opts.cutList, format, revision])
+  }, [cutListOn, format, revision])
   // Planning can fail transiently: a Selection extent or a Scene's hidden
   // set measures through a print pass on the scene, and a preview render's
   // own pass may be mid-flight at that instant (passes are exclusive). Such
@@ -1029,6 +1048,8 @@ export function usePrintController({ getViewportApi, getScene, getScenes, docume
     previewPages,
     cutPageCount: cutPages.length,
     extras,
+    cutListOn,
+    setCutList,
     orientationLock: view.orientation,
     blockedReason,
     nothingVisible,

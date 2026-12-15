@@ -51,6 +51,8 @@ export interface ExtraPagesView {
   /** The reason Print and Save PDF wait, or null. */
   blocking: string | null
   drawingPagesBox: 'hidden' | 'on' | 'off'
+  /** 'saved' while no whole-paper set is live; else the per-job choice. */
+  cutListBox: 'saved' | 'on' | 'off'
   /** The orientation a checked set imposes on the whole job, and that set's
    *  row text; null when the person's preference applies. */
   orientation: { value: 'portrait' | 'landscape'; by: string } | null
@@ -71,6 +73,7 @@ export interface ExtraPagesStore {
   setChecked(key: string, on: boolean): void
   setOption(key: string, field: string, value: boolean | string | number): void
   setDrawingPages(on: boolean): void
+  setCutListPage(on: boolean): void
   /** Keeps the object URLs of the pages handed out so far alive until the
    *  returned release is called (a Print in progress uses them). */
   hold?(): () => void

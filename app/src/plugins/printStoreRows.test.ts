@@ -745,6 +745,225 @@ describe('P13 to P16 "Drawing pages" with a whole-paper set', () => {
 })
 
 // ---------------------------------------------------------------------------
+// M5-CUTLIST-PLAN C1 to C4, C9: the "Cut list page" box with a whole-paper set.
+
+const cutBox = (s: PluginPrintStore) => s.snapshot().cutListBox
+
+describe('C1 to C4 "Cut list page" with a whole-paper set', () => {
+  it('is saved with nothing checked, and with only a drawing-area set checked (matrix 360, 361)', () => {
+    const store = open(fakeHost([LABELS, DIAGRAM]))
+    expect(cutBox(store)).toBe('saved')
+    store.setChecked(keyOf(DIAGRAM), true)
+    expect(cutBox(store)).toBe('saved')
+  })
+
+  it.each([
+    ['declares an orientation', LABELS],
+    ['declares none', PLAIN],
+  ])('checking a whole-paper set that %s starts the box off, with no frame showing another value (C3)', (_n, set) => {
+    const store = open(fakeHost([set]))
+    const seen: string[] = []
+    store.subscribe(() => seen.push(cutBox(store)))
+    store.setChecked(keyOf(set), true)
+    expect(cutBox(store)).toBe('off')
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.filter((b) => b !== 'off')).toEqual([])
+  })
+
+  it('a dialog opened with a saved whole-paper check mark is off from the first frame (C3)', async () => {
+    saveOn(LABELS)
+    const store = createPluginPrintStore(fakeHost([LABELS]))
+    const seen: string[] = []
+    store.subscribe(() => seen.push(cutBox(store)))
+    expect(cutBox(store)).toBe('off')
+    store.configure(CONFIG)
+    expect(cutBox(store)).toBe('off')
+    await flush()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.filter((b) => b !== 'off')).toEqual([])
+  })
+
+  it('setCutListPage turns the box on and off, notifies, and saves nothing (C4, C8)', () => {
+    const store = open(fakeHost([LABELS]))
+    store.setChecked(keyOf(LABELS), true)
+    const before = JSON.stringify(getPrintPrefs())
+    const fn = vi.fn()
+    store.subscribe(fn)
+    store.setCutListPage(true)
+    expect(cutBox(store)).toBe('on')
+    expect(fn).toHaveBeenCalled()
+    expect(JSON.stringify(getPrintPrefs())).toBe(before)
+    store.setCutListPage(false)
+    expect(cutBox(store)).toBe('off')
+    expect(JSON.stringify(getPrintPrefs())).toBe(before)
+  })
+
+  it('setCutListPage does nothing when no set is paper-live, and leaves no choice behind (C4)', () => {
+    const store = open(fakeHost([LABELS, DIAGRAM]))
+    const fn = vi.fn()
+    store.subscribe(fn)
+    store.setCutListPage(true)
+    expect(cutBox(store)).toBe('saved')
+    store.setChecked(keyOf(DIAGRAM), true)
+    store.setCutListPage(true)
+    expect(cutBox(store)).toBe('saved')
+    store.setChecked(keyOf(LABELS), true)
+    expect(cutBox(store)).toBe('off')
+    // the last whole-paper set is unchecked, then a late click lands
+    store.setChecked(keyOf(LABELS), false)
+    store.setCutListPage(true)
+    store.setChecked(keyOf(LABELS), true)
+    expect(cutBox(store)).toBe('off')
+  })
+
+  it('the tick and the "Drawing pages" tick are independent (matrix 367)', () => {
+    const store = open(fakeHost([LABELS]))
+    store.setChecked(keyOf(LABELS), true)
+    store.setCutListPage(true)
+    store.setDrawingPages(true)
+    expect(cutBox(store)).toBe('on')
+    expect(box(store)).toBe('on')
+    store.setDrawingPages(false)
+    expect(cutBox(store)).toBe('on')
+    store.setCutListPage(false)
+    store.setDrawingPages(true)
+    expect(cutBox(store)).toBe('off')
+    expect(box(store)).toBe('on')
+  })
+
+  it('the tick holds while a whole-paper set stays checked, through other changes (matrix 368)', async () => {
+    const host = fakeHost([LABELS, PLAIN, DIAGRAM], standardHandler(1))
+    const store = open(host)
+    store.setChecked(keyOf(LABELS), true)
+    store.setCutListPage(true)
+    store.setChecked(keyOf(PLAIN), true) // a second paper set
+    store.setChecked(keyOf(DIAGRAM), true)
+    store.setChecked(keyOf(DIAGRAM), false)
+    store.setChecked(keyOf(LABELS), false) // PLAIN is still paper-live
+    store.configure({ ...CONFIG, paper: { w: 216, h: 279 } })
+    host.emit('units')
+    host.setSets([LABELS, PLAIN, DIAGRAM], 'language')
+    await vi.advanceTimersByTimeAsync(300)
+    await flush()
+    expect(cutBox(store)).toBe('on')
+  })
+
+  it('the tick is forgotten when the dialog closes and when it opens again, and is never saved (C2, C8)', () => {
+    const store = open(fakeHost([LABELS]))
+    store.setChecked(keyOf(LABELS), true)
+    store.setCutListPage(true)
+    store.configure({ ...CONFIG, open: false })
+    expect(cutBox(store)).toBe('off')
+    store.configure(CONFIG)
+    expect(cutBox(store)).toBe('off')
+  })
+
+  it('opening the dialog forgets a tick made while it was closed (C2)', () => {
+    const store = createPluginPrintStore(fakeHost([LABELS]))
+    store.configure({ ...CONFIG, open: false })
+    store.setChecked(keyOf(LABELS), true)
+    store.setCutListPage(true)
+    store.configure(CONFIG)
+    expect(cutBox(store)).toBe('off')
+  })
+
+  it('unchecking the last whole-paper set gives saved back, with the tick forgotten (matrix 369)', () => {
+    const store = open(fakeHost([LABELS, DIAGRAM]))
+    store.setChecked(keyOf(DIAGRAM), true)
+    store.setChecked(keyOf(LABELS), true)
+    store.setCutListPage(true)
+    store.setChecked(keyOf(LABELS), false)
+    expect(cutBox(store)).toBe('saved')
+    store.setChecked(keyOf(LABELS), true)
+    expect(cutBox(store)).toBe('off')
+  })
+
+  it('unchecking the only checked set gives saved, and checking it again starts off', () => {
+    const store = open(fakeHost([LABELS]))
+    store.setChecked(keyOf(LABELS), true)
+    store.setCutListPage(true)
+    store.setChecked(keyOf(LABELS), false)
+    expect(cutBox(store)).toBe('saved')
+    store.setChecked(keyOf(LABELS), true)
+    expect(cutBox(store)).toBe('off')
+  })
+
+  it('a tick made with only a drawing-area set does not leak into a later whole-paper check (C2, matrix 370)', () => {
+    const store = open(fakeHost([LABELS, DIAGRAM]))
+    store.setChecked(keyOf(DIAGRAM), true)
+    store.setCutListPage(true)
+    expect(cutBox(store)).toBe('saved')
+    store.setChecked(keyOf(LABELS), true)
+    expect(cutBox(store)).toBe('off')
+  })
+
+  it.each([
+    ['crashes', [setSource({ ...LABELS, state: 'crashed' }), DIAGRAM]],
+    ['is blocked', [setSource({ ...LABELS, state: 'blocked' }), DIAGRAM]],
+    ['is disabled or removed', [DIAGRAM]],
+  ])('when the only whole-paper set\'s plugin %s the box shows saved, and off again with the tick reset when it returns (C9, matrix 372)', (_n, gone) => {
+    const host = fakeHost([LABELS, DIAGRAM])
+    const store = open(host)
+    store.setChecked(keyOf(DIAGRAM), true)
+    store.setChecked(keyOf(LABELS), true)
+    store.setCutListPage(true)
+    host.setSets(gone)
+    expect(cutBox(store)).toBe('saved')
+    host.setSets([LABELS, DIAGRAM])
+    expect(cutBox(store)).toBe('off')
+    store.setCutListPage(true)
+    host.setSets(gone)
+    host.setSets([LABELS, DIAGRAM])
+    expect(cutBox(store)).toBe('off')
+  })
+
+  it('with nothing else checked, a stopped whole-paper set gives saved and returns off (C9)', () => {
+    const host = fakeHost([LABELS])
+    const store = open(host)
+    store.setChecked(keyOf(LABELS), true)
+    store.setCutListPage(true)
+    host.setSets([setSource({ ...LABELS, state: 'crashed' })])
+    expect(cutBox(store)).toBe('saved')
+    host.setSets([LABELS])
+    expect(cutBox(store)).toBe('off')
+  })
+
+  it('with two whole-paper sets checked, one stopping keeps the tick (C9, matrix 382)', () => {
+    const host = fakeHost([LABELS, PLAIN])
+    const store = open(host)
+    store.setChecked(keyOf(LABELS), true)
+    store.setChecked(keyOf(PLAIN), true)
+    store.setCutListPage(true)
+    host.setSets([setSource({ ...LABELS, state: 'crashed' }), PLAIN])
+    expect(cutBox(store)).toBe('on')
+    host.setSets([LABELS, PLAIN])
+    expect(cutBox(store)).toBe('on')
+  })
+
+  it('an unavailable or empty whole-paper set still holds the rule in force, tick included (P15, matrix 373)', async () => {
+    const host = fakeHost([LABELS], () => ({ ok: false, why: 'failed' }))
+    const store = open(host)
+    store.setChecked(keyOf(LABELS), true)
+    await flush()
+    expect(row(store, keyOf(LABELS)).status).toContain('could not')
+    expect(cutBox(store)).toBe('off')
+    store.setCutListPage(true)
+    host.handler = standardHandler(0)
+    host.emit('units')
+    await vi.advanceTimersByTimeAsync(300)
+    await flush()
+    expect(row(store, keyOf(LABELS)).status).toBe('No pages')
+    expect(cutBox(store)).toBe('on')
+  })
+
+  it('a stopped whole-paper set that is checked does not hold the cut list off while a drawing-area set is checked', () => {
+    saveOn(LABELS, DIAGRAM)
+    const store = open(fakeHost([setSource({ ...LABELS, state: 'blocked' }), DIAGRAM]))
+    expect(cutBox(store)).toBe('saved')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // P18 to P23: a select choice limits another option.
 
 const START = { id: 'start', kind: 'number' as const, label: 'Start', default: 1, min: 1, max: 24, step: 1 }

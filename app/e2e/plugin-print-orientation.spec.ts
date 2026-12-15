@@ -22,6 +22,7 @@ import {
   watchToasts,
 } from './helpers/partLabels'
 import { installFileStore, nextSave, openShop, saveAsViaMenu, waitStateIn, type FileStore } from './helpers/pluginStage'
+import { mediaBoxes } from './helpers/pdfBoxes'
 
 /**
  * Section 8 of M5-FOLLOWUP-PLAN (the acceptance playtest for print
@@ -93,12 +94,6 @@ async function pageTexts(page: Page): Promise<string[]> {
 async function paperWords(dialog: Locator): Promise<string> {
   const selected = ((await dialog.getByLabel('Paper', { exact: true }).locator('option:checked').textContent()) ?? '').trim()
   return /letter/i.test(selected) ? '216 × 279' : '210 × 297'
-}
-
-/** The MediaBox of every page in saved PDF bytes, as width and height. */
-function mediaBoxes(bytes: Buffer): { w: number; h: number }[] {
-  const re = /\/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]/g
-  return [...bytes.toString('latin1').matchAll(re)].map((m) => ({ w: Number(m[3]) - Number(m[1]), h: Number(m[4]) - Number(m[2]) }))
 }
 
 /** Rows 1 to 9: one dialog, opened and closed as the playtest does, the lock, the drawing pages box and the paper debug. */

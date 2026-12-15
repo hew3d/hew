@@ -14,6 +14,7 @@ import {
   rowOf,
   setChecked,
   refusalsSeen,
+  savedCutList,
   toastsSeen,
   watchToasts,
 } from './helpers/partLabels'
@@ -305,5 +306,63 @@ test('long names: a part over 64 characters is cut with an ellipsis in its sheet
   observe(info, 'long-row-text', text)
   expect(text, 'the row carries an ellipsis').toContain('…')
   expect(text, 'the full name is not shown').not.toContain(LONG_NAME)
+  await expectNoRefusalToast(shop, info)
+})
+
+/**
+ * Row 13 (Web): with the saved setting on and Labels checked, Shop's print
+ * sheet has no "Cut list page" box and saves only the label pages; with Labels
+ * unchecked it saves one page more than the drawing pages (the saved setting
+ * still adds the cut list page there). The drawing page count is read in the
+ * editor first, where the cut list box can be unticked.
+ */
+test('row 13: Shop\'s print sheet has no cut list box; Labels saves the label pages, and Labels unchecked saves the drawing pages plus the cut list page', async ({ page, context }, info) => {
+  test.skip(isProductionShape, `${WALL_SKIP}needs the Plugins switch and an installed plugin`)
+  const store = await installFileStore(page)
+  await prepare(page, store)
+
+  // In the editor: nothing checked, the cut list box writes the saved setting. Read the drawing-only count with it off.
+  let dialog = await openPrintFromMenu(page)
+  const cutBox = dialog.getByRole('checkbox', { name: /^Cut list page/ })
+  await setChecked(cutBox, true)
+  await expect(dialog).toHaveAttribute('data-summary', /\+ 1 cut list/)
+  await expect.poll(() => savedCutList(page)).toBe(true)
+  await expect.poll(() => previewPageCount(dialog)).toBeGreaterThan(1)
+  const withCut = await previewPageCount(dialog)
+  await setChecked(cutBox, false)
+  await expect.poll(() => previewPageCount(dialog)).toBe(withCut - 1)
+  const drawingOnly = withCut - 1
+  await setChecked(cutBox, true)
+  await expect.poll(() => savedCutList(page)).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  const shop = await openInShop(context, store)
+  await watchToasts(shop)
+  await shop.getByRole('button', { name: /^document menu/i }).tap()
+  await shop.getByRole('button', { name: /^print…$/i }).tap()
+  dialog = shop.getByRole('dialog', { name: 'Print Layout' })
+  await expect(dialog).toBeVisible()
+  await setChecked(dialog.getByRole('checkbox', { name: `Labels (${PLUGIN_NAME})` }), true)
+  await expect(dialog.getByRole('checkbox', { name: /Cut list page/ })).toHaveCount(0)
+  await expect(rowOf(dialog, 'Labels')).toContainText(/[1-9]\d* pages?/, { timeout: 30_000 })
+  const labels = Number((await rowOf(dialog, 'Labels').textContent())?.match(/(\d+) pages?/)?.[1] ?? 0)
+  expect(labels, 'the row counts label pages').toBeGreaterThan(0)
+
+  const first = shop.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Save PDF…' }).tap()
+  const labelPdf = readFileSync(await (await first).path())
+  const labelPages = (labelPdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length
+  observe(info, 'shop-row13-label-pages', { labels, labelPages })
+  expect(labelPages, 'only the label pages, no cut list page').toBe(labels)
+
+  await setChecked(dialog.getByRole('checkbox', { name: `Labels (${PLUGIN_NAME})` }), false)
+  await expect(dialog).toBeVisible()
+  const second = shop.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Save PDF…' }).tap()
+  const drawingPdf = readFileSync(await (await second).path())
+  const drawingPages = (drawingPdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length
+  observe(info, 'shop-row13-drawing-pages', { drawingOnly, drawingPages })
+  expect(drawingPages, 'the drawing pages plus the cut list page').toBe(drawingOnly + 1)
   await expectNoRefusalToast(shop, info)
 })

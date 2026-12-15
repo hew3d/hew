@@ -71,6 +71,8 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
   let sets = host.sets()
   // The person's own "Drawing pages" tick; null means not chosen (P13).
   let drawingChoice: boolean | null = null
+  // The person's own "Cut list page" tick while a whole-paper set is live; null means not chosen (C2).
+  let cutListChoice: boolean | null = null
   const runs = new Map<string, SetRun>()
   const subs = new Set<() => void>()
   let view: PluginPrintView | null = null
@@ -88,7 +90,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
   /** Forgets the tick when whole-paper sets come or go, and when the box hides (P13, D24). */
   function settleDrawingChoice() {
     const now = anyPaperLive()
-    if (now !== paperLive || !sets.some(checkedAndRunning)) drawingChoice = null
+    if (now !== paperLive || !sets.some(checkedAndRunning)) { drawingChoice = null; cutListChoice = null }
     paperLive = now
   }
   const stoppedWords = (s: PrintSetSource) => (s.state === 'running' ? null : (s.blockedLine ?? STOPPED_WORDS[s.state]))
@@ -245,7 +247,8 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       const note = overruled ? `Prints in ${orientation.value}, set by ${orientation.by}` : null
       rows.push({ key: k, text: nameOf(s), checked: sv.on, disabled: stopped, title: stoppedWords(s), status, spinner: st === 'pending', note, fields })
     }
-    return { rows, pages, blocking, drawingPagesBox: !any ? 'hidden' : (drawingChoice ?? !paperLive) ? 'on' : 'off', orientation }
+    const cutListBox = !paperLive ? 'saved' : (cutListChoice ?? false) ? 'on' : 'off'
+    return { rows, pages, blocking, drawingPagesBox: !any ? 'hidden' : (drawingChoice ?? !paperLive) ? 'on' : 'off', cutListBox, orientation }
   }
   host.subscribe((change) => {
     if (change === 'sets' || change === 'language') {
@@ -270,7 +273,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
     configure(input) {
       const was = cfg
       cfg = { ...input }
-      if (was.open !== input.open) drawingChoice = null
+      if (was.open !== input.open) { drawingChoice = null; cutListChoice = null }
       settleDrawingChoice()
       if (!input.open) { if (was.open) { for (const s of sets) drop(keyOf(s)); changed() } return }
       if (!was.open) { for (const s of sets) ask(s, 0); changed(); return }
@@ -295,6 +298,7 @@ export function createPluginPrintStore(host: PrintHostFacade): PluginPrintStore 
       ask(s, 300); changed()
     },
     setDrawingPages(on) { settleDrawingChoice(); drawingChoice = on; changed() },
+    setCutListPage(on) { settleDrawingChoice(); if (!paperLive) return; cutListChoice = on; changed() },
     hold() {
       holds++
       let done = false

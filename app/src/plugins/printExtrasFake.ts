@@ -18,7 +18,7 @@ export function extraPage(tag: string, area: 'drawing' | 'paper' = 'drawing', im
 }
 
 export function emptyView(over: Partial<PluginPrintView> = {}): PluginPrintView {
-  return { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden', orientation: null, ...over }
+  return { rows: [], pages: [], blocking: null, drawingPagesBox: 'hidden', cutListBox: 'saved', orientation: null, ...over }
 }
 
 export interface FakeExtras {
@@ -28,6 +28,7 @@ export interface FakeExtras {
   setChecked: ReturnType<typeof vi.fn>
   setOption: ReturnType<typeof vi.fn>
   setDrawingPages: ReturnType<typeof vi.fn>
+  setCutListPage: ReturnType<typeof vi.fn>
 }
 
 export function fakeExtras(initial: Partial<PluginPrintView> = {}): FakeExtras {
@@ -37,6 +38,7 @@ export function fakeExtras(initial: Partial<PluginPrintView> = {}): FakeExtras {
   const setChecked = vi.fn()
   const setOption = vi.fn()
   const setDrawingPages = vi.fn()
+  const setCutListPage = vi.fn()
   const store: PluginPrintStore = {
     subscribe: (fn) => {
       subs.add(fn)
@@ -47,6 +49,7 @@ export function fakeExtras(initial: Partial<PluginPrintView> = {}): FakeExtras {
     setChecked,
     setOption,
     setDrawingPages,
+    setCutListPage,
   }
   return {
     store,
@@ -58,5 +61,6 @@ export function fakeExtras(initial: Partial<PluginPrintView> = {}): FakeExtras {
     setChecked,
     setOption,
     setDrawingPages,
+    setCutListPage,
   }
 }

@@ -104,6 +104,7 @@ export interface PrintView {
   pages: unknown[]
   blocking: string | null
   drawingPagesBox: 'hidden' | 'on' | 'off'
+  cutListBox: 'saved' | 'on' | 'off'
   /** The orientation a checked set imposes on the job and that set's row text (P9), or null. */
   orientation: { value: 'portrait' | 'landscape'; by: string } | null
 }
@@ -221,3 +222,12 @@ export async function expectNoRefusalToast(page: Page, info: TestInfo): Promise<
 
 /** Page text, lower-cased, for words the spec must not find. */
 export const bodyText = (page: Page): Promise<string> => page.evaluate(() => document.body.innerText)
+
+// ------------------------------------------------------------ saved setting
+
+/** The saved Print setting `cutList` in `localStorage` (`hew.settings.print`); false when nothing is saved. */
+export const savedCutList = (page: Page): Promise<boolean> =>
+  page.evaluate(() => {
+    const raw = window.localStorage.getItem('hew.settings.print')
+    return raw === null ? false : Boolean((JSON.parse(raw) as { cutList?: unknown }).cutList)
+  })

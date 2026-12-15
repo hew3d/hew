@@ -756,7 +756,7 @@ function DesktopPrintDialog({ c, onClose }: { c: PrintController; onClose: () =>
                     </label>
                   )}
                   <label className="hwprint__check">
-                    <input type="checkbox" checked={opts.cutList} onChange={(e) => setOpts((o) => ({ ...o, cutList: e.target.checked }))} /> {t`Cut list page`}
+                    <input type="checkbox" checked={c.cutListOn} onChange={(e) => c.setCutList(e.target.checked)} /> {t`Cut list page`}
                   </label>
                   {opts.mode === 'standard' && (
                     <label className="hwprint__check">

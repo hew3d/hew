@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { expectNoRefusalToast, savedCutList, watchToasts } from './helpers/partLabels'
 
 /**
  * File ▸ Print… (docs/design/printing.md §12) — the dialog end to end,
@@ -320,4 +321,20 @@ test('Pages: Each Scene prints one page per Scene with global numbering; the cut
   expect(pageTexts[0]).toContain('Page 1 of 3')
   expect(pageTexts[1]).toContain('Page 2 of 3')
   expect(pageTexts[2]).toContain('Page 3 of 3')
+})
+
+/**
+ * Row 16 of M5-CUTLIST-PLAN section 8, production shape: with no plugin
+ * installed the Print dialog has no plugin rows, and "Cut list page" ticks as
+ * it always has, with the saved setting written.
+ */
+test('row 16: with no plugin the cut list page ticks as before, adds "+ 1 cut list", and saves cutList true', async ({ page }, info) => {
+  await page.evaluate(() => window.__hew_test!.drawBox([0, 0, 0], [0.3, 0.2, 0], 0.1))
+  await watchToasts(page)
+  const dialog = await openPrintDialog(page)
+  await expect(dialog.getByRole('checkbox', { name: /\(Part Labels\)/ })).toHaveCount(0)
+  await dialog.getByLabel('Cut list page').check()
+  await expect(dialog).toHaveAttribute('data-summary', /\+ 1 cut list/)
+  await expect.poll(() => savedCutList(page)).toBe(true)
+  await expectNoRefusalToast(page, info)
 })

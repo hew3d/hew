@@ -2021,9 +2021,10 @@ through the path its own pages use.
 }]
 ```
 
-Each set is a checkbox under "Cut list page", reading "<label> (<plugin
-name>)", with its option fields under it while it is checked. The same
-rows appear in Shop Mode's print sheet. The headless `hew.print.pdf`
+Each set is a checkbox in the Print dialog's "More pages" section,
+below the Include row that holds "Cut list page". It reads "<label>
+(<plugin name>)", with its option fields under it while it is checked.
+The same rows appear in Shop Mode's print sheet. The headless `hew.print.pdf`
 command and the MCP tool `hew_print_pdf` leave plugin pages out.
 
 ### The two commands
@@ -2250,9 +2251,10 @@ sheet.
 Off, Hew leaves its drawing pages out of the preview, the print and the
 PDF, numbers the remaining pages from 1, treats an orientation of Auto
 as portrait unless a set governs the orientation, and prints even from
-an empty model. Cut-list pages stay if their box is on. If no page
-remains, Print and Save PDF are disabled with "Nothing to print".
-Ticked, the box adds the drawing pages in the job's orientation.
+an empty model. Cut-list pages are not drawing pages: they follow the
+"Cut list page" box, which has its own rule below. If no page remains,
+Print and Save PDF are disabled with "Nothing to print". Ticked, the
+box adds the drawing pages in the job's orientation.
 
 The person's tick or untick holds until the dialog closes, or until the
 answer to "is a whole-paper set checked and running" changes: checking
@@ -2261,9 +2263,37 @@ returns the box to its start value. The box is not remembered between
 openings. When no checked set is running the box is hidden and the
 drawing pages print.
 
-A plugin written for v1.6.0-pre.2 sees this without a manifest change:
-checking its whole-paper set no longer starts with the drawing pages
-on.
+**Cut list page.** Hew's cut-list page is the one page it makes that is
+not a drawing page, and on label stock it is a wasted sheet too. While
+a whole-paper set is checked and not stopped, the "Cut list page" box
+in the Include row shows unticked, whatever the person's saved setting
+is. Ticking it adds the cut-list pages to this job, in the job's
+orientation, after the drawing pages and before the plugin pages. That
+tick holds exactly as long as a "Drawing pages" tick: until the dialog
+closes, or until the answer to "is a whole-paper set checked and
+running" changes. The two boxes are independent, and neither tick is
+remembered between openings.
+
+The saved "Cut list page" setting is never written while a whole-paper
+set holds the box. When no whole-paper set is checked and running, the
+box shows the saved setting again and a tick is saved as before. A
+drawing-area set alone does not change the box. The box has no hint
+saying why it is unticked.
+
+With "Drawing pages" off, the box unticked and a set that gives no
+pages, nothing remains and the dialog reads "Nothing to print". Ticking
+either box clears that, unless the model has no parts: a cut list with
+no rows adds no page.
+
+Shop Mode's print sheet has no "Cut list page" box. While a whole-paper
+set is checked and running there, the cut-list page is left out; to
+print it from Shop Mode, uncheck the set. With no such set, the sheet
+prints cut-list pages from the saved setting.
+
+A plugin written for v1.6.0-pre.2 sees both rules without a manifest
+change: checking its whole-paper set no longer starts with the drawing
+pages on, or with the cut-list page on for a person who had saved that
+setting. A plugin cannot ask whether either kind of page is in the job.
 
 Hew remembers which sets are checked and their option values, per
 browser or per desktop install, and shares them between the editor and
