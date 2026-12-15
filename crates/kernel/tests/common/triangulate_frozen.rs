@@ -1076,7 +1076,7 @@ fn clip_ring<const PRE: bool>(
             // scan below falls back to the reference behavior: every
             // remaining vertex, full predicate, no grid. Exact-collinear
             // lattice walls are where this fires (the proptest seed in
-            // proptest-regressions/lib.txt pinned a convex far-off blocker
+            // proptest-regressions/triangulate.txt pinned a convex far-off blocker
             // that reflex-only pruning skipped).
             let sliver = prune && must_containment_test(a, b, c);
 

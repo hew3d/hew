@@ -2171,10 +2171,14 @@ struct BufP {
     head: Vec<Tok>,
     verts: Vec<[f64; 3]>,
     faces: Vec<FaceP>,
+    /// The version-12 block list after the faces: the count, then each
+    /// block's tag, length and payload. Empty for version 11. Holds no
+    /// floats, so it compares exactly.
+    blocks: Vec<Tok>,
 }
 
-/// Reads a geometry buffer (HEW_FILE_FORMAT.md section 3.1, version 11),
-/// `None` if it does not parse to its last byte as that layout (the caller
+/// Reads a geometry buffer (HEW_FILE_FORMAT.md section 3.1, versions 11
+/// and 12), `None` if it does not parse to its last byte as that layout (the caller
 /// then compares the bytes exactly).
 fn parse_buffer(b: &[u8]) -> Option<BufP> {
     struct R<'a> {
@@ -2230,7 +2234,11 @@ fn parse_buffer(b: &[u8]) -> Option<BufP> {
         at: 0,
         out: Vec::new(),
     };
-    if r.raw(4)? != b"HEWG" || r.u32()? != 11 {
+    if r.raw(4)? != b"HEWG" {
+        return None;
+    }
+    let version = r.u32()?;
+    if !matches!(version, 11 | 12) {
         return None;
     }
     r.u8()?;
@@ -2342,7 +2350,27 @@ fn parse_buffer(b: &[u8]) -> Option<BufP> {
             post,
         });
     }
-    (r.at == b.len()).then_some(BufP { head, verts, faces })
+    r.out.clear();
+    if version == 12 {
+        let count = r.u32()?;
+        let mut previous: Option<[u8; 4]> = None;
+        for _ in 0..count {
+            let tag: [u8; 4] = r.raw(4)?.try_into().ok()?;
+            if previous.is_some_and(|p| p >= tag) {
+                return None;
+            }
+            previous = Some(tag);
+            let len = u64::from_le_bytes(r.raw(8)?.try_into().ok()?);
+            r.raw(usize::try_from(len).ok()?)?;
+        }
+    }
+    let blocks = r.since(0);
+    (r.at == b.len()).then_some(BufP {
+        head,
+        verts,
+        faces,
+        blocks,
+    })
 }
 
 fn toks_close(a: &[Tok], b: &[Tok]) -> bool {
@@ -2478,13 +2506,14 @@ fn faces_close(a: &BufP, fa: &FaceP, b: &BufP, fb: &FaceP) -> bool {
 }
 
 /// Whether two geometry buffers hold the same object up to float drift:
-/// the same header, the same vertex positions and the same faces (matched
+/// the same header, the same block list, the same vertex positions and the same faces (matched
 /// by value, since drift can reorder the tables the format sorts by a
 /// bit-exact comparison and move where a loop starts), each face with the
 /// same loops (as cycles of positions), per-edge flags and payloads.
 fn buffers_close(x: &[u8], y: &[u8]) -> Option<bool> {
     let (a, b) = (parse_buffer(x)?, parse_buffer(y)?);
     if !toks_close(&a.head, &b.head)
+        || !toks_close(&a.blocks, &b.blocks)
         || a.verts.len() != b.verts.len()
         || a.faces.len() != b.faces.len()
     {
@@ -2602,7 +2631,7 @@ fn diff_saved(a: &Saved, b: &Saved, tolerant: bool) -> Option<String> {
             }
             None => {
                 return Some(format!(
-                    "{name}: bytes differ and the buffer does not parse as format 11"
+                    "{name}: bytes differ and the buffer does not parse as format 11 or 12"
                 ));
             }
         }
@@ -3334,6 +3363,52 @@ proptest! {
     ) {
         run_case(boxes, ops)?;
     }
+}
+
+/// Fuzz find: an object carrying a newer build's data is saved as a
+/// version-12 geometry buffer, and a component session close leaves its
+/// chamfered faces within the float drift of where they were. The drift
+/// comparator has to read the block list to tell that from a lost object.
+#[test]
+fn a_carried_block_survives_a_drifting_session_close() {
+    let chamfer = |flip| blend_ops::UnevenChamfer {
+        pick: 0,
+        size_frac: 0.05,
+        ratio: 0.3,
+        flip,
+        side: 0,
+        logical: false,
+    };
+    let ops = vec![
+        Op::AddGuide {
+            at: 0,
+            line: false,
+            dir: 0,
+        },
+        Op::InsertAsDefinition { sel: 0, key: 0 },
+        Op::ChamferUneven {
+            sel: 18046742112410118962,
+            chamfer: chamfer(true),
+        },
+        Op::Probe(carry_oracle::ProbeOp::Set {
+            owner: 3184492701439337152,
+            what: 14353401583634758546,
+            v: 0,
+        }),
+        Op::MakeComponent {
+            sel: 7532950434238553198,
+        },
+        Op::OpenComponentSession { sel: 0 },
+        Op::FaceBox {
+            at: 0,
+            detached: false,
+        },
+        Op::ChamferUneven {
+            sel: 9824254469762489858,
+            chamfer: chamfer(false),
+        },
+    ];
+    run_case(3, ops).unwrap();
 }
 
 /// KB-41 (nightly fuzz): with a component, a group inside it, and a

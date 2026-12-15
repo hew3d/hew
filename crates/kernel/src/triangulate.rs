@@ -2987,7 +2987,7 @@ fn clip_ring(
             // the strict cross-product signs `point_in_triangle_2d` computes
             // are rounding noise, so a vertex that is not a reflex one can
             // test "strictly inside". Exact-collinear lattice walls are where
-            // this fires (the proptest seed in proptest-regressions/lib.txt
+            // this fires (the proptest seed in proptest-regressions/triangulate.txt
             // pinned a convex far-off blocker that reflex-only pruning
             // skipped).
             let sliver = prune && must_containment_test(a, b, c);
