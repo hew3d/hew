@@ -3,16 +3,28 @@
 //!
 //! 1. open (import into a fresh document);
 //! 2. save back unchanged, building on the file (its own container);
-//! 3. edit — a solid moved, one deleted, a box drawn, a material made
-//!    translucent, a tag hidden — and save back;
-//! 4. open that save and save it again unchanged (a second generation);
-//! 5. export whole, without the source, to both containers.
+//! 3. export whole, without the source, to SketchUp 2017 and to the 2026
+//!    container, both its current and its compatibility form;
+//! 4. edit — a solid moved, one deleted, a placement moved, another
+//!    deleted, a box drawn, a material made translucent, a tag hidden;
+//!    whatever the document refuses is skipped and named — and save back;
+//! 5. open that save and save it again unchanged (a second generation),
+//!    and again three more times.
 //!
 //! Each written file must parse without desyncs (2017 files must pass the
-//! whole-file grammar) and import as the document that was written. One
-//! line per file, then a summary; nothing is written to disk unless
-//! `--keep <dir>` is given, which keeps each file's step-3 save as
-//! `<dir>/<stem>-<container>.skp` (and its expectation `.expect.hew`).
+//! whole-file grammar) and import as the document that was written, by the
+//! strict comparison of `tests/common/strict.rs`. One line per file, then
+//! a summary; nothing is written to disk unless `--keep <dir>` is given,
+//! which keeps each file's step-4 save as `<dir>/<stem>-<container>.skp`
+//! (and its expectation `.expect.hew`).
+//!
+//! As each step ends the process prints `STEP <name> <seconds>s
+//! peak_kb=<n>` (and `BEGIN <name>` as it starts), so a process that is
+//! killed still leaves its rows. The peak is the resident set's high-water
+//! mark since the step began (Linux: `VmHWM`, reset through
+//! `clear_refs`); without `/proc` the line has no peak. The images each
+//! written file embeds are compared with the source's, and a difference
+//! prints an `I-IMAGES` line after the file's row without failing it.
 //!
 //! ```text
 //! cargo run --release -p skp-export --example skp_sweep -- [--max-mb N] [--keep dir] [--resaved] <file or dir> …
@@ -29,14 +41,70 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use common::{DocD, digest, near};
-use kernel::{Document, NodeId};
-use skp_export::{SkpSource, Target, WriteEnv, export, save};
+use common::sweep::{Want, check_counting, edit, images_in, open, walk};
+use skp_export::{Target, WriteEnv, export, save};
 
 const ENV: WriteEnv = WriteEnv {
     unix_time: 1_800_000_000,
     seed: 5,
 };
+
+/// Whether the resident set's high-water mark can be reset between steps.
+fn reset_peak() -> bool {
+    std::fs::write("/proc/self/clear_refs", "5").is_ok()
+}
+
+/// The resident set's high-water mark in KiB (`VmHWM`), where `/proc` has it.
+fn peak_kb() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// One step: its start is printed at once, its time and peak memory as it
+/// ends (also when it ends in a panic).
+struct Step {
+    name: &'static str,
+    began: Instant,
+    reset: bool,
+}
+
+impl Step {
+    fn begin(name: &'static str) -> Step {
+        println!("BEGIN {name}");
+        let reset = reset_peak();
+        Step {
+            name,
+            began: Instant::now(),
+            reset,
+        }
+    }
+}
+
+impl Drop for Step {
+    fn drop(&mut self) {
+        let mut line = format!(
+            "STEP {} {:.2}s",
+            self.name,
+            self.began.elapsed().as_secs_f64()
+        );
+        if let Some(kb) = peak_kb() {
+            line += &format!(" peak_kb={kb}");
+            if !self.reset {
+                line += " (since the process began)";
+            }
+        }
+        if std::thread::panicking() {
+            line += " panicked";
+        }
+        println!("{line}");
+    }
+}
+
+fn timed<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+    let _step = Step::begin(name);
+    f()
+}
 
 fn main() {
     let mut max_mb = 130u64;
@@ -75,18 +143,28 @@ fn main() {
         let r = std::panic::catch_unwind(AssertUnwindSafe(|| sweep(&bytes, f, keep.as_deref())));
         let took = t.elapsed().as_secs_f64();
         match r {
-            Ok(Ok(Outcome::Clean(note))) => {
+            Ok(Ok(Outcome::Clean { note, images })) => {
                 ok += 1;
                 println!("ok   {} {took:.1}s {note}", f.display());
+                for line in images {
+                    println!("     {line}");
+                }
             }
             Ok(Ok(Outcome::NoImport(e))) => {
                 no_import += 1;
                 println!("NOIM {} {e}", f.display());
             }
-            Ok(Err(problems)) => {
-                println!("FAIL {} {took:.1}s", f.display());
+            Ok(Err(Failed {
+                note,
+                problems,
+                images,
+            })) => {
+                println!("FAIL {} {took:.1}s {note}", f.display());
                 for p in &problems {
                     println!("     {p}");
+                }
+                for line in images {
+                    println!("     {line}");
                 }
                 bad.push(f.display().to_string());
             }
@@ -111,86 +189,153 @@ fn main() {
     }
 }
 
-/// Every `.skp` under `p`; SketchUp's re-saves (`*-resaved.skp`) only
-/// with `resaved` (then only those).
-fn walk(p: &Path, out: &mut Vec<PathBuf>, resaved: bool) {
-    if p.is_dir() {
-        for e in std::fs::read_dir(p).unwrap().flatten() {
-            walk(&e.path(), out, resaved);
-        }
-    } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("skp"))
-        && p.file_name()
-            .is_some_and(|n| n.to_string_lossy().contains("-resaved") == resaved)
-    {
-        out.push(p.to_path_buf());
-    }
-}
-
 enum Outcome {
-    Clean(String),
+    /// `images` are the `I-IMAGES` lines: they do not fail the file.
+    Clean {
+        note: String,
+        images: Vec<String>,
+    },
     NoImport(String),
 }
 
-fn open(bytes: &[u8]) -> Result<(Document, SkpSource, usize), String> {
-    let out = skp_import::import(bytes).map_err(|e| e.to_string())?;
-    let warnings = out.warnings.len();
-    let provenance = out.provenance.clone();
-    let mut doc = Document::new();
-    let (report, _) = doc
-        .ingest(out.scene, out.textures_missing)
-        .map_err(|e| format!("ingest: {e:?}"))?;
-    doc.forget_history().map_err(|e| format!("{e:?}"))?;
-    let src = SkpSource::after_open(bytes.to_vec(), &doc, &provenance, &report);
-    Ok((doc, src, warnings))
+struct Failed {
+    note: String,
+    problems: Vec<String>,
+    images: Vec<String>,
 }
 
-fn sweep(bytes: &[u8], path: &Path, keep: Option<&Path>) -> Result<Outcome, Vec<String>> {
-    let (doc, src, warnings) = match open(bytes) {
+/// The images each file Hew wrote embeds, against the source's.
+struct Images {
+    source: Option<usize>,
+    written: Vec<(String, usize)>,
+}
+
+impl Images {
+    fn saw(&mut self, what: &str, count: Option<usize>) {
+        if let Some(c) = count {
+            self.written.push((what.to_string(), c));
+        }
+    }
+
+    /// One `I-IMAGES` line when any written file's count is not the
+    /// source's, with every count; none otherwise. It does not fail the
+    /// file.
+    fn lines(&self) -> Vec<String> {
+        let Some(s) = self.source else {
+            return Vec::new();
+        };
+        if self.written.iter().all(|(_, c)| *c == s) {
+            return Vec::new();
+        }
+        let each: Vec<String> = self
+            .written
+            .iter()
+            .map(|(w, c)| format!("{w}: {c}"))
+            .collect();
+        vec![format!("I-IMAGES source: {s}; {}", each.join("; "))]
+    }
+}
+
+/// Runs one `check` as a step and notes its file's image count.
+fn checked(
+    step: &'static str,
+    what: &str,
+    bytes: &[u8],
+    target: Target,
+    want: &Want,
+    problems: &mut Vec<String>,
+    images: &mut Images,
+) {
+    let count = timed(step, || check_counting(what, bytes, target, want, problems));
+    images.saw(what, count);
+}
+
+fn sweep(bytes: &[u8], path: &Path, keep: Option<&Path>) -> Result<Outcome, Failed> {
+    let (doc, src, warnings) = match timed("open", || open(bytes)) {
         Ok(x) => x,
         Err(e) => return Ok(Outcome::NoImport(e)),
     };
     let target = skp_export::target_of(bytes);
-    let want = Want::of(&doc);
+    let mut images = Images {
+        source: timed("count-images", || images_in(bytes)),
+        written: Vec::new(),
+    };
+    let want = timed("digest-source", || Want::of(&doc));
     let mut problems = Vec::new();
     let mut note = format!("{target:?} warnings={warnings}");
+    if let Some(n) = images.source {
+        note += &format!(" images={n}");
+    }
 
     // 2. Unchanged save.
     let t = Instant::now();
-    match save(&doc, target, ENV, Some(&src)) {
+    match timed("save-unchanged", || save(&doc, target, ENV, Some(&src))) {
         Err(e) => problems.push(format!("unchanged save: {e}")),
         Ok(s) => {
             note += &format!(" save={:.1}s", t.elapsed().as_secs_f64());
             if !s.export.simplified.is_empty() {
                 note += &format!(" simplified={:?}", s.export.simplified);
             }
-            check(
+            checked(
+                "check-unchanged",
                 "unchanged save",
                 &s.export.bytes,
                 target,
                 &want,
                 &mut problems,
+                &mut images,
             );
         }
     }
 
-    // 3. Edit and save.
-    let mut edited = doc.clone();
-    edit(&mut edited);
-    let want_edited = Want::of(&edited);
-    match save(&edited, target, ENV, Some(&src)) {
+    // 3. Whole exports, which the source's digest is done with after.
+    for (step, t) in [
+        ("export-2017", Target::Stream(skpwright::Release::R2017)),
+        ("export-2026", Target::Skp2026),
+        ("export-2026-compat", Target::Skp2026Compat),
+    ] {
+        match timed(step, || export(&doc, t, ENV)) {
+            Err(e) => problems.push(format!("export {t:?}: {e}")),
+            Ok(x) => checked(
+                match t {
+                    Target::Stream(_) => "check-export-2017",
+                    Target::Skp2026 => "check-export-2026",
+                    Target::Skp2026Compat => "check-export-2026-compat",
+                },
+                &format!("export {t:?}"),
+                &x.bytes,
+                t,
+                &want,
+                &mut problems,
+                &mut images,
+            ),
+        }
+    }
+    drop(want);
+
+    // 4. Edit and save.
+    let mut edited = doc;
+    let report = timed("edit", || edit(&mut edited));
+    note += &report.note();
+    // The edit may leave a component placed once whose dimensions or texts the
+    // source held unread; the saved file then shows them.
+    let want_edited = timed("digest-edited", || Want::of(&edited).with_unread(bytes));
+    match timed("save-edited", || save(&edited, target, ENV, Some(&src))) {
         Err(e) => problems.push(format!("edited save: {e}")),
         Ok(s) => {
-            check(
+            checked(
+                "check-edited",
                 "edited save",
                 &s.export.bytes,
                 target,
                 &want_edited,
                 &mut problems,
+                &mut images,
             );
             if let Some(dir) = keep {
                 let stem: String = path
                     .file_stem()
-                    .unwrap()
+                    .unwrap_or_default()
                     .to_string_lossy()
                     .chars()
                     .map(|c| {
@@ -213,237 +358,81 @@ fn sweep(bytes: &[u8], path: &Path, keep: Option<&Path>) -> Result<Outcome, Vec<
                 )
                 .unwrap();
             }
-            // 4. Second generation: open the edited save, save it unchanged.
-            match open(&s.export.bytes) {
+            drop(edited);
+            drop(src);
+            // 5. Second generation: open the edited save, save it unchanged.
+            match timed("reopen-edited", || open(&s.export.bytes)) {
                 Err(e) => problems.push(format!("edited save does not reopen: {e}")),
-                Ok((d2, src2, _)) => match save(&d2, target, ENV, Some(&src2)) {
-                    Err(e) => problems.push(format!("second save: {e}")),
-                    Ok(s2) => {
-                        check(
-                            "second save",
-                            &s2.export.bytes,
-                            target,
-                            &want_edited,
-                            &mut problems,
-                        );
-                        // Further generations must not drift or grow.
-                        let mut sizes = vec![s.export.bytes.len(), s2.export.bytes.len()];
-                        let mut last = s2.export.bytes;
-                        for _ in 0..3 {
-                            let Ok((d, src, _)) = open(&last) else { break };
-                            let Ok(n) = save(&d, target, ENV, Some(&src)) else {
-                                break;
-                            };
-                            sizes.push(n.export.bytes.len());
-                            last = n.export.bytes;
-                        }
-                        check("fifth save", &last, target, &want_edited, &mut problems);
-                        // (A byte or two is the 2026 container's compression.)
-                        if sizes[4] > sizes[1] + sizes[1] / 1000 + 64 {
-                            problems.push(format!("re-saves grow: {sizes:?}"));
-                        } else if sizes.windows(2).any(|w| w[1] != w[0]) {
-                            note += &format!(" sizes={sizes:?}");
+                Ok((d2, src2, _)) => {
+                    match timed("save-second", || save(&d2, target, ENV, Some(&src2))) {
+                        Err(e) => problems.push(format!("second save: {e}")),
+                        Ok(s2) => {
+                            drop((d2, src2));
+                            checked(
+                                "check-second",
+                                "second save",
+                                &s2.export.bytes,
+                                target,
+                                &want_edited,
+                                &mut problems,
+                                &mut images,
+                            );
+                            // Further generations must not drift or grow.
+                            let mut sizes = vec![s.export.bytes.len(), s2.export.bytes.len()];
+                            let mut last = s2.export.bytes;
+                            timed("further-saves", || {
+                                for g in 3..=5 {
+                                    let (d, src, _) = match open(&last) {
+                                        Ok(o) => o,
+                                        Err(e) => {
+                                            problems.push(format!(
+                                                "generation {g} does not reopen: {e}"
+                                            ));
+                                            break;
+                                        }
+                                    };
+                                    let n = match save(&d, target, ENV, Some(&src)) {
+                                        Ok(n) => n,
+                                        Err(e) => {
+                                            problems.push(format!("generation {g} save: {e}"));
+                                            break;
+                                        }
+                                    };
+                                    sizes.push(n.export.bytes.len());
+                                    last = n.export.bytes;
+                                }
+                            });
+                            checked(
+                                "check-fifth",
+                                "fifth save",
+                                &last,
+                                target,
+                                &want_edited,
+                                &mut problems,
+                                &mut images,
+                            );
+                            // (A byte or two is the 2026 container's compression.)
+                            if sizes.len() > 4 && sizes[4] > sizes[1] + sizes[1] / 1000 + 64 {
+                                problems.push(format!("re-saves grow: {sizes:?}"));
+                            } else if sizes.windows(2).any(|w| w[1] != w[0]) {
+                                note += &format!(" sizes={sizes:?}");
+                            }
                         }
                     }
-                },
+                }
             }
-        }
-    }
-
-    // 5. Whole exports.
-    for t in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
-        match export(&doc, t, ENV) {
-            Err(e) => problems.push(format!("export {t:?}: {e}")),
-            Ok(x) => check(&format!("export {t:?}"), &x.bytes, t, &want, &mut problems),
         }
     }
     if problems.is_empty() {
-        Ok(Outcome::Clean(note))
-    } else {
-        Err(problems)
-    }
-}
-
-/// A document's digest at a micron, and at about 10 µm: siblings sort by their
-/// digest, so a vertex a micron off (a pose rewritten from the document)
-/// can reorder two of them in the fine one; the coarse one tells that
-/// apart from a real difference, every field still compared.
-struct Want {
-    fine: DocD,
-    coarse: DocD,
-}
-
-impl Want {
-    fn of(doc: &Document) -> Want {
-        let fine = digest(doc);
-        // (Not a power of ten: drawn sizes sit on decimal rounding
-        // boundaries, 9.302745 m at every decimal resolution alike.)
-        common::set_quantum(99_991);
-        let coarse = digest(doc);
-        common::set_quantum(1_000_000);
-        Want { fine, coarse }
-    }
-}
-
-fn check(what: &str, bytes: &[u8], target: Target, want: &Want, problems: &mut Vec<String>) {
-    match skpwright::Model::parse(bytes) {
-        Err(e) => {
-            problems.push(format!("{what}: does not parse: {e:?}"));
-            return;
-        }
-        Ok(m) => {
-            let d: Vec<_> = m
-                .diagnostics
-                .iter()
-                .filter(|d| d.is_desync())
-                .take(3)
-                .collect();
-            if !d.is_empty() {
-                problems.push(format!("{what}: desyncs {d:?}"));
-            }
-        }
-    }
-    if matches!(target, Target::Stream(_))
-        && let Err(e) = skpwright::verify(bytes)
-    {
-        problems.push(format!("{what}: stream grammar: {e:?}"));
-    }
-    let back = match open(bytes) {
-        Ok((d, _, _)) => d,
-        Err(e) => {
-            problems.push(format!("{what}: does not reimport: {e}"));
-            return;
-        }
-    };
-    let got = Want::of(&back);
-    for d in differs(want, &got) {
-        problems.push(format!("{what}: {d}"));
-    }
-}
-
-fn differs(want: &Want, got: &Want) -> Vec<String> {
-    let (a, b) = (&want.fine, &got.fine);
-    let mut out = Vec::new();
-    macro_rules! f {
-        ($f:ident) => {
-            let (p, q) = (format!("{:?}", a.$f), format!("{:?}", b.$f));
-            // (Equal at 10 µm, every field: siblings a micron apart that
-            // sorted the other way.)
-            let (pc, qc) = (format!("{:?}", want.coarse.$f), format!("{:?}", got.coarse.$f));
-            if p != q && !near(&p, &q) && pc != qc && !near(&pc, &qc) {
-                let at = first_far(&p, &q);
-                let win = |s: &str| s.chars().skip(at.saturating_sub(120)).take(300).collect::<String>();
-                out.push(format!(
-                    "{} differs at {at} (len {} vs {}):\n       want: …{}…\n       got:  …{}…",
-                    stringify!($f),
-                    p.len(),
-                    q.len(),
-                    win(&p),
-                    win(&q)
-                ));
-            }
-        };
-    }
-    f!(roots);
-    f!(tags);
-    f!(guides);
-    f!(section);
-    f!(camera);
-    f!(scenes);
-    f!(sketches);
-    f!(attrs);
-    f!(annotations);
-    out
-}
-
-/// Where two digests first differ by more than `near` forgives (a number
-/// off by more than one, or any other token), as a char offset into `a`.
-fn first_far(a: &str, b: &str) -> usize {
-    let tokens = |s: &str| -> Vec<(usize, String)> {
-        let mut out = Vec::new();
-        let mut cur = String::new();
-        let mut start = 0;
-        for (i, c) in s.char_indices() {
-            if c.is_ascii_digit() || c == '-' {
-                if cur.is_empty() {
-                    start = i;
-                }
-                cur.push(c);
-            } else {
-                if !cur.is_empty() {
-                    out.push((start, std::mem::take(&mut cur)));
-                }
-                out.push((i, c.to_string()));
-            }
-        }
-        if !cur.is_empty() {
-            out.push((start, cur));
-        }
-        out
-    };
-    let (ta, tb) = (tokens(a), tokens(b));
-    for ((i, x), (_, y)) in ta.iter().zip(&tb) {
-        let close =
-            matches!((x.parse::<i64>(), y.parse::<i64>()), (Ok(p), Ok(q)) if (p - q).abs() <= 1);
-        if x != y && !close {
-            return a[..*i].chars().count();
-        }
-    }
-    ta.len().min(tb.len())
-}
-
-/// The edits a person makes: move a solid up, delete another, draw a new
-/// box, make a material translucent, hide a tag.
-fn edit(doc: &mut Document) {
-    use kernel::{Plane, Point3, Transform, Vec3};
-    let solids: Vec<kernel::ObjectId> = doc
-        .top_level_nodes()
-        .into_iter()
-        .filter_map(|n| match n {
-            // (Loose geometry, "Model", has no object identity in the file:
-            // which Objects it reads back as follows from its faces, so a
-            // deletion can join what was split. The acceptance set's
-            // `ld-layers` case edits loose geometry.)
-            NodeId::Object(o) if doc.object_name(o) != Some("Model") => Some(o),
-            _ => None,
+        Ok(Outcome::Clean {
+            note,
+            images: images.lines(),
         })
-        .collect();
-    if let Some(&o) = solids.first() {
-        doc.transform_object(o, &Transform::translation(Vec3::new(0.0, 0.0, 0.5)))
-            .unwrap();
-    }
-    if let Some(&o) = solids.get(1) {
-        doc.delete_node(NodeId::Object(o)).unwrap();
-    }
-    let s =
-        doc.add_sketch(Plane::from_point_normal(Point3::ORIGIN, Vec3::new(0.0, 0.0, 1.0)).unwrap());
-    doc.begin_sketch_gesture(s).unwrap();
-    {
-        let sk = doc.sketch_mut(s).unwrap();
-        let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
-        let ring = [
-            p(-300.0, -300.0),
-            p(-299.0, -300.0),
-            p(-299.0, -299.0),
-            p(-300.0, -299.0),
-        ];
-        for k in 0..4 {
-            sk.add_segment(ring[k], ring[(k + 1) % 4]).unwrap();
-        }
-    }
-    doc.end_sketch_gesture(s).unwrap();
-    let region = doc.extrudable_regions(s).unwrap()[0];
-    doc.extrude_region(s, region, 1.0).unwrap();
-    let solid = doc
-        .materials()
-        .iter()
-        .find(|(_, m)| m.texture.is_none() && m.color.a == 255)
-        .map(|(id, _)| id);
-    if let Some(mid) = solid {
-        doc.set_material_alpha(mid, 128).unwrap();
-    }
-    let first_tag = doc.tag_meta().map(|(p, _)| p.to_vec()).next();
-    if let Some(path) = first_tag {
-        doc.set_tag_hidden(path, true);
+    } else {
+        Err(Failed {
+            note,
+            problems,
+            images: images.lines(),
+        })
     }
 }

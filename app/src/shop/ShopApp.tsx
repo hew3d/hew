@@ -356,9 +356,6 @@ export function ShopApp() {
   // here even if it wanted to). A ref, not state: read imperatively on a
   // menu click, never rendered.
   const lastBytesRef = useRef<Uint8Array | null>(null)
-  // Serialization of a blank document, built on the first `.skp` open —
-  // `open_skp` needs a blank document to import into (see openSkpBytes).
-  const blankBytesRef = useRef<Uint8Array | null>(null)
 
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- tool id
   const [activeTool, setActiveTool] = useState<ShopToolName>('Select')
@@ -1472,24 +1469,14 @@ export function ShopApp() {
     [pluginUi, activeTool, activeContext, openPluginSheet],
   )
 
-  // Open a `.skp` read-only: load the blank document, `open_skp` into it,
-  // then hand the standard post-open steps the document's own `.hew`
-  // serialization — so "Save a copy (.hew)" and the recents shelf hold real
-  // `.hew` bytes, never the SketchUp file's. The name keeps its `.skp`
-  // (the title shows what was opened).
+  // Open a `.skp` read-only: `open_skp` builds the document on the side and
+  // swaps it in only if the whole file reads, then the standard post-open
+  // steps get the document's own `.hew` serialization — so "Save a copy
+  // (.hew)" and the recents shelf hold real `.hew` bytes, never the SketchUp
+  // file's. A file the kernel refuses, at any step, leaves the earlier
+  // document as it was. The name keeps its `.skp` (the title shows what was
+  // opened).
   const openSkpBytes = useCallback(async (liveScene: Scene, name: string, skpBytes: Uint8Array) => {
-    if (blankBytesRef.current === null) {
-      const kernel = await loadKernel()
-      const fresh = kernel.newScene()
-      blankBytesRef.current = new Uint8Array(fresh.save())
-      fresh.free()
-    }
-    const blank = blankBytesRef.current
-    const blankLoaded = loadHewBytes(liveScene, blank)
-    if (!blankLoaded.ok) {
-      showToast(friendlyErrorText(blankLoaded.error))
-      return
-    }
     // Kept for a bug report until the open lands (failedOpen.ts).
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- bug-report bundle text, kept in English for the maintainer
     beginOpenAttempt({ name, label: 'SketchUp model (.skp)', bytes: skpBytes })
@@ -3035,14 +3022,9 @@ interface ShopToast {
   seen: boolean
 }
 
-/** A toast that brings its own look may be long, so it wraps; one with
- *  buttons takes taps. */
+/** A toast with buttons takes taps. */
 function toastLookStyle(look: PluginToastLook | undefined): React.CSSProperties {
-  if (look === undefined) return {}
-  return {
-    whiteSpace: 'normal', overflowWrap: 'anywhere', width: 'max-content',
-    ...(look.actions === undefined ? {} : { pointerEvents: 'auto' }),
-  }
+  return look?.actions === undefined ? {} : { pointerEvents: 'auto' }
 }
 
 /** The buttons a toast carries; pressing one closes it. */
@@ -3075,12 +3057,14 @@ function ToastButtons({ look, onDone }: { look: PluginToastLook | undefined; onD
  *  (`ShopApp`'s render) supplies `position`/`bottom`/`left`/`transform`/
  *  `zIndex` around this, differently per orientation. */
 const toastContentStyle: React.CSSProperties = {
-  maxWidth: 'calc(100% - 32px)', padding: '12px 18px',
+  // `max-content` up to the cap: the portrait toast hangs from `left: 50%`,
+  // which would otherwise wrap it at half the screen.
+  width: 'max-content', maxWidth: 'calc(100% - 32px)', boxSizing: 'border-box', padding: '12px 18px',
   background: 'var(--shop-dock)', color: 'var(--shop-dock-text-strong)',
   border: '1px solid var(--shop-dock-border, transparent)',
   borderRadius: '13px', boxShadow: '0 12px 30px -10px rgba(27,26,23,.6)',
   fontFamily: 'var(--font-family-ui)', fontSize: '13px', fontWeight: 500,
-  whiteSpace: 'nowrap', pointerEvents: 'none',
+  whiteSpace: 'normal', overflowWrap: 'anywhere', pointerEvents: 'none',
 }
 
 const dockIconButtonStyle: React.CSSProperties = {

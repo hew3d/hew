@@ -14,10 +14,12 @@
  * channel to the WASM module, which is a non-trivial change to wasm-api.
  */
 
+import { useState, useSyncExternalStore } from 'react'
 import type React from 'react'
 import { plural, t } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { formatNumber } from '../i18n/format'
+import { getBusyPulse, subscribeBusyPulse } from '../api/busyState'
 
 /**
  * How far an open has come, for the overlay's bar and its line of text.
@@ -218,6 +220,11 @@ export function ensureSpinnerKeyframes(): void {
 export function ImportingOverlay({ fileName, opening = false, progress = null }: ImportingOverlayProps) {
   const { t } = useLingui()
   ensureSpinnerKeyframes()
+  // A command held while this open is pending answers here: the card plays
+  // the emphasis a held plugin command's notice plays. Pulses from before
+  // the overlay appeared are not its own.
+  const [pulsesBefore] = useState(getBusyPulse)
+  const pulses = useSyncExternalStore(subscribeBusyPulse, getBusyPulse, getBusyPulse) - pulsesBefore
   const fraction = progress ? openProgressFraction(progress) : null
   const percent = fraction === null ? null : Math.round(fraction * 100)
 
@@ -227,6 +234,8 @@ export function ImportingOverlay({ fileName, opening = false, progress = null }:
         style={CARD_STYLE}
         role="status"
         aria-busy="true"
+        data-pulse={pulses}
+        className={pulses > 0 ? `open-overlay-pulse open-overlay-pulse-${pulses % 2 === 0 ? 'b' : 'a'}` : undefined}
       >
         <div style={SPINNER_STYLE} aria-hidden="true" />
         <div style={MESSAGE_STYLE}>

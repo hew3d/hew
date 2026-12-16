@@ -86,6 +86,15 @@
 //! the placing run's `GeometryRun::placed` — so the converter walks those
 //! lists in step with the tree to recover each node's pid. A pid of 0 (the
 //! 2017 legacy byte-scan path, which cannot resolve them) yields no key.
+//!
+//! A placement is addressed by where it sits (its list and its position in
+//! that list); its pid is data it carries. A pid carried by one placement is
+//! that placement's key. SketchUp's copies of a group with its parent leave
+//! placements that carry one pid: each of those gets a key of its own past
+//! [`DUP_KEYS`], numbered in list and position order so that two opens of
+//! one file agree. The names, Hew dictionaries, explicit paints and
+//! attribute targets of placements are by that key, and the provenance
+//! records each key's list and position beside the pid.
 
 use kernel::trig;
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,7 +107,7 @@ use kernel::{
     SurfaceRef, Transform, UvFrame, Vec3,
 };
 use mesh_heal::uv::{UV_AFFINE_RESIDUAL_TOL, fit_uv_frame_approx};
-use mesh_heal::{heal_mesh_as_written, heal_mesh_keeping_faces};
+use mesh_heal::{VertexMap, heal_mesh_as_written_mapped, heal_mesh_keeping_faces_mapped};
 use skpwright::{Owner, Value};
 
 use crate::extras::{self, Dicts, HewModel, Mapped};
@@ -111,22 +120,150 @@ use crate::{AnnotationOrigin, Origin, Provenance, SkpError};
 /// group's own geometry beside its children).
 const SYNTHETIC_KEYS: u64 = 1 << 40;
 
+/// Importer keys of the placements whose persistent id another placement
+/// also carries (SketchUp's copies of a group with its parent leave
+/// that): one per such placement, past [`SYNTHETIC_KEYS`] so no counted key
+/// reaches them.
+const DUP_KEYS: u64 = 1 << 41;
+
+/// Where a file's placement sits: its list (a geometry run) and its
+/// position in that list.
+type Site = (usize, usize);
+
+/// A placement as the converter walks it: the persistent id it carries
+/// (0 = unknown) and where it sits. The site is its address; the id is data
+/// it carries, which another placement may carry too.
+#[derive(Clone, Copy, Debug)]
+struct Pl {
+    pid: u32,
+    at: Option<Site>,
+}
+
+/// How the file's placements are addressed: the placements whose pid is
+/// carried by others get a key of their own, derived from list and position.
+#[derive(Default)]
+struct Sites {
+    /// Site -> node key, for a placement whose pid another placement also
+    /// carries.
+    dup_key: BTreeMap<Site, u64>,
+    /// A pid carried by several placements -> their keys.
+    keys_of_pid: BTreeMap<u32, Vec<u64>>,
+    /// Each top-level placement's site, when the root list holds it as the
+    /// placements outside every run do.
+    top: Vec<Option<Site>>,
+    /// Each of `model.instances`' site, when known.
+    instance: Vec<Option<Site>>,
+}
+
+impl Sites {
+    fn of(model: &skpwright::Model) -> Sites {
+        let mut carriers: BTreeMap<u32, Vec<Site>> = BTreeMap::new();
+        for (ri, r) in model.geometry.iter().enumerate() {
+            for (pi, p) in r.placed.iter().enumerate() {
+                if p.pid != 0 {
+                    carriers.entry(p.pid).or_default().push((ri, pi));
+                }
+            }
+        }
+        let mut sites = Sites::default();
+        let mut dups: Vec<(Site, u32)> = carriers
+            .iter()
+            .filter(|(_, c)| c.len() > 1)
+            .flat_map(|(&pid, c)| c.iter().map(move |&s| (s, pid)))
+            .collect();
+        dups.sort_unstable();
+        for (n, (site, pid)) in dups.into_iter().enumerate() {
+            let key = DUP_KEYS + n as u64;
+            sites.dup_key.insert(site, key);
+            sites.keys_of_pid.entry(pid).or_default().push(key);
+        }
+        // Which run each instance lies in, and its place among that run's
+        // instances: the instance list and the runs' `placed` lists are in
+        // step, which the pids confirm.
+        let mut spans: Vec<(usize, usize, usize)> = model
+            .geometry
+            .iter()
+            .enumerate()
+            .map(|(ri, r)| (r.start, r.end, ri))
+            .collect();
+        spans.sort_unstable();
+        let root = model.geometry.iter().position(|r| r.def_index.is_none());
+        let mut next: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut next_top = 0;
+        for i in &model.instances {
+            let at = spans.partition_point(|&(start, _, _)| start <= i.offset);
+            let run = at
+                .checked_sub(1)
+                .map(|k| spans[k])
+                .filter(|&(_, end, _)| i.offset < end)
+                .map(|(_, _, ri)| ri);
+            let (list, ord) = match run {
+                Some(ri) => {
+                    let n = next.entry(ri).or_insert(0);
+                    *n += 1;
+                    (Some(ri), *n - 1)
+                }
+                None => {
+                    next_top += 1;
+                    (root, next_top - 1)
+                }
+            };
+            let site = list
+                .filter(|&ri| {
+                    model.geometry[ri]
+                        .placed
+                        .get(ord)
+                        .is_some_and(|p| p.pid == i.pid)
+                })
+                .map(|ri| (ri, ord));
+            sites.instance.push(site);
+            if run.is_none() {
+                sites.top.push(site);
+            }
+        }
+        sites
+    }
+
+    /// The node key of the placement `pid` at `at`: the pid, unless another
+    /// placement carries it too.
+    fn key(&self, pid: u32, at: Option<Site>) -> Option<u64> {
+        if pid == 0 {
+            return None;
+        }
+        Some(
+            at.and_then(|s| self.dup_key.get(&s))
+                .copied()
+                .unwrap_or_else(|| u64::from(pid)),
+        )
+    }
+}
+
+/// The line styles a save back can write: the twelve stock styles, in
+/// SketchUp's order. A style at this index or later is a custom one. This is
+/// skpwright's `LINE_STYLE_COUNT` in `build26x.rs`, which the crate does not
+/// export; the writer refuses a custom style, so only the stock ones count as
+/// kept. (`skp-export` names the same limit in `merge.rs`.)
+const WRITABLE_LINE_STYLES: usize = 12;
+
 /// One informational line naming the features the file holds that Hew
 /// keeps through a save back but cannot show or edit, one count per kind
 /// present; `None` when the file has none.
 pub(crate) fn kept_unshown_note(f: &skpwright::Features) -> Option<String> {
     // (A material's or an instance's hatch names a pattern in
     // `hatch_patterns`, so those are counted with the patterns.)
+    // A layer line style counts only when the save back keeps it: a custom
+    // one (style index at or above `WRITABLE_LINE_STYLES`) is not kept.
+    let kept_line_styles = f
+        .layer_line_styles
+        .iter()
+        .filter(|&&(_, style)| style < WRITABLE_LINE_STYLES)
+        .count();
     let kinds: [(usize, &str, &str); 10] = [
         (f.hatch_patterns.len(), "hatch pattern", "hatch patterns"),
         (f.environments.len(), "environment", "environments"),
         (f.snaps.len(), "snap", "snaps"),
         (f.procedures.len(), "procedure", "procedures"),
-        (
-            f.layer_line_styles.len(),
-            "layer line style",
-            "layer line styles",
-        ),
+        (kept_line_styles, "layer line style", "layer line styles"),
         (
             usize::from(f.current_style.is_some()),
             "current style record",
@@ -134,8 +271,8 @@ pub(crate) fn kept_unshown_note(f: &skpwright::Features) -> Option<String> {
         ),
         (
             f.layer_page_behaviour.len(),
-            "layer page behaviour",
-            "layer page behaviours",
+            "layer page behavior",
+            "layer page behaviors",
         ),
         (
             usize::from(f.render_hatch.is_some()),
@@ -187,9 +324,9 @@ pub(crate) struct ConvertJob {
     cv: Converter,
     def_indexes: BTreeSet<usize>,
     roots: Vec<ImportNode>,
-    tree: Vec<skpwright::Node>,
+    tree: Rc<Vec<skpwright::Node>>,
     /// Each top-level placement's own name, persistent id and lock.
-    top_level: Vec<(Option<String>, u32, bool)>,
+    top_level: Vec<(Option<String>, Pl, bool)>,
     /// Runs of loose world geometry, in file order.
     loose: Vec<usize>,
     next_loose: usize,
@@ -244,14 +381,21 @@ impl ConvertJob {
         let dicts = Dicts::of(&model);
         let hew = HewModel::of(&dicts);
         // Every placement's own name and Hew dictionary, by persistent id.
-        let names: BTreeMap<u32, String> = model
+        let sites = Sites::of(&model);
+        let names: BTreeMap<u64, String> = model
             .instances
             .iter()
-            .filter_map(|i| Some((i.pid, i.name.clone().filter(|n| !n.is_empty())?)))
+            .zip(&sites.instance)
+            .filter_map(|(i, &at)| {
+                Some((
+                    sites.key(i.pid, at)?,
+                    i.name.clone().filter(|n| !n.is_empty())?,
+                ))
+            })
             .collect();
         let mut folders = Box::<Folders>::default();
         folders.walk(&model, &model.features.layer_folders, &[]);
-        let mut placement_hew: BTreeMap<u32, PlacementHew> = BTreeMap::new();
+        let mut placement_hew: BTreeMap<u64, PlacementHew> = BTreeMap::new();
         if hew.written_by_hew {
             for (ri, run) in model.geometry.iter().enumerate() {
                 for (pi, p) in run.placed.iter().enumerate() {
@@ -264,8 +408,11 @@ impl ConvertJob {
                         }
                         _ => None,
                     };
+                    let Some(key) = sites.key(p.pid, Some((ri, pi))) else {
+                        continue;
+                    };
                     placement_hew.insert(
-                        p.pid,
+                        key,
                         PlacementHew {
                             unnamed: extras::entry(d, "unnamed") == Some(&Value::Bool(true)),
                             tags,
@@ -280,17 +427,25 @@ impl ConvertJob {
             mats,
             scene_hidden,
             def_variants: BTreeMap::new(),
-            degraded_variants: BTreeMap::new(),
+            def_references: BTreeMap::new(),
+            tree: Rc::new(Vec::new()),
+            tree_links: Vec::new(),
             placed_slot: 0,
             explicit_paint: model
                 .geometry
                 .iter()
-                .flat_map(|r| r.placed.iter())
-                .filter(|p| p.pid != 0)
-                .map(|p| (p.pid, p.material))
+                .enumerate()
+                .flat_map(|(ri, r)| {
+                    r.placed
+                        .iter()
+                        .enumerate()
+                        .map(move |(pi, p)| ((ri, pi), p))
+                })
+                .filter_map(|(at, p)| Some((sites.key(p.pid, Some(at))?, p.material)))
                 .collect(),
             frame_slot: 0,
             run_paint: BTreeMap::new(),
+            inherited: Inherited::default(),
             image_defs: BTreeMap::new(),
             def_sketch_frames: Vec::new(),
             hidden_lines_left: BTreeSet::new(),
@@ -307,6 +462,7 @@ impl ConvertJob {
             folders,
             names,
             placement_hew,
+            sites,
             next_key: SYNTHETIC_KEYS,
             sketches: Vec::new(),
             run_variants: BTreeMap::new(),
@@ -318,6 +474,7 @@ impl ConvertJob {
             depth_warned: false,
             provenance: Provenance::default(),
             root_drawing_left: false,
+            faces_lost: false,
             claims: None,
         };
 
@@ -327,7 +484,7 @@ impl ConvertJob {
         // have no names — they fall back to their def's name), its persistent
         // id (the importer key; see the module docs) and its lock (the composed
         // tree does not carry it).
-        let top_level: Vec<(Option<String>, u32, bool)> = model
+        let top_level: Vec<(Option<String>, Pl, bool)> = model
             .instances
             .iter()
             .filter(|i| {
@@ -336,17 +493,21 @@ impl ConvertJob {
                     .iter()
                     .any(|r| r.start <= i.offset && i.offset < r.end)
             })
-            .map(|i| {
+            .zip(&cv.sites.top)
+            .map(|(i, &at)| {
                 (
                     i.name.clone().filter(|n| !n.is_empty()),
-                    i.pid,
+                    Pl { pid: i.pid, at },
                     i.locked.unwrap_or(false),
                 )
             })
             .collect();
-        let tree = shape.scene(&model);
+        let tree = Rc::new(shape.scene(&model));
         debug_assert_eq!(tree.len(), top_level.len());
+        cv.inherited = cv.scan_inherited(&tree);
         cv.run_paint = cv.scan_run_paint(&tree);
+        cv.tree = Rc::clone(&tree);
+        cv.scan_def_references();
         let loose: Vec<usize> = (0..model.geometry.len())
         .filter(|&ri| !matches!(model.geometry[ri].def_index, Some(di) if def_indexes.contains(&di)))
         .collect();
@@ -458,8 +619,8 @@ impl ConvertJob {
         while done < items && self.next_top < self.top_level.len() {
             let i = self.next_top;
             self.next_top += 1;
-            let (own_name, pid, locked) = self.top_level[i].clone();
-            if let Some(n) = self.cv.convert_node(&self.tree[i], own_name, pid, locked) {
+            let (own_name, pl, locked) = self.top_level[i].clone();
+            if let Some(n) = self.cv.convert_node(&self.tree[i], own_name, pl, locked) {
                 self.roots.push(n);
             }
             done += 1;
@@ -676,14 +837,21 @@ impl ConvertJob {
                     s.hidden_entities
                         .iter()
                         .flat_map(|&k| {
-                            let k = k as u64;
-                            std::iter::once(k).chain(
-                                cv.drawing_group_aliases
-                                    .get(&k)
-                                    .into_iter()
-                                    .flatten()
-                                    .copied(),
-                            )
+                            // A pid several placements carry names each of
+                            // them (their keys are not the pid).
+                            let keys: Vec<u64> = match cv.sites.keys_of_pid.get(&k) {
+                                Some(many) => many.clone(),
+                                None => vec![k as u64],
+                            };
+                            keys.into_iter().flat_map(|k| {
+                                std::iter::once(k).chain(
+                                    cv.drawing_group_aliases
+                                        .get(&k)
+                                        .into_iter()
+                                        .flatten()
+                                        .copied(),
+                                )
+                            })
                         })
                         .collect()
                 }),
@@ -794,6 +962,10 @@ impl ConvertJob {
         // what the reading above took of it.
         let drawing_taken = !cv.root_drawing_left;
         cv.provenance.root_content = crate::has_root_content(model, drawing_taken);
+        // A face lost anywhere makes the file not the document's own: the
+        // open says so and a save back builds nothing on it.
+        cv.provenance.incomplete = cv.faces_lost;
+        cv.provenance.root_content |= cv.faces_lost;
         if !drawing_taken {
             cv.provenance.drawing_sketches = None;
         }
@@ -951,6 +1123,8 @@ struct Converter {
     /// Per definition run, how its placements' textured paints compare
     /// (see [`RunPaint`]); a run with no textured paint is absent.
     run_paint: BTreeMap<usize, RunPaint>,
+    /// Which runs read Hew's nominal texture positions.
+    inherited: Inherited,
     /// The textured paint whose tile size frames the unpainted faces of the
     /// definition being built (0 = none): SketchUp draws a face that
     /// inherits a textured paint in its default frame at that size.
@@ -961,16 +1135,24 @@ struct Converter {
     /// it is not its own paint.
     placed_slot: u16,
     /// Each nested placement's own explicit paint (its drawbase matref, 0
-    /// = none), by persistent id: the composed node carries only the
+    /// = none), by node key: the composed node carries only the
     /// effective paint, which cannot tell a placement painted the same as
     /// its parent from one that inherits.
-    explicit_paint: BTreeMap<u32, u16>,
-    /// Variants whose nested children were DROPPED because the first
-    /// placement's world matrix was singular (uninvertible — the def-local
-    /// rebase is impossible from that placement). A later placement with an
-    /// invertible matrix upgrades the cached recipe in place, so one
-    /// zero-scaled placement can't permanently strip a shared definition.
-    degraded_variants: BTreeMap<(usize, u16), usize>,
+    explicit_paint: BTreeMap<u64, u16>,
+    /// Per variant with a placement too small or too flat to rebase its
+    /// nested placements well, its best-conditioned placement when that
+    /// one is clearly better (see [`Converter::scan_def_references`]), as
+    /// the node's position in a walk of `tree` (an index into
+    /// `tree_links`). The recipe is built through it whichever placement
+    /// comes first.
+    def_references: BTreeMap<(usize, u16), u32>,
+    /// The composed scene tree the job converts, shared with it.
+    tree: Rc<Vec<skpwright::Node>>,
+    /// Each node of `tree` in the walk `def_references` numbers: its
+    /// parent's number (`u32::MAX` at the top) and its index among the
+    /// parent's children (or the top level). Empty when no definition has
+    /// a reference placement.
+    tree_links: Vec<(u32, u32)>,
     /// Image definition (by map index) -> its recipe in `defs`, built on
     /// first use (`None` when it holds no face to show the picture on).
     image_defs: BTreeMap<u32, Option<usize>>,
@@ -1007,10 +1189,12 @@ struct Converter {
     hew: Box<HewModel>,
     /// The layer folders of a 2026 file, as tag paths.
     folders: Box<Folders>,
-    /// Every placement's own name, by persistent id.
-    names: BTreeMap<u32, String>,
-    /// What a Hew-written file says about each placement, by pid.
-    placement_hew: BTreeMap<u32, PlacementHew>,
+    /// Every placement's own name, by node key.
+    names: BTreeMap<u64, String>,
+    /// What a Hew-written file says about each placement, by node key.
+    placement_hew: BTreeMap<u64, PlacementHew>,
+    /// How the file's placements are addressed.
+    sites: Sites,
     next_key: u64,
     /// Sketches a Hew-written file's loose geometry was drawn as.
     sketches: Vec<ImportSketch>,
@@ -1026,6 +1210,9 @@ struct Converter {
     /// is drawn sketches, is not in the sketches read from it
     /// ([`Converter::run_sketches`]).
     root_drawing_left: bool,
+    /// A face of some drawing run, at any level, that no sketch of the run
+    /// can form ([`Converter::run_sketches`]): the file is read in part.
+    faces_lost: bool,
     /// The claims of the run last read, under its bake, for the pieces
     /// still to come from it (see [`RunClaims`]).
     claims: Option<RunClaims>,
@@ -1036,7 +1223,7 @@ struct Converter {
     /// Placement ids of groups already built holding drawing: a placement
     /// inside a definition several placed groups share keeps one id for all
     /// of them, and a sketch finds its group by key.
-    drawing_group_pids: BTreeSet<u32>,
+    drawing_group_pids: BTreeSet<u64>,
     /// A drawing group's placement id -> the synthetic keys later copies of
     /// it were given, so a scene naming the placement hides them too.
     drawing_group_aliases: BTreeMap<u64, Vec<u64>>,
@@ -1049,7 +1236,7 @@ struct Converter {
 struct Kid<'n> {
     node: &'n skpwright::Node,
     name: Option<String>,
-    pid: u32,
+    pl: Pl,
     locked: bool,
 }
 
@@ -1062,7 +1249,7 @@ enum Pending<'n> {
         tags: Vec<Vec<String>>,
         hidden: bool,
         locked: bool,
-        pid: u32,
+        pl: Pl,
         bake: Transform,
     },
     Container {
@@ -1071,8 +1258,20 @@ enum Pending<'n> {
         tags: Vec<Vec<String>>,
         hidden: bool,
         locked: bool,
-        pid: u32,
+        pl: Pl,
     },
+}
+
+/// Where a Hew file's nominal texture positions apply (see
+/// [`Converter::scan_inherited`]).
+#[derive(Default)]
+struct Inherited {
+    /// Runs whose faces with no material of its own read as Hew wrote
+    /// them: a position in the nominal tile size, or no frame at all.
+    runs: BTreeSet<usize>,
+    /// Per run in the scene, whether it or a run nested under it holds a
+    /// nominal position (which keeps its definition shared).
+    subtree: BTreeMap<usize, bool>,
 }
 
 /// How the textured paints of one definition run's placements compare.
@@ -1104,13 +1303,30 @@ impl Converter {
     fn children_with_pids<'n>(
         &self,
         node: &'n skpwright::Node,
-    ) -> impl Iterator<Item = (&'n skpwright::Node, u32)> + use<'_, 'n> {
-        let pids = node
-            .run
+    ) -> impl Iterator<Item = (&'n skpwright::Node, Pl)> + use<'_, 'n> {
+        let list = node.run;
+        let pids = list
             .map(|ri| self.model.geometry[ri].placed.as_slice())
             .unwrap_or(&[]);
         debug_assert!(node.children.is_empty() || node.children.len() == pids.len());
-        node.children.iter().zip(pids.iter().map(|p| p.pid))
+        node.children
+            .iter()
+            .zip(pids.iter())
+            .enumerate()
+            .map(move |(pi, (c, p))| {
+                (
+                    c,
+                    Pl {
+                        pid: p.pid,
+                        at: list.map(|ri| (ri, pi)),
+                    },
+                )
+            })
+    }
+
+    /// The node key of a placement ([`Sites::key`]).
+    fn key(&self, pl: Pl) -> Option<u64> {
+        self.sites.key(pl.pid, pl.at)
     }
 
     /// `node`'s children with each one's own name, persistent id and lock:
@@ -1129,10 +1345,10 @@ impl Converter {
             .unwrap_or_default();
         self.children_with_pids(node)
             .enumerate()
-            .map(|(i, (c, pid))| Kid {
+            .map(|(i, (c, pl))| Kid {
                 node: c,
-                name: self.names.get(&pid).cloned(),
-                pid,
+                name: self.key(pl).and_then(|k| self.names.get(&k)).cloned(),
+                pl,
                 locked: locks.get(i).copied().unwrap_or(false),
             })
             .collect()
@@ -1142,7 +1358,7 @@ impl Converter {
     fn convert_children(&mut self, node: &skpwright::Node) -> Vec<ImportNode> {
         let kids = self.kids_of(node);
         kids.into_iter()
-            .filter_map(|k| self.convert_node(k.node, k.name, k.pid, k.locked))
+            .filter_map(|k| self.convert_node(k.node, k.name, k.pl, k.locked))
             .collect()
     }
 
@@ -1189,11 +1405,11 @@ impl Converter {
         &mut self,
         node: &skpwright::Node,
         own_name: Option<String>,
-        pid: u32,
+        pl: Pl,
         locked: bool,
     ) -> Option<ImportNode> {
         let mut stack: Vec<Frame<'_>> = Vec::new();
-        let mut step = self.enter(node, own_name, pid, locked);
+        let mut step = self.enter(node, own_name, pl, locked);
         loop {
             let finished = match step {
                 Step::Open(frame) => {
@@ -1209,7 +1425,7 @@ impl Converter {
                 top.done.push(n);
             }
             step = match top.kids.next() {
-                Some(k) => self.enter(k.node, k.name, k.pid, k.locked),
+                Some(k) => self.enter(k.node, k.name, k.pl, k.locked),
                 None => {
                     let frame = stack.pop().expect("a frame");
                     Step::Done(self.close(frame.pending, frame.done))
@@ -1225,7 +1441,7 @@ impl Converter {
         &mut self,
         node: &'n skpwright::Node,
         own_name: Option<String>,
-        pid: u32,
+        pl: Pl,
         locked: bool,
     ) -> Step<'n> {
         // NOTHING visibility-related is dropped: a hidden INSTANCE
@@ -1241,7 +1457,7 @@ impl Converter {
         // held one would save as a file that cannot be opened. Everything
         // below composes from it, so the whole subtree goes.
         if !transform_is_finite(&pose) {
-            self.unplaceable_placements.insert((node.run, pid));
+            self.unplaceable_placements.insert((node.run, pl.pid));
             return Step::Done(None);
         }
         let mut tags = self.layer_tags(node.layer);
@@ -1249,7 +1465,11 @@ impl Converter {
         // definition's name is SketchUp's own then) and when it had more
         // tags than the one layer holds.
         let mut own_name = own_name;
-        if let Some(h) = self.placement_hew.get(&pid).cloned() {
+        if let Some(h) = self
+            .key(pl)
+            .and_then(|k| self.placement_hew.get(&k))
+            .cloned()
+        {
             if h.unnamed {
                 own_name = Some(String::new());
             }
@@ -1285,7 +1505,7 @@ impl Converter {
                         tags,
                         hidden,
                         locked,
-                        pid,
+                        pl,
                         bake,
                     },
                 })
@@ -1306,21 +1526,21 @@ impl Converter {
                 let own = if self.is_split(ri) {
                     0
                 } else {
-                    self.own_placement_slot(node, pid)
+                    self.own_placement_slot(node, pl)
                 };
                 let material = (own != 0)
                     .then(|| self.mats.dense(own))
                     .filter(|&m| m != kernel::NO_MATERIAL);
                 self.defs[def].locked |= locked;
                 self.copy_locks.entry(def).or_default()[usize::from(locked)] = true;
-                self.origin(pid, |pid| Origin::Instance { pid });
+                self.origin(pl, |pid| Origin::Instance { pid });
                 Step::Done(Some(ImportNode::Instance {
                     def,
                     pose,
                     name: own_name.filter(|n| !n.is_empty()),
                     tags,
                     hidden,
-                    key: key_of(pid),
+                    key: self.key(pl),
                     material,
                 }))
             }
@@ -1335,7 +1555,7 @@ impl Converter {
                     tags,
                     hidden,
                     locked,
-                    pid,
+                    pl,
                 },
             }),
         }
@@ -1352,10 +1572,10 @@ impl Converter {
                 tags,
                 hidden,
                 locked,
-                pid,
+                pl,
                 bake,
             } => self.group_node(
-                run_idx, node, name, tags, hidden, locked, pid, bake, children,
+                run_idx, node, name, tags, hidden, locked, pl, bake, children,
             ),
             // A pure container with no geometry run of its own: a world
             // group wrapping its converted children (world poses).
@@ -1365,7 +1585,7 @@ impl Converter {
                 tags,
                 hidden,
                 locked,
-                pid,
+                pl,
             } => {
                 if children.is_empty() {
                     return None;
@@ -1373,13 +1593,13 @@ impl Converter {
                 let name = own_name
                     .or_else(|| node.definition.clone())
                     .unwrap_or_default();
-                self.origin(pid, |pid| Origin::Group { pid });
+                self.origin(pl, |pid| Origin::Group { pid });
                 Some(ImportNode::Group {
                     name,
                     children,
                     tags,
                     hidden,
-                    key: key_of(pid),
+                    key: self.key(pl),
                     locked,
                 })
             }
@@ -1407,7 +1627,7 @@ impl Converter {
         tags: Vec<Vec<String>>,
         hidden: bool,
         locked: bool,
-        pid: u32,
+        pl: Pl,
         bake: Transform,
         mut children: Vec<ImportNode>,
     ) -> Option<ImportNode> {
@@ -1417,21 +1637,24 @@ impl Converter {
         // The group's own drawing: edges bounding no face, as sketches the
         // group holds (by its key; a placement without an id leaves them
         // free drawing).
-        let mut sketches = self.run_drawing(run_idx, &bake, key_of(pid));
+        let pid = pl.pid;
+        let own_id = self.key(pl);
+        let mut sketches = self.run_drawing(run_idx, &bake, own_id);
         // The key this group goes by: its placement id, except for a copy
         // of a group of drawing already built. The groups of a definition
         // placed more than once share their placement ids, so by that id
         // every copy's lines would land in the first copy (and show or hide
         // with its scene); a later copy takes a key of its own, which the
         // scenes naming the placement are told of.
-        let mut gkey = key_of(pid);
+        let mut gkey = own_id;
         if !sketches.is_empty()
             && let Some(p) = gkey
-            && !self.drawing_group_pids.insert(pid)
+            && !self.drawing_group_pids.insert(p)
         {
             let k = self.synthetic_key();
             self.drawing_group_aliases.entry(p).or_default().push(k);
             self.provenance.nodes.push((k, Origin::Group { pid }));
+            self.site_of_key(k, pl);
             for s in &mut sketches {
                 s.group = Some(k);
             }
@@ -1440,13 +1663,14 @@ impl Converter {
         // Alone, the group's geometry stands for the group and takes its
         // key; beside children it is geometry of its own.
         let own_key = if children.is_empty() {
-            self.origin(pid, |pid| Origin::GroupGeometry { pid });
-            key_of(pid)
+            self.origin(pl, |pid| Origin::GroupGeometry { pid });
+            own_id
         } else {
             let k = self.synthetic_key();
             self.provenance
                 .nodes
                 .push((k, Origin::GroupOwnGeometry { pid }));
+            self.site_of_key(k, pl);
             Some(k)
         };
         // A Hew-written group whose list is drawn sketches: its faces are
@@ -1488,6 +1712,7 @@ impl Converter {
             self.provenance
                 .nodes
                 .push((k, Origin::GroupOwnGeometry { pid }));
+            self.site_of_key(k, pl);
             for m in &mut own_meshes {
                 m.extra.key = Some(k);
             }
@@ -1496,13 +1721,19 @@ impl Converter {
         let mut all_children: Vec<ImportNode> =
             own_meshes.into_iter().map(ImportNode::Mesh).collect();
         all_children.extend(children);
-        if all_children.is_empty() && sketches.is_empty() {
+        // A group with no members is a foreign file's nothing to show, but
+        // one Hew built and wrote is the user's own group, kept as it was
+        // saved (a file's own records a save back carried stay foreign).
+        if all_children.is_empty()
+            && sketches.is_empty()
+            && !(self.hew.written_by_hew && !self.carried_as_files_own(run_idx))
+        {
             return None;
         }
         // A group of lines alone is a group with no members holding its
         // drawing.
         self.offer_sketches(sketches);
-        self.origin(pid, |pid| Origin::Group { pid });
+        self.origin(pl, |pid| Origin::Group { pid });
         Some(ImportNode::Group {
             name,
             children: all_children,
@@ -1610,30 +1841,128 @@ impl Converter {
             }
             free.push(([p, q], e.curve, e.layer));
         }
-        let mut out: Vec<ImportSketch> = Vec::new();
         // In a file that records imported marks, edges read this way are a
         // list Hew carried as the file's own: still the file's drawing.
         let imported = self.carried_as_files_own(run_idx);
-        // Each sketch's layer, parallel to `out`: a sketch holds one
-        // layer's edges, so the layer can be its tag.
-        let mut layers: Vec<u16> = Vec::new();
-        let mut chains: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
-        let mut placed = vec![false; free.len()];
-        let new_sketch =
-            |out: &mut Vec<ImportSketch>, layers: &mut Vec<u16>, plane: Plane, layer: u16, tags| {
-                out.push(ImportSketch {
-                    plane,
-                    def: None,
-                    group,
-                    segments: Vec::new(),
-                    curves: Vec::new(),
-                    filled: Vec::new(),
-                    tags,
-                    imported,
-                });
-                layers.push(layer);
-                out.len() - 1
+
+        // Which sketch each edge goes to, and each sketch's plane, are
+        // decided over the edges in a canonical order (each edge's ends
+        // sorted, then the edges sorted by their ends), so the same edges
+        // listed in any order, either way round, open as the same
+        // sketches: an unchanged save that lists them otherwise reopens
+        // as it was.
+        let ends = |i: usize| -> [Point3; 2] {
+            let [p, q] = free[i].0;
+            if cmp_points(p, q).is_le() {
+                [p, q]
+            } else {
+                [q, p]
+            }
+        };
+        let mut order: Vec<usize> = (0..free.len()).collect();
+        order.sort_by(|&i, &j| {
+            let ([a, b], [c, d]) = (ends(i), ends(j));
+            cmp_points(a, c)
+                .then(cmp_points(b, d))
+                .then(free[i].2.cmp(&free[j].2))
+                .then(free[i].1.cmp(&free[j].1))
+        });
+        let mut rank = vec![0; free.len()];
+        for (r, &i) in order.iter().enumerate() {
+            rank[i] = r;
+        }
+        // Each sketch's plane and layer (a sketch holds one layer's edges,
+        // so the layer can be its tag), in the order decided.
+        let mut planes: Vec<(Plane, u16)> = Vec::new();
+        // Each edge's sketch, `None` for one left out.
+        let mut home: Vec<Option<usize>> = vec![None; free.len()];
+        // The curves that went whole onto a plane, with their sketch.
+        let mut whole: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut index = SketchPlaneIndex::default();
+        let new_sketch = |planes: &mut Vec<(Plane, u16)>,
+                          index: &mut SketchPlaneIndex,
+                          plane: Plane,
+                          layer: u16| {
+            index.insert(planes.len(), &plane, layer);
+            planes.push((plane, layer));
+            planes.len() - 1
+        };
+        // Curves first, whole: one plane through all of a curve's ends.
+        let mut by_curve: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (i, (_, c, _)) in free.iter().enumerate() {
+            if let Some(c) = c {
+                by_curve.entry(*c).or_default().push(i);
+            }
+        }
+        let mut curves: Vec<(u32, Vec<usize>)> = by_curve
+            .iter()
+            .map(|(&c, members)| {
+                let mut m = members.clone();
+                m.sort_by_key(|&i| rank[i]);
+                (c, m)
+            })
+            .collect();
+        curves.sort_by_key(|(_, m)| rank[m[0]]);
+        for (c, members) in &curves {
+            let pts: Vec<Point3> = members.iter().flat_map(|&i| ends(i)).collect();
+            let Some(plane) = fit_plane(&pts).filter(|pl| pts.iter().all(|&p| on_plane(pl, p)))
+            else {
+                // Not one plane's curve (a welded 3D polyline): its edges
+                // go one by one, as plain lines.
+                continue;
             };
+            // The layer of its first edge in the canonical order.
+            let layer = free[members[0]].2;
+            let si = index
+                .find(&planes, layer, &pts)
+                .unwrap_or_else(|| new_sketch(&mut planes, &mut index, plane, layer));
+            for &i in members {
+                home[i] = Some(si);
+            }
+            whole.insert(*c, si);
+        }
+        for &i in &order {
+            if home[i].is_some() || free[i].1.is_some_and(|c| whole.contains_key(&c)) {
+                continue;
+            }
+            let ([p, q], layer) = (ends(i), free[i].2);
+            home[i] = match index.find(&planes, layer, &[p, q]) {
+                Some(si) => Some(si),
+                None => plane_through(p, q)
+                    .map(|plane| new_sketch(&mut planes, &mut index, plane, layer)),
+            };
+        }
+
+        // The sketches come out in the order the file's listing makes
+        // them: those of whole curves by curve, then the rest by their
+        // first edge in the file; their segments in the file's order.
+        let mut born: Vec<(u8, usize)> = vec![(2, 0); planes.len()];
+        for (&c, &si) in &whole {
+            born[si] = born[si].min((0, c as usize));
+        }
+        for (i, h) in home.iter().enumerate() {
+            if let Some(si) = *h {
+                born[si] = born[si].min((1, i));
+            }
+        }
+        let mut by_birth: Vec<usize> = (0..planes.len()).collect();
+        by_birth.sort_by_key(|&si| born[si]);
+        let mut pos = vec![0; planes.len()];
+        let mut out: Vec<ImportSketch> = Vec::with_capacity(planes.len());
+        for (k, &si) in by_birth.iter().enumerate() {
+            pos[si] = k;
+            let (plane, layer) = planes[si];
+            out.push(ImportSketch {
+                plane,
+                def: None,
+                group,
+                segments: Vec::new(),
+                curves: Vec::new(),
+                filled: Vec::new(),
+                tags: self.layer_tags(layer),
+                imported,
+            });
+        }
         // A segment set onto its sketch's plane; `None` when that leaves
         // nothing of it.
         let add = |out: &mut Vec<ImportSketch>, si: usize, p: Point3, q: Point3| {
@@ -1644,55 +1973,23 @@ impl Converter {
             out[si].segments.push([p, q]);
             Some(out[si].segments.len() - 1)
         };
-        // Curves first, whole: one plane through all of a curve's ends.
-        let mut by_curve: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-        for (i, (_, c, _)) in free.iter().enumerate() {
-            if let Some(c) = c {
-                by_curve.entry(*c).or_default().push(i);
-            }
-        }
-        for (c, members) in by_curve {
-            let pts: Vec<Point3> = members.iter().flat_map(|&i| free[i].0).collect();
-            let Some(plane) = fit_plane(&pts).filter(|pl| pts.iter().all(|&p| on_plane(pl, p)))
-            else {
-                // Not one plane's curve (a welded 3D polyline): its edges
-                // go one by one, as plain lines.
-                continue;
-            };
-            let layer = free[members[0]].2;
-            let si = out
-                .iter()
-                .zip(&layers)
-                .position(|(s, &l)| l == layer && pts.iter().all(|&p| on_plane(&s.plane, p)))
-                .unwrap_or_else(|| {
-                    new_sketch(&mut out, &mut layers, plane, layer, self.layer_tags(layer))
-                });
-            for &i in &members {
+        let mut chains: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+        for (&c, &si) in &whole {
+            let si = pos[si];
+            for &i in &by_curve[&c] {
                 let [p, q] = free[i].0;
                 if let Some(seg) = add(&mut out, si, p, q) {
                     chains.entry((si, c)).or_default().push(seg);
                 }
-                placed[i] = true;
             }
         }
-        for (i, ([p, q], _, layer)) in free.iter().enumerate() {
-            if placed[i] {
+        for (i, h) in home.iter().enumerate() {
+            let Some(si) = *h else { continue };
+            if free[i].1.is_some_and(|c| whole.contains_key(&c)) {
                 continue;
             }
-            let (p, q, layer) = (*p, *q, *layer);
-            let si =
-                match out.iter().zip(&layers).position(|(s, &l)| {
-                    l == layer && on_plane(&s.plane, p) && on_plane(&s.plane, q)
-                }) {
-                    Some(si) => si,
-                    None => {
-                        let Some(plane) = plane_through(p, q) else {
-                            continue;
-                        };
-                        new_sketch(&mut out, &mut layers, plane, layer, self.layer_tags(layer))
-                    }
-                };
-            add(&mut out, si, p, q);
+            let [p, q] = free[i].0;
+            add(&mut out, pos[si], p, q);
         }
         let scale = uniform_scale(bake);
         for ((si, c), members) in chains {
@@ -1742,12 +2039,17 @@ impl Converter {
         }
     }
 
-    /// A placement's own paint: its own matref where a nested placement
-    /// has one (even when it equals the enclosing placement's), none where
-    /// it has none; otherwise as [`Converter::own_slot`].
-    fn own_placement_slot(&self, node: &skpwright::Node, pid: u32) -> u16 {
-        match self.explicit_paint.get(&pid) {
-            Some(&0) => 0,
+    /// A placement's paint as the instance's material: its own matref
+    /// where a nested placement has one (even when it equals the enclosing
+    /// placement's); where it has none, the paint a painted group above it
+    /// hands down (SketchUp draws the nearest painted container's paint on
+    /// what has none of its own), unless that is only what the enclosing
+    /// component placement passes down; otherwise as
+    /// [`Converter::own_slot`]. The matref itself is not changed: the
+    /// inherited paint is not recorded as the placement's explicit paint.
+    fn own_placement_slot(&self, node: &skpwright::Node, pl: Pl) -> u16 {
+        match self.key(pl).and_then(|k| self.explicit_paint.get(&k)) {
+            Some(&0) => self.own_slot(node.material),
             Some(_) => node.material,
             None => self.own_slot(node.material),
         }
@@ -1767,6 +2069,75 @@ impl Converter {
         self.placed_slot = outer;
         self.frame_slot = outer_frame;
         out
+    }
+
+    /// Whether a run Hew built holds a texture position on a face with no
+    /// material of its own: its frames are then in the nominal tile size
+    /// ([`crate::NOMINAL_TILE_IN`]), so no paint's size splits it.
+    fn has_inherited_positions(&self, run_idx: usize) -> bool {
+        self.hew.written_by_hew
+            && self.run_built(run_idx)
+            && self.model.geometry[run_idx]
+                .mesh
+                .faces
+                .iter()
+                .any(|f| f.texture.is_some() && f.front_material.is_none_or(|s| s == 0))
+    }
+
+    /// Which runs read their unpainted faces as Hew wrote them, and which
+    /// runs' subtrees hold a nominal position. A placement whose subtree
+    /// holds one (a Hew-built definition's geometry is a run placed inside
+    /// the definition's own, one run per Object) keeps its definition
+    /// shared under paints of any tile size, so every Hew-built run under
+    /// it reads alike: a face with no material of its own takes its
+    /// position in the nominal size, and one without a position has no
+    /// frame (Hew's default under each paint). Decided per run, not per
+    /// Object, so a frameless Object beside a framed one never gets one
+    /// paint's SketchUp default baked into the shared faces.
+    ///
+    /// Each run's faces are scanned once, and each run's subtree is walked
+    /// once (every placement of a run has the same children).
+    fn scan_inherited(&self, tree: &[skpwright::Node]) -> Inherited {
+        fn holds(n: &skpwright::Node, own: &[bool], memo: &mut BTreeMap<usize, bool>) -> bool {
+            if let Some(ri) = n.run
+                && let Some(&h) = memo.get(&ri)
+            {
+                return h;
+            }
+            let mut h = n.run.is_some_and(|ri| own[ri]);
+            for c in &n.children {
+                h |= holds(c, own, memo);
+            }
+            if let Some(ri) = n.run {
+                memo.insert(ri, h);
+            }
+            h
+        }
+        let own: Vec<bool> = (0..self.model.geometry.len())
+            .map(|ri| self.has_inherited_positions(ri))
+            .collect();
+        let mut subtree = BTreeMap::new();
+        for n in tree {
+            holds(n, &own, &mut subtree);
+        }
+        let mut runs: BTreeSet<usize> = (0..own.len()).filter(|&ri| own[ri]).collect();
+        let mut seen = BTreeSet::new();
+        let mut stack: Vec<&skpwright::Node> = tree
+            .iter()
+            .filter(|n| n.run.is_some_and(|ri| subtree.get(&ri) == Some(&true)))
+            .collect();
+        while let Some(n) = stack.pop() {
+            if let Some(ri) = n.run {
+                if !seen.insert(ri) {
+                    continue;
+                }
+                if self.hew.written_by_hew && self.run_built(ri) {
+                    runs.insert(ri);
+                }
+            }
+            stack.extend(n.children.iter());
+        }
+        Inherited { runs, subtree }
     }
 
     /// Whether a run's placements carry textured paints of different tile
@@ -1792,7 +2163,9 @@ impl Converter {
                     None => {
                         out.insert(ri, RunPaint::One(n.material, size));
                     }
-                    Some(&RunPaint::One(_, first)) if first != size => {
+                    Some(&RunPaint::One(_, first))
+                        if first != size && self.inherited.subtree.get(&ri) != Some(&true) =>
+                    {
                         out.insert(ri, RunPaint::Split);
                     }
                     _ => {}
@@ -1801,6 +2174,78 @@ impl Converter {
             stack.extend(n.children.iter());
         }
         out
+    }
+
+    /// For each definition variant (the key of `def_variants`) with a
+    /// placement below [`WELL_CONDITIONED`], its best-conditioned
+    /// placement, the first listed among equals, when that one is better
+    /// than the worst by more than [`CONDITIONING_MARGIN`]. Every placement
+    /// of a definition holds the same children; only their composed poses
+    /// and paints differ. A placement is kept as its position in the walk,
+    /// never as a copy: nested definitions would copy one subtree per level.
+    fn scan_def_references(&mut self) {
+        let tree = Rc::clone(&self.tree);
+        let mut links: Vec<(u32, u32)> = Vec::new();
+        let mut seen: BTreeMap<(usize, u16), (f64, f64, u32)> = BTreeMap::new();
+        let mut stack: Vec<(&skpwright::Node, u32, u32)> = tree
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, n)| (n, u32::MAX, i as u32))
+            .collect();
+        while let Some((n, parent, index)) = stack.pop() {
+            let id = links.len() as u32;
+            links.push((parent, index));
+            stack.extend(
+                n.children
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(i, c)| (c, id, i as u32)),
+            );
+            let Some(ri) = n.run else { continue };
+            if matches!(n.is_group, Some(true)) {
+                continue;
+            }
+            let slot = if self.is_split(ri) { n.material } else { 0 };
+            let c = conditioning(&pose_of(&n.world));
+            let e = seen.entry((ri, slot)).or_insert((c, c, id));
+            e.0 = e.0.min(c);
+            if c > e.1 {
+                e.1 = c;
+                e.2 = id;
+            }
+        }
+        self.def_references = seen
+            .into_iter()
+            .filter(|(_, (worst, best, _))| {
+                *worst < WELL_CONDITIONED && *best > CONDITIONING_MARGIN * worst
+            })
+            .map(|(k, (_, _, id))| (k, id))
+            .collect();
+        if !self.def_references.is_empty() {
+            self.tree_links = links;
+        }
+    }
+
+    /// The node of `tree` numbered `id` in [`Converter::tree_links`].
+    fn reference_node<'t>(
+        tree: &'t [skpwright::Node],
+        links: &[(u32, u32)],
+        id: u32,
+    ) -> &'t skpwright::Node {
+        let mut path = Vec::new();
+        let mut at = id;
+        while at != u32::MAX {
+            let (parent, index) = links[at as usize];
+            path.push(index as usize);
+            at = parent;
+        }
+        let mut n = &tree[path.pop().expect("a node has a top-level ancestor")];
+        while let Some(i) = path.pop() {
+            n = &n.children[i];
+        }
+        n
     }
 
     /// Def index for a run, building the `DefRecipe`
@@ -1821,34 +2266,6 @@ impl Converter {
         };
         let vkey = (run_idx, bake_slot);
         if let Some(&cached) = self.def_variants.get(&vkey) {
-            // A degraded recipe (children dropped — singular first
-            // placement) upgrades from the first placement that CAN rebase.
-            if let Some(&di) = self.degraded_variants.get(&vkey)
-                && !node.children.is_empty()
-                && let Ok(inv) = pose_of(&node.world).inverse()
-            {
-                self.def_frames.push(inv);
-                self.def_sketch_frames.push(Vec::new());
-                let placed = if bake_slot != 0 { 0 } else { node.material };
-                let converted = self.convert_placed_children(node, placed, frame);
-                let mut drawing = self.def_sketch_frames.pop().unwrap_or_default();
-                self.def_frames.pop();
-                let children: Vec<ImportNode> = converted
-                    .into_iter()
-                    .map(|mut n| {
-                        rebase_to_local(&mut n, &inv);
-                        n
-                    })
-                    .collect();
-                if !children.is_empty() {
-                    self.defs[di].children.extend(children);
-                    for s in &mut drawing {
-                        s.def = Some(di);
-                    }
-                    self.sketches.extend(drawing);
-                    self.degraded_variants.remove(&vkey);
-                }
-            }
             return cached;
         }
         self.def_variants.insert(vkey, None);
@@ -1898,11 +2315,24 @@ impl Converter {
             let own = self.free_edge_sketches(run_idx, &Transform::IDENTITY, None);
             self.offer_sketches(own);
         }
-        let mut degraded = false;
         // Child placements rebase to the definition's local frame:
-        // local = world_def⁻¹ ∘ world_child. A singular world pose cannot
-        // be rebased — its children are dropped loudly, never guessed at.
-        match pose_of(&node.world).inverse() {
+        // local = world_def⁻¹ ∘ world_child, a difference of world
+        // coordinates magnified by the inverse of the placement's scale.
+        // So the rebase goes through the best-conditioned placement when
+        // this one is poorly conditioned and a better one exists: through
+        // a tiny placement the shared recipe, and with it every full-size
+        // placement, would carry that rounding. A world pose no placement
+        // can invert cannot be rebased: its children are dropped loudly,
+        // never guessed at.
+        let tree = Rc::clone(&self.tree);
+        let own = conditioning(&pose_of(&node.world));
+        let reference = (own < WELL_CONDITIONED)
+            .then(|| self.def_references.get(&vkey))
+            .flatten()
+            .map(|&id| Self::reference_node(&tree, &self.tree_links, id))
+            .filter(|r| conditioning(&pose_of(&r.world)) > CONDITIONING_MARGIN * own);
+        let node = reference.unwrap_or(node);
+        match frame_inverse(&pose_of(&node.world)) {
             Ok(inv) => {
                 self.def_frames.push(inv);
                 let placed = if bake_slot != 0 { 0 } else { node.material };
@@ -1915,11 +2345,10 @@ impl Converter {
             }
             Err(_) => {
                 if !node.children.is_empty() {
-                    degraded = true;
                     self.warnings.push(format!(
                         "'{}' has a singular placement matrix; its {} nested \
-                         placement(s) were dropped (restored if another \
-                         placement can express them)",
+                         placement(s) were dropped (no placement of it can \
+                         express them)",
                         name.as_deref().unwrap_or("unnamed component"),
                         node.children.len(),
                     ));
@@ -1964,9 +2393,6 @@ impl Converter {
             Some(di)
         };
         self.def_variants.insert(vkey, built);
-        if degraded && let Some(di) = built {
-            self.degraded_variants.insert(vkey, di);
-        }
         self.frame_slot = outer_frame;
         built
     }
@@ -2116,13 +2542,15 @@ impl Converter {
             );
         }
         // Their corners go with them.
-        let (positions, faces, holes) = if unplaceable.is_empty() {
-            (positions, faces, holes)
+        let (positions, faces, holes, unplaced_map) = if unplaceable.is_empty() {
+            (positions, faces, holes, None)
         } else {
             self.face_loss(run_idx, &name)
                 .unplaceable
                 .extend(unplaceable);
-            mesh_heal::compact_unused(&positions, &faces, &holes)
+            let (positions, faces, holes, map) =
+                mesh_heal::compact_unused_mapped(&positions, &faces, &holes);
+            (positions, faces, holes, Some(map))
         };
         let no_uvs: Vec<Vec<[f64; 2]>> = vec![Vec::new(); faces.len()];
 
@@ -2140,13 +2568,18 @@ impl Converter {
         // would turn faces over or merge duplicates Hew kept; a mesh that is
         // not manifold still splits below, faces as they are. A file's own
         // geometry a save back carried is repaired as on any open.
-        let built = self.run_built(run_idx);
-        let (positions, faces, healed_labels, healed_uvs, healed_holes) =
-            if self.hew.written_by_hew && built {
-                heal_mesh_as_written(&positions, &faces, &labels, &no_uvs, &holes, bake)
-            } else {
-                heal_mesh_keeping_faces(&positions, &faces, &labels, &no_uvs, &holes, bake)
-            };
+        let as_written = self.hew.written_by_hew && self.run_built(run_idx);
+        // Where each of the run's vertices went, kept so a claim can be
+        // followed to the edge it names ([`RunClaims::follow`]).
+        let ((positions, faces, healed_labels, healed_uvs, healed_holes), heal_map) = if as_written
+        {
+            heal_mesh_as_written_mapped(&positions, &faces, &labels, &no_uvs, &holes, bake)
+        } else {
+            let (healed, twice, map) =
+                heal_mesh_keeping_faces_mapped(&positions, &faces, &labels, &no_uvs, &holes, bake);
+            self.note_rings_drawn_twice(&name, &twice);
+            (healed, map)
+        };
         if faces.is_empty() {
             // Some faces went in and none came out: said out loud (rule 4).
             if part.is_some() {
@@ -2156,7 +2589,7 @@ impl Converter {
             }
             return Vec::new();
         }
-        let (positions, faces, healed_labels, healed_uvs, healed_holes) = self
+        let (positions, faces, healed_labels, healed_uvs, healed_holes, settled_map) = self
             .settle_overlapping_holes(
                 &name,
                 positions,
@@ -2168,6 +2601,23 @@ impl Converter {
         if faces.is_empty() {
             return Vec::new();
         }
+        let healed_of = |v: u32| -> Option<usize> {
+            let v = v as usize;
+            let v = match &unplaced_map {
+                Some(m) => (*m.get(v)?)?,
+                None => v,
+            };
+            let v = (*heal_map.get(v)?)?;
+            match &settled_map {
+                Some(m) => *m.get(v)?,
+                None => Some(v),
+            }
+        };
+        let claim_edges = self
+            .claims
+            .as_ref()
+            .expect("the run's claims are built above")
+            .follow(healed_of);
 
         let (tags, hidden) = match part {
             Some(p) => (p.tags, p.hidden),
@@ -2181,7 +2631,7 @@ impl Converter {
 
         // Non-manifold runs split into buildable open shells (rule 4: the
         // decomposition is reported, the geometry is never repaired).
-        if let Some(pieces) = mesh_heal::split::split_non_manifold(
+        if let Some(pieces) = mesh_heal::split::split_non_manifold_mapped(
             &positions,
             &faces,
             &healed_labels,
@@ -2202,16 +2652,25 @@ impl Converter {
             // A piece that closes on its own faces outward, as a whole mesh
             // that closes does (the mesh it came from could not tell: the
             // closed-shell test needs it whole) — a cavity a closed piece
-            // encloses keeping its inward faces.
+            // encloses keeping its inward faces. A run Hew built keeps
+            // every face as the file holds it, split or not.
             let claims = self
                 .claims
                 .as_ref()
                 .expect("the run's claims are built above");
             let mut unfitted: Vec<usize> = Vec::new();
             let mut approximated: Vec<usize> = Vec::new();
-            let recipes: Vec<MeshRecipe> = mesh_heal::split::orient_pieces_outward(pieces)
+            let (pieces, origins): (Vec<_>, Vec<_>) = pieces.into_iter().unzip();
+            // Turning a piece over keeps its positions as they are.
+            let pieces = if as_written {
+                pieces
+            } else {
+                mesh_heal::split::orient_pieces_outward(pieces)
+            };
+            let recipes: Vec<MeshRecipe> = pieces
                 .into_iter()
-                .map(|piece| {
+                .zip(origins)
+                .map(|(piece, origins)| {
                     let paints = self.face_paints(
                         run_idx,
                         eff_slot,
@@ -2220,7 +2679,14 @@ impl Converter {
                         &piece.faces,
                         &piece.face_materials,
                     );
-                    let mut extra = claims.narrow(&piece.positions);
+                    let mut extra = claims.narrow(
+                        &claim_edges,
+                        &piece.positions,
+                        &piece.faces,
+                        &piece.face_holes,
+                        Some(&origins),
+                    );
+                    extra.native = Some(as_written);
                     extra.key = key;
                     extra.hidden = hidden;
                     extra.face_back_materials = paints.back;
@@ -2253,7 +2719,8 @@ impl Converter {
             .claims
             .as_ref()
             .expect("the run's claims are built above")
-            .narrow(&positions);
+            .narrow(&claim_edges, &positions, &faces, &healed_holes, None);
+        extra.native = Some(as_written);
         extra.key = key;
         extra.hidden = hidden;
         extra.face_back_materials = paints.back;
@@ -2304,12 +2771,56 @@ impl Converter {
         ));
     }
 
+    /// Report the faces the heal removed as one outline drawn twice
+    /// ([`mesh_heal::holes::join_rings_drawn_twice`]), as a hole drawn
+    /// twice is reported (rule 4: never silent).
+    fn note_rings_drawn_twice(&mut self, name: &str, twice: &mesh_heal::holes::RingsDrawnTwice) {
+        let mesh = if name.is_empty() {
+            "unnamed mesh"
+        } else {
+            name
+        };
+        if !twice.joined.is_empty() {
+            let n = twice.joined.len();
+            self.warnings.push(if n == 1 {
+                format!(
+                    "'{mesh}' had 1 face with one outline drawn twice, a hair apart, as both \
+                     its outer edge and its hole; it covered nothing and was left out, and \
+                     the faces on each side were joined"
+                )
+            } else {
+                format!(
+                    "'{mesh}' had {n} faces with one outline drawn twice, a hair apart, as \
+                     both their outer edge and their hole; they covered nothing and were left \
+                     out, and the faces on each side were joined"
+                )
+            });
+        }
+        if !twice.left_out.is_empty() {
+            let n = twice.left_out.len();
+            self.warnings.push(if n == 1 {
+                format!(
+                    "'{mesh}' had 1 face with one outline drawn twice, a hair apart, as both \
+                     its outer edge and its hole; it was left out, so the shape may be open \
+                     there"
+                )
+            } else {
+                format!(
+                    "'{mesh}' had {n} faces with one outline drawn twice, a hair apart, as \
+                     both their outer edge and their hole; they were left out, so the shape \
+                     may be open there"
+                )
+            });
+        }
+    }
+
     /// Settle the healed faces whose hole loops overlap
     /// ([`mesh_heal::holes::resolve_overlapping_holes`]), which the kernel
     /// would refuse the whole mesh for: a hole drawn twice keeps one copy,
     /// and a face whose holes overlap otherwise is left out. Either is
     /// reported in a warning naming the mesh (rule 4: never silent). The
-    /// arrays come back compacted, unchanged when nothing overlapped.
+    /// arrays come back compacted, unchanged when nothing overlapped, with
+    /// where each vertex went when they were compacted.
     #[allow(clippy::type_complexity)]
     fn settle_overlapping_holes(
         &mut self,
@@ -2325,10 +2836,11 @@ impl Converter {
         Vec<u32>,
         Vec<Vec<[f64; 2]>>,
         Vec<Vec<Vec<usize>>>,
+        Option<VertexMap>,
     ) {
         let out = mesh_heal::holes::resolve_overlapping_holes(&positions, &faces, &mut holes);
         if out.is_empty() {
-            return (positions, faces, labels, uvs, holes);
+            return (positions, faces, labels, uvs, holes, None);
         }
         let mesh = if name.is_empty() {
             "unnamed mesh"
@@ -2379,8 +2891,9 @@ impl Converter {
             .filter(|(i, _)| keep(i))
             .map(|(_, h)| h)
             .collect();
-        let (positions, faces, holes) = mesh_heal::compact_unused(&positions, &faces, &holes);
-        (positions, faces, labels, uvs, holes)
+        let (positions, faces, holes, map) =
+            mesh_heal::compact_unused_mapped(&positions, &faces, &holes);
+        (positions, faces, labels, uvs, holes, Some(map))
     }
 
     /// Each healed face's paint, front and back, and its corner UVs, from
@@ -2399,7 +2912,8 @@ impl Converter {
         labels: &[u32],
     ) -> FacePaints {
         let mesh = &self.model.geometry[run_idx].mesh;
-        let local = bake.inverse().ok();
+        let inherited_run = self.inherited.runs.contains(&run_idx);
+        let local = frame_inverse(bake).ok();
         // Under a mirroring bake a ring's winding turns over with it: the
         // side it winds counter-clockwise about is then the SketchUp face's
         // back.
@@ -2438,9 +2952,19 @@ impl Converter {
             } else {
                 self.frame_slot
             });
+            // A face of a run Hew built with no material of its own holds
+            // its position in the one nominal tile size, whatever paint a
+            // placement lends; a face of such a run without a position had
+            // no frame, and draws by Hew's own default under each paint.
+            let inherited_here = inherited_run && front.is_none();
             let uvs = match local {
+                _ if inherited_here && f.texture.is_none() => Vec::new(),
                 Some(local) if self.mats.is_textured(tex_slot) => {
-                    let size = self.mats.applied_size_in(tex_slot).unwrap_or((1.0, 1.0));
+                    let size = if inherited_here {
+                        crate::NOMINAL_TILE_IN
+                    } else {
+                        self.mats.applied_size_in(tex_slot).unwrap_or((1.0, 1.0))
+                    };
                     match f.uv_xform(side, size) {
                         Some(x) => healed
                             .iter()
@@ -2519,12 +3043,15 @@ impl Converter {
         };
         // A free anchor is in its list's frame; an anchored one resolves
         // through its entity's own placement.
-        let anchor_in = |frame: &Transform, a: &skpwright::Anchor| -> Option<Point3> {
-            match (a.kind, a.entity) {
-                (0 | 1, None) => Some(frame.apply_point(p3(a.point_m))),
-                _ => places.anchor(a),
-            }
-        };
+        // `own` is the geometry list of the record's own definition, which
+        // settles an id that several lists hold (`Placements::locate`).
+        let anchor_in =
+            |frame: &Transform, a: &skpwright::Anchor, own: Option<usize>| -> Option<Point3> {
+                match (a.kind, a.entity) {
+                    (0 | 1, None) => Some(frame.apply_point(p3(a.point_m))),
+                    _ => places.anchor(a, own),
+                }
+            };
         let mut out = Vec::new();
         let mut left = 0usize;
         for (i, d) in m.dimensions.iter().enumerate() {
@@ -2536,8 +3063,9 @@ impl Converter {
                     return None;
                 }
                 let (frame, chain) = frame_of(d.def_index)?;
-                let a = anchor_in(&frame, &d.start)?;
-                let b = anchor_in(&frame, &d.end)?;
+                let own = m.geometry.iter().position(|r| r.def_index == d.def_index);
+                let a = anchor_in(&frame, &d.start, own)?;
+                let b = anchor_in(&frame, &d.end, own)?;
                 let (along, offset, n) = dimension_geometry(
                     &frame,
                     d.variant,
@@ -2583,7 +3111,7 @@ impl Converter {
                 let (frame, chain) = frame_of(t.def_index)?;
                 Some((
                     kernel::Annotation::LeaderText {
-                        anchor: free(anchor_in(&frame, &t.anchor)?),
+                        anchor: free(anchor_in(&frame, &t.anchor, None)?),
                         offset: frame.apply_vector(v3(t.leader_offset)),
                         text: t.content.clone(),
                     },
@@ -2686,7 +3214,13 @@ impl Converter {
                 self.unplaceable_placements.insert((None, im.pid));
                 continue;
             }
-            self.origin(im.pid, |pid| Origin::Image { pid });
+            self.origin(
+                Pl {
+                    pid: im.pid,
+                    at: None,
+                },
+                |pid| Origin::Image { pid },
+            );
             out.push(ImportNode::Instance {
                 def,
                 pose,
@@ -2769,9 +3303,18 @@ impl Converter {
 
     /// Record the origin of a placement's node, by its persistent id (no
     /// origin without one: the legacy byte-scan path).
-    fn origin(&mut self, pid: u32, f: impl FnOnce(u32) -> Origin) {
-        if pid != 0 {
-            self.provenance.nodes.push((u64::from(pid), f(pid)));
+    fn origin(&mut self, pl: Pl, f: impl FnOnce(u32) -> Origin) {
+        if let Some(key) = self.key(pl) {
+            self.provenance.nodes.push((key, f(pl.pid)));
+            self.site_of_key(key, pl);
+        }
+    }
+
+    /// Records where in the file the placement behind node key `key` sits,
+    /// for a save back to find it by list and position.
+    fn site_of_key(&mut self, key: u64, pl: Pl) {
+        if let Some((list, pos)) = pl.at {
+            self.provenance.sites.push((key, list, pos));
         }
     }
 
@@ -2875,12 +3418,14 @@ impl Converter {
     ///
     /// Also says whether the sketches hold the whole run, as far as this
     /// reading checks it: every edge on its sketch's plane, every face
-    /// with an edge in some sketch, and no face paint or texture placement
-    /// and no edge paint or softening, which a sketch cannot carry. Not
-    /// checked: whether each face closed into a region (an edge shared by
-    /// two sketches is recorded for the first only), and the layer,
-    /// hidden and shadow flags and attribute dictionaries of faces and
-    /// edges, which a save back writes afresh.
+    /// with an edge in some sketch, every face one some sketch can form
+    /// (it owns every edge of the face's rings; an edge two sketches share
+    /// goes to every owner its `sketches` entry names), and no face paint
+    /// or texture placement and no edge paint or softening, which a sketch
+    /// cannot carry. A face no sketch can form is lost and marks the file
+    /// read in part. Not checked: the layer, hidden and shadow flags and
+    /// attribute dictionaries of faces and edges, which a save back writes
+    /// afresh.
     fn run_sketches(
         &mut self,
         run_idx: usize,
@@ -2894,6 +3439,8 @@ impl Converter {
             Point3::new(v[0], v[1], v[2])
         };
         const ON: f64 = 1e-7;
+        // How far two chains' circles may differ and still be one curve.
+        const JOIN_TOL: f64 = 1e-6;
         // The sketches the list records as still a foreign file's.
         let still_imported: BTreeSet<usize> = if self.hew.written_by_hew && self.hew.imported_marks
         {
@@ -2927,10 +3474,15 @@ impl Converter {
             .collect();
         // The layers of each sketch's edges, parallel to `out`.
         let mut layers: Vec<BTreeSet<u16>> = vec![BTreeSet::new(); planes.len()];
+        // The sketches with an edge no other sketch owns, and those with
+        // any edge at all.
+        let mut own_edge: Vec<bool> = vec![false; planes.len()];
+        let mut any_edge: Vec<bool> = vec![false; planes.len()];
         // curve index -> (sketch, its segment indices)
         let mut chains: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
-        // Each edge's sketch, by its ends' vertex indices (sorted).
-        let mut edge_sketch: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        // Each edge's sketches, by its ends' vertex indices (sorted): an
+        // edge two sketches share belongs to both.
+        let mut edge_sketch: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
         let mut off = 0usize;
         let mut whole = true;
         let on = |pl: &Plane, p: Point3, q: Point3| {
@@ -2957,25 +3509,63 @@ impl Converter {
             // The sketch the edge names, when the list recorded one per
             // edge (two sketches can share a plane); else the first plane
             // holding both its ends.
-            let named = match self.dicts.hew_entry(Owner::Edge(run_idx, ei), "sketch") {
-                Some(Value::Int(i)) => usize::try_from(*i).ok().filter(|&i| i < planes.len()),
+            // `sketches` names every owner of an edge two sketches share
+            // (entries that are not integers or are out of range are
+            // ignored one by one); without a usable one, `sketch`.
+            let in_range = |v: &Value| match v {
+                Value::Int(i) => usize::try_from(*i).ok().filter(|&i| i < planes.len()),
                 _ => None,
             };
-            let Some(si) = named.or_else(|| planes.iter().position(|pl| on(pl, p, q))) else {
-                off += 1;
-                continue;
-            };
-            // An edge naming a sketch whose plane it has left (an end moved
-            // in SketchUp) cannot be drawn there.
-            if !on(&planes[si], p, q) {
-                whole = false;
+            let mut owners: Vec<usize> = Vec::new();
+            if let Some(Value::Array(items)) =
+                self.dicts.hew_entry(Owner::Edge(run_idx, ei), "sketches")
+            {
+                for i in items.iter().filter_map(in_range) {
+                    if !owners.contains(&i) {
+                        owners.push(i);
+                    }
+                }
             }
-            let seg = out[si].segments.len();
-            out[si].segments.push([p, q]);
-            edge_sketch.insert((e.v0.min(e.v1), e.v0.max(e.v1)), si);
-            layers[si].insert(e.layer);
-            if let Some(c) = e.curve {
-                chains.entry((si, c)).or_default().push(seg);
+            if owners.is_empty()
+                && let Some(i) = self
+                    .dicts
+                    .hew_entry(Owner::Edge(run_idx, ei), "sketch")
+                    .and_then(in_range)
+            {
+                owners.push(i);
+            }
+            if owners.is_empty() {
+                // Not inferred from the other sketches: the first plane
+                // holding both its ends, as for any list that names none.
+                let Some(si) = planes.iter().position(|pl| on(pl, p, q)) else {
+                    off += 1;
+                    continue;
+                };
+                owners.push(si);
+            }
+            let shared = owners.len() > 1;
+            for &si in &owners {
+                // An edge naming a sketch whose plane it has left (an end
+                // moved in SketchUp) cannot be drawn there.
+                if !on(&planes[si], p, q) {
+                    whole = false;
+                }
+                let seg = out[si].segments.len();
+                out[si].segments.push([p, q]);
+                edge_sketch
+                    .entry((e.v0.min(e.v1), e.v0.max(e.v1)))
+                    .or_default()
+                    .push(si);
+                // A shared edge is written with its first owner's layer: it
+                // says nothing about the others, so it tags none.
+                any_edge[si] = true;
+                if !shared {
+                    layers[si].insert(e.layer);
+                    own_edge[si] = true;
+                }
+                if let Some(c) = e.curve {
+                    chains.entry((si, c)).or_default().push(seg);
+                }
             }
         }
         self.hidden_lines_left.extend(hidden);
@@ -2984,6 +3574,63 @@ impl Converter {
                 sk.tags = self.layer_tags(layer);
             }
         }
+        // A sketch with no edge of its own has no layer to read its tags
+        // from: a run Hew built records them (`shared_sketch_tags`).
+        // Entries that do not hold up are ignored.
+        if self.hew.written_by_hew && self.run_built(run_idx) {
+            let owner = self.def_owner(run_idx).unwrap_or(Owner::Model);
+            if let Some(Value::Array(items)) = self.dicts.hew_entry(owner, "shared_sketch_tags") {
+                let mut declared: Option<BTreeSet<Vec<String>>> = None;
+                let mut done: BTreeSet<usize> = BTreeSet::new();
+                for item in items {
+                    let Value::Array(pair) = item else { continue };
+                    let [Value::Int(i), Value::Array(paths)] = pair.as_slice() else {
+                        continue;
+                    };
+                    let Some(si) = usize::try_from(*i).ok().filter(|&i| i < out.len()) else {
+                        continue;
+                    };
+                    if own_edge[si] || !any_edge[si] || done.contains(&si) {
+                        continue;
+                    }
+                    let Some(paths) = paths
+                        .iter()
+                        .map(extras::path_of)
+                        .collect::<Option<Vec<_>>>()
+                    else {
+                        continue;
+                    };
+                    let declared = declared.get_or_insert_with(|| {
+                        self.folder_tags()
+                            .into_iter()
+                            .map(|t| t.path)
+                            .chain(
+                                self.model
+                                    .layers
+                                    .iter()
+                                    .skip(1)
+                                    .filter(|l| !l.name.is_empty())
+                                    .map(|l| self.tag_path(&l.name)),
+                            )
+                            .collect()
+                    });
+                    if paths.iter().all(|p| declared.contains(p)) {
+                        out[si].tags = paths;
+                        done.insert(si);
+                    }
+                }
+            }
+        }
+        // Each chain: its sketch, segments, circle claim, join number and
+        // plane normal.
+        type Found = (
+            usize,
+            Vec<usize>,
+            Option<CurveAnalytic>,
+            Option<i32>,
+            Option<[f64; 3]>,
+        );
+        let mut found: Vec<Found> = Vec::new();
         for ((si, c), members) in chains {
             let polygon = match self
                 .dicts
@@ -3016,12 +3663,78 @@ impl Converter {
                     kind: SketchCurveKind::Circle,
                 })
             });
-            out[si].curves.push((members, analytic));
+            let number = match self
+                .dicts
+                .hew_entry(Owner::Curve(run_idx, c as usize), "one_curve")
+            {
+                Some(Value::Int(n)) if self.hew.written_by_hew => Some(*n),
+                _ => None,
+            };
+            let normal = run
+                .curves
+                .get(c as usize)
+                .and_then(|c| c.arc.as_ref())
+                .map(|a| a.normal);
+            found.push((si, members, analytic, number, normal));
+        }
+        // Chains of one curve, which a `.skp` curve cannot hold together
+        // and the writer welded one by one under one number: joined again
+        // when they still lie on one circle (center, radius and plane).
+        // A number whose chains do not is ignored.
+        let mut groups: BTreeMap<(usize, i32), Vec<usize>> = BTreeMap::new();
+        for (i, f) in found.iter().enumerate() {
+            if let Some(n) = f.3 {
+                groups.entry((f.0, n)).or_default().push(i);
+            }
+        }
+        let mut joined_into: BTreeMap<usize, usize> = BTreeMap::new();
+        for ixs in groups.values().filter(|g| g.len() > 1) {
+            let first = &found[ixs[0]];
+            let same_circle = ixs.iter().all(|&i| {
+                let f = &found[i];
+                match (first.2, f.2, first.4, f.4) {
+                    (Some(a), Some(b), Some(na), Some(nb))
+                        if a.kind == SketchCurveKind::Circle
+                            && b.kind == SketchCurveKind::Circle =>
+                    {
+                        (a.geom.center - b.geom.center).length() <= JOIN_TOL
+                            && (a.geom.radius - b.geom.radius).abs() <= JOIN_TOL
+                            && (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2]).abs() >= 1.0 - 1e-9
+                    }
+                    _ => false,
+                }
+            });
+            if same_circle {
+                for &i in &ixs[1..] {
+                    joined_into.insert(i, ixs[0]);
+                }
+            }
+        }
+        for i in 0..found.len() {
+            if joined_into.contains_key(&i) {
+                continue;
+            }
+            let mut members = std::mem::take(&mut found[i].1);
+            members.extend(
+                joined_into
+                    .iter()
+                    .filter(|(_, to)| **to == i)
+                    .flat_map(|(&from, _)| std::mem::take(&mut found[from].1)),
+            );
+            out[found[i].0].curves.push((members, found[i].2));
         }
         // A face on the edges is a region the sketch filled (the writer
         // puts one on every region with a face, and none on a loop alone):
         // its outer ring goes to each sketch holding one of the ring's
         // edges, where the region it bounds keeps its face.
+        // Each face must be one some sketch of the run can form: one that
+        // owns every edge of its rings. A face none can form (a shared
+        // edge whose second owner the file never recorded) is a face the
+        // open lost, so the file counts as read in part at any level
+        // ([`Converter::faces_lost`]).
+        // The outer rings the file's faces have, for the hole check below.
+        let face_rings: BTreeSet<Vec<u32>> =
+            mesh.faces.iter().map(|f| ring_key(&f.outer)).collect();
         for f in &mesh.faces {
             if f.front_material.is_some_and(|m| m != 0)
                 || f.back_material.is_some_and(|m| m != 0)
@@ -3029,15 +3742,58 @@ impl Converter {
             {
                 whole = false;
             }
-            let n = f.outer.len();
-            let owners: BTreeSet<usize> = (0..n)
-                .filter_map(|k| {
-                    let (a, b) = (f.outer[k], f.outer[(k + 1) % n]);
-                    edge_sketch.get(&(a.min(b), a.max(b))).copied()
-                })
-                .collect();
+            // The sketches owning every edge of a ring.
+            let ring_owners = |ring: &[u32]| -> BTreeSet<usize> {
+                let n = ring.len();
+                let mut owners: Option<BTreeSet<usize>> = None;
+                for k in 0..n {
+                    let (a, b) = (ring[k], ring[(k + 1) % n]);
+                    let here: BTreeSet<usize> = edge_sketch
+                        .get(&(a.min(b), a.max(b)))
+                        .map(|v| v.iter().copied().collect())
+                        .unwrap_or_default();
+                    owners = Some(match owners {
+                        None => here,
+                        Some(o) => o.intersection(&here).copied().collect(),
+                    });
+                }
+                owners.unwrap_or_default()
+            };
+            let mut owners = ring_owners(&f.outer);
+            for hole in &f.holes {
+                let own = ring_owners(hole);
+                let both: BTreeSet<usize> = owners.intersection(&own).copied().collect();
+                if !both.is_empty() {
+                    // The region's own hole.
+                    owners = both;
+                    continue;
+                }
+                // A hole that is the outer ring of another sketch's region
+                // in the same plane counts when the file holds that
+                // region's face (SketchUp merged the inner loop into the
+                // outer face as a hole). Without the inner face the hole
+                // is a real one the two fills would hide.
+                let accepted = !owners.is_empty()
+                    && !own.is_empty()
+                    && face_rings.contains(&ring_key(hole))
+                    && owners.iter().any(|&o| {
+                        own.iter().any(|&s2| {
+                            s2 != o
+                                && (0..hole.len()).all(|k| {
+                                    let (a, b) = (hole[k], hole[(k + 1) % hole.len()]);
+                                    let (p, q) = (at(a), at(b));
+                                    on(&planes[o], p, q) && on(&planes[s2], p, q)
+                                })
+                        })
+                    });
+                if !accepted {
+                    owners.clear();
+                    break;
+                }
+            }
             if owners.is_empty() {
                 whole = false;
+                self.faces_lost = true;
                 continue;
             }
             let Some(ring) = f
@@ -3078,11 +3834,6 @@ impl Converter {
         }
         let run = &self.model.geometry[run_idx];
         let mesh = &run.mesh;
-        let points: Vec<Point3> = mesh
-            .vertices
-            .iter()
-            .map(|v| bake.apply_point(Point3::new(v[0], v[1], v[2])))
-            .collect();
         let scale = uniform_scale(bake);
         let mut claims: Vec<Claim> = Vec::new();
         let flat = flat_joins(mesh);
@@ -3138,7 +3889,12 @@ impl Converter {
                 }
             }
         }
-        self.claims = Some(RunClaims::new(run_idx, *bake, points, claims, surfaces));
+        self.claims = Some(RunClaims {
+            run_idx,
+            bake: *bake,
+            claims,
+            surfaces,
+        });
     }
 
     /// Every dictionary of the file, other than Hew's own, as Hew
@@ -3191,17 +3947,14 @@ impl Converter {
                     )
                 }
                 Mapped::Instance(ri, pi) => {
-                    let pid = self
+                    let key = self
                         .model
                         .geometry
                         .get(ri)
                         .and_then(|r| r.placed.get(pi))
-                        .map(|p| p.pid)
-                        .filter(|&p| p != 0);
+                        .and_then(|p| self.sites.key(p.pid, Some((ri, pi))));
                     (
-                        pid.map(|p| ImportAttrTarget::Node(u64::from(p)))
-                            .into_iter()
-                            .collect(),
+                        key.map(ImportAttrTarget::Node).into_iter().collect(),
                         Owner::Instance(ri, pi),
                     )
                 }
@@ -3225,9 +3978,21 @@ impl Converter {
     }
 
     /// Tag paths for an entity on `slot`: the layer name as a single-segment
-    /// path, for named non-default layers only.
+    /// path, for named non-default layers only (a slot linked to layer index 0
+    /// is the default layer, whatever its number).
     fn layer_tags(&self, slot: u16) -> Vec<Vec<String>> {
         if slot == 0 {
+            return Vec::new();
+        }
+        // A file links many slots to the one default layer (each component
+        // definition carries its own copy of it): the link's layer index,
+        // not the slot's number, says an entity is on the default layer.
+        if self
+            .model
+            .layer_links
+            .iter()
+            .any(|&(s, i)| s == slot && i == 0)
+        {
             return Vec::new();
         }
         self.model
@@ -3263,6 +4028,17 @@ const DRAWING_ON_PLANE: f64 = 1e-7;
 /// A plane holding the line `p`–`q`: the first axis plane that does (z,
 /// then x, then y), else the vertical plane through the line. `None` for
 /// a degenerate line.
+/// A ring's vertices as one key whatever its start or direction.
+fn ring_key(ring: &[u32]) -> Vec<u32> {
+    let n = ring.len();
+    let Some(start) = (0..n).min_by_key(|&i| ring[i]) else {
+        return Vec::new();
+    };
+    let fwd: Vec<u32> = (0..n).map(|k| ring[(start + k) % n]).collect();
+    let back: Vec<u32> = (0..n).map(|k| ring[(start + n - k) % n]).collect();
+    fwd.min(back)
+}
+
 fn plane_through(p: Point3, q: Point3) -> Option<Plane> {
     let dir = (q - p).normalized().ok()?;
     for n in [
@@ -3277,13 +4053,40 @@ fn plane_through(p: Point3, q: Point3) -> Option<Plane> {
         }
     }
     let n = dir.cross(Vec3::new(0.0, 0.0, 1.0)).normalized().ok()?;
-    Plane::from_point_normal(p, n).ok()
+    Plane::from_point_normal(p, signed_normal(n)).ok()
 }
 
-/// The plane through a set of points that are coplanar: the first point,
-/// the farthest from it, and the one farthest from their line. `None`
-/// when they are collinear (or fewer than three).
+/// An inferred plane's normal with the one sign rule: taking the
+/// components in the order z, x, y, the first whose magnitude is above
+/// 0.001 is positive (a smaller one counts as zero). The same edges then
+/// give the same plane in any order or direction, and the rule agrees
+/// with the +z, +x, +y choice `plane_through` makes for axis planes.
+fn signed_normal(n: Vec3) -> Vec3 {
+    for c in [n.z, n.x, n.y] {
+        if c.abs() > 0.001 {
+            return if c < 0.0 { -n } else { n };
+        }
+    }
+    n
+}
+
+/// Points in one fixed order: by x, then y, then z.
+fn cmp_points(a: Point3, b: Point3) -> std::cmp::Ordering {
+    a.x.total_cmp(&b.x)
+        .then(a.y.total_cmp(&b.y))
+        .then(a.z.total_cmp(&b.z))
+}
+
+/// The plane through a set of points that are coplanar, the same for the
+/// points in any order: taken in [`cmp_points`] order, the plane through
+/// the first, the farthest from it and the one farthest from their line;
+/// when some point is off that plane by more than [`DRAWING_ON_PLANE`],
+/// the least-squares plane instead (the caller checks the points against
+/// whichever comes back). `None` when they are collinear (or fewer than
+/// three).
 fn fit_plane(pts: &[Point3]) -> Option<Plane> {
+    let mut pts = pts.to_vec();
+    pts.sort_by(|a, b| cmp_points(*a, *b));
     let a = *pts.first()?;
     let far = |p: &Point3| (*p - a).length();
     let b = *pts.iter().max_by(|x, y| far(x).total_cmp(&far(y)))?;
@@ -3297,12 +4100,123 @@ fn fit_plane(pts: &[Point3]) -> Option<Plane> {
         return None;
     }
     let n = ab.cross(c - a).normalized().ok()?;
-    Plane::from_point_normal(a, n).ok()
+    let plane = Plane::from_point_normal(a, signed_normal(n)).ok()?;
+    if pts.iter().all(|&p| on_plane(&plane, p)) {
+        return Some(plane);
+    }
+    least_squares_plane(&pts).or(Some(plane))
+}
+
+/// The plane through the centroid of `pts` that minimizes the squared
+/// distances to them. `None` for collinear points.
+fn least_squares_plane(pts: &[Point3]) -> Option<Plane> {
+    let k = pts.len() as f64;
+    let sum = pts.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| {
+        s + Vec3::new(p.x, p.y, p.z)
+    });
+    let m = sum * (1.0 / k);
+    let centroid = Point3::new(m.x, m.y, m.z);
+    let (mut xx, mut xy, mut xz, mut yy, mut yz, mut zz) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for p in pts {
+        let r = *p - centroid;
+        xx += r.x * r.x;
+        xy += r.x * r.y;
+        xz += r.x * r.z;
+        yy += r.y * r.y;
+        yz += r.y * r.z;
+        zz += r.z * r.z;
+    }
+    // The normal is the direction of least spread: solve with the axis
+    // whose determinant is largest held at one.
+    let (dx, dy, dz) = (yy * zz - yz * yz, xx * zz - xz * xz, xx * yy - xy * xy);
+    let n = if dx >= dy && dx >= dz {
+        Vec3::new(dx, xz * yz - xy * zz, xy * yz - xz * yy)
+    } else if dy >= dz {
+        Vec3::new(xz * yz - xy * zz, dy, xy * xz - yz * xx)
+    } else {
+        Vec3::new(xy * yz - xz * yy, xy * xz - yz * xx, dz)
+    };
+    let n = n.normalized().ok()?;
+    Plane::from_point_normal(centroid, signed_normal(n)).ok()
 }
 
 /// `p` set onto `plane` along its normal.
 fn onto(plane: &Plane, p: Point3) -> Point3 {
     p + plane.normal() * -plane.signed_distance(p)
+}
+
+/// The sketches a free-edge pass has made, found by plane instead of by a
+/// scan over all of them. A sketch on an axis plane (normal exactly along
+/// x, y or z) is kept by layer and cell of its offset along that axis, so
+/// a lookup visits only the sketches whose offset is within
+/// [`DRAWING_ON_PLANE`] of the points; any other sketch is kept in a short
+/// list that is scanned. The answer is the same as a scan in creation
+/// order: the first sketch of the layer holding every point.
+#[derive(Default)]
+struct SketchPlaneIndex {
+    axis: [BTreeMap<(u16, i64), Vec<usize>>; 3],
+    other: Vec<(usize, Plane, u16)>,
+}
+
+impl SketchPlaneIndex {
+    const CELL: f64 = 1e-6;
+
+    fn cell(c: f64) -> i64 {
+        (c / Self::CELL).floor() as i64
+    }
+
+    /// The axis a plane's normal lies exactly along, and the plane's
+    /// offset on it.
+    fn axis_of(plane: &Plane) -> Option<(usize, f64)> {
+        let n = plane.normal();
+        let comps = [n.x, n.y, n.z];
+        let a = (0..3).find(|&a| comps[a].abs() == 1.0)?;
+        if (0..3).any(|b| b != a && comps[b] != 0.0) {
+            return None;
+        }
+        let o = onto(plane, Point3::new(0.0, 0.0, 0.0));
+        Some((a, [o.x, o.y, o.z][a]))
+    }
+
+    fn insert(&mut self, si: usize, plane: &Plane, layer: u16) {
+        match Self::axis_of(plane) {
+            Some((a, c)) => self.axis[a]
+                .entry((layer, Self::cell(c)))
+                .or_default()
+                .push(si),
+            None => self.other.push((si, *plane, layer)),
+        }
+    }
+
+    /// The first sketch of `layer` (in creation order) with every point
+    /// of `pts` on its plane.
+    fn find(&self, planes: &[(Plane, u16)], layer: u16, pts: &[Point3]) -> Option<usize> {
+        let mut best = self
+            .other
+            .iter()
+            .find(|(_, pl, l)| *l == layer && pts.iter().all(|&p| on_plane(pl, p)))
+            .map(|(si, _, _)| *si);
+        for (a, map) in self.axis.iter().enumerate() {
+            let coord = |p: &Point3| [p.x, p.y, p.z][a];
+            let lo = pts.iter().map(coord).fold(f64::INFINITY, f64::min);
+            let hi = pts.iter().map(coord).fold(f64::NEG_INFINITY, f64::max);
+            // Offsets within the tolerance of every point.
+            let (from, to) = (hi - DRAWING_ON_PLANE, lo + DRAWING_ON_PLANE);
+            if from > to {
+                continue;
+            }
+            for (_, sis) in map.range((layer, Self::cell(from))..=(layer, Self::cell(to))) {
+                for &si in sis {
+                    if best.is_none_or(|b| si < b)
+                        && pts.iter().all(|&p| on_plane(&planes[si].0, p))
+                    {
+                        best = Some(si);
+                    }
+                }
+            }
+        }
+        best
+    }
 }
 
 /// Whether `p` lies on `plane` as drafting goes ([`DRAWING_ON_PLANE`]).
@@ -3316,7 +4230,7 @@ fn on_plane(plane: &Plane, p: Point3) -> bool {
 /// circle claim keeps its radius scaled under a similarity, else it is
 /// dropped. `false` when `t` has no inverse, the sketch untouched.
 fn bake_sketch(s: &mut ImportSketch, t: &Transform) -> bool {
-    let Ok(inv) = t.inverse() else {
+    let Ok(inv) = frame_inverse(t) else {
         return false;
     };
     // M⁻ᵀ·n over the row-major affine (M⁻¹[j][i] = a[4j + i]).
@@ -3431,9 +4345,9 @@ impl<'a> Placements<'a> {
                     .or_default()
                     .push((layers.clone(), hidden));
             }
-            let kids: Vec<(&skpwright::Node, u32)> = cv.children_with_pids(node).collect();
-            for (c, cpid) in kids {
-                visit(cv, c, cpid, path, layers, hidden, p);
+            let kids: Vec<(&skpwright::Node, Pl)> = cv.children_with_pids(node).collect();
+            for (c, cpl) in kids {
+                visit(cv, c, cpl.pid, path, layers, hidden, p);
             }
             layers.pop();
             path.pop();
@@ -3490,11 +4404,15 @@ impl<'a> Placements<'a> {
 
     /// Where an entity of `runs` (by persistent id) lies, through `path`
     /// when the anchor names one, else through the one run holding it,
-    /// placed once.
+    /// placed once. A file can hold one id in several runs; with no path,
+    /// the run that is the record's own list (`own`) is the one, as
+    /// SketchUp resolves it, when it holds the id once. When it does not,
+    /// the anchor stays unresolved.
     fn locate(
         &self,
         runs: Option<&Vec<(usize, usize)>>,
         path: &[u32],
+        own: Option<usize>,
     ) -> Option<(usize, usize, Transform)> {
         let runs = runs?;
         if !path.is_empty() {
@@ -3521,7 +4439,14 @@ impl<'a> Placements<'a> {
         }
         match runs.as_slice() {
             [(ri, k)] => Some((*ri, *k, self.only_pose(*ri)?)),
-            _ => None,
+            several => {
+                let own = own?;
+                let mut here = several.iter().filter(|&&(r, _)| r == own);
+                match (here.next(), here.next()) {
+                    (Some(&(ri, k)), None) => Some((ri, k, self.only_pose(ri)?)),
+                    _ => None,
+                }
+            }
         }
     }
 
@@ -3529,28 +4454,28 @@ impl<'a> Placements<'a> {
     /// model's own entities), a vertex (kind 2), an edge's midpoint (kind
     /// 4), a point along an edge at its parameter (kind 5), where the lines
     /// of two edges meet (kind 9), or an arc's center (kind 10).
-    fn anchor(&self, a: &skpwright::Anchor) -> Option<Point3> {
+    fn anchor(&self, a: &skpwright::Anchor, own: Option<usize>) -> Option<Point3> {
         let p3 = |v: [f64; 3]| Point3::new(v[0], v[1], v[2]);
         match (a.kind, a.entity) {
             (0 | 1, None) => Some(p3(a.point_m)),
             (2, Some(e)) => {
-                let (ri, vi, pose) = self.locate(self.vertex_runs.get(&e), &a.path)?;
+                let (ri, vi, pose) = self.locate(self.vertex_runs.get(&e), &a.path, own)?;
                 Some(pose.apply_point(p3(self.vertex(ri, vi)?)))
             }
             (4, Some(e)) => {
-                let (ri, ei, pose) = self.locate(self.edge_runs.get(&e), &a.path)?;
+                let (ri, ei, pose) = self.locate(self.edge_runs.get(&e), &a.path, own)?;
                 let (p, q) = self.edge_ends(ri, ei)?;
                 Some(pose.apply_point(p + (q - p) * 0.5))
             }
             (5, Some(e)) => {
-                let (ri, ei, pose) = self.locate(self.edge_runs.get(&e), &a.path)?;
+                let (ri, ei, pose) = self.locate(self.edge_runs.get(&e), &a.path, own)?;
                 let (p, q) = self.edge_ends(ri, ei)?;
                 let t = a.point_m[0];
                 Some(pose.apply_point(p + (q - p) * t))
             }
             (9, Some(e)) => {
                 let line = |e: u32, path: &[u32]| -> Option<(Point3, Vec3)> {
-                    let (ri, ei, pose) = self.locate(self.edge_runs.get(&e), path)?;
+                    let (ri, ei, pose) = self.locate(self.edge_runs.get(&e), path, own)?;
                     let (p, q) = self.edge_ends(ri, ei)?;
                     let (p, q) = (pose.apply_point(p), pose.apply_point(q));
                     Some((p, q - p))
@@ -3571,7 +4496,7 @@ impl<'a> Placements<'a> {
                 Some(a + (b - a) * 0.5)
             }
             (10, Some(e)) => {
-                let (ri, ci, pose) = self.locate(self.curve_runs.get(&e), &a.path)?;
+                let (ri, ci, pose) = self.locate(self.curve_runs.get(&e), &a.path, own)?;
                 let arc = self.model.geometry.get(ri)?.curves.get(ci)?.arc.as_ref()?;
                 Some(pose.apply_point(p3(arc.center_m)))
             }
@@ -3581,7 +4506,7 @@ impl<'a> Placements<'a> {
 
     /// The run and world pose of the list a radial dimension's edge is in.
     fn edge_list(&self, def_index: Option<usize>, edge: u32) -> Option<(usize, Transform)> {
-        let (ri, _, pose) = self.locate(self.edge_runs.get(&edge), &[])?;
+        let (ri, _, pose) = self.locate(self.edge_runs.get(&edge), &[], None)?;
         let _ = def_index;
         Some((ri, pose))
     }
@@ -3625,26 +4550,19 @@ fn newell(ring: &[Point3]) -> Vec3 {
     n
 }
 
-/// Some of a loose run's faces, read as a mesh of their own: the face
-/// indices, the tags they take, and whether the mesh is hidden.
 /// What a run says about its edges beyond faces, under one bake: soft and
 /// smooth edges, welded arcs, and (in a Hew-written file) the cylinders its
-/// faces are facets of. Built once per run ([`Converter::ensure_claims`])
-/// and indexed by the run's vertices, so each mesh read from the run takes
-/// only the claims on its own edges ([`RunClaims::narrow`]): a run read as
-/// many pieces (its loose geometry by layer, a non-manifold run split
-/// apart) hands each piece its own, not the whole run's over again.
+/// faces are facets of. Built once per run ([`Converter::ensure_claims`]).
+/// A claim names its edge by the run's two vertices, so each mesh read
+/// from the run follows those vertices through its heal
+/// ([`RunClaims::follow`]) and takes only the claims on edges it holds
+/// ([`RunClaims::narrow`]): a run read as many pieces (its loose geometry
+/// by layer, a non-manifold run split apart) hands each piece its own, and
+/// never a claim on another piece's edge that lies near one of its own.
 struct RunClaims {
     run_idx: usize,
     bake: Transform,
-    /// The run's vertices, baked.
-    points: Vec<Point3>,
-    /// Vertices bucketed on a grid of the import tolerance, the one the
-    /// kernel matches a claim's endpoints with.
-    grid: BTreeMap<[i64; 3], Vec<u32>>,
     claims: Vec<Claim>,
-    /// Each vertex's claims, as indexes into `claims`.
-    incident: Vec<Vec<u32>>,
     surfaces: Vec<SurfaceRef>,
 }
 
@@ -3662,85 +4580,63 @@ impl Claim {
     }
 }
 
+/// A heal's claims by the edge they name: the two healed vertices (lower
+/// index first) the claim's two source vertices became, to the claims'
+/// indexes in [`RunClaims::claims`], in the run's order.
+type ClaimEdges = BTreeMap<(usize, usize), Vec<u32>>;
+
 impl RunClaims {
-    const TOL: f64 = kernel::tol::IMPORT_PLANE_DIST;
-
-    fn cell(p: Point3) -> [i64; 3] {
-        // Clamped so a neighboring cell of an absurd coordinate (a mutated
-        // file's) can still be named without overflowing.
-        [p.x, p.y, p.z].map(|c| (c / Self::TOL).floor().clamp(-1e15, 1e15) as i64)
-    }
-
-    fn new(
-        run_idx: usize,
-        bake: Transform,
-        points: Vec<Point3>,
-        claims: Vec<Claim>,
-        surfaces: Vec<SurfaceRef>,
-    ) -> RunClaims {
-        let mut grid: BTreeMap<[i64; 3], Vec<u32>> = BTreeMap::new();
-        for (i, &p) in points.iter().enumerate() {
-            grid.entry(Self::cell(p)).or_default().push(i as u32);
-        }
-        let mut incident: Vec<Vec<u32>> = vec![Vec::new(); points.len()];
-        for (ci, c) in claims.iter().enumerate() {
+    /// Each claim by the healed edge it names: its two source vertices
+    /// followed through the heal by `healed_of` (`None` for a vertex the
+    /// heal did not keep). A claim whose two vertices became one, or one
+    /// that lost a vertex, names no edge.
+    fn follow(&self, healed_of: impl Fn(u32) -> Option<usize>) -> ClaimEdges {
+        let mut out = ClaimEdges::new();
+        for (ci, c) in self.claims.iter().enumerate() {
             let (a, b) = c.ends();
-            for v in [a, b] {
-                if let Some(list) = incident.get_mut(v as usize) {
-                    list.push(ci as u32);
-                }
+            let (Some(a), Some(b)) = (healed_of(a), healed_of(b)) else {
+                continue;
+            };
+            if a != b {
+                out.entry((a.min(b), a.max(b))).or_default().push(ci as u32);
             }
         }
-        RunClaims {
-            run_idx,
-            bake,
-            points,
-            grid,
-            claims,
-            incident,
-            surfaces,
-        }
+        out
     }
 
-    /// The claims on the edges among `positions` (a piece of the run after
-    /// its heal: endpoints within the import tolerance of the run's
-    /// vertices), in the run's order, as the kernel adopts them.
-    fn narrow(&self, positions: &[Point3]) -> MeshExtra {
-        let mut marked: BTreeSet<u32> = BTreeSet::new();
-        for &p in positions {
-            let c = Self::cell(p);
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    for dz in -1..=1 {
-                        for &v in self
-                            .grid
-                            .get(&[c[0] + dx, c[1] + dy, c[2] + dz])
-                            .into_iter()
-                            .flatten()
-                        {
-                            if (self.points[v as usize] - p).length() <= Self::TOL {
-                                marked.insert(v);
-                            }
-                        }
+    /// The claims on the edges of one piece of the heal (`positions`, the
+    /// rings of `faces` and `holes`), in the run's order, as the kernel
+    /// adopts them, each at the piece's own positions of its two vertices.
+    /// `origins` names the healed vertex each of the piece's positions
+    /// came from (a split piece's), `None` when the piece is the whole
+    /// heal.
+    fn narrow(
+        &self,
+        edges: &ClaimEdges,
+        positions: &[Point3],
+        faces: &[Vec<usize>],
+        holes: &[Vec<Vec<usize>>],
+        origins: Option<&[usize]>,
+    ) -> MeshExtra {
+        let healed = |v: usize| origins.map_or(v, |o| o[v]);
+        let mut found: BTreeMap<u32, (usize, usize)> = BTreeMap::new();
+        if !edges.is_empty() {
+            for ring in faces.iter().chain(holes.iter().flatten()) {
+                for k in 0..ring.len() {
+                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                    let (ha, hb) = (healed(a), healed(b));
+                    for &ci in edges.get(&(ha.min(hb), ha.max(hb))).into_iter().flatten() {
+                        found.entry(ci).or_insert((a, b));
                     }
                 }
             }
         }
-        let mut keep: BTreeSet<u32> = BTreeSet::new();
-        for &v in &marked {
-            for &ci in &self.incident[v as usize] {
-                let (a, b) = self.claims[ci as usize].ends();
-                if marked.contains(&a) && marked.contains(&b) {
-                    keep.insert(ci);
-                }
-            }
-        }
         let mut extra = MeshExtra::default();
-        for ci in keep {
-            let at = |v: u32| self.points[v as usize];
+        for (ci, (a, b)) in found {
+            let ends = [positions[a], positions[b]];
             match &self.claims[ci as usize] {
-                Claim::Soft(a, b) => extra.soft_edges.push([at(*a), at(*b)]),
-                Claim::Curve(a, b, g) => extra.edge_curves.push(([at(*a), at(*b)], *g)),
+                Claim::Soft(..) => extra.soft_edges.push(ends),
+                Claim::Curve(_, _, g) => extra.edge_curves.push((ends, *g)),
             }
         }
         extra.surfaces = self.surfaces.clone();
@@ -3748,6 +4644,8 @@ impl RunClaims {
     }
 }
 
+/// Some of a loose run's faces, read as a mesh of their own: the face
+/// indices, the tags they take, and whether the mesh is hidden.
 struct LoosePart<'a> {
     faces: &'a BTreeSet<usize>,
     tags: Vec<Vec<String>>,
@@ -3938,6 +4836,73 @@ fn matrix_of(t: &[f64; 13]) -> [f64; 16] {
 fn pose_of(world: &[f64; 16]) -> Transform {
     let rows: [f64; 12] = world[0..12].try_into().expect("4x4 has 12 affine entries");
     Transform::from_affine(&rows)
+}
+
+/// The inverse of a pose the reader maps back through: a definition's
+/// world placement, a bake, a dimension's frame.
+///
+/// [`Transform::inverse`] calls a determinant under 1e-12 singular, a floor
+/// that also keeps an edit from shrinking a solid past what a file can
+/// reopen. A SketchUp file's nested placements compose: two components at
+/// scale 0.001 give a world pose of determinant 1e-18 whose contents the
+/// file already holds at their own scale. Such a pose is inverted with its
+/// overall size factored out: scaled so its longest axis has unit length,
+/// inverted there under the same floor, and scaled back. A pose with no
+/// volume at that size (an axis flattened to nothing, collinear axes) or
+/// with a non-finite entry stays singular.
+fn frame_inverse(t: &Transform) -> Result<Transform, kernel::TransformError> {
+    let a = t.to_affine();
+    if a.iter().any(|v| !v.is_finite()) {
+        return Err(kernel::TransformError::Singular);
+    }
+    if let Ok(inv) = t.inverse() {
+        return Ok(inv);
+    }
+    let longest = (0..3)
+        .map(|j| Vec3::new(a[j], a[4 + j], a[8 + j]).length())
+        .fold(0.0, f64::max);
+    if !(longest.is_normal() && longest < 1.0) {
+        return Err(kernel::TransformError::Singular);
+    }
+    // t = n then (scale by `longest`), with n's longest axis of unit length.
+    let n = t.then(&Transform::uniform_scale(1.0 / longest));
+    let inv = Transform::uniform_scale(1.0 / longest).then(&n.inverse()?);
+    if inv.to_affine().iter().any(|v| !v.is_finite()) {
+        return Err(kernel::TransformError::Singular);
+    }
+    Ok(inv)
+}
+
+/// A placement whose [`conditioning`] is at least this (a uniform scale of
+/// 1e-3) rebases its nested placements without choosing another one to
+/// rebase through: at 1e-3 a world coordinate a kilometre out rounds to
+/// under a nanometre locally.
+const WELL_CONDITIONED: f64 = 1e-3;
+
+/// How much better than a poorly conditioned placement another must be to
+/// rebase through instead: rotations of one scale, which differ in the
+/// last bits, never reorder.
+const CONDITIONING_MARGIN: f64 = 2.0;
+
+/// How well a pose rebases through its inverse: √3 over the Frobenius
+/// norm of its inverse's linear part, which is the scale of a uniform
+/// scale and lies between the smallest scale and √3 times it. 0 for a
+/// pose [`frame_inverse`] refuses.
+fn conditioning(t: &Transform) -> f64 {
+    let Ok(inv) = frame_inverse(t) else {
+        return 0.0;
+    };
+    let a = inv.to_affine();
+    let norm = [0, 1, 2, 4, 5, 6, 8, 9, 10]
+        .iter()
+        .map(|&i| a[i] * a[i])
+        .sum::<f64>()
+        .sqrt();
+    if norm.is_normal() {
+        3f64.sqrt() / norm
+    } else {
+        0.0
+    }
 }
 
 /// Rebase a converted subtree's ABSOLUTE poses into a definition's local
@@ -4232,13 +5197,19 @@ fn world_guides(
 /// The section plane a document opened from `model` (a file as parsed)
 /// takes.
 pub fn saved_section(model: &skpwright::Model) -> Option<SectionPlaneState> {
+    saved_section_plane(model).map(|(_, s)| s)
+}
+
+/// The section plane a document opened from `model` takes, with its
+/// persistent id in the file.
+pub fn saved_section_plane(model: &skpwright::Model) -> Option<(u32, SectionPlaneState)> {
     // A model [`crate::import`] refuses opened no document to have one.
     let shape = Shape::of(model);
     if shape.too_large {
         return None;
     }
     let planes = section_planes_world(model, &first_placements(&shape.scene(model)));
-    adopted_section(model, &planes)
+    adopted_section_plane(model, &planes)
 }
 
 /// The cut a scene shows: the first of its active planes that has a place.
@@ -4274,6 +5245,14 @@ fn adopted_section(
     model: &skpwright::Model,
     planes: &BTreeMap<u32, SectionPlaneState>,
 ) -> Option<SectionPlaneState> {
+    adopted_section_plane(model, planes).map(|(_, s)| s)
+}
+
+/// [`adopted_section`] with the persistent id of the plane it took.
+fn adopted_section_plane(
+    model: &skpwright::Model,
+    planes: &BTreeMap<u32, SectionPlaneState>,
+) -> Option<(u32, SectionPlaneState)> {
     let saved_scene = model.camera.as_ref().and_then(|saved| {
         model
             .scenes
@@ -4281,16 +5260,24 @@ fn adopted_section(
             .find(|s| s.camera.as_ref().is_some_and(|c| c == saved))
     });
     match saved_scene {
-        Some(s) if saves_section(s) => scene_cut(s, planes),
+        Some(s) if saves_section(s) => s
+            .active_section_planes
+            .iter()
+            .find_map(|pid| planes.get(pid).map(|st| (*pid, *st))),
         _ => {
             let root = model.geometry.iter().find(|r| r.def_index.is_none())?;
             root.active_section
-                .and_then(|pid| planes.get(&pid).copied())
+                .and_then(|pid| planes.get(&pid).map(|s| (pid, *s)))
                 .or_else(|| {
                     root.sections.iter().find_map(|sp| {
-                        planes.get(&sp.pid).map(|s| SectionPlaneState {
-                            active: false,
-                            ..*s
+                        planes.get(&sp.pid).map(|s| {
+                            (
+                                sp.pid,
+                                SectionPlaneState {
+                                    active: false,
+                                    ..*s
+                                },
+                            )
                         })
                     })
                 })
@@ -4324,18 +5311,25 @@ pub fn section_planes_world(
         let Some(pose) = pose else {
             continue;
         };
-        for sp in &run.sections {
+        for (k, sp) in run.sections.iter().enumerate() {
             let [a, b, c, d] = sp.plane;
             if !sp.plane.iter().all(|v| v.is_finite()) {
                 continue;
             }
             let n_local = Vec3::new(a, b, c);
-            // A point on the plane: -D · n (inches -> metres).
-            let p_local = Point3::new(
+            // A point on the plane: -D · n (inches -> metres), unless Hew
+            // recorded the cut's own origin and the plane still holds it.
+            let foot = Point3::new(
                 -d * a / skpwright::INCH,
                 -d * b / skpwright::INCH,
                 -d * c / skpwright::INCH,
             );
+            let p_local = recorded_section_origin(model, ri, k)
+                .filter(|o| {
+                    let off = n_local.dot(o.to_vec()) * skpwright::INCH + d;
+                    off.abs() < 1e-4 * n_local.length().max(1e-12)
+                })
+                .unwrap_or(foot);
             // The normal goes through the plane transform (inverse
             // transpose), not the vector one: a non-uniformly scaled
             // placement would otherwise tilt it off the transformed plane.
@@ -4359,6 +5353,32 @@ pub fn section_planes_world(
         }
     }
     out
+}
+
+/// The origin Hew's writer recorded on a section plane (the `hew`
+/// dictionary's `section_origin`: three doubles, meters, in the plane's
+/// own list's frame), when the plane has one.
+fn recorded_section_origin(model: &skpwright::Model, ri: usize, k: usize) -> Option<Point3> {
+    let owner = skpwright::Owner::SectionPlane(ri, k);
+    let v = model
+        .dictionaries
+        .iter()
+        .filter(|a| a.owner == owner)
+        .flat_map(|a| &a.dictionaries)
+        .filter(|d| d.name == "hew")
+        .flat_map(|d| &d.entries)
+        .find(|(key, _)| key == "section_origin")
+        .map(|(_, v)| v)?;
+    let Value::Array(items) = v else { return None };
+    let f: Vec<f64> = items
+        .iter()
+        .map(|x| match x {
+            Value::Double(d) if d.is_finite() => Some(*d),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let [x, y, z] = f.as_slice() else { return None };
+    Some(Point3::new(*x, *y, *z))
 }
 
 /// A linear dimension's world geometry from its record, given in the
@@ -4391,7 +5411,7 @@ fn dimension_geometry(
         1 => (x0, n0.cross(x0)),
         2 => (n0.cross(x0), x0 * -1.0),
         0 => {
-            let v = frame.inverse().ok()?.apply_vector(span);
+            let v = frame_inverse(frame).ok()?.apply_vector(span);
             let u0 = (v - n0 * v.dot(n0)).normalized().ok()?;
             (u0, n0.cross(u0))
         }
@@ -4412,6 +5432,185 @@ fn dimension_override(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A component at scale 0.001 placed in another at scale 0.001 has a
+    /// world pose with determinant 1e-18. It is a rotation times a scale and
+    /// inverts exactly, so its nested placements rebase instead of being
+    /// dropped as singular.
+    #[test]
+    fn a_tiny_composed_scale_inverts_for_the_rebase() {
+        use super::frame_inverse;
+        use kernel::{Point3, Transform, Vec3};
+        let rot = Transform::rotation(Vec3::new(1.0, 2.0, 0.5), 1.1).unwrap();
+        let cases = [
+            Transform::uniform_scale(1e-3).then(&Transform::uniform_scale(1e-3)),
+            Transform::translation(Vec3::new(3.0, -1.0, 2.0))
+                .then(&rot)
+                .then(&Transform::uniform_scale(1e-6)),
+            rot.then(&Transform::scale(Vec3::new(-2e-6, 3e-5, 5e-7))),
+            Transform::uniform_scale(1e-6).then(&Transform::uniform_scale(1e-3)),
+        ];
+        for t in cases {
+            let inv = frame_inverse(&t).unwrap_or_else(|e| panic!("{t:?}: {e:?}"));
+            for p in [Point3::new(0.0, 0.0, 0.0), Point3::new(0.3, -2.0, 5.0)] {
+                let back = inv.apply_point(t.apply_point(p));
+                assert!((back - p).length() < 1e-9, "{t:?}: {p:?} -> {back:?}");
+            }
+        }
+    }
+
+    /// What the kernel inverts the reader still inverts, and what has no
+    /// inverse at any size still has none: an axis flattened to nothing,
+    /// two collinear axes, a pose that is not finite.
+    #[test]
+    fn a_frame_with_no_volume_at_any_size_stays_singular() {
+        use super::frame_inverse;
+        use kernel::{Transform, Vec3};
+        let squash = Transform::scale(Vec3::new(1e6, 1e-9, 1e-8));
+        assert_eq!(frame_inverse(&squash), squash.inverse());
+        for s in [1e-6, 1.0, 1e6] {
+            let flat = Transform::scale(Vec3::new(s, s, 0.0));
+            assert!(frame_inverse(&flat).is_err(), "flat {s}");
+            #[rustfmt::skip]
+            let collinear = Transform::from_affine(&[
+                s, 2.0 * s, 0.0, 1.0,
+                s, 2.0 * s, 0.0, 2.0,
+                0.0, 0.0, s, 3.0,
+            ]);
+            assert!(frame_inverse(&collinear).is_err(), "collinear {s}");
+        }
+        // An axis a trillion times shorter than the longest is flattened
+        // here as at unit size.
+        let thin = Transform::scale(Vec3::new(1e-6, 1e-6, 1e-19));
+        assert!(frame_inverse(&thin).is_err());
+        for v in [f64::NAN, f64::INFINITY] {
+            let t = Transform::scale(Vec3::new(1e-6, v, 1e-6));
+            assert!(frame_inverse(&t).is_err(), "{v}");
+        }
+    }
+
+    /// A claim follows its two vertices through the heal: it is offered
+    /// only to the piece that holds the edge between them, at that piece's
+    /// own positions, even where the heal moved a vertex 0.9 mm, and the
+    /// kernel adopts it there. A piece whose vertices merely lie near the
+    /// claim (a square 0.9 mm larger) is offered nothing, and a claim whose
+    /// two vertices became one names no edge.
+    #[test]
+    fn a_claim_follows_its_vertices_to_the_piece_holding_its_edge() {
+        use super::{Claim, RunClaims};
+        use kernel::{
+            CurveGeom, Document, ImportNode, ImportScene, MeshRecipe, NO_MATERIAL, Point3,
+            Transform,
+        };
+        let r = 5e-3;
+        let g = CurveGeom {
+            center: Point3::new(0.0, 0.0, 0.0),
+            radius: r,
+        };
+        let square = |radius: f64| -> Vec<Point3> {
+            [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]
+                .iter()
+                .map(|&(x, y)| Point3::new(radius * x, radius * y, 0.0))
+                .collect()
+        };
+        // Run vertices 0..4 are the claimed square, 4..8 the larger one.
+        let claims = RunClaims {
+            run_idx: 0,
+            bake: Transform::IDENTITY,
+            claims: (0..4u32).map(|k| Claim::Curve(k, (k + 1) % 4, g)).collect(),
+            surfaces: Vec::new(),
+        };
+        let edges = claims.follow(|v| Some(v as usize));
+        let mut own = square(r);
+        // The heal moved the first corner 0.9 mm along the circle's tangent.
+        own[0] = Point3::new(r, 0.9e-3, 0.0);
+        let ring = vec![vec![0, 1, 2, 3]];
+        let holes = vec![Vec::new()];
+        let a = claims.narrow(&edges, &own, &ring, &holes, Some(&[0, 1, 2, 3]));
+        assert_eq!(a.edge_curves.len(), 4);
+        for (ends, _) in &a.edge_curves {
+            assert!(
+                ends.iter().all(|p| own.contains(p)),
+                "the piece's own positions"
+            );
+        }
+        let near = square(r + 0.9e-3);
+        let b = claims.narrow(&edges, &near, &ring, &holes, Some(&[4, 5, 6, 7]));
+        assert!(b.edge_curves.is_empty(), "{:?}", b.edge_curves);
+        // Vertices 0 and 1 welded into one: that claim names no edge.
+        let welded = claims.follow(|v| Some(if v == 1 { 0 } else { v as usize }));
+        assert_eq!(welded.values().flatten().count(), 3);
+
+        let recipe = MeshRecipe {
+            name: String::new(),
+            positions: own,
+            faces: ring,
+            face_materials: vec![NO_MATERIAL],
+            face_uv_frames: vec![None],
+            face_holes: holes,
+            base_material: NO_MATERIAL,
+            tags: vec![Vec::new()],
+            extra: a,
+        };
+        let mut doc = Document::new();
+        doc.ingest(
+            ImportScene {
+                materials: Vec::new(),
+                defs: Vec::new(),
+                roots: vec![ImportNode::Mesh(recipe)],
+                guides: Vec::new(),
+                tags: Vec::new(),
+                camera: None,
+                scenes: Vec::new(),
+                section: None,
+                view_style: None,
+                extra: Default::default(),
+                geo: None,
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        let id = doc.live_object_ids()[0];
+        let o = doc.object(id).unwrap();
+        let claimed = o.edges().iter().filter(|(_, e)| e.curve.is_some()).count();
+        assert_eq!(claimed, 4, "adopted on the moved vertex too");
+    }
+
+    /// An id held by several runs, none of them the record's own list,
+    /// stays unresolved; held once by the own list, it resolves there. A
+    /// file can hold an id twice, but the writer will not write one, so
+    /// the lookup is built in memory.
+    #[test]
+    fn an_id_in_several_runs_resolves_only_in_the_records_own() {
+        use super::{Placements, Transform};
+        use std::collections::BTreeMap;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/box.skp");
+        let m = skpwright::Model::parse(&std::fs::read(path).unwrap()).unwrap();
+        let mut p = Placements {
+            model: &m,
+            by_path: BTreeMap::new(),
+            of_run: BTreeMap::new(),
+            chain_of_run: BTreeMap::new(),
+            vertex_runs: BTreeMap::new(),
+            edge_runs: BTreeMap::new(),
+            curve_runs: BTreeMap::new(),
+        };
+        for ri in 0..3 {
+            p.of_run.insert(ri, vec![Transform::IDENTITY]);
+        }
+        let held = vec![(0, 5), (1, 7)];
+        let at = |own| p.locate(Some(&held), &[], own).map(|(ri, k, _)| (ri, k));
+        assert_eq!(at(Some(1)), Some((1, 7)), "the own list holds it once");
+        assert_eq!(at(Some(2)), None, "neither holder is the own list");
+        assert_eq!(at(None), None, "no own list");
+        let twice = vec![(1, 5), (1, 7)];
+        assert_eq!(
+            p.locate(Some(&twice), &[], Some(1))
+                .map(|(ri, k, _)| (ri, k)),
+            None,
+            "the own list holds it twice: ambiguous"
+        );
+    }
+
     /// Twelve definitions that all place each other (a model the writer
     /// will not write, so built in memory): past the work budget the
     /// repeats are left out as the walk meets them, with one warning, and
@@ -5062,6 +6261,23 @@ mod tests {
         model.guides[0].hidden = true;
         assert_eq!(convert(Rc::new(model.clone())).scene.guides.len(), 0);
         model.guides[0].hidden = false;
+        // On a slot linked to layer index 0 (a component definition's copy
+        // of the default layer; not slot 0): untagged.
+        if model.layers.is_empty() {
+            model.layers.push(skpwright::Layer {
+                name: "Layer0".to_string(),
+                visible: true,
+                rgba: [0, 0, 0, 255],
+            });
+        }
+        let slot0 = model.layer_links.iter().map(|(s, _)| *s).max().unwrap_or(0) + 1;
+        model.layer_links.push((slot0, 0));
+        model.guides[0].layer = slot0;
+        let out = convert(Rc::new(model.clone()));
+        assert!(
+            tags_of(&out.scene.guides[0]).is_empty(),
+            "a slot linked to layer index 0 is the default layer"
+        );
         // On a hidden layer: in, carrying the layer's tag, which is hidden.
         model.layers.push(skpwright::Layer {
             name: "Rig".to_string(),

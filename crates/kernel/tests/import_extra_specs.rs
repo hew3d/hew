@@ -108,6 +108,7 @@ fn soft_edges_rims_and_surfaces_are_adopted_where_they_hold() {
             face_back_materials: Vec::new(),
             imported: false,
             locked: false,
+            native: None,
         }))]),
         Vec::new(),
     )
@@ -157,6 +158,7 @@ fn a_claim_the_geometry_contradicts_is_dropped_not_forced() {
             face_back_materials: Vec::new(),
             imported: false,
             locked: false,
+            native: None,
         }))]),
         Vec::new(),
     )
@@ -1215,4 +1217,67 @@ fn a_loop_the_source_filled_keeps_its_face() {
     let loaded = Document::load(&doc.save()).unwrap();
     let back = loaded.sketch(loaded.sketch_ids()[0]).unwrap();
     assert_eq!(back.regions().values().filter(|r| !r.faceless).count(), 2);
+}
+
+/// The bottom rim of [`prism`] claimed as chords of a circle about the
+/// origin whose radius is `1 + dev`: every claimed vertex lies `dev` off
+/// it. `shift` moves the claimed center along X.
+fn rim_claims(dev: f64, shift: f64) -> MeshExtra {
+    let curves = (0..N)
+        .map(|i| {
+            (
+                [ring(i, 0.0), ring((i + 1) % N, 0.0)],
+                CurveGeom {
+                    center: Point3::new(shift, 0.0, 0.0),
+                    radius: 1.0 + dev,
+                },
+            )
+        })
+        .collect();
+    MeshExtra {
+        edge_curves: curves,
+        ..Default::default()
+    }
+}
+
+/// How many edges of the one Object an ingest of `extra` claims.
+fn claimed_after_ingest(extra: MeshExtra, native: bool) -> (usize, f64) {
+    let mut s = scene(vec![ImportNode::Mesh(prism(extra))]);
+    s.extra.native = native;
+    let mut doc = Document::new();
+    doc.ingest(s, Vec::new()).unwrap();
+    let obj = only_object(&doc);
+    let n = obj
+        .edges()
+        .iter()
+        .filter(|(_, e)| e.curve.is_some())
+        .count();
+    (n, obj.planarity_tol())
+}
+
+#[test]
+fn a_foreign_claim_enters_only_with_room_below_the_planarity_bound() {
+    // Every ingested Object of this prism has the import tolerance.
+    let tol = claimed_after_ingest(MeshExtra::default(), false).1;
+    let dev = tol - 0.5 * kernel::tol::POINT_MERGE;
+    assert_eq!(
+        claimed_after_ingest(rim_claims(dev, 0.0), false).0,
+        0,
+        "a foreign file's claim within a nanometer of the bound is not adopted"
+    );
+    assert_eq!(
+        claimed_after_ingest(rim_claims(dev, 0.0), true).0,
+        N,
+        "a claim Hew wrote is adopted up to the validator's own bound"
+    );
+}
+
+#[test]
+fn a_claim_adopted_from_a_foreign_file_survives_a_rounding_of_its_center() {
+    let tol = claimed_after_ingest(MeshExtra::default(), false).1;
+    // As close to the entry bound as a foreign claim may be.
+    let dev = tol - 1.01 * kernel::tol::POINT_MERGE;
+    assert_eq!(claimed_after_ingest(rim_claims(dev, 0.0), false).0, N);
+    // Written back and read again with its center off by a rounding.
+    assert_eq!(claimed_after_ingest(rim_claims(dev, 1e-12), true).0, N);
 }

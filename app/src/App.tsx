@@ -60,7 +60,7 @@ interface OpenStepProgress {
 import { TagsPanel } from './panels/TagsPanel'
 import { ComponentsPanel, PurgeUnusedButton } from './panels/ComponentsPanel'
 import { ConfirmDialog } from './panels/ConfirmDialog'
-import { getBusy, pulseBusy, subscribeBusy, useBusy } from './api/busyState'
+import { getBusy, notifyBusy, pulseBusy, setOpenHold, subscribeBusy, useBusy } from './api/busyState'
 import { busyBlocks } from './busy/commandClass'
 import { NATIVE_MENU_COMMANDS, NATIVE_MENU_NEVER_GREYED } from './i18n/nativeMenuCommands'
 import { useBusyReason } from './panels/busyReason'
@@ -809,10 +809,36 @@ export default function App() {
    * reverts) the instant it happens — so this exists purely to force a real
    * re-application of an explicit reselect, not to paper over any drift. */
   const [toolActivationSeq, setToolActivationSeq] = useState(0)
-  /** Whether a plugin command holds the document now: the store, or the
-   *  scene itself, which a stale store must not hide (lost-actions D5). */
-  const heldNow = useCallback((): boolean => getBusy() !== null || sceneRef.current?.busy() === true, [])
-  /** The floor under every control that writes (D21): while the document is
+  /** An open or an import is pending (see `holdOpen`): it replaces the
+   * document when it lands, and until then nothing else may touch the earlier
+   * one. A ref, so the check is synchronous. Every open and import entry
+   * point takes it, and it covers the whole run, the wait for a save in
+   * flight included. */
+  const skpOpenStepsRef = useRef(false)
+  /** Saves between their last prompt and their last call into the kernel. An
+   * open waits for them rather than meeting them half way. */
+  const savesRunningRef = useRef(0)
+  const savesWaitersRef = useRef<Array<() => void>>([])
+  /** Marks the start of a save's kernel-facing part; call the result when it
+   * ends, on every way out. */
+  const beginSave = useCallback((): (() => void) => {
+    savesRunningRef.current += 1
+    let ended = false
+    return () => {
+      if (ended) return
+      ended = true
+      savesRunningRef.current -= 1
+      if (savesRunningRef.current === 0) for (const wake of savesWaitersRef.current.splice(0)) wake()
+    }
+  }, [])
+  const savesSettled = useCallback((): Promise<void> => (
+    savesRunningRef.current === 0 ? Promise.resolve() : new Promise((resolve) => { savesWaitersRef.current.push(resolve) })
+  ), [])
+  /** Whether a plugin command or a pending open holds the document now: the
+   *  store, or the scene itself, which a stale store must not hide
+   */
+  const heldNow = useCallback((): boolean => getBusy() !== null || sceneRef.current?.busy() === true || skpOpenStepsRef.current, [])
+  /** The floor under every control that writes: while the document is
    *  held it pulses the busy notice and answers true. */
   const pulseIfHeld = useCallback((): boolean => {
     if (!heldNow()) return false
@@ -1168,6 +1194,37 @@ export default function App() {
     })
     return true
   }, [])
+  /**
+   * Takes the guard of a pending open or import (`skpOpenStepsRef`): false
+   * when another already holds it. While it is held every key is dropped, as
+   * `runBusy` does (a key was aimed at the earlier document, and must reach
+   * neither it nor the one about to replace it), including keys stamped
+   * before the open ended. The returned function lets go and tells whoever
+   * waited for the document (queued live-API frames, files handed over by the
+   * shell). Pair it with a `finally`.
+   */
+  const holdOpen = useCallback((): (() => void) | null => {
+    if (skpOpenStepsRef.current) return null
+    skpOpenStepsRef.current = true
+    setOpenHold(true)
+    let endedAt = Infinity
+    const swallow = (ev: KeyboardEvent) => {
+      if (ev.timeStamp > endedAt) return
+      ev.preventDefault()
+      ev.stopImmediatePropagation()
+    }
+    window.addEventListener('keydown', swallow, true)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      endedAt = performance.now()
+      window.setTimeout(() => window.removeEventListener('keydown', swallow, true), 100)
+      skpOpenStepsRef.current = false
+      setOpenHold(false)
+      notifyBusy()
+    }
+  }, [])
   /** STL units-chooser modal: the picked file's name, or null when closed. */
   const [pendingStlImport, setPendingStlImport] = useState<{ name: string } | null>(null)
   /** Tape Measure "resize the model?" confirmation (design tool-parity §3,
@@ -1358,10 +1415,6 @@ export default function App() {
   // ref (not state) so the guard is synchronous, before the first await.
   const openInFlightRef = useRef(false)
   const imagePlacementTokenRef = useRef(0)
-  /** A `.skp` open is stepping between paints (see runOpenSkp): nothing
-   * else may replace the document until it lands. A ref, so the check is
-   * synchronous. */
-  const skpOpenStepsRef = useRef(false)
   // Every write path checks skpOpenStepsRef: saveToRef, saveAsDocument (before
   // its dialog and again after it answers), the live `save` op, the autosave
   // tick, and, for a save frame the Scene would serve itself (the socket's or
@@ -1853,6 +1906,8 @@ export default function App() {
   // `null` here would erase that claim in the very window it protects.
   // Only a real transition to/from a path is reported.
   const lastReportedPathRef = useRef<string | null | undefined>(undefined)
+  // Claims taken by opens in flight, oldest first (see openPathInPlace).
+  const claimsRef = useRef<{ path: string; replaced: string | null }[]>([])
   useEffect(() => {
     if (!isTauri) return
     const handle = docSession.currentRef?.handle
@@ -3741,9 +3796,8 @@ export default function App() {
   reseedHiddenStateRef.current = reseedHiddenStateFromScene
 
   // The two halves of showing a just-loaded document the way its file says,
-  // shared by every load: a `.hew` (applyLoadedBytes), and a `.skp` opened
-  // or imported into the blank document, whose blank load applied the
-  // blank's view.
+  // shared by every load: a `.hew` (applyLoadedBytes), and an open or an
+  // import, once its document has been swapped in.
 
   // The section cut and view style the document holds. `section` comes from
   // `readLoadedSection`, called before `notifyLoaded`.
@@ -3791,29 +3845,24 @@ export default function App() {
     }
   }, [])
 
-  const applyLoadedBytes = useCallback((bytes: Uint8Array, file?: LoadedFile, opts?: { keepCamera?: boolean; announce?: boolean }): boolean => {
-    const scene = sceneRef.current
-    if (scene === null) return false
+  /**
+   * The reset half of a load: everything the app resets once a new document
+   * is the live one. It runs only after the kernel took the document (a
+   * `.hew` through `Scene.load`, an open or an import at its swap), never
+   * before: a refused load changes nothing here. `bytes` seeds the scene
+   * thumbnail cache (none for a document that has no `.hew` bytes yet).
+   */
+  const resetForLoadedDocument = useCallback((
+    scene: Scene,
+    bytes: Uint8Array | null,
+    file: LoadedFile | undefined,
+    opts: { keepCamera?: boolean; announce?: boolean } | undefined,
+    keptCamera: ReturnType<NonNullable<typeof viewportApi.current>['getCameraState']> | undefined,
+  ): void => {
     profileSourceRef.current = null
     loadSeqRef.current += 1
     imagePlacementTokenRef.current += 1
     setLibraryEdit(null)
-    // Revert to Saved reloads the document under the person's feet: the view
-    // stays where it is, over the camera the file was saved with.
-    const keptCamera = opts?.keepCamera === true ? viewportApi.current?.getCameraState() : undefined
-    if (file !== undefined) beginOpenAttempt({ name: file.name, label: file.label, bytes })
-    const loaded = loadHewBytes(scene, bytes)
-    if (!loaded.ok) {
-      lastLoadErrorRef.current = friendlyErrorText(loaded.error)
-      if (file !== undefined) noteOpenFailure('Open', loaded.error, { name: file.name, bytes })
-      if (loaded.panicked) {
-        setKernelPanicked(true)
-      }
-      // A file that would not open keeps its reason on screen until dismissed.
-      if (file !== undefined) toastOpenFailure(friendlyErrorText(loaded.error), !loaded.panicked, parseKernelErrorCode(loaded.error))
-      else handleToast(friendlyErrorText(loaded.error))
-      return false
-    }
     // Scene.load reuses the WASM Scene handle. A pending Save of the prior
     // document must not bind its old file to this newly loaded document.
     documentGenerationRef.current += 1
@@ -3826,8 +3875,8 @@ export default function App() {
     // A document replaced in place: subscribers hear the old one closed
     // and the new one opened (the reset follows in the same drain).
     if (documentLoadedRef.current) noteDocumentEvent('closed', documentName(docSessionRef.current), docSessionRef.current.currentRef)
-    // A `.skp` open loads a blank first and announces the real document
-    // itself once the import finishes (`announce: false`).
+    // An open or import announces the real document itself, once its
+    // report is in hand (`announce: false`).
     if (opts?.announce !== false) {
       noteDocumentEvent(
         'opened',
@@ -3913,18 +3962,44 @@ export default function App() {
     // file itself — restore whatever this exact document's bytes had cached
     // from a prior session. Fire-and-forget: a cache miss/failure just shows
     // placeholders, and must never delay or block the load it rides on.
-    void (async () => {
-      try {
-        const hash = await sha256Hex(bytes)
-        const cached = await loadSceneThumbnails(hash)
-        if (cached.size > 0) scenesRef.current.mergeThumbnails(cached)
-      } catch {
-        /* best-effort — placeholders are fine */
-      }
-    })()
+    if (bytes !== null) {
+      void (async () => {
+        try {
+          const hash = await sha256Hex(bytes)
+          const cached = await loadSceneThumbnails(hash)
+          if (cached.size > 0) scenesRef.current.mergeThumbnails(cached)
+        } catch {
+          /* best-effort — placeholders are fine */
+        }
+      })()
+    }
     pumpEvents(scene)
+  }, [reseedHiddenStateFromScene, noteDocumentEvent, setLibraryEdit, applyLoadedView, frameLoadedDocument])
+  const resetForLoadedDocumentRef = useRef(resetForLoadedDocument)
+  resetForLoadedDocumentRef.current = resetForLoadedDocument
+
+  const applyLoadedBytes = useCallback((bytes: Uint8Array, file?: LoadedFile, opts?: { keepCamera?: boolean; announce?: boolean }): boolean => {
+    const scene = sceneRef.current
+    if (scene === null) return false
+    // Revert to Saved reloads the document under the person's feet: the view
+    // stays where it is, over the camera the file was saved with.
+    const keptCamera = opts?.keepCamera === true ? viewportApi.current?.getCameraState() : undefined
+    if (file !== undefined) beginOpenAttempt({ name: file.name, label: file.label, bytes })
+    const loaded = loadHewBytes(scene, bytes)
+    if (!loaded.ok) {
+      lastLoadErrorRef.current = friendlyErrorText(loaded.error)
+      if (file !== undefined) noteOpenFailure('Open', loaded.error, { name: file.name, bytes })
+      if (loaded.panicked) {
+        setKernelPanicked(true)
+      }
+      // A file that would not open keeps its reason on screen until dismissed.
+      if (file !== undefined) toastOpenFailure(friendlyErrorText(loaded.error), !loaded.panicked, parseKernelErrorCode(loaded.error))
+      else handleToast(friendlyErrorText(loaded.error))
+      return false
+    }
+    resetForLoadedDocument(scene, bytes, file, opts, keptCamera)
     return true
-  }, [handleToast, toastOpenFailure, reseedHiddenStateFromScene, noteDocumentEvent, setLibraryEdit, applyLoadedView, frameLoadedDocument])
+  }, [handleToast, toastOpenFailure, resetForLoadedDocument])
   // Keep the harness's Open path ( __hew_test.load) pointed at the latest
   // applyLoadedBytes closure.
   applyLoadedBytesRef.current = applyLoadedBytes
@@ -4143,7 +4218,7 @@ export default function App() {
   // caller has already confirmed discard and holds openInFlightRef for the
   // whole gesture; `scene` is the live Scene it captured at the top of that
   // gesture.
-  const runImportPick = useCallback(async (scene: Scene, pick: ImportPick) => {
+  const runImportPick = useCallback(async (scene: Scene, pick: ImportPick): Promise<boolean> => {
     // STL carries no units of its own — ask before doing any blocking work
     // (unlike the other formats, which get no prompt at all). Cancelling
     // here leaves the current document untouched, same as cancelling the
@@ -4151,11 +4226,15 @@ export default function App() {
     let stlUnitScale = 0.001 // unused for non-STL kinds
     if (pick.kind === 'stl') {
       const chosen = await promptStlUnits(pick.name)
-      if (chosen === null) return
+      if (chosen === null) return false
       // A hold may have begun while the units dialog was up.
-      if (pulseIfHeld()) return
+      if (pulseIfHeld()) return false
       stlUnitScale = chosen
     }
+    // The same guard an open takes: nothing else replaces or touches the
+    // document until the import lands or is refused.
+    const release = holdOpen()
+    if (release === null) return false
 
     // Show the overlay BEFORE any blocking work.
     //
@@ -4167,7 +4246,7 @@ export default function App() {
     // the synchronous import ahead of the paint and the overlay would not
     // show until partway through the freeze.  See nextPaint() in paint.ts.
     //
-    // NOTE: import_dae runs synchronously on the main thread, so the CSS
+    // NOTE: the import runs synchronously on the main thread, so the CSS
     // spinner animation will freeze while it parses.  The text message still
     // communicates progress.  True smooth animation would require running the
     // import in a Web Worker (future work — needs a SharedArrayBuffer channel
@@ -4177,49 +4256,29 @@ export default function App() {
       setReportOpened(false)
       setIsImporting(true)
     })
-    await nextPaint()
-
     let report: ImportReport
+    let discardsUnsaved = false
     try {
+      // A save started before this import writes the document it was started
+      // on: the import begins once it has ended.
+      await savesSettled()
+      await nextPaint()
       // First, so the catch below only ever blames this file.
       beginOpenAttempt({ name: pick.name, label: OPEN_FILE_LABELS[pick.kind], bytes: pick.bytes })
-      // Reset to a blank document first (replace semantics).
-      //
-      // applyLoadedBytes(blank) calls scene.load(), clears selection/context,
-      // and calls notifyLoaded() under suppressDirtyRef so the dirty mark is
-      // suppressed — the afterImport state below owns the dirty flag.
-      // We must bail if the blank load fails (should never happen in practice).
-      const blank = blankBytesRef.current
-      if (blank === null) {
-        clearOpenAttempt()
-        return
-      }
-      const discardsUnsaved = docSessionRef.current.dirty
-      const blankOk = applyLoadedBytes(blank)
-      if (!blankOk) {
-        clearOpenAttempt()
-        return
-      }
-      // The previous document is gone as of the blank load above (even if
-      // the import below fails) — drop its autosave snapshot with it.
-      if (discardsUnsaved) void clearRecoverySnapshot()
-
-      // Import into the now-empty document, dispatched by format. STL has no
-      // internal object names, so name its Objects from the file stem (the
-      // picked basename minus the .stl extension); a blank stem falls back
-      // to "Imported" in the kernel.
+      // The kernel builds the imported document on the side and swaps it in
+      // only if the import succeeds (`import_as_document`): a refusal leaves
+      // the earlier document, its name, its unsaved mark and its recovery
+      // snapshot exactly as they were. STL has no internal object names, so
+      // name its Objects from the file stem (the picked basename minus the
+      // .stl extension); a blank stem falls back to "Imported" in the kernel.
       const stlStem = pick.name.replace(/\.stl$/i, '').trim() || undefined
-      report = (
-        pick.kind === 'gltf'
-          ? scene.import_gltf(pick.bytes)
-          : pick.kind === 'skp'
-            ? scene.import_skp(pick.bytes)
-            : pick.kind === 'stl'
-              ? scene.import_stl(pick.bytes, stlUnitScale, stlStem)
-              : scene.import_dae(
-                  pick.bytes,
-                  Object.keys(pick.images).length > 0 ? pick.images : null,
-                )
+      discardsUnsaved = docSessionRef.current.dirty
+      report = scene.import_as_document(
+        pick.kind,
+        pick.bytes,
+        pick.kind === 'dae' && Object.keys(pick.images).length > 0 ? pick.images : null,
+        stlUnitScale,
+        stlStem,
       ) as ImportReport
     } catch (err: unknown) {
       noteOpenFailure('Import', err, pick)
@@ -4227,63 +4286,57 @@ export default function App() {
       // for the browser kernel) hands the page to the crash screen inside
       // noteOpenFailure; the toast below is for ordinary refusals.
       handleToast(t`Import failed: ${ph({ reason: friendlyErrorText(err) })}`, undefined, { persistent: true })
-      // The blank-document replace above already committed (applyLoadedBytes
-      // mutates the live scene directly, with no rollback), even though the
-      // import into it just failed — the live scene really is blank now.
-      // Reflect that in docSession (as a fresh untitled document, exactly
-      // like newDocument's blank reset) rather than leaving it pointing at
-      // whatever file/handle was open before this gesture: without this, the
-      // next Save would write the now-blank scene straight to that stale
-      // path with no prompt, silently destroying a perfectly good file.
-      setDocSession(afterOpen(null, Date.now()))
-      return
-    } finally {
-      // Always clear the overlay — even on throw, so it can never get stuck.
+      // Nothing else changes: the earlier document is still the live one.
       setIsImporting(false)
+      release()
+      return false
     }
-    clearOpenAttempt()
+    try {
+      clearOpenAttempt()
+      // The imported document is the live one: reset what the app keeps for
+      // a document, then tessellate and seed hidden state from the
+      // registries the import populated (hidden .skp layers, groups and
+      // components come up hidden). A `.skp` brings its section cut and view
+      // style along (`applyLoadedView`, in the reset).
+      resetForLoadedDocumentRef.current(scene, null, undefined, { announce: false }, undefined)
+      // The earlier document is gone: so is its autosave snapshot.
+      if (discardsUnsaved) void clearRecoverySnapshot()
 
-    // Tessellate the imported objects and update session state.
-    //
-    // notifyLoaded() calls handleSceneRefresh() which tessellates the new
-    // objects and bumps docRev.  suppressDirtyRef is false here so the dirty
-    // mark would normally fire — but we immediately set afterImport() which
-    // owns dirty=true, so the net effect is correct.
-    // A `.skp` brings its section cut and view style into the blank document.
-    const importedSection = pick.kind === 'skp' ? readLoadedSection(scene) : null
-    viewportApi.current?.notifyLoaded()
-    if (pick.kind === 'skp') applyLoadedView(scene, importedSection)
+      // Commit the session state.
+      //
+      // afterImport() sets currentRef=null (so Save always prompts — no silent
+      // overwrite risk on either WebFileHost or TauriFileHost) and dirty=true.
+      // The importedName is used by deriveTitle (window title) and by
+      // saveAsDocument's suggested filename.
+      setDocSession(afterImport(pick.name, Date.now()))
+      // The reset above ran with dirty-marking suppressed: the import's own
+      // commit is what schedules the recovery copy of the imported document.
+      armAutosaveTick()
+      noteDocumentEvent('opened', pick.name, null)
+      pumpEvents(scene)
 
-    // Re-seed hidden tags and hidden nodes from the registries the import just
-    // populated — the applyLoadedBytes(blank) call above seeded from an empty
-    // document, so hidden-by-default tags/nodes (e.g. a hidden .skp layer or
-    // hidden group/component) only show up now that scene.import_* has
-    // registered them.
-    reseedHiddenStateFromScene(scene)
-
-    // Commit the session state.
-    //
-    // afterImport() sets currentRef=null (so Save always prompts — no silent
-    // overwrite risk on either WebFileHost or TauriFileHost) and dirty=true.
-    // The importedName is used by deriveTitle (window title) and by
-    // saveAsDocument's suggested filename.
-    setDocSession(afterImport(pick.name, Date.now()))
-
-    setImportReport(report)
-    const fmt =
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- diagnostic log line, English for the maintainer
-      pick.kind === 'gltf' ? 'glTF' : pick.kind === 'skp' ? 'SKP' : pick.kind === 'stl' ? 'STL' : 'DAE'
-    LogStore.log.info('app', `Imported ${fmt}: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})`)
-    for (const note of importReportLogNotes(report)) LogStore.log.warn('app', `Imported ${fmt}: ${note}`)
-    requestAnimationFrame(() => { viewportApi.current?.zoomExtents() })
-  }, [handleToast, applyLoadedBytes, clearRecoverySnapshot, promptStlUnits, reseedHiddenStateFromScene, applyLoadedView])
+      setImportReport(report)
+      const fmt =
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- diagnostic log line, English for the maintainer
+        pick.kind === 'gltf' ? 'glTF' : pick.kind === 'skp' ? 'SKP' : pick.kind === 'stl' ? 'STL' : 'DAE'
+      LogStore.log.info('app', `Imported ${fmt}: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})`)
+      for (const note of importReportLogNotes(report)) LogStore.log.warn('app', `Imported ${fmt}: ${note}`)
+      requestAnimationFrame(() => { viewportApi.current?.zoomExtents() })
+      return true
+    } finally {
+      // Always clear the overlay and the guard, so they can never get stuck.
+      setIsImporting(false)
+      release()
+    }
+  }, [handleToast, clearRecoverySnapshot, promptStlUnits, holdOpen, savesSettled, noteDocumentEvent, armAutosaveTick])
 
   // The ONE open-skp path: every route that opens a `.skp` as the document's
   // OWN file (File ▸ Open, Open Recent, drag-drop, argv / single-instance /
-  // Open With, the web recents shelf) lands here. It loads blank bytes the
-  // way runImportPick does, then `Scene.open_skp` (which imports AND keeps
-  // the bytes as the source a later save builds on), runs the same post-import
-  // UI steps (notify loaded, seed hidden keys/tags, scenes, the report), and
+  // Open With, the web recents shelf) lands here. It steps `Scene.open_skp_*`
+  // (the kernel builds the document on the side, imports AND keeps the bytes
+  // as the source a later save builds on, and swaps it in at the end; a
+  // refusal leaves the earlier document untouched), runs the reset half of a
+  // load (notify loaded, seed hidden keys/tags, scenes, the report), and
   // commits `afterOpen` with the container's format — NOT `afterImport`. The
   // result is a clean document titled `Model.skp` whose Save writes the file
   // back in its own container. File ▸ Import… stays runImportPick: additive
@@ -4300,58 +4353,61 @@ export default function App() {
     // (a drop, a recent, a path from the shell) could land while the
     // document is half built; refuse it. Every way out of here settles
     // the overlay and the guard.
-    if (skpOpenStepsRef.current) return false
-    skpOpenStepsRef.current = true
+    // The hold is taken inside the `try` below, so a throw while taking it
+    // cannot leak it; `release` is let go last, in every way out.
+    let release: (() => void) | null = null
     const keptCamera = opts?.keepCamera === true ? viewportApi.current?.getCameraState() : undefined
+    // Ends the overlay. The guard is let go separately, and last on the
+    // success path: whatever waited for the document (a queued live-API
+    // frame, a plugin command) runs on the opened document, so the session
+    // must already have committed it, or the dirty mark of that edit is
+    // overwritten by the open's own clean one.
     const settle = () => {
-      skpOpenStepsRef.current = false
       setIsImporting(false)
       setOpenProgress(null)
     }
-    flushSync(() => {
-      setImportingName(pick.name)
-      setReportOpened(true)
-      setIsImporting(true)
-      setOpenProgress({ phase: 'read', done: 0, total: 0, bytes: pick.bytes.byteLength })
-    })
-    await nextPaint()
-
-    const blank = blankBytesRef.current
-    if (blank === null) {
-      settle()
-      return false
-    }
-    // The open runs in steps between paints, so the overlay can say how
-    // far it has come: reading the file is the one step that cannot be
-    // split; the placements and then the objects come a budget of work
-    // at a time (see `Scene.open_skp_step`). The file is read before the
-    // blank load, so one the reader refuses (a SketchUp version it does
-    // not read, a damaged file) leaves the open document as it was.
-    // Noted before the kernel sees the file: a kernel that dies mid-open
-    // never gets as far as a catch below.
-    beginOpenAttempt({ name: pick.name, label: OPEN_FILE_LABELS.skp, bytes: pick.bytes })
-    LogStore.log.info('app', `Opening SKP: ${formatBytes(pick.bytes.byteLength)}`)
     let step: OpenStepProgress
-    try {
-      step = scene.open_skp_begin(pick.bytes) as OpenStepProgress
-    } catch (err: unknown) {
-      noteOpenFailure('SKP open', err, pick)
-      toastOpenFailure(t`Open failed: ${ph({ reason: friendlyErrorText(err) })}`, isKernelRefusal(err), parseKernelErrorCode(err))
-      settle()
-      return false
-    }
-
     let report: ImportReport & { container: string; compat?: boolean }
-    try {
-      const discardsUnsaved = docSessionRef.current.dirty
-      if (!applyLoadedBytes(blank, undefined, { keepCamera: opts?.keepCamera, announce: false })) {
-        clearOpenAttempt()
-        settle()
-        return false
+    // Ends the open the app gives up on. The kernel keeps a begun open until
+    // something ends it, and refuses every edit meanwhile. This stands in for
+    // a kernel `open_skp_abandon`: a begin that is refused (bytes that are not
+    // a .skp) clears the pending open before it parses, stages nothing and
+    // leaves the live document alone. Its one gap: the begin first checks for
+    // an open plugin compound, so an open abandoned while a plugin is
+    // mid-change stays pending until the compound ends.
+    const abandonOpen = () => {
+      try {
+        scene.open_skp_begin(new Uint8Array(0))
+      } catch {
+        // The refusal is the point.
       }
-      // The previous document is gone as of the blank load (even if the open
-      // below fails) — drop its autosave snapshot with it.
-      if (discardsUnsaved) void clearRecoverySnapshot()
+    }
+    try {
+      release = holdOpen()
+      if (release === null) return false
+      flushSync(() => {
+        setImportingName(pick.name)
+        setReportOpened(true)
+        setIsImporting(true)
+        setOpenProgress({ phase: 'read', done: 0, total: 0, bytes: pick.bytes.byteLength })
+      })
+      // A save started before this open writes the document it was started
+      // on: the open begins once it has ended.
+      await savesSettled()
+      await nextPaint()
+
+      // The open runs in steps between paints, so the overlay can say how
+      // far it has come: reading the file is the one step that cannot be
+      // split; the placements and then the objects come a budget of work
+      // at a time (see `Scene.open_skp_step`). The kernel builds the document
+      // on the side and swaps it in at the last step, so until then the
+      // earlier document is the live one, untouched, and a refusal at any step
+      // leaves it, its name, its unsaved mark and its recovery snapshot as they
+      // were. Noted before the kernel sees the file: a kernel that dies
+      // mid-open never gets as far as a catch below.
+      beginOpenAttempt({ name: pick.name, label: OPEN_FILE_LABELS.skp, bytes: pick.bytes })
+      LogStore.log.info('app', `Opening SKP: ${formatBytes(pick.bytes.byteLength)}`)
+      step = scene.open_skp_begin(pick.bytes) as OpenStepProgress
       while (step.phase !== 'done') {
         flushSync(() => setOpenProgress({ phase: step.phase as OpenProgress['phase'], done: step.done, total: step.total, shapes: step.shapes }))
         await nextPaint()
@@ -4364,70 +4420,68 @@ export default function App() {
       // nothing is unsaved. Without the mark the document would read dirty
       // (and Undo-to-clean would never land) right after opening.
       scene.mark_saved()
-      skpSourceGenRef.current += 1
-      clearOpenAttempt()
     } catch (err: unknown) {
+      abandonOpen()
       noteOpenFailure('SKP open', err, pick)
       toastOpenFailure(t`Open failed: ${ph({ reason: friendlyErrorText(err) })}`, isKernelRefusal(err), parseKernelErrorCode(err))
-      // The blank load committed even though the open failed: reflect a fresh
-      // untitled document so the next Save can never write to a stale file
-      // (same reasoning as runImportPick's catch).
-      setDocSession(afterOpen(null, Date.now()))
-      noteDocumentEvent('opened', documentName(afterOpen(null, 0)), null)
-      pumpEvents(scene)
       settle()
+      release?.()
       return false
     }
 
-    // Tessellate and re-seed hidden state — the blank load seeded from an
-    // empty registry. The dirty mark is suppressed: afterOpen owns it.
-    // The overlay stays up (its last phase) until the view is ready.
-    const openedSection = readLoadedSection(scene)
-    suppressDirtyRef.current = true
+    // The new document is the live one: reset what the app keeps for a
+    // document, tessellate it and seed hidden state from its registries. The
+    // dirty mark is suppressed there: afterOpen owns it. The overlay stays up
+    // (its last phase) until the view is ready.
+    const discardsUnsaved = docSessionRef.current.dirty
     try {
-      viewportApi.current?.notifyLoaded()
+      try {
+        resetForLoadedDocumentRef.current(scene, null, undefined, { keepCamera: opts?.keepCamera, announce: false }, keptCamera)
+      } catch (err: unknown) {
+        // The kernel has swapped the document in already: the open succeeded
+        // and the session is committed below as on any open (so the earlier
+        // file binding and dirty mark do not outlive it, and a later Save
+        // never writes this document over the old path). A failed reset is
+        // not a failed open: no failure toast or report, only the console.
+        console.error('SKP open: resetting the app for the opened document failed', err)
+      } finally {
+        // As on a clean open: the attempt is over and the earlier
+        // document's autosave snapshot goes with the document.
+        clearOpenAttempt()
+        if (discardsUnsaved) void clearRecoverySnapshot()
+        settle()
+      }
+      const format = normalizeDocFormat(report.container)
+      skpCompatRef.current = report.compat === true
+      // A file read only in part is not bound to the document: a Save over it
+      // would replace the whole file with the part, so Save asks where.
+      const inPart = report.incomplete === true
+      const ref: FileRef | null = inPart ? null : { name: pick.name, format, handle: pick.handle ?? null }
+      setDocSession(inPart ? afterPartialOpen(pick.name, Date.now()) : afterOpen(ref, Date.now()))
+      // The import is done: announce the real document.
+      noteDocumentEvent('opened', pick.name, ref)
+      pumpEvents(scene)
+      if (opts?.silentReport !== true || inPart) setImportReport(report)
+      const kernelMemory = kernelMemoryBytes()
+      LogStore.log.info('app', `Opened SKP: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})${kernelMemory === null ? '' : `; kernel memory ${formatBytes(kernelMemory)}`}`)
+      for (const note of importReportLogNotes(report)) LogStore.log.warn('app', `Opened SKP: ${note}`)
+      if (isTauri && typeof pick.handle === 'string') {
+        const path = pick.handle
+        // The shell may hold this window's claim on the path (openPath takes
+        // it before the open): a window not bound to the file gives it up.
+        if (inPart) lastReportedPathRef.current = null
+        import('@tauri-apps/api/core').then(({ invoke }) => {
+          if (inPart) invoke('set_document_path', { path: null }).catch(() => { /* older shell — ignore */ })
+          return invoke('push_recent', { path })
+        }).catch(() => { /* ignore */ })
+      } else if (!isTauri) {
+        void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, format)
+      }
+      return true
     } finally {
-      suppressDirtyRef.current = false
-      settle()
+      release?.()
     }
-    applyLoadedView(scene, openedSection)
-    reseedHiddenStateFromScene(scene)
-
-    const format = normalizeDocFormat(report.container)
-    skpCompatRef.current = report.compat === true
-    // A file read only in part is not bound to the document: a Save over it
-    // would replace the whole file with the part, so Save asks where.
-    const inPart = report.incomplete === true
-    const ref: FileRef | null = inPart ? null : { name: pick.name, format, handle: pick.handle ?? null }
-    setDocSession(inPart ? afterPartialOpen(pick.name, Date.now()) : afterOpen(ref, Date.now()))
-    // The import is done: announce the real document, not the blank.
-    noteDocumentEvent('opened', pick.name, ref)
-    pumpEvents(scene)
-    if (opts?.silentReport !== true || inPart) setImportReport(report)
-    const kernelMemory = kernelMemoryBytes()
-    LogStore.log.info('app', `Opened SKP: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})${kernelMemory === null ? '' : `; kernel memory ${formatBytes(kernelMemory)}`}`)
-    for (const note of importReportLogNotes(report)) LogStore.log.warn('app', `Opened SKP: ${note}`)
-    frameLoadedDocument(scene, keptCamera !== undefined)
-    requestAnimationFrame(() => {
-      // A document with Scenes opens on its first Scene — after the framing
-      // above so the Scene's camera wins (view state; never dirties).
-      scenesRef.current.activateFirstOnLoad()
-      if (keptCamera !== undefined) viewportApi.current?.applyCameraState(keptCamera)
-    })
-    if (isTauri && typeof pick.handle === 'string') {
-      const path = pick.handle
-      // The shell may hold this window's claim on the path (openPath takes
-      // it before the open): a window not bound to the file gives it up.
-      if (inPart) lastReportedPathRef.current = null
-      import('@tauri-apps/api/core').then(({ invoke }) => {
-        if (inPart) invoke('set_document_path', { path: null }).catch(() => { /* older shell — ignore */ })
-        return invoke('push_recent', { path })
-      }).catch(() => { /* ignore */ })
-    } else if (!isTauri) {
-      void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, format)
-    }
-    return true
-  }, [handleToast, toastOpenFailure, applyLoadedBytes, clearRecoverySnapshot, reseedHiddenStateFromScene, noteDocumentEvent, applyLoadedView, frameLoadedDocument])
+  }, [toastOpenFailure, clearRecoverySnapshot, noteDocumentEvent, holdOpen, savesSettled])
 
   // The unified Open dialog: ONE picker accepting `.hew` plus every import
   // format, dispatching on the extension the user picked (see
@@ -4860,6 +4914,8 @@ export default function App() {
           }
         }
       }
+      // An open may have begun during the awaits above: the save yields to it.
+      if (skpOpenStepsRef.current) return false
       // `Scene.save()` is transparent to an open explode session — it
       // serializes as-if-closed, so saving mid-session needs no special
       // handling here (the session, and its dimming/scoping, is untouched).
@@ -4872,6 +4928,9 @@ export default function App() {
       const docGenerationAtMeta = docGenerationRef.current
       noteDocumentEvent('will_save', documentName(docSessionRef.current), ref, ref.format)
       pumpEvents(scene)
+      // From here to its last call into the kernel the save is in flight: an
+      // open or import that starts meanwhile waits for it (`savesSettled`).
+      const endSave = beginSave()
       try {
         // A `.skp` file saves in its own container — NEVER the `.hew` bytes
         // (they would corrupt the file). `save_skp` builds on the file the
@@ -4975,9 +5034,11 @@ export default function App() {
         lastSaveErrorRef.current = friendlyErrorText(err)
         handleToast(t`Save failed: ${ph({ reason: friendlyErrorText(err) })}`)
         return false
+      } finally {
+        endSave()
       }
     },
-    [handleToast, toastOpenFailure, pushCameraStateToScene, noteSkpSimplified, noteDocumentEvent, reportDocumentId, setLibraryEdit, pushStickyToast, DOC_CHANGED_BEFORE_SAVE, SAVE_WRITTEN_BUT_REPLACED, currentLibraryItemName, queueDocumentWrite, commitSave, stillSaved],
+    [beginSave, handleToast, toastOpenFailure, pushCameraStateToScene, noteSkpSimplified, noteDocumentEvent, reportDocumentId, setLibraryEdit, pushStickyToast, DOC_CHANGED_BEFORE_SAVE, SAVE_WRITTEN_BUT_REPLACED, currentLibraryItemName, queueDocumentWrite, commitSave, stillSaved],
   )
 
   const saveDocument = useCallback(
@@ -5045,6 +5106,8 @@ export default function App() {
     const suggestedName = nameForFormat(documentName(docSessionRef.current), format)
     noteDocumentEvent('will_save', documentName(docSessionRef.current), null, format)
     pumpEvents(scene)
+    // In flight until its last call into the kernel: an open waits for it.
+    const endSave = beginSave()
     try {
       // Read right before serialization (see `saveToRef`).
       const savePoint = savePointOf(scene, documentGenerationRef.current)
@@ -5104,8 +5167,10 @@ export default function App() {
     } catch (err: unknown) {
       handleToast(t`Save As failed: ${ph({ reason: friendlyErrorText(err) })}`)
       return false
+    } finally {
+      endSave()
     }
-  }, [docSession.currentRef, handleToast, pushCameraStateToScene, promptSaveFormat, noteSkpSimplified, noteDocumentEvent, reportDocumentId, queueDocumentWrite, commitSave, stillSaved, SAVE_WRITTEN_BUT_REPLACED])
+  }, [beginSave, docSession.currentRef, handleToast, pushCameraStateToScene, promptSaveFormat, noteSkpSimplified, noteDocumentEvent, reportDocumentId, queueDocumentWrite, commitSave, stillSaved, SAVE_WRITTEN_BUT_REPLACED])
 
   // The loss notice's "Save a .hew copy": write the document as `.hew`
   // through the Save As picker WITHOUT rebinding — `currentRef` (and the
@@ -5194,6 +5259,35 @@ export default function App() {
     const scene = sceneRef.current
     if (scene === null) return false
     const { invoke } = await import('@tauri-apps/api/core')
+    // An open that does not land gives the claim it took back to the
+    // document the window still has: the file that document is bound to (or
+    // none), so a second open of that file still finds this window.
+    const earlierHandle = docSessionRef.current.currentRef?.handle
+    const earlierPath = typeof earlierHandle === 'string' ? earlierHandle : null
+    // What the window held when this open took its claim: another open that
+    // began first (and now holds the document) may have taken one already.
+    const claim: { path: string; replaced: string | null } = { path, replaced: earlierPath }
+    const takeClaim = (): void => {
+      claim.replaced = lastReportedPathRef.current ?? null
+      claimsRef.current.push(claim)
+      lastReportedPathRef.current = path
+      invoke('set_document_path', { path }).catch(() => { /* older shell — ignore */ })
+    }
+    const giveUpClaim = (): void => {
+      // A claim taken since (by an open that landed or is running) is not
+      // this open's to undo.
+      const chain = claimsRef.current
+      const at = chain.indexOf(claim)
+      if (at < 0) return
+      chain.splice(at, 1)
+      // A later open took its claim over this one's: it now stands where
+      // this one stood, so it restores what this one had replaced.
+      const later = chain[at]
+      if (later !== undefined && later.replaced === path) later.replaced = claim.replaced
+      if (lastReportedPathRef.current !== path) return
+      lastReportedPathRef.current = claim.replaced
+      invoke('set_document_path', { path: claim.replaced }).catch(() => { /* ignore */ })
+    }
     // A pending save may be writing this very file: read what it leaves.
     const readFile = async (): Promise<ArrayBuffer> => {
       if (documentWritesPendingRef.current > 0) await documentWritesSettled()
@@ -5205,8 +5299,7 @@ export default function App() {
       // opening its own copy (`DocumentPaths` in main.rs). Released again if
       // the open fails to land — the session effect never re-reports an
       // unchanged null.
-      invoke('set_document_path', { path }).catch(() => { /* older shell — ignore */ })
-      lastReportedPathRef.current = path
+      takeClaim()
       let landed = false
       try {
         const buf = await readFile()
@@ -5226,10 +5319,8 @@ export default function App() {
           await bindLibraryItemForPath(path, bytes, openedRef, true)
         }
       } finally {
-        if (!landed) {
-          lastReportedPathRef.current = null
-          invoke('set_document_path', { path: null }).catch(() => { /* ignore */ })
-        }
+        if (landed) claimsRef.current = claimsRef.current.filter((c) => c !== claim)
+        else giveUpClaim()
       }
       return landed
     }
@@ -5237,18 +5328,15 @@ export default function App() {
       // A `.skp` path opens as the document's own file (Open Recent, drag-
       // drop, argv, Open With, a File ▸ Open pick delivered to a new
       // window): claim the path like `.hew`, release it if the open fails.
-      invoke('set_document_path', { path }).catch(() => { /* older shell — ignore */ })
-      lastReportedPathRef.current = path
+      takeClaim()
       let landed = false
       try {
         const buf = await readFile()
         if (pulseIfHeld()) return false
         landed = await runOpenSkp(scene, { name: basenameOf(path), bytes: new Uint8Array(buf), handle: path })
       } finally {
-        if (!landed) {
-          lastReportedPathRef.current = null
-          invoke('set_document_path', { path: null }).catch(() => { /* ignore */ })
-        }
+        if (landed) claimsRef.current = claimsRef.current.filter((c) => c !== claim)
+        else giveUpClaim()
       }
       return landed
     }
@@ -5267,8 +5355,7 @@ export default function App() {
       toastOpenFailure(t`Hew cannot open this kind of file.`, true, 'UnsupportedFileType')
       return false
     }
-    await runImportPick(scene, pick)
-    return true
+    return runImportPick(scene, pick)
   }, [applyLoadedBytes, clearRecoverySnapshot, runImportPick, runOpenSkp, toastOpenFailure, bindLibraryItemForPath, withoutNoteOrReport, documentWritesSettled, pulseIfHeld])
 
   // File ▸ Revert to Saved, after its confirmation (and the live API's
@@ -11277,7 +11364,7 @@ export default function App() {
           and while a .skp open steps between paints (with its progress).
           The overlay is painted before the blocking call via a double rAF in
           importDocument; runOpenSkp settles it on every way out, so a
-          thrown error or a refused blank load never leaves it stuck. */}
+          thrown error or a refused open never leaves it stuck. */}
       {isImporting && <ImportingOverlay fileName={importingName} opening={reportOpened} progress={openProgress} />}
       {busyNote !== null && <BusyOverlay message={busyNote} />}
 

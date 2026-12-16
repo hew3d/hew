@@ -66,7 +66,7 @@ import type { Scene } from '../wasm/loader'
 import type { ViewportApi } from '../viewport/Viewport'
 import { getLengthUnit, setLengthUnit, subscribe as subscribeLengthUnit } from '../settings/units'
 import { tagged } from '../test/taggedDispatch'
-import { getBusy, setBusy } from './busyState'
+import { getBusy, notifyBusy, setBusy } from './busyState'
 import { setForwardRouter } from './forwardRouter'
 
 function fire(event: string, payload: unknown): void {
@@ -226,6 +226,26 @@ describe('installLiveBridge', () => {
     scene.api_dispatch.mockReturnValue(JSON.stringify({ reply: '{"jsonrpc":"2.0","id":5,"result":{}}' }))
     fire('hew://api-frame', { connId: 1, frame: '{"jsonrpc":"2.0","id":5,"method":"hew.query.scene","params":{}}' })
     expect(scene.api_dispatch).toHaveBeenCalledOnce()
+  })
+
+  // An open or import builds a document on the side while the earlier one is
+  // still live: a frame that changes the document waits for the open to end,
+  // in arrival order, and runs on whichever document the app has by then.
+  it('holds a mutating frame while an open is pending and dispatches it, in order, when the open ends', async () => {
+    let opening = true
+    installLiveBridge({ ...deps, isOpeningDocument: () => opening })
+    await flush()
+    fire('hew://api-connection-open', { connId: 1 })
+    scene.api_dispatch.mockReturnValue(JSON.stringify({ reply: '{"jsonrpc":"2.0","id":5,"result":{}}' }))
+    const frame = (id: number, method: string) => JSON.stringify({ jsonrpc: '2.0', id, method, params: {} })
+    fire('hew://api-frame', { connId: 1, frame: frame(1, 'hew.sketch.draw_rect') })
+    fire('hew://api-frame', { connId: 1, frame: frame(2, 'hew.sketch.draw_line') })
+    // Held: not dispatched, and the shell is told it is queued.
+    expect(scene.api_dispatch).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(emitMock).toHaveBeenCalledWith('hew://api-queued', { connId: 1 }))
+    opening = false
+    notifyBusy()
+    expect(scene.api_dispatch.mock.calls.map(([, f]) => JSON.parse(f as string).id)).toEqual([1, 2])
   })
 
   it('registers all three window-scoped listeners', async () => {

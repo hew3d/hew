@@ -37,6 +37,13 @@ The list starts on the document's current format (Hew for a new document). Chang
 
 A SketchUp file cannot hold everything a Hew document can. The first time a Save or Save As to `.skp` leaves something out or simplifies it (for example, curved surfaces are written as smooth facets), Hew shows a notice listing what changed. It appears once per document, does not block anything, and has a **Save a .hew copy** button that writes a `.hew` through the Save As dialog without switching the document away from its `.skp`. Later saves of that document are silent. File ▸ Export… can also write both `.skp` flavors as copies; see [Import and export](/learn/import-export/).
 
+A few things come out differently in SketchUp:
+
+- A texture that a face shows only through the paint of its group or component is positioned by SketchUp, not by Hew. On a face that was reversed in the original file it can look mirrored there. Hew shows it the same as before when you reopen the file.
+- A tag with a custom line style is saved with a solid line. SketchUp's twelve built-in styles are kept.
+- SketchUp 2017 and older formats can't store a section's fill, so a save to one of them leaves it out.
+- A tag you name "Layer0" shows as "Layer0#1" in SketchUp, because SketchUp keeps that name for its own default. It is still "Layer0" when you reopen the file in Hew.
+
 ## In the browser
 
 The web app uses your browser's file access support:

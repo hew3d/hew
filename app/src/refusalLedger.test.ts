@@ -1122,6 +1122,7 @@ describe('the repository: the universe holds a known name from every source', ()
     ['the Tauri shell, plugin commands', 'window_not_allowed', 'app:window_not_allowed'],
     ['the Tauri shell, plugin data commands', 'console_rate_limited', 'app:console_rate_limited'],
     ['the Tauri shell, folder watcher', 'folder_missing', 'app:folder_missing'],
+    ['a kernel ingest skip', 'NonPlanarFace', 'TopologyError::NonPlanarFace'],
     ['the Tauri shell, plugin bus', 'reload_too_soon', 'api'],
     ['the Tauri shell, live router', 'file_open_elsewhere', 'api'],
     ['a plugin install name', 'INSTALL_PACKAGE_NOT_STORE_ONLY', 'plugin'],
@@ -1176,6 +1177,11 @@ describe('the repository: the universe holds a known name from every source', ()
     for (const prefix of ['recovery_write', 'read_file', 'write_file', 'library_reveal', 'percent_decode', 'extract_ttc_face']) {
       expect(universe().has(prefix), prefix).toBe(false)
     }
+  })
+
+  it('takes only the reported skip from TopologyError', () => {
+    const origins = [...universe().values()].flatMap((e) => e.origins)
+    expect(origins.filter((o) => o.startsWith('TopologyError::'))).toEqual(['TopologyError::NonPlanarFace'])
   })
 
   it('takes nothing from test support files', () => {

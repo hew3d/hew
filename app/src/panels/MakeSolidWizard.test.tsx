@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MakeSolidWizard, LIST_CHUNK, WIZARD_DEFAULT_WIDTH, clampWizardWidth, resetWizardWidth } from './MakeSolidWizard'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { taggedDispatch } from '../test/taggedDispatch'
+import { getBusyPulse, setOpenHold } from '../api/busyState'
 
 const RIM = { role: 'outer', planar: true, closed: true, cappable: true, sheet_edge: false, shared: false, perimeter: 4, extent: 1, edges: 4 }
 const SEAM = { ...RIM, shared: true }
@@ -871,6 +872,24 @@ describe('MakeSolidWizard — Needs mending', () => {
     expect(transacts()).toHaveLength(0)
     expect(page()).toBe('overview')
     expect(btn('Use recommended choices')).toBeEnabled()
+  })
+
+  it('a pending open or import holds the document: nothing runs and the busy notice pulses', () => {
+    const onBusy = vi.fn((_m: string, work: () => void) => {
+      work()
+      return true
+    })
+    const { transacts, props } = mendSetup(onBusy)
+    const before = getBusyPulse()
+    setOpenHold(true)
+    try {
+      fireEvent.click(btn('Use recommended choices'))
+    } finally {
+      setOpenHold(false)
+    }
+    expect(transacts()).toHaveLength(0)
+    expect(props.onGeometryChanged).not.toHaveBeenCalled()
+    expect(getBusyPulse()).toBeGreaterThan(before)
   })
 
   it('choosing to leave them writes nothing', async () => {

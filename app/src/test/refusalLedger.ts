@@ -169,6 +169,17 @@ const SCRAPED_ENUMS: typeof KERNEL_LEAF_ENUMS = [
 ]
 
 /**
+ * Kernel errors a person meets without a boundary code: the ingest builds an
+ * import mesh by mesh and reports a mesh it could not build in the import
+ * report, with the error's message as the reason. Only the variants named
+ * here are universe names. This is not a scrape of the enum, so it does not
+ * count as one for `findUnscrapedDelegations`.
+ */
+const REPORTED_SKIPS: ReadonlyArray<readonly [name: string, path: string, variants: readonly string[]]> = [
+  ['TopologyError', 'crates/kernel/src/error.rs', ['NonPlanarFace']],
+]
+
+/**
  * Whether a proof's path names a file inside the repository: relative (no
  * leading `/`, drive letter or backslash), with no empty, `.` or `..`
  * segment, so it cannot climb out, and ending in a file name with an
@@ -562,6 +573,11 @@ export function collectUniverse(repoRoot: string): Universe {
     extractEnumVariants(read('crates/kernel/src/document.rs'), 'DocumentError').filter((v) => !delegators.has(v)),
   )
   for (const [name, path] of SCRAPED_ENUMS) add((c) => `${name}::${c}`, extractEnumVariants(read(path), name))
+
+  for (const [name, path, variants] of REPORTED_SKIPS) {
+    const declared = extractEnumVariants(read(path), name)
+    add((c) => `${name}::${c}`, declared.filter((v) => variants.includes(v)))
+  }
 
   for (const path of files('crates/wasm-api/src', /\.rs$/, false)) {
     add((c) => `wasm-api:${c}`, extractWasmCodes(read(path)))

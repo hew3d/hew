@@ -21,6 +21,11 @@
 //!    T-junctions are foreign artefacts; drop them (not patched).
 //! 4. **Two-sided dedup** — SketchUp "Export Two-Sided Faces" emits each face
 //!    twice with opposite winding. Drop the back face (keep front).
+//!
+//!    4b. **One outline drawn twice** — a face whose outer ring and only
+//!    hole trace one outline covers nothing: remove it and splice its two
+//!    rings into the faces around them, no vertex moved
+//!    (`holes::join_rings_drawn_twice`, reported by the caller).
 //! 5. **T-junction healing** — splice a vertex sitting on another face's edge
 //!    into that edge so half-edges pair up manifold (`split_t_junctions`),
 //!    turning an otherwise-open shell into a watertight solid.
@@ -54,6 +59,20 @@ type FaceCornerUvs = Vec<Vec<[f64; 2]>>;
 /// Per-face inner-loop (hole) index lists (parallel to faces).
 /// Empty inner vec = no holes for that face.
 type FaceHoles = Vec<Vec<Vec<usize>>>;
+
+/// Where each input vertex of a pass went: its index in the pass's output
+/// positions, `None` for one the output does not keep.
+pub type VertexMap = Vec<Option<usize>>;
+
+/// A healed mesh: (positions, faces, face_materials, face_corner_uvs,
+/// face_holes).
+type HealedMesh = (
+    Vec<Point3>,
+    Vec<Vec<usize>>,
+    Vec<u32>,
+    FaceCornerUvs,
+    FaceHoles,
+);
 
 /// Output of the face-filtering steps: (faces, materials, corner_uvs, holes).
 type FilteredFaces = (Vec<Vec<usize>>, Vec<u32>, FaceCornerUvs, FaceHoles);
@@ -434,6 +453,23 @@ pub fn compact_unused(
     faces: &[Vec<usize>],
     face_holes: &[Vec<Vec<usize>>],
 ) -> (Vec<Point3>, Vec<Vec<usize>>, Vec<Vec<Vec<usize>>>) {
+    let (compact, out_faces, out_holes, _) = compact_unused_mapped(positions, faces, face_holes);
+    (compact, out_faces, out_holes)
+}
+
+/// [`compact_unused`], also returning where each input position went: its
+/// index among the kept positions, `None` for one no face references.
+#[allow(clippy::type_complexity)]
+pub fn compact_unused_mapped(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    face_holes: &[Vec<Vec<usize>>],
+) -> (
+    Vec<Point3>,
+    Vec<Vec<usize>>,
+    Vec<Vec<Vec<usize>>>,
+    VertexMap,
+) {
     let mut old_to_new = vec![usize::MAX; positions.len()];
     let mut compact: Vec<Point3> = Vec::new();
     let mut out_faces: Vec<Vec<usize>> = Vec::with_capacity(faces.len());
@@ -472,7 +508,11 @@ pub fn compact_unused(
         out_holes.push(new_holes);
     }
 
-    (compact, out_faces, out_holes)
+    let map = old_to_new
+        .into_iter()
+        .map(|i| (i != usize::MAX).then_some(i))
+        .collect();
+    (compact, out_faces, out_holes, map)
 }
 
 // ── Two-sided dedup ───────────────────────────────────────────────────────────
@@ -1724,10 +1764,11 @@ pub fn merge_coplanar(
 /// `healed_face_holes` are parallel to `healed_faces`.
 ///
 /// NOTE: this wrapper discards [`heal_mesh_with_tol`]'s dropped-degenerate
-/// face count, so its caller (dae-import) does not yet surface
-/// that drop in their import warnings the way stl-import and gltf-import do.
-/// Wiring it is a known follow-up; switch that caller to
-/// `heal_mesh_with_tol` when doing it.
+/// face count. No production code calls it; its only callers are this
+/// crate's unit tests (dae-import calls [`heal_mesh_reported`]). That
+/// reported variant discards the same count, so the dropped-degenerate
+/// count is not surfaced in import warnings through either wrapper. Wiring
+/// it through is a known follow-up for `heal_mesh_reported`'s callers.
 pub fn heal_mesh(
     raw_positions: &[Point3],
     raw_faces: &[Vec<usize>],
@@ -1753,6 +1794,40 @@ pub fn heal_mesh(
         tol::PLANE_DIST,
     );
     (positions, faces, mats, uvs, holes)
+}
+
+/// [`heal_mesh`], also returning the faces it removed as one outline drawn
+/// twice ([`holes::join_rings_drawn_twice`]), named by their
+/// `raw_face_materials` label, for the caller to report (DEVELOPMENT.md
+/// rule 4). The same heal as `heal_mesh`.
+#[allow(clippy::type_complexity)]
+pub fn heal_mesh_reported(
+    raw_positions: &[Point3],
+    raw_faces: &[Vec<usize>],
+    raw_face_materials: &[u32],
+    raw_face_corner_uvs: &[Vec<[f64; 2]>],
+    raw_face_holes: &[Vec<Vec<usize>>],
+    bake_tf: &Transform,
+) -> (
+    Vec<Point3>,
+    Vec<Vec<usize>>,
+    Vec<u32>,
+    FaceCornerUvs,
+    FaceHoles,
+    holes::RingsDrawnTwice,
+) {
+    let ((positions, faces, mats, uvs, holes, _dropped_degenerate), rings, _) = heal(
+        raw_positions,
+        raw_faces,
+        raw_face_materials,
+        raw_face_corner_uvs,
+        raw_face_holes,
+        bake_tf,
+        tol::POINT_MERGE,
+        Some(tol::PLANE_DIST),
+        true,
+    );
+    (positions, faces, mats, uvs, holes, rings)
 }
 
 /// Like [`heal_mesh`] but with explicit tolerances for f32-quantised sources
@@ -1791,6 +1866,7 @@ pub fn heal_mesh_with_tol(
         Some(merge_plane_tol),
         true,
     )
+    .0
 }
 
 /// [`heal_mesh`] for a source whose faces are already the polygons the
@@ -1813,7 +1889,62 @@ pub fn heal_mesh_keeping_faces(
     FaceCornerUvs,
     FaceHoles,
 ) {
-    let (positions, faces, mats, uvs, holes, _dropped_degenerate) = heal(
+    let (positions, faces, mats, uvs, holes, _) = heal_mesh_keeping_faces_reported(
+        raw_positions,
+        raw_faces,
+        raw_face_materials,
+        raw_face_corner_uvs,
+        raw_face_holes,
+        bake_tf,
+    );
+    (positions, faces, mats, uvs, holes)
+}
+
+/// [`heal_mesh_keeping_faces`], also returning the faces it removed as one
+/// outline drawn twice ([`holes::join_rings_drawn_twice`]), named by their
+/// `raw_face_materials` label, for the caller to report (DEVELOPMENT.md
+/// rule 4).
+#[allow(clippy::type_complexity)]
+pub fn heal_mesh_keeping_faces_reported(
+    raw_positions: &[Point3],
+    raw_faces: &[Vec<usize>],
+    raw_face_materials: &[u32],
+    raw_face_corner_uvs: &[Vec<[f64; 2]>],
+    raw_face_holes: &[Vec<Vec<usize>>],
+    bake_tf: &Transform,
+) -> (
+    Vec<Point3>,
+    Vec<Vec<usize>>,
+    Vec<u32>,
+    FaceCornerUvs,
+    FaceHoles,
+    holes::RingsDrawnTwice,
+) {
+    let (healed, rings, _) = heal_mesh_keeping_faces_mapped(
+        raw_positions,
+        raw_faces,
+        raw_face_materials,
+        raw_face_corner_uvs,
+        raw_face_holes,
+        bake_tf,
+    );
+    let (positions, faces, mats, uvs, holes) = healed;
+    (positions, faces, mats, uvs, holes, rings)
+}
+
+/// [`heal_mesh_keeping_faces_reported`], also returning where each raw
+/// vertex went ([`VertexMap`]), so a caller can follow a source edge by its
+/// two vertices through the heal.
+#[allow(clippy::type_complexity)]
+pub fn heal_mesh_keeping_faces_mapped(
+    raw_positions: &[Point3],
+    raw_faces: &[Vec<usize>],
+    raw_face_materials: &[u32],
+    raw_face_corner_uvs: &[Vec<[f64; 2]>],
+    raw_face_holes: &[Vec<Vec<usize>>],
+    bake_tf: &Transform,
+) -> (HealedMesh, holes::RingsDrawnTwice, VertexMap) {
+    let ((positions, faces, mats, uvs, holes, _dropped_degenerate), rings, map) = heal(
         raw_positions,
         raw_faces,
         raw_face_materials,
@@ -1824,14 +1955,15 @@ pub fn heal_mesh_keeping_faces(
         None,
         true,
     );
-    (positions, faces, mats, uvs, holes)
+    ((positions, faces, mats, uvs, holes), rings, map)
 }
 
 /// [`heal_mesh_keeping_faces`] for a mesh Hew itself wrote: welded, with
-/// degenerate faces dropped, hole winding normalized and a closed shell
-/// turned outward, but not repaired — no two-sided dedup, T-junction
-/// splicing or re-orientation of an open shell's faces — so it reads back
-/// as the faces Hew wrote, each turned the way it was.
+/// degenerate faces dropped, but not repaired — no two-sided dedup,
+/// T-junction splicing or re-orientation of any shell, closed or open — so
+/// it reads back as the faces Hew wrote, each turned the way it was. A
+/// closed inward shell stays inward: Hew writes a hollow solid's cavity
+/// that way, in a run of its own.
 pub fn heal_mesh_as_written(
     raw_positions: &[Point3],
     raw_faces: &[Vec<usize>],
@@ -1846,7 +1978,28 @@ pub fn heal_mesh_as_written(
     FaceCornerUvs,
     FaceHoles,
 ) {
-    let (positions, faces, mats, uvs, holes, _dropped_degenerate) = heal(
+    heal_mesh_as_written_mapped(
+        raw_positions,
+        raw_faces,
+        raw_face_materials,
+        raw_face_corner_uvs,
+        raw_face_holes,
+        bake_tf,
+    )
+    .0
+}
+
+/// [`heal_mesh_as_written`], also returning where each raw vertex went
+/// ([`VertexMap`]).
+pub fn heal_mesh_as_written_mapped(
+    raw_positions: &[Point3],
+    raw_faces: &[Vec<usize>],
+    raw_face_materials: &[u32],
+    raw_face_corner_uvs: &[Vec<[f64; 2]>],
+    raw_face_holes: &[Vec<Vec<usize>>],
+    bake_tf: &Transform,
+) -> (HealedMesh, VertexMap) {
+    let ((positions, faces, mats, uvs, holes, _dropped_degenerate), _, map) = heal(
         raw_positions,
         raw_faces,
         raw_face_materials,
@@ -1857,7 +2010,7 @@ pub fn heal_mesh_as_written(
         None,
         false,
     );
-    (positions, faces, mats, uvs, holes)
+    ((positions, faces, mats, uvs, holes), map)
 }
 
 /// The pipeline; `merge_plane_tol` `None` skips step 7.
@@ -1872,7 +2025,7 @@ fn heal(
     weld_tol: f64,
     merge_plane_tol: Option<f64>,
     repair: bool,
-) -> HealedMeshWithStats {
+) -> (HealedMeshWithStats, holes::RingsDrawnTwice, VertexMap) {
     // 0. Validate face/hole vertex indices against the position array:
     //    untrusted import data (crafted glTF index buffers, corrupt sources)
     //    must be dropped here, never panic a later unchecked index.
@@ -1915,16 +2068,19 @@ fn heal(
             weld_tol,
         );
 
-    // Steps 4–5b repair a foreign mesh; one Hew wrote (`repair` off) is
-    // already what Hew built and only has a closed shell turned outward
-    // (step 6: a no-op on Hew's own solids, which are always outward).
+    // Steps 4–6 repair a foreign mesh; one Hew wrote (`repair` off) is
+    // already what Hew built and keeps every face turned the way the file
+    // holds it. Step 6 is skipped too: a run Hew wrote holds one Object, so
+    // a closed inward shell alone in its run is a hollow solid's cavity
+    // whose enclosing shell sits in another run, out of the enclosure
+    // test's sight.
+    let mut rings_drawn_twice = holes::RingsDrawnTwice::default();
     let (oriented_faces, oriented_mats, oriented_uvs, oriented_holes) = if !repair {
-        orient_outward(
-            &nondegenerate_faces,
-            &nondegenerate_mats,
-            &nondegenerate_uvs,
-            &nondegenerate_holes,
-            &unique_positions,
+        (
+            nondegenerate_faces,
+            nondegenerate_mats,
+            nondegenerate_uvs,
+            nondegenerate_holes,
         )
     } else {
         // 4. Two-sided dedup.
@@ -1934,6 +2090,20 @@ fn heal(
             &nondegenerate_uvs,
             &nondegenerate_holes,
         );
+
+        // 4b. A face whose outer ring and only hole are one outline drawn
+        //    twice covers nothing: it is removed and its two rings are
+        //    spliced into the faces around them, no vertex moved (see
+        //    `holes::join_rings_drawn_twice`). Reported by the caller.
+        let (dedup_faces, dedup_mats, dedup_uvs, dedup_holes, rings_report) =
+            holes::join_rings_drawn_twice(
+                &unique_positions,
+                dedup_faces,
+                dedup_mats,
+                dedup_uvs,
+                dedup_holes,
+            );
+        rings_drawn_twice = rings_report;
 
         // 5. T-junction healing: splice mid-edge vertices into the faces whose edges
         //    they sit on, so half-edges pair up manifold (SketchUp triangulation
@@ -2035,16 +2205,22 @@ fn heal(
     //    <vertices> source includes edge-only / hole-only vertices that
     //    `from_polygons` would reject). Runs last so the final face set defines
     //    what's referenced. Hole vertices are counted as referenced.
-    let (compact_positions, compact_faces, compact_holes) =
-        compact_unused(&unique_positions, &final_faces, &final_holes);
+    let (compact_positions, compact_faces, compact_holes, compacted) =
+        compact_unused_mapped(&unique_positions, &final_faces, &final_holes);
+    // No pass between the weld and the compaction adds or moves a vertex.
+    let map = old_to_new.iter().map(|&w| compacted[w]).collect();
 
     (
-        compact_positions,
-        compact_faces,
-        final_mats,
-        final_uvs,
-        compact_holes,
-        dropped_degenerate,
+        (
+            compact_positions,
+            compact_faces,
+            final_mats,
+            final_uvs,
+            compact_holes,
+            dropped_degenerate,
+        ),
+        rings_drawn_twice,
+        map,
     )
 }
 

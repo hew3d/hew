@@ -148,6 +148,11 @@ const mockScene = {
   add_material: vi.fn(),
   add_texture_material: vi.fn(),
   set_object_material: vi.fn(),
+  // The import-as-the-document call is served by the per-format mocks below, so each test's own mock still sees its call.
+  import_as_document: (kind: string, bytes: Uint8Array, images: unknown, unitScale: number, name?: string) => {
+    const m = mockScene as unknown as Record<string, (...a: unknown[]) => unknown>
+    return kind === 'stl' ? m.import_stl(bytes, unitScale, name) : kind === 'dae' ? m.import_dae(bytes, images) : kind === 'gltf' ? m.import_gltf(bytes) : m.import_skp(bytes)
+  },
   import_skp: vi.fn(() => ({
     objects_created: 0,
     lines_added: 0,
@@ -1897,6 +1902,23 @@ describe('App — import overlay lifecycle', () => {
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
   })
 
+  it('arms the autosave tick for the imported document (its recovery copy is written)', async () => {
+    mockScene.import_skp = vi.fn(() => emptyReport)
+    await renderAndLoad()
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    try {
+      triggerImport()
+      await waitFor(() => expect(mockScene.import_skp).toHaveBeenCalled())
+      await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+      // The reset runs with dirty-marking suppressed, so only the import's own
+      // commit arms the tick; without it the imported document is dirty with no
+      // recovery copy until the person's next edit.
+      expect(timers.mock.calls.some(([, ms]) => ms === AUTOSAVE_INTERVAL_MS)).toBe(true)
+    } finally {
+      timers.mockRestore()
+    }
+  })
+
   it('clears the overlay when the import throws, and surfaces a toast', async () => {
     mockScene.import_skp = vi.fn(() => {
       throw new Error('corrupt chunk')
@@ -2474,7 +2496,7 @@ describe('App — unified Open dialog', () => {
     await waitFor(() => expect(mockScene.import_stl).toHaveBeenCalledTimes(1))
   })
 
-  it('a failed import through the unified Open dialog resets the session to Untitled — no silent overwrite of the prior file on the next Save', async () => {
+  it('a failed import through the unified Open dialog keeps the earlier document and its file — nothing was replaced', async () => {
     // First, a real .hew is open (so currentRef/name point at a real file).
     vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({
       kind: 'hew',
@@ -2485,6 +2507,7 @@ describe('App — unified Open dialog', () => {
     await renderAndLoad()
     triggerOpen()
     expect(await screen.findByText('my-house.hew')).toBeInTheDocument()
+    const loads = mockScene.load.mock.calls.length
 
     // Now the same unified dialog picks a corrupt STL — the import throws.
     mockScene.import_stl = vi.fn(() => {
@@ -2500,12 +2523,13 @@ describe('App — unified Open dialog', () => {
     const chooser = await screen.findByRole('dialog', { name: /stl import units/i })
     fireEvent.click(within(chooser).getByRole('button', { name: /^import$/i }))
 
-    // The failure toasts, AND the session no longer claims "my-house.hew" is
-    // still the open file — it reverts to Untitled, matching the live scene
-    // (which the blank-then-import replace already emptied before the throw).
+    // The failure toasts, and the document is as it was: the kernel built the
+    // import on the side, so nothing was loaded over it and the session still
+    // names the file the live scene still holds.
     await waitFor(() => expect(screen.getByText(/import failed/i)).toBeInTheDocument())
-    expect(screen.queryByText('my-house.hew')).not.toBeInTheDocument()
-    expect(await screen.findByText('Untitled')).toBeInTheDocument()
+    expect(screen.getByText('my-house.hew')).toBeInTheDocument()
+    expect(screen.queryByText('Untitled')).not.toBeInTheDocument()
+    expect(mockScene.load).toHaveBeenCalledTimes(loads)
   })
 
   it('a further File ▸ Open onto an already-open, DIRTY document confirms discarding first (web build — no Tauri window support to fall back to)', async () => {
@@ -2716,6 +2740,45 @@ describe('App — unified Open dialog', () => {
         delete scene.open_skp_step
       })
 
+      it('an open whose reset throws still commits the new file to the session (a Save never writes the old path)', async () => {
+        const first = { getFile: vi.fn(async () => new File([], 'first.skp')) }
+        const second = { getFile: vi.fn(async () => new File([], 'second.skp')) }
+        vi.mocked(fakeFileHost.openAny)
+          .mockResolvedValueOnce({ kind: 'skp', name: 'first.skp', bytes: new Uint8Array([8, 8]), handle: first })
+          .mockResolvedValueOnce({ kind: 'skp', name: 'second.skp', bytes: new Uint8Array([8, 9]), handle: second })
+        scene.save_skp = vi.fn(() => ({ bytes: new Uint8Array([1]), simplified: [], writer_notes: [] }))
+        vi.mocked(fakeFileHost.save).mockImplementation(async (_bytes, ref) => ref)
+        const priorPaths = mockScene.tag_meta_paths
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+          await renderAndLoad()
+          triggerOpen()
+          const opened = await screen.findByRole('dialog', { name: 'Open report' })
+          fireEvent.click(within(opened).getByRole('button', { name: /close|ok|done|continue/i }))
+          await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open report' })).not.toBeInTheDocument())
+          expect(await screen.findByText('first.skp')).toBeInTheDocument()
+
+          // The second open swaps the kernel's document, then the app's reset throws.
+          mockScene.tag_meta_paths = () => {
+            throw new Error('reset blew up')
+          }
+          triggerOpen()
+          expect(await screen.findByText('second.skp')).toBeInTheDocument()
+          // The open succeeded: no failure toast, only a console line.
+          expect(screen.queryByText(/Open failed/)).not.toBeInTheDocument()
+          expect(consoleError.mock.calls.some((c) => String(c[0]).includes('SKP open'))).toBe(true)
+          mockScene.tag_meta_paths = priorPaths
+          fireEvent.keyDown(window, { key: 's', code: 'KeyS', ctrlKey: true })
+          await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalled())
+          const ref = vi.mocked(fakeFileHost.save).mock.calls.at(-1)?.[1] as { handle: unknown } | null
+          expect(ref?.handle).not.toBe(first)
+        } finally {
+          consoleError.mockRestore()
+          mockScene.tag_meta_paths = priorPaths
+          delete scene.save_skp
+        }
+      })
+
       it('revert keeps the camera, does not zoom to fit, and does not reopen the import report', async () => {
         vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({
           kind: 'skp',
@@ -2828,7 +2891,7 @@ describe('App — unified Open dialog', () => {
         expect(opened).toEqual([['opened', 'house.skp', '/tmp/house.skp', undefined]])
       })
 
-      it('refuses with a toast while another .skp open is still stepping', async () => {
+      it('holds a second Revert while another .skp open is still stepping, with no toast', async () => {
         vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({
           kind: 'skp',
           name: 'house.skp',
@@ -2849,9 +2912,12 @@ describe('App — unified Open dialog', () => {
         try {
           await confirmRevert()
           await waitFor(() => expect(scene.open_skp_begin).toHaveBeenCalled())
-          // A second revert while that open is still stepping is refused out loud.
-          await confirmRevert()
-          expect(await screen.findByText('Another file is still opening; try again in a moment.')).toBeInTheDocument()
+          // A second revert while that open is still stepping is held: the
+          // command does not run and says nothing, as the open's overlay is up.
+          clickRevert()
+          await new Promise((r) => setTimeout(r, 150))
+          expect(screen.queryByRole('dialog', { name: /revert to saved/i })).not.toBeInTheDocument()
+          expect(screen.queryByText('Another file is still opening; try again in a moment.')).not.toBeInTheDocument()
         } finally {
           finish = true
         }
@@ -2996,20 +3062,18 @@ describe('App — unified Open dialog', () => {
           }
         })
 
-        it('the unsaved-changes dialog\u2019s Save does nothing and does not let the discarding action proceed', async () => {
+        it('File ▸ New, a discarding command, is held: no dialog, no load', async () => {
           const land = await midReopen()
           try {
-            chooseFileMenu('New')
-            const dialog = await screen.findByRole('dialog', { name: /unsaved changes/i })
             const loads = mockScene.load.mock.calls.length
             vi.mocked(mockScene.note_document_event).mockClear()
-            fireEvent.click(within(dialog).getByRole('button', { name: /^save$/i }))
+            // New is a document command: held while the open is pending, so
+            // it asks nothing and discards nothing.
+            chooseFileMenu('New')
             await settleAWhile()
             expectNothingSaved()
-            // Save did not land, so New is still waiting on an answer.
-            expect(screen.getByRole('dialog', { name: /unsaved changes/i })).toBeInTheDocument()
+            expect(screen.queryByRole('dialog', { name: /unsaved changes/i })).not.toBeInTheDocument()
             expect(mockScene.load).toHaveBeenCalledTimes(loads)
-            fireEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
           } finally {
             await land()
           }
@@ -3044,8 +3108,7 @@ describe('App — unified Open dialog', () => {
           recoveryState.write.mockClear()
           recoveryState.writeSource.mockClear()
           try {
-            // The blank load disarmed the tick; a change during the open arms
-            // it again, on the fake clock. Frames stay real: faking them too
+            // A change during the open arms the tick, on the fake clock. Frames stay real: faking them too
             // would re-render the open's progress hundreds of times.
             vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
             dirtyIt()

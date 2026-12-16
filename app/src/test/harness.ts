@@ -37,7 +37,7 @@ import { nodeKindToNumber, type NodeKind, type NodeRef, type SelItem } from '../
 import { worldBoundsForSelection } from '../panels/objectBounds'
 import { curveRunsView, imprintView } from './drawingView'
 import * as kernelModule from '../wasm/pkg/wasm_api.js'
-import { getBusy, setBusy } from '../api/busyState'
+import { getBusy, setBusy, subscribeBusy } from '../api/busyState'
 import { paletteEntries } from '../palette/registry'
 import { rankEntries } from '../palette/search'
 import { RAIL_GROUPS, TOOL_REGISTRY, toolsInGroup } from '../tools/toolRegistry'
@@ -45,7 +45,7 @@ import { TOOL_ACTIONS } from '../tools/toolActions'
 import { dockVerbsFor } from '../panels/dockLogic'
 import { NATIVE_COMMANDS } from '../keymap/nativeMenu'
 import { boundCommandIds, commandForChord } from '../keymap/keymap'
-import { applyPendingViewDirectives, directiveTargets, dispatchFrameNow, type LiveBridgeDeps } from '../api/liveBridge'
+import { applyPendingViewDirectives, directiveTargets, dispatchFrameNow, openingHolds, type LiveBridgeDeps } from '../api/liveBridge'
 import {
   ctxGround,
   ctxOfFace,
@@ -807,6 +807,9 @@ export interface HewTestHarness {
    * through the live bridge's own path, its view directives applied, and
    * returns the parsed reply. The harness has no socket; this is how a
    * spec drives the bus (docs/agents/HEW_API.md §11.2) in a real window.
+   * While an open or import is pending, a call that changes the document is
+   * held, as on the real bus: what comes back is then a promise of the reply
+   * (`await` it), which settles after the open has ended.
    */
   apiDispatch(request: { method: string; params?: unknown; id?: number }): {
     result?: unknown
@@ -1625,6 +1628,23 @@ export function installTestHarness(deps: HarnessDeps): () => void {
     const s = scene()
     const bridge = deps.liveBridge
     if (bridge === undefined) throw new Error('__hew_test.apiDispatch: no live bridge wired')
+    // A call that changes the document waits for a pending open or import, as
+    // a frame on the real bus does (`openingHolds`): the caller is handed a
+    // promise of the reply, which settles once the open has ended and the call
+    // has run.
+    if (openingHolds(bridge, s, JSON.stringify({ jsonrpc: '2.0', method: request.method, params: request.params ?? {} }))) {
+      return new Promise((resolve, reject) => {
+        const unsubscribe = subscribeBusy(() => {
+          if (bridge.isOpeningDocument?.() === true) return
+          unsubscribe()
+          try {
+            resolve(apiDispatch(request))
+          } catch (err) {
+            reject(err)
+          }
+        })
+      }) as unknown as ReturnType<HewTestHarness['apiDispatch']>
+    }
     const send = (conn: number, method: string, params: unknown, id?: number): string => {
       const frame = JSON.stringify({ jsonrpc: '2.0', id: id ?? apiNextId++, method, params: params ?? {} })
       const reply = dispatchFrameNow(bridge, s, conn, frame)

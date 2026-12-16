@@ -416,10 +416,30 @@ describe('ShopApp — open document', () => {
     m.free = vi.fn()
 
     await renderAndLoad()
+    mockScene.load.mockClear()
     fireEvent.click(screen.getByRole('button', { name: /^open a model…$/i }))
     await waitFor(() => expect(screen.getByText('Bench.skp')).toBeInTheDocument())
     expect(m.open_skp).toHaveBeenCalledWith(skp)
-    expect(mockScene.load).toHaveBeenCalled() // the blank document it imports into
+    // The kernel builds the document on the side and swaps it in: no blank
+    // document is loaded first, so a refused file leaves the earlier model.
+    expect(mockScene.load).not.toHaveBeenCalled()
+  })
+
+  it('a .skp the kernel refuses shows the failure and leaves the earlier model loaded', async () => {
+    const host = { openAny: vi.fn(async () => ({ kind: 'skp' as const, name: 'Broken.skp', bytes: new Uint8Array([9]) })) }
+    vi.mocked(makeFileHost).mockReturnValue(host as never)
+    const m = mockScene as unknown as Record<string, unknown>
+    m.open_skp = vi.fn(() => {
+      throw new Error('SKP: could not read the model')
+    })
+
+    await renderAndLoad()
+    mockScene.load.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /^open a model…$/i }))
+    await waitFor(() => expect(screen.getByText(/open failed: .*could not read the model/i)).toBeInTheDocument())
+    // Nothing was loaded over the earlier model, and the refused file is not the title.
+    expect(mockScene.load).not.toHaveBeenCalled()
+    expect(screen.queryByText('Broken.skp')).not.toBeInTheDocument()
   })
 
   it('refuses a non-.hew pick with a toast instead of importing', async () => {

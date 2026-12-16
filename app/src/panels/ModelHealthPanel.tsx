@@ -100,7 +100,7 @@ import { worldBoundsForSelection } from './objectBounds'
 import { kernelErrorMessage, parseKernelErrorCode } from '../kernelErrors'
 import type { IsolationTarget } from '../viewport/isolation'
 import { isComposingKey } from '../input/keyboard'
-import { getBusy, pulseBusy } from '../api/busyState'
+import { isDocumentHeld, pulseBusy } from '../api/busyState'
 import { useBusyReason } from './busyReason'
 
 interface Props {
@@ -312,7 +312,7 @@ export function ModelHealthPanel({
   /** A repair or batch does not start while a plugin command holds the
    *  document; the attempt pulses the notice instead (D21). */
   const refuseIfHeld = (): boolean => {
-    if (getBusy() === null) return false
+    if (!isDocumentHeld()) return false
     pulseBusy()
     return true
   }
@@ -497,9 +497,11 @@ export function ModelHealthPanel({
     setPreview(null)
     // Let the busy state paint before the synchronous run.
     setTimeout(() => {
-      // A plugin command that took the document after the click: nothing runs.
-      if (getBusy() !== null) {
+      // A plugin command or an open that took the document after the click:
+      // nothing runs, and the hold's notice pulses so the click is answered.
+      if (isDocumentHeld()) {
         setBusy(null)
+        pulseBusy()
         return
       }
       try {
@@ -569,9 +571,11 @@ export function ModelHealthPanel({
     setPreview(null)
     setMendPreview(null)
     const work = (): void => {
-      // A plugin command that took the document after the click: nothing runs.
-      if (getBusy() !== null) {
+      // A plugin command or an open that took the document after the click:
+      // nothing runs, and the hold's notice pulses so the click is answered.
+      if (isDocumentHeld()) {
         setBusy(null)
+        pulseBusy()
         return
       }
       try {

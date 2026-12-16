@@ -24,8 +24,14 @@ mod convert;
 mod extras;
 mod material;
 mod placements;
-pub use convert::{saved_section, section_planes_world};
+pub use convert::{saved_section, saved_section_plane, section_planes_world};
 pub use material::pbr_of;
+
+/// The tile size, in inches, in which a Hew-built run measures the texture
+/// position of a face with no material of its own. SketchUp ignores that
+/// position, so it needs no paint's size, only the same number on write and
+/// on read: the frame then comes back the document's under every paint.
+pub const NOMINAL_TILE_IN: (f64, f64) = (1.0, 1.0);
 
 /// The name every Object read from a model's loose geometry opens with:
 /// loose geometry has no name of its own, so a save back can leave an
@@ -116,9 +122,11 @@ impl std::fmt::Display for SkpError {
             ),
             SkpError::TooManyPlacements => write!(
                 f,
-                "this .skp file comes to more than {} placements of components \
-                 and groups, which is more than Hew can hold. A damaged file can \
-                 look like this",
+                "this .skp file's nested components multiply to more than {} \
+                 placements, which is more than Hew can open. Components placed \
+                 inside other components add up this way. Deleting some of the \
+                 nested copies in SketchUp (the free web app works) and saving \
+                 the file again may give one Hew can open",
                 kernel::MAX_EXPANDED_PLACEMENTS
             ),
         }
@@ -178,6 +186,12 @@ pub struct Provenance {
     /// Importer key -> origins. A key can name a group placement's geometry
     /// and the group both; the node's kind tells which origin is its own.
     pub nodes: Vec<(u64, Origin)>,
+    /// Importer key -> where in the file the placement behind it sits: its
+    /// list (the geometry run holding it) and its position in that list. A
+    /// placement is addressed by these; the pid in its [`Origin`] is data
+    /// it carries, which another placement may carry too. A save back finds
+    /// the file's placement by them.
+    pub sites: Vec<(u64, usize, usize)>,
     /// Definition recipe index -> (the file definition's name, its place
     /// among the file's component definitions of that name, the paint baked
     /// into it, 0 for none): each Hew definition is one file definition,
@@ -214,6 +228,11 @@ pub struct Provenance {
     /// geometry is not in them. The document took the root whole only if
     /// it built every one of these.
     pub drawing_sketches: Option<Vec<usize>>,
+    /// A face of a drawing the file records, at any level (root, group or
+    /// component definition), that no sketch could form: a shared edge
+    /// whose second owner the file never named. The file is read in part
+    /// ([`INCOMPLETE_NOTE`]) and is not the document's own.
+    pub incomplete: bool,
 }
 
 /// The tag-path segment of each of sibling layer folders, in order: the
@@ -342,6 +361,26 @@ pub fn import_begin(bytes: &[u8]) -> Result<ImportJob, SkpError> {
 pub const INCOMPLETE_NOTE: &str = "Hew could not read all of this .skp file, so parts \
      of the model may be missing. If it was downloaded or copied, a fresh copy may \
      open whole";
+
+/// The line an open's report gains when `n` edges came in plain because
+/// their vertices do not lie on the arc or circle the file welds them into
+/// ([`kernel::ImportReport::curve_claims_off_circle`]): what the file said
+/// about them is not kept (DEVELOPMENT.md rule 4: never silent). `None`
+/// for none.
+pub fn off_circle_note(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(
+            "1 edge marked as part of an arc or circle does not lie on it and came in as a \
+             plain edge"
+                .to_string(),
+        ),
+        n => Some(format!(
+            "{n} edges marked as part of an arc or circle do not lie on it and came in as \
+             plain edges"
+        )),
+    }
+}
 
 /// True when the reader did not read the whole model: the byte-scan
 /// fallback served the file, or any record was skipped or resynced. A save
@@ -476,7 +515,9 @@ impl ImportJob {
         if let Some(version) = &self.unlisted {
             out.warnings.insert(0, unlisted_note(version));
         }
-        if self.in_part {
+        if (self.in_part || out.provenance.incomplete)
+            && !out.warnings.iter().any(|w| w == INCOMPLETE_NOTE)
+        {
             out.warnings.insert(0, INCOMPLETE_NOTE.to_string());
         }
         Ok(SkpScene {

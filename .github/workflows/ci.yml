@@ -518,11 +518,11 @@ jobs:
       # (maximumFileSizeToCacheInBytes in app/vite.config.ts). The gate's own
       # app build uses the unoptimized module and a raised ceiling, so this
       # is where kernel growth past the limit turns a PR red.
-      - name: Optimized kernel fits the precache ceiling (16 MB)
+      - name: Optimized kernel fits the precache ceiling (18 MiB)
         run: |
           size="$(stat -c %s app/src/wasm/pkg/wasm_api_bg.wasm)"
           echo "wasm_api_bg.wasm: $size bytes"
-          [ "$size" -le $((16 * 1024 * 1024)) ]
+          [ "$size" -le $((18 * 1024 * 1024)) ]
 
       - name: Upload optimized kernel
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

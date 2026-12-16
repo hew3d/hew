@@ -50,6 +50,25 @@ pub(crate) struct Chain {
 /// consistent arc (it turns both ways, or about more than one axis) welds
 /// as the arcs it holds ([`arcs_of`]), never as a wrong arc.
 pub(crate) fn chains(members: &[Member], claim: Claim) -> Vec<Chain> {
+    chains_in(members, claim, &BTreeMap::new())
+}
+
+/// A face that borders a member edge: its index in the Object's face
+/// order and its plane (`normal . p == offset`).
+#[derive(Clone, Copy)]
+pub(crate) struct FaceHint {
+    pub face: usize,
+    pub normal: Vec3,
+    pub offset: f64,
+}
+
+/// What the writer knows about the faces around a claim's member edges,
+/// keyed by member edge: the plane fallback of [`arc_of`] reads it.
+pub(crate) type Hints = BTreeMap<usize, Vec<FaceHint>>;
+
+/// [`chains`] with the faces around the members, for a chord that gives
+/// its arc no plane.
+pub(crate) fn chains_in(members: &[Member], claim: Claim, hints: &Hints) -> Vec<Chain> {
     let mut at: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, m) in members.iter().enumerate() {
         at.entry(m.a).or_default().push(i);
@@ -111,7 +130,7 @@ pub(crate) fn chains(members: &[Member], claim: Claim) -> Vec<Chain> {
         // SketchUp writes too; a lone edge welds to nothing.)
         .filter(|c| c.len() >= 2 || matches!(claim, Claim::Circle { .. }))
         .flat_map(|c| match claim {
-            Claim::Circle { center, radius } => arcs_of(c, &pos, center, radius)
+            Claim::Circle { center, radius } => arcs_of(c, &pos, center, radius, hints)
                 .into_iter()
                 .map(|(c, arc)| (c, Some(arc)))
                 .collect(),
@@ -138,8 +157,9 @@ fn arcs_of(
     pos: &BTreeMap<u32, Point3>,
     center: Point3,
     radius: f64,
+    hints: &Hints,
 ) -> Vec<(Oriented, skpwright::Arc)> {
-    if let Some(arc) = arc_of(&chain, pos, center, radius) {
+    if let Some(arc) = arc_of(&chain, pos, center, radius, hints) {
         return vec![(chain, arc)];
     }
     let mut chain = chain;
@@ -147,8 +167,16 @@ fn arcs_of(
     // arc of the one before it, so no arc is cut at an arbitrary vertex.
     let n = chain.len();
     if n > 1 && chain[0].1 == chain[n - 1].2 {
-        let breaks =
-            |k: usize| arc_of(&[chain[(k + n - 1) % n], chain[k]], pos, center, radius).is_none();
+        let breaks = |k: usize| {
+            arc_of(
+                &[chain[(k + n - 1) % n], chain[k]],
+                pos,
+                center,
+                radius,
+                hints,
+            )
+            .is_none()
+        };
         if let Some(k) = (0..n).find(|&k| breaks(k)) {
             chain.rotate_left(k);
         }
@@ -156,14 +184,14 @@ fn arcs_of(
     let mut out = Vec::new();
     let mut run: Oriented = Vec::new();
     let flush = |run: &mut Vec<_>, out: &mut Vec<_>| {
-        if let Some(arc) = arc_of(run, pos, center, radius) {
+        if let Some(arc) = arc_of(run, pos, center, radius, hints) {
             out.push((std::mem::take(run), arc));
         }
         run.clear();
     };
     for m in chain {
         run.push(m);
-        if run.len() > 1 && arc_of(&run, pos, center, radius).is_none() {
+        if run.len() > 1 && arc_of(&run, pos, center, radius, hints).is_none() {
             run.pop();
             flush(&mut run, &mut out);
             run.push(m);
@@ -171,6 +199,65 @@ fn arcs_of(
     }
     flush(&mut run, &mut out);
     out
+}
+
+/// The plane of an arc whose chords give none (each runs along a radius,
+/// or through the center), as a unit normal. The plane need only hold the
+/// chords and the center, which every candidate does:
+///
+/// 1. the plane of a face that borders a member edge of this chain and
+///    carries another edge of the same claim;
+/// 2. else the first face, in the Object's face order, that borders a
+///    member edge of this chain and whose plane holds the center;
+/// 3. else a unit vector perpendicular to the chord, built from the world
+///    axis least aligned with it.
+fn fallback_plane(
+    chain: &[(usize, u32, u32)],
+    pos: &BTreeMap<u32, Point3>,
+    center: Point3,
+    hints: &Hints,
+) -> Option<Vec3> {
+    // How many member edges of the claim each face borders.
+    let mut borders: BTreeMap<usize, usize> = BTreeMap::new();
+    for hs in hints.values() {
+        for h in hs {
+            *borders.entry(h.face).or_default() += 1;
+        }
+    }
+    let mut faces: Vec<FaceHint> = chain
+        .iter()
+        .flat_map(|(e, _, _)| hints.get(e).into_iter().flatten().copied())
+        .collect();
+    faces.sort_by_key(|h| h.face);
+    faces.dedup_by_key(|h| h.face);
+    if let Some(h) = faces.iter().find(|h| borders[&h.face] >= 2) {
+        return Some(h.normal);
+    }
+    let here = |h: &&FaceHint| {
+        (h.normal.dot(center - Point3::ORIGIN) - h.offset).abs() <= kernel::tol::MAKING
+    };
+    if let Some(h) = faces.iter().find(here) {
+        return Some(h.normal);
+    }
+    // The longest chord gives the direction (all of them, when each lies
+    // along one line through the center).
+    let d = chain
+        .iter()
+        .map(|&(_, f, t)| pos[&t] - pos[&f])
+        .fold(
+            Vec3::ZERO,
+            |best, c| {
+                if c.dot(c) > best.dot(best) { c } else { best }
+            },
+        );
+    let axis = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ]
+    .into_iter()
+    .min_by(|a, b| d.dot(*a).abs().total_cmp(&d.dot(*b).abs()))?;
+    d.cross(axis).normalized().ok()
 }
 
 /// How far (cosine) a chord's own axis may tilt from its arc's: about 18°
@@ -185,17 +272,24 @@ fn arc_of(
     pos: &BTreeMap<u32, Point3>,
     center: Point3,
     radius: f64,
+    hints: &Hints,
 ) -> Option<skpwright::Arc> {
     let p = |v: u32| pos[&v] - center;
     let (_, f0, _) = chain[0];
     // The axis the whole chain turns about (every chord's turn summed): a
     // small part's chords, rounded to the file's precision, each tilt off
     // it a little, so no single chord's own axis is the arc's.
-    let normal = chain
+    let summed = chain
         .iter()
         .fold(Vec3::ZERO, |n, &(_, f, t)| n + p(f).cross(p(t)))
-        .normalized()
-        .ok()?;
+        .normalized();
+    // Chords along a radius turn about no axis at all: the plane is then
+    // picked, deterministically, from the faces and the chords.
+    let picked = summed.is_err();
+    let normal = match summed {
+        Ok(n) => n,
+        Err(_) => fallback_plane(chain, pos, center, hints)?,
+    };
     // A vertex as the arc sees it: in the arc's plane through the center.
     let flat = |v: u32| {
         let r = p(v);
@@ -205,8 +299,13 @@ fn arc_of(
     for &(_, f, t) in chain {
         // Every chord turns the same way about the one axis, within a few
         // degrees of it.
-        if p(f).cross(p(t)).normalized().ok()?.dot(normal) < ARC_AXIS_COS {
-            return None;
+        match p(f).cross(p(t)).normalized() {
+            Ok(own) if own.dot(normal) < ARC_AXIS_COS => return None,
+            Ok(_) => {}
+            // A radial chord has no axis of its own; it turns about the
+            // picked plane's by nothing (or by half a turn, a diameter).
+            Err(_) if picked => {}
+            Err(_) => return None,
         }
         let (a, b) = (flat(f), flat(t));
         sweep += trig::atan2(a.cross(b).dot(normal), a.dot(b));

@@ -128,7 +128,7 @@ every corpus file's 2026 save to its fully decoded 2017 original, and a
   reader decodes is refused with its version; a file of a decoded
   version that is cut short or damaged is reported as such instead.
 - What gates opening in SketchUp is the model revision, not the header's version or label: revision 18 and below open in SketchUp 2027, and SketchUp 2027 desktop refuses a hand-edited file of revision 19 or above (the web app accepted it; no real file above 18 exists). Hew reads any revision (one above 18 as 18) and writes only revision 17 or 18. SketchUp 2021 to 2025 are supported: they use the same container, and the files to hand them are the revision 17 ones.
-- Hatch patterns, environments, snaps, procedures, layer line styles, the current style record and layer page behaviours are kept through a save back verbatim but are neither shown nor editable; an open reports a count of each kind in one line.
+- Hatch patterns, environments, snaps, procedures, layer line styles, the current style record and layer page behaviors are kept through a save back verbatim but are neither shown nor editable; an open reports a count of each kind in one line.
 - Geo reference (coordinate reference system) opens and is shown read-only at the top of Model Info; `hew.geo.get` / `hew.geo.set` read and set it. Layer folders map to tags, and scene timing, guide dash and the section plane's look are kept.
 - Physically based materials: metallic and roughness are editable (sliders in the material palette, `hew.material.set_pbr`) and drawn with a Phong approximation; the maps and the workflow are kept as the file held them.
 - `compat` (revision 17) applies only to the 2021-and-later container; asking for it with any other target is refused as `format_mismatch`.
@@ -143,6 +143,28 @@ every corpus file's 2026 save to its fully decoded 2017 original, and a
   surfaces are written as smooth facets, and an object with several tags
   keeps only its first). Writing reports what it simplified; the `.hew`
   format remains the lossless one.
+- A face that shows a texture only through the paint of its group or
+  component is positioned by SketchUp when the file opens there, whatever
+  the file says. On a face that was reversed in the source, the texture
+  can look mirrored in SketchUp. Hew stores its own position for such a
+  face, measured in a nominal 1 inch tile, and reads it back exactly.
+- A tag's custom line style, one beyond SketchUp's twelve stock styles, is
+  saved as a solid line, and the save says so. Skpwright does not write
+  custom styles yet.
+- SketchUp 2017 and older files have no place for a section's fill or its
+  color. A save to one of those releases says so.
+- A tag named "Layer0" in Hew is written as a layer named "Layer0#1",
+  because the file's default layer owns the name. Hew reads it back as
+  "Layer0"; SketchUp shows "Layer0#1".
+- A save back does not keep the preview images of components and styles.
+  SketchUp makes them again.
+- Guides inside a group or component that the file shows nowhere (hidden,
+  or not placed) are not imported, and a save keeps them in the file.
+  After the group or component is unhidden or placed in Hew, they appear
+  once the file is saved and opened again.
+- A part with a face that is not flat to within 1 mm is left out on open
+  and listed under Parts left out. A model drawn very far from the origin
+  can reach this through rounding in the file alone.
 - As with all imports, a mesh that is still non-manifold after healing
   imports as separate open shells with a warning; geometry the kernel
   rejects outright is skipped and reported, not repaired.

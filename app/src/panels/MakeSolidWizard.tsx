@@ -59,7 +59,7 @@ import {
 import type { ThickenSide } from '../health/thickenSettings'
 import { rowNode } from './ModelHealthPanel'
 import { parseKernelErrorCode, kernelErrorMessage } from '../kernelErrors'
-import { getBusy, pulseBusy } from '../api/busyState'
+import { isDocumentHeld, pulseBusy } from '../api/busyState'
 import { useBusyReason } from './busyReason'
 import type { IsolationTarget } from '../viewport/isolation'
 
@@ -461,7 +461,7 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
   // ---- applying
   const apply = (use: FixChoices): void => {
     // A plugin command holds the document: nothing is applied (D21).
-    if (getBusy() !== null) {
+    if (isDocumentHeld()) {
       pulseBusy()
       return
     }
@@ -480,7 +480,7 @@ export function MakeSolidWizard({ scene, scope, objectIds, docRev = 0, docGenera
         return
       }
       // A plugin command began while this run waited for its paint.
-      if (getBusy() !== null) {
+      if (isDocumentHeld()) {
         pulseBusy()
         setWorking(false)
         return

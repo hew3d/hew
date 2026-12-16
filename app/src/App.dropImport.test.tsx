@@ -120,6 +120,11 @@ const mockScene = {
   set_object_material: vi.fn(),
   import_gltf: vi.fn(() => REPORT),
   import_dae: vi.fn(() => REPORT),
+  // The import-as-the-document call is served by the per-format mocks below, so each test's own mock still sees its call.
+  import_as_document: (kind: string, bytes: Uint8Array, images: unknown, unitScale: number, name?: string) => {
+    const m = mockScene as unknown as Record<string, (...a: unknown[]) => unknown>
+    return kind === 'stl' ? m.import_stl(bytes, unitScale, name) : kind === 'dae' ? m.import_dae(bytes, images) : kind === 'gltf' ? m.import_gltf(bytes) : m.import_skp(bytes)
+  },
   import_skp: vi.fn(() => ({
     objects_created: 0,
     lines_added: 0,

@@ -84,6 +84,7 @@ import {
   beforeDispatch,
   enterRefusedReply,
   frameMethod,
+  openingHolds,
   openingSaveReply,
   refreshesAfter,
   refusedFrame,
@@ -1414,7 +1415,7 @@ export function createPluginHost(
   const waiting: (() => void)[] = []
   const release = (): void => {
     const scene = env.scene()
-    if (scene === null || scene.busy()) return
+    if (scene === null || scene.busy() || env.bridge.isOpeningDocument?.() === true) return
     waiting.shift()?.()
   }
   const turn = (front: boolean): Promise<void> =>
@@ -1786,7 +1787,7 @@ export function createPluginHost(
     if (scene === null) return undefined
     if (stamp === undefined) {
       let front = false
-      while (scene.busy() || (!front && waiting.length > 0)) {
+      while (scene.busy() || (!front && waiting.length > 0) || openingHolds(env.bridge, scene, frame)) {
         await turn(front)
         front = true
         scene = env.scene()
@@ -4849,7 +4850,7 @@ export function createPluginHost(
   }
 
   /** Whether a call of this window made now would wait for the document. */
-  const documentHeld = (scene: Scene): boolean => scene.busy() || waiting.length > 0
+  const documentHeld = (scene: Scene): boolean => scene.busy() || waiting.length > 0 || env.bridge.isOpeningDocument?.() === true
 
   const actionToast = (p: Tracked, text: string): void => {
     guardedHost(() => env.toast(cleanText(`${shownName(p)}: ${text}`, 400)))

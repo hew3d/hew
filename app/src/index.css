@@ -164,6 +164,20 @@ textarea,
   from { box-shadow: 0 0 0 6px var(--accent-strong); transform: translateX(-50%) scale(1.06); }
 }
 
+/* A command held while a file is being opened is answered on the open's
+ * card: the same ring the busy notice plays, alternating between two
+ * keyframes so each pulse restarts it. */
+.open-overlay-pulse-a { animation: open-overlay-pulse-a 0.45s ease-out; }
+.open-overlay-pulse-b { animation: open-overlay-pulse-b 0.45s ease-out; }
+
+@keyframes open-overlay-pulse-a {
+  from { box-shadow: 0 0 0 6px var(--accent-strong); transform: scale(1.04); }
+}
+
+@keyframes open-overlay-pulse-b {
+  from { box-shadow: 0 0 0 6px var(--accent-strong); transform: scale(1.04); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .busy-notice-pulse-a,
   .busy-notice-pulse-b {
@@ -172,6 +186,13 @@ textarea,
   }
   /* Each pulse must look different from the last: the ring alternates
    * between outside and inside the strip. */
+  .open-overlay-pulse-a,
+  .open-overlay-pulse-b {
+    animation: none;
+    border-color: var(--accent-strong) !important;
+  }
+  .open-overlay-pulse-a { box-shadow: 0 0 0 3px var(--accent-strong) !important; }
+  .open-overlay-pulse-b { box-shadow: inset 0 0 0 3px var(--accent-strong) !important; }
   .busy-notice-pulse-a { box-shadow: 0 0 0 3px var(--accent-strong) !important; }
   .busy-notice-pulse-b { box-shadow: inset 0 0 0 3px var(--accent-strong) !important; }
 }

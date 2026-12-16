@@ -20,15 +20,19 @@
 //! | model | `imported_marks` | true: the file records which solids and sketches are still a foreign file's (the two keys below); a reader marks those imported, and also the geometry a save back carried as the file's own (a list without `built` / `loose_built`). Absent (an earlier Hew): nothing is marked |
 //! | definition | `imported` | true: the definition's geometry is one Object still imported (a foreign file's solid the user had not drawn on) |
 //! | model, definition | `imported_sketches` | `[index, …]` into the list's `sketch_planes`: the sketches still imported (a foreign file's drawing the user had not drawn in) |
+//! | model, definition | `shared_sketch_tags` | `[[index, [tag path, …]], …]`, index into the list's `sketch_planes`: the tags of a tagged sketch none of whose edges is its own (every edge shared with another sketch, so no layer is its alone). Written only for such a sketch. A reader takes it only for such a sketch in a list Hew built, and ignores an entry that is malformed, out of range, or names a tag the file does not declare |
 //! | model | `fov_across` | true: a camera that holds an aspect ratio stores its angle across the frame, as SketchUp does (a file an earlier Hew wrote stored the vertical angle there, without this key) |
 //! | placement | `kind` | `"object"` or `"group"` |
 //! | placement | `unnamed` | true: the node had no name (the definition's is SketchUp's own) |
 //! | placement | `tags` | `[[segment, …], …]` when the node had more than one tag |
+//! | section plane | `section_origin` | `[x, y, z]`, meters: the origin of the cut the plane holds, written when it is not the plane's nearest point to the world origin (the format keeps a plane, not a point on it); a reader uses it only while it still lies on the plane |
 //! | face | `surface` | `[axis point xyz, axis xyz, radius]`, meters: the face is a facet of that cylinder |
 //! | edge | `sketch` | index into the list's `sketch_planes`: the sketch the edge was drawn in (written when the list holds more than one sketch) |
+//! | edge | `sketches` | `[index, …]` into the list's `sketch_planes`: every sketch that owns the edge, the first being `sketch` (written only for an edge two or more sketches share; a reader gives the edge to each owner it names that is in range, and falls back to `sketch` when none is) |
 //! | text, dimension, radius dimension | `annotation` | the Hew annotation it was written from ([`encode_annotation`]) |
 //! | model | `annotations` | Hew annotations with no SketchUp form here (a radius dimension of a circle not drawn) |
 //! | curve | `polygon` | `[center xyz, circumradius]`: the welded curve is a regular polygon's sides |
+//! | curve | `one_curve` | a number: the welded curves of one sketch that carry the same number are one curve in Hew (a circle whose chains a `.skp` curve cannot hold together; a reader joins them while they still lie on one circle, and ignores a number whose chains do not) |
 
 use std::collections::BTreeMap;
 
@@ -211,6 +215,27 @@ impl HewDict {
             flag: 0,
         })
     }
+}
+
+/// The `hew` dictionary of the section plane a cut is written as: the
+/// cut's origin, when that is not the nearest point of its plane to the
+/// world origin (where a reader puts it without a record).
+pub(crate) fn section_origin_dict(s: &kernel::SectionPlaneState) -> Option<Dictionary> {
+    let n = s.normal;
+    let foot = kernel::Point3::ORIGIN + n * n.dot(s.origin.to_vec());
+    if (s.origin - foot).length() <= 1e-9 {
+        return None;
+    }
+    let mut h = HewDict::default();
+    h.set(
+        "section_origin",
+        Value::Array(
+            [s.origin.x, s.origin.y, s.origin.z]
+                .map(Value::Double)
+                .to_vec(),
+        ),
+    );
+    h.into_dictionary()
 }
 
 /// A tag path as a `hew` value.

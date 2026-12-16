@@ -773,6 +773,8 @@ impl Host for LiveHost {
         let (report, _change) = doc
             .ingest(scene, missing)
             .map_err(|e| Refusal::from_document_error(&e))?;
+        let mut warnings = warnings;
+        warnings.extend(skp_import::off_circle_note(report.curve_claims_off_circle));
         if options.record {
             record();
         }

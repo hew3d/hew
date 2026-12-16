@@ -275,6 +275,21 @@ export function openingSaveReply(deps: LiveBridgeDeps, frame: string): { reply: 
 }
 
 /**
+ * Whether `frame` waits for a pending open or import to end
+ * (`LiveBridgeDeps.isOpeningDocument`): it changes the document, so it runs
+ * afterward, on whichever document the app has by then. Reads are answered at
+ * once, from the earlier document, and a save is refused
+ * (`openingSaveReply`).
+ */
+export function openingHolds(deps: LiveBridgeDeps, scene: Scene, frame: string): boolean {
+  if (deps.isOpeningDocument?.() !== true) return false
+  if (openingSaveReply(deps, frame) !== null) return false
+  const method = frameMethod(frame)
+  if (method === undefined || !methodMutates(scene, method)) return false
+  return !(method === 'hew.doc.transact' && runsOnlyPureReads(frame))
+}
+
+/**
  * Called before `frame` is dispatched. Hands back the tail to run with its
  * reply (never a dry run's), which reports to `deps.markUnrecordedWrite`
  * each kind of write the dispatch made that undo history does not hold. A
@@ -1318,6 +1333,7 @@ export function installLiveBridge(deps: LiveBridgeDeps): () => void {
     while (queued.length > 0) {
       const scene = deps.getScene()
       if (scene === null) return
+      if (deps.isOpeningDocument?.() === true) return // the open's end drains it
       if (scene.busy()) {
         // A queued frame started another plugin command: the document made
         // progress, so what still waits gets a fresh clock.
@@ -1392,10 +1408,10 @@ export function installLiveBridge(deps: LiveBridgeDeps): () => void {
     // A plugin command holds the document: wait, in order, behind it (and
     // behind anything already waiting). The bridge's own frames are never
     // stamped with a forward, so every one waits.
-    if (scene.busy() || (!fromQueue && queued.length > 0)) {
+    if (scene.busy() || (!fromQueue && queued.length > 0) || openingHolds(deps, scene, frame)) {
       queued.push({ connId, frame })
       emitTo('hew://api-queued', { connId })
-      if (!scene.busy()) flushQueue()
+      if (!scene.busy() && deps.isOpeningDocument?.() !== true) flushQueue()
       return
     }
     const opening = openingSaveReply(deps, frame)

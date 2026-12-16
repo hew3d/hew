@@ -467,6 +467,7 @@ fn a_file_without_provenance_is_written_whole() {
         loose_sketches: BTreeMap::new(),
         root_drawing: false,
         materials: BTreeMap::new(),
+        sketch_tags: None,
     };
     let saved = save(
         &doc,
@@ -3178,4 +3179,1881 @@ fn removing_a_run_renumbers_the_later_runs_vertex_dictionaries() {
         };
         assert_eq!(name, &format!("v{}", count(&after, *k)), "{names:?}");
     }
+}
+
+// ── Guides inside definitions ───────────────────────
+//
+// A SketchUp file holds guides inside definitions; Hew shows each one in
+// the world, once per shown placement. A save back keeps a definition's
+// guide in the definition only while the document still shows it at every
+// pose; otherwise the document's guide is written at the model level.
+// Whatever the save does, the reopened document's guides are the
+// document's guides before the save: the same set, each once, compared by
+// kind, geometry, first tag and dash.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GdKind {
+    Line,
+    Point,
+}
+
+const GD_KINDS: [GdKind; 2] = [GdKind::Line, GdKind::Point];
+
+/// The guide's comparable form: kind, key points, first tag, dash.
+#[derive(Debug, Clone)]
+struct GdSig {
+    kind: &'static str,
+    pts: Vec<[f64; 3]>,
+    tag: String,
+    dash: u16,
+}
+
+fn gd_sig(doc: &Document, id: kernel::GuideId) -> GdSig {
+    use kernel::Guide;
+    let tag = doc
+        .guide_tags(id)
+        .first()
+        .map(|p| p.join("|"))
+        .unwrap_or_default();
+    let dash = doc.guide_dash(id).mask();
+    let arr = |p: kernel::Point3| [p.x, p.y, p.z];
+    match *doc.guide(id).unwrap() {
+        Guide::Point { position } => GdSig {
+            kind: "point",
+            pts: vec![arr(position)],
+            tag,
+            dash: 0,
+        },
+        Guide::Line {
+            origin,
+            direction,
+            span,
+        } => {
+            let at = |t: f64| arr(origin + direction * t);
+            match (span.from, span.to) {
+                (None, None) => {
+                    // The line is its foot nearest the world origin and its
+                    // direction with a fixed sign.
+                    let d = [direction.x, direction.y, direction.z];
+                    let o = arr(origin);
+                    let t: f64 = (0..3).map(|k| -o[k] * d[k]).sum();
+                    let foot = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+                    let first = d.iter().find(|v| v.abs() > 1e-9).copied().unwrap_or(1.0);
+                    let s = if first < 0.0 { -1.0 } else { 1.0 };
+                    GdSig {
+                        kind: "line",
+                        pts: vec![foot, [d[0] * s, d[1] * s, d[2] * s]],
+                        tag,
+                        dash,
+                    }
+                }
+                (Some(f), Some(t)) => {
+                    let (mut a, mut b) = (at(f), at(t));
+                    if a > b {
+                        std::mem::swap(&mut a, &mut b);
+                    }
+                    GdSig {
+                        kind: "segment",
+                        pts: vec![a, b],
+                        tag,
+                        dash,
+                    }
+                }
+                (Some(f), None) => GdSig {
+                    kind: "ray",
+                    pts: vec![at(f), [direction.x, direction.y, direction.z]],
+                    tag,
+                    dash,
+                },
+                (None, Some(t)) => GdSig {
+                    kind: "ray",
+                    pts: vec![at(t), [-direction.x, -direction.y, -direction.z]],
+                    tag,
+                    dash,
+                },
+            }
+        }
+    }
+}
+
+fn gd_same(a: &GdSig, b: &GdSig) -> bool {
+    // Lengths and positions to 0.01 mm; everything else exactly.
+    a.kind == b.kind
+        && a.tag == b.tag
+        && a.dash == b.dash
+        && a.pts.len() == b.pts.len()
+        && a.pts
+            .iter()
+            .zip(&b.pts)
+            .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-5))
+}
+
+fn gd_sigs(doc: &Document) -> Vec<GdSig> {
+    doc.guide_ids()
+        .into_iter()
+        .map(|g| gd_sig(doc, g))
+        .collect()
+}
+
+/// `None` when `got` is `want` as a multiset (each guide once); else why not.
+fn gd_difference(want: &[GdSig], got: &[GdSig]) -> Option<String> {
+    let mut left: Vec<&GdSig> = got.iter().collect();
+    let mut missing = Vec::new();
+    for w in want {
+        match left.iter().position(|g| gd_same(w, g)) {
+            Some(i) => {
+                left.swap_remove(i);
+            }
+            None => missing.push(w),
+        }
+    }
+    if missing.is_empty() && left.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "{} guides want, {} got; missing {missing:?}; extra {left:?}",
+            want.len(),
+            got.len()
+        ))
+    }
+}
+
+/// What a file holds: guide lines and guide points inside definitions,
+/// and at the model level.
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct GdCounts {
+    def_lines: usize,
+    root_lines: usize,
+    def_points: usize,
+    root_points: usize,
+}
+
+fn gd_counts(bytes: &[u8]) -> GdCounts {
+    let m = Model::parse(bytes).unwrap();
+    GdCounts {
+        def_lines: m.guides.iter().filter(|g| g.def_index.is_some()).count(),
+        root_lines: m.guides.iter().filter(|g| g.def_index.is_none()).count(),
+        def_points: m
+            .geometry
+            .iter()
+            .filter(|r| r.def_index.is_some())
+            .map(|r| r.guide_points.len())
+            .sum(),
+        root_points: m
+            .geometry
+            .iter()
+            .filter(|r| r.def_index.is_none())
+            .map(|r| r.guide_points.len())
+            .sum(),
+    }
+}
+
+/// A named 1 m cube with its low corner at (x, 0, 0).
+fn gd_cube(doc: &mut Document, x: f64, name: &str) -> NodeId {
+    use kernel::{Point3, Vec3};
+    let s = doc.add_sketch(
+        kernel::Plane::from_point_normal(Point3::ORIGIN, Vec3::new(0.0, 0.0, 1.0)).unwrap(),
+    );
+    let c = [(x, 0.0), (x + 1.0, 0.0), (x + 1.0, 1.0), (x, 1.0)];
+    doc.begin_sketch_gesture(s).unwrap();
+    for i in 0..4 {
+        let (a, b) = (c[i], c[(i + 1) % 4]);
+        doc.sketch_mut(s)
+            .unwrap()
+            .add_segment(Point3::new(a.0, a.1, 0.0), Point3::new(b.0, b.1, 0.0))
+            .unwrap();
+    }
+    doc.end_sketch_gesture(s).unwrap();
+    let r = doc.extrudable_regions(s).unwrap()[0];
+    doc.extrude_region(s, r, 1.0).unwrap();
+    let o = *doc.live_object_ids().last().unwrap();
+    doc.set_node_name(NodeId::Object(o), Some(name.into()))
+        .unwrap();
+    NodeId::Object(o)
+}
+
+fn gd_group(doc: &mut Document, members: &[NodeId], name: &str) -> NodeId {
+    let (g, _) = doc.group_nodes(members).unwrap();
+    doc.set_node_name(NodeId::Group(g), Some(name.into()))
+        .unwrap();
+    NodeId::Group(g)
+}
+
+/// Two groups, G and H, each one cube.
+fn gd_doc_groups() -> Document {
+    let mut d = Document::new();
+    let a = gd_cube(&mut d, 0.0, "A");
+    let b = gd_cube(&mut d, 4.0, "B");
+    gd_group(&mut d, &[a], "G");
+    gd_group(&mut d, &[b], "H");
+    d
+}
+
+/// One component of one cube, and a group H (so a delete leaves a model).
+fn gd_doc_component() -> Document {
+    let mut d = Document::new();
+    let a = gd_cube(&mut d, 0.0, "A");
+    let b = gd_cube(&mut d, 4.0, "B");
+    d.make_component(&[a]).unwrap();
+    gd_group(&mut d, &[b], "H");
+    d
+}
+
+/// P { C, B } with C a component of one cube, and a group H.
+fn gd_doc_nested_component() -> Document {
+    let mut d = Document::new();
+    let a = gd_cube(&mut d, 0.0, "A");
+    let b = gd_cube(&mut d, 2.0, "B");
+    let c = gd_cube(&mut d, 6.0, "C");
+    let (_, inst, _) = d.make_component(&[a]).unwrap();
+    gd_group(&mut d, &[NodeId::Instance(inst), b], "P");
+    gd_group(&mut d, &[c], "H");
+    d
+}
+
+/// P { G { A }, B } and a group H.
+fn gd_doc_nested() -> Document {
+    let mut d = Document::new();
+    let a = gd_cube(&mut d, 0.0, "A");
+    let b = gd_cube(&mut d, 2.0, "B");
+    let c = gd_cube(&mut d, 6.0, "C");
+    let g = gd_group(&mut d, &[a], "G");
+    gd_group(&mut d, &[g, b], "P");
+    gd_group(&mut d, &[c], "H");
+    d
+}
+
+fn gd_def(m: &Model, name: &str) -> usize {
+    m.definitions
+        .iter()
+        .find(|d| d.name == name)
+        .unwrap_or_else(|| panic!("no definition {name}"))
+        .map_index
+        .unwrap()
+}
+
+/// The definition of the file's first component.
+fn gd_component_def(m: &Model) -> usize {
+    m.definitions
+        .iter()
+        .find(|d| d.kind == skpwright::DefinitionKind::Component)
+        .expect("a component definition")
+        .map_index
+        .unwrap()
+}
+
+/// Another placement of `def` beside the first (shifted `dx` inches along
+/// x), at the root, as SketchUp's Move+Copy stores it.
+fn gd_copy_placement(m: &mut Model, def: usize, dx: f64, hidden: bool) {
+    let root = m
+        .geometry
+        .iter_mut()
+        .find(|r| r.def_index.is_none())
+        .unwrap();
+    let mut p = root
+        .placed
+        .iter()
+        .find(|p| p.defref as usize == def)
+        .unwrap()
+        .clone();
+    p.pid = 90_000 + root.placed.len() as u32;
+    p.guid = String::new();
+    p.transform[9] += dx;
+    p.hidden = hidden;
+    root.placed.push(p);
+}
+
+/// Add a guide of `kind` to `def`'s definition (`None`: the model's own),
+/// at `local` (metres, in the owner's frame), running along z for a line.
+/// A line is dashed, so its dash is something to keep.
+fn gd_add(
+    m: &mut Model,
+    def: Option<usize>,
+    kind: GdKind,
+    local: [f64; 3],
+    pid: u32,
+    hidden: bool,
+) {
+    match kind {
+        GdKind::Line => m.guides.push(skpwright::Guide {
+            def_index: def,
+            point_m: local,
+            direction: [0.0, 0.0, 1.0],
+            pid,
+            bounds: [-1e30, 1e30],
+            layer: 0,
+            material: None,
+            hidden,
+            casts_shadows: true,
+            receives_shadows: true,
+            stipple: 0x3333,
+        }),
+        GdKind::Point => {
+            let run = m
+                .geometry
+                .iter_mut()
+                .find(|r| r.def_index == def)
+                .expect("the owner's run");
+            run.guide_points.push(skpwright::GuidePoint {
+                pid,
+                point_m: local,
+                anchor_m: local,
+                hidden,
+                ..Default::default()
+            });
+        }
+    }
+}
+
+/// `doc` written for `target` with `edit` made to its file's model, and
+/// opened as the app opens one.
+fn gd_open(
+    doc: &Document,
+    target: Target,
+    edit: impl Fn(&mut Model),
+) -> (Vec<u8>, Document, SkpSource) {
+    let bytes = hew_file_edited(doc, target, edit);
+    let (d, s) = open(&bytes).unwrap();
+    (bytes, d, s)
+}
+
+fn gd_group_named(doc: &Document, name: &str) -> kernel::GroupId {
+    doc.group_ids()
+        .into_iter()
+        .find(|&g| doc.group_name(g) == Some(name))
+        .unwrap_or_else(|| panic!("no group {name}"))
+}
+
+fn gd_shift(dx: f64) -> kernel::Transform {
+    kernel::Transform::translation(kernel::Vec3::new(dx, 0.0, 0.0))
+}
+
+fn gd_instances(doc: &Document) -> Vec<kernel::InstanceId> {
+    doc.top_level_nodes()
+        .into_iter()
+        .filter_map(|n| match n {
+            NodeId::Instance(i) => Some(i),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A stream release before 2018 has no place for a guide's dash, so a
+/// guide's dash is not compared there.
+fn gd_target_holds_no_dash(target: Target) -> bool {
+    matches!(target, Target::Stream(r) if r < skpwright::Release::R2018)
+}
+
+fn gd_without_dash(v: Vec<GdSig>) -> Vec<GdSig> {
+    v.into_iter()
+        .map(|mut s| {
+            s.dash = 0;
+            s
+        })
+        .collect()
+}
+
+/// Saves `doc` over `src` for `target`, reopens the file, and notes in
+/// `wrong` how its guides differ from the document's. Returns the save.
+fn gd_check(
+    label: &str,
+    doc: &Document,
+    src: &SkpSource,
+    target: Target,
+    wrong: &mut Vec<String>,
+) -> skp_export::Saved {
+    let want = gd_sigs(doc);
+    let saved = save(doc, target, env(), Some(src)).unwrap();
+    let (back, _) = open(&saved.export.bytes).unwrap();
+    let (want, have) = if gd_target_holds_no_dash(target) {
+        (gd_without_dash(want), gd_without_dash(gd_sigs(&back)))
+    } else {
+        (want, gd_sigs(&back))
+    };
+    if let Some(why) = gd_difference(&want, &have) {
+        wrong.push(format!("{label}: {why}"));
+    }
+    saved
+}
+
+fn gd_none_wrong(wrong: Vec<String>) {
+    assert!(
+        wrong.is_empty(),
+        "the reopened guides differ from the document's:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+const GD_LOCAL: [f64; 3] = [0.25, 0.5, 0.0];
+
+#[test]
+fn a_moved_group_leaves_its_guide_where_hew_shows_it() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| {
+                let g = gd_def(m, "G");
+                gd_add(m, Some(g), kind, GD_LOCAL, 900_101, false);
+            });
+            assert_eq!(doc.guide_ids().len(), 1, "{label}: the guide shows once");
+            let g = gd_group_named(&doc, "G");
+            doc.transform_group(g, &gd_shift(3.0)).unwrap();
+            gd_check(&label, &doc, &src, target, &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_deleted_group_leaves_its_guide_at_the_model_level() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| {
+                let g = gd_def(m, "G");
+                gd_add(m, Some(g), kind, GD_LOCAL, 900_101, false);
+            });
+            let g = gd_group_named(&doc, "G");
+            doc.delete_node(NodeId::Group(g)).unwrap();
+            assert_eq!(doc.guide_ids().len(), 1, "{label}: the guide stays in Hew");
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            // On the file itself: the guide is the model's, none is left
+            // in a definition.
+            let want = match kind {
+                GdKind::Line => GdCounts {
+                    def_lines: 0,
+                    root_lines: 1,
+                    def_points: 0,
+                    root_points: 0,
+                },
+                GdKind::Point => GdCounts {
+                    def_lines: 0,
+                    root_lines: 0,
+                    def_points: 0,
+                    root_points: 1,
+                },
+            };
+            let got = gd_counts(&saved.export.bytes);
+            if got != want {
+                wrong.push(format!("{label}: the file holds {got:?}, want {want:?}"));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn moving_one_of_two_placements_of_a_component_keeps_both_guides() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            for which in 0..2 {
+                let label = format!("{target:?} {kind:?} moved {which}");
+                let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                    let c = gd_component_def(m);
+                    gd_copy_placement(m, c, 200.0, false);
+                    gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+                });
+                let inst = gd_instances(&doc);
+                assert_eq!(inst.len(), 2, "{label}");
+                assert_eq!(doc.guide_ids().len(), 2, "{label}: one guide each");
+                doc.transform_instance(inst[which], &gd_shift(3.0)).unwrap();
+                gd_check(&label, &doc, &src, target, &mut wrong);
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn deleting_one_of_two_placements_of_a_component_keeps_both_guides() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            for which in 0..2 {
+                let label = format!("{target:?} {kind:?} deleted {which}");
+                let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                    let c = gd_component_def(m);
+                    gd_copy_placement(m, c, 200.0, false);
+                    gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+                });
+                let inst = gd_instances(&doc);
+                assert_eq!(inst.len(), 2, "{label}");
+                doc.delete_node(NodeId::Instance(inst[which])).unwrap();
+                assert_eq!(doc.guide_ids().len(), 2, "{label}: both guides stay");
+                gd_check(&label, &doc, &src, target, &mut wrong);
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_moved_component_placement_leaves_its_guide_where_hew_shows_it() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+            });
+            let inst = gd_instances(&doc);
+            assert_eq!(inst.len(), 1, "{label}");
+            assert_eq!(doc.guide_ids().len(), 1, "{label}");
+            doc.transform_instance(inst[0], &gd_shift(3.0)).unwrap();
+            gd_check(&label, &doc, &src, target, &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_deleted_component_placement_leaves_its_guide_at_the_model_level() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+            });
+            let inst = gd_instances(&doc);
+            doc.delete_node(NodeId::Instance(inst[0])).unwrap();
+            assert_eq!(doc.guide_ids().len(), 1, "{label}");
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let c = gd_counts(&saved.export.bytes);
+            let at_model = match kind {
+                GdKind::Line => c.root_lines,
+                GdKind::Point => c.root_points,
+            };
+            // The definition keeps the guide
+            // the source had (one), and shows nothing without a placement.
+            if at_model != 1 || c.def_lines + c.def_points != 1 {
+                wrong.push(format!(
+                    "{label}: the file holds {c:?}, want one at the model and the source's one in the definition"
+                ));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn moving_the_outer_group_of_a_nested_component_keeps_the_guide() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_nested_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+            });
+            assert_eq!(doc.guide_ids().len(), 1, "{label}");
+            let p = gd_group_named(&doc, "P");
+            doc.transform_group(p, &gd_shift(3.0)).unwrap();
+            gd_check(&label, &doc, &src, target, &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn moving_the_outer_group_of_a_nested_definition_keeps_the_guide() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_nested(), target, |m| {
+                let g = gd_def(m, "G");
+                gd_add(m, Some(g), kind, GD_LOCAL, 900_101, false);
+            });
+            assert_eq!(doc.guide_ids().len(), 1, "{label}");
+            let p = gd_group_named(&doc, "P");
+            doc.transform_group(p, &gd_shift(3.0)).unwrap();
+            gd_check(&label, &doc, &src, target, &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_guide_erased_at_one_placement_stays_erased_there() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            for erased in 0..2 {
+                let label = format!("{target:?} {kind:?} erased {erased}");
+                let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                    let c = gd_component_def(m);
+                    gd_copy_placement(m, c, 200.0, false);
+                    gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+                });
+                let ids = doc.guide_ids();
+                assert_eq!(ids.len(), 2, "{label}");
+                doc.delete_guide(ids[erased]).unwrap();
+                assert_eq!(doc.guide_ids().len(), 1, "{label}");
+                let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+                // Nothing in the file shows the erased guide again, and
+                // the file does not hold more than the document shows.
+                let c = gd_counts(&saved.export.bytes);
+                if c.def_lines + c.root_lines + c.def_points + c.root_points != 1 {
+                    wrong.push(format!("{label}: the file holds {c:?}, want one guide"));
+                }
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+/// Two groups G and H whose guides lie on one line in the world: H's
+/// placement is G's, so one local guide in each coincides.
+fn gd_coincident(m: &mut Model, kind: GdKind) {
+    let (g, h) = {
+        let root = m
+            .geometry
+            .iter_mut()
+            .find(|r| r.def_index.is_none())
+            .unwrap();
+        let first = root.placed[0].transform;
+        root.placed[1].transform = first;
+        (gd_def_in(&root.placed, 0), gd_def_in(&root.placed, 1))
+    };
+    gd_add(m, Some(g), kind, GD_LOCAL, 900_101, false);
+    gd_add(m, Some(h), kind, GD_LOCAL, 900_102, false);
+}
+
+fn gd_def_in(placed: &[skpwright::PlacedInstance], k: usize) -> usize {
+    placed[k].defref as usize
+}
+
+#[test]
+fn two_coincident_definition_guides_are_one_when_the_document_has_one() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| gd_coincident(m, kind));
+            let ids = doc.guide_ids();
+            assert_eq!(ids.len(), 2, "{label}: coincident, both show");
+            doc.delete_guide(ids[0]).unwrap();
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let c = gd_counts(&saved.export.bytes);
+            if c.def_lines + c.root_lines + c.def_points + c.root_points != 1 {
+                wrong.push(format!("{label}: the file holds {c:?}, want one guide"));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn two_coincident_definition_guides_both_stay_when_one_group_moves() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| gd_coincident(m, kind));
+            assert_eq!(doc.guide_ids().len(), 2, "{label}");
+            let g = gd_group_named(&doc, "G");
+            doc.transform_group(g, &gd_shift(3.0)).unwrap();
+            gd_check(&label, &doc, &src, target, &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn an_unchanged_save_keeps_hidden_guides_and_guides_under_hidden_placements() {
+    // Guard: a guide hidden in the file, a guide under a
+    // hidden placement and a shown one all stay inside their definitions,
+    // none is added at the model level, and the document is the same
+    // after each save.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let edit = |m: &mut Model| {
+                let (g, h) = (gd_def(m, "G"), gd_def(m, "H"));
+                // G's guide is shown; a second one of G's is hidden; H's
+                // placement is hidden, so its guide never shows.
+                gd_add(m, Some(g), kind, GD_LOCAL, 900_101, false);
+                gd_add(m, Some(g), kind, [0.75, 0.5, 0.0], 900_102, true);
+                gd_add(m, Some(h), kind, GD_LOCAL, 900_103, false);
+                for p in m
+                    .geometry
+                    .iter_mut()
+                    .find(|r| r.def_index.is_none())
+                    .unwrap()
+                    .placed
+                    .iter_mut()
+                    .filter(|p| p.defref as usize == h)
+                {
+                    p.hidden = true;
+                }
+            };
+            let (bytes, doc, mut src) = gd_open(&gd_doc_groups(), target, edit);
+            let before = gd_counts(&bytes);
+            let want = (3, 0);
+            let held = before.def_lines + before.def_points;
+            if (held, before.root_lines + before.root_points) != want {
+                wrong.push(format!("{label}: the source holds {before:?}"));
+            }
+            if doc.guide_ids().len() != 1 {
+                wrong.push(format!(
+                    "{label}: {} guides show, want 1",
+                    doc.guide_ids().len()
+                ));
+            }
+            for generation in 1..=2 {
+                let saved = gd_check(
+                    &format!("{label} save {generation}"),
+                    &doc,
+                    &src,
+                    target,
+                    &mut wrong,
+                );
+                let got = gd_counts(&saved.export.bytes);
+                if got != before {
+                    wrong.push(format!(
+                        "{label} save {generation}: the file holds {got:?}, was {before:?}"
+                    ));
+                }
+                src = saved.source;
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_models_own_guide_keeps_its_id_through_an_edit_that_moves_a_group() {
+    // A file's model-level guide is kept as it is, with its id and dash,
+    // once, while a definition's guide beside it is lifted by the move.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            for moved in [false, true] {
+                let label = format!("{label} moved {moved}");
+                let (_, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| {
+                    let g = gd_def(m, "G");
+                    gd_add(m, Some(g), kind, GD_LOCAL, 900_101, false);
+                    gd_add(m, None, kind, [5.0, 5.0, 0.0], 900_150, false);
+                });
+                assert_eq!(doc.guide_ids().len(), 2, "{label}");
+                if moved {
+                    let g = gd_group_named(&doc, "G");
+                    doc.transform_group(g, &gd_shift(3.0)).unwrap();
+                }
+                let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+                let m = Model::parse(&saved.export.bytes).unwrap();
+                let root_pids: Vec<u32> = match kind {
+                    GdKind::Line => m
+                        .guides
+                        .iter()
+                        .filter(|g| g.def_index.is_none())
+                        .map(|g| g.pid)
+                        .collect(),
+                    GdKind::Point => m
+                        .geometry
+                        .iter()
+                        .filter(|r| r.def_index.is_none())
+                        .flat_map(|r| r.guide_points.iter().map(|p| p.pid))
+                        .collect(),
+                };
+                if root_pids.iter().filter(|&&p| p == 900_150).count() != 1 {
+                    wrong.push(format!(
+                        "{label}: the model's guide lost its id: {root_pids:?}"
+                    ));
+                }
+                // (A release 2017 stream holds no dash.)
+                if kind == GdKind::Line
+                    && target == Target::Skp2026
+                    && !m
+                        .guides
+                        .iter()
+                        .any(|g| g.pid == 900_150 && g.stipple == 0x3333)
+                {
+                    wrong.push(format!("{label}: the model's guide lost its dash"));
+                }
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn guides_stay_the_documents_through_two_saves_in_a_row() {
+    // Moved group, saved twice from the document (the second over the
+    // source the first handed on), then the reopened file saved again
+    // unchanged: every file reopens to the document's guides and holds
+    // as many guides as the first save did.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| {
+                let g = gd_def(m, "G");
+                gd_add(m, Some(g), kind, GD_LOCAL, 900_101, false);
+            });
+            let g = gd_group_named(&doc, "G");
+            doc.transform_group(g, &gd_shift(3.0)).unwrap();
+            let first = gd_check(&format!("{label} first"), &doc, &src, target, &mut wrong);
+            let held = gd_counts(&first.export.bytes);
+            let second = gd_check(
+                &format!("{label} second"),
+                &doc,
+                &first.source,
+                target,
+                &mut wrong,
+            );
+            let held2 = gd_counts(&second.export.bytes);
+            if held2 != held {
+                wrong.push(format!("{label}: first {held:?}, second {held2:?}"));
+            }
+            let (back, back_src) = open(&second.export.bytes).unwrap();
+            let third = gd_check(
+                &format!("{label} third"),
+                &back,
+                &back_src,
+                target,
+                &mut wrong,
+            );
+            let held3 = gd_counts(&third.export.bytes);
+            if held3 != held {
+                wrong.push(format!("{label}: first {held:?}, third {held3:?}"));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+// ── Guides inside definitions, second part ───────────
+//
+// What a lifted guide carries (tag, dash, span, attributes), the guides
+// that are never removed, the dictionaries that name a guide by its place
+// in a list, and the order in which document guides are claimed.
+
+/// A layer named `name` added to the file's model; its archive slot.
+fn gd_layer(m: &mut Model, name: &str) -> u16 {
+    m.layers.push(skpwright::Layer {
+        name: name.to_string(),
+        visible: true,
+        rgba: [0, 0, 0, 255],
+    });
+    let slot = m.layer_links.iter().map(|(s, _)| *s).max().unwrap_or(0) + 1;
+    m.layer_links.push((slot, m.layers.len() - 1));
+    slot
+}
+
+/// Puts the guide just added to `def`'s list on layer `slot`.
+fn gd_last_on_layer(m: &mut Model, def: Option<usize>, kind: GdKind, slot: u16) {
+    match kind {
+        GdKind::Line => m.guides.last_mut().unwrap().layer = slot,
+        GdKind::Point => {
+            m.geometry
+                .iter_mut()
+                .find(|r| r.def_index == def)
+                .unwrap()
+                .guide_points
+                .last_mut()
+                .unwrap()
+                .layer = slot
+        }
+    }
+}
+
+/// Puts every placement of `def` in the root list on layer `slot`.
+fn gd_placements_on_layer(m: &mut Model, def: usize, slot: u16) {
+    for p in m
+        .geometry
+        .iter_mut()
+        .find(|r| r.def_index.is_none())
+        .unwrap()
+        .placed
+        .iter_mut()
+        .filter(|p| p.defref as usize == def)
+    {
+        p.layer = slot;
+    }
+}
+
+/// The name of the layer each of a file's model-level guides is on.
+fn gd_root_layer_names(bytes: &[u8], kind: GdKind) -> Vec<String> {
+    let m = Model::parse(bytes).unwrap();
+    let name = |slot: u16| m.layer_of(slot).map(|l| l.name.clone()).unwrap_or_default();
+    match kind {
+        GdKind::Line => m
+            .guides
+            .iter()
+            .filter(|g| g.def_index.is_none())
+            .map(|g| name(g.layer))
+            .collect(),
+        GdKind::Point => m
+            .geometry
+            .iter()
+            .filter(|r| r.def_index.is_none())
+            .flat_map(|r| r.guide_points.iter().map(|p| name(p.layer)))
+            .collect(),
+    }
+}
+
+fn gd_world(doc: &Document, id: kernel::GuideId) -> [f64; 3] {
+    match *doc.guide(id).unwrap() {
+        kernel::Guide::Line { origin, .. } => [origin.x, origin.y, origin.z],
+        kernel::Guide::Point { position } => [position.x, position.y, position.z],
+    }
+}
+
+/// The document's guides, left to right by x.
+fn gd_by_x(doc: &Document) -> Vec<(kernel::GuideId, [f64; 3])> {
+    let mut v: Vec<_> = doc
+        .guide_ids()
+        .into_iter()
+        .map(|g| (g, gd_world(doc, g)))
+        .collect();
+    v.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+    v
+}
+
+fn gd_total(c: GdCounts) -> usize {
+    c.def_lines + c.root_lines + c.def_points + c.root_points
+}
+
+fn gd_move_first_instance(doc: &mut Document) {
+    let inst = gd_instances(doc);
+    doc.transform_instance(inst[0], &gd_shift(3.0)).unwrap();
+}
+
+#[test]
+fn a_lifted_guide_is_written_on_its_first_tags_layer() {
+    // The guide's own tag comes first; the tag of the placement above it
+    // comes second and is not the one written.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                let fence = gd_layer(m, "Fence");
+                let chain = gd_layer(m, "Chain");
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+                gd_last_on_layer(m, Some(c), kind, fence);
+                gd_placements_on_layer(m, c, chain);
+            });
+            let ids = doc.guide_ids();
+            assert_eq!(ids.len(), 1, "{label}");
+            let first = doc.guide_tags(ids[0]).first().cloned();
+            assert_eq!(first, Some(vec!["Fence".to_string()]), "{label}: first tag");
+            gd_move_first_instance(&mut doc);
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let names = gd_root_layer_names(&saved.export.bytes, kind);
+            if names != ["Fence"] {
+                wrong.push(format!("{label}: the lifted guide is on layers {names:?}"));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_lifted_guide_with_no_tag_of_its_own_takes_the_placements_tag() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                let chain = gd_layer(m, "Chain");
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+                gd_placements_on_layer(m, c, chain);
+            });
+            let ids = doc.guide_ids();
+            assert_eq!(ids.len(), 1, "{label}");
+            let first = doc.guide_tags(ids[0]).first().cloned();
+            assert_eq!(first, Some(vec!["Chain".to_string()]), "{label}: first tag");
+            gd_move_first_instance(&mut doc);
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let names = gd_root_layer_names(&saved.export.bytes, kind);
+            if names != ["Chain"] {
+                wrong.push(format!("{label}: the lifted guide is on layers {names:?}"));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_lifted_guide_line_keeps_its_dash() {
+    // (A release 2017 stream stores no dash: only the 2026 file is read
+    // for it; both are compared through the reopened document.)
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        let label = format!("{target:?}");
+        let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+            let c = gd_component_def(m);
+            gd_add(m, Some(c), GdKind::Line, GD_LOCAL, 900_101, false);
+        });
+        gd_move_first_instance(&mut doc);
+        let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+        let m = Model::parse(&saved.export.bytes).unwrap();
+        let root: Vec<_> = m.guides.iter().filter(|g| g.def_index.is_none()).collect();
+        if root.len() != 1 {
+            wrong.push(format!(
+                "{label}: {} model-level guides, want 1",
+                root.len()
+            ));
+        } else if target == Target::Skp2026 && root[0].stipple != 0x3333 {
+            wrong.push(format!("{label}: dash {:#x}, want 0x3333", root[0].stipple));
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_lifted_guide_line_keeps_its_span() {
+    // A whole line, a segment and a ray each way, as the file's bounds in
+    // inches along the line; an open end is stored as +-1e30.
+    let cases: [(&str, [f64; 2], &str); 4] = [
+        ("line", [-1e30, 1e30], "line"),
+        ("segment", [-10.0, 30.0], "segment"),
+        ("ray from", [5.0, 1e30], "ray"),
+        ("ray to", [-1e30, 5.0], "ray"),
+    ];
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for (name, bounds, want_kind) in cases {
+            let label = format!("{target:?} {name}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), GdKind::Line, GD_LOCAL, 900_101, false);
+                m.guides.last_mut().unwrap().bounds = bounds;
+            });
+            let ids = doc.guide_ids();
+            assert_eq!(ids.len(), 1, "{label}");
+            assert_eq!(gd_sig(&doc, ids[0]).kind, want_kind, "{label}: as opened");
+            gd_move_first_instance(&mut doc);
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let m = Model::parse(&saved.export.bytes).unwrap();
+            let root: Vec<_> = m.guides.iter().filter(|g| g.def_index.is_none()).collect();
+            if root.len() != 1 {
+                wrong.push(format!(
+                    "{label}: {} model-level guides, want 1",
+                    root.len()
+                ));
+                continue;
+            }
+            let got = root[0].bounds;
+            let same = |a: f64, b: f64| {
+                if b.abs() > 1e29 {
+                    a.abs() > 1e29 && a.signum() == b.signum()
+                } else {
+                    (a - b).abs() < 1e-3
+                }
+            };
+            if !(same(got[0], bounds[0]) && same(got[1], bounds[1])) {
+                wrong.push(format!("{label}: bounds {got:?}, want {bounds:?}"));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_lifted_guide_line_keeps_the_attributes_the_document_gave_it() {
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        let label = format!("{target:?}");
+        let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+            let c = gd_component_def(m);
+            gd_add(m, Some(c), GdKind::Line, GD_LOCAL, 900_101, false);
+        });
+        let ids = doc.guide_ids();
+        assert_eq!(ids.len(), 1, "{label}");
+        doc.attr_set(
+            kernel::AttrTarget::Entity(kernel::EntityRef::Guide(ids[0])),
+            "gdtest",
+            "k",
+            kernel::AttrValue::Int(7),
+        )
+        .unwrap();
+        gd_move_first_instance(&mut doc);
+        let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+        let m = Model::parse(&saved.export.bytes).unwrap();
+        let held = m
+            .guides
+            .iter()
+            .position(|g| g.def_index.is_none())
+            .and_then(|i| m.dictionaries.iter().find(|a| a.owner == Owner::Guide(i)))
+            .is_some_and(|a| {
+                a.dictionaries
+                    .iter()
+                    .any(|d| d.name == "gdtest" && d.entries.iter().any(|(k, _)| k == "k"))
+            });
+        if !held {
+            wrong.push(format!("{label}: the lifted guide has no gdtest/k"));
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_changed_tag_does_not_break_a_definition_guides_match() {
+    // The guide stays in its definition, once, with nothing
+    // written beside it. A renamed tag is also the reopened document's.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            for rename in [true, false] {
+                let label = format!("{target:?} {kind:?} rename {rename}");
+                let (bytes, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| {
+                    let g = gd_def(m, "G");
+                    let fence = gd_layer(m, "Fence");
+                    gd_add(m, Some(g), kind, GD_LOCAL, 900_101, false);
+                    gd_last_on_layer(m, Some(g), kind, fence);
+                });
+                let before = gd_counts(&bytes);
+                if gd_total(before) != 1 || before.root_lines + before.root_points != 0 {
+                    wrong.push(format!("{label}: the source holds {before:?}"));
+                }
+                let tag = vec!["Fence".to_string()];
+                if rename {
+                    doc.rename_tag(&tag, vec!["Rail".to_string()]).unwrap();
+                } else {
+                    doc.delete_tag(&tag).unwrap();
+                }
+                let want = gd_sigs(&doc);
+                let saved = save(&doc, target, env(), Some(&src)).unwrap();
+                let got = gd_counts(&saved.export.bytes);
+                if got != before {
+                    wrong.push(format!("{label}: the file holds {got:?}, was {before:?}"));
+                }
+                let (back, _) = open(&saved.export.bytes).unwrap();
+                let blank = |v: Vec<GdSig>| -> Vec<GdSig> {
+                    v.into_iter()
+                        .map(|mut s| {
+                            s.tag.clear();
+                            s.dash = 0;
+                            s
+                        })
+                        .collect()
+                };
+                let (want, have) = if rename {
+                    (want, gd_sigs(&back))
+                } else {
+                    // The file keeps its own tag for a deleted one.
+                    (blank(want), blank(gd_sigs(&back)))
+                };
+                if let Some(why) = gd_difference(&want, &have) {
+                    wrong.push(format!("{label}: {why}"));
+                }
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_definition_with_no_shown_placement_claims_no_document_guide() {
+    // A guide under a hidden placement is kept and accounts
+    // for nothing, so a guide drawn in Hew on the same place is written.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let probe_edit = |m: &mut Model| {
+                let h = gd_def(m, "H");
+                gd_add(m, Some(h), kind, GD_LOCAL, 900_103, false);
+            };
+            let (_, probe, _) = gd_open(&gd_doc_groups(), target, probe_edit);
+            assert_eq!(probe.guide_ids().len(), 1, "{label}: the probe");
+            let w = gd_world(&probe, probe.guide_ids()[0]);
+            let (before, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| {
+                probe_edit(m);
+                let h = gd_def(m, "H");
+                gd_placements_hidden(m, h);
+            });
+            assert!(doc.guide_ids().is_empty(), "{label}: nothing shows");
+            let at = kernel::Point3::new(w[0], w[1], w[2]);
+            match kind {
+                GdKind::Line => {
+                    doc.add_guide_line(at, kernel::Vec3::new(0.0, 0.0, 1.0))
+                        .unwrap();
+                }
+                GdKind::Point => {
+                    doc.add_guide_point(at).unwrap();
+                }
+            }
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let was = gd_counts(&before);
+            let got = gd_counts(&saved.export.bytes);
+            let held = |c: GdCounts| (c.def_lines + c.def_points, c.root_lines + c.root_points);
+            if (held(got), held(was)) != ((1, 1), (1, 0)) {
+                wrong.push(format!("{label}: the file held {was:?}, now {got:?}"));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+fn gd_placements_hidden(m: &mut Model, def: usize) {
+    for p in m
+        .geometry
+        .iter_mut()
+        .find(|r| r.def_index.is_none())
+        .unwrap()
+        .placed
+        .iter_mut()
+        .filter(|p| p.defref as usize == def)
+    {
+        p.hidden = true;
+    }
+}
+
+/// Every guide's dictionary named `gdtest`, as (the guide's id, its
+/// `which` text), by the guide the owner names; an owner that names no
+/// guide gives id `u32::MAX`.
+fn gd_dict_labels(bytes: &[u8]) -> Vec<(u32, String)> {
+    let m = Model::parse(bytes).unwrap();
+    let mut out = Vec::new();
+    for a in &m.dictionaries {
+        let pid = match a.owner {
+            Owner::Guide(i) => m.guides.get(i).map(|g| g.pid),
+            Owner::GuidePoint(r, i) => m
+                .geometry
+                .get(r)
+                .and_then(|r| r.guide_points.get(i))
+                .map(|p| p.pid),
+            _ => continue,
+        };
+        for d in a.dictionaries.iter().filter(|d| d.name == "gdtest") {
+            for (k, v) in &d.entries {
+                if let (true, skpwright::Value::Text(t)) = (k == "which", v) {
+                    out.push((pid.unwrap_or(u32::MAX), t.clone()));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn removing_a_definition_guide_re_indexes_the_dictionaries_that_name_guides_by_position() {
+    // Owner::Guide for a line, Owner::GuidePoint for a
+    // point): three guides in one definition, a dictionary on each; the
+    // middle one is erased in Hew, so it leaves the definition, and the
+    // other two keep their own dictionaries, and only theirs.
+    let labels = [(900_101, "first"), (900_102, "second"), (900_103, "third")];
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (bytes, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                for (k, (pid, which)) in labels.iter().enumerate() {
+                    let local = [0.25 * (k as f64 + 1.0), 0.5, 0.0];
+                    gd_add(m, Some(c), kind, local, *pid, false);
+                    let owner = match kind {
+                        GdKind::Line => Owner::Guide(m.guides.len() - 1),
+                        GdKind::Point => {
+                            let ri = m
+                                .geometry
+                                .iter()
+                                .position(|r| r.def_index == Some(c))
+                                .unwrap();
+                            Owner::GuidePoint(ri, m.geometry[ri].guide_points.len() - 1)
+                        }
+                    };
+                    m.dictionaries.push(skpwright::Attributes {
+                        owner,
+                        dictionaries: vec![skpwright::Dictionary {
+                            name: "gdtest".to_string(),
+                            entries: vec![(
+                                "which".to_string(),
+                                skpwright::Value::Text((*which).to_string()),
+                            )],
+                            flag: 0,
+                        }],
+                    });
+                }
+            });
+            let want_before: Vec<(u32, String)> =
+                labels.iter().map(|(p, w)| (*p, w.to_string())).collect();
+            let held = gd_dict_labels(&bytes);
+            if held != want_before {
+                wrong.push(format!("{label}: the source's dictionaries are {held:?}"));
+                continue;
+            }
+            let by_x = gd_by_x(&doc);
+            assert_eq!(by_x.len(), 3, "{label}");
+            doc.delete_guide(by_x[1].0).unwrap();
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let c = gd_counts(&saved.export.bytes);
+            if (c.def_lines + c.def_points, c.root_lines + c.root_points) != (2, 0) {
+                wrong.push(format!(
+                    "{label}: the file holds {c:?}, want two in the definition"
+                ));
+            }
+            let want = vec![
+                (900_101, "first".to_string()),
+                (900_103, "third".to_string()),
+            ];
+            let got = gd_dict_labels(&saved.export.bytes);
+            if got != want {
+                wrong.push(format!(
+                    "{label}: the dictionaries are {got:?}, want {want:?}"
+                ));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+/// The first of two groups' coincident guides plus a model-level guide of
+/// the file's on the same place, `world` in metres.
+fn gd_coincident_with_model(m: &mut Model, kind: GdKind, world: [f64; 3]) {
+    gd_coincident(m, kind);
+    gd_add(m, None, kind, world, 900_150, false);
+}
+
+#[test]
+fn definition_guides_claim_before_the_models_own_guide() {
+    // Three file guides on one place, the document shows two
+    // of them. The two definition guides claim first, so both stay in
+    // their definitions and the model-level one is the one that goes.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, probe, _) = gd_open(&gd_doc_groups(), target, |m| gd_coincident(m, kind));
+            let w = gd_world(&probe, probe.guide_ids()[0]);
+            let (_, mut doc, src) = gd_open(&gd_doc_groups(), target, |m| {
+                gd_coincident_with_model(m, kind, w)
+            });
+            let ids = doc.guide_ids();
+            assert_eq!(ids.len(), 3, "{label}: three coincident guides show");
+            doc.delete_guide(ids[0]).unwrap();
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let c = gd_counts(&saved.export.bytes);
+            let held = (c.def_lines + c.def_points, c.root_lines + c.root_points);
+            if held != (2, 0) {
+                wrong.push(format!(
+                    "{label}: the file holds {c:?}, want both in definitions"
+                ));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn of_two_coincident_definition_guides_the_earlier_definitions_stays() {
+    // Definition guides claim in definition order, so with
+    // one document guide for two, the earlier definition's (G, before H)
+    // keeps it and the later one's is removed.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (bytes, mut doc, src) =
+                gd_open(&gd_doc_groups(), target, |m| gd_coincident(m, kind));
+            let model = Model::parse(&bytes).unwrap();
+            let (g, h) = (gd_def(&model, "G"), gd_def(&model, "H"));
+            assert!(g < h, "{label}: G is defined before H");
+            let ids = doc.guide_ids();
+            assert_eq!(ids.len(), 2, "{label}");
+            doc.delete_guide(ids[1]).unwrap();
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let m = Model::parse(&saved.export.bytes).unwrap();
+            let left: Vec<u32> = match kind {
+                GdKind::Line => m.guides.iter().map(|x| x.pid).collect(),
+                GdKind::Point => m
+                    .geometry
+                    .iter()
+                    .flat_map(|r| r.guide_points.iter().map(|p| p.pid))
+                    .collect(),
+            };
+            if left != [900_101] {
+                wrong.push(format!(
+                    "{label}: the file's guides are {left:?}, want [900101]"
+                ));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_definition_guide_that_fails_at_one_placement_releases_what_it_claimed() {
+    // A component with two placements and a guide, and a
+    // model-level guide on the first placement's guide. The document
+    // erases the second placement's copy. The definition guide fails
+    // there, so it leaves its definition and gives back the document
+    // guide it claimed at the first: the document's two guides on that
+    // line are written, one the model's own and one new.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let copies = |m: &mut Model| {
+                let c = gd_component_def(m);
+                gd_copy_placement(m, c, 200.0, false);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+            };
+            let (_, probe, _) = gd_open(&gd_doc_component(), target, copies);
+            let first = gd_by_x(&probe)[0].1;
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                copies(m);
+                gd_add(m, None, kind, first, 900_150, false);
+            });
+            let by_x = gd_by_x(&doc);
+            assert_eq!(by_x.len(), 3, "{label}: two copies and the model's guide");
+            doc.delete_guide(by_x[2].0).unwrap();
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            let c = gd_counts(&saved.export.bytes);
+            let held = (c.def_lines + c.def_points, c.root_lines + c.root_points);
+            if held != (0, 2) {
+                wrong.push(format!(
+                    "{label}: the file holds {c:?}, want two at the model"
+                ));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+/// `small` opened as the app does, with the source of a different file,
+/// `big`, one the importer refuses: the only way to save over a file whose
+/// placements are past what a document holds (`composed_scene` is `None`
+/// for it).
+fn gd_open_over(small: &[u8], big: Vec<u8>) -> (Document, SkpSource) {
+    let out = skp_import::import(small).unwrap();
+    let provenance = out.provenance.clone();
+    let mut doc = Document::new();
+    let (report, _) = doc.ingest(out.scene, out.textures_missing).unwrap();
+    doc.forget_history().unwrap();
+    let src = SkpSource::after_open(big, &doc, &provenance, &report);
+    (doc, src)
+}
+
+#[test]
+fn a_save_over_a_file_too_large_to_compose_writes_the_documents_guides_once() {
+    // The third case (a composed scene that is `None`). It is
+    // not reachable as the case is worded: `save_limited` treats a
+    // source past the limit like one with no source at all (a whole
+    // export), before the guide code runs, so no definition guide of the
+    // file is kept or removed there. What holds in every case, and is
+    // pinned here, is the result the save rules state: the reopened file
+    // shows the document's guides, each once. The source is a file whose
+    // group P is placed 1000 times, each holding 1001 placements of the
+    // component C (past the limit of a million, so the importer refuses
+    // it), paired with a document opened from a small file; no other
+    // pairing can reach the case.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let add = |m: &mut Model| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+            };
+            let small = hew_file_edited(&gd_doc_nested_component(), target, add);
+            let big = hew_file_edited(&gd_doc_nested_component(), target, |m| {
+                add(m);
+                let (p_def, c) = (gd_def(m, "P"), gd_component_def(m));
+                let p_at = {
+                    let root = m.geometry.iter().find(|r| r.def_index.is_none()).unwrap();
+                    root.placed
+                        .iter()
+                        .find(|p| p.defref as usize == p_def)
+                        .unwrap()
+                        .clone()
+                };
+                let root = m
+                    .geometry
+                    .iter_mut()
+                    .find(|r| r.def_index.is_none())
+                    .unwrap();
+                for k in 0..1000 {
+                    let mut p = p_at.clone();
+                    p.pid = 800_000 + k;
+                    p.guid = String::new();
+                    root.placed.push(p);
+                }
+                let run = m
+                    .geometry
+                    .iter_mut()
+                    .find(|r| r.def_index == Some(p_def))
+                    .unwrap();
+                let c_at = run
+                    .placed
+                    .iter()
+                    .find(|p| p.defref as usize == c)
+                    .unwrap()
+                    .clone();
+                for k in 0..1000 {
+                    let mut p = c_at.clone();
+                    p.pid = 700_000 + k;
+                    p.guid = String::new();
+                    run.placed.push(p);
+                }
+            });
+            let parsed = Model::parse(&big).unwrap();
+            assert!(
+                skp_import::composed_scene(&parsed).is_none(),
+                "{label}: the file must be past the limit"
+            );
+            let (doc, src) = gd_open_over(&small, big);
+            gd_check(&label, &doc, &src, target, &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+// ── Guides inside definitions, more cases ─────────────────
+//
+// A guide leaves its definition only when the document held it and no
+// longer holds it at every shown placement. A definition the source never
+// showed keeps its guides, and one with no shown placement in the file
+// being written keeps them too. A guide point's dictionaries go where the
+// point goes.
+
+/// The (definition, model-level) guide counts of `kind` in a file.
+fn gd_held(bytes: &[u8], kind: GdKind) -> (usize, usize) {
+    let c = gd_counts(bytes);
+    match kind {
+        GdKind::Line => (c.def_lines, c.root_lines),
+        GdKind::Point => (c.def_points, c.root_points),
+    }
+}
+
+fn gd_check_held(
+    label: &str,
+    bytes: &[u8],
+    kind: GdKind,
+    want: (usize, usize),
+    w: &mut Vec<String>,
+) {
+    let got = gd_held(bytes, kind);
+    if got != want {
+        w.push(format!(
+            "{label}: (in definitions, at the model) is {got:?}, want {want:?}"
+        ));
+    }
+}
+
+fn gd_hidden_instance(doc: &Document) -> kernel::InstanceId {
+    gd_instances(doc)
+        .into_iter()
+        .find(|&i| doc.node_user_hidden(NodeId::Instance(i)))
+        .expect("a hidden placement")
+}
+
+#[test]
+fn unhiding_a_placement_the_file_hid_keeps_the_guide_in_its_component() {
+    // The importer never showed the guide of a component
+    // whose placements are all hidden, so the document never held it. Once
+    // the person unhides the placement, the guide stays in the definition.
+    // The reopened file shows it, which is accepted. Fails at fd329494: the
+    // guide is removed from the definition and written nowhere.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+                gd_placements_hidden(m, c);
+            });
+            assert_eq!(doc.guide_ids().len(), 0, "{label}: Hew shows no guide");
+            let inst = gd_hidden_instance(&doc);
+            doc.set_node_user_hidden(NodeId::Instance(inst), false);
+            let saved = save(&doc, target, env(), Some(&src)).unwrap();
+            gd_check_held(&label, &saved.export.bytes, kind, (1, 0), &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn unhiding_one_of_two_placements_lifts_the_guide_to_the_model_level() {
+    // The component was shown in the source, so the document holds the guide
+    // at the shown placement. The unhidden placement has no document copy,
+    // so the guide leaves the definition and the shown copy is written at
+    // the model level; the reopened guides equal the document's.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_copy_placement(m, c, 200.0, true);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+            });
+            assert_eq!(doc.guide_ids().len(), 1, "{label}: one placement shows");
+            let inst = gd_hidden_instance(&doc);
+            doc.set_node_user_hidden(NodeId::Instance(inst), false);
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            gd_check_held(&label, &saved.export.bytes, kind, (0, 1), &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn hiding_the_group_over_a_component_keeps_its_guide_in_the_component() {
+    // C is placed only inside the visible
+    // group P. Hiding P leaves C with no shown placement in the file being
+    // written, so C keeps its guide, the guide claims nothing and the
+    // document's copy is written at the model level. Fails at fd329494:
+    // the departure takes the guide out of C.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_nested_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+            });
+            assert_eq!(doc.guide_ids().len(), 1, "{label}");
+            let p = gd_group_named(&doc, "P");
+            doc.set_node_user_hidden(NodeId::Group(p), true);
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            gd_check_held(&label, &saved.export.bytes, kind, (1, 1), &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn hiding_then_unhiding_the_group_shows_the_guide_once() {
+    // Continuing the setup above: reopen the
+    // saved file, unhide P, save again. C's kept guide claims the
+    // document's copy at that pose, the model-level guide of the file is
+    // then claimed by nothing and goes, and the guide shows once. Fails at
+    // fd329494 (C has already lost its guide at the first save).
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_nested_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+            });
+            let p = gd_group_named(&doc, "P");
+            doc.set_node_user_hidden(NodeId::Group(p), true);
+            let first = save(&doc, target, env(), Some(&src)).unwrap();
+            let (mut again, src2) = open(&first.export.bytes).unwrap();
+            assert_eq!(again.guide_ids().len(), 1, "{label}: the model-level guide");
+            let p = gd_group_named(&again, "P");
+            assert!(again.node_user_hidden(NodeId::Group(p)), "{label}");
+            again.set_node_user_hidden(NodeId::Group(p), false);
+            let saved = gd_check(&label, &again, &src2, target, &mut wrong);
+            gd_check_held(&label, &saved.export.bytes, kind, (1, 0), &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+/// A component D inside a component C (placed once at the root), and a
+/// group H so a delete leaves a model.
+fn gd_doc_component_in_component() -> Document {
+    let mut d = Document::new();
+    let a = gd_cube(&mut d, 0.0, "A");
+    let b = gd_cube(&mut d, 4.0, "B");
+    let (_, inst_d, _) = d.make_component(&[a]).unwrap();
+    d.make_component(&[NodeId::Instance(inst_d)]).unwrap();
+    gd_group(&mut d, &[b], "H");
+    d
+}
+
+/// The component definition that holds no placement of another (D).
+fn gd_leaf_component_def(m: &Model) -> usize {
+    m.definitions
+        .iter()
+        .filter(|d| d.kind == skpwright::DefinitionKind::Component)
+        .filter_map(|d| d.map_index)
+        .find(|&mi| {
+            m.geometry
+                .iter()
+                .find(|r| r.def_index == Some(mi))
+                .is_some_and(|r| r.placed.is_empty())
+        })
+        .expect("a component with no placements inside it")
+}
+
+#[test]
+fn a_component_left_inside_an_unplaced_component_keeps_its_guides() {
+    // Root, then C, then D. Deleting
+    // C's last placement leaves D placed only inside C, so D has no shown
+    // placement. D keeps its guide, and the document's copy is written at
+    // the model level. Fails at fd329494: D had a shown placement and has
+    // none now, so the guide is removed.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component_in_component(), target, |m| {
+                let d = gd_leaf_component_def(m);
+                gd_add(m, Some(d), kind, GD_LOCAL, 900_101, false);
+            });
+            assert_eq!(doc.guide_ids().len(), 1, "{label}");
+            let inst = gd_instances(&doc);
+            assert_eq!(inst.len(), 1, "{label}: C is placed once");
+            doc.delete_node(NodeId::Instance(inst[0])).unwrap();
+            assert_eq!(doc.guide_ids().len(), 1, "{label}: the guide stays in Hew");
+            let saved = gd_check(&label, &doc, &src, target, &mut wrong);
+            gd_check_held(&label, &saved.export.bytes, kind, (1, 1), &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn placing_a_component_the_file_never_showed_keeps_its_guide_in_it() {
+    // The importer does not bring in a definition that
+    // has no placement at all, so the reachable case is a component whose
+    // every placement is hidden in the file: it was never shown. Hew
+    // places the component anew and saves; the definition keeps the guide
+    // (the reopened file shows it at the new placement, which Hew did not
+    // show before: accepted). Fails at fd329494: the guide is removed.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for kind in GD_KINDS {
+            let label = format!("{target:?} {kind:?}");
+            let (_, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_add(m, Some(c), kind, GD_LOCAL, 900_101, false);
+                gd_placements_hidden(m, c);
+            });
+            assert_eq!(doc.guide_ids().len(), 0, "{label}");
+            let hidden = gd_hidden_instance(&doc);
+            let comp = doc.instance_def(hidden).expect("its component");
+            doc.place_instance(comp, gd_shift(5.0)).unwrap();
+            let saved = save(&doc, target, env(), Some(&src)).unwrap();
+            gd_check_held(&label, &saved.export.bytes, kind, (1, 0), &mut wrong);
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+/// A guide point of `def` (`None`: the model's) at `local`, with a
+/// dictionary `gdtest` whose `which` is `which`.
+fn gd_point_with_dict(m: &mut Model, def: Option<usize>, local: [f64; 3], pid: u32, which: &str) {
+    gd_add(m, def, GdKind::Point, local, pid, false);
+    let ri = m
+        .geometry
+        .iter()
+        .position(|r| r.def_index == def)
+        .expect("the owner's run");
+    let at = m.geometry[ri].guide_points.len() - 1;
+    m.dictionaries.push(skpwright::Attributes {
+        owner: Owner::GuidePoint(ri, at),
+        dictionaries: vec![skpwright::Dictionary {
+            name: "gdtest".to_string(),
+            entries: vec![(
+                "which".to_string(),
+                skpwright::Value::Text(which.to_string()),
+            )],
+            flag: 0,
+        }],
+    });
+}
+
+fn gd_three_points(m: &mut Model, def: Option<usize>) {
+    for (k, (pid, which)) in [(900_101, "first"), (900_102, "second"), (900_103, "third")]
+        .into_iter()
+        .enumerate()
+    {
+        let local = [0.25 * (k as f64 + 1.0), 0.5, 0.0];
+        gd_point_with_dict(m, def, local, pid, which);
+    }
+}
+
+fn gd_labels_of(pairs: &[(u32, &str)]) -> Vec<(u32, String)> {
+    pairs.iter().map(|(p, w)| (*p, w.to_string())).collect()
+}
+
+#[test]
+fn an_edited_components_guide_points_keep_their_dictionaries() {
+    // The merge code (`drop_run_dictionaries`) may drop these; traced only,
+    // the test says whether it reproduces. The component is renamed, so it is
+    // rewritten in place and not reframed; its guide points stay. Their
+    // dictionaries must stay on the same points, also when a point before
+    // them is erased. Compared on the parsed file: Hew does not read them.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for erase in [None, Some(1usize)] {
+            let label = format!("{target:?} erased {erase:?}");
+            let (bytes, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                let c = gd_component_def(m);
+                gd_three_points(m, Some(c));
+            });
+            let before =
+                gd_labels_of(&[(900_101, "first"), (900_102, "second"), (900_103, "third")]);
+            assert_eq!(gd_dict_labels(&bytes), before, "{label}: the source");
+            let comp = doc.component_ids()[0];
+            doc.set_component_name(comp, Some("Renamed".into()))
+                .unwrap();
+            let mut want = before.clone();
+            if let Some(k) = erase {
+                let by_x = gd_by_x(&doc);
+                doc.delete_guide(by_x[k].0).unwrap();
+                want.remove(k);
+            }
+            let saved = save(&doc, target, env(), Some(&src)).unwrap();
+            let got = gd_dict_labels(&saved.export.bytes);
+            if got != want {
+                wrong.push(format!(
+                    "{label}: the dictionaries are {got:?}, want {want:?}"
+                ));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
+}
+
+#[test]
+fn a_model_level_guide_points_dictionary_survives_a_save_back() {
+    // The merge code drops every model-level guide point's
+    // dictionary on each save back; traced only. Unchanged
+    // save, an edited one (a placement moved), and one that erases the
+    // middle of three points: each dictionary stays on its own point.
+    let mut wrong = Vec::new();
+    for target in BOTH {
+        for case in ["unchanged", "edited", "erased middle"] {
+            let label = format!("{target:?} {case}");
+            let (bytes, mut doc, src) = gd_open(&gd_doc_component(), target, |m| {
+                gd_three_points(m, None);
+            });
+            let mut want =
+                gd_labels_of(&[(900_101, "first"), (900_102, "second"), (900_103, "third")]);
+            assert_eq!(gd_dict_labels(&bytes), want, "{label}: the source");
+            match case {
+                "edited" => {
+                    let inst = gd_instances(&doc);
+                    doc.transform_instance(inst[0], &gd_shift(3.0)).unwrap();
+                }
+                "erased middle" => {
+                    let by_x = gd_by_x(&doc);
+                    assert_eq!(by_x.len(), 3, "{label}");
+                    doc.delete_guide(by_x[1].0).unwrap();
+                    want.remove(1);
+                }
+                _ => {}
+            }
+            let saved = save(&doc, target, env(), Some(&src)).unwrap();
+            let got = gd_dict_labels(&saved.export.bytes);
+            if got != want {
+                wrong.push(format!(
+                    "{label}: the dictionaries are {got:?}, want {want:?}"
+                ));
+            }
+        }
+    }
+    gd_none_wrong(wrong);
 }

@@ -3675,6 +3675,23 @@ document-changing call the app makes into the kernel fails typed
 and palette input. After a quarter second the window shows a non-modal
 notice naming the command, with Cancel, which aborts it.
 
+The same refusal covers a `.skp` open. An open builds its document apart
+from the live one and swaps it in at its last step, so a file that is
+refused late leaves the earlier document as it was. From the begin to
+that swap an open is pending, and every document-changing call outside
+the open family fails `DocumentBusy`. The open family is the calls that
+start or advance an open or replace the document: `open_skp`,
+`open_skp_begin`, `open_skp_step`, `load` and `import_as_document`. The
+app holds keys, menu and palette commands while an open is pending, and
+queues mutating frames from the bus until the opened document is
+committed, so neither a person nor a client meets this refusal. An open
+the app gives up on is ended by a begin that is refused, which leaves no
+open pending. Inside a plugin compound that begin is refused before it
+clears the open, so the open stays pending until the compound ends.
+`import_as_document` is the replacing form of File ▸ Import: it reads a
+`.skp`, `.dae`, glTF or STL file into a fresh document and swaps that in
+the same way, as one undo step and with no file to save back to.
+
 ### 11.2 Local socket (desktop)
 
 The desktop app listens on a Unix domain socket (macOS, Linux) or named

@@ -36,9 +36,32 @@ export function setBusy(next: BusyState | null): void {
   for (const listener of [...listeners]) listener()
 }
 
+/** Tells every subscriber the document may have become free or held, with no
+ * change to the store itself: a pending open or import holds the document
+ * too (`LiveBridgeDeps.isOpeningDocument`), and what waits for it listens
+ * here. */
+export function notifyBusy(): void {
+  for (const listener of [...listeners]) listener()
+}
+
 /** The current busy state, or `null` when the document is free. */
 export function getBusy(): BusyState | null {
   return current
+}
+
+let openHeld = false
+
+/** A pending open or import holds the document (`App`'s `holdOpen`). The
+ * plugin store above is not set by it, so a write path that reads the store
+ * alone would miss it: those paths ask `isDocumentHeld` instead. */
+export function setOpenHold(held: boolean): void {
+  openHeld = held
+}
+
+/** Whether a plugin command or a pending open or import holds the document:
+ * what a control that writes through the API checks before it runs. */
+export function isDocumentHeld(): boolean {
+  return current !== null || openHeld
 }
 
 /** Calls `listener` after every change; returns the unsubscribe. */

@@ -45,10 +45,13 @@ mod pbr;
 mod source;
 mod texture;
 
-pub use merge::{SaveUnits, Saved, save, save_in, save_with_slot_limit};
+pub use merge::{
+    SaveUnits, Saved, save, save_in, save_with_guide_walk_limit, save_with_slot_limit,
+};
 
 pub use source::{
-    DefSource, MaterialSource, NodeSource, Origin, SkpSource, def_hash, geometry_hash, node_hash,
+    DefSource, GroupSketches, MaterialSource, NodeSource, Origin, SkpSource, def_hash,
+    geometry_hash, node_hash,
 };
 
 use dicts::HewDict;
@@ -270,6 +273,7 @@ fn export_limited(
     let doc = doc.session_closed();
     let mut authored = author_with(Author {
         folders: target == Target::Skp2026,
+        no_section_fill: target.release().is_some_and(|r| r.number() <= 17),
         slot_limit: limit,
         ..Author::new(&doc)
     });
@@ -477,6 +481,9 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
     for sk in sketches {
         a.sketch_into(&mut root, sk);
     }
+    // (Before the hidden edges bounding no face: the carry decorates only
+    // what the sketches wrote.)
+    a.sketch_carry_on_source(&mut root);
     a.hidden_edges_on_source(&mut root);
     a.note_unsaved_attributes();
     a.loose_kept = loose_kept;
@@ -509,6 +516,9 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
     }
     if reuse || a.folders {
         a.prune_layers_on_source();
+    }
+    if reuse {
+        a.drop_unwritable_line_styles();
     }
     if a.folders {
         a.finish_folders();
@@ -576,8 +586,26 @@ enum Frame {
     Definition,
 }
 
+/// A placement the dictionaries wait on: written ones by the pid they were
+/// given (no other written placement has it), carried ones by their list
+/// and position (a file may carry several that share a pid).
+#[derive(Debug, Clone, Copy)]
+enum PlacementRef {
+    Pid(u32),
+    At(usize, usize),
+}
+
 struct Author<'d> {
     doc: &'d Document,
+    /// The document's groups' own sketches, looked up once.
+    group_sketches: GroupSketches,
+    /// The pids holding a name record in `model.instances`, read from it
+    /// at the first placement so that rewriting one does not scan them all.
+    named_pids: Option<BTreeSet<u32>>,
+    /// How many component definitions hold each name
+    /// ([`Author::def_taken_name`]), kept current as definitions are
+    /// added, claimed and renamed; built at the first name asked for.
+    def_names: std::cell::RefCell<Option<BTreeMap<String, u32>>>,
     model: Model,
     /// The next persistent id to hand out (ids start at 1; 0 = none).
     next_pid: u32,
@@ -592,10 +620,14 @@ struct Author<'d> {
     /// Groups written so far, for SketchUp's "Group#N" definition names.
     groups_written: u32,
     simplified: BTreeSet<String>,
+    /// The tile sizes (inches) of the document's textured materials: what
+    /// SketchUp may choose for a face that inherits one of them.
+    textured_sizes: Vec<(f64, f64)>,
     pids: BTreeMap<u64, u32>,
-    /// Dictionaries of placements, by pid (their run and place in it are
-    /// known only once every run is written).
-    placement_dicts: Vec<(u32, Vec<Dictionary>)>,
+    /// Dictionaries of placements, by pid or by place (a written
+    /// placement's run and place in it are known only once every run is
+    /// written; a carried one's are known when it is put in its list).
+    placement_dicts: Vec<(PlacementRef, Vec<Dictionary>)>,
     /// Dictionaries of definitions, by map index.
     def_dicts: Vec<(u32, Vec<Dictionary>)>,
     /// The model's `hew` dictionary.
@@ -616,9 +648,15 @@ struct Author<'d> {
     /// Annotations a save back leaves to the file's own record (unchanged
     /// since it was read from it), not written again.
     kept_annotations: BTreeSet<kernel::AnnotationId>,
+    /// The attribute dictionaries of a dropped file record, carried onto
+    /// the annotation the document writes in its place.
+    carried_annotation_dicts: BTreeMap<kernel::AnnotationId, Vec<skpwright::Dictionary>>,
     loose_kept: bool,
     /// Writing the 2026 container: tag paths become layer folders.
     folders: bool,
+    /// The target is a stream release with no section-fill byte (17 or
+    /// older): a scene's fill on is not kept, and the export says so.
+    no_section_fill: bool,
     /// The source file's folders as tag paths, pre-order.
     src_folder_paths: Vec<Vec<String>>,
     /// Tags whose layer this save made (not the file's own).
@@ -634,6 +672,12 @@ struct Author<'d> {
     probe: bool,
     /// The tags entities were found on, while `probe`.
     tag_hits: std::cell::RefCell<BTreeSet<Vec<String>>>,
+    /// What each group a save back rewrites is painted with, settled once
+    /// (`Author::group_paint_kept`).
+    group_paint_memo: std::cell::RefCell<BTreeMap<GroupId, u16>>,
+    /// The paint a placement of each definition takes from it when it has
+    /// none of its own (`Author::def_paint_of`).
+    def_paint_memo: std::cell::RefCell<BTreeMap<ComponentId, u16>>,
     /// Each scene's own page settings, in the document's order.
     page_plans: Vec<folders::PagePlan>,
     /// Each document scene's stable id, in the order written.
@@ -646,6 +690,11 @@ impl<'d> Author<'d> {
     fn new(doc: &'d Document) -> Self {
         Author {
             doc,
+            group_sketches: GroupSketches::of(doc),
+            named_pids: None,
+            def_names: std::cell::RefCell::new(None),
+            group_paint_memo: std::cell::RefCell::default(),
+            def_paint_memo: std::cell::RefCell::default(),
             model: Model::default(),
             next_pid: 1,
             next_def: 1,
@@ -654,6 +703,12 @@ impl<'d> Author<'d> {
             def_of: BTreeMap::new(),
             groups_written: 0,
             simplified: BTreeSet::new(),
+            textured_sizes: doc
+                .materials()
+                .iter()
+                .filter_map(|(_, m)| m.texture.as_ref())
+                .map(|t| (inches(t.world_size[0]), inches(t.world_size[1])))
+                .collect(),
             pids: BTreeMap::new(),
             placement_dicts: Vec::new(),
             def_dicts: Vec::new(),
@@ -666,8 +721,10 @@ impl<'d> Author<'d> {
             def_maps: BTreeMap::new(),
             loose_written: 0,
             kept_annotations: BTreeSet::new(),
+            carried_annotation_dicts: BTreeMap::new(),
             loose_kept: false,
             folders: false,
+            no_section_fill: false,
             src_folder_paths: Vec::new(),
             new_tag_layers: BTreeSet::new(),
             released_attrs: Vec::new(),
@@ -706,17 +763,38 @@ impl<'d> Author<'d> {
             self.def_hidden_edges_into(&mut run, at);
         }
         let ri = self.model.geometry.len();
-        let face_dicts = std::mem::take(&mut run.face_dicts);
-        for (fi, d) in face_dicts {
-            self.model.dictionaries.push(skpwright::Attributes {
-                owner: Owner::Face(ri, fi),
-                dictionaries: vec![d],
-            });
+        // One attribute set per face and per edge: what a piece carried
+        // from the file and what the writer makes for it are merged.
+        let mut face_at: BTreeMap<usize, usize> = BTreeMap::new();
+        for (fi, d) in std::mem::take(&mut run.face_dicts) {
+            match face_at.get(&fi) {
+                Some(&k) => self.model.dictionaries[k].dictionaries.push(d),
+                None => {
+                    face_at.insert(fi, self.model.dictionaries.len());
+                    self.model.dictionaries.push(skpwright::Attributes {
+                        owner: Owner::Face(ri, fi),
+                        dictionaries: vec![d],
+                    });
+                }
+            }
         }
+        let mut edge_at: BTreeMap<usize, usize> = BTreeMap::new();
         for (ei, dictionaries) in std::mem::take(&mut run.edge_dicts) {
+            match edge_at.get(&ei) {
+                Some(&k) => self.model.dictionaries[k].dictionaries.extend(dictionaries),
+                None => {
+                    edge_at.insert(ei, self.model.dictionaries.len());
+                    self.model.dictionaries.push(skpwright::Attributes {
+                        owner: Owner::Edge(ri, ei),
+                        dictionaries,
+                    });
+                }
+            }
+        }
+        for (k, d) in std::mem::take(&mut run.section_dicts) {
             self.model.dictionaries.push(skpwright::Attributes {
-                owner: Owner::Edge(ri, ei),
-                dictionaries,
+                owner: Owner::SectionPlane(ri, k),
+                dictionaries: vec![d],
             });
         }
         for (ci, d) in std::mem::take(&mut run.curve_dicts) {
@@ -727,20 +805,63 @@ impl<'d> Author<'d> {
         }
         let planes = std::mem::take(&mut run.sketch_planes);
         let imported_sketches = std::mem::take(&mut run.imported_sketches);
+        let tagged_sketches = std::mem::take(&mut run.sketch_tag_paths);
+        // The tags of each tagged sketch that owns no edge alone: a shared
+        // edge carries one layer for all its owners, so those tags are
+        // recorded here (`shared_sketch_tags`).
+        let mut shared_sketch_tags: Vec<Value> = Vec::new();
         if planes.len() > 1 {
-            let mut seen = BTreeSet::new();
+            // An edge two sketches share is written once; `sketch` names
+            // the first owner and `sketches`, written for such an edge
+            // only, every owner from the one list (the first among them).
+            let mut owners: Vec<(usize, Vec<usize>)> = Vec::new();
+            let mut at: BTreeMap<usize, usize> = BTreeMap::new();
             for (ei, si) in std::mem::take(&mut run.sketch_edges) {
-                // An edge two sketches share is written once, and belongs
-                // to the first.
-                if !seen.insert(ei) {
-                    continue;
+                match at.get(&ei) {
+                    Some(&k) => {
+                        if !owners[k].1.contains(&si) {
+                            owners[k].1.push(si);
+                        }
+                    }
+                    None => {
+                        at.insert(ei, owners.len());
+                        owners.push((ei, vec![si]));
+                    }
                 }
+            }
+            let mut has_edge: BTreeSet<usize> = BTreeSet::new();
+            let mut has_own: BTreeSet<usize> = BTreeSet::new();
+            for (_, sketches) in &owners {
+                has_edge.extend(sketches.iter().copied());
+                if let [only] = sketches.as_slice() {
+                    has_own.insert(*only);
+                }
+            }
+            for (si, paths) in &tagged_sketches {
+                if has_edge.contains(si) && !has_own.contains(si) {
+                    shared_sketch_tags.push(Value::Array(vec![
+                        Value::Int(*si as i32),
+                        Value::Array(paths.iter().map(|p| dicts::path_value(p)).collect()),
+                    ]));
+                }
+            }
+            for (ei, sketches) in owners {
                 let mut h = HewDict::default();
-                h.set("sketch", Value::Int(si as i32));
-                self.model.dictionaries.push(skpwright::Attributes {
-                    owner: Owner::Edge(ri, ei),
-                    dictionaries: h.into_dictionary().into_iter().collect(),
-                });
+                h.set("sketch", Value::Int(sketches[0] as i32));
+                if sketches.len() > 1 {
+                    h.set(
+                        "sketches",
+                        Value::Array(sketches.iter().map(|&s| Value::Int(s as i32)).collect()),
+                    );
+                }
+                let hew = h.into_dictionary().into_iter();
+                match edge_at.get(&ei) {
+                    Some(&k) => self.model.dictionaries[k].dictionaries.extend(hew),
+                    None => self.model.dictionaries.push(skpwright::Attributes {
+                        owner: Owner::Edge(ri, ei),
+                        dictionaries: hew.collect(),
+                    }),
+                }
             }
         }
         // Geometry Hew built (not a file's own, carried as it was): a reader
@@ -761,6 +882,9 @@ impl<'d> Author<'d> {
                 if !imported_sketches.is_empty() {
                     h.set("imported_sketches", Value::Array(imported_sketches));
                 }
+                if !shared_sketch_tags.is_empty() {
+                    h.set("shared_sketch_tags", Value::Array(shared_sketch_tags));
+                }
                 if run.imported {
                     h.set("imported", Value::Bool(true));
                 }
@@ -774,6 +898,10 @@ impl<'d> Author<'d> {
                 if !imported_sketches.is_empty() {
                     self.model_hew
                         .set("imported_sketches", Value::Array(imported_sketches));
+                }
+                if !shared_sketch_tags.is_empty() {
+                    self.model_hew
+                        .set("shared_sketch_tags", Value::Array(shared_sketch_tags));
                 }
             }
         }
@@ -863,8 +991,15 @@ impl<'d> Author<'d> {
                 at.insert(p.pid, (ri, pi));
             }
         }
-        for (pid, dictionaries) in std::mem::take(&mut self.placement_dicts) {
-            if let Some(&(ri, pi)) = at.get(&pid) {
+        for (owner, dictionaries) in std::mem::take(&mut self.placement_dicts) {
+            // A placement the file carried keeps its place, whatever pid it
+            // shares; one written is told by its pid, which no other
+            // written placement has.
+            let place = match owner {
+                PlacementRef::At(ri, pi) => Some((ri, pi)),
+                PlacementRef::Pid(pid) => at.get(&pid).copied(),
+            };
+            if let Some((ri, pi)) = place {
                 self.model.dictionaries.push(skpwright::Attributes {
                     owner: Owner::Instance(ri, pi),
                     dictionaries,
@@ -1027,14 +1162,21 @@ impl<'d> Author<'d> {
     }
 
     fn materials(&mut self) {
-        let mut taken: BTreeSet<String> = BTreeSet::new();
         let (ids, same, used, left_out) = self.palette_to_write(self.slot_limit);
         for id in ids {
             let Some(m) = self.doc.material(id) else {
                 continue;
             };
-            let name = unique_name(&m.name, "Material", &mut taken);
-            let written = material_record(&name, m);
+            // Names are written as the document holds them: the format
+            // allows repeats, nothing finds a material by name, and a
+            // suffix would reach the person on reopen. Only an empty name
+            // takes the fallback.
+            let name = if m.name.trim().is_empty() {
+                "Material"
+            } else {
+                m.name.as_str()
+            };
+            let written = material_record(name, m);
             self.model.materials.push(written);
             if m.pbr.is_some() {
                 let mut rec = skpwright::PbrMaterial::default();
@@ -1216,6 +1358,7 @@ impl<'d> Author<'d> {
         self.model
             .definition_links
             .push((map, self.model.definitions.len() - 1));
+        self.names_remember(self.model.definitions.len() - 1);
         map
     }
 
@@ -1301,7 +1444,8 @@ impl<'d> Author<'d> {
             dictionaries.push(d);
         }
         if !dictionaries.is_empty() {
-            self.placement_dicts.push((pid, dictionaries));
+            self.placement_dicts
+                .push((PlacementRef::Pid(pid), dictionaries));
         }
         // The shape's lock, on every copy (OW-1): SketchUp locks one
         // placement at a time, Hew a shape, so an Object or group writes
@@ -1310,8 +1454,14 @@ impl<'d> Author<'d> {
         // set's.)
         let locked = self.doc.node_locked(node);
         // One name record per pid.
-        self.model.instances.retain(|i| i.pid != pid);
+        let named = self
+            .named_pids
+            .get_or_insert_with(|| self.model.instances.iter().map(|i| i.pid).collect());
+        if named.remove(&pid) {
+            self.model.instances.retain(|i| i.pid != pid);
+        }
         if let Some(n) = name.filter(|n| !n.is_empty()) {
+            named.insert(pid);
             self.model.instances.push(Instance {
                 pid,
                 definition: None,
@@ -1400,7 +1550,7 @@ impl<'d> Author<'d> {
             self.place_node(&mut run, m, frame);
         }
         // The group's own drawing, as loose edges of its list.
-        let sketches = self.doc.group_member_sketches(id);
+        let sketches = self.group_sketches.of_group(id).to_vec();
         if !sketches.is_empty() {
             run.loose = Some("sketches");
         }
@@ -1408,12 +1558,16 @@ impl<'d> Author<'d> {
             self.sketch_into(&mut run, sk);
         }
         self.push_run(run, Some(map));
+        // A group has no paint in Hew: the file's paint on the group it
+        // was read from stays on it only while every member that falls
+        // through to it shows that paint (`group_paint_kept`).
+        let paint = self.group_paint_kept(id);
         Some(self.placement(
             NodeId::Group(id),
             map,
             transform13(&Transform::IDENTITY),
             true,
-            0,
+            paint,
             name.as_deref(),
         ))
     }
@@ -1424,12 +1578,15 @@ impl<'d> Author<'d> {
         let pose = self.doc.instance_pose(id)?;
         let map = self.component(def)?;
         // The placement's own material, else (for a reused file
-        // definition) the paint the definition passes down.
+        // definition) the paint the definition passes down. The paint a
+        // painted group of the file hands down is not its own: it stays
+        // the group's, so a later repaint of the group still reaches it.
         let own = self
             .doc
             .instance_material(id)
             .flatten()
-            .and_then(|m| self.mat(Some(m)));
+            .and_then(|m| self.mat(Some(m)))
+            .filter(|&slot| self.inherited_slot(NodeId::Instance(id)) != Some(slot));
         let paint = own.unwrap_or_else(|| {
             self.reuse
                 .as_ref()
@@ -1517,7 +1674,8 @@ impl<'d> Author<'d> {
         // A lone member solid is written as the definition's own geometry,
         // as SketchUp draws a component — when nothing of the solid's own
         // would be lost there: no name of its own (a reader names the
-        // definition's geometry after the definition), no tag, not hidden.
+        // definition's geometry after the definition), no tag, not hidden,
+        // not locked (the geometry has no placement to carry a lock).
         let lone_object = match members.as_slice() {
             [NodeId::Object(o)]
                 if sketches.is_empty()
@@ -1527,6 +1685,7 @@ impl<'d> Author<'d> {
                         .is_none_or(|n| n.is_empty() || n == own_name)
                     && self.doc.node_tags(NodeId::Object(*o)).is_empty()
                     && !self.doc.node_user_hidden(NodeId::Object(*o))
+                    && !self.doc.node_locked(NodeId::Object(*o))
                     && self
                         .attrs(AttrTarget::Entity(EntityRef::Object(*o)))
                         .is_empty() =>
@@ -1599,6 +1758,15 @@ impl<'d> Author<'d> {
         // Circle claims, keyed by the circle, for welding below.
         let mut claimed: BTreeMap<[i64; 4], (kernel::CurveGeom, Vec<curves::Member>)> =
             BTreeMap::new();
+        // The faces around each claimed edge, for an arc its chords give
+        // no plane.
+        let mut around: curves::Hints = BTreeMap::new();
+        let rank: BTreeMap<kernel::FaceId, usize> = obj
+            .faces()
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (id, i))
+            .collect();
         let surface_of = |h: kernel::HalfEdgeId| {
             let face = obj.loops()[he[h].loop_id].face;
             obj.faces()[face].surface
@@ -1644,16 +1812,36 @@ impl<'d> Author<'d> {
                         pa,
                         pb,
                     });
+                let hint = |h: kernel::HalfEdgeId| {
+                    let face = obj.loops()[he[h].loop_id].face;
+                    let plane = obj.faces()[face].plane;
+                    curves::FaceHint {
+                        face: rank[&face],
+                        normal: plane.normal(),
+                        offset: plane.offset(),
+                    }
+                };
+                around.insert(
+                    idx,
+                    std::iter::once(e.half_edge)
+                        .chain(e.twin_half_edge)
+                        .map(hint)
+                        .collect(),
+                );
             }
         }
         for (_, (g, members)) in claimed {
-            let chains = curves::chains(
+            let chains = curves::chains_in(
                 &members,
                 curves::Claim::Circle {
                     center: g.center,
                     radius: g.radius,
                 },
+                &around,
             );
+            if chains.iter().map(|c| c.members.len()).sum::<usize>() < members.len() {
+                self.note("an arc that could not be rebuilt is saved as plain edges");
+            }
             let welded = run.weld(chains);
             if let Some(map) = self.arc_run {
                 for ci in welded {
@@ -1703,6 +1891,38 @@ impl<'d> Author<'d> {
             // with its effective material for that: SketchUp places an
             // inherited texture by its own default, not by a face's FTC.
             let effective = f.material.or(obj.default_material());
+            let corners_of = || -> Vec<Point3> {
+                obj.loop_half_edges(f.outer_loop)
+                    .map(|h| verts[he[h].origin].position)
+                    .collect()
+            };
+            // A face with no paint of its own that a placement may paint
+            // keeps its frame, though SketchUp positions such a texture
+            // itself and ignores the face's: Hew's own reopen uses it. The
+            // position is measured in one nominal tile size, whatever
+            // paint a placement lends and whatever that paint's tile size,
+            // so the frame is the document's under every placement. A face
+            // with no frame is written with none (it draws by Hew's own
+            // default under each placement's paint). The note is made only
+            // when SketchUp's choice differs from the frame, for every
+            // tile size the document's textures have.
+            let inherited = match (effective, f.uv_frame) {
+                (None, Some(frame)) => {
+                    let corners = corners_of();
+                    let placement = face_texture(&frame, n, &corners, skp_import::NOMINAL_TILE_IN);
+                    if placement.is_some()
+                        && !self.textured_sizes.is_empty()
+                        && !self
+                            .textured_sizes
+                            .iter()
+                            .any(|&size| frame_is_sketchups(&frame, n, &corners, size))
+                    {
+                        self.note(INHERITED_UV_NOTE);
+                    }
+                    placement
+                }
+                _ => None,
+            };
             let texture = effective
                 .and_then(|id| Some((id, self.doc.materials().get(id)?.texture.as_ref()?)))
                 .and_then(|(id, tex)| {
@@ -1717,7 +1937,8 @@ impl<'d> Author<'d> {
                     let placement = face_texture(&frame, n, &corners, size)?;
                     material = self.mat(Some(id));
                     Some(placement)
-                });
+                })
+                .or(inherited);
             run.face(outer, holes, [n.x, n.y, n.z], material);
             if texture.is_some() {
                 run.mesh.faces.last_mut().expect("just pushed").texture = texture.map(Box::new);
@@ -1777,6 +1998,10 @@ impl<'d> Author<'d> {
         let n = sk.plane().normal();
         let o = sk.plane().point();
         let sketch_index = run.sketch_planes.len();
+        run.sketch_ids.push(id);
+        if !tags.is_empty() {
+            run.sketch_tag_paths.push((sketch_index, tags.to_vec()));
+        }
         if self.doc.sketch_is_imported(id) {
             run.imported_sketches.push(Value::Int(sketch_index as i32));
         }
@@ -1796,7 +2021,8 @@ impl<'d> Author<'d> {
                 let Some(idx) = run.edge(a, b, false) else {
                     continue;
                 };
-                // An edge two sketches share keeps the first one's layer.
+                // An edge two sketches share keeps the first non-zero layer: an
+                // untagged first owner does not block a tagged second one.
                 if run.mesh.edges[idx].layer == 0 {
                     run.mesh.edges[idx].layer = layer;
                 }
@@ -1812,6 +2038,8 @@ impl<'d> Author<'d> {
                 }
             }
         }
+        // The next number for a curve welded as several `.skp` curves.
+        let mut next_one_curve = 1i32;
         for (c, members) in chained {
             let claim = match sk.curve_analytic(c) {
                 Some(kernel::CurveAnalytic {
@@ -1824,6 +2052,17 @@ impl<'d> Author<'d> {
                 _ => curves::Claim::Plain,
             };
             let welded = run.weld(curves::chains(&members, claim));
+            // A circle's chains cannot share one `.skp` curve, so each
+            // is welded on its own; the curves carry one number in their
+            // `hew` dictionary, which tells a reader they are one curve.
+            if matches!(claim, curves::Claim::Circle { .. }) && welded.len() > 1 {
+                for ci in welded.clone() {
+                    let mut h = HewDict::default();
+                    h.set("one_curve", Value::Int(next_one_curve));
+                    run.curve_dicts.extend(h.into_dictionary().map(|d| (ci, d)));
+                }
+                next_one_curve += 1;
+            }
             // A polygon's sides weld as a plain curve; its drawn center
             // and circumradius ride in the curve's `hew` dictionary.
             if let Some(kernel::CurveAnalytic {
@@ -1859,7 +2098,11 @@ impl<'d> Author<'d> {
             let Some(holes) = holes else {
                 continue;
             };
+            let before = run.mesh.faces.len();
             run.face(outer, holes, [n.x, n.y, n.z], None);
+            if run.mesh.faces.len() > before {
+                run.sketch_faces.push((before, sketch_index));
+            }
         }
     }
 
@@ -1943,6 +2186,9 @@ impl<'d> Author<'d> {
                 continue;
             }
             let pid = self.pid();
+            if let Some(d) = dicts::section_origin_dict(s) {
+                root.section_dicts.push((root.sections.len(), d));
+            }
             root.sections.push(SectionPlane {
                 pid,
                 plane: skp_plane(s),
@@ -2047,6 +2293,13 @@ impl<'d> Author<'d> {
                         self.note("a scene's switched-off section plane is saved as no cut");
                     }
                 }
+            }
+            if self.no_section_fill
+                && s.view_style
+                    .as_ref()
+                    .is_some_and(|v| v.section.fill == Some(true))
+            {
+                self.note("section fill is not kept in SketchUp 2017 and older files");
             }
             if let Some(d) = s.display {
                 displays.push(Value::Array(vec![
@@ -2155,7 +2408,7 @@ impl<'d> Author<'d> {
                         ..Default::default()
                     });
                     let i = self.model.dimensions.len() - 1;
-                    self.annotation_dict(Owner::Dimension(i), hew);
+                    self.annotation_dict(Owner::Dimension(i), hew, id);
                 }
                 kernel::Annotation::LeaderText {
                     anchor,
@@ -2177,7 +2430,7 @@ impl<'d> Author<'d> {
                         ..Default::default()
                     });
                     let i = self.model.texts.len() - 1;
-                    self.annotation_dict(Owner::Text(i), hew);
+                    self.annotation_dict(Owner::Text(i), hew, id);
                 }
                 kernel::Annotation::RadialDimension {
                     anchor,
@@ -2261,7 +2514,7 @@ impl<'d> Author<'d> {
                             ..Default::default()
                         });
                     let i = self.model.radial_dimensions.len() - 1;
-                    self.annotation_dict(Owner::RadialDimension(i), hew);
+                    self.annotation_dict(Owner::RadialDimension(i), hew, id);
                 }
             }
         }
@@ -2270,11 +2523,20 @@ impl<'d> Author<'d> {
         }
     }
 
-    fn annotation_dict(&mut self, owner: Owner, hew: HewDict) {
-        if let Some(d) = hew.into_dictionary() {
+    fn annotation_dict(&mut self, owner: Owner, hew: HewDict, id: kernel::AnnotationId) {
+        let mut dictionaries: Vec<_> = hew.into_dictionary().into_iter().collect();
+        if !dictionaries.is_empty() {
+            dictionaries.extend(
+                self.carried_annotation_dicts
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
+        if !dictionaries.is_empty() {
             self.model.dictionaries.push(skpwright::Attributes {
                 owner,
-                dictionaries: vec![d],
+                dictionaries,
             });
         }
     }
@@ -2391,6 +2653,9 @@ struct RunBuf {
     edge_at: BTreeMap<(u32, u32), usize>,
     placed: Vec<PlacedInstance>,
     sections: Vec<SectionPlane>,
+    /// Dictionaries of section planes, by index in `sections` (a fresh
+    /// write only).
+    section_dicts: Vec<(usize, Dictionary)>,
     guide_points: Vec<GuidePoint>,
     active_section: Option<u32>,
     curves: Vec<skpwright::Curve>,
@@ -2411,6 +2676,12 @@ struct RunBuf {
     /// sketch_planes)`: written per edge when the list holds more than one
     /// sketch, since two sketches can share a plane.
     sketch_edges: Vec<(usize, usize)>,
+    /// Each tagged sketch's tag paths, `(index into sketch_planes, paths)`.
+    sketch_tag_paths: Vec<(usize, Vec<Vec<String>>)>,
+    /// The sketches drawn into the list, in `sketch_planes` order.
+    sketch_ids: Vec<SketchId>,
+    /// Each sketch face's sketch, `(face index, index into sketch_planes)`.
+    sketch_faces: Vec<(usize, usize)>,
     /// The indexes into `sketch_planes` of the sketches still imported
     /// (a foreign file's drawing the user has not drawn in).
     imported_sketches: Vec<Value>,
@@ -2578,6 +2849,28 @@ fn planar_frame(n: kernel::Vec3, world_size: [f64; 2]) -> kernel::UvFrame {
         0.0,
         0.0,
     )
+}
+
+/// What an export says when a texture's position on a face painted through
+/// its group or component is not the one SketchUp will choose.
+const INHERITED_UV_NOTE: &str =
+    "a texture's position on faces painted through their group or component is set by SketchUp";
+
+/// Whether `frame` puts each of `corners` where SketchUp's own placement of
+/// an inherited texture does: the face-local inches over the tile size.
+fn frame_is_sketchups(
+    frame: &kernel::UvFrame,
+    n: kernel::Vec3,
+    corners: &[Point3],
+    size: (f64, f64),
+) -> bool {
+    let (u_axis, v_axis) = face_frame(n);
+    corners.iter().all(|&p| {
+        let q = p.to_vec() * (1.0 / 0.0254);
+        let uv = frame.apply(p);
+        (uv[0] - q.dot(u_axis) / size.0).abs() < 1e-6
+            && (uv[1] - q.dot(v_axis) / size.1).abs() < 1e-6
+    })
 }
 
 /// A Hew UV frame as `.skp`'s face texture placement (`SKP_FORMAT.md` §4v):

@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { setBusy } from '../api/busyState'
+import { getBusyPulse, setBusy, setOpenHold } from '../api/busyState'
 import { expectBlockedRow, expectOff, expectPulse, flushTimers, hold, release } from '../test/busyKit'
 import { taggedDispatch } from '../test/taggedDispatch'
 import type { Scene as WasmScene } from '../wasm/loader'
@@ -17,7 +17,10 @@ vi.mock('./objectBounds', () => ({
   worldBoundsForSelection: vi.fn(() => ({ min: [0, 0, 0], max: [2, 2, 2] })),
 }))
 
-afterEach(() => act(() => setBusy(null)))
+afterEach(() => act(() => {
+  setBusy(null)
+  setOpenHold(false)
+}))
 
 const RIM = { role: 'outer', planar: true, closed: true, cappable: true, perimeter: 4, extent: 1, edges: 4 }
 function row(over: Record<string, unknown>): Record<string, unknown> {
@@ -205,6 +208,46 @@ describe('document_busy: Model Health repairs', () => {
     const { scene } = setup()
     fireEvent.click(document.querySelector('[data-health-batch^="close:"]')!)
     hold()
+    await flushTimers()
+    expectNoWrites(scene)
+  })
+})
+
+describe('a pending open or import holds the document (the plugin store is not set)', () => {
+  it('Mend clicked just before the open began never runs and pulses', async () => {
+    const { scene } = setup()
+    fireEvent.click(rowEl('5'))
+    fireEvent.click(within(rowEl('5')).getByRole('button', { name: 'Mend' }))
+    act(() => setOpenHold(true))
+    const before = getBusyPulse()
+    await flushTimers()
+    expectNoWrites(scene)
+    expect(getBusyPulse(), 'the dropped click is answered with a pulse').toBeGreaterThan(before)
+  })
+
+  it('a group batch started under the hold pulses and writes nothing', async () => {
+    const { scene } = setup()
+    act(() => setOpenHold(true))
+    expectPulse(() => fireEvent.click(document.querySelector('[data-health-batch^="close:"]')!))
+    await flushTimers()
+    expectNoWrites(scene)
+  })
+
+  it('a batch clicked just before the open began never runs', async () => {
+    const { scene } = setup()
+    fireEvent.click(document.querySelector('[data-health-batch^="close:"]')!)
+    act(() => setOpenHold(true))
+    const before = getBusyPulse()
+    await flushTimers()
+    expectNoWrites(scene)
+    expect(getBusyPulse(), 'the dropped click is answered with a pulse').toBeGreaterThan(before)
+  })
+
+  it('Mend under the hold pulses and writes nothing', async () => {
+    const { scene } = setup()
+    fireEvent.click(rowEl('5'))
+    act(() => setOpenHold(true))
+    expectPulse(() => fireEvent.click(within(rowEl('5')).getByRole('button', { name: 'Mend' })))
     await flushTimers()
     expectNoWrites(scene)
   })

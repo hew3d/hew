@@ -535,7 +535,9 @@ enum DispatchScope {
 /// The `&mut self` methods of the `#[wasm_bindgen] impl Scene` blocks
 /// that run while a compound is open (every other one calls
 /// [`Scene::ensure_not_busy`] first; `tests/busy_guard.rs` holds the
-/// line): the bus itself, view mirrors, the compound controls, and the
+/// line): the bus itself (which carries its own guards: the compound's
+/// forward stamp and, for a mutating method, the pending open, both in
+/// `api_dispatch_outcome`), view mirrors, the compound controls, and the
 /// methods that touch only `Scene`'s own caches, never the document.
 pub const BUSY_EXEMPT: &[&str] = &[
     "api_dispatch",
@@ -617,20 +619,43 @@ pub const BUSY_EXEMPT: &[&str] = &[
     "set_render_mode",
 ];
 
+/// The open family: the `Scene` methods that start or advance an open, or
+/// replace the document and so drop an open under way. Each starts with
+/// [`Scene::ensure_no_compound`] instead of [`Scene::ensure_not_busy`]:
+/// they refuse inside a plugin compound like every other mutator, but not
+/// while an open is pending, because what they do with a pending open is
+/// their job (a step advances it; a begin, a one-shot open, an
+/// import-as-the-document or a load drops it and proceeds).
+/// `tests/busy_guard.rs` holds the list closed: only these call the weaker
+/// guard, none of them calls the stronger one, and none is in
+/// [`BUSY_EXEMPT`].
+pub const OPEN_FAMILY: &[&str] = &[
+    "open_skp",
+    "open_skp_begin",
+    "open_skp_step",
+    "load",
+    "load_core",
+    "import_as_document",
+];
+
 /// The most faces a document may hold for `reconcile` to stamp its
 /// canonical `state_hash` on the log after every committed op (see there).
 /// Below it the digest costs tens of milliseconds at most.
 const STATE_HASH_FACE_LIMIT: usize = 50_000;
 
-/// A `.skp` open under way (see [`Scene::open_skp_begin`]).
+/// A `.skp` open under way (see [`Scene::open_skp_begin`]). It builds into
+/// a document of its own, never the live one: the step that finishes swaps
+/// it in, and an open that is refused or dropped leaves the live document
+/// as it was.
 struct PendingOpen {
     bytes: Vec<u8>,
     container: String,
     stage: OpenStage,
-    /// Set by the begin and cleared by the first step: the one load the
-    /// caller makes between the two (the blank document the file opens
-    /// into) keeps the open; any other load ends it (see `load_core`).
-    awaits_load: bool,
+    /// The document under construction, loaded from `blank`.
+    doc: Document,
+    /// The blank document's bytes `doc` was loaded from: the `Load` a
+    /// recorded open starts with, so it replays to the same document.
+    blank: Vec<u8>,
 }
 
 enum OpenStage {
@@ -649,8 +674,9 @@ enum OpenStage {
         provenance: skp_import::Provenance,
         warnings: Vec<String>,
     },
-    /// The document holds the file; the next step keeps the file as the
-    /// save-back source and reconciles the scene.
+    /// The staged document holds the file; the next step drops its history,
+    /// swaps it in, reconciles the scene and keeps the file as the
+    /// save-back source.
     Source {
         report: kernel::ImportReport,
         change: DocChange,
@@ -661,9 +687,84 @@ enum OpenStage {
     Finished,
 }
 
+/// How far an open has come: `{ phase, done, total, shapes }` for the
+/// app's progress display (see [`Scene::open_skp_begin`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OpenProgress {
+    phase: &'static str,
+    done: usize,
+    total: usize,
+    shapes: usize,
+}
+
+impl OpenProgress {
+    fn to_js(self) -> JsObject {
+        let o = JsObject::new();
+        Reflect::set(
+            &o,
+            &JsValue::from_str("phase"),
+            &JsValue::from_str(self.phase),
+        )
+        .unwrap();
+        Reflect::set(
+            &o,
+            &JsValue::from_str("done"),
+            &JsValue::from_f64(self.done as f64),
+        )
+        .unwrap();
+        Reflect::set(
+            &o,
+            &JsValue::from_str("total"),
+            &JsValue::from_f64(self.total as f64),
+        )
+        .unwrap();
+        Reflect::set(
+            &o,
+            &JsValue::from_str("shapes"),
+            &JsValue::from_f64(self.shapes as f64),
+        )
+        .unwrap();
+        o
+    }
+}
+
+/// What a finished `.skp` open hands back, before it becomes the JS report
+/// ([`Scene::open_skp_step`]'s `report`).
+struct OpenedSkp {
+    report: kernel::ImportReport,
+    warnings: Vec<String>,
+    drops_content: bool,
+    container: String,
+    compat: bool,
+}
+
+impl OpenedSkp {
+    fn to_js(&self) -> JsValue {
+        let report = skp_report_to_js(&self.report, &self.warnings, self.drops_content);
+        Reflect::set(
+            &report,
+            &JsValue::from_str("container"),
+            &JsValue::from_str(&self.container),
+        )
+        .unwrap();
+        Reflect::set(
+            &report,
+            &JsValue::from_str("compat"),
+            &JsValue::from_bool(self.compat),
+        )
+        .unwrap();
+        report
+    }
+}
+
+/// One step of an open: how far it has come, or the finished open.
+enum OpenStep {
+    Progress(OpenProgress),
+    Done(Box<OpenedSkp>),
+}
+
 impl PendingOpen {
-    /// `{ phase, done, total, shapes }` for the app's progress display.
-    fn progress(&self) -> JsValue {
+    fn progress(&self) -> OpenProgress {
         let (phase, done, total, shapes) = match &self.stage {
             OpenStage::Shapes(job) => {
                 let (done, total) = job.progress();
@@ -677,28 +778,210 @@ impl PendingOpen {
             OpenStage::Source { .. } => ("source", 0, 1, 0),
             OpenStage::Finished => ("done", 0, 0, 0),
         };
-        let o = JsObject::new();
-        Reflect::set(&o, &JsValue::from_str("phase"), &JsValue::from_str(phase)).unwrap();
-        Reflect::set(
-            &o,
-            &JsValue::from_str("done"),
-            &JsValue::from_f64(done as f64),
-        )
-        .unwrap();
-        Reflect::set(
-            &o,
-            &JsValue::from_str("total"),
-            &JsValue::from_f64(total as f64),
-        )
-        .unwrap();
-        Reflect::set(
-            &o,
-            &JsValue::from_str("shapes"),
-            &JsValue::from_f64(shapes as f64),
-        )
-        .unwrap();
-        o.into()
+        OpenProgress {
+            phase,
+            done,
+            total,
+            shapes,
+        }
     }
+}
+
+/// The bytes of a blank document: what the app's New loads, what an open or
+/// an import-as-the-document builds into, and the `Load` their recording
+/// starts with.
+fn blank_document_bytes() -> Vec<u8> {
+    Document::new().save_for_persistence()
+}
+
+/// A fresh document loaded from `blank` ([`blank_document_bytes`]), for an
+/// open or an import-as-the-document to build into.
+fn staged_document(blank: &[u8]) -> Result<Document, ApiError> {
+    Document::load(blank).map_err(|e: LoadError| api_err(&e, &e))
+}
+
+/// Milliseconds on a wall clock, for an open step's budget.
+fn now_ms() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now() // wasm-guard: cfg(not(wasm32)) branch only
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0)
+    }
+}
+
+/// A file an import reads: the additive imports and the
+/// import-as-the-document share it ([`Scene::import_core`],
+/// [`Scene::import_as_document`]).
+enum ImportFile<'a> {
+    Dae {
+        bytes: &'a [u8],
+        images: &'a ImageMap,
+    },
+    Gltf(&'a [u8]),
+    Skp(&'a [u8]),
+    Stl {
+        bytes: &'a [u8],
+        unit_scale: f64,
+        name: Option<String>,
+    },
+}
+
+impl<'a> ImportFile<'a> {
+    /// The file `kind` names (`"skp"`, `"dae"`, `"gltf"`, `"stl"`), with
+    /// the arguments that kind takes.
+    fn of_kind(
+        kind: &str,
+        bytes: &'a [u8],
+        images: &'a ImageMap,
+        unit_scale: f64,
+        name: Option<String>,
+    ) -> Result<ImportFile<'a>, ApiError> {
+        Ok(match kind {
+            "skp" => ImportFile::Skp(bytes),
+            "dae" => ImportFile::Dae { bytes, images },
+            "gltf" => ImportFile::Gltf(bytes),
+            "stl" => ImportFile::Stl {
+                bytes,
+                unit_scale,
+                name,
+            },
+            other => {
+                return Err(ApiError::new(
+                    "BadFormat",
+                    &format!("no import reads a file of kind {other:?}"),
+                ));
+            }
+        })
+    }
+
+    /// The prefix of every error the import raises.
+    fn prefix(&self) -> &'static str {
+        match self {
+            ImportFile::Dae { .. } => "DAE",
+            ImportFile::Gltf(_) => "glTF",
+            ImportFile::Skp(_) => "SKP",
+            ImportFile::Stl { .. } => "STL",
+        }
+    }
+
+    /// Reads the file: the scene to ingest, what it could not resolve, and
+    /// its conversion notes.
+    fn read(&self) -> Result<(kernel::ImportScene, Vec<String>, Vec<String>), ApiError> {
+        let p = self.prefix();
+        let err = |e: &dyn std::fmt::Display| ApiError(format!("{p}: {e}"));
+        Ok(match self {
+            ImportFile::Dae { bytes, images } => {
+                let out = dae_import::import(bytes, images).map_err(|e| err(&e))?;
+                (out.scene, out.textures_missing, out.warnings)
+            }
+            ImportFile::Gltf(bytes) => {
+                let out = gltf_import::import(bytes).map_err(|e| err(&e))?;
+                (out.scene, out.missing, out.warnings)
+            }
+            ImportFile::Skp(bytes) => {
+                let out = skp_import::import(bytes).map_err(|e| err(&e))?;
+                (out.scene, out.textures_missing, out.warnings)
+            }
+            ImportFile::Stl {
+                bytes,
+                unit_scale,
+                name,
+            } => {
+                let out =
+                    stl_import::import(bytes, *unit_scale, name.as_deref()).map_err(|e| err(&e))?;
+                (out.scene, out.missing, out.warnings)
+            }
+        })
+    }
+
+    /// Records the import, the file (and image) bytes embedded.
+    fn record(&self) {
+        match self {
+            ImportFile::Dae { bytes, images } => {
+                let total = bytes.len() + images.values().map(|(b, _)| b.len()).sum::<usize>();
+                recording::record_import_sized("import_dae", total, || {
+                    recording::RecordedCall::ImportDae {
+                        bytes: bytes.to_vec(),
+                        images: images
+                            .iter()
+                            .map(|(uri, (bytes, format))| recording::RecordedImage {
+                                uri: uri.clone(),
+                                bytes: bytes.clone(),
+                                format: match format {
+                                    ImageFormat::Jpeg => 1,
+                                    _ => 0,
+                                },
+                            })
+                            .collect(),
+                    }
+                });
+            }
+            ImportFile::Gltf(bytes) => {
+                recording::record_import("import_gltf", bytes, |bytes| {
+                    recording::RecordedCall::ImportGltf { bytes }
+                });
+            }
+            ImportFile::Skp(bytes) => {
+                recording::record_import("import_skp", bytes, |bytes| {
+                    recording::RecordedCall::ImportSkp { bytes }
+                });
+            }
+            ImportFile::Stl {
+                bytes,
+                unit_scale,
+                name,
+            } => {
+                recording::record_import("import_stl", bytes, |bytes| {
+                    recording::RecordedCall::ImportStl {
+                        bytes,
+                        unit_scale: *unit_scale,
+                        name: name.clone(),
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// The image map a COLLADA import takes, from the JS object
+/// `{ "<uri>": { bytes: Uint8Array, format: "png" | "jpeg" } }`; `null` or
+/// `undefined` is no images.
+fn image_map_from_js(images: &JsValue) -> ImageMap {
+    let mut image_map: ImageMap = ImageMap::new();
+    if !images.is_null() && !images.is_undefined() {
+        let obj = JsObject::from(images.clone());
+        let keys = JsObject::keys(&obj);
+        for i in 0..keys.length() {
+            let key = keys.get(i);
+            let uri = key.as_string().unwrap_or_default();
+            let entry = Reflect::get(&obj, &key).unwrap_or(JsValue::UNDEFINED);
+            if entry.is_undefined() || entry.is_null() {
+                continue;
+            }
+            // entry = { bytes: Uint8Array, format: "png"|"jpeg" }
+            let bytes_val =
+                Reflect::get(&entry, &JsValue::from_str("bytes")).unwrap_or(JsValue::UNDEFINED);
+            let format_val =
+                Reflect::get(&entry, &JsValue::from_str("format")).unwrap_or(JsValue::UNDEFINED);
+            if bytes_val.is_undefined() || bytes_val.is_null() {
+                continue;
+            }
+            let arr = Uint8Array::from(bytes_val);
+            let raw: Vec<u8> = arr.to_vec();
+            let format = match format_val.as_string().as_deref() {
+                Some("jpeg") | Some("jpg") => ImageFormat::Jpeg,
+                _ => ImageFormat::Png,
+            };
+            image_map.insert(uri, (raw, format));
+        }
+    }
+    image_map
 }
 
 /// [`import_report_to_js`] for a `.skp` open or import, plus `incomplete`:
@@ -794,6 +1077,9 @@ fn import_report_to_js(report: &kernel::ImportReport, warnings: &[String]) -> Js
     let warnings_arr = js_sys::Array::new();
     for w in warnings {
         warnings_arr.push(&JsValue::from_str(w));
+    }
+    if let Some(note) = skp_import::off_circle_note(report.curve_claims_off_circle) {
+        warnings_arr.push(&JsValue::from_str(&note));
     }
     Reflect::set(&js_report, &JsValue::from_str("warnings"), &warnings_arr).unwrap();
 
@@ -3798,16 +4084,40 @@ impl Scene {
     }
 
     /// `Err(DocumentBusy)` while a plugin command holds the document (a
-    /// compound is open, docs/agents/PLUGINS.md "Compounds"): the first
-    /// statement of every document-mutating `Scene` method outside
-    /// [`BUSY_EXEMPT`]. The UI reaches the kernel only through `Scene`, so
-    /// this is the whole busy guard for it; the bus carries the compound's
-    /// forward stamp instead ([`Scene::api_dispatch_in_forward`]).
-    fn ensure_not_busy(&self) -> Result<(), ApiError> {
+    /// compound is open, docs/agents/PLUGINS.md "Compounds"). The first
+    /// statement of the methods in [`OPEN_FAMILY`] and nothing else's: every
+    /// other document-mutating `Scene` method calls [`Scene::ensure_not_busy`],
+    /// which includes this.
+    fn ensure_no_compound(&self) -> Result<(), ApiError> {
         if self.doc.compound_open() && self.replay_compounds == 0 {
             return Err(ApiError::new(
                 "DocumentBusy",
                 "a plugin command is running; wait for it to finish or cancel it",
+            ));
+        }
+        Ok(())
+    }
+
+    /// `Err(DocumentBusy)` while a plugin command holds the document
+    /// ([`Scene::ensure_no_compound`]) or while a `.skp` open is building
+    /// the document that will replace this one ([`Scene::open_skp_begin`]):
+    /// an edit then would be lost at the swap, or change the document a
+    /// refused open must leave as it was. The first statement of every
+    /// document-mutating `Scene` method outside [`BUSY_EXEMPT`] and
+    /// [`OPEN_FAMILY`]. The UI reaches the kernel only through `Scene`, so
+    /// this is the whole busy guard for it; the bus is exempt by name and carries
+    /// its own in `api_dispatch_outcome`: the compound's forward stamp
+    /// ([`Scene::api_dispatch_in_forward`]) and a refusal of every mutating
+    /// method while an open is pending. The app
+    /// holds keys, commands and mutating frames during an open, so a person
+    /// never meets the open's refusal; its message names the open for the
+    /// log only (the toast is keyed on the code).
+    fn ensure_not_busy(&self) -> Result<(), ApiError> {
+        self.ensure_no_compound()?;
+        if self.pending_open.is_some() {
+            return Err(ApiError::new(
+                "DocumentBusy",
+                "a file is being opened; wait for it to finish",
             ));
         }
         Ok(())
@@ -4056,7 +4366,9 @@ impl Scene {
 
     /// True while a plugin command holds the document (a compound is
     /// open): the UI refuses input, the live bridge queues frames, and
-    /// every document-mutating `Scene` method refuses `DocumentBusy`.
+    /// every document-mutating `Scene` method refuses `DocumentBusy`. A
+    /// pending `.skp` open refuses the same methods, and the bus's mutating
+    /// methods, but does not set this: the app holds it on its own.
     pub fn busy(&self) -> bool {
         self.doc.compound_open()
     }
@@ -4299,13 +4611,32 @@ impl Scene {
                 .is_none_or(|top| top.forward_token == token),
             DispatchScope::Replay => true,
         };
-        if self.doc.compound_open() && !stamped_by_innermost {
+        // While a `.skp` open is staging, the bus is held as `ensure_not_busy`
+        // holds the UI: a method the registry declares as mutating would
+        // change the live document, and the edit would be lost at the swap
+        // (or change the document a refused open must leave as it was).
+        // Read-only methods answer. The registry's `mutates_document` is the
+        // classification, as for the history mark below.
+        let held_by_open = self.pending_open.is_some()
+            && self
+                .api_registry
+                .get(&request.method)
+                .is_some_and(|c| c.mutates_document);
+        if (self.doc.compound_open() && !stamped_by_innermost) || held_by_open {
             request.id.as_ref()?;
+            let busy = if held_by_open && !self.doc.compound_open() {
+                api::Refusal::api(
+                    "document_busy",
+                    "A file is being opened on this document. Wait for it to finish, then try again.",
+                )
+            } else {
+                api::transact::document_busy()
+            };
             let resp = api::Response::err_with(
                 request.id.clone(),
                 api::codes::REFUSED,
                 "refused",
-                api::transact::document_busy().into_data(0, &request.method),
+                busy.into_data(0, &request.method),
             );
             let resp = serde_json::to_string(&resp).expect("Response serializes");
             // A dry run refused here is still answered as one.
@@ -13589,42 +13920,10 @@ impl Scene {
     /// Throws a `"DAE: <message>"` `JsError` on parse failure.
     pub fn import_dae(&mut self, dae_bytes: &[u8], images: JsValue) -> Result<JsValue, JsError> {
         self.ensure_not_busy()?;
-        // ── 1. Parse the images JS object into an ImageMap ────────────────────
-        let mut image_map: ImageMap = ImageMap::new();
-        if !images.is_null() && !images.is_undefined() {
-            let obj = JsObject::from(images.clone());
-            let keys = JsObject::keys(&obj);
-            for i in 0..keys.length() {
-                let key = keys.get(i);
-                let uri = key.as_string().unwrap_or_default();
-                let entry = Reflect::get(&obj, &key).unwrap_or(JsValue::UNDEFINED);
-                if entry.is_undefined() || entry.is_null() {
-                    continue;
-                }
-                // entry = { bytes: Uint8Array, format: "png"|"jpeg" }
-                let bytes_val =
-                    Reflect::get(&entry, &JsValue::from_str("bytes")).unwrap_or(JsValue::UNDEFINED);
-                let format_val = Reflect::get(&entry, &JsValue::from_str("format"))
-                    .unwrap_or(JsValue::UNDEFINED);
-                if bytes_val.is_undefined() || bytes_val.is_null() {
-                    continue;
-                }
-                let arr = Uint8Array::from(bytes_val);
-                let raw: Vec<u8> = arr.to_vec();
-                let format = match format_val.as_string().as_deref() {
-                    Some("jpeg") | Some("jpg") => ImageFormat::Jpeg,
-                    _ => ImageFormat::Png,
-                };
-                image_map.insert(uri, (raw, format));
-            }
-        }
-
-        // ── 2. Parse + ingest + reconcile + record (shared with replay) ───────
+        let image_map = image_map_from_js(&images);
         let (report, warnings) = self
             .import_dae_core(dae_bytes, &image_map)
             .map_err(|e| JsError::new(&e.0))?;
-
-        // ── 3. Serialize the ImportReport to a plain JS object ────────────────
         Ok(import_report_to_js(&report, &warnings))
     }
 
@@ -13636,39 +13935,10 @@ impl Scene {
         dae_bytes: &[u8],
         image_map: &ImageMap,
     ) -> Result<(kernel::ImportReport, Vec<String>), ApiError> {
-        let out =
-            dae_import::import(dae_bytes, image_map).map_err(|e| ApiError(format!("DAE: {e}")))?;
-
-        let (report, change) = self
-            .doc
-            .ingest(out.scene, out.textures_missing)
-            .map_err(|e| ApiError(format!("DAE: {e}")))?;
-
-        // Reconcile caches (additive — do NOT clear like `load`).
-        self.reconcile(&change);
-        self.last_import_objects = change.objects_touched.clone();
-
-        // Imports push DocAction::Imported and extend the saved document, so
-        // they are recorded like any other committed mutation — with the file
-        // (and image) bytes embedded, keeping the recording self-contained.
-        let total = dae_bytes.len() + image_map.values().map(|(b, _)| b.len()).sum::<usize>();
-        recording::record_import_sized("import_dae", total, || {
-            recording::RecordedCall::ImportDae {
-                bytes: dae_bytes.to_vec(),
-                images: image_map
-                    .iter()
-                    .map(|(uri, (bytes, format))| recording::RecordedImage {
-                        uri: uri.clone(),
-                        bytes: bytes.clone(),
-                        format: match format {
-                            ImageFormat::Jpeg => 1,
-                            _ => 0,
-                        },
-                    })
-                    .collect(),
-            }
-        });
-        Ok((report, out.warnings))
+        self.import_core(&ImportFile::Dae {
+            bytes: dae_bytes,
+            images: image_map,
+        })
     }
 
     /// Import glTF 2.0 / GLB bytes into the current document. Additive: existing
@@ -13694,21 +13964,7 @@ impl Scene {
         &mut self,
         gltf_bytes: &[u8],
     ) -> Result<(kernel::ImportReport, Vec<String>), ApiError> {
-        let out = gltf_import::import(gltf_bytes).map_err(|e| ApiError(format!("glTF: {e}")))?;
-
-        let (report, change) = self
-            .doc
-            .ingest(out.scene, out.missing)
-            .map_err(|e| ApiError(format!("glTF: {e}")))?;
-
-        // Additive — do NOT clear caches like `load`.
-        self.reconcile(&change);
-        self.last_import_objects = change.objects_touched.clone();
-
-        recording::record_import("import_gltf", gltf_bytes, |bytes| {
-            recording::RecordedCall::ImportGltf { bytes }
-        });
-        Ok((report, out.warnings))
+        self.import_core(&ImportFile::Gltf(gltf_bytes))
     }
 
     /// Import SketchUp `.skp` bytes into the current document — the 2026
@@ -13736,9 +13992,10 @@ impl Scene {
         Ok(skp_report_to_js(&report, &warnings, false))
     }
 
-    /// Open a `.skp` file as this document's own file: [`Scene::import_skp`]
-    /// into the (blank) document, keeping the file's bytes as the source a
-    /// later [`Scene::save_skp`] builds on. The report is
+    /// Open a `.skp` file as this document's own file: the file is read
+    /// into a fresh blank document, which then replaces this one, keeping
+    /// the file's bytes as the source a later [`Scene::save_skp`] builds on.
+    /// A file that is refused leaves this document as it was. The report is
     /// [`Scene::import_skp`]'s plus `container`: `"skp2026"`,
     /// `"skp3"` to `"skp8"` or `"skp2013"` to `"skp2020"`, the format the file is in (and that a plain Save
     /// writes back), and `compat`: the file is revision 17 of the
@@ -13747,17 +14004,16 @@ impl Scene {
     /// # Errors
     /// As [`Scene::import_skp`].
     pub fn open_skp(&mut self, skp_bytes: Vec<u8>) -> Result<JsValue, JsError> {
-        self.ensure_not_busy()?;
-        self.open_skp_begin(skp_bytes)?;
+        self.ensure_no_compound()?;
+        self.open_skp_begin_core(skp_bytes)
+            .map_err(|e| JsError::new(&e.0))?;
         loop {
-            let progress = self.open_skp_step(f64::INFINITY)?;
-            let phase = Reflect::get(&progress, &JsValue::from_str("phase"))
-                .ok()
-                .and_then(|p| p.as_string())
-                .unwrap_or_default();
-            if phase == "done" {
-                return Reflect::get(&progress, &JsValue::from_str("report"))
-                    .map_err(|_| JsError::new("SKP: no report"));
+            match self
+                .open_skp_step_core(f64::INFINITY)
+                .map_err(|e| JsError::new(&e.0))?
+            {
+                OpenStep::Done(opened) => return Ok(opened.to_js()),
+                OpenStep::Progress(_) => {}
             }
         }
     }
@@ -13773,27 +14029,48 @@ impl Scene {
     /// guides, drawing, scenes), `"source"` for the one step that keeps the
     /// file for saving back, and `"done"` with the open report under
     /// `report`. See [`Scene::open_skp`] for what an open is.
+    ///
+    /// The open builds a document of its own, from a blank one; this
+    /// document stays live, and unchanged, until the step that finishes
+    /// swaps the new one in. No load goes between the begin and the steps.
+    /// While the open is pending every document-mutating method but the
+    /// open family ([`OPEN_FAMILY`]) refuses `DocumentBusy`. A second begin
+    /// drops the open under way and starts again; a [`Scene::load`] or an
+    /// [`Scene::import_as_document`] drops it too.
+    ///
+    /// A begin that is refused leaves no open pending and this document
+    /// as it was. The app ends an open it gives up on that way, with a
+    /// begin on empty bytes. Inside a plugin compound the begin is
+    /// refused by its guard before it clears the open, so that open
+    /// stays pending until the compound ends.
     pub fn open_skp_begin(&mut self, skp_bytes: Vec<u8>) -> Result<JsValue, JsError> {
-        self.ensure_not_busy()?;
+        self.ensure_no_compound()?;
         // (Taken by value: the bytes cross into wasm memory once and the
         // save-back source keeps that copy, rather than a second one — on
         // a 400 MB file the difference is a good part of what the browser
         // allows.)
-        // A begin while another open is stepping drops that open; what it
-        // built so far stays in the document until the caller loads anew,
-        // as the app does after a begin succeeds. The first load after a
-        // begin keeps the open (see `load_core`), so the app can read, and
-        // so check, the file before it touches the document: a file the
-        // reader refuses leaves the document as it was.
+        let progress = self
+            .open_skp_begin_core(skp_bytes)
+            .map_err(|e| JsError::new(&e.0))?;
+        Ok(progress.to_js().into())
+    }
+
+    /// [`Scene::open_skp_begin`] minus the JS-value plumbing.
+    fn open_skp_begin_core(&mut self, skp_bytes: Vec<u8>) -> Result<OpenProgress, ApiError> {
+        // A begin while another open is stepping drops that open, and the
+        // document it was building with it; the live document never saw it.
         self.pending_open = None;
         let container = Scene::skp_container(&skp_bytes);
         let job =
-            skp_import::import_begin(&skp_bytes).map_err(|e| JsError::new(&format!("SKP: {e}")))?;
+            skp_import::import_begin(&skp_bytes).map_err(|e| ApiError(format!("SKP: {e}")))?;
+        let blank = blank_document_bytes();
+        let doc = staged_document(&blank)?;
         let pending = PendingOpen {
             bytes: skp_bytes,
             container,
             stage: OpenStage::Shapes(job),
-            awaits_load: true,
+            doc,
+            blank,
         };
         let progress = pending.progress();
         self.pending_open = Some(pending);
@@ -13802,17 +14079,44 @@ impl Scene {
 
     /// Go on with the open [`Scene::open_skp_begin`] started, for about
     /// `budget_ms` of work (at least one item), and report how far it has
-    /// come; the step that finishes it returns `phase: "done"` with the
-    /// open report. An error (a recipe the kernel refuses) ends the open
-    /// with nothing pending.
+    /// come; the step that finishes it swaps the new document in and
+    /// returns `phase: "done"` with the open report. An error (a file the
+    /// reader or the kernel refuses) ends the open with nothing pending and
+    /// this document as it was.
     pub fn open_skp_step(&mut self, budget_ms: f64) -> Result<JsValue, JsError> {
-        self.ensure_not_busy()?;
+        self.ensure_no_compound()
+            .inspect_err(|_| self.pending_open = None)?;
+        // (A step refused here ends the open: the app reports the refusal and
+        // gives the open up, and a later mutator would otherwise refuse
+        // `DocumentBusy` for an open nobody is running.)
+        match self
+            .open_skp_step_core(budget_ms)
+            .map_err(|e| JsError::new(&e.0))?
+        {
+            OpenStep::Progress(progress) => Ok(progress.to_js().into()),
+            OpenStep::Done(opened) => {
+                let progress = OpenProgress {
+                    phase: "done",
+                    done: 0,
+                    total: 0,
+                    shapes: 0,
+                };
+                let progress = progress.to_js();
+                Reflect::set(&progress, &JsValue::from_str("report"), &opened.to_js()).unwrap();
+                Ok(progress.into())
+            }
+        }
+    }
+
+    /// [`Scene::open_skp_step`] minus the JS-value plumbing. Every stage
+    /// that can refuse runs on the pending open's own document; the swap
+    /// comes last and cannot fail.
+    fn open_skp_step_core(&mut self, budget_ms: f64) -> Result<OpenStep, ApiError> {
         let Some(mut pending) = self.pending_open.take() else {
-            return Err(JsError::new("SKP: no open under way"));
+            return Err(ApiError("SKP: no open under way".to_string()));
         };
-        pending.awaits_load = false;
-        let started = js_sys::Date::now();
-        let over = |started: f64| js_sys::Date::now() - started >= budget_ms;
+        let started = now_ms();
+        let over = |started: f64| now_ms() - started >= budget_ms;
         loop {
             match pending.stage {
                 OpenStage::Shapes(ref mut job) => {
@@ -13822,15 +14126,13 @@ impl Scene {
                         else {
                             unreachable!()
                         };
-                        let out = job
-                            .finish()
-                            .map_err(|e| JsError::new(&format!("SKP: {e}")))?;
+                        let out = job.finish().map_err(|e| ApiError(format!("SKP: {e}")))?;
                         let provenance = out.provenance;
                         let warnings = out.warnings;
-                        let job = self
+                        let job = pending
                             .doc
                             .ingest_begin(out.scene, out.textures_missing)
-                            .map_err(|e| JsError::new(&format!("SKP: {e}")))?;
+                            .map_err(|e| ApiError(format!("SKP: {e}")))?;
                         pending.stage = OpenStage::Objects {
                             job,
                             provenance,
@@ -13839,7 +14141,7 @@ impl Scene {
                     }
                 }
                 OpenStage::Objects { ref mut job, .. } => {
-                    if self.doc.ingest_step(job, 1).finished() {
+                    if pending.doc.ingest_step(job, 1).finished() {
                         // The rest of the ingest (health, guides, drawing,
                         // scenes) and then the save-back source are each
                         // one step of their own, so the overlay repaints
@@ -13869,7 +14171,7 @@ impl Scene {
                     else {
                         unreachable!()
                     };
-                    let (report, change) = self.doc.ingest_finish(job);
+                    let (report, change) = pending.doc.ingest_finish(job);
                     pending.stage = OpenStage::Source {
                         report,
                         change,
@@ -13888,23 +14190,9 @@ impl Scene {
                     else {
                         unreachable!()
                     };
-                    let report = self.finish_open_skp(
-                        pending.bytes,
-                        &pending.container,
-                        &provenance,
-                        &warnings,
-                        report,
-                        &change,
-                    )?;
-                    let progress = JsObject::new();
-                    Reflect::set(
-                        &progress,
-                        &JsValue::from_str("phase"),
-                        &JsValue::from_str("done"),
-                    )
-                    .unwrap();
-                    Reflect::set(&progress, &JsValue::from_str("report"), &report).unwrap();
-                    return Ok(progress.into());
+                    let opened =
+                        self.finish_open_skp(pending, &provenance, warnings, report, &change)?;
+                    return Ok(OpenStep::Done(Box::new(opened)));
                 }
                 OpenStage::Finished => unreachable!("a finished open is never pending"),
             }
@@ -13914,49 +14202,51 @@ impl Scene {
         }
         let progress = pending.progress();
         self.pending_open = Some(pending);
-        Ok(progress)
+        Ok(OpenStep::Progress(progress))
     }
 
-    /// What every `.skp` open ends with once the document holds the file:
-    /// the scene reconciled, the open recorded, its history dropped (an
-    /// open is not an edit) and the bytes kept as the save-back source.
+    /// What every `.skp` open ends with once its document holds the file:
+    /// its history dropped (an open is not an edit), then the one swap that
+    /// cannot fail, then the scene reconciled, the open recorded (the blank
+    /// `Load` and the import, so a recording replays to the same document)
+    /// and the bytes kept as the save-back source.
     fn finish_open_skp(
         &mut self,
-        skp_bytes: Vec<u8>,
-        container: &str,
+        pending: PendingOpen,
         provenance: &skp_import::Provenance,
-        warnings: &[String],
+        warnings: Vec<String>,
         report: kernel::ImportReport,
         change: &DocChange,
-    ) -> Result<JsValue, JsError> {
+    ) -> Result<OpenedSkp, ApiError> {
+        let PendingOpen {
+            bytes,
+            container,
+            mut doc,
+            blank,
+            ..
+        } = pending;
+        // Opening is not an edit: Undo must not take the file back out.
+        doc.forget_history()
+            .map_err(|e| ApiError(format!("SKP: {e}")))?;
+        self.install_document(doc);
         self.reconcile(change);
         self.last_import_objects = change.objects_touched.clone();
-        recording::record_import("import_skp", &skp_bytes, |bytes| {
+        recording::record(recording::RecordedCall::Load { bytes: blank });
+        recording::record_import("import_skp", &bytes, |bytes| {
             recording::RecordedCall::ImportSkp { bytes }
         });
-        // Opening is not an edit: Undo must not take the file back out.
-        self.doc
-            .forget_history()
-            .map_err(|e| JsError::new(&format!("SKP: {e}")))?;
-        let compat = skp_export::target_of(&skp_bytes) == skp_export::Target::Skp2026Compat;
-        let source = skp_export::SkpSource::after_open(skp_bytes, &self.doc, provenance, &report);
+        let compat = skp_export::target_of(&bytes) == skp_export::Target::Skp2026Compat;
+        let source = skp_export::SkpSource::after_open(bytes, &self.doc, provenance, &report);
         let drops_content = source.drops_file_content(provenance);
         self.skp_source = Some(source);
         self.pending_skp_source = None;
-        let report = skp_report_to_js(&report, warnings, drops_content);
-        Reflect::set(
-            &report,
-            &JsValue::from_str("container"),
-            &JsValue::from_str(container),
-        )
-        .unwrap();
-        Reflect::set(
-            &report,
-            &JsValue::from_str("compat"),
-            &JsValue::from_bool(compat),
-        )
-        .unwrap();
-        Ok(report)
+        Ok(OpenedSkp {
+            report,
+            warnings,
+            drops_content,
+            container,
+            compat,
+        })
     }
 
     /// Which `.skp` container `bytes` are: `"skp2026"` (the ZIP container
@@ -14098,21 +14388,92 @@ impl Scene {
         &mut self,
         skp_bytes: &[u8],
     ) -> Result<(kernel::ImportReport, Vec<String>), ApiError> {
-        let out = skp_import::import(skp_bytes).map_err(|e| ApiError(format!("SKP: {e}")))?;
+        self.import_core(&ImportFile::Skp(skp_bytes))
+    }
 
+    /// Reads `file` and ingests it into this document (additive), then
+    /// reconciles and records: the body every additive import shares.
+    fn import_core(
+        &mut self,
+        file: &ImportFile<'_>,
+    ) -> Result<(kernel::ImportReport, Vec<String>), ApiError> {
+        let (scene, missing, warnings) = file.read()?;
         let (report, change) = self
             .doc
-            .ingest(out.scene, out.textures_missing)
-            .map_err(|e| ApiError(format!("SKP: {e}")))?;
+            .ingest(scene, missing)
+            .map_err(|e| ApiError(format!("{}: {e}", file.prefix())))?;
 
         // Additive — do NOT clear caches like `load`.
         self.reconcile(&change);
         self.last_import_objects = change.objects_touched.clone();
 
-        recording::record_import("import_skp", skp_bytes, |bytes| {
-            recording::RecordedCall::ImportSkp { bytes }
-        });
-        Ok((report, out.warnings))
+        // Imports push DocAction::Imported and extend the saved document, so
+        // they are recorded like any other committed mutation — with the file
+        // (and image) bytes embedded, keeping the recording self-contained.
+        file.record();
+        Ok((report, warnings))
+    }
+
+    /// Imports a file as the document: File ▸ Import's replace. The file is
+    /// read into a fresh blank document, which then replaces this one, as
+    /// [`Scene::open_skp`] does; a file that is refused leaves this document
+    /// as it was. Unlike an open, the import stays one undo step and the
+    /// document keeps no save-back source. `kind` is `"skp"`, `"dae"`,
+    /// `"gltf"` or `"stl"`; the other arguments are those of the matching
+    /// additive call ([`Scene::import_skp`], [`Scene::import_dae`] with
+    /// `images`, [`Scene::import_gltf`], [`Scene::import_stl`] with
+    /// `unit_scale` and `name`), and ignored for the other kinds. Returns
+    /// that call's report. Drops a `.skp` open under way.
+    ///
+    /// # Errors
+    /// As the matching additive call; `BadFormat` for any other `kind`.
+    pub fn import_as_document(
+        &mut self,
+        kind: &str,
+        bytes: &[u8],
+        images: JsValue,
+        unit_scale: f64,
+        name: Option<String>,
+    ) -> Result<JsValue, JsError> {
+        self.ensure_no_compound()?;
+        let image_map = match kind {
+            "dae" => image_map_from_js(&images),
+            _ => ImageMap::new(),
+        };
+        let file = ImportFile::of_kind(kind, bytes, &image_map, unit_scale, name)
+            .map_err(|e| JsError::new(&e.0))?;
+        let (report, warnings) = self
+            .import_as_document_core(&file)
+            .map_err(|e| JsError::new(&e.0))?;
+        Ok(match file {
+            ImportFile::Skp(_) => skp_report_to_js(&report, &warnings, false),
+            _ => import_report_to_js(&report, &warnings),
+        })
+    }
+
+    /// [`Scene::import_as_document`] minus the JS-value plumbing: the file
+    /// is read and ingested into a blank document of its own, then swapped
+    /// in. The recording gets the blank `Load` and the additive import, so
+    /// it replays to the same document.
+    fn import_as_document_core(
+        &mut self,
+        file: &ImportFile<'_>,
+    ) -> Result<(kernel::ImportReport, Vec<String>), ApiError> {
+        // A new document replaces this one either way, so an open under
+        // way has nothing left to replace.
+        self.pending_open = None;
+        let (scene, missing, warnings) = file.read()?;
+        let blank = blank_document_bytes();
+        let mut doc = staged_document(&blank)?;
+        let (report, change) = doc
+            .ingest(scene, missing)
+            .map_err(|e| ApiError(format!("{}: {e}", file.prefix())))?;
+        self.install_document(doc);
+        self.reconcile(&change);
+        self.last_import_objects = change.objects_touched.clone();
+        recording::record(recording::RecordedCall::Load { bytes: blank });
+        file.record();
+        Ok((report, warnings))
     }
 
     /// Import STL bytes into the current document. Additive: existing
@@ -14154,26 +14515,11 @@ impl Scene {
         unit_scale: f64,
         name: Option<String>,
     ) -> Result<(kernel::ImportReport, Vec<String>), ApiError> {
-        let out = stl_import::import(stl_bytes, unit_scale, name.as_deref())
-            .map_err(|e| ApiError(format!("STL: {e}")))?;
-
-        let (report, change) = self
-            .doc
-            .ingest(out.scene, out.missing)
-            .map_err(|e| ApiError(format!("STL: {e}")))?;
-
-        // Additive — do NOT clear caches like `load`.
-        self.reconcile(&change);
-        self.last_import_objects = change.objects_touched.clone();
-
-        recording::record_import("import_stl", stl_bytes, |bytes| {
-            recording::RecordedCall::ImportStl {
-                bytes,
-                unit_scale,
-                name,
-            }
-        });
-        Ok((report, out.warnings))
+        self.import_core(&ImportFile::Stl {
+            bytes: stl_bytes,
+            unit_scale,
+            name,
+        })
     }
 
     /// Place a picture (Place Image): `image` is a PNG or JPEG's encoded
@@ -16954,39 +17300,15 @@ impl Scene {
             .map_err(|e| ApiError::new("REPLAY", &format!("recorded compound did not end: {e}")))
     }
 
-    /// Replace this scene's document with one deserialized from `bytes` (a
-    /// `.hew` container produced by [`Scene::save`]).
-    ///
-    /// On success the derived caches are fully rebuilt:
-    /// - `face_range_cache` is cleared (every object will re-tessellate on demand).
-    /// - `inference` is rebuilt from scratch: every visible world object is
-    ///   added at identity, every visible instance is registered at its pose.
-    ///
-    /// On failure the scene is left **unchanged** — the new document is built
-    /// first, and the swap only happens after a successful parse.
-    ///
-    /// # Errors
-    /// Throws a `"CODE: message"` `JsError` on any parse/validation failure,
-    /// where CODE is the [`LoadError`] variant name (`NotAContainer`,
-    /// `Incomplete`, `UnsupportedVersion`, `MalformedManifest`,
-    /// `TooManyPlacements`, `NestingTooDeep`, `DanglingReference`,
-    /// `MissingAsset`, `Geometry`) — the same boundary convention every
-    /// other typed error uses, so the UI's plain-language copy table can
-    /// key on it.
-    pub fn load(&mut self, bytes: &[u8]) -> Result<(), JsError> {
-        self.ensure_not_busy()?;
-        self.load_core(bytes).map_err(|e| JsError::new(&e.0))
-    }
-
-    /// [`Scene::load`] minus the JS-error plumbing: parse, swap, rebuild
-    /// caches, and record. The replay arm re-issues loads through this.
-    fn load_core(&mut self, bytes: &[u8]) -> Result<(), ApiError> {
-        self.ensure_not_busy()?;
-        let new_doc = Document::load(bytes).map_err(|e: LoadError| api_err(&e, &e))?;
-
-        // Swap is committed only after successful parse. The new document's
-        // epoch starts above the old one's, so a reader keyed on it never
-        // sees time go back across an open.
+    /// Makes `new_doc` the live document and resets everything the scene
+    /// keeps about the old one: the swap a load and a finished open share
+    /// . It cannot fail. The
+    /// inference scene comes back fresh and holds nothing of `new_doc` yet:
+    /// a load registers the whole document after it, an open reconciles
+    /// the change its ingest made.
+    fn install_document(&mut self, new_doc: Document) {
+        // The new document's epoch starts above the old one's, so a reader
+        // keyed on it never sees time go back across an open.
         let epoch = self.doc.document_epoch();
         self.doc = new_doc;
         self.doc.raise_document_epoch_to(epoch + 1);
@@ -16996,16 +17318,10 @@ impl Scene {
         self.doc_epoch += 1;
         self.skp_source = None;
         self.pending_skp_source = None;
-        // The app reads (and so checks) a file before it loads the blank
-        // document the file opens into: that one load, between the begin
-        // and the first step, keeps the open, which has touched no document
-        // yet. Any other load ends an open under way, which would otherwise
-        // build into this document (with the old one's ids, once it has
-        // begun building): its next step says no open is under way.
-        match self.pending_open.as_mut() {
-            Some(pending) if pending.awaits_load => pending.awaits_load = false,
-            _ => self.pending_open = None,
-        }
+        // An open still under way would build a document that replaces
+        // this one; the swap ends it (a finished open has already taken
+        // itself out).
+        self.pending_open = None;
         // The last import belonged to the old document; its ids would name
         // whatever the new one put in those slots.
         self.last_import_objects.clear();
@@ -17031,11 +17347,46 @@ impl Scene {
         self.open_draft = None;
         self.active_inference_instance = None;
         self.active_inference_sketches.clear();
-
         // Movable drawing axes (tool-parity design §4): the fresh
         // `InferenceScene` starts at world identity — sync it to whatever
-        // the loaded document's axes actually are before anything snaps.
+        // the new document's axes actually are before anything snaps.
         self.inference.set_axes_frame(self.doc.axes());
+    }
+
+    /// Replace this scene's document with one deserialized from `bytes` (a
+    /// `.hew` container produced by [`Scene::save`]).
+    ///
+    /// On success the derived caches are fully rebuilt:
+    /// - `face_range_cache` is cleared (every object will re-tessellate on demand).
+    /// - `inference` is rebuilt from scratch: every visible world object is
+    ///   added at identity, every visible instance is registered at its pose.
+    ///
+    /// On failure the scene is left **unchanged** — the new document is built
+    /// first, and the swap only happens after a successful parse.
+    ///
+    /// # Errors
+    /// Throws a `"CODE: message"` `JsError` on any parse/validation failure,
+    /// where CODE is the [`LoadError`] variant name (`NotAContainer`,
+    /// `Incomplete`, `UnsupportedVersion`, `MalformedManifest`,
+    /// `TooManyPlacements`, `NestingTooDeep`, `DanglingReference`,
+    /// `MissingAsset`, `Geometry`) — the same boundary convention every
+    /// other typed error uses, so the UI's plain-language copy table can
+    /// key on it.
+    pub fn load(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+        self.ensure_no_compound()?;
+        self.load_core(bytes).map_err(|e| JsError::new(&e.0))
+    }
+
+    /// [`Scene::load`] minus the JS-error plumbing: parse, swap, rebuild
+    /// caches, and record. The replay arm re-issues loads through this. A
+    /// load that succeeds drops a `.skp` open under way (with the document
+    /// it was building); one that fails leaves everything as it was.
+    fn load_core(&mut self, bytes: &[u8]) -> Result<(), ApiError> {
+        self.ensure_no_compound()?;
+        let new_doc = Document::load(bytes).map_err(|e: LoadError| api_err(&e, &e))?;
+
+        // Swap is committed only after successful parse.
+        self.install_document(new_doc);
 
         // Register every visible world object, then every visible instance's
         // definition members at their poses (the hidden sets were just
@@ -17115,6 +17466,8 @@ mod newer_tests;
 
 #[cfg(all(test, hew_preview))]
 mod node_for_public_id_tests;
+#[cfg(test)]
+mod open_swap_tests;
 
 #[cfg(test)]
 mod tests {

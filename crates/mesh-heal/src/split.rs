@@ -60,6 +60,27 @@ pub fn split_non_manifold(
     face_corner_uvs: &[Vec<[f64; 2]>],
     face_holes: &[Vec<Vec<usize>>],
 ) -> Option<Vec<MeshPiece>> {
+    split_non_manifold_mapped(
+        positions,
+        faces,
+        face_materials,
+        face_corner_uvs,
+        face_holes,
+    )
+    .map(|pieces| pieces.into_iter().map(|(p, _)| p).collect())
+}
+
+/// [`split_non_manifold`], each piece with the input vertex each of its
+/// positions came from (parallel to [`MeshPiece::positions`]): a vertex
+/// the pinch fallback duplicated names the vertex it duplicates.
+#[allow(clippy::type_complexity)]
+pub fn split_non_manifold_mapped(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    face_materials: &[u32],
+    face_corner_uvs: &[Vec<[f64; 2]>],
+    face_holes: &[Vec<Vec<usize>>],
+) -> Option<Vec<(MeshPiece, Vec<usize>)>> {
     if !has_duplicate_directed_edge(faces, face_holes) {
         return None;
     }
@@ -120,7 +141,7 @@ pub fn split_non_manifold(
     }
 
     // ── Emit pieces, vertex-splitting residual pinches ────────────────────
-    let mut pieces: Vec<MeshPiece> = Vec::with_capacity(comp_faces.len());
+    let mut pieces: Vec<(MeshPiece, Vec<usize>)> = Vec::with_capacity(comp_faces.len());
     for face_ids in &comp_faces {
         // Copy this component's rings (global indices, then pinch-split,
         // then compact).
@@ -128,24 +149,36 @@ pub fn split_non_manifold(
         let mut holes: Vec<Vec<Vec<usize>>> =
             face_ids.iter().map(|&f| face_holes[f].clone()).collect();
         let mut extra_positions: Vec<Point3> = Vec::new(); // appended past globals
+        // The input vertex each duplicate in `extra_positions` copies.
+        let mut extra_origins: Vec<usize> = Vec::new();
 
         // Pinch fallback: detach every repeat use of a directed edge within
         // the component by re-indexing ONE endpoint of that specific edge
         // occurrence onto a fresh coincident duplicate (see
         // [`detach_pinches`]: the minimal cut, one forward pass).
-        detach_pinches(&mut rings, &mut holes, positions, &mut extra_positions);
+        detach_pinches_tracked(
+            &mut rings,
+            &mut holes,
+            positions,
+            &mut extra_positions,
+            &mut extra_origins,
+        );
 
         // Compact: global/extra indices → piece-local, keeping only
         // referenced positions, in first-use order (deterministic).
         let mut local: BTreeMap<usize, usize> = BTreeMap::new();
         let mut piece_positions: Vec<Point3> = Vec::new();
+        let mut origins: Vec<usize> = Vec::new();
         let mut localize = |v: usize, piece_positions: &mut Vec<Point3>| -> usize {
             *local.entry(v).or_insert_with(|| {
-                piece_positions.push(if v < positions.len() {
-                    positions[v]
+                let (p, o) = if v < positions.len() {
+                    (positions[v], v)
                 } else {
-                    extra_positions[v - positions.len()]
-                });
+                    let k = v - positions.len();
+                    (extra_positions[k], extra_origins[k])
+                };
+                piece_positions.push(p);
+                origins.push(o);
                 piece_positions.len() - 1
             })
         };
@@ -188,13 +221,16 @@ pub fn split_non_manifold(
         let (piece_faces, piece_mats, piece_uvs, piece_holes) =
             crate::orient_consistent(&piece_faces, &piece_mats, &piece_uvs, &piece_holes);
 
-        pieces.push(MeshPiece {
-            positions: piece_positions,
-            faces: piece_faces,
-            face_materials: piece_mats,
-            face_corner_uvs: piece_uvs,
-            face_holes: piece_holes,
-        });
+        pieces.push((
+            MeshPiece {
+                positions: piece_positions,
+                faces: piece_faces,
+                face_materials: piece_mats,
+                face_corner_uvs: piece_uvs,
+                face_holes: piece_holes,
+            },
+            origins,
+        ));
     }
 
     Some(pieces)
@@ -222,11 +258,24 @@ pub fn split_non_manifold(
 /// the directed edges seen so far and the undirected use counts current
 /// instead of rebuilding both per repeat, which was quadratic in the
 /// number of pinches on a large scan.
+#[cfg(test)]
 fn detach_pinches(
     rings: &mut [Vec<usize>],
     holes: &mut [Vec<Vec<usize>>],
     positions: &[Point3],
     extra: &mut Vec<Point3>,
+) {
+    detach_pinches_tracked(rings, holes, positions, extra, &mut Vec::new());
+}
+
+/// [`detach_pinches`], also recording in `extra_origins` the vertex below
+/// `positions.len()` each duplicate in `extra` copies.
+fn detach_pinches_tracked(
+    rings: &mut [Vec<usize>],
+    holes: &mut [Vec<Vec<usize>>],
+    positions: &[Point3],
+    extra: &mut Vec<Point3>,
+    extra_origins: &mut Vec<usize>,
 ) {
     let edge = |r: &[usize], q: usize| (r[q], r[(q + 1) % r.len()]);
     let undirected_key = |(a, b): (usize, usize)| (a.min(b), a.max(b));
@@ -267,12 +316,14 @@ fn detach_pinches(
                     (k, a)
                 };
                 let base = positions.len() + extra.len();
-                let dup_pos = if old < positions.len() {
-                    positions[old]
+                let (dup_pos, origin) = if old < positions.len() {
+                    (positions[old], old)
                 } else {
-                    extra[old - positions.len()]
+                    let k = old - positions.len();
+                    (extra[k], extra_origins[k])
                 };
                 extra.push(dup_pos); // coincident duplicate, not welded
+                extra_origins.push(origin);
                 // The two positions whose edge the rename touches.
                 let mut touched = [(slot + n - 1) % n, slot];
                 if touched[0] == touched[1] {

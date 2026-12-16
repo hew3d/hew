@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use dae_parser::{Document as DaeDoc, Geometry, Node, ParseLibrary, Source, VisualScene};
 use kernel::{ImportNode, ImportScene, MeshRecipe, Point3, Transform, UvFrame, Vec3};
 
-use crate::heal::{heal_mesh, world_transform};
+use crate::heal::{heal_mesh_reported, world_transform};
 use crate::material::build_material_table;
 use crate::meta::decode_meta;
 use crate::uv::fit_uv_frame;
@@ -135,6 +135,7 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
     let SplitWarnings {
         messages,
         vanished_messages,
+        rings_messages,
         ..
     } = warnings;
     let mut warnings = messages;
@@ -142,6 +143,7 @@ pub fn parse_dae(dae_bytes: &[u8], images: &ImageMap) -> Result<DaeScene, DaeErr
     // Left-out meshes ride after the (capped) split notices, never absorbed
     // into the non-manifold aggregate.
     warnings.extend(vanished_messages);
+    warnings.extend(rings_messages);
     Ok(DaeScene {
         scene,
         textures_missing,
@@ -683,9 +685,64 @@ struct SplitWarnings {
     warned_vanished: HashSet<String>,
     /// Reports of geometries the heal pass left nothing of.
     vanished_messages: Vec<String>,
+    /// Geometry ids already reported for a face drawn twice as one outline.
+    warned_rings: HashSet<String>,
+    /// Reports of faces removed as one outline drawn twice (same wording as
+    /// the `.skp` import).
+    rings_messages: Vec<String>,
 }
 
 impl SplitWarnings {
+    /// Report the faces the heal pass removed as one outline drawn twice
+    /// (rule 4), once per geometry id, in the words the `.skp` import uses.
+    fn note_rings_drawn_twice(
+        &mut self,
+        geom_id: &str,
+        name: &str,
+        twice: &mesh_heal::holes::RingsDrawnTwice,
+    ) {
+        if twice.is_empty() || !self.warned_rings.insert(geom_id.to_string()) {
+            return;
+        }
+        let mesh = if name.is_empty() {
+            "unnamed mesh"
+        } else {
+            name
+        };
+        if !twice.joined.is_empty() {
+            let n = twice.joined.len();
+            self.rings_messages.push(if n == 1 {
+                format!(
+                    "'{mesh}' had 1 face with one outline drawn twice, a hair apart, as both \
+                     its outer edge and its hole; it covered nothing and was left out, and \
+                     the faces on each side were joined"
+                )
+            } else {
+                format!(
+                    "'{mesh}' had {n} faces with one outline drawn twice, a hair apart, as \
+                     both their outer edge and their hole; they covered nothing and were left \
+                     out, and the faces on each side were joined"
+                )
+            });
+        }
+        if !twice.left_out.is_empty() {
+            let n = twice.left_out.len();
+            self.rings_messages.push(if n == 1 {
+                format!(
+                    "'{mesh}' had 1 face with one outline drawn twice, a hair apart, as both \
+                     its outer edge and its hole; it was left out, so the shape may be open \
+                     there"
+                )
+            } else {
+                format!(
+                    "'{mesh}' had {n} faces with one outline drawn twice, a hair apart, as \
+                     both their outer edge and their hole; they were left out, so the shape \
+                     may be open there"
+                )
+            });
+        }
+    }
+
     /// Report a geometry whose faces the heal pass all removed (rule 4),
     /// once per geometry id.
     fn note_vanished(&mut self, geom_id: &str, node: &Node) {
@@ -956,8 +1013,8 @@ fn convert_node(
                     })
                     .collect();
 
-                let (positions, faces, healed_mats, healed_uvs, healed_holes) =
-                    crate::heal::heal_mesh(
+                let (positions, faces, healed_mats, healed_uvs, healed_holes, twice) =
+                    heal_mesh_reported(
                         &raw.positions,
                         &raw.faces,
                         &face_mats,
@@ -966,16 +1023,18 @@ fn convert_node(
                         &world_bake,
                     );
 
+                // Decode HEWMETA/HEWTAG payload to recover real name + tags.
+                let node_meta = node.name.as_deref().map(decode_meta);
+                let name = node_meta
+                    .as_ref()
+                    .and_then(|m| m.name.clone())
+                    .or_else(|| node.id.clone())
+                    .unwrap_or_else(|| geom_id.clone());
+                warnings.note_rings_drawn_twice(&geom_id, &name, &twice);
+
                 if faces.is_empty() {
                     warnings.note_vanished(&geom_id, node);
                 } else {
-                    // Decode HEWMETA/HEWTAG payload to recover real name + tags.
-                    let node_meta = node.name.as_deref().map(decode_meta);
-                    let name = node_meta
-                        .as_ref()
-                        .and_then(|m| m.name.clone())
-                        .or_else(|| node.id.clone())
-                        .unwrap_or_else(|| geom_id.clone());
                     let tags = node_meta.map(|m| m.tags).unwrap_or_default();
                     // Usually one recipe; a non-manifold mesh splits into
                     // several open-shell recipes, recorded in `warnings`.
@@ -1162,25 +1221,28 @@ fn collect_meshes_from_node(
 
                 // Def positions stay in COLLADA units (raw); `acc` carries only
                 // this node's def-local placement, never `world_tf`.
-                let (positions, faces, healed_mats, healed_uvs, healed_holes) = heal_mesh(
-                    &raw.positions,
-                    &raw.faces,
-                    &face_mats,
-                    &raw.face_corner_uvs,
-                    &raw.face_holes,
-                    acc,
-                );
+                let (positions, faces, healed_mats, healed_uvs, healed_holes, twice) =
+                    heal_mesh_reported(
+                        &raw.positions,
+                        &raw.faces,
+                        &face_mats,
+                        &raw.face_corner_uvs,
+                        &raw.face_holes,
+                        acc,
+                    );
+
+                // Decode HEWMETA/HEWTAG payload to recover real name + tags.
+                let def_meta = node.name.as_deref().map(decode_meta);
+                let name = def_meta
+                    .as_ref()
+                    .and_then(|m| m.name.clone())
+                    .or_else(|| node.id.clone())
+                    .unwrap_or_else(|| geom_id.clone());
+                warnings.note_rings_drawn_twice(&geom_id, &name, &twice);
 
                 if faces.is_empty() {
                     warnings.note_vanished(&geom_id, node);
                 } else {
-                    // Decode HEWMETA/HEWTAG payload to recover real name + tags.
-                    let def_meta = node.name.as_deref().map(decode_meta);
-                    let name = def_meta
-                        .as_ref()
-                        .and_then(|m| m.name.clone())
-                        .or_else(|| node.id.clone())
-                        .unwrap_or_else(|| geom_id.clone());
                     let tags = def_meta.map(|m| m.tags).unwrap_or_default();
                     // A non-manifold mesh splits into several open-shell
                     // recipes under this ONE definition, so every placement

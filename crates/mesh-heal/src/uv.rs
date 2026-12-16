@@ -88,141 +88,97 @@ pub fn fit_uv_frame_approx(positions: &[Point3], uvs: &[[f64; 2]]) -> Option<(Uv
     }
 
     // ── Step 1: face-plane orthonormal basis ───────────────────────────────────
-    let o = positions[0];
+    // Work about the corner centroid `c`: centered sums keep the
+    // conditioning of the fit at that of the corner layout itself.
+    let m = positions.len();
+    let inv_m = 1.0 / m as f64;
+    let c = Vec3::new(
+        positions.iter().map(|p| p.x).sum::<f64>() * inv_m,
+        positions.iter().map(|p| p.y).sum::<f64>() * inv_m,
+        positions.iter().map(|p| p.z).sum::<f64>() * inv_m,
+    );
     let raw_normal = newell_normal(positions);
-    let raw_len =
-        (raw_normal.x * raw_normal.x + raw_normal.y * raw_normal.y + raw_normal.z * raw_normal.z)
-            .sqrt();
+    let raw_len = raw_normal.length();
     if raw_len < tol::NORMALIZE_MIN_LENGTH {
         return None; // degenerate face
     }
-    let n = Vec3::new(
-        raw_normal.x / raw_len,
-        raw_normal.y / raw_len,
-        raw_normal.z / raw_len,
-    );
+    let n = raw_normal * (1.0 / raw_len);
 
-    // e1 = normalize(p1 - p0)
-    let e1_raw = Vec3::new(
-        positions[1].x - o.x,
-        positions[1].y - o.y,
-        positions[1].z - o.z,
-    );
-    let e1_len = (e1_raw.x * e1_raw.x + e1_raw.y * e1_raw.y + e1_raw.z * e1_raw.z).sqrt();
-    if e1_len < tol::NORMALIZE_MIN_LENGTH {
-        return None; // p0 == p1: degenerate
+    // e1: the in-plane direction of the corner farthest from the centroid
+    // (the normal component removed, so the basis lies in the face plane
+    // even when the corners are slightly off planar).
+    let mut far = Vec3::new(0.0, 0.0, 0.0);
+    let mut far_len = 0.0f64;
+    for p in positions {
+        let d = Vec3::new(p.x - c.x, p.y - c.y, p.z - c.z);
+        let d = d - n * d.dot(n);
+        let l = d.length();
+        if l > far_len {
+            far_len = l;
+            far = d;
+        }
     }
-    let e1 = Vec3::new(e1_raw.x / e1_len, e1_raw.y / e1_len, e1_raw.z / e1_len);
-
-    // e2 = n × e1 (already unit since n and e1 are orthonormal unit vectors in
-    // the face plane — but n is the Newell normal which may not be exactly
-    // orthogonal to e1 for non-planar input; normalise defensively)
+    if far_len < tol::NORMALIZE_MIN_LENGTH {
+        return None; // all corners on the normal line: degenerate
+    }
+    let e1 = far * (1.0 / far_len);
     let e2_raw = n.cross(e1);
-    let e2_len = (e2_raw.x * e2_raw.x + e2_raw.y * e2_raw.y + e2_raw.z * e2_raw.z).sqrt();
+    let e2_len = e2_raw.length();
     if e2_len < tol::NORMALIZE_MIN_LENGTH {
         return None;
     }
-    let e2 = Vec3::new(e2_raw.x / e2_len, e2_raw.y / e2_len, e2_raw.z / e2_len);
+    let e2 = e2_raw * (1.0 / e2_len);
 
-    // ── Step 2: project corners to 2D plane coords ─────────────────────────────
-    let m = positions.len();
-    let mut a_coords = Vec::with_capacity(m); // (p - o)·e1
-    let mut b_coords = Vec::with_capacity(m); // (p - o)·e2
+    // ── Step 2: centered in-plane coordinates and UVs ──────────────────────────
+    let mean_u = uvs.iter().map(|q| q[0]).sum::<f64>() * inv_m;
+    let mean_v = uvs.iter().map(|q| q[1]).sum::<f64>() * inv_m;
+    let mut a_col = Vec::with_capacity(m);
+    let mut b_col = Vec::with_capacity(m);
     for p in positions {
-        let dx = p.x - o.x;
-        let dy = p.y - o.y;
-        let dz = p.z - o.z;
-        a_coords.push(dx * e1.x + dy * e1.y + dz * e1.z);
-        b_coords.push(dx * e2.x + dy * e2.y + dz * e2.z);
+        let d = Vec3::new(p.x - c.x, p.y - c.y, p.z - c.z);
+        a_col.push(d.dot(e1));
+        b_col.push(d.dot(e2));
     }
 
-    // ── Step 3: least-squares fit of two affine maps ───────────────────────────
-    // For each map `q = α·a + β·b + γ` (u-map and v-map), normal equations:
-    //   [Σa²   Σab  Σa ] [α]   [Σau]
-    //   [Σab   Σb²  Σb ] [β] = [Σbu]
-    //   [Σa    Σb   n  ] [γ]   [Σu ]
-    let n_f = m as f64;
-    let mut sum_aa = 0.0f64;
-    let mut sum_ab = 0.0f64;
-    let mut sum_bb = 0.0f64;
-    let mut sum_a = 0.0f64;
-    let mut sum_b = 0.0f64;
-    let mut sum_au = 0.0f64;
-    let mut sum_bu = 0.0f64;
-    let mut sum_u = 0.0f64;
-    let mut sum_av = 0.0f64;
-    let mut sum_bv = 0.0f64;
-    let mut sum_v = 0.0f64;
-
-    for i in 0..m {
-        let a = a_coords[i];
-        let b = b_coords[i];
-        let u = uvs[i][0];
-        let v = uvs[i][1];
-        sum_aa += a * a;
-        sum_ab += a * b;
-        sum_bb += b * b;
-        sum_a += a;
-        sum_b += b;
-        sum_au += a * u;
-        sum_bu += b * u;
-        sum_u += u;
-        sum_av += a * v;
-        sum_bv += b * v;
-        sum_v += v;
+    // ── Step 3: least squares by QR (Gram-Schmidt, twice for orthogonality) ────
+    // Solve [a b]·(x, y) = q for the u-map and the v-map. QR keeps the
+    // condition number at that of the layout, not its square, so a sliver
+    // triangle is solved exactly.
+    let a_len = a_col.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if a_len < tol::NORMALIZE_MIN_LENGTH {
+        return None;
     }
-
-    // Solve 3×3 system M·x = r via Cramer's rule (exact for 3 unknowns).
-    // M = [[sum_aa, sum_ab, sum_a],
-    //      [sum_ab, sum_bb, sum_b],
-    //      [sum_a,  sum_b,  n_f ]]
-    let det = sum_aa * (sum_bb * n_f - sum_b * sum_b) - sum_ab * (sum_ab * n_f - sum_b * sum_a)
-        + sum_a * (sum_ab * sum_b - sum_bb * sum_a);
-
-    if det.abs() < 1e-30 {
-        return None; // collinear corners: system degenerate
+    let q1: Vec<f64> = a_col.iter().map(|x| x / a_len).collect();
+    let mut r12 = 0.0;
+    let mut b_res = b_col.clone();
+    for _ in 0..2 {
+        let d: f64 = q1.iter().zip(&b_res).map(|(q, x)| q * x).sum();
+        for (x, q) in b_res.iter_mut().zip(&q1) {
+            *x -= d * q;
+        }
+        r12 += d;
     }
-    let inv_det = 1.0 / det;
-
-    // Solve for u-map (α, β, γ).
-    let alpha = inv_det
-        * (sum_au * (sum_bb * n_f - sum_b * sum_b) - sum_ab * (sum_bu * n_f - sum_b * sum_u)
-            + sum_a * (sum_bu * sum_b - sum_bb * sum_u));
-    let beta = inv_det
-        * (sum_aa * (sum_bu * n_f - sum_b * sum_u) - sum_au * (sum_ab * n_f - sum_b * sum_a)
-            + sum_a * (sum_ab * sum_u - sum_bu * sum_a));
-    let gamma = inv_det
-        * (sum_aa * (sum_bb * sum_u - sum_b * sum_bu) - sum_ab * (sum_ab * sum_u - sum_bu * sum_a)
-            + sum_au * (sum_ab * sum_b - sum_bb * sum_a));
-
-    // Solve for v-map (δ, ε, ζ).
-    let delta = inv_det
-        * (sum_av * (sum_bb * n_f - sum_b * sum_b) - sum_ab * (sum_bv * n_f - sum_b * sum_v)
-            + sum_a * (sum_bv * sum_b - sum_bb * sum_v));
-    let epsilon = inv_det
-        * (sum_aa * (sum_bv * n_f - sum_b * sum_v) - sum_av * (sum_ab * n_f - sum_b * sum_a)
-            + sum_a * (sum_ab * sum_v - sum_bv * sum_a));
-    let zeta = inv_det
-        * (sum_aa * (sum_bb * sum_v - sum_b * sum_bv) - sum_ab * (sum_ab * sum_v - sum_bv * sum_a)
-            + sum_av * (sum_ab * sum_b - sum_bb * sum_a));
+    let r22 = b_res.iter().map(|x| x * x).sum::<f64>().sqrt();
+    // Collinear corners: the second column adds nothing.
+    if r22 < 1e-12 * a_len.max(b_col.iter().map(|x| x * x).sum::<f64>().sqrt()) || r22 == 0.0 {
+        return None;
+    }
+    let q2: Vec<f64> = b_res.iter().map(|x| x / r22).collect();
+    let solve = |vals: &dyn Fn(usize) -> f64| -> (f64, f64) {
+        let y1: f64 = (0..m).map(|i| q1[i] * vals(i)).sum();
+        let y2: f64 = (0..m).map(|i| q2[i] * vals(i)).sum();
+        let y = y2 / r22;
+        let x = (y1 - r12 * y) / a_len;
+        (x, y)
+    };
+    let (alpha, beta) = solve(&|i| uvs[i][0] - mean_u);
+    let (delta, epsilon) = solve(&|i| uvs[i][1] - mean_v);
 
     // ── Step 4: lift back to 3D gradient vectors ───────────────────────────────
-    // s = α·e1 + β·e2
-    let s = Vec3::new(
-        alpha * e1.x + beta * e2.x,
-        alpha * e1.y + beta * e2.y,
-        alpha * e1.z + beta * e2.z,
-    );
-    // u0 = γ − s·o  (so that s·o + u0 = γ = the constant for origin)
-    let u0 = gamma - (s.x * o.x + s.y * o.y + s.z * o.z);
-
-    // t = δ·e1 + ε·e2
-    let t = Vec3::new(
-        delta * e1.x + epsilon * e2.x,
-        delta * e1.y + epsilon * e2.y,
-        delta * e1.z + epsilon * e2.z,
-    );
-    let v0 = zeta - (t.x * o.x + t.y * o.y + t.z * o.z);
+    let s = e1 * alpha + e2 * beta;
+    let t = e1 * delta + e2 * epsilon;
+    let u0 = mean_u - s.dot(c);
+    let v0 = mean_v - t.dot(c);
 
     let frame = UvFrame::new(s, t, u0, v0);
 

@@ -860,6 +860,8 @@ fn import_by_extension(
 }
 
 fn report_to_json(report: &kernel::ImportReport, warnings: &[String]) -> serde_json::Value {
+    let mut warnings = warnings.to_vec();
+    warnings.extend(skp_import::off_circle_note(report.curve_claims_off_circle));
     serde_json::json!({
         "objects_created": report.objects_created,
         "watertight": report.watertight,

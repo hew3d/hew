@@ -1457,16 +1457,20 @@ below.
   welded arcs, textures keep Hew's exact placement, and tags, scenes,
   guides, the section plane, camera, axes, attributes, dimensions and
   leader text come along. A `hew` attribute dictionary carries what the
-  format has no field for (tag paths, sketches, curved-surface claims,
-  scene display toggles, which solids and sketches are still a foreign
-  file's so they keep drawing as the file's own), so a file Hew wrote
+  format has no field for (tag paths, sketches, every sketch that owns a
+  shared edge, curved-surface claims, a circle with gaps as one curve, a
+  cut's origin, scene display toggles, which solids and sketches are
+  still a foreign file's so they keep drawing as the file's own), so a
+  file Hew wrote
   reopens in Hew with nothing lost — the round-trip suite holds every corpus file and a
   native document to that. Saving back over an opened `.skp` builds on
   the file: everything unchanged (a group's or component's geometry with
   every soft edge, curve, texture placement and per-face layer, whole
   group subtrees, the loose geometry) and everything Hew does not model
   (styles, settings, fonts, texts, unused components, dictionaries) stay
-  exactly as SketchUp wrote them, and only what changed is rewritten —
+  exactly as SketchUp wrote them, and only what changed is rewritten; a
+  drawing that is rewritten keeps the hidden flags, layers, shadow flags
+  and dictionaries of its edges and faces, matched by position —
   an unchanged open-and-save of the 753-definition theater model rewrites
   none of them, a moved object exactly one. A one-time notice names what
   a `.skp` could not hold exactly, with a "Save a .hew copy" button. The
@@ -2219,7 +2223,12 @@ below.
   styles) is not carried; a save back over a `.skp` keeps the definition
   of a group the document deleted (unplaced, as a purge would remove);
   SketchUp-native loose geometry opens as a healed mesh Object rather
-  than as sketches; the `.skp` file association is macOS-only (the
+  than as sketches; a tag's custom line style is saved solid until
+  Skpwright writes custom styles; a texture a face shows only through
+  its group's or component's paint is positioned by SketchUp, mirrored
+  on faces the source had reversed; SketchUp 2017 and older keep no
+  section fill; a part with a face that is not flat to 1 mm is left out
+  on open; the `.skp` file association is macOS-only (the
   Windows installer would take the default from SketchUp)
 - **Signed Windows installers** — macOS builds are signed and notarized,
   auto-update and the hosted web build are shipped; Windows executables

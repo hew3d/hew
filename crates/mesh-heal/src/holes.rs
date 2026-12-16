@@ -14,6 +14,13 @@
 //!   the first;
 //! - any other overlap leaves the face out of the mesh. Nothing is merged:
 //!   a union of two near-identical outlines would be all micron edges.
+//!
+//! The same drawing with the roles outer and hole is settled by
+//! [`join_rings_drawn_twice`], inside the repairing heal: a face whose
+//! outer ring and only hole trace one outline (two coaxial cylinders of one
+//! radius with their facets out of phase, joined by a face at the shared
+//! rim) covers nothing. It is removed, and its two rings are spliced into
+//! the faces on each side so the walls meet. No vertex moves.
 
 use std::collections::BTreeMap;
 
@@ -94,7 +101,14 @@ pub fn resolve_overlapping_holes(
             let Some((i, j)) = kernel::first_overlapping_holes(&rings, plane.normal()) else {
                 break;
             };
-            if !kernel::rings_trace_each_other(&rings[i], &rings[j], tol::IMPORT_PLANE_DIST) {
+            // Two copies of one hole: their vertices lie on each other,
+            // whatever their side counts. Dropping a copy less than the
+            // tolerance out is better than losing the face.
+            if !kernel::import::rings_lie_on_each_other(
+                &rings[i],
+                &rings[j],
+                tol::IMPORT_PLANE_DIST,
+            ) {
                 out.faces_left_out.push(fi);
                 break;
             }
@@ -108,6 +122,254 @@ pub fn resolve_overlapping_holes(
         }
     }
     out
+}
+
+/// What [`join_rings_drawn_twice`] did. Each face is named by its
+/// material label (the `face_materials` entry the caller passed in), the
+/// one name of a face that survives the heal's renumbering.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RingsDrawnTwice {
+    /// Faces removed whose two rings were spliced into the faces around
+    /// them: the walls on each side still meet.
+    pub joined: Vec<u32>,
+    /// Faces removed whose rings could not be joined (no closed seam would
+    /// result): the shape may be open there.
+    pub left_out: Vec<u32>,
+}
+
+impl RingsDrawnTwice {
+    /// No face was drawn as one outline twice.
+    pub fn is_empty(&self) -> bool {
+        self.joined.is_empty() && self.left_out.is_empty()
+    }
+}
+
+/// Remove every face whose outer ring and only hole ring trace one outline
+/// within [`tol::IMPORT_PLANE_DIST`] ([`kernel::rings_trace_each_other`]),
+/// or lie on each other with the hole leaving the outer ring, a face the
+/// kernel cannot build ([`kernel::import::hole_leaves_imported_face`]),
+/// and join its two rings: each vertex of one ring is spliced, in the other
+/// faces, into the edge of the other ring it lies on, so both rims become
+/// one ring holding the vertices of both. No vertex moves and none is
+/// added. When the splice would not leave every edge along the rims shared
+/// by exactly two faces, or no other face touches the rims at all, it is
+/// not made and the face is only left out.
+///
+/// `faces`, `face_materials`, `face_uvs` and `face_holes` are parallel;
+/// a spliced vertex in an outer loop with corner UVs takes the UV
+/// interpolated along its edge. A face with two or more holes is not this
+/// class and is untouched (see [`resolve_overlapping_holes`]).
+#[allow(clippy::type_complexity)]
+pub fn join_rings_drawn_twice(
+    positions: &[Point3],
+    faces: Vec<Vec<usize>>,
+    face_materials: Vec<u32>,
+    face_uvs: Vec<Vec<[f64; 2]>>,
+    face_holes: Vec<Vec<Vec<usize>>>,
+) -> (
+    Vec<Vec<usize>>,
+    Vec<u32>,
+    Vec<Vec<[f64; 2]>>,
+    Vec<Vec<Vec<usize>>>,
+    RingsDrawnTwice,
+) {
+    let mut report = RingsDrawnTwice::default();
+    let ring = |ids: &[usize]| -> Vec<Point3> {
+        ids.iter()
+            .filter_map(|&i| positions.get(i).copied())
+            .collect()
+    };
+    let is_twice = |fi: usize| -> bool {
+        let Some([hole]) = face_holes.get(fi).map(Vec::as_slice) else {
+            return false;
+        };
+        let (outer, hole) = (ring(&faces[fi]), ring(hole));
+        if outer.len() < 3 || hole.len() < 3 {
+            return false;
+        }
+        if kernel::rings_trace_each_other(&outer, &hole, tol::IMPORT_PLANE_DIST) {
+            return true;
+        }
+        // Rings that lie on each other but enclose different areas (one
+        // circle drawn with two side counts, or a frame narrower than the
+        // tolerance) are a real face when the kernel can build it. When
+        // the hole leaves the outer ring, it cannot: the face is one
+        // outline drawn twice, joined or left out like any other.
+        kernel::import::rings_lie_on_each_other(&outer, &hole, tol::IMPORT_PLANE_DIST)
+            && Plane::from_polygon_import(&outer).is_ok_and(|plane| {
+                kernel::import::hole_leaves_imported_face(&outer, &hole, plane.normal())
+            })
+    };
+    let found: Vec<usize> = (0..faces.len()).filter(|&fi| is_twice(fi)).collect();
+    if found.is_empty() {
+        return (faces, face_materials, face_uvs, face_holes, report);
+    }
+    let (mut faces, mut face_uvs, mut face_holes) = (faces, face_uvs, face_holes);
+    let mut removed = vec![false; faces.len()];
+    for &fi in &found {
+        removed[fi] = true;
+    }
+    for &fi in &found {
+        let a = faces[fi].clone();
+        let b = face_holes[fi][0].clone();
+        let label = face_materials[fi];
+        let trial = splice_rings(positions, &faces, &face_uvs, &face_holes, &removed, &a, &b);
+        match trial {
+            Some((f, u, h)) => {
+                faces = f;
+                face_uvs = u;
+                face_holes = h;
+                report.joined.push(label);
+            }
+            None => report.left_out.push(label),
+        }
+    }
+    let keep = |i: &usize| !removed[*i];
+    let pick = |n: usize| (0..n).filter(keep);
+    let out_faces = pick(faces.len()).map(|i| faces[i].clone()).collect();
+    let out_mats = pick(face_materials.len())
+        .map(|i| face_materials[i])
+        .collect();
+    let out_uvs = pick(face_uvs.len()).map(|i| face_uvs[i].clone()).collect();
+    let out_holes = pick(face_holes.len())
+        .map(|i| face_holes[i].clone())
+        .collect();
+    (out_faces, out_mats, out_uvs, out_holes, report)
+}
+
+/// Splice rings `a` and `b` into each other in every face not `removed`
+/// (see [`join_rings_drawn_twice`]); `None` when the result would leave an
+/// edge between two rim vertices used by other than two loops.
+#[allow(clippy::type_complexity)]
+fn splice_rings(
+    positions: &[Point3],
+    faces: &[Vec<usize>],
+    face_uvs: &[Vec<[f64; 2]>],
+    face_holes: &[Vec<Vec<usize>>],
+    removed: &[bool],
+    a: &[usize],
+    b: &[usize],
+) -> Option<(Vec<Vec<usize>>, Vec<Vec<[f64; 2]>>, Vec<Vec<Vec<usize>>>)> {
+    // Undirected edge (lo, hi) -> vertices to insert, with their parameter
+    // measured from lo toward hi.
+    let mut inserts: BTreeMap<(usize, usize), Vec<(f64, usize)>> = BTreeMap::new();
+    let mut assign = |onto: &[usize], from: &[usize]| {
+        for &v in from {
+            if onto.contains(&v) {
+                continue; // a corner both rings share
+            }
+            let p = positions[v];
+            let mut best: Option<(f64, (usize, usize), f64)> = None;
+            for k in 0..onto.len() {
+                let (s, e) = (onto[k], onto[(k + 1) % onto.len()]);
+                if s == e {
+                    continue;
+                }
+                let (lo, hi) = (s.min(e), s.max(e));
+                let (pa, pb) = (positions[lo], positions[hi]);
+                let ab = pb - pa;
+                let len_sq = ab.length_squared();
+                if len_sq == 0.0 {
+                    continue;
+                }
+                let t = (p - pa).dot(ab) / len_sq;
+                let foot = pa + ab * t.clamp(0.0, 1.0);
+                let d = (p - foot).length();
+                if best.is_none_or(|(bd, _, _)| d < bd) {
+                    best = Some((d, (lo, hi), t));
+                }
+            }
+            if let Some((d, key, t)) = best
+                && d <= tol::IMPORT_PLANE_DIST
+            {
+                inserts.entry(key).or_default().push((t, v));
+            }
+        }
+    };
+    assign(a, b);
+    assign(b, a);
+    for list in inserts.values_mut() {
+        list.sort_by(|x, y| x.0.total_cmp(&y.0));
+    }
+
+    let splice_loop = |lp: &[usize], uvs: Option<&[[f64; 2]]>| {
+        let mut out = Vec::with_capacity(lp.len());
+        let mut out_uv = Vec::new();
+        for k in 0..lp.len() {
+            let (s, e) = (lp[k], lp[(k + 1) % lp.len()]);
+            out.push(s);
+            if let Some(u) = uvs {
+                out_uv.push(u[k]);
+            }
+            let Some(list) = inserts.get(&(s.min(e), s.max(e))) else {
+                continue;
+            };
+            let forward = s < e;
+            let ordered: Vec<(f64, usize)> = if forward {
+                list.clone()
+            } else {
+                list.iter().rev().map(|&(t, v)| (1.0 - t, v)).collect()
+            };
+            for (t, v) in ordered {
+                out.push(v);
+                if let Some(u) = uvs {
+                    out_uv.push(crate::lerp_uv(
+                        u[k],
+                        u[(k + 1) % lp.len()],
+                        t.clamp(0.0, 1.0),
+                    ));
+                }
+            }
+        }
+        (out, out_uv)
+    };
+
+    let mut new_faces = faces.to_vec();
+    let mut new_uvs = face_uvs.to_vec();
+    let mut new_holes = face_holes.to_vec();
+    for fi in 0..faces.len() {
+        if removed[fi] {
+            continue;
+        }
+        let uvs = face_uvs
+            .get(fi)
+            .filter(|u| !u.is_empty() && u.len() == faces[fi].len())
+            .map(Vec::as_slice);
+        let (f, u) = splice_loop(&faces[fi], uvs);
+        if uvs.is_some() {
+            new_uvs[fi] = u;
+        }
+        new_faces[fi] = f;
+        if let Some(hs) = face_holes.get(fi) {
+            new_holes[fi] = hs.iter().map(|h| splice_loop(h, None).0).collect();
+        }
+    }
+
+    // The seam closes when every edge between two rim vertices is used by
+    // exactly two loops of the faces that remain.
+    let rim: std::collections::BTreeSet<usize> = a.iter().chain(b).copied().collect();
+    let mut uses: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for fi in 0..new_faces.len() {
+        if removed[fi] {
+            continue;
+        }
+        let hs = new_holes.get(fi).map(Vec::as_slice).unwrap_or(&[]);
+        for lp in std::iter::once(&new_faces[fi]).chain(hs) {
+            for k in 0..lp.len() {
+                let (s, e) = (lp[k], lp[(k + 1) % lp.len()]);
+                if s != e && rim.contains(&s) && rim.contains(&e) {
+                    *uses.entry((s.min(e), s.max(e))).or_default() += 1;
+                }
+            }
+        }
+    }
+    // No remaining face touching the rims means nothing was spliced: the
+    // face is left out, not joined.
+    if !uses.is_empty() && uses.values().all(|&n| n == 2) {
+        Some((new_faces, new_uvs, new_holes))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

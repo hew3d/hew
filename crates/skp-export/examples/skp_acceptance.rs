@@ -16,16 +16,22 @@
 //!   unchanged (its own container);
 //! - `ex-<stem>`: rich fixtures written whole, without their source;
 //! - `ed-<stem>`: rich fixtures (and any third-party files given) opened,
-//!   edited — a solid moved, one deleted, a box added, a material made
-//!   translucent, a tag hidden — and saved back;
+//!   edited by the sweep's own `edit` (`tests/common/sweep.rs`: a solid
+//!   moved, one deleted, a placement moved, another deleted, a box added,
+//!   a material made translucent, a tag hidden; what the document
+//!   refuses is skipped and printed) and saved back;
 //! - `ld-layers`: a loose box moved, so the loose geometry is rewritten
 //!   (each box on its own layer);
 //! - `dg-zoo`: a component definition holding a guide point, saved three
 //!   times over;
 //! - `un-<units>`: the zoo written in each of Hew's display units.
 
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 use std::path::{Path, PathBuf};
 
+use common::sweep::edit;
 use kernel::{Document, NodeId};
 use skp_export::{SkpSource, Target, WriteEnv, export, save};
 
@@ -109,7 +115,7 @@ fn main() {
             }
             if rich[..2].contains(&stem.as_str()) {
                 let (mut doc, src) = open(&bytes).unwrap();
-                edit(&mut doc);
+                note_skipped(&format!("ed-{stem}-{c}"), edit(&mut doc).note());
                 let saved = save(&doc, t, env, Some(&src)).unwrap();
                 write_case(&out, &format!("ed-{stem}-{c}"), &saved.export.bytes, &doc);
                 n += 1;
@@ -210,12 +216,19 @@ fn main() {
                 }
             })
             .collect();
-        edit(&mut doc);
+        note_skipped(&format!("ed-{stem}-{c}"), edit(&mut doc).note());
         let saved = save(&doc, t, env, Some(&src)).unwrap();
         write_case(&out, &format!("ed-{stem}-{c}"), &saved.export.bytes, &doc);
         n += 1;
     }
     println!("{n} cases in {}", out.display());
+}
+
+/// Says which edit steps a document refused, if any.
+fn note_skipped(case: &str, note: String) {
+    if !note.is_empty() {
+        println!("{case}:{note}");
+    }
 }
 
 fn load(p: &Path) -> Document {
@@ -342,57 +355,5 @@ trait Not {
 impl Not for bool {
     fn not(self) -> bool {
         !self
-    }
-}
-
-/// The edits a person makes: move a solid up, delete another, draw a new
-/// box, make a material translucent, hide a tag.
-fn edit(doc: &mut Document) {
-    use kernel::{Plane, Point3, Transform, Vec3};
-    let solids: Vec<kernel::ObjectId> = doc
-        .top_level_nodes()
-        .into_iter()
-        .filter_map(|n| match n {
-            NodeId::Object(o) if doc.object_name(o) != Some("Model") => Some(o),
-            _ => None,
-        })
-        .collect();
-    if let Some(&o) = solids.first() {
-        doc.transform_object(o, &Transform::translation(Vec3::new(0.0, 0.0, 0.5)))
-            .unwrap();
-    }
-    if let Some(&o) = solids.get(1) {
-        doc.delete_node(NodeId::Object(o)).unwrap();
-    }
-    let s =
-        doc.add_sketch(Plane::from_point_normal(Point3::ORIGIN, Vec3::new(0.0, 0.0, 1.0)).unwrap());
-    doc.begin_sketch_gesture(s).unwrap();
-    {
-        let sk = doc.sketch_mut(s).unwrap();
-        let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
-        let ring = [
-            p(-30.0, -30.0),
-            p(-29.0, -30.0),
-            p(-29.0, -29.0),
-            p(-30.0, -29.0),
-        ];
-        for k in 0..4 {
-            sk.add_segment(ring[k], ring[(k + 1) % 4]).unwrap();
-        }
-    }
-    doc.end_sketch_gesture(s).unwrap();
-    let region = doc.extrudable_regions(s).unwrap()[0];
-    doc.extrude_region(s, region, 1.0).unwrap();
-    let solid = doc
-        .materials()
-        .iter()
-        .find(|(_, m)| m.texture.is_none() && m.color.a == 255)
-        .map(|(id, _)| id);
-    if let Some(mid) = solid {
-        doc.set_material_alpha(mid, 128).unwrap();
-    }
-    let first_tag = doc.tag_meta().map(|(p, _)| p.to_vec()).next();
-    if let Some(path) = first_tag {
-        doc.set_tag_hidden(path, true);
     }
 }

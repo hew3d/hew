@@ -112,14 +112,71 @@ pub fn first_overlapping_holes(
 }
 
 /// Whether every vertex of ring `a` lies within `tol` of ring `b`'s
-/// boundary, and every vertex of `b` within `tol` of `a`'s: the two are
-/// one outline drawn twice, a hair apart.
-pub fn rings_trace_each_other(a: &[Point3], b: &[Point3], tol: f64) -> bool {
+/// boundary, and every vertex of `b` within `tol` of `a`'s. Two holes of
+/// one face that do are one hole drawn twice, whatever their side counts:
+/// they cover the same opening to within `tol`. An outer ring and its hole
+/// need more ([`rings_trace_each_other`]), since the face between them may
+/// be real.
+pub fn rings_lie_on_each_other(a: &[Point3], b: &[Point3], tol: f64) -> bool {
     let on = |p: Point3, ring: &[Point3]| {
         let n = ring.len();
         (0..n).any(|i| crate::geom2d::point_near_segment(p, ring[i], ring[(i + 1) % n], tol))
     };
     !a.is_empty() && !b.is_empty() && a.iter().all(|&p| on(p, b)) && b.iter().all(|&p| on(p, a))
+}
+
+/// Whether an imported face's hole ring `hole` leaves its outer ring
+/// `outer` (`normal` is the face's unit normal): the containment rule
+/// `validate` holds an imported Object's faces to
+/// ([`crate::TopologyError::HoleOutsideFace`]), with an imported Object's
+/// planarity tolerance ([`crate::tol::IMPORT_PLANE_DIST`]) as the graze.
+/// A face for which this is true cannot be built; an importer asks first.
+pub fn hole_leaves_imported_face(
+    outer: &[Point3],
+    hole: &[Point3],
+    normal: crate::math::Vec3,
+) -> bool {
+    let graze = crate::tol::IMPORT_PLANE_DIST.max(crate::tol::POINT_MERGE);
+    let index = crate::geom2d::RingIndex::new(outer, normal, graze);
+    let any_inside = hole.iter().any(|&p| index.inside(p) || index.on_ring(p));
+    !any_inside || index.hole_leaves(hole, graze, true)
+}
+
+/// Whether rings `a` and `b` are one outline drawn twice, a hair apart:
+/// they lie on each other within `tol` ([`rings_lie_on_each_other`]), and
+/// the two enclose the same area.
+///
+/// Vertices on each other's boundary alone are not enough: a ring that
+/// shares another's corners but turns back along one of its edges, or a
+/// frame narrower than `tol`, covers real area between the rings. The
+/// areas agree when they differ by no more than a strip
+/// [`crate::tol::MAKING`] wide along the longer ring (a difference below
+/// that is never a reason to tell two outlines apart), plus a relative
+/// allowance for rounding.
+pub fn rings_trace_each_other(a: &[Point3], b: &[Point3], tol: f64) -> bool {
+    if !rings_lie_on_each_other(a, b, tol) {
+        return false;
+    }
+    let (area_a, len_a) = ring_area_and_length(a);
+    let (area_b, len_b) = ring_area_and_length(b);
+    let band = len_a.max(len_b) * crate::tol::MAKING + 1e-9 * area_a.max(area_b);
+    (area_a - area_b).abs() <= band
+}
+
+/// The area a closed planar ring encloses (the length of its Newell
+/// vector over two, so either winding gives the same value) and its
+/// perimeter.
+fn ring_area_and_length(ring: &[Point3]) -> (f64, f64) {
+    let n = ring.len();
+    let o = ring[0];
+    let mut newell = crate::math::Vec3::new(0.0, 0.0, 0.0);
+    let mut length = 0.0;
+    for i in 0..n {
+        let (p, q) = (ring[i], ring[(i + 1) % n]);
+        newell = newell + (p - o).cross(q - o);
+        length += (q - p).length();
+    }
+    (newell.length() / 2.0, length)
 }
 
 /// Source claims about a mesh's edges and faces, applied by `ingest` to the
@@ -158,6 +215,14 @@ pub struct MeshExtra {
     /// ([`crate::Document::object_is_imported`]). A foreign import marks
     /// every Object whatever this says.
     pub imported: bool,
+    /// Whether the mesh is geometry Hew built and wrote itself, which
+    /// decides the bound its circle claims are held to: the validator's
+    /// own for Hew's, that less a margin for every other (see
+    /// `Object::adopt_import_claims`). `None` takes the import's
+    /// ([`ImportSceneExtra::native`]); an importer that knows its runs
+    /// apart says so per mesh (`skp-import`: a run a save back carried
+    /// from a foreign file is not Hew's, in a file Hew wrote).
+    pub native: Option<bool>,
 }
 
 /// A drawn, unextruded sketch carried by an import: one planar set of
@@ -478,6 +543,10 @@ pub struct ImportReport {
     /// How many of the created objects have open (non-watertight) shells —
     /// surfaces included ([`ImportReport::health`] tells them apart).
     pub leaky: usize,
+    /// Circle claims ([`MeshExtra::edge_curves`]) whose edge was built but
+    /// whose vertices do not lie on the claimed circle: each came in as a
+    /// plain edge. A claim whose edge was not built is not counted.
+    pub curve_claims_off_circle: usize,
     /// The created objects by what they are (`crate::health`): solids,
     /// surfaces, and the open ones that need attention, plus the seam
     /// families the importer's splits left. A definition member counts

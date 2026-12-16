@@ -50,6 +50,7 @@ import { listSeparator } from '../i18n/listSeparator'
 import { msg, plural, t as tCore } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { useBusyReason } from './busyReason'
+import { isDocumentHeld, pulseBusy } from '../api/busyState'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { entityLabel, resolveLabel, sharedLinkedLabel, linkedSetKind, makeLabelFor, nodeKindToNumber, nodeKey, nodeRefFromJs, buildTreeIndexMap, isDraftKind, type NodeRef } from './treeModel'
 import { pathAbove } from './selectionPath'
@@ -886,6 +887,11 @@ export function ObjectInfoPanel({ scene, docRev, selectedIds, onNameChanged, onG
     (row: HealthRow, distance: number, centered: boolean) => {
       // Busy: the dialog stays up and shows the reason (it is not closed silently).
       if (busy) return
+      // A pending open or import holds the document without the plugin store.
+      if (isDocumentHeld()) {
+        pulseBusy()
+        return
+      }
       setThickenOpen(false)
       try {
         const result = runBatch(scene, (n) => batchLabel('thicken', n), [thickenOp(row, distance, centered)])

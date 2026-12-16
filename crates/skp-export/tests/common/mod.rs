@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kernel::{AttrTarget, Document, EntityRef, NodeId, Object, Point3};
 
+pub mod strict;
+pub mod sweep;
+
 // ── Targets ───────────────────────────────────────────────────────────────
 
 /// Every container and every stream release whose layout carries all of
@@ -65,6 +68,8 @@ pub struct FaceD {
     outer: Vec<P>,
     holes: Vec<Vec<P>>,
     material: Option<String>,
+    /// The paint on the face's back: its own, else the front's.
+    back_material: Option<String>,
     /// Textured faces only: the UV of each outer corner (1e-4).
     uv: Vec<[i64; 2]>,
 }
@@ -123,6 +128,16 @@ impl Digester<'_> {
             [m.color.r, m.color.g, m.color.b, m.color.a],
             m.texture.is_some()
         ))
+    }
+
+    /// The paint a face shows on its back: its own, else the front's (a
+    /// face with no back paint shows what its front shows).
+    fn back_paint(
+        &self,
+        own: Option<kernel::MaterialId>,
+        front: Option<kernel::MaterialId>,
+    ) -> Option<kernel::MaterialId> {
+        own.or(front)
     }
 
     fn attrs(&self, e: EntityRef) -> String {
@@ -192,6 +207,7 @@ impl Digester<'_> {
                     outer: ring(f.outer_loop),
                     holes,
                     material: self.mat_name(effective),
+                    back_material: self.mat_name(self.back_paint(f.back_material, effective)),
                     uv,
                 }
             })
@@ -577,7 +593,11 @@ pub fn digest(doc: &Document) -> DocD {
                 s.camera.as_ref().map(cam),
                 set(&s.hidden_nodes),
                 set(&s.hidden_tags),
-                s.section.map(|o| o.map(|p| (qp(p.origin), p.active))),
+                s.section.map(|o| o.map(|p| (
+                    qp(p.origin),
+                    [q(p.normal.x), q(p.normal.y), q(p.normal.z)],
+                    p.active
+                ))),
                 s.display,
                 s.view_style
             )

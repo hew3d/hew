@@ -345,4 +345,20 @@ describe('ShopApp: unsupported file kind', () => {
     expect(LogStore.getEntries().map((e) => e.message)).toContain('[UnsupportedFileType] Hew cannot open this kind of file.')
     expect(mockScene.load).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['portrait', 390, 844],
+    ['landscape', 844, 390],
+  ])('wraps a failure toast inside the screen (%s)', async (_, width, height) => {
+    stubWindowSize(width, height)
+    const host = { openAny: vi.fn(async () => { throw new UnsupportedFileError('x.txt') }) }
+    vi.mocked(makeFileHost).mockReturnValue(host as never)
+    await renderAndLoad()
+    fireEvent.click(screen.getByRole('button', { name: /^open a model…$/i }))
+    const toast = await screen.findByText('Hew cannot open this kind of file.')
+    expect(toast.style.whiteSpace).toBe('normal')
+    expect(toast.style.overflowWrap).toBe('anywhere')
+    expect(toast.style.width).toBe('max-content')
+    expect(toast.style.boxSizing).toBe('border-box')
+  })
 })

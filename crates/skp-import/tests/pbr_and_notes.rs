@@ -91,7 +91,7 @@ fn the_open_report_counts_each_kind_it_keeps_but_cannot_show() {
     has("j-snap-two.skp", "2 snaps");
     has("proc-solid-union.skp", "procedure");
     has("f-layer-linestyle.skp", "layer line style");
-    has("f-layer-pagebehavior.skp", "layer page behaviour");
+    has("f-layer-pagebehavior.skp", "layer page behavior");
 }
 
 #[test]

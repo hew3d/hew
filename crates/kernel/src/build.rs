@@ -951,12 +951,22 @@ impl Object {
     /// same predicates the validator enforces — a claim the geometry
     /// contradicts is dropped (claims are metadata; dropping one is not
     /// geometry repair). Endpoints match vertices within the Object's
-    /// planarity tolerance. Returns how many claims did not hold.
-    pub(crate) fn adopt_import_claims(&mut self, extra: &crate::import::MeshExtra) -> usize {
+    /// planarity tolerance. `native` is true for an import of Hew's own
+    /// ([`crate::import::ImportSceneExtra::native`]), unless the mesh says
+    /// otherwise ([`crate::import::MeshExtra::native`]); a run that is not
+    /// Hew's has its circle claims enter only with a margin below the
+    /// bound. Returns how many claims did not hold.
+    pub(crate) fn adopt_import_claims(
+        &mut self,
+        extra: &crate::import::MeshExtra,
+        native: bool,
+    ) -> ClaimsHeld {
+        let mut held = ClaimsHeld::default();
         if extra.soft_edges.is_empty() && extra.edge_curves.is_empty() && extra.surfaces.is_empty()
         {
-            return 0;
+            return held;
         }
+        let native = extra.native.unwrap_or(native);
         let tol = self.planarity_tol;
         // Undirected edge by its two vertices.
         let mut by_pair: std::collections::BTreeMap<(VertexId, VertexId), EdgeId> =
@@ -1004,20 +1014,43 @@ impl Object {
             let (a, b) = (find(p)?, find(q)?);
             by_pair.get(&if a < b { (a, b) } else { (b, a) }).copied()
         };
-        let mut dropped = 0;
         for &pair in &extra.soft_edges {
             match edge_of(pair) {
                 // A soft edge is a seam between two faces.
                 Some(e) if self.edges[e].twin_half_edge.is_some() => self.edges[e].soft = true,
-                _ => dropped += 1,
+                _ => held.dropped += 1,
             }
         }
+        // A claim is tested on the vertices it will sit on, not on the
+        // source's own end points: matching may pair an end with a vertex
+        // up to `tol` away, and the validator and every later read test
+        // the vertex. A foreign run must also leave the validator's bound
+        // a margin of `POINT_MERGE`, so the rounding of a write and a
+        // read (a unit conversion moves the center by an ULP) cannot tip
+        // a claim adopted once out on the next open. A run Hew wrote held
+        // its claims to the validator's bound already.
+        let curve_tol = if native {
+            tol
+        } else {
+            tol - crate::tol::POINT_MERGE
+        };
         for &(pair, g) in &extra.edge_curves {
-            let on = |p: Point3| ((p - g.center).length() - g.radius).abs() <= tol;
-            let ok = g.radius > crate::tol::POINT_MERGE && on(pair[0]) && on(pair[1]);
-            match edge_of(pair).filter(|_| ok) {
-                Some(e) => self.edges[e].curve = Some(g),
-                None => dropped += 1,
+            let on = |v: VertexId| {
+                ((self.vertices[v].position - g.center).length() - g.radius).abs() <= curve_tol
+            };
+            let Some(e) = edge_of(pair) else {
+                held.dropped += 1;
+                continue;
+            };
+            let he = &self.half_edges[self.edges[e].half_edge];
+            if g.radius > crate::tol::POINT_MERGE
+                && on(he.origin)
+                && on(self.half_edges[he.next].origin)
+            {
+                self.edges[e].curve = Some(g);
+            } else {
+                held.dropped += 1;
+                held.curves_off_circle += 1;
             }
         }
         if !extra.surfaces.is_empty() {
@@ -1057,8 +1090,18 @@ impl Object {
                 }
             }
         }
-        dropped
+        held
     }
+}
+
+/// What [`Object::adopt_import_claims`] could not adopt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ClaimsHeld {
+    /// Claims that did not hold, of every kind.
+    pub dropped: usize,
+    /// Of those, circle claims whose edge exists but whose vertices are
+    /// not on the claimed circle.
+    pub curves_off_circle: usize,
 }
 
 #[cfg(test)]

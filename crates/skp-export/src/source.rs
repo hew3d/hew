@@ -54,6 +54,27 @@ pub struct SkpSource {
     pub root_drawing: bool,
     /// Material stable id -> the file material record it stands for.
     pub materials: BTreeMap<u64, MaterialSource>,
+    /// Free sketch stable id -> its tags when the file was opened or last
+    /// saved: the record the carry's layers yield by. An edge or face of
+    /// the file's drawing still where it was keeps the file's layer for it
+    /// only while every sketch that writes it has these tags still; a sketch
+    /// retagged in Hew (or one the record does not know) is written on its
+    /// own tag. `None` (an older blob) means the tags are unchanged.
+    pub sketch_tags: Option<BTreeMap<u64, Vec<Vec<String>>>>,
+}
+
+/// Every free sketch's tags, by stable id ([`SkpSource::sketch_tags`]).
+pub(crate) fn free_sketch_tags(doc: &Document) -> BTreeMap<u64, Vec<Vec<String>>> {
+    doc.sketch_ids()
+        .into_iter()
+        .filter(|&s| doc.sketch_owner_group(s).is_none())
+        .filter_map(|s| {
+            Some((
+                doc.sid_of(&EntityRef::Sketch(s))?,
+                doc.sketch_tags(s).to_vec(),
+            ))
+        })
+        .collect()
 }
 
 /// The file material record a document material stands for.
@@ -97,6 +118,14 @@ pub struct NodeSource {
     /// wherever the node has moved in the document since. Empty when not
     /// known (a node with no placement of its own, or an older blob).
     pub path: Vec<u32>,
+    /// Where in the file the node's placement sits: its list (the geometry
+    /// run holding it) and its position in that list, as the file this
+    /// source holds numbers them. A placement is addressed by these; its
+    /// pid is data it carries, which another placement may carry too.
+    /// `None` when not known (a node a save wrote, a node with no
+    /// placement, or an older blob): the placement is then the one that
+    /// carries the pid.
+    pub at: Option<(usize, usize)>,
 }
 
 /// The file path ([`NodeSource::path`]) of each node in `nodes` with a
@@ -200,10 +229,16 @@ impl SkpSource {
         provenance: &skp_import::Provenance,
         report: &kernel::ImportReport,
     ) -> SkpSource {
+        let gs = GroupSketches::of(doc);
         let mut origins: BTreeMap<u64, Vec<Origin>> = BTreeMap::new();
         for &(k, o) in &provenance.nodes {
             origins.entry(k).or_default().push(o);
         }
+        let sites: BTreeMap<u64, (usize, usize)> = provenance
+            .sites
+            .iter()
+            .map(|&(k, list, pos)| (k, (list, pos)))
+            .collect();
         let mut nodes = BTreeMap::new();
         let mut loose = 0;
         for (key, built) in &report.keys {
@@ -242,8 +277,9 @@ impl SkpSource {
                             }
                             _ => 0,
                         },
-                        node: node_hash(doc, node),
+                        node: node_hash(doc, &gs, node),
                         path: Vec::new(),
+                        at: sites.get(key).copied(),
                     },
                 );
             }
@@ -261,7 +297,7 @@ impl SkpSource {
                         name: name.clone(),
                         nth: Some(*nth),
                         slot: *slot,
-                        hash: def_hash(doc, *cid),
+                        hash: def_hash(doc, &gs, *cid),
                     },
                 );
             }
@@ -322,6 +358,14 @@ impl SkpSource {
                 ))
             })
             .collect();
+        // A file read in part, by a face it could not form, is no document's
+        // own at any level: nothing is bound to it, so a save back writes
+        // afresh ([`SkpSource::drops_file_content`]).
+        let (nodes, defs, loose) = if provenance.incomplete {
+            (BTreeMap::new(), BTreeMap::new(), 0)
+        } else {
+            (nodes, defs, loose)
+        };
         SkpSource {
             bytes,
             nodes,
@@ -334,6 +378,7 @@ impl SkpSource {
             loose_sketches,
             root_drawing,
             materials,
+            sketch_tags: Some(free_sketch_tags(doc)),
         }
     }
 
@@ -352,7 +397,8 @@ impl SkpSource {
                     b,
                     n.geometry.to_string(),
                     n.node.to_string(),
-                    n.path
+                    n.path,
+                    n.at
                 ])
             })
             .collect();
@@ -389,7 +435,7 @@ impl SkpSource {
             .iter()
             .map(|(sid, m)| serde_json::json!([sid, m.identity.to_string(), m.record]))
             .collect();
-        let json = serde_json::json!({
+        let mut json = serde_json::json!({
             "materials": materials,
             "nodes": nodes,
             "defs": defs,
@@ -400,8 +446,15 @@ impl SkpSource {
             "scenes": scenes,
             "loose_sketches": loose_sketches,
             "root_drawing": self.root_drawing,
-        })
-        .to_string();
+        });
+        // Optional: left out when unknown, as an older blob has it.
+        if let Some(tags) = &self.sketch_tags {
+            json["sketch_tags"] = tags
+                .iter()
+                .map(|(sid, paths)| serde_json::json!([sid, paths]))
+                .collect();
+        }
+        let json = json.to_string();
         let mut out = Vec::with_capacity(MAGIC.len() + 8 + json.len() + self.bytes.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&(json.len() as u64).to_le_bytes());
@@ -437,6 +490,15 @@ impl SkpSource {
                             .map(|x| u32::try_from(num(x)?).ok())
                             .collect::<Option<_>>()?,
                         None => Vec::new(),
+                    },
+                    // Absent (or null) in a blob written before placements
+                    // were addressed by site, or when not known.
+                    at: match n.get(7).and_then(|p| p.as_array()) {
+                        Some(p) => Some((
+                            usize::try_from(num(p.first()?)?).ok()?,
+                            usize::try_from(num(p.get(1)?)?).ok()?,
+                        )),
+                        None => None,
                     },
                 },
             );
@@ -562,6 +624,29 @@ impl SkpSource {
                 .get("root_drawing")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
+            // Absent from a blob written before the carry: tags unchanged.
+            sketch_tags: match v.get("sketch_tags") {
+                Some(serde_json::Value::Array(list)) => {
+                    let mut tags = BTreeMap::new();
+                    for t in list {
+                        let t = t.as_array()?;
+                        let paths = t
+                            .get(1)?
+                            .as_array()?
+                            .iter()
+                            .map(|p| {
+                                p.as_array()?
+                                    .iter()
+                                    .map(|s| Some(s.as_str()?.to_string()))
+                                    .collect::<Option<Vec<String>>>()
+                            })
+                            .collect::<Option<Vec<Vec<String>>>>()?;
+                        tags.insert(num(t.first()?)?, paths);
+                    }
+                    Some(tags)
+                }
+                _ => None,
+            },
         })
     }
 }
@@ -819,7 +904,7 @@ fn attrs_hash(doc: &Document, e: EntityRef, h: &mut Fnv) {
 /// A whole node: an Object's geometry, a group's members, an instance's
 /// definition and pose — with the node's name, tags, hidden state and
 /// attributes, and its members' all the way down.
-pub fn node_hash(doc: &Document, node: NodeId) -> u64 {
+pub fn node_hash(doc: &Document, gs: &GroupSketches, node: NodeId) -> u64 {
     let mut h = Fnv::new();
     for path in doc.node_tags(node) {
         h.str(&path.join("\u{1f}"));
@@ -837,15 +922,15 @@ pub fn node_hash(doc: &Document, node: NodeId) -> u64 {
                 .group_members(id)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|m| member_hash(doc, m))
+                .map(|m| member_hash(doc, gs, m))
                 .collect();
             members.sort_unstable();
             members.iter().for_each(|&m| h.u64(m));
             // The group's own drawing.
-            let mut sketches: Vec<u64> = doc
-                .group_member_sketches(id)
-                .into_iter()
-                .filter_map(|s| sketch_hash(doc, s))
+            let mut sketches: Vec<u64> = gs
+                .of_group(id)
+                .iter()
+                .filter_map(|&s| sketch_hash(doc, s))
                 .collect();
             sketches.sort_unstable();
             h.u64(u64::MAX);
@@ -854,7 +939,7 @@ pub fn node_hash(doc: &Document, node: NodeId) -> u64 {
         NodeId::Instance(id) => {
             h.str(doc.instance_name(id).unwrap_or(""));
             if let Some(d) = doc.instance_def(id) {
-                h.u64(def_hash(doc, d));
+                h.u64(def_hash(doc, gs, d));
             }
             if let Some(p) = doc.instance_pose(id) {
                 p.to_affine().iter().for_each(|&c| h.f(c));
@@ -869,6 +954,37 @@ pub fn node_hash(doc: &Document, node: NodeId) -> u64 {
     h.0
 }
 
+/// The live sketches each group holds, in id order, built once from the
+/// document: asking the document for one group's sketches walks every
+/// group's, so a save that asked for each group's would be quadratic in
+/// the groups.
+#[derive(Default)]
+pub struct GroupSketches(BTreeMap<kernel::GroupId, Vec<kernel::SketchId>>);
+
+impl GroupSketches {
+    pub fn of(doc: &Document) -> Self {
+        let mut by_group: BTreeMap<kernel::GroupId, Vec<kernel::SketchId>> = BTreeMap::new();
+        // The drawing at the root and the drawing inside definitions: a
+        // group in a component holds sketches the component owns.
+        let in_definitions = doc
+            .component_ids()
+            .into_iter()
+            .flat_map(|c| doc.def_member_sketches(c).unwrap_or_default());
+        for s in doc.sketch_ids().into_iter().chain(in_definitions) {
+            if let Some(g) = doc.sketch_owner_group(s) {
+                by_group.entry(g).or_default().push(s);
+            }
+        }
+        by_group.values_mut().for_each(|v| v.sort_unstable());
+        GroupSketches(by_group)
+    }
+
+    /// The live sketches `group` holds.
+    pub fn of_group(&self, group: kernel::GroupId) -> &[kernel::SketchId] {
+        self.0.get(&group).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// A member of a group or definition: the whole node, and its lock (its
 /// own, or its definition's for an instance). A member's placement is
 /// written by its container, so a group or definition whose member was
@@ -876,8 +992,8 @@ pub fn node_hash(doc: &Document, node: NodeId) -> u64 {
 /// the document's locks instead of keeping the file's (OW-1). The lock is
 /// mixed in only when set, so the hash of anything unlocked is what it
 /// always was.
-fn member_hash(doc: &Document, node: NodeId) -> u64 {
-    let h = node_hash(doc, node);
+fn member_hash(doc: &Document, gs: &GroupSketches, node: NodeId) -> u64 {
+    let h = node_hash(doc, gs, node);
     if doc.node_locked(node) {
         let mut l = Fnv::new();
         l.u64(h);
@@ -908,7 +1024,7 @@ pub fn annotation_hash(doc: &Document, id: AnnotationId) -> u64 {
 
 /// A definition: its name, attributes, members (each a whole node, with
 /// its lock) and drawn sketches.
-pub fn def_hash(doc: &Document, def: ComponentId) -> u64 {
+pub fn def_hash(doc: &Document, gs: &GroupSketches, def: ComponentId) -> u64 {
     let mut h = Fnv::new();
     h.str(doc.component_name(def).unwrap_or(""));
     attrs_hash(doc, EntityRef::Component(def), &mut h);
@@ -916,7 +1032,7 @@ pub fn def_hash(doc: &Document, def: ComponentId) -> u64 {
         .def_member_nodes(def)
         .unwrap_or_default()
         .into_iter()
-        .map(|m| member_hash(doc, m))
+        .map(|m| member_hash(doc, gs, m))
         .collect();
     members.sort_unstable();
     members.iter().for_each(|&m| h.u64(m));
@@ -1018,16 +1134,20 @@ mod tests {
         let blue = doc.add_material(Material::solid("Blue", Rgba8::rgb(0, 0, 200)));
         let node = NodeId::Instance(instance);
 
-        let plain = node_hash(&doc, node);
+        let plain = node_hash(&doc, &GroupSketches::of(&doc), node);
         doc.set_instance_material(instance, Some(red)).unwrap();
-        let painted_red = node_hash(&doc, node);
+        let painted_red = node_hash(&doc, &GroupSketches::of(&doc), node);
         assert_ne!(plain, painted_red, "painting a placement is a change");
         doc.set_instance_material(instance, Some(blue)).unwrap();
-        assert_ne!(painted_red, node_hash(&doc, node), "so is repainting it");
+        assert_ne!(
+            painted_red,
+            node_hash(&doc, &GroupSketches::of(&doc), node),
+            "so is repainting it"
+        );
         doc.set_instance_material(instance, None).unwrap();
         assert_eq!(
             plain,
-            node_hash(&doc, node),
+            node_hash(&doc, &GroupSketches::of(&doc), node),
             "clearing it restores the hash"
         );
     }
@@ -1054,6 +1174,7 @@ mod tests {
                 geometry: u64::MAX - 3,
                 node: 99,
                 path: vec![90000, 7, 42],
+                at: Some((3, 1)),
             },
         );
         nodes.insert(
@@ -1063,6 +1184,7 @@ mod tests {
                 geometry: 1,
                 node: 2,
                 path: Vec::new(),
+                at: None,
             },
         );
         let mut defs = BTreeMap::new();
@@ -1105,8 +1227,23 @@ mod tests {
                 },
             )]
             .into(),
+            sketch_tags: Some(
+                [
+                    (21u64, vec![vec!["Site".to_string()]]),
+                    (22, Vec::new()),
+                    (23, vec![vec!["A".into(), "B".into()], vec!["C".into()]]),
+                ]
+                .into(),
+            ),
         };
         let back = SkpSource::from_blob(&s.to_blob()).expect("reads");
+        assert_eq!(back.sketch_tags, s.sketch_tags);
+        let unknown = SkpSource {
+            sketch_tags: None,
+            ..s.clone()
+        };
+        let back_unknown = SkpSource::from_blob(&unknown.to_blob()).expect("reads");
+        assert_eq!(back_unknown.sketch_tags, None);
         assert_eq!(back.bytes, s.bytes);
         assert_eq!(back.nodes, s.nodes);
         assert_eq!(back.defs, s.defs);

@@ -56,11 +56,23 @@ fn carries_geometry(run: &GeometryRun) -> bool {
 
 /// The top-level instances' placements, as `Model::scene` picks them.
 fn top_level(model: &Model) -> impl Iterator<Item = &skpwright::Instance> {
-    model.instances.iter().filter(|i| {
-        !model
-            .geometry
-            .iter()
-            .any(|r| r.start <= i.offset && i.offset < r.end)
+    // The runs by start, with the furthest end reached up to each: an
+    // offset is inside some run when the last run starting at or before
+    // it reaches past it. One lookup per instance rather than a scan of
+    // every run.
+    let mut spans: Vec<(usize, usize)> = model.geometry.iter().map(|r| (r.start, r.end)).collect();
+    spans.sort_unstable();
+    let mut reach = 0;
+    let spans: Vec<(usize, usize)> = spans
+        .into_iter()
+        .map(|(start, end)| {
+            reach = reach.max(end);
+            (start, reach)
+        })
+        .collect();
+    model.instances.iter().filter(move |i| {
+        let at = spans.partition_point(|&(start, _)| start <= i.offset);
+        !(at > 0 && i.offset < spans[at - 1].1)
     })
 }
 

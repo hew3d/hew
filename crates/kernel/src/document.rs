@@ -7748,6 +7748,7 @@ impl Document {
             top_roots: Vec::new(),
             watertight_count: 0,
             leaky_count: 0,
+            curve_claims_off_circle: 0,
             skipped: Vec::new(),
             keys: BTreeMap::new(),
             was_empty,
@@ -7777,6 +7778,10 @@ impl Document {
                 mat_ids.get(dense as usize).copied()
             }
         };
+        let mut claims = IngestClaims {
+            native: job.extra.native,
+            off_circle: 0,
+        };
         let mut built = 0usize;
         while built < items && job.next_def < job.build_order.len() {
             let di = job.build_order[job.next_def];
@@ -7799,6 +7804,7 @@ impl Document {
                     &mut job.skipped,
                     &dense_to_mat,
                     &mut job.keys,
+                    &mut claims,
                 ) {
                     def_members.push(nid);
                 }
@@ -7831,12 +7837,14 @@ impl Document {
                 &mut job.skipped,
                 &dense_to_mat,
                 &mut job.keys,
+                &mut claims,
             ) {
                 job.top_roots.push(nid);
             }
             built += 1;
         }
         job.mat_ids = mat_ids;
+        job.curve_claims_off_circle += claims.off_circle;
         job.progress()
     }
 
@@ -7855,6 +7863,7 @@ impl Document {
             top_roots,
             watertight_count,
             leaky_count,
+            curve_claims_off_circle,
             mut skipped,
             keys,
             was_empty,
@@ -8285,6 +8294,7 @@ impl Document {
             lines_added,
             watertight: watertight_count,
             leaky: leaky_count,
+            curve_claims_off_circle,
             health,
             skipped,
             textures_missing,
@@ -24806,7 +24816,9 @@ impl Document {
 
         // Clone each member and bake the pose into the copy as an independent
         // world object in the instance's container. `pose` is invertible (a mirror bakes
-        // with every face turned over), so `apply_transform` cannot fail. The clone
+        // with every face turned over), but `apply_transform` can still return
+        // `TransformError::Singular` for a placement scaled very small; that error is
+        // propagated as `DocumentError::Transform`. The clone
         // keeps the member's own tags (preserved on the member since before
         // it was folded in); for a single-member definition its name is the
         // identity the UI displays for the instance — instance name, else the
@@ -24884,8 +24896,10 @@ impl Document {
 
         // Copy each live def-owned sketch into an independent WORLD sketch,
         // baking the same pose (guaranteed a similarity by the guard above,
-        // and invertible by the checks above, so this cannot
-        // fail; a reflecting pose mirrors the sketch with its normal kept). NOT registered in `def_sketches` — it is genuinely
+        // and invertible by the checks above). `apply_transform` can still
+        // return `TransformError::Singular` for a pose scaled very small, which
+        // is propagated as `DocumentError::Transform`. A reflecting pose mirrors
+        // the sketch with its normal kept. NOT registered in `def_sketches` — it is genuinely
         // world-owned from here, exactly like a baked member is genuinely
         // world-owned; the definition's own sketch is left exactly as it
         // was for any sibling instance.
@@ -36003,6 +36017,9 @@ pub struct IngestJob {
     top_roots: Vec<NodeId>,
     watertight_count: usize,
     leaky_count: usize,
+    /// Circle claims whose edge was built but does not lie on the circle
+    /// ([`ImportReport::curve_claims_off_circle`]).
+    curve_claims_off_circle: usize,
     skipped: Vec<SkippedMesh>,
     keys: BTreeMap<u64, Vec<NodeId>>,
     was_empty: bool,
@@ -36211,6 +36228,14 @@ fn ingest_build_sketch(recipe: &crate::import::ImportSketch) -> Result<Sketch, S
     Ok(sketch)
 }
 
+/// What an ingest's builds need to know and tell about importer claims:
+/// whether the import is Hew's own ([`crate::import::ImportSceneExtra::native`]),
+/// and how many circle claims were found off their circle.
+struct IngestClaims {
+    native: bool,
+    off_circle: usize,
+}
+
 /// Build one `MeshRecipe` into an `Object`, insert it, and tally stats.
 /// Returns the `ObjectId` on success, or `None` + pushes `SkippedMesh` on
 /// `TopologyError` (no silent repair — DEVELOPMENT.md rule 4).
@@ -36224,6 +36249,7 @@ fn ingest_build_mesh(
     leaky_count: &mut usize,
     skipped: &mut Vec<crate::import::SkippedMesh>,
     dense_to_mat: &dyn Fn(u32) -> Option<MaterialId>,
+    claims: &mut IngestClaims,
 ) -> Option<ObjectId> {
     let face_mats: Vec<crate::material::FaceMaterial> = recipe
         .face_materials
@@ -36254,7 +36280,8 @@ fn ingest_build_mesh(
                     .collect();
                 obj.set_built_back_materials(&backs);
             }
-            obj.adopt_import_claims(&recipe.extra);
+            let held = obj.adopt_import_claims(&recipe.extra, claims.native);
+            claims.off_circle += held.curves_off_circle;
             match obj.watertight() {
                 WatertightState::Watertight => *watertight_count += 1,
                 WatertightState::Open => *leaky_count += 1,
@@ -36302,6 +36329,7 @@ fn ingest_build_node(
     skipped: &mut Vec<crate::import::SkippedMesh>,
     dense_to_mat: &dyn Fn(u32) -> Option<MaterialId>,
     keys: &mut BTreeMap<u64, Vec<NodeId>>,
+    claims: &mut IngestClaims,
 ) -> Option<NodeId> {
     match node {
         crate::import::ImportNode::Mesh(recipe) => {
@@ -36320,6 +36348,7 @@ fn ingest_build_node(
                 leaky_count,
                 skipped,
                 dense_to_mat,
+                claims,
             )?;
             if let Some(k) = key {
                 keys.entry(k).or_default().push(NodeId::Object(oid));
@@ -36400,6 +36429,7 @@ fn ingest_build_node(
                     skipped,
                     dense_to_mat,
                     keys,
+                    claims,
                 ) {
                     members.push(nid);
                 }
