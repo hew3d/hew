@@ -6925,6 +6925,10 @@ msgstr ""
 msgid "more room"
 msgstr "مساحة أكبر"
 
+#: src/settings/ViewPane.tsx
+msgid "Mouse navigation"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "mouselook"
 msgstr "نظر بالفأرة"
@@ -8156,6 +8160,10 @@ msgstr "تحريك العرض"
 msgctxt "tool"
 msgid "Pan"
 msgstr "تحريك العرض"
+
+#: src/settings/ViewPane.tsx
+msgid "Pan with the right mouse button"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "panels"
@@ -9394,6 +9402,10 @@ msgstr "يمين"
 msgctxt "view"
 msgid "Right"
 msgstr "يمين"
+
+#: src/settings/ViewPane.tsx
+msgid "Right-drag pans instead of flying. Use Camera › Fly to enter flight mode."
+msgstr ""
 
 #: src/i18n/nativeMenu.ts
 msgid "Rotate"

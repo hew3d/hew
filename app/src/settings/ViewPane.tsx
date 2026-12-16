@@ -22,6 +22,9 @@ import {
   getSmoothCamera,
   setSmoothCamera,
   subscribeSmoothCamera,
+  getRightButtonPan,
+  setRightButtonPan,
+  subscribeRightButtonPan,
   getShowToolHints,
   setShowToolHints,
   subscribeShowToolHints,
@@ -65,6 +68,7 @@ export function ViewPane() {
   const { t, i18n } = useLingui()
   const stop = useViewSetting(getZoomWheelStop, subscribeZoomWheelStop)
   const smooth = useViewSetting(getSmoothCamera, subscribeSmoothCamera)
+  const rightPan = useViewSetting(getRightButtonPan, subscribeRightButtonPan)
   const hints = useViewSetting(getShowToolHints, subscribeShowToolHints)
   const pointer = useViewSetting(getShowToolPointer, subscribeShowToolPointer)
   const position = useViewSetting(getMeasurementsPosition, subscribeMeasurementsPosition)
@@ -104,6 +108,14 @@ export function ViewPane() {
           jumps straight there and stops the moment you let go.
         </Trans>
       </SettingsNote>
+
+      <SettingsRow label={t`Mouse navigation`} alignTop>
+        <label style={choiceLabelStyle}>
+          <input type="checkbox" checked={rightPan} onChange={(e) => setRightButtonPan(e.target.checked)} />
+          <span><Trans>Pan with the right mouse button</Trans></span>
+        </label>
+      </SettingsRow>
+      <SettingsNote><Trans>Right-drag pans instead of flying. Use Camera › Fly to enter flight mode.</Trans></SettingsNote>
 
       <SettingsSeparator />
 

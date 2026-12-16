@@ -24,7 +24,8 @@ declare global {
 
 type Vec3 = [number, number, number]
 
-async function setup(page: Page): Promise<void> {
+async function setup(page: Page, rightPan = false): Promise<void> {
+  await page.addInitScript((pan) => localStorage.setItem('hew.settings.rightButtonPan', String(pan)), rightPan)
   await page.goto('/')
   await page.waitForFunction(() => window.__hew_test?.isReady() === true, null, {
     timeout: 15_000,
@@ -36,8 +37,8 @@ async function setup(page: Page): Promise<void> {
  * the lock by itself, but on Linux it grants it, and then Playwright's moves
  * arrive as absolute jumps with a jump back between them, not a real mouse's
  * deltas. The locked path has its own tests below, on a stubbed lock. */
-async function setupUnlocked(page: Page): Promise<void> {
-  await setup(page)
+async function setupUnlocked(page: Page, rightPan = false): Promise<void> {
+  await setup(page, rightPan)
   await stubPointerLock(page, { denyAll: true })
 }
 
@@ -338,6 +339,22 @@ test.describe('Fly ▸ hold the right mouse button (docs/design/fly-navigation.m
 })
 
 test.describe('Fly ▸ latched from Camera ▸ Fly, for trackpads (docs/design/fly-navigation.md §10)', () => {
+  test('Camera ▸ Fly remains available with right-button pan enabled', async ({ page }) => {
+    await setupUnlocked(page, true)
+    await poseLookingAlongX(page)
+    const before = await readCameraState(page)
+    await page.getByRole('button', { name: 'Camera' }).click()
+    await page.getByText('Fly', { exact: true }).click()
+    await expect(flyHint(page)).toBeVisible()
+    await page.keyboard.down('w')
+    await page.waitForTimeout(1000)
+    await page.keyboard.up('w')
+    const after = await readCameraState(page)
+    expect(Math.hypot(...sub(after.eye, before.eye))).toBeGreaterThan(0.15)
+    await page.keyboard.press('Escape')
+    await expect(flyHint(page)).toHaveCount(0)
+  })
+
   test('Camera ▸ Fly latches flight on: keys move, scrolling looks, pinching sets speed, Esc exits', async ({ page }) => {
     await setup(page)
     await poseLookingAlongX(page)
