@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { CameraParams } from './helpers/projectWorldToScreen'
+import { menus } from './helpers/offset'
 import { aim, clickAt, moveTo, shot } from './helpers/shapes'
 import { offeredTools, requiresPreview } from './helpers/preview'
 
@@ -26,7 +27,7 @@ const CAMERA: CameraParams = {
   far: 1000,
 }
 
-const menuBar = (page: Page) => page.getByTestId('menu-bar')
+const menuBar = menus
 const dock = (page: Page) => page.getByTestId('contextual-dock')
 const dockLabels = (page: Page) =>
   dock(page).getByRole('button').evaluateAll((els) => els.map((e) => e.getAttribute('title')))
@@ -125,6 +126,18 @@ test('Object > Smooth does nothing with nothing selected', async ({ page }) => {
   await menuBar(page).getByText(/^✓?3$/).click()
   await page.waitForTimeout(200)
   expect(await page.evaluate((id) => window.__hew_test!.getSmoothLevel(id), id)).toBe(2)
+})
+
+test('a submenu of a Tools menu that has to scroll still opens and takes a click', async ({ page }) => {
+  requiresPreview('deform')
+  await page.setViewportSize({ width: 1280, height: 600 })
+  await aim(page, CAMERA)
+  await openMenu(page, /^tools$/i)
+  await menuBar(page).getByText('Deform', { exact: true }).hover()
+  // A short window: the flyout is drawn outside the scrolling panel.
+  await expect(page.locator('body > [data-menu-flyout]')).toBeVisible()
+  await menuBar(page).getByText('Bend to Path', { exact: true }).click()
+  await expect(page.getByText('Click a solid to bend to path.')).toBeVisible()
 })
 
 for (const [width, height] of [[1024, 700], [1280, 720], [1600, 1000]]) {

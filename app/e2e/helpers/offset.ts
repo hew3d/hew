@@ -50,10 +50,16 @@ const TOOLS_SUBMENUS: Record<string, readonly string[]> = {
   Deform: ['Twist', 'Bend', 'Taper', 'Bend to Path'],
 }
 
+/** The menu bar together with any submenu flyout drawn outside it: when a
+ *  menu panel has to scroll, its flyouts are attached to the document body
+ *  (MenuBar.tsx SubMenu). Whether it scrolls depends on the window's height and
+ *  the platform's font, so rows are never looked up in the bar alone. */
+export const menus = (page: Page) => page.locator('[data-testid="menu-bar"], body > [data-menu-flyout]')
+
 /** Tools with no rail slot live in the MenuBar's Tools dropdown (the Shape and
  *  Deform families inside their submenus, opened by hovering the row). */
 export async function activateFromToolsMenu(page: Page, label: string): Promise<void> {
-  const menuBar = page.getByTestId('menu-bar')
+  const menuBar = menus(page)
   await menuBar.getByRole('button', { name: /^tools$/i }).click()
   const submenu = Object.keys(TOOLS_SUBMENUS).find((name) => TOOLS_SUBMENUS[name].includes(label))
   if (submenu !== undefined) await menuBar.getByText(submenu, { exact: true }).hover()
