@@ -1023,8 +1023,11 @@ mod tests {
         std::fs::write(&ca_path, ca_pem).unwrap();
         let certs = vec![leaf];
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = Arc::new(
-            rustls::ServerConfig::builder()
+            rustls::ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
                 .with_no_client_auth()
                 .with_single_cert(certs, key)
                 .unwrap(),

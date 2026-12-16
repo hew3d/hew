@@ -201,6 +201,19 @@
       groupName: 'playwright',
     },
 
+    // crates/release-gate is its own workspace, and one of its path
+    // dependencies is the previous release's kernel, which
+    // scripts/release-gate.sh extracts into target/. Renovate never has that
+    // directory, so any update that touches this crate's lockfile fails and
+    // holds back the branch it is in. A person refreshes it: run the script
+    // with --extract, then `cargo update` in that crate. Its toolchain pin is
+    // a different manager and still moves with the root one.
+    {
+      matchManagers: ['cargo'],
+      matchFileNames: ['crates/release-gate/**'],
+      enabled: false,
+    },
+
     // ---- automerge exclusions (later rules win) ----
     //
     // What is left is the honest limit of what this automation can promise:
@@ -330,6 +343,23 @@
     {
       matchPackageNames: ['opentype.js'],
       allowedVersions: '<2',
+    },
+    // eslint-plugin-lingui 0.17.0 declares the peer `typescript ^5 || ^6` and
+    // fails to load under typescript 7, which the app is on, so oxlint cannot
+    // run at all. Delete this rule when a release accepts 7.
+    {
+      matchPackageNames: ['eslint-plugin-lingui'],
+      allowedVersions: '<0.17',
+    },
+    // jsdom stays on 31.0. 31.1.0 schedules animation frames with a one-shot
+    // global setTimeout; if a frame is requested while a test has setTimeout
+    // faked and the test then restores real timers, that timeout is lost and
+    // no frame fires again in the file, so App.test.tsx hangs from that point.
+    // The manifest carries a tilde range for lock file maintenance. Delete
+    // this rule and widen the range once a jsdom release survives that.
+    {
+      matchPackageNames: ['jsdom'],
+      allowedVersions: '<31.1',
     },
     // pnpm stays on 11. pnpm 12 installs and passes every local gate, but two
     // places that no pull-request check reaches are unproven. The Windows

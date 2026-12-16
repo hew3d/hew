@@ -38,11 +38,20 @@ mod tests {
     #[test]
     fn the_stamp_wins_and_empty_or_missing_falls_back() {
         let derived = Some("1.6.0-dev.1.gaaaaaaaa");
-        assert_eq!(version_from(Some("1.5.0-pre.x"), derived, "1.3.1"), "1.5.0-pre.x");
+        assert_eq!(
+            version_from(Some("1.5.0-pre.x"), derived, "1.3.1"),
+            "1.5.0-pre.x"
+        );
         assert_eq!(version_from(Some(""), None, "1.3.1"), "1.3.1");
         assert_eq!(version_from(None, None, "1.3.1"), "1.3.1");
-        assert_eq!(version_from(None, derived, "1.3.1"), "1.6.0-dev.1.gaaaaaaaa");
-        assert_eq!(version_from(Some(""), derived, "1.3.1"), "1.6.0-dev.1.gaaaaaaaa");
+        assert_eq!(
+            version_from(None, derived, "1.3.1"),
+            "1.6.0-dev.1.gaaaaaaaa"
+        );
+        assert_eq!(
+            version_from(Some(""), derived, "1.3.1"),
+            "1.6.0-dev.1.gaaaaaaaa"
+        );
         assert_eq!(version_from(None, Some(""), "1.3.1"), "1.3.1");
     }
 }
