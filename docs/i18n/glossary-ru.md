@@ -30,16 +30,16 @@ departs from SketchUp on purpose are listed under
 | Select | Выбрать |
 | Line | Линия |
 | Rectangle | Прямоугольник |
-| Circle | Круг |
+| Circle | Окружность (инструмент) / Круг (фигура) |
 | Polygon | Многоугольник |
 | Arc | Дуга |
 | Arc completion: Pie / Segment | Сектор / Сегмент |
 | Push/Pull | Выдавить |
-| Follow Me | Следуй за мной |
+| Follow Me (Sweep) | Ведение |
 | Offset | Смещение |
 | Move | Переместить |
-| Rotate | Вращение |
-| Scale | Масштабирование |
+| Rotate | Повернуть |
+| Scale | Масштаб (инструмент); «масштабирование» — процесс в подсказках и ошибках |
 | Flip | Отразить |
 | Eraser | Ластик |
 | Paint / Paint Bucket | Заливка |
@@ -48,6 +48,18 @@ departs from SketchUp on purpose are listed under
 | Pan | Сдвиг вида |
 | Zoom | Масштаб вида |
 | Isometric (Iso) | Изометрия |
+| Loft | По сечениям |
+| Skin | Обтяжка |
+| Shell | Оболочка |
+| Explode | Разъединить |
+
+## Other UI terms
+
+| English | Russian |
+| --- | --- |
+| Shop Mode | Режим мастерской |
+| Model Health | Состояние модели |
+| Easting / Northing (grid coordinates) | Восток / Север |
 
 ## Model vocabulary
 
@@ -68,7 +80,7 @@ departs from SketchUp on purpose are listed under
 | Boolean | булева операция |
 | Library | библиотека |
 | Library item | элемент библиотеки |
-| Items (library contents) | Проекты |
+| Items (library contents) | Элементы |
 
 ## Deliberate departures from SketchUp
 
@@ -78,13 +90,26 @@ Russian edition, and why.
 - **Solid → «тело».** SketchUp's Russian UI leans on «объект»; Hew's data model
   treats a solid as a first-class object, and «тело» is the word the
   solids-first documentation uses. «Объект» stays for the generic sense.
-- **Items → «Проекты».** In the library the English catalog means saved
-  documents rather than list rows; «элементы» read as UI rows and hid that.
+- **Items → «Элементы».** Everything in the Library is an «элемент» (элемент
+  библиотеки): saved objects, components, materials and templates. «Проект» stays
+  for the scene document itself, and things placed in the model are «деталь»,
+  «группа» or «компонент».
 - **Mend → «Исправление».** The tool closes small gaps in a solid. The
   English name is a verb; the Russian tool name is a noun, like the other tools.
 - **Loft → «По сечениям».** The Russian CAD tradition for a solid through
   several profiles is «по сечениям»; SketchUp's «Loft» has no established
   Russian tool name.
+- **Follow Me / Sweep → «Ведение».** SketchUp's Russian edition calls the tool
+  «Следуй за мной»; the one-word «Ведение» fits buttons and matches the English
+  catalog's "sweep" wording.
+- **Explode → «Разъединить».** The command breaks a group or component into its
+  separate parts; «Разъединить» says what happens without the destructive
+  metaphor of «Взорвать».
+- **Skin → «Обтяжка», Shell → «Оболочка».** The two commands do different
+  things: Shell hollows a solid, Skin builds a solid through several shapes
+  (the same as Loft). One Russian word for both hid the difference.
+- **Shop Mode → «Режим мастерской».** It is the workshop (tablet) mode, not a
+  store.
 - **Third-party extension names are translated when they carry meaning:**
   `roundcorner` → «Скругление углов», `roundover` → «Скругление кромки»,
   `shape bender` → «Изгиб по кривой». Names that are brands or acronyms
