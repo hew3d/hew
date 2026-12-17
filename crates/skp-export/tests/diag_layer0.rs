@@ -132,7 +132,7 @@ fn an_entity_on_a_slot_linked_to_layer_zero_opens_untagged() {
 #[test]
 fn a_tag_named_layer0_in_hew_keeps_its_path_through_export() {
     let doc = doc_with_tagged_box("Layer0");
-    let saved = save(&doc, Target::Skp2026, env(), None).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), None).unwrap();
     let out = skp_import::import(&saved.export.bytes).unwrap();
     let mut again = Document::new();
     again.ingest(out.scene, out.textures_missing).unwrap();

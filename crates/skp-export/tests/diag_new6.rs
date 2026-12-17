@@ -48,7 +48,10 @@ fn cube(doc: &mut Document, x: f64, name: &str) -> NodeId {
 
 #[test]
 fn a_dimension_and_text_in_a_deleted_components_definition_are_still_saved() {
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let mut d = Document::new();
         let a = cube(&mut d, 0.0, "A");
         cube(&mut d, 4.0, "B");
@@ -88,9 +91,11 @@ fn a_dimension_and_text_in_a_deleted_components_definition_are_still_saved() {
             ..Default::default()
         }];
         let bytes = match target {
-            Target::Stream(r) => skpwright::StreamDocument::from_model_with(&m, r, env())
-                .unwrap()
-                .write(),
+            Target::Release(r) if r.container() == skpwright::Container::Stream => {
+                skpwright::StreamDocument::from_model_with(&m, r, env())
+                    .unwrap()
+                    .write()
+            }
             _ => skpwright::Document::from_model_with(&m, env())
                 .unwrap()
                 .write()

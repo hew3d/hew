@@ -1998,8 +1998,8 @@ msgid "Automatically download and install updates in the future"
 msgstr "Automatically download and install updates in the future"
 
 #: src/io/docFormat.ts
-msgid "Avoid features older SketchUp versions cannot open"
-msgstr "Avoid features older SketchUp versions cannot open"
+#~ msgid "Avoid features older SketchUp versions cannot open"
+#~ msgstr "Avoid features older SketchUp versions cannot open"
 
 #: src/palette/registry.ts
 msgid "axes"
@@ -7845,16 +7845,16 @@ msgid "OK"
 msgstr "OK"
 
 #: src/panels/SaveFormatDialog.tsx
-msgid "Older SketchUp version"
-msgstr "Older SketchUp version"
+#~ msgid "Older SketchUp version"
+#~ msgstr "Older SketchUp version"
 
 #: src/io/docFormat.ts
-msgid "Older SketchUp versions"
-msgstr "Older SketchUp versions"
+#~ msgid "Older SketchUp versions"
+#~ msgstr "Older SketchUp versions"
 
 #: src/io/docFormat.ts
-msgid "Older SketchUp versions (.skp)"
-msgstr "Older SketchUp versions (.skp)"
+#~ msgid "Older SketchUp versions (.skp)"
+#~ msgstr "Older SketchUp versions (.skp)"
 
 #: src/settings/FluentSettingsPage.tsx
 msgid "On"
@@ -8211,12 +8211,12 @@ msgid "Openings tangled together"
 msgstr "Openings tangled together"
 
 #: src/io/savePanel.ts
-msgid "opens in SketchUp {release} and later"
-msgstr "opens in SketchUp {release} and later"
+#~ msgid "opens in SketchUp {release} and later"
+#~ msgstr "opens in SketchUp {release} and later"
 
 #: src/io/docFormat.ts
-msgid "Opens in SketchUp {release} and later."
-msgstr "Opens in SketchUp {release} and later."
+#~ msgid "Opens in SketchUp {release} and later."
+#~ msgstr "Opens in SketchUp {release} and later."
 
 #: src/io/savePanel.ts
 #~ msgid "opens in SketchUp 2018 and later"
@@ -8249,6 +8249,10 @@ msgstr "Opens in SketchUp {release} and later."
 #: src/io/docFormat.ts
 #~ msgid "Opens in SketchUp Make 2017 and later."
 #~ msgstr "Opens in SketchUp Make 2017 and later."
+
+#: src/io/docFormat.ts
+msgid "Opens in the SketchUp version you pick and later."
+msgstr "Opens in the SketchUp version you pick and later."
 
 #: src/shop/ScanSheet.tsx
 msgid "Or scan the QR with your camera app instead."
@@ -9227,8 +9231,8 @@ msgid "Rejoined as one solid."
 msgstr "Rejoined as one solid."
 
 #: src/io/savePanel.ts
-msgid "Release"
-msgstr "Release"
+#~ msgid "Release"
+#~ msgstr "Release"
 
 #: src/viewport/ViewDie.tsx
 msgid "Release blue plane  ↑"
@@ -10717,19 +10721,21 @@ msgstr "Sketches can't be part of a group or component. Select only objects, gro
 
 #: src/io/docFormat.ts
 #: src/io/savePanel.ts
-#~ msgid "SketchUp (.skp)"
-#~ msgstr "SketchUp (.skp)"
+msgid "SketchUp (.skp)"
+msgstr "SketchUp (.skp)"
 
 #: src/io/docFormat.ts
 #: src/io/savePanel.ts
-msgid "SketchUp {release} (.skp)"
-msgstr "SketchUp {release} (.skp)"
+#~ msgid "SketchUp {release} (.skp)"
+#~ msgstr "SketchUp {release} (.skp)"
 
 #: src/io/docFormat.ts
 msgid "SketchUp {release} model"
 msgstr "SketchUp {release} model"
 
 #: src/io/savePanel.ts
+#: src/panels/ExportDialog.tsx
+#: src/panels/SaveFormatDialog.tsx
 msgid "SketchUp {year}"
 msgstr "SketchUp {year}"
 
@@ -10771,8 +10777,8 @@ msgstr "SketchUp {year}"
 
 #: src/io/docFormat.ts
 #: src/io/savePanel.ts
-msgid "SketchUp 2021 and later (.skp)"
-msgstr "SketchUp 2021 and later (.skp)"
+#~ msgid "SketchUp 2021 and later (.skp)"
+#~ msgstr "SketchUp 2021 and later (.skp)"
 
 #: src/health/healthCopy.ts
 msgid "SketchUp drew each of these as one shape with a wall inside it, and they arrived as separate pieces. Hew can close the pieces where they meet and remove the wall between them. Openings the shape was drawn with stay open."
@@ -10794,6 +10800,10 @@ msgstr "SketchUp Model"
 #: src/log/reportImports.ts
 msgid "SketchUp model (.skp)"
 msgstr "SketchUp model (.skp)"
+
+#: src/panels/SaveFormatDialog.tsx
+msgid "SketchUp version"
+msgstr "SketchUp version"
 
 #: src/palette/curveEntries.ts
 msgid "skin"
@@ -11688,8 +11698,8 @@ msgid "The copies are already placed. Click to start again."
 msgstr "The copies are already placed. Click to start again."
 
 #: src/io/docFormat.ts
-msgid "The current SketchUp file format."
-msgstr "The current SketchUp file format."
+#~ msgid "The current SketchUp file format."
+#~ msgstr "The current SketchUp file format."
 
 #: src/kernelErrors.ts
 msgid "The cut lines up exactly with an existing face or edge, so it wouldn't create two pieces. Move the cut slightly."
@@ -13521,6 +13531,12 @@ msgstr "Using a smaller copy of the picture (it was over 64 megapixels)."
 #: src/viewport/MeasurementBox.tsx
 msgid "Value"
 msgstr "Value"
+
+#: src/io/savePanel.ts
+#: src/panels/ExportDialog.tsx
+#: src/panels/SaveFormatDialog.tsx
+msgid "Version"
+msgstr "Version"
 
 #: src/palette/registry.ts
 msgid "vertex"

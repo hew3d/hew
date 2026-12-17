@@ -50,8 +50,11 @@ fn main() {
         seed: 11,
     };
     let both = [
-        (Target::Stream(skpwright::Release::R2017), "17"),
-        (Target::Skp2026, "26"),
+        (
+            Target::Release(skpwright::Release::R2017),
+            label(Target::Release(skpwright::Release::R2017)),
+        ),
+        (Target::ByContent, label(Target::ByContent)),
     ];
     let mut n = 0;
 
@@ -64,7 +67,7 @@ fn main() {
         ("hew-native-ann", &annotated),
         ("hew-zoo", &zoo),
     ] {
-        for (t, c) in both {
+        for (t, c) in both.clone() {
             let bytes = export(doc, t, env).unwrap().bytes;
             write_case(&out, &format!("{name}-{c}"), &bytes, doc);
             n += 1;
@@ -74,7 +77,7 @@ fn main() {
     // The zoo written in each of Hew's display units.
     for name in ["m", "cm", "mm", "arch", "frac_in", "dec_in"] {
         let units = skp_export::DisplayUnits::from_name(name);
-        for (t, c) in both {
+        for (t, c) in both.clone() {
             let bytes = skp_export::export_in(&zoo, t, env, units).unwrap().bytes;
             write_case(&out, &format!("un-{name}-{c}"), &bytes, &zoo);
             n += 1;
@@ -106,8 +109,8 @@ fn main() {
             let saved = save(&doc, t, env, Some(&src)).unwrap();
             write_case(&out, &format!("fx-{stem}-{c}"), &saved.export.bytes, &doc);
             n += 1;
-            if c == "17" && rich.contains(&stem.as_str()) {
-                for (t, c) in both {
+            if c == "SketchUp-2017" && rich.contains(&stem.as_str()) {
+                for (t, c) in both.clone() {
                     let bytes = export(&doc, t, env).unwrap().bytes;
                     write_case(&out, &format!("ex-{stem}-{c}"), &bytes, &doc);
                     n += 1;
@@ -149,7 +152,7 @@ fn main() {
     }
 
     // A component definition holding a guide point, saved three times.
-    for (t, c) in both {
+    for (t, c) in both.clone() {
         let mut model = skp_export::author(&zoo).model;
         let tree = model.scene();
         let mut placed = std::collections::BTreeSet::new();
@@ -176,13 +179,15 @@ fn main() {
                 ..Default::default()
             });
         let bytes = match t {
-            Target::Skp2026 => skpwright::Document::from_model(&model)
+            Target::Release(r) if r.container() == skpwright::Container::Stream => {
+                skpwright::StreamDocument::from_model(&model, r)
+                    .unwrap()
+                    .write()
+            }
+            _ => skpwright::Document::from_model(&model)
                 .unwrap()
                 .write()
                 .unwrap(),
-            stream => skpwright::StreamDocument::from_model(&model, stream.release().unwrap())
-                .unwrap()
-                .write(),
         };
         let (doc, mut src) = open(&bytes).unwrap();
         let mut last = Vec::new();
@@ -247,12 +252,15 @@ fn open(bytes: &[u8]) -> Option<(Document, SkpSource)> {
 
 fn container(bytes: &[u8]) -> (Target, String) {
     let target = skp_export::target_of(bytes);
-    let label = match target {
-        Target::Skp2026 => "26".to_string(),
-        Target::Skp2026Compat => "26c".to_string(),
-        Target::Stream(r) => r.number().to_string(),
-    };
-    (target, label)
+    (target, label(target))
+}
+
+/// A target's public name, fit for a file name: "SketchUp-2017".
+fn label(target: Target) -> String {
+    match target {
+        Target::ByContent => "by-content".to_string(),
+        Target::Release(r) => skp_import::release_name(r).replace(' ', "-"),
+    }
 }
 
 fn write_case(out: &Path, name: &str, bytes: &[u8], doc: &Document) {

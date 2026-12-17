@@ -3,9 +3,9 @@
 //! panel, Windows' "Save as type" list, GTK's file-type filter — and the
 //! chosen format's options beside it (SVG's view and scale, STL's curve
 //! resolution). The stock dialog plugin can show a type list but never says
-//! which entry was picked, and two formats can share an extension (SketchUp
-//! 2026 and SketchUp 2017 are both `.skp`), so the choice has to come back
-//! from the panel itself.
+//! which entry was picked, and two formats can share an extension, so the
+//! choice has to come back from the panel itself. SketchUp is one entry
+//! (`.skp`) whose version is one of its options, a Version list.
 //!
 //! The webview describes the formats ([`PanelFormat`]: label, extension,
 //! options) and gets back the path, the format and every option's value

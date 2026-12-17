@@ -137,7 +137,10 @@ fn objects(doc: &Document) -> Vec<usize> {
 fn a_solid_with_a_holed_face_stays_one_object_through_a_whole_export() {
     let doc = ring_prism();
     assert_eq!(objects(&doc), [10], "the open builds one solid");
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let out = export(&doc, target, env()).unwrap();
         let back = skp_import::import(&out.bytes).unwrap();
         let mut d2 = Document::new();
@@ -339,7 +342,10 @@ fn a_face_drawn_as_one_circle_twice_stays_one_closed_object() {
     let mut doc = Document::new();
     doc.ingest(read.scene, read.textures_missing).unwrap();
     assert_eq!(objects_closed(&doc), [(faces_in - 1, true)], "the open");
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let out = export(&doc, target, env()).unwrap();
         let back = skp_import::import(&out.bytes).unwrap();
         let mut d2 = Document::new();

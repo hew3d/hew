@@ -395,7 +395,7 @@ fn an_unchanged_save_keeps_a_scenes_hidden_layer0() {
     s.scenes = vec![scene_hiding(vec![roof])];
     let mut d = Document::new();
     d.ingest(s, Vec::new()).unwrap();
-    let first = export(&d, Target::Skp2026, env()).unwrap();
+    let first = export(&d, Target::ByContent, env()).unwrap();
     let mut m = Model::parse(&first.bytes).unwrap();
     assert!(!m.scenes[0].hidden_layers.contains(&0));
     m.scenes[0].hidden_layers.insert(0, 0);
@@ -407,7 +407,7 @@ fn an_unchanged_save_keeps_a_scenes_hidden_layer0() {
     );
 
     let (doc, src) = open(&bytes);
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     assert_eq!(
         scene_hidden_layer_names(&saved.export.bytes),
         ["Layer0", "Roof"],
@@ -420,7 +420,7 @@ fn an_unchanged_save_keeps_a_scenes_hidden_layer0() {
 #[test]
 fn an_unchanged_save_keeps_a_scenes_cut_inside_its_component() {
     let d = roof_and_parts();
-    let first = export(&d, Target::Skp2026, env()).unwrap();
+    let first = export(&d, Target::ByContent, env()).unwrap();
     let mut m = Model::parse(&first.bytes).unwrap();
     let di = m.definitions.iter().position(|x| x.name == "Part").unwrap();
     let map = m.definitions[di].map_index;
@@ -440,7 +440,7 @@ fn an_unchanged_save_keeps_a_scenes_cut_inside_its_component() {
     let before = Model::parse(&bytes).unwrap();
 
     let (doc, src) = open(&bytes);
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let after = Model::parse(&saved.export.bytes).unwrap();
     let root_planes = |m: &Model| {
         m.geometry
@@ -506,7 +506,7 @@ fn guide_and_sketch_attributes_come_back_from_a_new_file_or_are_noted() {
         AttrValue::Text("sketch".into()),
     )
     .unwrap();
-    let first = export(&d, Target::Skp2026, env()).unwrap();
+    let first = export(&d, Target::ByContent, env()).unwrap();
     let (back, _) = open(&first.bytes);
     let guide_attrs: Vec<_> = back
         .guide_ids()
@@ -559,6 +559,7 @@ fn plug() -> Dictionary {
             ("raw".into(), Value::Double(f64::NAN)),
         ],
         flag: 0,
+        children: Vec::new(),
     }
 }
 
@@ -601,7 +602,7 @@ fn plug_entries(m: &Model) -> Vec<String> {
 /// `roof_and_parts` written, with `plug` on the model, both root
 /// placements, the definition and a layer.
 fn with_unread_values() -> Vec<u8> {
-    let first = export(&roof_and_parts(), Target::Skp2026, env()).unwrap();
+    let first = export(&roof_and_parts(), Target::ByContent, env()).unwrap();
     let mut m = Model::parse(&first.bytes).unwrap();
     let ri = m
         .geometry
@@ -628,7 +629,7 @@ fn an_unchanged_save_keeps_undecoded_dictionary_values_on_every_owner() {
     assert_eq!(before.len(), 5, "input file: {before:#?}");
     assert!(before.iter().all(|s| s.contains("\"raw\"")), "{before:#?}");
     let (doc, src) = open(&bytes);
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let after = plug_entries(&Model::parse(&saved.export.bytes).unwrap());
     assert_eq!(after, before, "an unchanged save dropped undecoded values");
 }
@@ -654,7 +655,7 @@ fn a_rewritten_definition_keeps_its_undecoded_dictionary_values() {
     doc.transform_object(inside[0], &Transform::translation(Vec3::new(0.0, 0.0, 0.1)))
         .unwrap();
     doc.close_explode_session().unwrap();
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
     let def_plugs: Vec<String> = plug_entries(&m)
         .into_iter()
@@ -788,7 +789,7 @@ fn saved_on_a_scene_with_a_component_cut() -> Vec<u8> {
         image_width: None,
         aspect_ratio: None,
     });
-    let first = export(&d, Target::Skp2026, env()).unwrap();
+    let first = export(&d, Target::ByContent, env()).unwrap();
     let mut m = Model::parse(&first.bytes).unwrap();
     let di = m.definitions.iter().position(|x| x.name == "Part").unwrap();
     let map = m.definitions[di].map_index;
@@ -825,7 +826,7 @@ fn a_model_saved_on_a_scene_with_a_component_cut_gains_no_model_plane() {
     let bytes = saved_on_a_scene_with_a_component_cut();
     let (doc, src) = open(&bytes);
     assert!(doc.section_plane().is_some(), "the scene's cut is adopted");
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     assert_eq!(planes_by_list(&saved.export.bytes), planes_by_list(&bytes));
     let (back, _) = open(&saved.export.bytes);
     assert_eq!(back.section_plane(), doc.section_plane());
@@ -840,7 +841,7 @@ fn a_component_cut_kept_after_the_view_moves_is_written_as_a_model_plane() {
     let mut c = doc.camera_state().unwrap();
     c.eye = p(-10., -10., 10.);
     doc.set_camera_state(c);
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     assert_eq!(planes_by_list(&saved.export.bytes).2, [900_000, 900_001]);
     let (back, _) = open(&saved.export.bytes);
     let (a, b) = (back.section_plane().unwrap(), doc.section_plane().unwrap());
@@ -967,7 +968,7 @@ fn hidden_def_edge_flags(bytes: &[u8]) -> Vec<bool> {
 /// The component "Part" of `roof_and_parts` with a hidden edge bounding no
 /// face in its definition.
 fn part_with_hidden_edge() -> Vec<u8> {
-    let first = export(&roof_and_parts(), Target::Skp2026, env()).unwrap();
+    let first = export(&roof_and_parts(), Target::ByContent, env()).unwrap();
     with_hidden_edge_in(&first.bytes, "Part")
 }
 
@@ -1043,7 +1044,7 @@ fn a_hidden_edge_in_a_renamed_group_survives_a_save_back() {
     let (g, _) = d.group_nodes(&both).unwrap();
     d.set_node_name(NodeId::Group(g), Some("Pair".into()))
         .unwrap();
-    let first = export(&d, Target::Skp2026, env()).unwrap();
+    let first = export(&d, Target::ByContent, env()).unwrap();
     let bytes = with_hidden_edge_in(&first.bytes, "Pair");
     assert_eq!(hidden_def_edge_flags(&bytes), [true], "input file");
 
@@ -1164,7 +1165,7 @@ fn a_hidden_edge_in_a_moved_group_goes_where_the_group_put_it() {
     let (g, _) = d.group_nodes(&both).unwrap();
     d.set_node_name(NodeId::Group(g), Some("Pair".into()))
         .unwrap();
-    let first = export(&d, Target::Skp2026, env()).unwrap();
+    let first = export(&d, Target::ByContent, env()).unwrap();
     let mut m = Model::parse(&with_hidden_edge_in(&first.bytes, "Pair")).unwrap();
     let root = m
         .geometry

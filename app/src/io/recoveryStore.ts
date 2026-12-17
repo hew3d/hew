@@ -24,8 +24,8 @@ export interface RecoveryMeta {
   name: string
   /** Original document absolute path (Tauri) or null (web / unsaved document). */
   path: string | null
-  /** The format the document was bound to (`.hew`, or a SketchUp container
-   * whose source is stored beside the snapshot). Records written before this
+  /** The format the document was bound to (`.hew`, or a SketchUp file: `skp` or a
+   * version name, whose source is stored beside the snapshot). Records written before this
    * field existed read back as `'hew'` — see `normalizeRecoveryMeta`. */
   format: DocFormat
 }

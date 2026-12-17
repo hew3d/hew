@@ -206,9 +206,9 @@ fn the_tag_survives_a_whole_export_to_every_container_in_both_orders() {
             d
         };
         for target in [
-            Target::Stream(skpwright::Release::R2017),
-            Target::Skp2026,
-            Target::Skp2026Compat,
+            Target::Release(skpwright::Release::R2017),
+            Target::ByContent,
+            Target::Release(skpwright::Release::R2021),
         ] {
             let bytes = export(&d, target, env()).unwrap().bytes;
             let (tags, _) = reopen(&bytes);

@@ -73,7 +73,7 @@ fn file_with_a_shared_pid() -> Vec<u8> {
     let ia = group(&mut d, &[a], "IA");
     group(&mut d, &[ia], "PA");
     group(&mut d, &[b], "IB");
-    let bytes = skp_export::export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let bytes = skp_export::export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();
@@ -184,7 +184,10 @@ fn two_groups_sharing_a_pid_keep_their_own_geometry_on_an_unchanged_save() {
     let (doc, src) = open(&bytes);
     let want = world(&doc);
     assert_eq!(want.len(), 2, "{want:?}");
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
         let (again, _) = open(&saved.export.bytes);
         assert_eq!(world(&again), want, "{target:?}");
@@ -210,7 +213,7 @@ fn file_with_two_copies_sharing_a_pid() -> Vec<u8> {
         )
         .unwrap();
     }
-    let bytes = skp_export::export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let bytes = skp_export::export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();
@@ -309,7 +312,10 @@ fn two_copies_sharing_a_pid_keep_their_own_attributes_after_an_edit() {
         .unwrap();
     doc.transform_instance(root_copy, &Transform::translation(Vec3::new(0.0, 2.0, 0.0)))
         .unwrap();
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
         let (again, _) = open(&saved.export.bytes);
         assert_eq!(states(&again), vec![0, 1], "{target:?}");

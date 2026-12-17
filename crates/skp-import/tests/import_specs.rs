@@ -88,31 +88,41 @@ fn stream_files_of_a_release_the_reader_holds_are_imported_at_each_end() {
 
 #[test]
 fn stream_files_of_an_unlisted_release_are_read_with_a_warning() {
-    // 9 to 12 were never observed and 21 and later are not stream
-    // releases Skpwright lists: the body is a stream container, so Skpwright
-    // is asked and reads what it can; the warning says the release is
-    // unlisted. A listed release raises none.
-    for major in ["21", "25", "12", "10"] {
+    // A header number from 9 to 12 names no SketchUp release, and 28 and later are not releases
+    // Skpwright lists: the body is a stream container, so Skpwright is asked
+    // and reads what it can; the warning says the release is unlisted. A
+    // listed release raises none.
+    for major in ["28", "99", "12", "10"] {
         let s = skp_import::import(&stream_stamped(major))
             .unwrap_or_else(|e| panic!("{major}: Skpwright reads the box: {e}"));
         assert_eq!(s.scene.roots.len(), 1, "{major}");
-        assert!(
-            s.warnings
-                .first()
-                .is_some_and(|w| w.contains(&format!("{{{major}.")) && w.contains("does not list")),
-            "{major}: {:?}",
-            s.warnings
-        );
+        // A year names its release; a number that is no release is never
+        // shown at all.
+        let w = s.warnings.first().expect("a warning");
+        match major {
+            "28" | "99" => assert!(
+                w.contains(&format!("SketchUp 20{major}")) && w.contains("does not list"),
+                "{major}: {w}"
+            ),
+            _ => assert!(
+                w.contains("does not recognize") && !w.contains(&format!("{{{major}.")),
+                "{major}: {w}"
+            ),
+        }
     }
-    let listed = skp_import::import(&stream_stamped("19")).unwrap();
-    assert!(listed.warnings.is_empty(), "{:?}", listed.warnings);
+    // 2021 to 2027 are listed releases, and Skpwright reads a stream-layout
+    // file that carries one of those labels whole.
+    for major in ["19", "21", "25"] {
+        let listed = skp_import::import(&stream_stamped(major)).unwrap();
+        assert!(listed.warnings.is_empty(), "{major}: {:?}", listed.warnings);
+    }
 }
 
 #[test]
 fn stream_files_of_an_unlisted_release_are_refused_only_when_skpwright_refuses() {
     // Cut short, the same stamped file gives Skpwright nothing to read
     // (an error, or an empty model): refused with the file's version.
-    for major in ["21", "12"] {
+    for major in ["10", "12"] {
         for cut in [80usize, 1024] {
             let mut b = stream_stamped(major);
             b.truncate(cut);
@@ -139,7 +149,7 @@ fn stream_files_of_an_unlisted_release_are_refused_only_when_skpwright_refuses()
     }
     .to_string();
     assert!(
-        msg.contains("{21.0.1}") && !msg.contains("Version 2017"),
+        msg.contains("SketchUp 2021") && !msg.contains("{21") && !msg.contains("Version 2017"),
         "{msg}"
     );
 }
@@ -157,7 +167,7 @@ fn an_intact_header_of_an_undecoded_version_is_unsupported_not_damaged() {
         cut[0x28] = major.as_bytes()[1];
         cut
     };
-    for major in ["21", "25"] {
+    for major in ["11", "12"] {
         assert!(
             matches!(
                 skp_import::import(&zeroed(major)),
@@ -166,7 +176,7 @@ fn an_intact_header_of_an_undecoded_version_is_unsupported_not_damaged() {
             "{major}: unsupported"
         );
     }
-    for major in ["26", "27", "17"] {
+    for major in ["21", "25", "26", "27", "17"] {
         assert!(
             matches!(
                 skp_import::import(&zeroed(major)),
@@ -979,6 +989,7 @@ fn geometry_hew_built_reads_as_written_and_a_files_own_is_repaired() {
                 ("loose_built".into(), Value::Bool(true)),
             ],
             flag: 0,
+            ..Default::default()
         }],
     });
     assert_eq!(normals(&m), [-1, 1]);

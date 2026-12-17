@@ -66,7 +66,9 @@ fn round_trip(label: &str, source: &Document, target: Target) -> Result<(), Stri
             "{label}: written file reads with desyncs: {desync:?}"
         ));
     }
-    if target != Target::Skp2026 {
+    // The stream grammar check applies to the stream releases only; every
+    // container target (by content, the years 2021 to 2027) is skipped.
+    if !target.is_archive() {
         skpwright::verify(&written.bytes).map_err(|e| format!("{label}: 2017 grammar: {e:?}"))?;
     }
     let back = import(&written.bytes);

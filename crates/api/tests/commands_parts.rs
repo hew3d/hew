@@ -52,9 +52,8 @@ impl Host for ExportHost {
         segments_per_turn: u32,
         _units: Option<&str>,
         selection: Option<&[api::locate::RenderRoot]>,
-        _compat: bool,
         cages: bool,
-    ) -> Result<Option<Vec<u8>>, Refusal> {
+    ) -> Result<api::ExportOutcome, Refusal> {
         let bytes = match selection {
             Some(roots) => {
                 mesh_export::export_occurrences(doc, roots, format, segments_per_turn, true, cages)
@@ -62,7 +61,7 @@ impl Host for ExportHost {
             None => mesh_export::export(doc, format, segments_per_turn, true, cages),
         };
         bytes
-            .map(Some)
+            .map(api::ExportOutcome::bytes)
             .map_err(|e| Refusal::api(e.name(), &e.message()))
     }
 }

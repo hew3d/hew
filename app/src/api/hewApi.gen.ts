@@ -538,7 +538,7 @@ export interface DocCloseResult {
 }
 
 /**
- * `hew.doc.export` (v1) — Export the attached document — STL, 3MF, glTF/GLB, USDZ (solids only), or a SketchUp .skp ("skp", the 2021-and-later container; "skp3" to "skp8", "skp2013" to "skp2020") — bytes base64, or a path on hosts with filesystem access.
+ * `hew.doc.export` (v1) — Export the attached document — STL, 3MF, glTF/GLB, USDZ (solids only), or a SketchUp .skp ("skp", SketchUp 2026's format, or SketchUp 2027's when the model holds something only 2027 saves; "skp2027" down to "skp2013", "skp8" down to "skp3" for that version's own file) — bytes base64, or a path on hosts with filesystem access.
  * Tier: Required · Class: solitary · Served: host
  * Refusals: export_failed, host_capability_missing, nothing_to_export, save_failed, unknown_entity, unknown_occurrence, too_many_occurrences
  * Preview parameters: cages, from Smooth (`smooth`). A production build refuses them `preview_only`.
@@ -546,10 +546,10 @@ export interface DocCloseResult {
 export interface DocExportParams {
   /** Mesh formats: export smoothed objects' cages instead of their Smooth surfaces. */
   cages?: boolean
-  /** Format "skp" only: write revision 17 of the container, leaving out what only newer SketchUp versions hold (see hew.doc.save). Absent or false: the lowest revision that holds the content. */
+  /** Deprecated: name the version instead. With format "skp", true writes "skp2026" (see hew.doc.save). A SketchUp 2021 to 2027 format takes it with no effect. Refused for any other format. */
   compat?: boolean
-  /** "gltf" is an alias for "glb" — every host that implements one implements both. "skp" is the SketchUp 2021-and-later container, "skp3" to "skp8" and "skp2013" to "skp2020" those releases' formats; exporting never changes the document's own file */
-  format: "stl" | "3mf" | "glb" | "gltf" | "usdz" | "skp" | "skp2020" | "skp2019" | "skp2018" | "skp2017" | "skp2016" | "skp2015" | "skp2014" | "skp2013" | "skp8" | "skp7" | "skp6" | "skp5" | "skp4" | "skp3"
+  /** "gltf" is an alias for "glb" — every host that implements one implements both. "skp" is SketchUp 2026's format, or SketchUp 2027's when the model holds something only 2027 saves; "skp2027" down to "skp2013" and "skp8" down to "skp3" are that version's own file; exporting never changes the document's own file */
+  format: "stl" | "3mf" | "glb" | "gltf" | "usdz" | "skp" | "skp2027" | "skp2026" | "skp2025" | "skp2024" | "skp2023" | "skp2022" | "skp2021" | "skp2020" | "skp2019" | "skp2018" | "skp2017" | "skp2016" | "skp2015" | "skp2014" | "skp2013" | "skp8" | "skp7" | "skp6" | "skp5" | "skp4" | "skp3"
   path?: string
   segments_per_turn?: number
   /** draw only these: node ids, occurrence locators {path}, or a definition's cmp_ id (its leaves at the identity pose) */
@@ -561,6 +561,10 @@ export interface DocExportParams {
 export interface DocExportResult {
   bytes_base64?: string
   format: string
+  /** present for a .skp: what the file could not hold exactly */
+  simplified?: string[]
+  /** present for a .skp: what the chosen SketchUp version left out, one entry per kind, naming versions as "SketchUp 2014" */
+  writer_notes?: string[]
 }
 
 /**
@@ -647,7 +651,7 @@ export interface DocOpenParams {
   focus?: "background" | "front"
   /** a name to find the document by later, resolvable by hew.doc.attach and listed by hew.meta.documents */
   label?: string
-  /** a .hew file, or a SketchUp .skp file (either container) when the extension is .skp; a later hew.doc.save with no format writes the same container back */
+  /** a .hew file, or a SketchUp .skp file when the extension is .skp; a later hew.doc.save with no format writes the same SketchUp version back */
   path: string
 }
 
@@ -688,12 +692,12 @@ export interface DocRevertResult {}
  * Refusals: file_open_elsewhere, format_mismatch, host_capability_missing, path_required, save_failed, dry_run_host_command, document_busy
  */
 export interface DocSaveParams {
-  /** For the 2021-and-later container ("skp") only: write its revision 17, which every SketchUp since 2021 opens, leaving out what only newer versions hold (layer folders, hatch patterns, PBR materials, environments, snaps, procedures, page extras, CRS), each kind itemised in `writer_notes`. Absent or false: the lowest revision that holds the content. A save back over a revision-17 file keeps revision 17 either way. Refused for any other format. */
+  /** Deprecated: name the version instead. Where the format is "skp", true writes "skp2026" (SketchUp 2026's own file, leaving out what only SketchUp 2027 holds, each kind itemised in `writer_notes`) and the document is bound to it. A SketchUp 2021 to 2027 format takes it with no effect. Refused for "hew" and for SketchUp 2020 and older. */
   compat?: boolean
   /** write a copy to `path` — the document is not rebound to it and keeps its unsaved mark; requires `path` */
   copy?: boolean
-  /** "skp" is the SketchUp 2021-and-later container (what current SketchUp saves); "skp3" to "skp8" and "skp2013" to "skp2020" are those releases' own formats (SketchUp opens a file of its own release or later). Absent: a .skp path keeps the working file's own .skp container (the 2026 one for a document that did not come from a .skp), any other path writes .hew, and no path uses the working file's own format. A format that contradicts the path's extension is refused (format_mismatch). */
-  format?: "hew" | "skp" | "skp2020" | "skp2019" | "skp2018" | "skp2017" | "skp2016" | "skp2015" | "skp2014" | "skp2013" | "skp8" | "skp7" | "skp6" | "skp5" | "skp4" | "skp3"
+  /** "skp" is SketchUp 2026's format, or SketchUp 2027's when the model holds something only 2027 saves; "skp2027" down to "skp2013" and "skp8" down to "skp3" are that version's own file (SketchUp opens a file of its own version or later). Absent: a .skp path writes the working file's own SketchUp version back (a document that did not come from a .skp takes "skp"), any other path writes .hew, and no path uses the working file's own format. A format that contradicts the path's extension is refused (format_mismatch). */
+  format?: "hew" | "skp" | "skp2027" | "skp2026" | "skp2025" | "skp2024" | "skp2023" | "skp2022" | "skp2021" | "skp2020" | "skp2019" | "skp2018" | "skp2017" | "skp2016" | "skp2015" | "skp2014" | "skp2013" | "skp8" | "skp7" | "skp6" | "skp5" | "skp4" | "skp3"
   path?: string
   /** hand the document's bytes back and write nothing: no file, no binding, no saved mark; takes no `path` */
   return_bytes?: boolean
@@ -704,10 +708,10 @@ export interface DocSaveParams {
 export interface DocSaveResult {
   bytes_base64?: string
   /** the format the document was saved in */
-  format?: "hew" | "skp" | "skp2020" | "skp2019" | "skp2018" | "skp2017" | "skp2016" | "skp2015" | "skp2014" | "skp2013" | "skp8" | "skp7" | "skp6" | "skp5" | "skp4" | "skp3"
+  format?: "hew" | "skp" | "skp2027" | "skp2026" | "skp2025" | "skp2024" | "skp2023" | "skp2022" | "skp2021" | "skp2020" | "skp2019" | "skp2018" | "skp2017" | "skp2016" | "skp2015" | "skp2014" | "skp2013" | "skp8" | "skp7" | "skp6" | "skp5" | "skp4" | "skp3"
   /** present for a .skp: what the file could not hold exactly */
   simplified?: string[]
-  /** present for a .skp: what a stream release or revision-17 (`compat`) save dropped, one entry per kind */
+  /** present for a .skp: what the chosen SketchUp version left out, one entry per kind, naming versions as "SketchUp 2014" */
   writer_notes?: string[]
 }
 

@@ -108,11 +108,15 @@ describe('normalizeRecoveryMeta', () => {
     const meta = { version: 1 as const, savedAt: 5, name: 'a.skp', path: null, format: 'skp2017' }
     expect(normalizeRecoveryMeta(meta).format).toBe('skp2017')
     expect(normalizeRecoveryMeta({ ...meta, format: 'skp2026' }).format).toBe('skp2026')
+    expect(normalizeRecoveryMeta({ ...meta, format: 'skp2023' }).format).toBe('skp2023')
+    expect(normalizeRecoveryMeta({ ...meta, format: 'skp' }).format).toBe('skp')
   })
 
   it('falls back to hew for an unrecognized format value', () => {
     const meta = { version: 1 as const, savedAt: 5, name: 'a', path: null, format: 'skp2030' }
     expect(normalizeRecoveryMeta(meta).format).toBe('hew')
+    expect(normalizeRecoveryMeta({ ...meta, format: 'skp21' }).format).toBe('hew')
+    expect(normalizeRecoveryMeta({ ...meta, format: 'skp14' }).format).toBe('hew')
   })
 
   it('preserves every other field', () => {

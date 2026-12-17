@@ -21,21 +21,20 @@ Before anything would discard unsaved work — closing the window or tab, openin
 
 ## SketchUp files
 
-A SketchUp `.skp` file opens as a document, not only as an import. File ▸ Open takes a `.skp` of any SketchUp version, from SketchUp 3 through 2027 (the format that SketchUp 2021 and later save, or a release from 3 to 8 or 2013 to 2020) the same way it takes a `.hew`: the title shows `Model.skp`, the document starts clean, and Save writes the file back in the format it was opened in. Open Recent, drag-and-drop, and the desktop app's Open With menu all work the same way. File ▸ Import… is separate and unchanged: it adds a SketchUp file's contents to the current document and does not bind the document to that file.
+A SketchUp `.skp` file opens as a document, not only as an import. File ▸ Open takes a `.skp` of any SketchUp version, from SketchUp 3 through 2027 (3 to 8, then 2013 to 2027), the same way it takes a `.hew`: the title shows `Model.skp`, the document starts clean, and Save writes the file back in the SketchUp version it was opened in. Open Recent, drag-and-drop, and the desktop app's Open With menu all work the same way. File ▸ Import… is separate and unchanged: it adds a SketchUp file's contents to the current document and does not bind the document to that file.
 
 If Hew can read only part of a `.skp`, because the file was cut short or is damaged, it opens as a document with no file of its own. The open report says that Hew couldn't read all of it and won't save over the original, and Save asks where to put the document. The original file stays as it is. A fresh copy of the file, if you can get one, may open whole.
 
-**Save As…** offers sixteen formats:
+**Save As…** offers two formats:
 
 - **Hew document (.hew)**, the native format.
-- **SketchUp 2021 and later (.skp)**, the format SketchUp 2021 through 2027 save.
-- **SketchUp 2020 (.skp)** down to **SketchUp 2013 (.skp)**, and **SketchUp 8 (.skp)** down to **SketchUp 3 (.skp)**, each the format of that release, which opens in it and every later release.
+- **SketchUp (.skp)**, with a **Version** list under it: SketchUp 2027 down to SketchUp 2013, then SketchUp 8 down to SketchUp 3.
 
-A file opened from a stream release saves back in its own release. A file from SketchUp 2021 to 2027 shares one container across those releases: it opens, and saves back in that container, and an option writes it so that every SketchUp since 2021 can open it. Between them, Open and Save As cover every SketchUp version from 3 through 2027.
+A file saved as one version opens in that SketchUp and every later one, so pick the oldest SketchUp that has to open it. SketchUp 2021, for example, gives a file that every SketchUp from 2021 on opens. An older version holds less: what the version you pick cannot hold is left out, and the notice described below lists it.
 
-The list starts on the document's current format (Hew for a new document). Changing it changes the name's extension to match, so `Model.skp` becomes `Model.hew`, never `Model.skp.hew`.
+The Format list starts on the document's current format (Hew for a new document), and the Version list starts on the version of the file you opened, or on SketchUp 2027 when the document did not come from a `.skp`. A SketchUp 2023 file therefore saves back as SketchUp 2023 until you choose otherwise. Changing the format changes the name's extension to match, so `Model.skp` becomes `Model.hew`, never `Model.skp.hew`.
 
-A SketchUp file cannot hold everything a Hew document can. The first time a Save or Save As to `.skp` leaves something out or simplifies it (for example, curved surfaces are written as smooth facets), Hew shows a notice listing what changed. It appears once per document, does not block anything, and has a **Save a .hew copy** button that writes a `.hew` through the Save As dialog without switching the document away from its `.skp`. Later saves of that document are silent. File ▸ Export… can also write both `.skp` flavors as copies; see [Import and export](/learn/import-export/).
+A SketchUp file cannot hold everything a Hew document can. The first time a Save or Save As to `.skp` leaves something out or simplifies it (for example, curved surfaces are written as smooth facets), Hew shows a notice listing what changed. It appears once per document, does not block anything, and has a **Save a .hew copy** button that writes a `.hew` through the Save As dialog without switching the document away from its `.skp`. Later saves of that document are silent. File ▸ Export… can also write a `.skp` of any version as a copy; see [Import and export](/learn/import-export/).
 
 A few things come out differently in SketchUp:
 

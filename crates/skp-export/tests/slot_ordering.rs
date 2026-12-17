@@ -113,7 +113,7 @@ fn a_twin_of_a_material_cut_by_the_limit_is_counted() {
     painted_cube(&mut doc, 0.0, x);
     painted_cube(&mut doc, 2.0, y);
     painted_cube(&mut doc, 4.0, z);
-    let out = export_with_slot_limit(&doc, skp_export::Target::Skp2026, env(), 1).unwrap();
+    let out = export_with_slot_limit(&doc, skp_export::Target::ByContent, env(), 1).unwrap();
     let note = out
         .simplified
         .iter()

@@ -21,8 +21,8 @@
 //! directly below instead of gated as a burn-down property.
 
 use api::{
-    Connection, DispatchOutcome, DocFormat, Grant, Host, NoHost, Refusal, Request, RequestId,
-    Response, SaveOutcome, SnapshotParams, SnapshotResult, codes,
+    Connection, DispatchOutcome, DocFormat, ExportOutcome, Grant, Host, NoHost, Refusal, Request,
+    RequestId, Response, SaveOutcome, SnapshotParams, SnapshotResult, codes,
 };
 use kernel::{Document, Plane, Point3};
 use serde_json::{Value, json};
@@ -82,13 +82,14 @@ struct FakeHost {
     /// The `units` the last `save_document`/`export_document` was given.
     last_save_units: Option<String>,
     last_export_units: Option<String>,
-    /// The `compat` the last `save_document` / `export_document` was given.
+    /// The `compat` the last `save_document` was given.
     last_save_compat: bool,
-    last_export_compat: bool,
+    /// The `format` the last `export_document` was given.
+    last_export_format: Option<String>,
     /// If set, a save to a path returns this instead of a bare write.
     save_outcome: Option<SaveOutcome>,
     /// If set, `export_document` returns this instead of its default.
-    export_result: Option<Result<Option<Vec<u8>>, Refusal>>,
+    export_result: Option<Result<ExportOutcome, Refusal>>,
     /// If set, `import_document` returns this instead of its default.
     import_result: Option<Result<Value, Refusal>>,
     /// If set, `snapshot` returns this instead of its default.
@@ -153,10 +154,9 @@ impl Host for FakeHost {
         segments_per_turn: u32,
         units: Option<&str>,
         selection: Option<&[api::locate::RenderRoot]>,
-        compat: bool,
         _cages: bool,
-    ) -> Result<Option<Vec<u8>>, Refusal> {
-        self.last_export_compat = compat;
+    ) -> Result<ExportOutcome, Refusal> {
+        self.last_export_format = Some(format.to_string());
         self.last_export_units = units.map(str::to_string);
         // A selection exports through the real writers, so its tests see
         // real bytes.
@@ -169,12 +169,12 @@ impl Host for FakeHost {
                 true,
                 false,
             )
-            .map(Some)
+            .map(ExportOutcome::bytes)
             .map_err(|e| Refusal::api(e.name(), &e.message()));
         }
         self.export_result
             .take()
-            .unwrap_or_else(|| Ok(Some(vec![1, 2, 3])))
+            .unwrap_or_else(|| Ok(ExportOutcome::bytes(vec![1, 2, 3])))
     }
 
     fn import_document(
@@ -548,14 +548,15 @@ fn save_forwards_the_path_and_returns_the_empty_result() {
 /// are the only ones the command takes.
 #[test]
 fn save_forwards_each_format_to_the_host_as_the_enum() {
-    let mut formats = vec![("hew".to_string(), DocFormat::Hew)];
-    formats.push(("skp".to_string(), DocFormat::Skp));
-    for &release in api::SKP_STREAM_RELEASES {
-        let year = api::skp_stream_year(release);
-        formats.push((format!("skp{year}"), DocFormat::SkpStream(release)));
+    let mut formats = vec![
+        ("hew".to_string(), DocFormat::Hew),
+        ("skp".to_string(), DocFormat::Skp),
+    ];
+    for &n in api::SKP_VERSIONS {
+        formats.push((format!("skp{n}"), DocFormat::SkpVersion(n)));
     }
-    // Every release has its own wire name, 3 to 8 and 2013 to 2020.
-    assert_eq!(formats.len(), 16);
+    // hew, skp, 2027 to 2013 (15) and 8 to 3 (6): 23 names.
+    assert_eq!(formats.len(), 23);
     for (wire, expected) in formats {
         let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = Document::new();
@@ -573,14 +574,14 @@ fn save_forwards_each_format_to_the_host_as_the_enum() {
     }
 }
 
-/// The wire names are exactly `skp`, `skp3` to `skp8` and `skp2013` to
-/// `skp2020`; a name that is not one of them is no format, and each
-/// format names itself back.
+/// The wire names are exactly `hew`, `skp`, `skp2027` to `skp2013`, then
+/// `skp8` to `skp3`: the public number, never a header number. A name that
+/// is not one of them is no format, and each format names itself back.
 #[test]
 fn doc_format_wire_names_are_exact() {
     for bad in [
-        "skp2021", "skp9", "skp12", "skp13", "skp20", "skp17", "skp03", "skp2017 ", "SKP", "skp0",
-        "skp2012", "",
+        "skp21", "skp14", "skp2028", "skp9", "skp12", "skp2012", "skp13", "skp20", "skp17",
+        "skp03", "skp2017 ", "SKP", "skp0", "skp27", "skp26", "",
     ] {
         assert_eq!(DocFormat::from_name(bad), None, "{bad:?}");
     }
@@ -588,24 +589,55 @@ fn doc_format_wire_names_are_exact() {
         let f = DocFormat::from_name(&name).unwrap_or_else(|| panic!("{name}"));
         assert_eq!(f.as_str(), name);
     }
-    // The 2026 container first, then newest to oldest.
+    for n in ["skp2021", "skp2023", "skp2026", "skp2027"] {
+        assert!(DocFormat::from_name(n).is_some(), "{n} is a format");
+    }
+    // The whole list, in order: by content first, then newest to oldest.
     let skp = DocFormat::skp_wire_names();
-    assert_eq!(skp.first().map(String::as_str), Some("skp"));
-    assert_eq!(skp.get(1).map(String::as_str), Some("skp2020"));
+    let expected: Vec<String> = std::iter::once("skp".to_string())
+        .chain((2013..=2027).rev().map(|y| format!("skp{y}")))
+        .chain((3..=8).rev().map(|n| format!("skp{n}")))
+        .collect();
+    assert_eq!(skp, expected);
+    assert_eq!(skp.len(), 22);
+    assert_eq!(skp.get(1).map(String::as_str), Some("skp2027"));
     assert_eq!(skp.last().map(String::as_str), Some("skp3"));
+    assert_eq!(DocFormat::wire_names().len(), 23);
     let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
     hello_attach(&mut conn, &mut doc, &mut host);
-    let r = call(
-        &mut conn,
-        &mut doc,
-        &mut host,
-        2,
-        "hew.doc.save",
-        json!({ "path": "out.skp", "format": "skp2021" }),
+    for bad in ["skp2028", "skp14", "skp21"] {
+        let r = call(
+            &mut conn,
+            &mut doc,
+            &mut host,
+            2,
+            "hew.doc.save",
+            json!({ "path": "out.skp", "format": bad }),
+        );
+        assert!(r.error.is_some(), "{bad} is no format");
+    }
+}
+
+/// `apply_compat` is the one rule: bare `skp` with `compat` is 2026, and
+/// everything else comes back unchanged.
+#[test]
+fn apply_compat_turns_skp_into_2026_and_nothing_else() {
+    assert_eq!(
+        api::apply_compat(DocFormat::Skp, true),
+        DocFormat::SkpVersion(2026)
     );
-    assert!(r.error.is_some(), "skp2021 is no format");
+    assert_eq!(api::apply_compat(DocFormat::Skp, false), DocFormat::Skp);
+    for f in [
+        DocFormat::Hew,
+        DocFormat::SkpVersion(2023),
+        DocFormat::SkpVersion(2027),
+        DocFormat::SkpVersion(2017),
+    ] {
+        assert_eq!(api::apply_compat(f, true), f);
+        assert_eq!(api::apply_compat(f, false), f);
+    }
 }
 
 #[test]
@@ -671,8 +703,11 @@ fn save_and_export_hand_named_units_to_the_host() {
     assert_eq!(host.last_export_units, None);
 }
 
+/// D9: `compat` is deprecated and applies to `skp` (where it writes
+/// `skp2026`); a container year takes it with no effect; `hew` and a stream
+/// version refuse it, as they always did.
 #[test]
-fn compat_reaches_the_host_for_the_2021_and_later_container_and_is_refused_elsewhere() {
+fn compat_means_skp2026_for_skp_and_is_refused_for_hew_and_stream_versions() {
     let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost::default();
@@ -695,39 +730,92 @@ fn compat_reaches_the_host_for_the_2021_and_later_container_and_is_refused_elsew
         json!({ "path": "out.skp", "format": "skp" }),
     );
     assert!(!host.last_save_compat, "absent means by content");
+    // No format: the host resolves it, and compat is handed to it.
     call_ok(
         &mut conn,
         &mut doc,
         &mut host,
         4,
+        "hew.doc.save",
+        json!({ "path": "out.skp", "compat": true }),
+    );
+    assert!(host.last_save_compat);
+    // A container year takes `compat` with no effect.
+    for year in ["skp2021", "skp2023", "skp2026", "skp2027"] {
+        call_ok(
+            &mut conn,
+            &mut doc,
+            &mut host,
+            5,
+            "hew.doc.save",
+            json!({ "path": "out.skp", "format": year, "compat": true }),
+        );
+        assert_eq!(
+            host.last_save_format.map(DocFormat::as_str).as_deref(),
+            Some(year)
+        );
+    }
+    // An export names its format: `skp` + compat reaches the host as skp2026,
+    // a year is untouched.
+    call_ok(
+        &mut conn,
+        &mut doc,
+        &mut host,
+        6,
         "hew.doc.export",
         json!({ "format": "skp", "compat": true }),
     );
-    assert!(host.last_export_compat);
+    assert_eq!(host.last_export_format.as_deref(), Some("skp2026"));
+    call_ok(
+        &mut conn,
+        &mut doc,
+        &mut host,
+        7,
+        "hew.doc.export",
+        json!({ "format": "skp2023", "compat": true }),
+    );
+    assert_eq!(host.last_export_format.as_deref(), Some("skp2023"));
+    call_ok(
+        &mut conn,
+        &mut doc,
+        &mut host,
+        8,
+        "hew.doc.export",
+        json!({ "format": "skp" }),
+    );
+    assert_eq!(host.last_export_format.as_deref(), Some("skp"));
     for (id, method, params) in [
         (
-            5,
+            10,
             "hew.doc.save",
             json!({ "path": "out.skp", "format": "skp2017", "compat": true }),
         ),
         (
-            6,
+            11,
+            "hew.doc.save",
+            json!({ "path": "out.skp", "format": "skp8", "compat": true }),
+        ),
+        (
+            12,
             "hew.doc.save",
             json!({ "path": "out.hew", "format": "hew", "compat": true }),
         ),
         (
-            7,
+            13,
             "hew.doc.export",
             json!({ "format": "skp2017", "compat": true }),
         ),
         (
-            8,
+            14,
             "hew.doc.export",
             json!({ "format": "stl", "compat": true }),
         ),
     ] {
         let r = call(&mut conn, &mut doc, &mut host, id, method, params.clone());
-        assert_eq!(r.error.unwrap().code, codes::INVALID_PARAMS, "{params}");
+        let msg = r.error.unwrap();
+        assert_eq!(msg.code, codes::INVALID_PARAMS, "{params}");
+        assert!(msg.message.contains("deprecated"), "{}", msg.message);
+        assert!(!msg.message.contains("revision"), "{}", msg.message);
     }
 }
 
@@ -787,7 +875,7 @@ fn save_reports_simplified_and_writer_notes_for_a_skp() {
     let mut doc = Document::new();
     let mut host = FakeHost {
         save_outcome: Some(SaveOutcome {
-            format: Some(DocFormat::SkpStream(17)),
+            format: Some(DocFormat::SkpVersion(2017)),
             simplified: vec!["curved faces".to_string()],
             writer_notes: vec!["dropped scenes".to_string()],
             ..SaveOutcome::default()
@@ -963,10 +1051,14 @@ fn export_with_no_path_returns_bytes_base64() {
 }
 
 /// The SketchUp formats are export formats like any other: the command
-/// forwards the name and echoes it back.
+/// forwards the name and echoes it back, with the lists of what the version
+/// left out (empty here).
 #[test]
 fn export_takes_the_skp_formats() {
-    for format in ["skp", "skp2017", "skp2018", "skp2019", "skp2020"] {
+    let mut names: Vec<String> = DocFormat::skp_wire_names();
+    assert_eq!(names.len(), 22);
+    names.sort();
+    for format in names {
         let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
         let mut doc = Document::new();
         let mut host = FakeHost::default();
@@ -980,8 +1072,89 @@ fn export_takes_the_skp_formats() {
             json!({ "format": format }),
         );
         assert_eq!(result["bytes_base64"], "AQID");
-        assert_eq!(result["format"], format);
+        assert_eq!(result["format"], format.as_str());
+        assert_eq!(result["simplified"], json!([]), "{format}");
+        assert_eq!(result["writer_notes"], json!([]), "{format}");
+        assert_eq!(host.last_export_format.as_deref(), Some(format.as_str()));
     }
+}
+
+/// F1: an export to a version that drops something returns the notes the
+/// host computed, in the host's words, beside the bytes.
+#[test]
+fn export_reports_simplified_and_writer_notes_for_a_skp() {
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
+    let mut doc = Document::new();
+    let mut host = FakeHost {
+        export_result: Some(Ok(ExportOutcome {
+            bytes: Some(vec![1, 2, 3]),
+            simplified: vec![
+                "layer folders: nested tags are written as flat layers named by their path"
+                    .to_string(),
+            ],
+            writer_notes: vec![
+                "SketchUp 2022 does not hold physically based materials; 1 left out".to_string(),
+            ],
+        })),
+        ..Default::default()
+    };
+    hello_attach(&mut conn, &mut doc, &mut host);
+    let result = call_ok(
+        &mut conn,
+        &mut doc,
+        &mut host,
+        2,
+        "hew.doc.export",
+        json!({ "format": "skp2022" }),
+    );
+    assert_eq!(result["format"], "skp2022");
+    assert_eq!(result["bytes_base64"], "AQID");
+    assert_eq!(
+        result["simplified"],
+        json!(["layer folders: nested tags are written as flat layers named by their path"])
+    );
+    assert_eq!(
+        result["writer_notes"],
+        json!(["SketchUp 2022 does not hold physically based materials; 1 left out"])
+    );
+}
+
+/// An export to a file the host wrote itself still carries the lists, and a
+/// non-SketchUp export carries neither.
+#[test]
+fn export_lists_ride_along_with_a_path_and_are_absent_for_other_formats() {
+    let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
+    let mut doc = Document::new();
+    let mut host = FakeHost {
+        export_result: Some(Ok(ExportOutcome {
+            writer_notes: vec!["SketchUp 2014 note".to_string()],
+            ..ExportOutcome::written()
+        })),
+        ..Default::default()
+    };
+    hello_attach(&mut conn, &mut doc, &mut host);
+    let r = call_ok(
+        &mut conn,
+        &mut doc,
+        &mut host,
+        2,
+        "hew.doc.export",
+        json!({ "format": "skp2014", "path": "out.skp" }),
+    );
+    assert_eq!(
+        r,
+        json!({ "format": "skp2014", "simplified": [], "writer_notes": ["SketchUp 2014 note"] })
+    );
+    let r = call_ok(
+        &mut conn,
+        &mut doc,
+        &mut host,
+        3,
+        "hew.doc.export",
+        json!({ "format": "stl", "path": "out.stl" }),
+    );
+    assert_eq!(r["format"], "stl");
+    assert!(r.get("simplified").is_none() && r.get("writer_notes").is_none());
 }
 
 #[test]
@@ -989,7 +1162,7 @@ fn export_with_a_path_the_host_wrote_returns_no_bytes() {
     let mut conn = Connection::new(Grant::core(), "test").with_strict_refusals();
     let mut doc = Document::new();
     let mut host = FakeHost {
-        export_result: Some(Ok(None)),
+        export_result: Some(Ok(ExportOutcome::written())),
         ..Default::default()
     };
     hello_attach(&mut conn, &mut doc, &mut host);

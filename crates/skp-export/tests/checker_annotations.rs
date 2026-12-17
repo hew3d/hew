@@ -23,7 +23,10 @@ fn env() -> WriteEnv {
     }
 }
 
-const TARGETS: [Target; 2] = [Target::Stream(skpwright::Release::R2017), Target::Skp2026];
+const TARGETS: [Target; 2] = [
+    Target::Release(skpwright::Release::R2017),
+    Target::ByContent,
+];
 
 fn open(bytes: &[u8]) -> (Document, SkpSource) {
     let out = skp_import::import(bytes).unwrap();
@@ -56,9 +59,11 @@ fn cube(doc: &mut Document, x: f64) -> NodeId {
 
 fn write_model(m: &Model, target: Target) -> Vec<u8> {
     match target {
-        Target::Stream(r) => skpwright::StreamDocument::from_model_with(m, r, env())
-            .unwrap()
-            .write(),
+        Target::Release(r) if r.container() == skpwright::Container::Stream => {
+            skpwright::StreamDocument::from_model_with(m, r, env())
+                .unwrap()
+                .write()
+        }
         _ => skpwright::Document::from_model_with(m, env())
             .unwrap()
             .write()

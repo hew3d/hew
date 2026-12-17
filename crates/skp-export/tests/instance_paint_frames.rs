@@ -113,7 +113,7 @@ fn pair(
 }
 
 fn written(doc: &Document) -> Vec<u8> {
-    export(doc, Target::Skp2026, WriteEnv::system())
+    export(doc, Target::ByContent, WriteEnv::system())
         .unwrap()
         .bytes
 }

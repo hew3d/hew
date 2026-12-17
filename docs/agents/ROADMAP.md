@@ -1157,7 +1157,9 @@ below.
 - Physically based materials: metallic and roughness factors (Metallic and
   Roughness sliders, `hew.material.set_pbr`) and metallic, roughness, normal
   and occlusion maps carried from a `.skp`, approximated in the viewport with
-  Phong shading and written back on a save to the 2021-and-later container
+  Phong shading and written back whole on a save as SketchUp 2027 (2026
+  leaves out occlusion maps, 2025 some further attributes, and 2021 to
+  2024 all of the physically based data, each with a notice)
 - Per-material opacity (glass, scrim, etc.), adjustable from the Materials
   panel and applying uniformly to flat colors and textures alike
 - Alt-click to sample a face's material into the current swatch, and
@@ -1407,8 +1409,8 @@ below.
 - glTF/GLB export and import, round-trip tested for fidelity through Blender
 - COLLADA (`.dae`) import from SketchUp's own export path, with a healing
   pass that repairs common non-manifold export artifacts
-- Direct SketchUp (`.skp`) import — the 2026 container every current
-  SketchUp saves, and every older release, 3 to 8 and 2013 to 2020 — built on
+- Direct SketchUp (`.skp`) import — every SketchUp version, 3 to 8 and
+  2013 to 2027 — built on
   [Skpwright](https://github.com/hew3d/skpwright), a clean-room reader with no
   Trimble SDK code anywhere in its lineage — names, materials, components,
   tags, guides, scenes, and the saved view all come across natively, and
@@ -1449,8 +1451,10 @@ below.
   with 32 scenes
 - SketchUp (`.skp`) as a working format (`crates/skp-export`, on
   Skpwright's writers): File ▸ Open makes a `.skp` the document's own file,
-  Save writes it back in its own container, and Save As and Export write
-  `.hew`, the 2021-and-later container (optionally at revision 17 for older apps), or any release from 3 to 8 and 2013 to 2020.
+  Save writes it back as its own SketchUp version, and Save As and Export
+  write `.hew` or a `.skp` of any version, 3 to 8 and 2013 to 2027, picked
+  from one Version list; a version that cannot hold something leaves it
+  out and the notice says what.
   Every Object becomes a SketchUp group of its own (solids stay
   discrete), merge groups and components keep their structure, sketches
   become loose geometry, curved walls are soft and smooth, circles are

@@ -124,10 +124,10 @@ fn structure_layers_and_scenes_survive() {
     for target in common::all_targets() {
         let (m, _) = written(target);
         let layer = |n: &str| m.layers.iter().find(|l| l.name == n);
-        // The 2026 container has folders: the tag path Structure/Posts is
+        // A container that holds folders (by content, or a year from 2022): the tag path Structure/Posts is
         // the folder Structure holding the layer Posts; a stream release
         // has one flat layer named by the joined path.
-        if target == Target::Skp2026 {
+        if target.holds_folders() {
             assert!(layer("Posts").is_some_and(|l| l.visible), "{target:?}");
             let folder = &m.features.layer_folders[0];
             assert_eq!(folder.name, "Structure", "{target:?}");
@@ -237,7 +237,7 @@ fn attributes_and_the_hew_dictionary_are_written() {
             "{target:?}"
         );
         let paths = format!("{:?}", entry(hew, "tag_paths"));
-        let layer = if target == Target::Skp2026 {
+        let layer = if target.holds_folders() {
             "Posts"
         } else {
             "Structure/Posts"
@@ -583,34 +583,45 @@ fn a_repainted_placement_writes_its_own_material() {
         unix_time: 1_800_000_000,
         seed: 1,
     };
-    let plain = export(&native(), Target::Skp2026, env).unwrap().bytes;
+    let plain = export(&native(), Target::ByContent, env).unwrap().bytes;
 
     let mut doc = native();
     let instance = *doc.instance_ids().first().expect("a placed component");
     let (material, _) = doc.materials().iter().next().expect("a palette material");
     doc.set_instance_material(instance, Some(material)).unwrap();
-    let painted = export(&doc, Target::Skp2026, env).unwrap().bytes;
+    let painted = export(&doc, Target::ByContent, env).unwrap().bytes;
     assert_ne!(plain, painted, "the placement's paint reaches the file");
 
     doc.set_instance_material(instance, None).unwrap();
-    let cleared = export(&doc, Target::Skp2026, env).unwrap().bytes;
+    let cleared = export(&doc, Target::ByContent, env).unwrap().bytes;
     assert_eq!(plain, cleared, "clearing it restores the file");
 }
 
-/// Each stream target writes its own release, and `target_of` names it
-/// back from the written bytes, for every release `skpwright` lists.
+/// Each target writes its own release, and `target_of` names it back from
+/// the written bytes, for every stream release and every container year
+/// `skpwright` lists.
 #[test]
-fn each_stream_target_writes_its_own_release() {
-    for release in skpwright::Release::ALL {
-        let target = Target::Stream(release);
+fn each_release_target_writes_its_own_release() {
+    for release in skpwright::Release::ALL
+        .into_iter()
+        .chain(skpwright::Release::ARCHIVE)
+    {
+        let target = Target::Release(release);
         let (m, out) = written(target);
         assert_eq!(m.release(), Some(release), "{target:?}");
         assert_eq!(skp_export::target_of(&out.bytes), target);
         let (version, _) = skpwright::header_info(&out.bytes).unwrap();
         assert_eq!(skpwright::Release::of_version(&version), Some(release));
     }
-    let (_, out) = written(Target::Skp2026);
-    assert_eq!(skp_export::target_of(&out.bytes), Target::Skp2026);
+    // Plain content is held by 2026 (revision 17), so a by-content write of
+    // a plain document reads back as the year 2026, not as `ByContent`;
+    // content only 2027 holds keeps the by-content target (the hatch
+    // fixtures of `features.rs`).
+    let (_, out) = written(Target::ByContent);
+    assert_eq!(
+        skp_export::target_of(&out.bytes),
+        Target::Release(skpwright::Release::R2026)
+    );
 }
 
 /// A stream file of a release Skpwright does not list saves back as the
@@ -618,7 +629,7 @@ fn each_stream_target_writes_its_own_release() {
 /// release raises no such note.
 #[test]
 fn an_unlisted_release_saves_as_the_nearest_written_one() {
-    let (_, out) = written(Target::Stream(skpwright::Release::R2017));
+    let (_, out) = written(Target::Release(skpwright::Release::R2017));
     let stamp = |major: &str| {
         let mut b = out.bytes.clone();
         // The header's UTF-16 version record: "{17." at 36.
@@ -637,7 +648,11 @@ fn an_unlisted_release_saves_as_the_nearest_written_one() {
         );
         let note = skp_export::unlisted_note(&b, t.release().unwrap()).expect("a note");
         assert!(
-            note.contains(&format!("{{{major}.")) && note.contains(&format!("release {nearest}")),
+            note.contains(&if nearest >= 13 {
+                format!("saved as SketchUp 20{nearest}")
+            } else {
+                format!("saved as SketchUp {nearest}")
+            }),
             "{note}"
         );
     }
@@ -660,12 +675,15 @@ fn every_release_writes_and_reopens() {
     let doc = native();
     let objects = doc.live_object_ids().len();
     assert!(objects > 0);
-    for release in skpwright::Release::ALL {
-        let target = Target::Stream(release);
+    for release in skpwright::Release::ALL
+        .into_iter()
+        .chain(skpwright::Release::ARCHIVE)
+    {
+        let target = Target::Release(release);
         let (model, out) = written(target);
         assert_eq!(
             skpwright::detect_container(&out.bytes),
-            skpwright::Container::Stream,
+            release.container(),
             "{target:?}"
         );
         assert_eq!(model.release(), Some(release), "{target:?}");

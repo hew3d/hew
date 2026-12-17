@@ -6,15 +6,22 @@
  */
 
 import { t } from '@lingui/core/macro'
-import type { DocFormat } from './fileHost'
 
 /**
- * The SketchUp stream releases a `.skp` is written in, newest first: the
- * wire names (`skp2020` is SketchUp 2020, `skp8` SketchUp 8). The one table
- * every picker, label and check reads; a new release is one line here (and
- * its row in `crates/api`'s `SKP_STREAM_RELEASES`).
+ * Every SketchUp version a `.skp` is written in, newest first: the wire names
+ * (`skp2023` is SketchUp 2023, `skp8` SketchUp 8; the number is always the
+ * public one). The one table every picker, label and check reads; it must
+ * agree in order and content with `crates/api`'s `SKP_VERSIONS` and
+ * `live_router.rs`'s copy.
  */
-export const SKP_STREAM_FORMATS = [
+export const SKP_VERSION_FORMATS = [
+  'skp2027',
+  'skp2026',
+  'skp2025',
+  'skp2024',
+  'skp2023',
+  'skp2022',
+  'skp2021',
   'skp2020',
   'skp2019',
   'skp2018',
@@ -31,8 +38,19 @@ export const SKP_STREAM_FORMATS = [
   'skp3',
 ] as const
 
-/** One of the stream releases of `SKP_STREAM_FORMATS`. */
-export type SkpStreamFormat = (typeof SKP_STREAM_FORMATS)[number]
+/** One SketchUp version of `SKP_VERSION_FORMATS`. */
+export type SkpVersionFormat = (typeof SKP_VERSION_FORMATS)[number]
+
+/**
+ * The on-disk format a document is bound to. `hew` is the native format;
+ * `skp` is a SketchUp file with no fixed version (written by content: 2026,
+ * or 2027 when the model needs it); a version name is that SketchUp
+ * version's own file. A persisted ref that predates this field is `hew`.
+ */
+export type DocFormat = 'hew' | 'skp' | SkpVersionFormat
+
+/** The version a new document's SketchUp choice starts on. */
+export const NEWEST_SKP_VERSION: SkpVersionFormat = 'skp2027'
 
 /** Every extension Hew opens or imports; stripped from a name before a new
  * one is appended (`Model.skp` suggests `Model`, never `Model.skp.hew`). */
@@ -43,7 +61,7 @@ export function stripKnownExtension(name: string): string {
   return name.replace(KNOWN_EXTENSION, '')
 }
 
-/** True for the two SketchUp document formats. */
+/** True for any SketchUp document format (the generic `skp` or a version). */
 export function isSkpFormat(format: DocFormat): boolean {
   return format !== 'hew'
 }
@@ -59,109 +77,94 @@ export function nameForFormat(name: string, format: DocFormat): string {
 }
 
 /** The `Scene.save_skp` / `export_skp` target for a SketchUp format. */
-export type SkpTarget = 'skp2026' | SkpStreamFormat
+export type SkpTarget = 'skp' | SkpVersionFormat
 
-/** Whether `value` names one of the stream releases (`skp2017`, `skp8`). */
-export function isSkpStreamFormat(value: unknown): value is SkpStreamFormat {
-  return (SKP_STREAM_FORMATS as readonly unknown[]).includes(value)
+/** Whether `value` names one of the SketchUp versions (`skp2023`, `skp8`). */
+export function isSkpVersionFormat(value: unknown): value is SkpVersionFormat {
+  return (SKP_VERSION_FORMATS as readonly unknown[]).includes(value)
 }
 
-/** The release a stream format names: `2017` for `skp2017`, `8` for `skp8`. */
-export function skpStreamYear(format: SkpStreamFormat): string {
+/** Whether `format` is one of the container years, SketchUp 2021 to 2027
+ * (the versions whose file `compat` leaves as the year it names). */
+export function isSkpContainerYear(format: DocFormat): boolean {
+  return isSkpVersionFormat(format) && Number(skpVersionLabel(format)) >= 2021
+}
+
+/** The version a version name stands for: `2023` for `skp2023`, `8` for `skp8`. */
+export function skpVersionLabel(format: SkpVersionFormat): string {
   return format.slice('skp'.length)
 }
 
+/** The version a picker preselects: the document's own when it has one;
+ * `skp` (by content), `hew` and no format give the newest. */
+export function versionFor(current: DocFormat | undefined): SkpVersionFormat {
+  return current !== undefined && isSkpVersionFormat(current) ? current : NEWEST_SKP_VERSION
+}
+
+/** The version a picker answer names; the newest for anything unknown, never
+ * by content. */
+export function skpVersionFrom(value: unknown): SkpVersionFormat {
+  return isSkpVersionFormat(value) ? value : NEWEST_SKP_VERSION
+}
+
+/** The writer's target for a SketchUp format (identity); a `hew` document is
+ * never written as SketchUp without a version, so it gets the newest. */
 export function skpTarget(format: DocFormat): SkpTarget {
-  return isSkpStreamFormat(format) ? format : 'skp2026'
+  return format === 'hew' ? NEWEST_SKP_VERSION : format
 }
 
 /** Normalize a persisted or externally supplied format value; anything
  * unrecognized (including a missing field from an older record) is `hew`. */
 export function normalizeDocFormat(value: unknown): DocFormat {
-  return value === 'skp2026' || isSkpStreamFormat(value) ? value : 'hew'
+  return value === 'hew' || value === 'skp' || isSkpVersionFormat(value) ? value : 'hew'
 }
 
-/** Picker filter description for a format. */
+/**
+ * `skp` plus `compat` is `skp2026`, the file the deprecated flag always
+ * wrote; every other format is returned unchanged. The caller has already
+ * refused `hew` and the stream versions with `compat` (mirrors
+ * `api::apply_compat`).
+ */
+export function applyCompat(resolved: DocFormat, compat: boolean): DocFormat {
+  return resolved === 'skp' && compat ? 'skp2026' : resolved
+}
+
 /**
  * The format a save to `path` writes: the API's `format` when it names one
- * (`"hew"`, `"skp"` for the 2026 container, or a stream release: `"skp3"` to
- * `"skp8"`, `"skp2013"` to `"skp2020"`), else the path's
- * extension — a `.skp` keeps the document's own SketchUp container (the
- * 2026 one for a document that did not come from a `.skp`), anything else
- * is `.hew`. `null` when a named format contradicts the extension: one
- * format's bytes never go under the other's.
+ * (`"hew"`, `"skp"` for by content, or a version: `"skp2023"`, `"skp8"`),
+ * else the path's extension: a `.skp` keeps the document's own SketchUp
+ * format (by content for a document that did not come from a `.skp`),
+ * anything else is `.hew`. `null` when a named format contradicts the
+ * extension: one format's bytes never go under the other's. The caller
+ * applies {@link applyCompat}.
  */
 export function saveFormatForPath(path: string, apiFormat: unknown, current: DocFormat | undefined): DocFormat | null {
   const skpPath = /\.skp$/i.test(path)
   if (apiFormat === undefined || apiFormat === null) {
     if (!skpPath) return 'hew'
-    return current !== undefined && isSkpFormat(current) ? current : 'skp2026'
+    return current !== undefined && isSkpFormat(current) ? current : 'skp'
   }
   const named: DocFormat | null =
-    apiFormat === 'hew'
-      ? 'hew'
-      : apiFormat === 'skp'
-        ? 'skp2026'
-        : isSkpStreamFormat(apiFormat)
-          ? apiFormat
-          : null
+    apiFormat === 'hew' || apiFormat === 'skp' ? apiFormat : isSkpVersionFormat(apiFormat) ? apiFormat : null
   if (named === null || isSkpFormat(named) !== skpPath) return null
   return named
 }
 
+/** Picker filter description for a format. */
 export function formatDescription(format: DocFormat): string {
-  if (format === 'skp2026') return t`SketchUp model`
-  if (isSkpStreamFormat(format)) {
-    const release = skpStreamYear(format)
+  if (format === 'skp') return t`SketchUp model`
+  if (isSkpVersionFormat(format)) {
+    const release = skpVersionLabel(format)
     return t`SketchUp ${release} model`
   }
   return t`Hew model`
 }
 
 export interface SaveFormatChoice {
-  format: DocFormat
+  /** `skp` is the one SketchUp entry; its version is a second choice. */
+  format: 'hew' | 'skp'
   label: string
   hint: string
-  /** `older`: one of the stream releases, which the pickers gather under one
-   * "Older SketchUp versions" entry instead of listing each beside the rest. */
-  group?: 'older'
-}
-
-/** The id of the single picker entry that stands for the older releases in the
- * desktop panel (its `release` option carries which). Never a `DocFormat`. */
-export const SKP_OLDER_PICKER_ID = 'skp-older'
-
-/** The picker entry that gathers the stream releases. */
-export function olderGroupLabel(): string {
-  return t`Older SketchUp versions (.skp)`
-}
-
-/** The group heading of the stream releases in a list. */
-export function olderGroupHeading(): string {
-  return t`Older SketchUp versions`
-}
-
-/** The checkbox that writes the 2021-and-later container at its widest
- * compatibility (revision 17). Shown for that container only. */
-export function compatLabel(): string {
-  return t`Avoid features older SketchUp versions cannot open`
-}
-
-/** Whether a compat choice applies to `format` (the 2021-and-later
- * container only). */
-export function takesCompat(format: DocFormat): boolean {
-  return format === 'skp2026'
-}
-
-/** The stream release a picker answer names (`release` option of
- * {@link SKP_OLDER_PICKER_ID}); the newest release for anything unknown. */
-export function olderReleaseFrom(value: unknown): SkpStreamFormat {
-  return isSkpStreamFormat(value) ? value : SKP_STREAM_FORMATS[0]
-}
-
-/** The older release a picker preselects: the file's own when it is one. */
-export function olderReleaseFor(current: DocFormat | undefined): SkpStreamFormat {
-  return current !== undefined && isSkpStreamFormat(current) ? current : SKP_STREAM_FORMATS[0]
 }
 
 /** The options of the Save As format dialog, in display order. */
@@ -178,28 +181,12 @@ export const SAVE_FORMAT_CHOICES: readonly SaveFormatChoice[] = [
     },
   },
   {
-    format: 'skp2026',
+    format: 'skp',
     get label() {
-      return t`SketchUp 2021 and later (.skp)`
+      return t`SketchUp (.skp)`
     },
     get hint() {
-      return t`The current SketchUp file format.`
+      return t`Opens in the SketchUp version you pick and later.`
     },
   },
-  // The 2021-and-later format first, then the older group: every stream
-  // release newest to oldest.
-  ...SKP_STREAM_FORMATS.map(
-    (format): SaveFormatChoice => ({
-      format,
-      group: 'older',
-      get label() {
-        const release = skpStreamYear(format)
-        return t`SketchUp ${release} (.skp)`
-      },
-      get hint() {
-        const release = skpStreamYear(format)
-        return t`Opens in SketchUp ${release} and later.`
-      },
-    }),
-  ),
 ]

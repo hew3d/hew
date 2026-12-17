@@ -67,17 +67,18 @@ pub(crate) fn from_attrs(dict: &kernel::AttrDict) -> Vec<Dictionary> {
                 name: ns.clone(),
                 entries: out,
                 flag: 0,
+                ..Default::default()
             }
         })
         .collect()
 }
 
 /// Whether the import leaves `v` out of the document (an undecoded 8-byte
-/// value, a non-finite number, an array holding one): the document never
+/// value, a transform, a non-finite number, an array holding one): the document never
 /// has it, so a save back must not take it from the file.
 fn unread(v: &Value) -> bool {
     match v {
-        Value::Bytes8(_) => true,
+        Value::Bytes8(_) | Value::Transform(_) => true,
         Value::Float(f) => !f.is_finite(),
         Value::Double(f) => !f.is_finite(),
         Value::Vector(v) | Value::Direction(v) => v.iter().any(|x| !x.is_finite()),
@@ -122,6 +123,7 @@ pub(crate) fn with_unread(
                 name: od.name.clone(),
                 entries: lost,
                 flag: od.flag,
+                ..Default::default()
             }),
         }
     }
@@ -213,6 +215,7 @@ impl HewDict {
                 .map(|(k, v)| (k.to_string(), v))
                 .collect(),
             flag: 0,
+            ..Default::default()
         })
     }
 }
@@ -343,8 +346,18 @@ mod tests {
                 name: name.into(),
                 entries: entries.into_iter().map(|(k, v)| (k.into(), v)).collect(),
                 flag: 1,
+                ..Default::default()
             }],
         }
+    }
+
+    #[test]
+    fn a_transform_value_is_put_back_like_an_undecoded_one() {
+        let t = Value::Transform([1.0; 13]);
+        let old = [dict("d", vec![("xf", t.clone())])];
+        let out = with_unread(&old, &skpwright::Owner::Material(0), Vec::new());
+        assert_eq!(out.len(), 1);
+        assert!(out[0].entries.contains(&("xf".into(), t)));
     }
 
     #[test]
@@ -361,6 +374,7 @@ mod tests {
             name: "d".into(),
             entries: vec![("n".into(), Value::Int(2))],
             flag: 0,
+            ..Default::default()
         }];
         let out = with_unread(&old, &owner, ours);
         assert_eq!(out.len(), 1);

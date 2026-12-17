@@ -59,7 +59,10 @@ fn a_box_grouped_seventy_deep_survives_a_skp_round_trip() {
         2,
         "the document itself holds both boxes"
     );
-    for t in [Target::Skp2026, Target::Stream(skpwright::Release::R2017)] {
+    for t in [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ] {
         let w = export(&d, t, env()).unwrap();
         // The file holds both boxes.
         let faces: usize = skpwright::Model::parse(&w.bytes)
@@ -89,7 +92,10 @@ fn a_box_grouped_seventy_deep_survives_a_skp_round_trip() {
 #[test]
 fn a_box_grouped_a_thousand_deep_survives_a_skp_round_trip() {
     let d = nested(1000);
-    for t in [Target::Skp2026, Target::Stream(skpwright::Release::R2017)] {
+    for t in [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ] {
         let w = export(&d, t, env()).unwrap();
         let out = skp_import::import(&w.bytes).unwrap();
         let mut back = Document::new();
@@ -103,7 +109,10 @@ fn a_box_grouped_a_thousand_deep_survives_a_skp_round_trip() {
 #[test]
 fn a_box_grouped_sixty_deep_survives_a_skp_round_trip() {
     let d = nested(60);
-    for t in [Target::Skp2026, Target::Stream(skpwright::Release::R2017)] {
+    for t in [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ] {
         let w = export(&d, t, env()).unwrap();
         let out = skp_import::import(&w.bytes).unwrap();
         let mut back = Document::new();
@@ -182,7 +191,7 @@ fn textured_box() -> Document {
 /// The textured box's file with every face's texture placement set to
 /// `k` (a 3x3 by rows, as SketchUp stores it).
 fn with_placement(k: [f64; 9]) -> Vec<u8> {
-    let first = export(&textured_box(), Target::Skp2026, env()).unwrap();
+    let first = export(&textured_box(), Target::ByContent, env()).unwrap();
     let mut m = skpwright::Model::parse(&first.bytes).unwrap();
     for g in &mut m.geometry {
         for f in &mut g.mesh.faces {

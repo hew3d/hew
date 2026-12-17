@@ -156,7 +156,7 @@ fn a_reimported_cavity_keeps_its_negative_volume_through_a_hew_save_and_load() {
     let first = volumes(&doc);
     let saved = save(
         &doc,
-        Target::Skp2026,
+        Target::ByContent,
         WriteEnv {
             unix_time: 1_800_000_000,
             seed: 5,

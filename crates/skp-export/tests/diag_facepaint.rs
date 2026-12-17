@@ -214,7 +214,9 @@ fn drawn(d: &Document) -> Vec<String> {
 
 #[test]
 fn deleting_one_painted_copy_leaves_the_others_drawing_as_before_and_the_checker_agrees() {
-    let bytes = export(&doc(), Target::Skp2026Compat, env()).unwrap().bytes;
+    let bytes = export(&doc(), Target::Release(skpwright::Release::R2021), env())
+        .unwrap()
+        .bytes;
     let (mut edited, src) = open(&bytes);
     // The first copy (Brick) goes; Wood and the unpainted copy remain.
     eprintln!(

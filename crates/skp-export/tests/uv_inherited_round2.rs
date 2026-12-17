@@ -153,7 +153,9 @@ fn env() -> WriteEnv {
 }
 
 fn reopen(d: &Document) -> Document {
-    let bytes = export(d, Target::Skp2026Compat, env()).unwrap().bytes;
+    let bytes = export(d, Target::Release(skpwright::Release::R2021), env())
+        .unwrap()
+        .bytes;
     let out = skp_import::import(&bytes).unwrap();
     let mut r = Document::new();
     r.ingest(out.scene, out.textures_missing).unwrap();
@@ -273,8 +275,8 @@ fn the_frames_of_faces_painted_through_two_placements_are_the_documents() {
 
 fn notes(d: &Document) -> Vec<Vec<String>> {
     [
-        Target::Skp2026Compat,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2021),
+        Target::Release(skpwright::Release::R2017),
     ]
     .into_iter()
     .map(|t| export(d, t, env()).unwrap().simplified)
@@ -308,7 +310,7 @@ fn the_note_is_not_added_when_no_such_face_has_a_frame() {
 #[test]
 fn skpwright_can_hold_a_texture_position_on_an_unpainted_face() {
     let d = doc_of(0, [None, None], true);
-    let bytes = export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let bytes = export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap()
         .bytes;
     let mut m = skpwright::Model::parse(&bytes).unwrap();

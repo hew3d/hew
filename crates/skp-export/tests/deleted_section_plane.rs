@@ -120,14 +120,14 @@ fn plane(z: f64, active: bool) -> SectionPlaneState {
 fn deleted_section_plane_stays_deleted() {
     let mut d = tagged_doc_with_scene();
     d.set_section_plane(plane(0.5, true)).unwrap();
-    let first = export(&d, Target::Skp2026, env()).unwrap();
+    let first = export(&d, Target::ByContent, env()).unwrap();
     let (mut doc, src) = open(&first.bytes);
     assert!(
         doc.section_plane().is_some(),
         "the first open has the plane"
     );
     doc.clear_section_plane();
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let (back, _) = open(&saved.export.bytes);
     assert_eq!(
         back.section_plane(),

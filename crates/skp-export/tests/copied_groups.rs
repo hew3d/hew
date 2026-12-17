@@ -66,7 +66,7 @@ fn group(doc: &mut Document, members: &[NodeId], name: &str) -> NodeId {
 /// SketchUp's Move+Copy of a group stores it: a second placement of the
 /// same definition.
 fn with_a_copy(doc: &Document, copied: &str) -> Vec<u8> {
-    let bytes = skp_export::export(doc, Target::Skp2026, env())
+    let bytes = skp_export::export(doc, Target::ByContent, env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();
@@ -197,7 +197,7 @@ fn member(doc: &Document, g: GroupId, name: &str) -> NodeId {
 /// Saving back over `src` and reopening gives the document's geometry.
 fn saves_back_as_it_is(label: &str, doc: &Document, src: &SkpSource) {
     let want = world(doc);
-    let saved = save(doc, Target::Skp2026, env(), Some(src)).unwrap();
+    let saved = save(doc, Target::ByContent, env(), Some(src)).unwrap();
     let (back, _) = open(&saved.export.bytes);
     assert_eq!(
         world(&back),
@@ -301,7 +301,7 @@ fn save_again(
     wrong: &mut Vec<String>,
 ) -> SkpSource {
     let want = world(doc);
-    let saved = save(doc, Target::Skp2026, env(), Some(src)).unwrap();
+    let saved = save(doc, Target::ByContent, env(), Some(src)).unwrap();
     let (back, _) = open(&saved.export.bytes);
     let got = world(&back);
     if got != want {

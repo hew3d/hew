@@ -1542,28 +1542,33 @@ fn revert_is_app_side(app: &AppHandle, conn: &ConnRoute, params: &Value) -> bool
 /// on (`app/src/settings/units.ts`'s `LengthFormat` is the third copy).
 const LENGTH_FORMATS: &[&str] = &["m", "cm", "mm", "arch", "frac_in", "dec_in"];
 
-/// The stream releases a SketchUp file is saved in, newest first (the
-/// major number of each release's version string): keep in step with
-/// `crates/api`'s `SKP_STREAM_RELEASES`, which this crate does not depend
-/// on. Adding a release is one number here and there.
-const SKP_STREAM_RELEASES: &[u8] = &[20, 19, 18, 17, 16, 15, 14, 13, 8, 7, 6, 5, 4, 3];
+/// The SketchUp versions a file is saved as, newest first, by the public
+/// number (the year for 2013 to 2027, the number for 3 to 8): keep in step
+/// with `crates/api`'s `SKP_VERSIONS`, which this crate does not depend on.
+/// Adding a version is one number here and there.
+const SKP_VERSIONS: &[u16] = &[
+    2027, 2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016, 2015, 2014, 2013, 8, 7,
+    6, 5, 4, 3,
+];
 
-/// The wire name of a stream release: `skp8`, `skp2017`.
-fn stream_format_name(release: u8) -> String {
-    let year = if release >= 13 {
-        2000 + u32::from(release)
-    } else {
-        u32::from(release)
-    };
-    format!("skp{year}")
-}
-
-/// Every name `hew.doc.save`'s `format` takes.
+/// Every name `hew.doc.save`'s `format` takes: `hew`, `skp`, then
+/// `skp2027` down to `skp2013` and `skp8` down to `skp3`.
 fn doc_format_names() -> Vec<String> {
     ["hew".to_string(), "skp".to_string()]
         .into_iter()
-        .chain(SKP_STREAM_RELEASES.iter().map(|&r| stream_format_name(r)))
+        .chain(SKP_VERSIONS.iter().map(|n| format!("skp{n}")))
         .collect()
+}
+
+/// Whether a format takes the deprecated `compat`: bare `skp` (where it
+/// writes `skp2026`) and the container years `skp2021` to `skp2027` (no
+/// effect). `hew` and the versions before SketchUp 2021 refuse it.
+fn format_takes_compat(name: &str) -> bool {
+    name == "skp"
+        || name
+            .strip_prefix("skp")
+            .and_then(|n| n.parse::<u16>().ok())
+            .is_some_and(|n| (2021..=2027).contains(&n))
 }
 
 fn is_doc_format(name: &str) -> bool {
@@ -1622,10 +1627,10 @@ fn cmd_save(
     if params.get("compat").is_some() && compat.is_none() {
         return Err(Refused::new("invalid_params", "`compat` is a boolean"));
     }
-    if compat == Some(true) && !format.is_none_or(|f| f == "skp") {
+    if compat == Some(true) && !format.is_none_or(format_takes_compat) {
         return Err(Refused::new(
             "invalid_params",
-            "`compat` applies to the 2021-and-later container (format \"skp\")",
+            "`compat` is deprecated and applies to format \"skp\", where it writes \"skp2026\"; name the version instead",
         ));
     }
     if let Some(path) = path {
@@ -2414,6 +2419,43 @@ mod tests {
         );
         assert_eq!(b[0]["id"], "doc_2");
         assert_eq!(b[1]["id"], "doc_3");
+    }
+
+    /// The literal table here agrees with `crates/api`'s: `hew`, `skp`, then
+    /// the 21 versions by public number, newest first. Header numbers
+    /// (`skp14`, `skp21`) are not formats.
+    #[test]
+    fn doc_format_names_are_the_23_public_names_in_order() {
+        let names = doc_format_names();
+        let mut expected = vec!["hew".to_string(), "skp".to_string()];
+        expected.extend((2013..=2027).rev().map(|y| format!("skp{y}")));
+        expected.extend((3..=8).rev().map(|n| format!("skp{n}")));
+        assert_eq!(names, expected);
+        assert_eq!(names.len(), 23);
+        for ok in [
+            "hew", "skp", "skp2027", "skp2021", "skp2013", "skp8", "skp3",
+        ] {
+            assert!(is_doc_format(ok), "{ok}");
+        }
+        for bad in [
+            "skp14", "skp21", "skp2028", "skp2012", "skp9", "skp12", "skp03", "SKP", "", "obj",
+        ] {
+            assert!(!is_doc_format(bad), "{bad:?}");
+        }
+    }
+
+    /// `compat` is deprecated: bare `skp` and the container years take it,
+    /// `hew` and the versions before SketchUp 2021 refuse it.
+    #[test]
+    fn compat_belongs_to_skp_and_the_container_years() {
+        for ok in ["skp", "skp2021", "skp2023", "skp2026", "skp2027"] {
+            assert!(format_takes_compat(ok), "{ok}");
+        }
+        for bad in [
+            "hew", "skp2020", "skp2017", "skp2013", "skp8", "skp3", "skp2028", "",
+        ] {
+            assert!(!format_takes_compat(bad), "{bad:?}");
+        }
     }
 
     #[test]

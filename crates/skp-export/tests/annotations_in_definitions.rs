@@ -86,9 +86,11 @@ fn open_with_text(target: Target) -> (Document, SkpSource) {
         ..Default::default()
     }];
     let bytes = match target {
-        Target::Stream(r) => skpwright::StreamDocument::from_model_with(&m, r, env())
-            .unwrap()
-            .write(),
+        Target::Release(r) if r.container() == skpwright::Container::Stream => {
+            skpwright::StreamDocument::from_model_with(&m, r, env())
+                .unwrap()
+                .write()
+        }
         _ => skpwright::Document::from_model_with(&m, env())
             .unwrap()
             .write()
@@ -109,7 +111,10 @@ fn placement(doc: &Document) -> kernel::InstanceId {
 
 #[test]
 fn a_text_in_a_moved_components_definition_stays_where_hew_shows_it() {
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let (mut doc, src) = open_with_text(target);
         let before = text_points(&doc);
         assert_eq!(before.len(), 1, "{target:?}: the text opens");
@@ -133,7 +138,10 @@ fn a_text_in_a_moved_components_definition_stays_where_hew_shows_it() {
 
 #[test]
 fn a_text_in_an_unmoved_components_definition_is_kept_as_the_files_own() {
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let (doc, src) = open_with_text(target);
         let before = text_points(&doc);
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
@@ -151,7 +159,10 @@ fn a_text_in_an_unmoved_components_definition_is_kept_as_the_files_own() {
 
 #[test]
 fn a_text_in_a_deleted_components_definition_is_still_saved() {
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let (mut doc, src) = open_with_text(target);
         let before = text_points(&doc);
         assert_eq!(before.len(), 1, "{target:?}: the text opens");

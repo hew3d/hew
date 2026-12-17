@@ -275,8 +275,7 @@ impl Host for SpyHost {
         _: Option<&str>,
         _: Option<&[api::locate::RenderRoot]>,
         _: bool,
-        _: bool,
-    ) -> Result<Option<Vec<u8>>, Refusal> {
+    ) -> Result<api::ExportOutcome, Refusal> {
         self.effect("export_document")
     }
     fn read_texture(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {

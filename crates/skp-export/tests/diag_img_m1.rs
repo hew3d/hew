@@ -5,7 +5,7 @@
 //! A whole export of a document with many groups of the
 //! same name takes time quadratic in the group count.
 //!
-//! The profile of `export(.., Target::Skp2026, ..)` on corpus files with
+//! The profile of `export(.., Target::ByContent, ..)` on corpus files with
 //! tens of thousands of groups puts nearly all samples in
 //! `skpwright::build26::folder_name`, whose `while !taken.insert(..)` loop
 //! restarts its suffix at 1 for each repeat of a name, so the k-th group of
@@ -62,7 +62,7 @@ fn same_named_groups(n: usize) -> Document {
 fn best_export(small: &Document, large: &Document) -> (Duration, Duration) {
     let time = |d: &Document| {
         let t = Instant::now();
-        let out = export(d, Target::Skp2026, env()).unwrap();
+        let out = export(d, Target::ByContent, env()).unwrap();
         assert!(!out.bytes.is_empty());
         t.elapsed()
     };
@@ -74,34 +74,7 @@ fn best_export(small: &Document, large: &Document) -> (Duration, Duration) {
     (a, b)
 }
 
-/// The skpwright version the workspace pins. Its exporter's `folder_name`
-/// is quadratic in repeated names, which the ignored test below measures.
-const SKPWRIGHT_QUADRATIC_BEFORE: &str = "0.6.1";
-
 #[test]
-fn skpwright_pin_is_still_the_version_that_needs_the_ignore() {
-    // The workspace lock file names the skpwright release the export runs on.
-    let lock = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
-    )
-    .expect("the workspace Cargo.lock");
-    let version = lock
-        .split("\n\n")
-        .find(|block| block.contains("name = \"skpwright\""))
-        .and_then(|block| {
-            block
-                .lines()
-                .find_map(|l| l.strip_prefix("version = \"")?.strip_suffix('"'))
-        })
-        .expect("skpwright is locked");
-    assert_eq!(
-        version, SKPWRIGHT_QUADRATIC_BEFORE,
-        "skpwright moved: remove the ignore on whole_export_is_linear_in_same_named_groups"
-    );
-}
-
-#[test]
-#[ignore = "waits for a skpwright release after 0.6.1: build26::folder_name is quadratic in repeated names"]
 fn whole_export_is_linear_in_same_named_groups() {
     let small = same_named_groups(SMALL);
     let large = same_named_groups(LARGE);
@@ -132,7 +105,7 @@ fn foreign_loose_edges(n: usize) -> Vec<u8> {
             .add_segment(Point3::new(x, 0.0, z), Point3::new(x + 1.0, 0.0, z))
             .unwrap();
     }
-    let bytes = export(&doc, Target::Skp2026, env()).unwrap().bytes;
+    let bytes = export(&doc, Target::ByContent, env()).unwrap().bytes;
     let mut model = skpwright::Model::parse(&bytes).unwrap();
     model
         .dictionaries

@@ -6,9 +6,9 @@
 //! other side of it.
 
 use api::{
-    DocFormat, Host, LibraryItemEntry, LibraryListing, LibraryReadResult, LibraryWriteResult,
-    LibraryWriteTarget, LineDrawingParams, LineDrawingResult, PrintPdfParams, PrintPdfResult,
-    Refusal, SaveOutcome, SnapshotParams, SnapshotResult,
+    DocFormat, ExportOutcome, Host, LibraryItemEntry, LibraryListing, LibraryReadResult,
+    LibraryWriteResult, LibraryWriteTarget, LineDrawingParams, LineDrawingResult, PrintPdfParams,
+    PrintPdfResult, Refusal, SaveOutcome, SnapshotParams, SnapshotResult,
 };
 use kernel::Document;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ pub struct CliHost {
     /// first save" semantics).
     working_path: Option<PathBuf>,
     /// The format the working document is in: what a bare `hew.doc.save`
-    /// writes back, and which `.skp` container a `.skp` path takes when no
+    /// writes back, and which SketchUp version a `.skp` path takes when no
     /// `format` is given.
     working_format: DocFormat,
     /// The `.skp` the working document was opened from or last saved as,
@@ -36,9 +36,6 @@ pub struct CliHost {
     /// read it whole: the document has no path of its own (a bare save's
     /// refusal says why) but keeps this file's name.
     in_part_from: Option<PathBuf>,
-    /// The working document came from, or was last saved as, revision 17 of
-    /// the 2021-and-later container: a save with no `format` keeps to it.
-    working_compat: bool,
 }
 
 impl CliHost {
@@ -92,7 +89,6 @@ impl Host for CliHost {
         self.working_path = None;
         self.working_format = DocFormat::Hew;
         self.skp_source = None;
-        self.working_compat = false;
         self.in_part_from = None;
         Ok(())
     }
@@ -106,8 +102,6 @@ impl Host for CliHost {
             in_part = partly;
             *doc = loaded;
             self.working_format = format;
-            self.working_compat =
-                skp_export::target_of(&bytes) == skp_export::Target::Skp2026Compat;
             self.skp_source = Some(source);
         } else {
             let loaded = Document::load(&bytes).map_err(|e| {
@@ -119,7 +113,6 @@ impl Host for CliHost {
             *doc = loaded;
             self.working_format = DocFormat::Hew;
             self.skp_source = None;
-            self.working_compat = false;
         }
         // A file read only in part is not the document's own: nothing
         // saves over it unless a save names it.
@@ -149,10 +142,8 @@ impl Host for CliHost {
                 Refusal::api("path_required", why)
             })?,
         };
-        let explicit_compat = compat;
-        let compat = compat || (format.is_none() && self.working_compat);
         let format = resolve_save_format(&target, format, self.working_format)?;
-        refuse_compat_off_container(explicit_compat, format)?;
+        let format = resolve_compat(compat, format)?;
         let mut outcome = SaveOutcome {
             format: Some(format),
             ..SaveOutcome::default()
@@ -165,7 +156,7 @@ impl Host for CliHost {
                 write_file(&target, &doc.save_for_persistence())?;
                 None
             }
-            DocFormat::Skp | DocFormat::SkpStream(_) => {
+            DocFormat::Skp | DocFormat::SkpVersion(_) => {
                 // Asked for by name, the units go over the file's own too;
                 // otherwise a save back keeps them and a new file takes
                 // this host's display units, as the app's File > Save does.
@@ -175,7 +166,7 @@ impl Host for CliHost {
                 };
                 let saved = skp_export::save_in(
                     doc,
-                    skp_target(format, compat),
+                    skp_target(format)?,
                     skp_export::WriteEnv::system(),
                     self.skp_source.as_ref(),
                     units,
@@ -188,7 +179,6 @@ impl Host for CliHost {
             }
         };
         self.skp_source = new_source;
-        self.working_compat = compat && format == DocFormat::Skp;
         self.working_format = format;
         self.working_path = Some(target);
         self.in_part_from = None;
@@ -206,17 +196,15 @@ impl Host for CliHost {
         compat: bool,
     ) -> Result<SaveOutcome, Refusal> {
         let target = Path::new(path);
-        let explicit_compat = compat;
-        let compat = compat || (format.is_none() && self.working_compat);
         let format = resolve_save_format(target, format, self.working_format)?;
-        refuse_compat_off_container(explicit_compat, format)?;
+        let format = resolve_compat(compat, format)?;
         let mut outcome = SaveOutcome {
             format: Some(format),
             ..SaveOutcome::default()
         };
         match format {
             DocFormat::Hew => write_file(target, &doc.save_for_persistence())?,
-            DocFormat::Skp | DocFormat::SkpStream(_) => {
+            DocFormat::Skp | DocFormat::SkpVersion(_) => {
                 // Built on the working document's source, as a save is, so
                 // unchanged content keeps SketchUp's records; a copy never
                 // becomes the source itself.
@@ -226,7 +214,7 @@ impl Host for CliHost {
                 };
                 let saved = skp_export::save_in(
                     doc,
-                    skp_target(format, compat),
+                    skp_target(format)?,
                     skp_export::WriteEnv::system(),
                     self.skp_source.as_ref(),
                     units,
@@ -240,7 +228,7 @@ impl Host for CliHost {
         Ok(outcome)
     }
 
-    #[allow(clippy::too_many_arguments)] // the host surface: document, format, path, resolution, units and two flags
+    #[allow(clippy::too_many_arguments)] // the host surface: document, format, path, resolution, units and a flag
     fn export_document(
         &mut self,
         doc: &Document,
@@ -249,25 +237,26 @@ impl Host for CliHost {
         segments_per_turn: u32,
         units: Option<&str>,
         selection: Option<&[api::locate::RenderRoot]>,
-        compat: bool,
         cages: bool,
-    ) -> Result<Option<Vec<u8>>, Refusal> {
+    ) -> Result<ExportOutcome, Refusal> {
         // `true`: a headless dispatch has no dialog of its own to warn about
         // non-solid objects first, so a leaky object is dropped rather than
         // silently handed back in a file no human reviewed
         // (crates/mesh-export's module doc, "Non-solid inclusion").
+        let mut outcome = ExportOutcome::default();
         let bytes = match format {
             _ if DocFormat::skp_from_name(format).is_some() => {
-                let target =
-                    skp_target(DocFormat::skp_from_name(format).unwrap_or_default(), compat);
-                skp_export::export_in(
+                let target = skp_target(DocFormat::skp_from_name(format).unwrap_or_default())?;
+                let exported = skp_export::export_in(
                     doc,
                     target,
                     skp_export::WriteEnv::system(),
                     Some(display_units(units)),
                 )
-                .map_err(|e| Refusal::api("export_failed", &e.to_string()))?
-                .bytes
+                .map_err(|e| Refusal::api("export_failed", &e.to_string()))?;
+                outcome.simplified = exported.simplified;
+                outcome.writer_notes = exported.writer_notes;
+                exported.bytes
             }
             _ => match selection {
                 Some(roots) => mesh_export::export_occurrences(
@@ -287,10 +276,10 @@ impl Host for CliHost {
             Some(p) => {
                 std::fs::write(p, &bytes)
                     .map_err(|e| Refusal::api("save_failed", &format!("{p}: {e}")))?;
-                Ok(None)
             }
-            None => Ok(Some(bytes)),
+            None => outcome.bytes = Some(bytes),
         }
+        Ok(outcome)
     }
 
     fn import_document(
@@ -547,19 +536,18 @@ fn display_units(name: Option<&str>) -> skp_export::DisplayUnits {
         .unwrap_or(skp_export::DisplayUnits::Meters)
 }
 
-fn skp_target(format: DocFormat, compat: bool) -> skp_export::Target {
-    match format {
-        DocFormat::SkpStream(n) => skpwright_release(n)
-            .map(skp_export::Target::Stream)
-            .unwrap_or(skp_export::Target::Skp2026),
-        _ => skp_export::Target::Skp2026,
-    }
-    .with_compat(compat)
-}
-
-/// The Skpwright release a stream format's number names.
-fn skpwright_release(number: u8) -> Option<skp_import::skpwright::Release> {
-    skp_import::skpwright::Release::of_name(u32::from(number))
+/// The writer target a SketchUp format names, through the one name table
+/// `skp-export` owns. Every name `DocFormat` takes is in it.
+fn skp_target(format: DocFormat) -> Result<skp_export::Target, Refusal> {
+    skp_export::target_from_name(&format.as_str()).ok_or_else(|| {
+        Refusal::api(
+            "save_failed",
+            &format!(
+                "\"{}\" is not a SketchUp format Hew writes.",
+                format.as_str()
+            ),
+        )
+    })
 }
 
 fn write_file(target: &Path, bytes: &[u8]) -> Result<(), Refusal> {
@@ -588,10 +576,9 @@ fn open_skp(
     doc.forget_history().map_err(|e| load_failed(&e))?;
     let source =
         skp_export::SkpSource::after_open(bytes.to_vec(), &doc, &parsed.provenance, &report);
-    let format = match skp_export::target_of(bytes) {
-        skp_export::Target::Skp2026 | skp_export::Target::Skp2026Compat => DocFormat::Skp,
-        skp_export::Target::Stream(r) => DocFormat::SkpStream(r.number()),
-    };
+    // The file's own version when Hew can name it, else by content.
+    let format = DocFormat::from_name(&skp_export::target_name(skp_export::target_of(bytes)))
+        .unwrap_or(DocFormat::Skp);
     let in_part = noted || source.drops_file_content(&parsed.provenance);
     Ok((doc, format, source, in_part))
 }
@@ -600,20 +587,21 @@ fn open_skp(
 /// path: a `.skp` path takes only a SketchUp format, and a SketchUp format
 /// takes only a `.skp` path, so one format's bytes never land in the
 /// other's file. Without one, a `.skp` path keeps the working document's
-/// own `.skp` container (the 2026 one when it did not come from a `.skp`)
+/// own SketchUp version (by content when it did not come from a `.skp`)
 /// and any other path writes `.hew`.
-/// `compat` asks for revision 17 of the 2021-and-later container; asked for
-/// any other resolved format (a `.hew` path, a stream release) it would be
-/// silently dropped, so it is refused. An explicit `false` is the same as
-/// absent, as in the app.
-fn refuse_compat_off_container(compat: bool, format: DocFormat) -> Result<(), Refusal> {
-    if compat && format != DocFormat::Skp {
+/// `compat` is deprecated: where the save resolves to bare `skp` it writes
+/// `skp2026` (and the document is bound to it); a container year takes it
+/// with no effect. Asked for any other resolved format (a `.hew` path, a
+/// version before SketchUp 2021) it would be silently dropped, so it is
+/// refused. An explicit `false` is the same as absent, as in the app.
+fn resolve_compat(compat: bool, format: DocFormat) -> Result<DocFormat, Refusal> {
+    if compat && !api::takes_compat(format) {
         return Err(Refusal::api(
             "format_mismatch",
-            "`compat` applies to the 2021-and-later container (format \"skp\"); this save resolves to another format.",
+            "`compat` is deprecated and applies to format \"skp\", where it writes \"skp2026\"; this save resolves to another format, so name the version instead.",
         ));
     }
-    Ok(())
+    Ok(api::apply_compat(format, compat))
 }
 
 fn resolve_save_format(
@@ -626,7 +614,7 @@ fn resolve_save_format(
         Some(f) if f.is_skp() != skp_path => Err(Refusal::api(
             "format_mismatch",
             &format!(
-                "format \"{}\" contradicts the path \"{}\": a .skp path takes format \"skp\", \"skp3\" to \"skp8\" or \"skp2013\" to \"skp2020\", \
+                "format \"{}\" contradicts the path \"{}\": a .skp path takes format \"skp\", \"skp2027\" down to \"skp2013\" or \"skp8\" down to \"skp3\", \
                  any other path takes \"hew\". Change the extension or drop the format.",
                 f.as_str(),
                 target.display()

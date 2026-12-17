@@ -302,7 +302,10 @@ fn a_run_hew_built_keeps_a_claim_near_the_bound_through_an_export() {
     )
     .unwrap();
     assert_eq!(claimed(&doc).len(), n, "Hew's own claims are adopted");
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let out = export(&doc, target, ENV).unwrap();
         let back = open(&out.bytes).0;
         assert_eq!(claimed(&back).len(), n, "{target:?}");

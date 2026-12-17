@@ -108,7 +108,7 @@ fn a_dimension_through_an_unmoved_weighted_placement_keeps_its_anchor() {
     add_box(&mut doc, 5.0);
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -145,7 +145,7 @@ fn new_placement_pids(bend: impl Fn(&mut Model)) -> Vec<u32> {
     let mut d = Document::new();
     add_box(&mut d, 0.0);
     add_box(&mut d, 1.5);
-    let bytes = skp_export::export(&d, Target::Skp2026, env())
+    let bytes = skp_export::export(&d, Target::ByContent, env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();

@@ -113,7 +113,10 @@ fn an_adopted_circle_claim_holds_on_the_objects_own_vertices() {
 fn a_whole_export_neither_gains_nor_loses_an_adopted_circle_claim() {
     let doc = doc_with_claim_ends_off_the_vertices();
     let (before, _) = claims(&doc);
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let out = export(&doc, target, env()).unwrap();
         let back = skp_import::import(&out.bytes).unwrap();
         let mut d2 = Document::new();

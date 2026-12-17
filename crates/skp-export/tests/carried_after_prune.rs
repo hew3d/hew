@@ -110,6 +110,7 @@ fn plug() -> Dictionary {
         name: "plug".into(),
         entries: vec![("good".into(), Value::Int(7))],
         flag: 0,
+        children: Vec::new(),
     }
 }
 
@@ -196,7 +197,7 @@ fn source(nested: bool) -> Vec<u8> {
     }
     let mut d = Document::new();
     d.ingest(import_scene(roots), Vec::new()).unwrap();
-    let first = save(&d, Target::Skp2026, env(), None).unwrap();
+    let first = save(&d, Target::ByContent, env(), None).unwrap();
     let mut m = Model::parse(&first.export.bytes).unwrap();
     let h = run_of(&m, "Hollow");
     m.geometry[h].mesh = Default::default();
@@ -247,7 +248,7 @@ fn check(nested: bool, edit: impl Fn(&mut Document)) {
     let gone = named_group(&doc, "Gone");
     doc.delete_node(NodeId::Group(gone)).unwrap();
     edit(&mut doc);
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
     assert!(
         m.definitions.iter().all(|d| d.name != "Gone"),

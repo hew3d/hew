@@ -72,6 +72,7 @@ Start with these documents — they are the source of truth:
   log line and its ledger class. A toast for a `prevented` refusal, or a
   completed action that silently does nothing, fails the playtest.
 - Every solid Hew creates is watertight. That never changes.
+- SketchUp versions are 3 to 8, then the years 2013 and later. A header's 13 to 27 is Skpwright's internal number: anything a person reads says "SketchUp 2014", never "14", and there are no releases 9 to 12.
 - Ask before: adding a dependency to kernel crates, changing the file
   format, changing the public wasm-api surface, or cross-crate refactors.
 - The licensing wall is absolute: nothing derived from the SketchUp SDK

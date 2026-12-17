@@ -185,9 +185,13 @@ fn doc_two_groups() -> Document {
 
 /// The two-group file with the outer group painted Steel, opened.
 fn painted_open() -> (Document, SkpSource, Vec<u8>) {
-    let bytes = export(&doc_two_groups(), Target::Skp2026Compat, env())
-        .unwrap()
-        .bytes;
+    let bytes = export(
+        &doc_two_groups(),
+        Target::Release(skpwright::Release::R2021),
+        env(),
+    )
+    .unwrap()
+    .bytes;
     let painted = paint_world_groups(&bytes, "Steel");
     let (d, src) = open(&painted);
     let p = parts(&d);
@@ -235,7 +239,7 @@ fn doc_group_pair() -> Document {
 fn pair_file(painted: usize) -> Vec<u8> {
     let bytes = export(
         &doc_group_pair(),
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
     )
     .unwrap()
@@ -367,7 +371,9 @@ fn t1_sibling_cleared_while_other_keeps_paint() {
         let b = comp(&mut d, 3.0);
         d.group_nodes(&[NodeId::Instance(a), NodeId::Instance(b)])
             .unwrap();
-        let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+        let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+            .unwrap()
+            .bytes;
         let painted = paint_nested(&bytes, "Steel", None);
         let (mut d, src) = open(&painted);
         let steel = by_name(&d, "Steel");
@@ -425,7 +431,9 @@ fn t2_nested_inner_loses_witness() {
         let (inner, _) = d.group_nodes(&[NodeId::Instance(b)]).unwrap();
         d.group_nodes(&[NodeId::Instance(a), NodeId::Group(inner)])
             .unwrap();
-        let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+        let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+            .unwrap()
+            .bytes;
         let painted = paint_nested(&bytes, "Steel", Some("Blue"));
         let (mut d, src) = open(&painted);
         let steel = by_name(&d, "Steel");
@@ -511,7 +519,9 @@ fn t3_t4_objects_in_painted_group() {
             members.push(NodeId::Instance(comp(&mut d, 0.0)));
         }
         d.group_nodes(&members).unwrap();
-        let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+        let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+            .unwrap()
+            .bytes;
         let painted = if with_part {
             paint_nested(&bytes, "Steel", None)
         } else {
@@ -695,7 +705,9 @@ fn sibling_file() -> Vec<u8> {
     let b = comp(&mut d, 3.0);
     d.group_nodes(&[NodeId::Instance(a), NodeId::Instance(b)])
         .unwrap();
-    let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+    let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+        .unwrap()
+        .bytes;
     paint_nested(&bytes, "Steel", None)
 }
 
@@ -710,7 +722,9 @@ fn nested_file(inner: Option<&str>) -> Vec<u8> {
     let (g, _) = d.group_nodes(&[NodeId::Instance(b)]).unwrap();
     d.group_nodes(&[NodeId::Instance(a), NodeId::Group(g)])
         .unwrap();
-    let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+    let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+        .unwrap()
+        .bytes;
     paint_nested(&bytes, "Steel", inner)
 }
 
@@ -846,7 +860,9 @@ fn raw_geometry_in_a_painted_group_keeps_the_paint_it_showed() {
     for move_it in [false, true] {
         let mut d = Document::new();
         keep(&mut d, "Steel", [236, 238, 234], 0.0);
-        let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+        let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+            .unwrap()
+            .bytes;
         let (mut d, src) = open(&bytes);
         let steel = by_name(&d, "Steel");
         let o = d.live_object_ids()[0];
@@ -872,7 +888,9 @@ fn raw_geometry_in_a_painted_group_keeps_the_paint_it_showed() {
         keep(&mut d, "Steel", [236, 238, 234], 9.0);
         let o = add_box(&mut d, 3.0);
         d.group_nodes(&[NodeId::Object(o)]).unwrap();
-        let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+        let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+            .unwrap()
+            .bytes;
         let mut m = skpwright::Model::parse(&bytes).unwrap();
         let world = world_run(&m);
         let s = slot_of(&m, "Steel").unwrap();
@@ -945,7 +963,9 @@ fn an_object_shown_painted_in_a_painted_group_reopens_painted() {
         let part = comp(&mut d, 0.0);
         d.group_nodes(&[NodeId::Object(o), NodeId::Instance(part)])
             .unwrap();
-        let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+        let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+            .unwrap()
+            .bytes;
         let painted = paint_nested(&bytes, "Steel", None);
         let (mut d, src) = open(&painted);
         let steel = by_name(&d, "Steel");

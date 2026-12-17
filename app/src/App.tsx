@@ -128,9 +128,7 @@ import { smoothLevelFor } from './curveActions'
 import { makeFileHost, isTauri, FileReadError, UnsupportedFileError, type DocFormat, type ExportFileType, type FileHost, type FileRef, type ImportReport, type ImportPick, type OpenPick } from './io/fileHost'
 import {
   panelIdFor,
-  exportPanelIdFor,
   savePanelFormats,
-  saveCompatFrom,
   exportChoiceFrom,
   exportPanelFormats,
   hasNativeSavePanel,
@@ -138,9 +136,8 @@ import {
   isSkpExportFormat,
   saveFormatFrom,
   type ExportFormat as PanelExportFormat,
-  type SkpExportFormat,
 } from './io/savePanel'
-import { isSkpFormat, nameForFormat, normalizeDocFormat, saveFormatForPath, skpTarget, takesCompat } from './io/docFormat'
+import { applyCompat, isSkpContainerYear, isSkpFormat, nameForFormat, normalizeDocFormat, saveFormatForPath, skpTarget, versionFor, type SkpVersionFormat } from './io/docFormat'
 import {
   INITIAL_SESSION,
   deriveTitle,
@@ -1152,7 +1149,7 @@ export default function App() {
   const lastLoadErrorRef = useRef<string | null>(null)
   /** Save As format dialog: the format pre-selected, plus the resolver of
    * the promise `promptSaveFormat` hands the Save As flow; null = closed. */
-  const [saveFormatPrompt, setSaveFormatPrompt] = useState<{ initial: DocFormat; compat: boolean } | null>(null)
+  const [saveFormatPrompt, setSaveFormatPrompt] = useState<{ initial: DocFormat } | null>(null)
   /** True while import_dae is running (blocks main thread). */
   const [isImporting, setIsImporting] = useState(false)
   /** How far a `.skp` open has come (the overlay's bar); null while an
@@ -1423,10 +1420,10 @@ export default function App() {
   // The one-time `.skp` loss notice has been shown for the current document
   // (reset on every document load — Open / New — never on save).
   const skpNoticeShownRef = useRef(false)
-  // The document's file is revision 17 of the 2021-and-later container (or was
-  // last saved with "avoid features older SketchUp versions cannot open"): a
-  // save keeps to it. Set by an open and by Save As; false for anything else.
-  const skpCompatRef = useRef(false)
+  // The SketchUp version of this document's last SketchUp export; the next
+  // Export opens its Version list there. Cleared by every New and Open, so a
+  // newly opened file starts at its own version.
+  const lastSkpExportVersionRef = useRef<SkpVersionFormat | null>(null)
   // Resolver for the Save As format dialog's promise (see promptSaveFormat).
   const saveFormatResolveRef = useRef<((answer: SaveFormatAnswer | null) => void) | null>(null)
   // `.skp` source persistence for crash recovery: the source (100+ MB) is
@@ -3896,7 +3893,7 @@ export default function App() {
     // the one-time `.skp` loss notice is due again (never reset on save).
     skpSourceGenRef.current += 1
     skpNoticeShownRef.current = false
-    skpCompatRef.current = false
+    lastSkpExportVersionRef.current = null
     setSkpNotice(null)
     // What the file carries from a newer Hew: the bar now (its counts are those
     // at load), the leftover dialog once the document is on screen.
@@ -4367,7 +4364,7 @@ export default function App() {
       setOpenProgress(null)
     }
     let step: OpenStepProgress
-    let report: ImportReport & { container: string; compat?: boolean }
+    let report: ImportReport & { container: string }
     // Ends the open the app gives up on. The kernel keeps a begun open until
     // something ends it, and refuses every edit meanwhile. This stands in for
     // a kernel `open_skp_abandon`: a begin that is refused (bytes that are not
@@ -4413,7 +4410,7 @@ export default function App() {
         await nextPaint()
         step = scene.open_skp_step(OPEN_STEP_BUDGET_MS) as OpenStepProgress
       }
-      report = step.report as ImportReport & { container: string; compat?: boolean }
+      report = step.report as ImportReport & { container: string }
       flushSync(() => setOpenProgress({ phase: 'view', done: 0, total: 1 }))
       await nextPaint()
       // The file IS this state: its import actions are on the undo stack, but
@@ -4451,15 +4448,18 @@ export default function App() {
         if (discardsUnsaved) void clearRecoverySnapshot()
         settle()
       }
-      const format = normalizeDocFormat(report.container)
-      skpCompatRef.current = report.compat === true
+      // The report names the file's own version (`skp2023`), or `skp` for a
+      // container file whose year Hew cannot name; an empty or unknown answer
+      // is a SketchUp file too, never a Hew one.
+      const containerFormat = normalizeDocFormat(report.container)
+      const format: DocFormat = containerFormat === 'hew' ? 'skp' : containerFormat
       // A file read only in part is not bound to the document: a Save over it
       // would replace the whole file with the part, so Save asks where.
       const inPart = report.incomplete === true
       const ref: FileRef | null = inPart ? null : { name: pick.name, format, handle: pick.handle ?? null }
       setDocSession(inPart ? afterPartialOpen(pick.name, Date.now()) : afterOpen(ref, Date.now()))
       // The import is done: announce the real document.
-      noteDocumentEvent('opened', pick.name, ref)
+      noteDocumentEvent('opened', pick.name, ref, format)
       pumpEvents(scene)
       if (opts?.silentReport !== true || inPart) setImportReport(report)
       const kernelMemory = kernelMemoryBytes()
@@ -4863,7 +4863,7 @@ export default function App() {
    * file's own (the API's `units`); absent, a save back keeps the file's
    * units and a new file takes the app's. */
   const saveToRef = useCallback(
-    async (ref: FileRef | null, units?: string, compatArg?: boolean): Promise<boolean> => {
+    async (ref: FileRef | null, units?: string): Promise<boolean> => {
       // A `.skp` open is still building the document: nothing is written.
       if (skpOpenStepsRef.current) return false
       const scene = sceneRef.current
@@ -4939,8 +4939,6 @@ export default function App() {
         let bytes: Uint8Array
         let simplified: string[] = []
         let writerNotes: string[] = []
-        // Recorded in `skpCompatRef` only once the write lands.
-        let savedCompat: boolean | null = null
         const skp = isSkpFormat(ref.format)
         // The save point is read right before the document is serialized,
         // and nothing awaits between the two: an edit made during any later
@@ -4950,9 +4948,7 @@ export default function App() {
         let stripping: Promise<Uint8Array> | null = null
         if (skp) {
           savePoint = savePointOf(scene, documentGenerationRef.current)
-          const compat = takesCompat(ref.format) && (compatArg ?? skpCompatRef.current)
-          const out = scene.save_skp(skpTarget(ref.format), units ?? getLengthUnit(), units !== undefined, compat) as SkpWrite
-          savedCompat = compat
+          const out = scene.save_skp(skpTarget(ref.format), units ?? getLengthUnit(), units !== undefined) as SkpWrite
           bytes = out.bytes
           simplified = out.simplified
           writerNotes = out.writer_notes
@@ -5006,7 +5002,6 @@ export default function App() {
           await refreshItemThumbnail()
           return false
         }
-        if (savedCompat !== null) skpCompatRef.current = savedCompat
         // The document is now bound to `newRef`: a `.skp` takes the written
         // file as the source of its next save; a `.hew` has none.
         if (skp) scene.commit_skp_save()
@@ -5048,13 +5043,13 @@ export default function App() {
 
   // Save As's in-app format choice (the native picker follows it). Resolves
   // with the chosen format, or null when the dialog is canceled.
-  const promptSaveFormat = useCallback((initial: DocFormat, initialCompat: boolean): Promise<SaveFormatAnswer | null> => {
+  const promptSaveFormat = useCallback((initial: DocFormat): Promise<SaveFormatAnswer | null> => {
     return new Promise((resolve) => {
       // Defense in depth: fail a still-open prompt cleanly before taking
       // over the resolver slot.
       if (saveFormatResolveRef.current !== null) saveFormatResolveRef.current(null)
       saveFormatResolveRef.current = resolve
-      setSaveFormatPrompt({ initial, compat: initialCompat })
+      setSaveFormatPrompt({ initial })
     })
   }, [])
   const settleSaveFormat = useCallback((answer: SaveFormatAnswer | null) => {
@@ -5072,25 +5067,22 @@ export default function App() {
     // format list, with the path), from the in-app step in the browser.
     const initial = docSession.currentRef?.format ?? 'hew'
     let format: DocFormat
-    let compat = false
     let target: string | null = null
     if (hasNativeSavePanel() && fileHostRef.current.writeTo !== undefined) {
       try {
         const name = nameForFormat(documentName(docSessionRef.current), initial)
-        const pick = await pickSaveTarget(t`Save As`, name, savePanelFormats(initial, skpCompatRef.current), panelIdFor(initial))
+        const pick = await pickSaveTarget(t`Save As`, name, savePanelFormats(initial), panelIdFor(initial))
         if (pick === null) return false // panel canceled
         format = saveFormatFrom(pick)
-        compat = saveCompatFrom(pick)
         target = pick.path
       } catch (err: unknown) {
         handleToast(t`Save As failed: ${ph({ reason: friendlyErrorText(err) })}`)
         return false
       }
     } else {
-      const chosen = await promptSaveFormat(initial, skpCompatRef.current)
+      const chosen = await promptSaveFormat(initial)
       if (chosen === null) return false // dialog canceled
       format = chosen.format
-      compat = takesCompat(chosen.format) && chosen.compat
     }
     // The dialog may have been open when an open or a plugin command
     // started: it does not write a half-built document, however it was
@@ -5119,7 +5111,7 @@ export default function App() {
       let simplified: string[] = []
       let writerNotes: string[] = []
       if (isSkpFormat(format)) {
-        const out = scene.save_skp(skpTarget(format), getLengthUnit(), undefined, compat) as SkpWrite
+        const out = scene.save_skp(skpTarget(format), getLengthUnit(), undefined) as SkpWrite
         bytes = out.bytes
         simplified = out.simplified
         writerNotes = out.writer_notes
@@ -5145,7 +5137,6 @@ export default function App() {
       // file as the source of its next save; a `.hew` has none.
       if (isSkpFormat(format)) scene.commit_skp_save()
       else scene.set_skp_source(undefined)
-      skpCompatRef.current = compat
       skpSourceGenRef.current += 1
       const atSavedMark = markSavedIfUnmoved(scene, savePoint, documentGenerationRef.current)
       commitSave(newRef, atSavedMark)
@@ -5686,20 +5677,25 @@ export default function App() {
     // original file; bumping the generation re-writes it under this window's
     // own slot on the next autosave.
     scene.set_skp_source(snapshot.source ?? undefined)
-    // `applyLoadedBytes` reset the revision-17 choice; it is recomputed from
-    // the recovered source, whose revision is the file's own.
-    const SceneClass = scene.constructor as unknown as { skp_container_compat(b: Uint8Array): boolean }
-    skpCompatRef.current =
-      snapshot.source !== null &&
-      takesCompat(normalizeDocFormat(meta.format)) &&
-      SceneClass.skp_container_compat(snapshot.source)
     skpSourceGenRef.current += 1
+    // The recovered document's format: the source blob holds the file as last
+    // opened or saved, so for a SketchUp document it is the authority (it names
+    // the file's own version). A Hew document, a missing blob and a blob that
+    // does not parse fall back to the recorded format; an old record's
+    // `skp2026` reads as the year 2026.
+    const recorded = normalizeDocFormat(meta.format)
+    let recoveredFormat: DocFormat = recorded
+    if (recorded !== 'hew' && snapshot.source !== null) {
+      const SceneClass = scene.constructor as unknown as { skp_source_container(b: Uint8Array): string }
+      const fromBlob = normalizeDocFormat(SceneClass.skp_source_container(snapshot.source))
+      if (fromBlob !== 'hew') recoveredFormat = fromBlob
+    }
     const recoveredRef: FileRef | null =
-      meta.path !== null ? { name: meta.name, format: normalizeDocFormat(meta.format), handle: meta.path } : null
+      meta.path !== null ? { name: meta.name, format: recoveredFormat, handle: meta.path } : null
     setDocSession(afterRecovery(recoveredRef, meta.path !== null ? undefined : meta.name, meta.savedAt))
     // Recovering a Library item's own file keeps it the Library item: a Save
     // must go through the Library, never write a plain document over the file.
-    if (isTauri && recoveredRef !== null && meta.path !== null && normalizeDocFormat(meta.format) === 'hew') {
+    if (isTauri && recoveredRef !== null && meta.path !== null && recoveredFormat === 'hew') {
       void bindLibraryItemForPath(meta.path, snapshot.bytes, recoveredRef, false)
     }
     // The recovered document still only exists in the recovery snapshot —
@@ -7401,12 +7397,12 @@ export default function App() {
     }
   }, [docSession.currentRef, docSession.importedName, handleToast])
 
-  // SketchUp export (`.skp`, the 2026 container or a 2017 to 2020 release): a copy
+  // SketchUp export (`.skp`, any version from 2027 to 3): a copy
   // written out through `Scene.export_skp`, which leaves the document's own
   // `.skp` source alone. Whatever the file could not hold exactly is listed
   // in the same notice a `.skp` Save shows — every time (an export is a
   // deliberate act, not a recurring save), and with no "Save a .hew copy".
-  const exportSkp = useCallback(async (format: SkpExportFormat, compat = false) => {
+  const exportSkp = useCallback(async (version: SkpVersionFormat) => {
     const scene = sceneRef.current
     if (scene === null) {
       handleToast(t`Export failed: viewport not ready.`)
@@ -7415,8 +7411,8 @@ export default function App() {
     let out: SkpWrite
     try {
       pushCameraStateToScene(scene)
-      // The dialog's `skp` is the 2026 container (the wasm target's name).
-      out = scene.export_skp(format === 'skp' ? 'skp2026' : format, getLengthUnit(), format === 'skp' && compat) as SkpWrite
+      // Always a version name: the writer is never asked for "by content".
+      out = scene.export_skp(version, getLengthUnit()) as SkpWrite
     } catch (err: unknown) {
       handleToast(t`Export failed: ${ph({ reason: friendlyErrorText(err) })}`)
       return
@@ -7430,7 +7426,8 @@ export default function App() {
       })
       if (exportedTo !== null) {
         handleToast(t`Exported SketchUp file.`)
-        LogStore.log.info('app', `Exported ${format} (${out.bytes.length} bytes)`)
+        lastSkpExportVersionRef.current = version
+        LogStore.log.info('app', `Exported ${version} (${out.bytes.length} bytes)`)
         if (out.simplified.length > 0 || out.writer_notes.length > 0) {
           setSkpNotice({ simplified: out.simplified, writerNotes: out.writer_notes, offerHewCopy: false })
         }
@@ -7440,12 +7437,12 @@ export default function App() {
     }
   }, [handleToast, pushCameraStateToScene])
 
-  const handleExportFormat = useCallback((format: ExportFormat, stlSegmentsPerTurn: number, svg?: SvgExportOptions, skpCompat = false, cages?: boolean) => {
+  const handleExportFormat = useCallback((format: ExportFormat, stlSegmentsPerTurn: number, svg?: SvgExportOptions, skpVersion?: SkpVersionFormat, cages?: boolean) => {
     if (pulseIfHeld()) return
     setExportDialogOpen(false)
     exportCagesRef.current = cages === true && behaviorEnabled('export-cages') ? true : undefined
     if (isSkpExportFormat(format)) {
-      void exportSkp(format, skpCompat)
+      void exportSkp(skpVersion ?? versionFor(docSessionRef.current.currentRef?.format))
     } else if (format === 'glb') {
       void exportGltf()
     } else if (format === 'usdz') {
@@ -7472,13 +7469,13 @@ export default function App() {
     const extension = isSkpExportFormat(initial) ? 'skp' : initial
     const name = `${documentBaseName(docSessionRef.current)}.${extension}`
     try {
-      const pick = await pickSaveTarget(t`Export`, name, exportPanelFormats(unit, initial, skpCompatRef.current, sceneRef.current?.has_smoothed_objects() === true), exportPanelIdFor(initial))
+      const pick = await pickSaveTarget(t`Export`, name, exportPanelFormats(unit, lastSkpExportVersionRef.current ?? versionFor(docSessionRef.current.currentRef?.format), sceneRef.current?.has_smoothed_objects() === true), initial)
       if (pick === null) return
       const choice = exportChoiceFrom(pick, unit)
       if (choice === null) return
       lastExportFormatRef.current = choice.format
       exportTargetRef.current = pick.path
-      handleExportFormat(choice.format, choice.stlSegmentsPerTurn, choice.svg, choice.skpCompat, choice.cages)
+      handleExportFormat(choice.format, choice.stlSegmentsPerTurn, choice.svg, choice.skpVersion, choice.cages)
     } catch (err: unknown) {
       handleToast(t`Export failed: ${ph({ reason: friendlyErrorText(err) })}`)
     }
@@ -7621,14 +7618,20 @@ export default function App() {
         if (ref === null) {
           return { ok: false, refusal: 'save_failed', message: 'the document has no file to save to' }
         }
-        // `compat` is for the 2021-and-later container only; an explicit
-        // `compat:false` is the same as absent (a revision-17 file stays so).
-        if (args.compat === true && ref !== null && !takesCompat(ref.format)) {
-          return {
-            ok: false,
-            refusal: 'format_mismatch',
-            message: '`compat` applies to the 2021-and-later container (format "skp")',
+        // `compat` is deprecated: with by-content `skp` it writes `skp2026`; a
+        // container year (2021 to 2027) is written as it is; Hew and the older
+        // versions refuse it. An explicit `compat:false` is the same as absent.
+        if (args.compat === true) {
+          if (!(ref.format === 'skp' || isSkpContainerYear(ref.format))) {
+            return {
+              ok: false,
+              refusal: 'format_mismatch',
+              message: '`compat` is deprecated and applies to format "skp", where it writes "skp2026"; name the version instead',
+            }
           }
+          // The format the write binds: `skp` plus `compat` is the year 2026.
+          const applied = applyCompat(ref.format, true)
+          if (applied !== ref.format) ref = { ...ref, format: applied }
         }
         if (args.copy === true) {
           // Save a copy: write the bytes, change nothing about this document
@@ -7642,7 +7645,7 @@ export default function App() {
             // first write; `save_skp` mints its own).
             if (!isSkpFormat(ref.format)) scene.ensure_document_id()
             const bytes = isSkpFormat(ref.format)
-              ? (scene.save_skp(skpTarget(ref.format), units ?? getLengthUnit(), units !== undefined, takesCompat(ref.format) && (args.compat === true || (args.format === undefined && skpCompatRef.current))) as SkpWrite).bytes
+              ? (scene.save_skp(skpTarget(ref.format), units ?? getLengthUnit(), units !== undefined) as SkpWrite).bytes
               : new Uint8Array(scene.save())
             void reportDocumentId()
             await fileHostRef.current.save(bytes, ref)
@@ -7656,7 +7659,7 @@ export default function App() {
           }
         }
         lastSaveErrorRef.current = 'the document could not be saved'
-        const saved = await saveToRef(ref, units, args.compat === true ? true : args.format !== undefined ? false : undefined)
+        const saved = await saveToRef(ref, units)
         return saved
           ? { ok: true }
           : { ok: false, refusal: 'save_failed', message: lastSaveErrorRef.current }
@@ -11570,7 +11573,6 @@ export default function App() {
       {saveFormatPrompt !== null && (
         <SaveFormatDialog
           initial={saveFormatPrompt.initial}
-          initialCompat={saveFormatPrompt.compat}
           onChoose={(answer) => { if (!pulseIfHeld()) settleSaveFormat(answer) }}
           onCancel={() => settleSaveFormat(null)}
         />
@@ -11620,7 +11622,7 @@ export default function App() {
       {exportDialogOpen && (
         <ExportDialog
           onExport={handleExportFormat}
-          initialCompat={skpCompatRef.current}
+          initialSkpVersion={lastSkpExportVersionRef.current ?? versionFor(docSession.currentRef?.format)}
           onCancel={() => setExportDialogOpen(false)}
           hasSmoothed={sceneRef.current?.has_smoothed_objects() === true}
         />

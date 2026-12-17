@@ -11,7 +11,10 @@
 use super::camera::{RawCamera, parse_camera_or_view};
 use super::{CmdError, Ctx, Handler};
 use crate::Refusal;
-use crate::host::{DocFormat, Host, ImportImage, ImportOptions, SaveOutcome, SnapshotParams};
+use crate::host::{
+    DocFormat, Host, ImportImage, ImportOptions, SaveOutcome, SnapshotParams, apply_compat,
+    takes_compat,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -167,7 +170,10 @@ struct SaveParams {
     /// own (hew-cli's live render fallback). Always `.hew` bytes.
     #[serde(default)]
     return_bytes: bool,
-    /// `"hew"`, `"skp"` (the 2026 container), `"skp3"` to `"skp8"` or `"skp2013"` to `"skp2020"`; absent means the path's extension
+    /// `"hew"`, `"skp"` (SketchUp 2026's format, or SketchUp 2027's when the
+    /// model holds something only 2027 saves), or a SketchUp version's own
+    /// file: `"skp2027"` down to `"skp2013"`, `"skp8"` down to `"skp3"`;
+    /// absent means the path's extension
     /// (or, with no path, the working file's own format) decides.
     #[serde(default)]
     format: Option<DocFormat>,
@@ -175,10 +181,9 @@ struct SaveParams {
     /// host decides as the app's File > Save does.
     #[serde(default)]
     units: Option<String>,
-    /// For the 2021-and-later container (`skp`): write revision 17, which
-    /// every SketchUp since 2021 opens, leaving out what only newer versions
-    /// hold (itemised in `writer_notes`). Absent, the lowest revision that
-    /// holds the content.
+    /// Deprecated. Where the format is `skp`, write `skp2026` instead (name
+    /// the version). A container year (`skp2021` to `skp2027`) takes it with
+    /// no effect; `hew` and the older versions refuse it.
     #[serde(default)]
     compat: bool,
 }
@@ -196,6 +201,9 @@ pub(crate) fn check_length_format(format: &str) -> Result<(), CmdError> {
         )))
     }
 }
+
+/// The refusal text for `compat` on a format that cannot take it.
+const COMPAT_DEPRECATED: &str = "`compat` is deprecated and applies to format \"skp\", where it writes \"skp2026\"; name the version instead";
 
 /// A save's `format` and, for a SketchUp file, what it could not hold.
 fn outcome_fields(outcome: &SaveOutcome) -> Value {
@@ -222,10 +230,8 @@ fn save_doc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
     if let Some(u) = &units {
         check_length_format(u)?;
     }
-    if compat && !matches!(format, None | Some(DocFormat::Skp)) {
-        return Err(CmdError::Params(
-            "`compat` applies to the 2021-and-later SketchUp container (format \"skp\")".into(),
-        ));
+    if compat && format.is_some_and(|f| !takes_compat(f)) {
+        return Err(CmdError::Params(COMPAT_DEPRECATED.into()));
     }
     if return_bytes
         && (path.is_some()
@@ -339,7 +345,7 @@ struct ExportParams {
     /// Export only these placements (or definitions at identity).
     #[serde(default)]
     selection: Option<Vec<Value>>,
-    /// For `format: "skp"`: write revision 17 of the container (see
+    /// Deprecated: with `format: "skp"`, write `skp2026` (see
     /// `hew.doc.save`).
     #[serde(default)]
     compat: bool,
@@ -358,16 +364,21 @@ fn export_doc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         compat,
         cages,
     } = parse(params)?;
-    if compat && format != "skp" {
-        return Err(CmdError::Params(
-            "`compat` applies to format \"skp\", the 2021-and-later container".into(),
-        ));
+    let skp_format = DocFormat::skp_from_name(&format);
+    if compat && !skp_format.is_some_and(takes_compat) {
+        return Err(CmdError::Params(COMPAT_DEPRECATED.into()));
     }
+    // `compat` on an export is the format's own rewrite: `skp` becomes
+    // `skp2026`, a container year is untouched.
+    let format = match skp_format {
+        Some(f) => apply_compat(f, compat).as_str(),
+        None => format,
+    };
     if let Some(u) = &units {
         check_length_format(u)?;
-        if DocFormat::skp_from_name(&format).is_none() {
+        if skp_format.is_none() {
             return Err(CmdError::Params(format!(
-                "units applies to SketchUp files (\"skp\", \"skp3\" to \"skp8\", \"skp2013\" to \"skp2020\"); \"{format}\" has none to set"
+                "units applies to SketchUp files (\"skp\", \"skp2027\" down to \"skp2013\", \"skp8\" down to \"skp3\"); \"{format}\" has none to set"
             )));
         }
     }
@@ -383,7 +394,7 @@ fn export_doc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
         }
         None => None,
     };
-    let bytes = ctx
+    let outcome = ctx
         .host
         .export_document(
             ctx.doc,
@@ -392,17 +403,20 @@ fn export_doc(ctx: &mut Ctx, params: &Value) -> Result<Value, CmdError> {
             segments_per_turn.unwrap_or(0),
             units.as_deref(),
             selection.as_deref(),
-            compat,
             cages.unwrap_or(false),
         )
         .map_err(CmdError::Refusal)?;
-    Ok(match bytes {
-        Some(bytes) => serde_json::json!({
-            "bytes_base64": encode_base64(&bytes),
-            "format": format,
-        }),
-        None => serde_json::json!({ "format": format }),
-    })
+    let mut out = serde_json::json!({ "format": format });
+    if let Some(bytes) = &outcome.bytes {
+        out["bytes_base64"] = Value::String(encode_base64(bytes));
+    }
+    // What the version left out rides with every SketchUp export, empty
+    // when nothing was.
+    if skp_format.is_some() {
+        out["simplified"] = serde_json::json!(outcome.simplified);
+        out["writer_notes"] = serde_json::json!(outcome.writer_notes);
+    }
+    Ok(out)
 }
 
 // ----------------------------------------------------------- hew.doc.import

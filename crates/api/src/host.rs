@@ -493,21 +493,15 @@ pub struct ImportImage {
 /// `hew.doc.save`/`hew.doc.export` write a SketchUp file in one.
 pub const LENGTH_FORMATS: &[&str] = &["m", "cm", "mm", "arch", "frac_in", "dec_in"];
 
-/// The stream releases a SketchUp file is saved in, newest first: the
-/// major number of each release's version string (3 to 8 and 13 to 20 for
-/// SketchUp 2013 to 2020). The one table every surface reads; adding a
-/// release is one number here (and its writer in Skpwright).
-pub const SKP_STREAM_RELEASES: &[u8] = &[20, 19, 18, 17, 16, 15, 14, 13, 8, 7, 6, 5, 4, 3];
-
-/// The marketing name of a stream release: its year for 13 to 20 (SketchUp
-/// 2017), its number below that (SketchUp 8).
-pub fn skp_stream_year(release: u8) -> u32 {
-    if release >= 13 {
-        2000 + u32::from(release)
-    } else {
-        u32::from(release)
-    }
-}
+/// The SketchUp versions a file is saved as, newest first, by the number
+/// a person knows them by: the year for 2013 to 2027, the number for 3 to 8
+/// (public SketchUp versions are 3 to 8, then the years). Header numbers
+/// never appear here or in a wire name. The one table every surface reads;
+/// adding a version is one number here (and its writer in Skpwright).
+pub const SKP_VERSIONS: &[u16] = &[
+    2027, 2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016, 2015, 2014, 2013, 8, 7,
+    6, 5, 4, 3,
+];
 
 /// The file format of a document (`hew.doc.save`'s `format`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -515,13 +509,13 @@ pub enum DocFormat {
     /// The native `.hew` format.
     #[default]
     Hew,
-    /// A SketchUp file in the 2026 container, what current SketchUp saves
-    /// (wire name `"skp"`).
+    /// A SketchUp file with no fixed version (wire name `"skp"`): SketchUp
+    /// 2026's format, or SketchUp 2027's when the model holds something
+    /// only 2027 saves.
     Skp,
-    /// A SketchUp file in the stream container in one release of
-    /// [`SKP_STREAM_RELEASES`], by the major number of its version string
-    /// (wire names `"skp3"` to `"skp8"`, `"skp2013"` to `"skp2020"`).
-    SkpStream(u8),
+    /// A SketchUp file in one version of [`SKP_VERSIONS`], by its public
+    /// number (wire names `"skp3"` to `"skp8"`, `"skp2013"` to `"skp2027"`).
+    SkpVersion(u16),
 }
 
 impl<'de> serde::Deserialize<'de> for DocFormat {
@@ -542,23 +536,23 @@ impl<'de> serde::Deserialize<'de> for DocFormat {
 
 impl DocFormat {
     /// The wire name: `"hew"`, `"skp"`, `"skp3"` to `"skp8"` or
-    /// `"skp2013"` to `"skp2020"`.
+    /// `"skp2013"` to `"skp2027"`.
     pub fn as_str(self) -> String {
         match self {
             DocFormat::Hew => "hew".into(),
             DocFormat::Skp => "skp".into(),
-            DocFormat::SkpStream(r) => format!("skp{}", skp_stream_year(r)),
+            DocFormat::SkpVersion(n) => format!("skp{n}"),
         }
     }
 
-    /// The wire names of the SketchUp formats, the 2026 container first
-    /// and the stream releases newest to oldest.
+    /// The wire names of the SketchUp formats: `"skp"` first, then the
+    /// versions newest to oldest.
     pub fn skp_wire_names() -> Vec<String> {
         std::iter::once("skp".to_string())
             .chain(
-                SKP_STREAM_RELEASES
+                SKP_VERSIONS
                     .iter()
-                    .map(|&r| DocFormat::SkpStream(r).as_str()),
+                    .map(|&n| DocFormat::SkpVersion(n).as_str()),
             )
             .collect()
     }
@@ -581,23 +575,49 @@ impl DocFormat {
     }
 
     /// The SketchUp format a wire name stands for (`"skp"`, `"skp3"` to
-    /// `"skp2020"`); `None` for any other name.
+    /// `"skp8"`, `"skp2013"` to `"skp2027"`); `None` for any other name.
+    /// The number must be one of [`SKP_VERSIONS`], written without padding.
     pub fn skp_from_name(name: &str) -> Option<DocFormat> {
         if name == "skp" {
             return Some(DocFormat::Skp);
         }
-        let n: u32 = name.strip_prefix("skp")?.parse().ok()?;
-        SKP_STREAM_RELEASES
-            .iter()
-            .copied()
-            .find(|&r| skp_stream_year(r) == n && name == format!("skp{n}"))
-            .map(DocFormat::SkpStream)
+        let n: u16 = name.strip_prefix("skp")?.parse().ok()?;
+        SKP_VERSIONS
+            .contains(&n)
+            .then_some(DocFormat::SkpVersion(n))
+            .filter(|f| f.as_str() == name)
     }
 
-    /// Whether this is one of the SketchUp containers.
+    /// Whether this is one of the SketchUp formats.
     pub fn is_skp(self) -> bool {
         !matches!(self, DocFormat::Hew)
     }
+
+    /// Whether this is a SketchUp container year, `"skp2021"` to
+    /// `"skp2027"`: the files that take the deprecated `compat` flag with
+    /// no effect.
+    pub fn is_skp_container_year(self) -> bool {
+        matches!(self, DocFormat::SkpVersion(n) if (2021..=2027).contains(&n))
+    }
+}
+
+/// The deprecated `compat` flag, in one place: `Skp` with `compat` is
+/// `SkpVersion(2026)` (the file `compat` always wrote); everything else is
+/// returned unchanged. The caller has already refused `hew` and the stream
+/// versions (`skp3` to `skp2020`), and a container year takes the flag with
+/// no effect.
+pub fn apply_compat(resolved: DocFormat, compat: bool) -> DocFormat {
+    match (resolved, compat) {
+        (DocFormat::Skp, true) => DocFormat::SkpVersion(2026),
+        (f, _) => f,
+    }
+}
+
+/// Whether `compat` may accompany this resolved format: bare `skp` (where
+/// it writes `skp2026`) and a container year (no effect). `hew` and a
+/// stream version refuse it.
+pub fn takes_compat(resolved: DocFormat) -> bool {
+    matches!(resolved, DocFormat::Skp) || resolved.is_skp_container_year()
 }
 
 /// What [`Host::save_document`] did.
@@ -609,8 +629,37 @@ pub struct SaveOutcome {
     pub format: Option<DocFormat>,
     /// What a SketchUp file could not hold exactly (empty for a `.hew`).
     pub simplified: Vec<String>,
-    /// What the 2017 writer dropped (empty otherwise).
+    /// What the chosen SketchUp version left out, in public version names
+    /// (empty for a `.hew`).
     pub writer_notes: Vec<String>,
+}
+
+/// What [`Host::export_document`] did: the bytes, unless the host wrote the
+/// file itself, and what a SketchUp version left out (both lists empty for
+/// every other format).
+#[derive(Debug, Clone, Default)]
+pub struct ExportOutcome {
+    /// The exported bytes, when the host did not write the file itself.
+    pub bytes: Option<Vec<u8>>,
+    /// What Hew changed to fit a SketchUp file (empty for other formats).
+    pub simplified: Vec<String>,
+    /// What the chosen SketchUp version left out, in public version names
+    /// ("SketchUp 2022 does not hold ..."); empty otherwise.
+    pub writer_notes: Vec<String>,
+}
+
+impl ExportOutcome {
+    /// The host wrote the file itself and has nothing to report.
+    pub fn written() -> ExportOutcome {
+        ExportOutcome::default()
+    }
+    /// Bytes handed back, with nothing left out.
+    pub fn bytes(bytes: Vec<u8>) -> ExportOutcome {
+        ExportOutcome {
+            bytes: Some(bytes),
+            ..ExportOutcome::default()
+        }
+    }
 }
 
 impl SaveOutcome {
@@ -739,10 +788,11 @@ pub trait Host {
     /// keeps the file's own units, a new file takes the display units. A
     /// `.hew` has no display units and ignores it.
     ///
-    /// `compat` writes the 2021-and-later container at revision 17 (leaving
-    /// out what only newer SketchUp versions open, with a note for each
-    /// kind); it is meaningless for a `.hew` or a stream release. A save
-    /// back over a revision-17 file keeps to revision 17 without it.
+    /// `compat` is deprecated: where the format resolves to bare `skp`, it
+    /// writes `skp2026` instead (SketchUp 2026's own file); a container
+    /// year takes it with no effect, and `hew` and a stream version refuse
+    /// it ([`apply_compat`]). A save back over a file Hew can name writes
+    /// that file's own version.
     fn save_document(
         &mut self,
         doc: &kernel::Document,
@@ -783,11 +833,9 @@ pub trait Host {
     /// own convention); hosts exporting formats with no curve resolution
     /// concept ignore it. `units` (one of [`LENGTH_FORMATS`], SketchUp
     /// formats only) is the display units a `.skp` opens in; `None` means
-    /// the host's display units. `compat` (the 2021-and-later `skp`
-    /// container only) writes revision 17, leaving out what only newer
-    /// SketchUp versions open; a stream release and every other format
-    /// ignore it. `cages`: export smoothed objects' cages instead of their
-    /// Smooth surfaces (mesh formats).
+    /// the host's display units. `cages`: export smoothed objects' cages
+    /// instead of their Smooth surfaces (mesh formats). A SketchUp export
+    /// returns what the version left out in the outcome's lists.
     #[allow(clippy::too_many_arguments)]
     fn export_document(
         &mut self,
@@ -797,9 +845,8 @@ pub trait Host {
         segments_per_turn: u32,
         units: Option<&str>,
         selection: Option<&[crate::locate::RenderRoot]>,
-        compat: bool,
         cages: bool,
-    ) -> Result<Option<Vec<u8>>, Refusal> {
+    ) -> Result<ExportOutcome, Refusal> {
         let _ = (
             doc,
             format,
@@ -807,7 +854,6 @@ pub trait Host {
             segments_per_turn,
             units,
             selection,
-            compat,
             cages,
         );
         Err(unsupported("export"))

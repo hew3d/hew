@@ -72,7 +72,9 @@ fn part_draws(d: &Document, steel: MaterialId) -> bool {
 #[test]
 fn a_placement_inside_a_painted_group_keeps_the_groups_paint() {
     let (d, _) = doc();
-    let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+    let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+        .unwrap()
+        .bytes;
 
     // Paint the group, the way SketchUp does: the group placement's own
     // matref, the part's matref staying 0 and its faces unpainted.

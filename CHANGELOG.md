@@ -16,10 +16,17 @@ files altogether says so under **Changed**.
 ### Added
 
 - Save PDF writes Polish, Czech, Turkish, Greek, Cyrillic, and Arabic text as itself, and the text can be selected and searched. Every character outside Western European used to print as `?`. A fraction such as ⅜ prints as one character. Text the bundled fonts do not cover, such as Japanese, Hebrew, Chinese, Korean, and Thai, and some symbols, is drawn as a picture that matches the preview and cannot be selected.
+- Save As and Export write a SketchUp file for the exact version you pick, 2021 through 2027 included. Those seven used to be one choice, "SketchUp 2021 and later".
+- API and `hew-cli`: `hew.doc.save` and `hew.doc.export` take the formats `skp2021` to `skp2027`, beside `skp2013` to `skp2020` and `skp3` to `skp8`. `hew.doc.export` returns `simplified` and `writer_notes`, as `hew.doc.save` does.
 - API and `hew-cli`: `hew.print.pdf` embeds the same fonts. Text that no font covers prints as empty boxes, and the result names it in a new `warnings` field: `[{"code": "pdf_text_not_drawn", "strings": […]}]`. `hew-cli dispatch` also prints one line on stderr.
 
 ### Changed
 
+- Save As and Export have one **SketchUp (.skp)** entry with a **Version** list: SketchUp 2027 down to 2013, then 8 down to 3. It replaces "SketchUp 2021 and later (.skp)", the "Older SketchUp versions" group, and the checkbox "Avoid features older SketchUp versions cannot open". The list starts on the version of the file you opened, and on SketchUp 2027 for a document that did not come from a `.skp`.
+- A file from SketchUp 2021 to 2027 saves back as its own version. Save used to write every one of them as a SketchUp 2026 or 2027 file.
+- A version that cannot hold something in the model leaves it out, and the save notice lists it. SketchUp 2021 to 2024 leave out the metallic, roughness, and map data of physically based materials, and SketchUp 2021 writes nested tags as flat tags named by their path.
+- Notes about what a SketchUp save left out name the version the way SketchUp does, as "SketchUp 2014". Some used to give an internal number in place of the year.
+- API and `hew-cli`: `compat` on `hew.doc.save` and `hew.doc.export` is deprecated. With `skp` it writes `skp2026`; with `skp2021` to `skp2027` it does nothing; with any other format it is refused, as before. Name the version instead.
 - A saved PDF with any text outside Western European is set in Noto Sans instead of Helvetica, and its text runs 5 to 10% wider. A PDF with only Western European text is the same file as before. Print…, which goes through the system print dialog, is unchanged.
 - Save PDF in the Print dialog opens its save panel in the folder of the document's file. It used to open in the folder the last file panel had used. For a document that has never been saved, the desktop app opens where it did before, and the browser opens where the last PDF from the Print dialog was saved.
 - The date on a printed page follows Hew's language. English Hew on a Japanese system used to print a Japanese date. Your region's date format is kept when it shares Hew's language, so British English still prints the day first.
@@ -38,6 +45,10 @@ files altogether says so under **Changed**.
 - A typed `0` in Push/Pull and Offset turns red with "Type a distance other than 0." when you press `Enter` or pause for half a second, and nothing is committed. It used to be refused after `Enter` with "Move more before committing". Keep typing, `0.5` for example, and the red clears.
 - A number typed while the active tool has nothing to apply it to shows in red with a reason such as "Select has no value to type right now." The digits used to be ignored or to switch tools one key at a time. A single `1` to `6` with nothing typed still switches tools.
 - Position Texture ends its session when the model changes under it, for example by an undo. The pins go away and a note beside the cursor reads "Position Texture ended because the model changed. Click the face to start again." The pins used to stay on screen until you next moved the mouse, clicked, or typed.
+
+### Fixed
+
+- A tag nested under a hidden tag is written hidden in a file saved as SketchUp 2021 or older, where Hew writes tags flat, and a scene that hides a tag hides the tags nested under it. Both used to come out visible in SketchUp.
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 

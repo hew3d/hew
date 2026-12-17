@@ -106,7 +106,7 @@ fn groups(n: usize) -> Document {
 /// as holding sketches takes another path on open and is not that case.
 fn reopen(doc: &Document, foreign: bool) -> (Document, SkpSource) {
     let t = Instant::now();
-    let mut bytes = export(doc, Target::Skp2026, env()).unwrap().bytes;
+    let mut bytes = export(doc, Target::ByContent, env()).unwrap().bytes;
     if foreign {
         let mut model = Model::parse(&bytes).unwrap();
         model.dictionaries.retain(|a| a.owner != Owner::Model);
@@ -133,7 +133,7 @@ fn best_saves(
 ) -> (Duration, Duration) {
     let time = |(doc, src): &(Document, SkpSource)| {
         let t = Instant::now();
-        let saved = save(doc, Target::Skp2026, env(), Some(src)).unwrap();
+        let saved = save(doc, Target::ByContent, env(), Some(src)).unwrap();
         let took = t.elapsed();
         assert!(!saved.export.bytes.is_empty());
         took

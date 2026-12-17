@@ -36,7 +36,7 @@ fn env() -> WriteEnv {
 }
 
 fn saved_crs(doc: &Document, src: Option<&SkpSource>) -> Option<skpwright::Crs> {
-    let saved = save(doc, Target::Skp2026, env(), src).unwrap();
+    let saved = save(doc, Target::ByContent, env(), src).unwrap();
     Model::parse(&saved.export.bytes).unwrap().features.crs
 }
 
@@ -142,13 +142,13 @@ fn a_fresh_write_carries_the_documents_record() {
     assert_eq!(crs.map_projection, g.map_projection);
     assert_eq!(crs.map_zone, g.map_zone);
     assert_eq!(crs.map_unit, g.map_unit);
-    assert_eq!(crs.map_unit_metres, g.map_unit_metres);
+    assert_eq!(crs.map_unit_meters, g.map_unit_metres);
     assert_eq!(crs.tgl_id, g.tgl_id);
     assert_eq!(crs.calibration_file_name, g.calibration_file_name);
     assert!(crs.unknown.is_empty());
 
     // And it opens again as the same record.
-    let saved = save(&doc, Target::Skp2026, env(), None).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), None).unwrap();
     let (reopened, _) = open(&saved.export.bytes);
     assert_eq!(reopened.geo_reference(), Some(&g));
 }

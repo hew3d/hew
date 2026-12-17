@@ -86,6 +86,13 @@ pub(crate) fn used_slots(m: &Model) -> BTreeSet<u16> {
 }
 
 impl Author<'_> {
+    /// Whether a tag's layer shows. A hidden tag hides its subtree: with
+    /// folders the folder carries that, and where the layers are flat each
+    /// layer under a hidden tag is hidden itself.
+    pub(crate) fn tag_visible(&self, path: &[String], hidden: bool) -> bool {
+        !(hidden || (!self.folders && (1..path.len()).any(|n| self.doc.tag_hidden(&path[..n]))))
+    }
+
     /// The name a tag's new layer takes: the last segment in a container
     /// with folders, the joined path in one without.
     pub(crate) fn layer_name_for(&self, path: &[String]) -> String {
@@ -140,6 +147,84 @@ impl Author<'_> {
                 }
             }
         }
+    }
+
+    /// In a version without folders, gives up the source file's folder
+    /// tree: its layers are flat and named by their path already. Each
+    /// folder's attributes go on the layer of its tag (the tag's own win
+    /// over a same-named one), a folder's tag that got a layer only because
+    /// every tag does gives it up when nothing is on it and it carries no
+    /// attributes, and the pages' hidden folders go
+    /// (`finish_pages`; the scenes hide the layers under them instead).
+    /// Answers whether the file had folders to give up.
+    pub(crate) fn release_source_folders(&mut self) -> bool {
+        let old_pre = std::mem::take(&mut self.src_folder_paths);
+        if old_pre.is_empty() && self.model.features.layer_folders.is_empty() {
+            return false;
+        }
+        self.model.features.layer_folders.clear();
+        let index_of =
+            |m: &Model, slot: u16| m.layer_links.iter().find(|l| l.0 == slot).map(|l| l.1);
+        // The folders' attributes, by path.
+        let mut folder_attrs: BTreeMap<Vec<String>, Vec<skpwright::Dictionary>> = BTreeMap::new();
+        let dictionaries = std::mem::take(&mut self.model.dictionaries);
+        for a in dictionaries {
+            match a.owner {
+                skpwright::Owner::LayerFolder(i) => {
+                    if let Some(p) = old_pre.get(i) {
+                        folder_attrs
+                            .entry(p.clone())
+                            .or_default()
+                            .extend(a.dictionaries);
+                    }
+                }
+                _ => self.model.dictionaries.push(a),
+            }
+        }
+        let used = used_slots(&self.model);
+        for p in &old_pre {
+            let attrs = folder_attrs.remove(p).unwrap_or_default();
+            let Some(slot) = self.layer_slot.get(p).copied() else {
+                continue;
+            };
+            let Some(i) = index_of(&self.model, slot) else {
+                continue;
+            };
+            let owner = skpwright::Owner::Layer(i);
+            let own = self.model.dictionaries.iter().any(|a| a.owner == owner);
+            if attrs.is_empty() {
+                // A folder with tags under it lives on in their layers'
+                // names (and a hidden one in their hidden layers,
+                // `tag_visible`); an empty one keeps its layer, or it would
+                // be lost.
+                let parent = self
+                    .doc
+                    .tag_meta()
+                    .any(|(q, _)| q.len() > p.len() && q.starts_with(p));
+                if parent && !own && self.new_tag_layers.contains(p) && !used.contains(&slot) {
+                    // Pruned with the other unclaimed layers.
+                    self.layer_slot.remove(p);
+                }
+                continue;
+            }
+            let mut merged: Vec<skpwright::Dictionary> = attrs;
+            let mine: Vec<skpwright::Dictionary> = self
+                .model
+                .dictionaries
+                .iter()
+                .filter(|a| a.owner == owner)
+                .flat_map(|a| a.dictionaries.iter().cloned())
+                .collect();
+            merged.retain(|d| !mine.iter().any(|n| n.name == d.name));
+            merged.extend(mine);
+            self.model.dictionaries.retain(|a| a.owner != owner);
+            self.model.dictionaries.push(skpwright::Attributes {
+                owner,
+                dictionaries: merged,
+            });
+        }
+        self.folder_paths = Some((old_pre, Vec::new()));
+        true
     }
 
     /// Writes the folder tree the tags' paths spell (after the layers

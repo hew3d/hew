@@ -175,10 +175,11 @@ fn scene(with_legs: bool) -> Scene {
 
 fn targets() -> Vec<Target> {
     vec![
-        Target::Skp2026,
-        Target::Skp2026Compat,
-        Target::Stream(skpwright::Release::R2017),
-        Target::Stream(skpwright::Release::R5),
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2026),
+        Target::Release(skpwright::Release::R2021),
+        Target::Release(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R5),
     ]
 }
 
@@ -277,20 +278,20 @@ fn locks_survive_hew_to_skp_to_hew() {
 #[test]
 fn a_release_too_old_for_locks_drops_them_and_says_so() {
     let s = scene(true);
-    let out = export(&s.doc, Target::Stream(skpwright::Release::R4), env()).unwrap();
+    let out = export(&s.doc, Target::Release(skpwright::Release::R4), env()).unwrap();
     assert!(
         file_locks(&out.bytes).values().all(|&l| !l),
-        "release 4 has no lock to write"
+        "SketchUp 4 has no lock to write"
     );
     assert!(
         out.writer_notes
             .iter()
-            .any(|n| n.starts_with("locks are not stored by release 4")),
+            .any(|n| n.starts_with("locks are not stored by SketchUp 4")),
         "{:?}",
         out.writer_notes
     );
     // Release 5 is the first that stores them, and drops nothing.
-    let out = export(&s.doc, Target::Stream(skpwright::Release::R5), env()).unwrap();
+    let out = export(&s.doc, Target::Release(skpwright::Release::R5), env()).unwrap();
     assert!(file_locks(&out.bytes).values().any(|&l| l));
     assert!(
         !out.writer_notes.iter().any(|n| n.contains("lock")),
@@ -333,10 +334,17 @@ fn locked_copy_in_a_group(target: Target) -> (Vec<u8>, u32) {
     }
     assert_eq!(n, 1);
     let bytes = match target {
-        Target::Stream(r) => skpwright::StreamDocument::from_model_with(&m, r, env())
-            .unwrap()
-            .write(),
-        _ => skpwright::Document::from_model_with(&m, env())
+        Target::Release(r) if r.container() == skpwright::Container::Stream => {
+            skpwright::StreamDocument::from_model_with(&m, r, env())
+                .unwrap()
+                .write()
+        }
+        Target::Release(r) => {
+            m.to_archive_with(skpwright::ArchiveTarget::Release(r), env())
+                .unwrap()
+                .0
+        }
+        Target::ByContent => skpwright::Document::from_model_with(&m, env())
             .unwrap()
             .write()
             .unwrap(),
@@ -368,7 +376,10 @@ fn component_copy_locks(bytes: &[u8]) -> Vec<bool> {
 
 #[test]
 fn a_locked_copy_inside_a_group_locks_every_copy_on_open() {
-    for target in [Target::Skp2026, Target::Stream(skpwright::Release::R2017)] {
+    for target in [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ] {
         let (bytes, _) = locked_copy_in_a_group(target);
         assert_eq!(component_copy_locks(&bytes), vec![false, false, true]);
         let (doc, _, warnings) = open(&bytes);
@@ -411,7 +422,10 @@ fn a_locked_copy_inside_a_group_locks_every_copy_on_open() {
 /// since is written with the shape's lock.
 #[test]
 fn a_save_back_writes_the_documents_locks_over_the_files() {
-    for target in [Target::Skp2026, Target::Stream(skpwright::Release::R2017)] {
+    for target in [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ] {
         let (bytes, _) = locked_copy_in_a_group(target);
         let (doc, src, _) = open(&bytes);
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
@@ -463,7 +477,7 @@ fn a_save_back_writes_the_documents_locks_over_the_files() {
 /// group rewrites the group, so the member is written locked.
 #[test]
 fn a_put_back_group_and_its_members_take_the_documents_locks() {
-    let target = Target::Skp2026;
+    let target = Target::ByContent;
     let mut doc = Document::new();
     let a = NodeId::Object(board(&mut doc, 0.0));
     let b = NodeId::Object(board(&mut doc, 2.0));
@@ -600,11 +614,11 @@ fn a_locked_placed_image_is_saved_unlocked_with_a_note() {
                 .is_some_and(|n| matches!(n.origin, skp_import::Origin::Image { .. }))
         })
         .expect("the image is an instance");
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     assert!(!saved.export.simplified.iter().any(|n| n == NOTE));
     doc.set_nodes_locked(&[NodeId::Instance(image)], true)
         .unwrap();
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     assert!(
         saved.export.simplified.iter().any(|n| n == NOTE),
         "{:?}",

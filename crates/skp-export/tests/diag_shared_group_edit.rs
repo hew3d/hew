@@ -77,7 +77,7 @@ fn file_with_a_copied_group() -> Vec<u8> {
     let gm = group(&mut d, &[m2], "GM");
     let gb = group(&mut d, &[b, gm], "GB");
     d.make_component(&[gb]).unwrap();
-    let bytes = skp_export::export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let bytes = skp_export::export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();
@@ -145,7 +145,10 @@ fn moving_a_group_whose_definition_is_copied_leaves_the_copy_alone() {
         .expect("the top-level group");
     doc.transform_group(g, &Transform::translation(Vec3::new(0.3, 0.2, 0.5)))
         .unwrap();
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
         let (again, _, _) = common::sweep::open(&saved.export.bytes).unwrap();
         let diffs = common::sweep::compare(&doc, &again);

@@ -490,8 +490,9 @@ export interface HewTestHarness {
    * returning the ImportReport (object/watertight/leaky/skipped/warnings).
    * Additive, exactly like File▸Import's kernel call. Test-only. */
   importStl(bytes: number[], unitScale: number): StlImportReportJs
-  /** `Scene.skp_container(bytes)`: which `.skp` container the bytes are
-   * (`'skp2026'`, a stream release such as `'skp2017'` or `'skp8'`, or `''`). Reads nothing from the document. Test-only. */
+  /** `Scene.skp_container(bytes)`: which SketchUp version the bytes are
+   * (`'skp2023'`, `'skp2017'`, `'skp8'`; `'skp'` for a container file whose year
+   * Hew cannot name; `''` for bytes that are not a SketchUp file). Reads nothing from the document. Test-only. */
   skpContainer(bytes: number[]): string
   // recording ( high + low, one artifact)
   startRecording(): void

@@ -111,9 +111,9 @@ fn tagged(tags: &[Vec<Vec<String>>]) -> usize {
 #[test]
 fn a_save_back_with_a_source_keeps_the_shared_sketch_tag() {
     for target in [
-        Target::Stream(skpwright::Release::R2017),
-        Target::Skp2026,
-        Target::Skp2026Compat,
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2021),
     ] {
         let first = export(&wholly_shared(), target, env()).unwrap().bytes;
         let (mut doc, src) = open(&first);

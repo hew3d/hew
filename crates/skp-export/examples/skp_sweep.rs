@@ -4,7 +4,7 @@
 //! 1. open (import into a fresh document);
 //! 2. save back unchanged, building on the file (its own container);
 //! 3. export whole, without the source, to SketchUp 2017 and to the 2026
-//!    container, both its current and its compatibility form;
+//!    container (by content) and to SketchUp 2021;
 //! 4. edit — a solid moved, one deleted, a placement moved, another
 //!    deleted, a box drawn, a material made translucent, a tag hidden;
 //!    whatever the document refuses is skipped and named — and save back;
@@ -290,17 +290,17 @@ fn sweep(bytes: &[u8], path: &Path, keep: Option<&Path>) -> Result<Outcome, Fail
 
     // 3. Whole exports, which the source's digest is done with after.
     for (step, t) in [
-        ("export-2017", Target::Stream(skpwright::Release::R2017)),
-        ("export-2026", Target::Skp2026),
-        ("export-2026-compat", Target::Skp2026Compat),
+        ("export-2017", Target::Release(skpwright::Release::R2017)),
+        ("export-2026", Target::ByContent),
+        ("export-2021", Target::Release(skpwright::Release::R2021)),
     ] {
         match timed(step, || export(&doc, t, ENV)) {
             Err(e) => problems.push(format!("export {t:?}: {e}")),
             Ok(x) => checked(
                 match t {
-                    Target::Stream(_) => "check-export-2017",
-                    Target::Skp2026 => "check-export-2026",
-                    Target::Skp2026Compat => "check-export-2026-compat",
+                    Target::Release(r) if r.number() == 21 => "check-export-2021",
+                    Target::Release(_) => "check-export-2017",
+                    Target::ByContent => "check-export-2026",
                 },
                 &format!("export {t:?}"),
                 &x.bytes,
@@ -347,9 +347,8 @@ fn sweep(bytes: &[u8], path: &Path, keep: Option<&Path>) -> Result<Outcome, Fail
                     })
                     .collect();
                 let c = match target {
-                    Target::Stream(r) => r.number().to_string(),
-                    Target::Skp2026 => "26".to_string(),
-                    Target::Skp2026Compat => "26c".to_string(),
+                    Target::Release(r) => r.number().to_string(),
+                    Target::ByContent => "26".to_string(),
                 };
                 std::fs::write(dir.join(format!("{stem}-{c}.skp")), &s.export.bytes).unwrap();
                 std::fs::write(

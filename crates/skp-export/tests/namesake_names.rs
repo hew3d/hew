@@ -71,7 +71,10 @@ fn namesake_components_read_back_under_their_own_name() {
     assert_eq!(want.len(), 2);
     assert!(want.iter().all(|(n, _)| n.as_deref() == Some("W")));
 
-    for target in [Target::Skp2026, Target::Stream(skpwright::Release::R2017)] {
+    for target in [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ] {
         let bytes = export(&doc, target, WriteEnv::system()).unwrap().bytes;
         let out = skp_import::import(&bytes).unwrap();
         let mut back = Document::new();

@@ -270,7 +270,7 @@ pub(crate) fn kept_unshown_note(f: &skpwright::Features) -> Option<String> {
             "current style records",
         ),
         (
-            f.layer_page_behaviour.len(),
+            f.layer_page_behavior.len(),
             "layer page behavior",
             "layer page behaviors",
         ),
@@ -4949,7 +4949,7 @@ fn geo_of(c: &skpwright::Crs) -> kernel::GeoReference {
         map_projection: c.map_projection.clone(),
         map_zone: c.map_zone.clone(),
         map_unit: c.map_unit.clone(),
-        map_unit_metres: c.map_unit_metres,
+        map_unit_metres: c.map_unit_meters,
         tgl_id: c.tgl_id.clone(),
         calibration_file_name: c.calibration_file_name.clone(),
     }
@@ -5897,7 +5897,7 @@ mod tests {
             kind: skpwright::DefinitionKind::Group,
             description: String::new(),
             source_path: String::new(),
-            behaviour: Default::default(),
+            behavior: Default::default(),
             timestamp: 0,
             map_index: None,
             thumbnail: None,

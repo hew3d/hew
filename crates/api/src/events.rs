@@ -243,8 +243,9 @@ pub fn tool_changed(tool: &str) -> Value {
 
 /// `document_will_save`, `document_saved`, `document_opened`, and
 /// `document_closed` params. `path` and `format` are left out when
-/// absent; the emitter strips `path` for a connection without
-/// `documents.save`. `saved` and `opened` also carry `document_id`, the
+/// absent. `format` is hew, skp (a SketchUp file with no fixed version), or
+/// skp plus the SketchUp version: skp2023, skp8. The emitter strips `path`
+/// for a connection without `documents.save`. `saved` and `opened` also carry `document_id`, the
 /// document's persistent UUID or `null` when it has none.
 pub fn document_lifecycle(
     kind: &str,

@@ -99,7 +99,10 @@ fn through(doc: &Document, target: Target) -> Document {
 fn a_circle_with_one_gap_stays_one_curve() {
     let doc = circle_with_gaps(&[3]);
     assert_eq!(curve_sizes(&doc), [23]);
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         assert_eq!(curve_sizes(&through(&doc, target)), [23], "{target:?}");
     }
 }
@@ -111,9 +114,9 @@ fn a_circle_with_two_gaps_stays_one_curve() {
     let doc = circle_with_gaps(&[5, 21]);
     assert_eq!(curve_sizes(&doc), [22], "the document holds one curve");
     for target in [
-        Target::Stream(skpwright::Release::R2017),
-        Target::Skp2026,
-        Target::Skp2026Compat,
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2021),
     ] {
         assert_eq!(curve_sizes(&through(&doc, target)), [22], "{target:?}");
     }

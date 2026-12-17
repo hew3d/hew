@@ -25,7 +25,10 @@ fn env() -> WriteEnv {
 }
 
 fn targets() -> [Target; 2] {
-    [Target::Skp2026, Target::Stream(skpwright::Release::R2017)]
+    [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ]
 }
 
 /// Open `bytes` as the app does.
@@ -332,9 +335,11 @@ fn an_unchanged_save_keeps_two_namesake_definitions_as_they_are() {
             }
         }
         let twins = match target {
-            Target::Stream(r) => skpwright::StreamDocument::from_model_with(&model, r, env())
-                .unwrap()
-                .write(),
+            Target::Release(r) if r.container() == skpwright::Container::Stream => {
+                skpwright::StreamDocument::from_model_with(&model, r, env())
+                    .unwrap()
+                    .write()
+            }
             _ => skpwright::Document::from_model_with(&model, env())
                 .unwrap()
                 .write()
@@ -370,9 +375,11 @@ fn an_edited_namesake_definition_saves_back_beside_its_twin() {
             }
         }
         let twins = match target {
-            Target::Stream(r) => skpwright::StreamDocument::from_model_with(&model, r, env())
-                .unwrap()
-                .write(),
+            Target::Release(r) if r.container() == skpwright::Container::Stream => {
+                skpwright::StreamDocument::from_model_with(&model, r, env())
+                    .unwrap()
+                    .write()
+            }
             _ => skpwright::Document::from_model_with(&model, env())
                 .unwrap()
                 .write()
@@ -551,9 +558,11 @@ fn a_file_holding_namesake_definitions_saves_back_each_geometry() {
             }
         }
         let twins = match target {
-            Target::Stream(r) => skpwright::StreamDocument::from_model_with(&model, r, env())
-                .unwrap()
-                .write(),
+            Target::Release(r) if r.container() == skpwright::Container::Stream => {
+                skpwright::StreamDocument::from_model_with(&model, r, env())
+                    .unwrap()
+                    .write()
+            }
             _ => skpwright::Document::from_model_with(&model, env())
                 .unwrap()
                 .write()

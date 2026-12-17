@@ -41,9 +41,9 @@ fn board(doc: &mut Document, x: f64) -> ObjectId {
 
 fn targets() -> Vec<Target> {
     vec![
-        Target::Skp2026,
-        Target::Skp2026Compat,
-        Target::Stream(skpwright::Release::R2017),
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2021),
+        Target::Release(skpwright::Release::R2017),
     ]
 }
 

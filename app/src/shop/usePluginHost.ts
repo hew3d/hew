@@ -50,7 +50,9 @@ export interface ShopPluginHostOptions {
 
 export interface ShopPluginHost {
   /** Tells a running host a document was just opened into the Scene. */
-  noteOpened(scene: Scene, name: string): void
+  /** `format` is the open report's `container` for a `.skp` (its version,
+   * `skp2023`, or `skp`); absent, the name's extension decides. */
+  noteOpened(scene: Scene, name: string, format?: string): void
 }
 
 export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
@@ -93,7 +95,7 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
     }
   }, [scene])
 
-  const noteOpened = useCallback((liveScene: Scene, name: string): void => {
+  const noteOpened = useCallback((liveScene: Scene, name: string, format?: string): void => {
     if (!running.current) return
     // A second model opened in place: the first closes before the second opens.
     if (openName.current !== null) {
@@ -101,7 +103,7 @@ export function useShopPluginHost(opts: ShopPluginHostOptions): ShopPluginHost {
       pumpEvents(liveScene)
     }
     openName.current = name
-    liveScene.note_document_event('opened', name, undefined, name.toLowerCase().endsWith('.skp') ? 'skp' : 'hew')
+    liveScene.note_document_event('opened', name, undefined, format ?? (name.toLowerCase().endsWith('.skp') ? 'skp' : 'hew'))
     pumpEvents(liveScene)
   }, [])
   return { noteOpened }

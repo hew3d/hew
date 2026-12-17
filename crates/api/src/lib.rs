@@ -51,13 +51,13 @@ pub use dispatch::{
 pub use envelope::{ErrorObject, Request, RequestId, Response, codes};
 pub use grant::{Ceiling, Grant, Permission, within_ceiling};
 pub use host::{
-    ContextEntry, ContextKind, DepthPass, DocFormat, Host, ImportImage, ImportOptions,
-    IsolationEntry, LENGTH_FORMATS, LibraryItemEntry, LibraryListing, LibraryReadResult,
-    LibraryWriteResult, LibraryWriteTarget, LineDrawingFormat, LineDrawingParams,
-    LineDrawingResult, NoHost, PrintPdfParams, PrintPdfResult, PrintPdfWarning,
-    SKP_STREAM_RELEASES, SaveOutcome, SelectMode, SelectionEntry, SelectionState, SnapshotCamera,
-    SnapshotParams, SnapshotProjection, SnapshotResult, StandardView, ViewCameraSpec,
-    resolve_document, skp_stream_year,
+    ContextEntry, ContextKind, DepthPass, DocFormat, ExportOutcome, Host, ImportImage,
+    ImportOptions, IsolationEntry, LENGTH_FORMATS, LibraryItemEntry, LibraryListing,
+    LibraryReadResult, LibraryWriteResult, LibraryWriteTarget, LineDrawingFormat,
+    LineDrawingParams, LineDrawingResult, NoHost, PrintPdfParams, PrintPdfResult, PrintPdfWarning,
+    SKP_VERSIONS, SaveOutcome, SelectMode, SelectionEntry, SelectionState, SnapshotCamera,
+    SnapshotParams, SnapshotProjection, SnapshotResult, StandardView, ViewCameraSpec, apply_compat,
+    resolve_document, takes_compat,
 };
 pub use ids::IdResolver;
 pub use refusal::Refusal;

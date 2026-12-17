@@ -750,7 +750,7 @@ impl Registry {
             S,
             Host,
             Req,
-            "Export the attached document (STL/3MF/glTF/USDZ, or SketchUp skp, skp3 to skp8, skp2013 to skp2020); bytes base64, or a path on hosts with filesystem access.",
+            "Export the attached document (STL/3MF/glTF/USDZ, or SketchUp skp, skp2027 down to skp2013, skp8 down to skp3); bytes base64, or a path on hosts with filesystem access.",
         );
         add(
             "hew.doc.import",
@@ -2736,7 +2736,7 @@ impl Registry {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "a .hew file, or a SketchUp .skp file (either container) when the extension is .skp; a later hew.doc.save with no format writes the same container back"
+                        "description": "a .hew file, or a SketchUp .skp file when the extension is .skp; a later hew.doc.save with no format writes the same SketchUp version back"
                     },
                     "focus": window_focus_schema(),
                     "label": window_label_schema()
@@ -2830,11 +2830,11 @@ impl Registry {
                     "format": {
                         "type": "string",
                         "enum": DocFormat::wire_names(),
-                        "description": "\"skp\" is the SketchUp 2021-and-later container (what current SketchUp saves); \"skp3\" to \"skp8\" and \"skp2013\" to \"skp2020\" are those releases' own formats (SketchUp opens a file of its own release or later). Absent: a .skp path keeps the working file's own .skp container (the 2026 one for a document that did not come from a .skp), any other path writes .hew, and no path uses the working file's own format. A format that contradicts the path's extension is refused (format_mismatch)."
+                        "description": "\"skp\" is SketchUp 2026's format, or SketchUp 2027's when the model holds something only 2027 saves; \"skp2027\" down to \"skp2013\" and \"skp8\" down to \"skp3\" are that version's own file (SketchUp opens a file of its own version or later). Absent: a .skp path writes the working file's own SketchUp version back (a document that did not come from a .skp takes \"skp\"), any other path writes .hew, and no path uses the working file's own format. A format that contradicts the path's extension is refused (format_mismatch)."
                     },
                     "compat": {
                         "type": "boolean",
-                        "description": "For the 2021-and-later container (\"skp\") only: write its revision 17, which every SketchUp since 2021 opens, leaving out what only newer versions hold (layer folders, hatch patterns, PBR materials, environments, snaps, procedures, page extras, CRS), each kind itemised in `writer_notes`. Absent or false: the lowest revision that holds the content. A save back over a revision-17 file keeps revision 17 either way. Refused for any other format."
+                        "description": "Deprecated: name the version instead. Where the format is \"skp\", true writes \"skp2026\" (SketchUp 2026's own file, leaving out what only SketchUp 2027 holds, each kind itemised in `writer_notes`) and the document is bound to it. A SketchUp 2021 to 2027 format takes it with no effect. Refused for \"hew\" and for SketchUp 2020 and older."
                     },
                     "units": {
                         "type": "string",
@@ -2850,7 +2850,7 @@ impl Registry {
                     "bytes_base64": { "type": "string" },
                     "format": { "type": "string", "enum": DocFormat::wire_names(), "description": "the format the document was saved in" },
                     "simplified": { "type": "array", "items": { "type": "string" }, "description": "present for a .skp: what the file could not hold exactly" },
-                    "writer_notes": { "type": "array", "items": { "type": "string" }, "description": "present for a .skp: what a stream release or revision-17 (`compat`) save dropped, one entry per kind" }
+                    "writer_notes": { "type": "array", "items": { "type": "string" }, "description": "present for a .skp: what the chosen SketchUp version left out, one entry per kind, naming versions as \"SketchUp 2014\"" }
                 },
                 "additionalProperties": false
             });
@@ -2895,14 +2895,14 @@ impl Registry {
                 .map(String::from)
                 .chain(DocFormat::skp_wire_names())
                 .collect();
-            cmd.summary = "Export the attached document — STL, 3MF, glTF/GLB, USDZ (solids only), or a SketchUp .skp (\"skp\", the 2021-and-later container; \"skp3\" to \"skp8\", \"skp2013\" to \"skp2020\") — bytes base64, or a path on hosts with filesystem access.";
+            cmd.summary = "Export the attached document — STL, 3MF, glTF/GLB, USDZ (solids only), or a SketchUp .skp (\"skp\", SketchUp 2026's format, or SketchUp 2027's when the model holds something only 2027 saves; \"skp2027\" down to \"skp2013\", \"skp8\" down to \"skp3\" for that version's own file) — bytes base64, or a path on hosts with filesystem access.";
             cmd.params_schema = serde_json::json!({
                 "type": "object",
                 "properties": {
                     "format": {
                         "type": "string",
                         "enum": export_formats,
-                        "description": "\"gltf\" is an alias for \"glb\" — every host that implements one implements both. \"skp\" is the SketchUp 2021-and-later container, \"skp3\" to \"skp8\" and \"skp2013\" to \"skp2020\" those releases' formats; exporting never changes the document's own file"
+                        "description": "\"gltf\" is an alias for \"glb\" — every host that implements one implements both. \"skp\" is SketchUp 2026's format, or SketchUp 2027's when the model holds something only 2027 saves; \"skp2027\" down to \"skp2013\" and \"skp8\" down to \"skp3\" are that version's own file; exporting never changes the document's own file"
                     },
                     "path": { "type": "string" },
                     "segments_per_turn": { "type": "integer", "minimum": 8, "maximum": 512 },
@@ -2914,7 +2914,7 @@ impl Registry {
                     "selection": render_selection_schema(),
                     "compat": {
                         "type": "boolean",
-                        "description": "Format \"skp\" only: write revision 17 of the container, leaving out what only newer SketchUp versions hold (see hew.doc.save). Absent or false: the lowest revision that holds the content."
+                        "description": "Deprecated: name the version instead. With format \"skp\", true writes \"skp2026\" (see hew.doc.save). A SketchUp 2021 to 2027 format takes it with no effect. Refused for any other format."
                     },
                     "cages": {
                         "type": "boolean",
@@ -2929,7 +2929,9 @@ impl Registry {
                 "type": "object",
                 "properties": {
                     "format": { "type": "string" },
-                    "bytes_base64": { "type": "string" }
+                    "bytes_base64": { "type": "string" },
+                    "simplified": { "type": "array", "items": { "type": "string" }, "description": "present for a .skp: what the file could not hold exactly" },
+                    "writer_notes": { "type": "array", "items": { "type": "string" }, "description": "present for a .skp: what the chosen SketchUp version left out, one entry per kind, naming versions as \"SketchUp 2014\"" }
                 },
                 "required": ["format"]
             });

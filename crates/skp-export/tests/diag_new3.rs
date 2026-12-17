@@ -30,7 +30,10 @@ fn a_tag_with_a_custom_line_style_saves() {
         unix_time: 1_800_000_000,
         seed: 5,
     };
-    for target in [Target::Skp2026, Target::Stream(skpwright::Release::R2017)] {
+    for target in [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ] {
         let saved = save(&doc, target, env, Some(&src));
         assert!(
             saved.is_ok(),

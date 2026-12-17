@@ -71,7 +71,7 @@ fn file_with_two_parents_sharing_a_child_pid() -> Vec<u8> {
     let ib = group(&mut d, &[b], "IB");
     group(&mut d, &[ia], "PA");
     group(&mut d, &[ib], "PB");
-    let bytes = skp_export::export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let bytes = skp_export::export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();
@@ -194,7 +194,10 @@ fn add_box_inside(doc: &mut Document, parent: &str, x: f64, name: &str) {
 
 fn run(edit_first: &str, edit_second: &str) {
     let bytes = file_with_two_parents_sharing_a_child_pid();
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let (mut doc, src) = open(&bytes);
         let mut want = world(&doc);
         assert_eq!(want.len(), 2, "{want:?}");

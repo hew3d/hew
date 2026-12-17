@@ -111,12 +111,12 @@ fn scene_fill(target: Target, fill: bool) -> Option<bool> {
 #[test]
 fn a_scene_section_fill_is_dropped_by_the_2017_release() {
     assert_eq!(
-        scene_fill(Target::Stream(skpwright::Release::R2017), true),
+        scene_fill(Target::Release(skpwright::Release::R2017), true),
         Some(false),
         "SketchUp 2017 has no section-fill byte; the fill reads back false"
     );
     assert_eq!(
-        scene_fill(Target::Stream(skpwright::Release::R2017), false),
+        scene_fill(Target::Release(skpwright::Release::R2017), false),
         Some(false)
     );
 }
@@ -124,10 +124,10 @@ fn a_scene_section_fill_is_dropped_by_the_2017_release() {
 #[test]
 fn a_scene_section_fill_survives_the_releases_that_store_it() {
     for t in [
-        Target::Stream(skpwright::Release::R2018),
-        Target::Stream(skpwright::Release::R2020),
-        Target::Skp2026,
-        Target::Skp2026Compat,
+        Target::Release(skpwright::Release::R2018),
+        Target::Release(skpwright::Release::R2020),
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2021),
     ] {
         assert_eq!(scene_fill(t, true), Some(true), "{t:?}");
         assert_eq!(scene_fill(t, false), Some(false), "{t:?}");
@@ -146,7 +146,7 @@ fn notes_of(target: Target, fill: bool) -> Vec<String> {
 /// is told so in the export's notes.
 #[test]
 fn a_2017_export_with_section_fill_on_lists_the_note() {
-    let notes = notes_of(Target::Stream(skpwright::Release::R2017), true);
+    let notes = notes_of(Target::Release(skpwright::Release::R2017), true);
     assert!(
         notes.iter().any(|n| n == FILL_NOTE),
         "expected the note {FILL_NOTE:?}, got {notes:?}"
@@ -157,10 +157,10 @@ fn a_2017_export_with_section_fill_on_lists_the_note() {
 #[test]
 fn a_fill_on_export_of_a_release_that_keeps_it_lists_no_fill_note() {
     for t in [
-        Target::Stream(skpwright::Release::R2018),
-        Target::Stream(skpwright::Release::R2020),
-        Target::Skp2026,
-        Target::Skp2026Compat,
+        Target::Release(skpwright::Release::R2018),
+        Target::Release(skpwright::Release::R2020),
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2021),
     ] {
         let notes = notes_of(t, true);
         assert!(
@@ -174,7 +174,7 @@ fn a_fill_on_export_of_a_release_that_keeps_it_lists_no_fill_note() {
 /// of such a scene lists no fill note.
 #[test]
 fn a_2017_export_with_section_fill_off_lists_no_fill_note() {
-    let notes = notes_of(Target::Stream(skpwright::Release::R2017), false);
+    let notes = notes_of(Target::Release(skpwright::Release::R2017), false);
     assert!(
         !notes.iter().any(|n| n == FILL_NOTE),
         "fill is off; no note expected, got {notes:?}"

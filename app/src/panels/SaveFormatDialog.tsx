@@ -1,39 +1,36 @@
 /**
  * SaveFormatDialog — the in-app format choice File ▸ Save As… shows before
- * the native save picker: Hew document, SketchUp 2021 and later (with the
- * option to avoid features older versions cannot open), or an older SketchUp
- * release picked from a list (the file's own release preselected). The picker's filter and forced extension follow the choice
- * (`FileHost.saveAs`'s `format`). The selection starts on the current
+ * the native save picker: Hew document, or SketchUp with a Version list
+ * (every version from 2027 down to 3; the document's own preselected, 2027
+ * for anything else). The picker's filter and forced extension follow the
+ * choice (`FileHost.saveAs`'s `format`). The selection starts on the current
  * document's format (`hew` for a new document).
  *
  * Enter continues, Escape cancels; styled like ConfirmDialog.
  */
 
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { DocFormat } from '../io/fileHost'
 import {
   SAVE_FORMAT_CHOICES,
-  compatLabel,
-  isSkpStreamFormat,
-  olderGroupLabel,
-  olderReleaseFor,
-  takesCompat,
+  SKP_VERSION_FORMATS,
+  isSkpFormat,
+  isSkpVersionFormat,
+  skpVersionLabel,
+  versionFor,
+  type SkpVersionFormat,
 } from '../io/docFormat'
 import { isComposingKey } from '../input/keyboard'
 
-/** What the dialog answers: the format and, for the 2021-and-later
- * container, whether to avoid features older versions cannot open. */
+/** What the dialog answers: Hew, or one SketchUp version (never bare `skp`). */
 export interface SaveFormatAnswer {
-  format: DocFormat
-  compat: boolean
+  format: 'hew' | SkpVersionFormat
 }
 
 interface SaveFormatDialogProps {
   /** The format selected when the dialog opens. */
   initial: DocFormat
-  /** The compat box starts ticked (a revision-17 file is being saved back). */
-  initialCompat?: boolean
   onChoose: (answer: SaveFormatAnswer) => void
   onCancel: () => void
 }
@@ -111,15 +108,12 @@ const CONFIRM_BUTTON_STYLE: React.CSSProperties = {
   border: 'none',
 }
 
-export function SaveFormatDialog({ initial, initialCompat = false, onChoose, onCancel }: SaveFormatDialogProps) {
+export function SaveFormatDialog({ initial, onChoose, onCancel }: SaveFormatDialogProps) {
   const { t } = useLingui()
-  const [format, setFormat] = useState<DocFormat>(initial)
-  const [compat, setCompat] = useState(initialCompat)
-  // The older releases share one radio and a list; it keeps the last release
-  // picked, starting on the file's own.
-  const [older, setOlder] = useState(olderReleaseFor(initial))
-  const olderChosen = isSkpStreamFormat(format)
-  const answer = (): SaveFormatAnswer => ({ format, compat: takesCompat(format) && compat })
+  const [kind, setKind] = useState<'hew' | 'skp'>(isSkpFormat(initial) ? 'skp' : 'hew')
+  // The version list keeps the last version picked, starting on the file's own.
+  const [version, setVersion] = useState<SkpVersionFormat>(versionFor(initial))
+  const answer = useCallback((): SaveFormatAnswer => ({ format: kind === 'hew' ? 'hew' : version }), [kind, version])
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -129,14 +123,15 @@ export function SaveFormatDialog({ initial, initialCompat = false, onChoose, onC
         e.stopPropagation()
         onCancel()
       } else if (e.key === 'Enter') {
-        // A focused button (Cancel, Continue) handles its own Enter.
-        if (e.target instanceof HTMLButtonElement) return
+        // A focused button (Cancel, Continue) handles its own Enter, and
+        // the version list uses it to open and pick.
+        if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLSelectElement) return
         e.preventDefault()
         e.stopPropagation()
-        onChoose({ format, compat: takesCompat(format) && compat })
+        onChoose(answer())
       }
     },
-    [onCancel, onChoose, format, compat],
+    [onCancel, onChoose, answer],
   )
 
   useEffect(() => {
@@ -157,65 +152,49 @@ export function SaveFormatDialog({ initial, initialCompat = false, onChoose, onC
           <Trans>Save As</Trans>
         </div>
         <div role="radiogroup" aria-label={t`File format`}>
-          {SAVE_FORMAT_CHOICES.filter((c) => c.group === undefined).map((choice) => (
-            <Fragment key={choice.format}>
-            <label style={OPTION_STYLE}>
+          {SAVE_FORMAT_CHOICES.map((choice) => (
+            <label key={choice.format} style={OPTION_STYLE}>
               <input
                 type="radio"
                 name="save-format"
                 value={choice.format}
-                checked={format === choice.format}
-                onChange={() => setFormat(choice.format)}
-                autoFocus={choice.format === initial}
+                checked={kind === choice.format}
+                onChange={() => setKind(choice.format)}
+                autoFocus={choice.format === (isSkpFormat(initial) ? 'skp' : 'hew')}
               />
               <span>
                 <div style={OPTION_LABEL_STYLE}>{choice.label}</div>
                 <div style={OPTION_HINT_STYLE}>{choice.hint}</div>
+                {choice.format === 'skp' && (
+                  <div style={{ ...OPTION_HINT_STYLE, marginTop: '6px' }}>
+                    <Trans>Version</Trans>
+                  </div>
+                )}
+                {choice.format === 'skp' && (
+                  <select
+                    aria-label={t`SketchUp version`}
+                    data-testid="save-skp-version"
+                    value={version}
+                    onChange={(e) => {
+                      if (!isSkpVersionFormat(e.target.value)) return
+                      setVersion(e.target.value)
+                      setKind('skp')
+                    }}
+                    style={{ marginTop: '4px' }}
+                  >
+                    {SKP_VERSION_FORMATS.map((f) => {
+                      const year = skpVersionLabel(f)
+                      return (
+                        <option key={f} value={f}>
+                          {t`SketchUp ${year}`}
+                        </option>
+                      )
+                    })}
+                  </select>
+                )}
               </span>
             </label>
-            {takesCompat(choice.format) && format === choice.format && (
-              <label style={{ ...OPTION_STYLE, paddingInlineStart: '30px', alignItems: 'center' }}>
-                <input
-                  type="checkbox"
-                  checked={compat}
-                  onChange={(e) => setCompat(e.target.checked)}
-                  data-testid="save-skp-compat"
-                />
-                <span style={OPTION_HINT_STYLE}>{compatLabel()}</span>
-              </label>
-            )}
-            </Fragment>
           ))}
-          <label style={OPTION_STYLE}>
-            <input
-              type="radio"
-              name="save-format"
-              value="older"
-              checked={olderChosen}
-              onChange={() => setFormat(older)}
-              autoFocus={isSkpStreamFormat(initial)}
-            />
-            <span>
-              <div style={OPTION_LABEL_STYLE}>{olderGroupLabel()}</div>
-              <select
-                aria-label={t`Older SketchUp version`}
-                data-testid="save-older-release"
-                value={older}
-                onChange={(e) => {
-                  const release = olderReleaseFor(e.target.value as DocFormat)
-                  setOlder(release)
-                  setFormat(release)
-                }}
-                style={{ marginTop: '4px' }}
-              >
-                {SAVE_FORMAT_CHOICES.filter((c) => c.group === 'older').map((choice) => (
-                  <option key={choice.format} value={choice.format}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </span>
-          </label>
         </div>
         <div style={BUTTON_ROW_STYLE}>
           <button style={CANCEL_BUTTON_STYLE} onClick={onCancel}>

@@ -75,7 +75,7 @@ fn with_placement(k: [f64; 9]) -> Vec<u8> {
     d.ingest(scene, Vec::new()).unwrap();
     let first = skp_export::export(
         &d,
-        skp_export::Target::Skp2026,
+        skp_export::Target::ByContent,
         skp_export::WriteEnv {
             unix_time: 1_800_000_000,
             seed: 11,

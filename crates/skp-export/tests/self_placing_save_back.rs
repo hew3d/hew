@@ -63,7 +63,7 @@ fn group(doc: &mut Document, members: &[NodeId], name: &str) -> NodeId {
 /// SketchUp's Move+Copy of a group stores it: a second placement of the
 /// same definition.
 fn with_a_copy(doc: &Document, copied: &str) -> Vec<u8> {
-    let bytes = skp_export::export(doc, Target::Skp2026, env())
+    let bytes = skp_export::export(doc, Target::ByContent, env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();
@@ -149,7 +149,7 @@ fn a_group_placing_itself_twice_saves_back_at_once() {
     let doc = std::sync::Arc::new(doc);
     let d2 = doc.clone();
     std::thread::spawn(move || {
-        let r = save(&d2, Target::Skp2026, env(), Some(&src));
+        let r = save(&d2, Target::ByContent, env(), Some(&src));
         let _ = tx.send(r.map(|s| s.export.bytes));
     });
     // The walk is linear: a second is plenty. (A walk that visits every
@@ -210,7 +210,7 @@ fn a_weighted_group_placement_saves_back_where_it_was() {
         .write()
         .unwrap();
     let (doc, src) = open(&bytes);
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let (back, _) = open(&saved.export.bytes);
     assert_eq!(extents(&back), extents(&doc));
 }

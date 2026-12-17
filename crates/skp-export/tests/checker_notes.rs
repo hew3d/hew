@@ -63,7 +63,7 @@ fn bytes_of(doc: &Document, target: Target) -> Vec<u8> {
 
 /// The document as the sweep holds it: one that has been read from a file.
 fn read_back(doc: &Document) -> Document {
-    let out = skp_import::import(&bytes_of(doc, Target::Skp2026)).unwrap();
+    let out = skp_import::import(&bytes_of(doc, Target::ByContent)).unwrap();
     let mut back = Document::new();
     back.ingest(out.scene, out.textures_missing).unwrap();
     back
@@ -82,7 +82,7 @@ fn dashed() -> GuideDash {
 
 #[test]
 fn a_guide_dash_lost_by_2017_is_not_a_difference() {
-    let t = Target::Stream(skpwright::Release::R2017);
+    let t = Target::Release(skpwright::Release::R2017);
     let d = guide_doc(p(1.0, 2.0, 0.0), dashed());
     let p = problems(&d, &d, t);
     assert!(p.is_empty(), "2017 has no dash byte: {p:#?}");
@@ -91,9 +91,9 @@ fn a_guide_dash_lost_by_2017_is_not_a_difference() {
 #[test]
 fn a_guide_dash_lost_from_2018_on_is_still_a_difference() {
     for t in [
-        Target::Stream(skpwright::Release::R2018),
-        Target::Stream(skpwright::Release::R2020),
-        Target::Skp2026,
+        Target::Release(skpwright::Release::R2018),
+        Target::Release(skpwright::Release::R2020),
+        Target::ByContent,
     ] {
         let d = guide_doc(p(1.0, 2.0, 0.0), dashed());
         let solid = guide_doc(p(1.0, 2.0, 0.0), GuideDash::SOLID);
@@ -109,7 +109,7 @@ fn a_guide_dash_lost_from_2018_on_is_still_a_difference() {
 
 #[test]
 fn a_moved_guide_is_still_a_difference_for_2017() {
-    let t = Target::Stream(skpwright::Release::R2017);
+    let t = Target::Release(skpwright::Release::R2017);
     let d = guide_doc(p(1.0, 2.0, 0.0), dashed());
     // Off the line, not along it: an infinite line that slides along its own
     // direction is the same line.

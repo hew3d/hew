@@ -108,7 +108,7 @@ fn fixture_with(n: usize, g0_first: bool, extra: Extra) -> Vec<u8> {
         let z = boxed(&mut d, -4.0, 0.25, "Z");
         group(&mut d, &[z], "G0");
     }
-    let bytes = skp_export::export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let bytes = skp_export::export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();
@@ -284,7 +284,10 @@ fn top(doc: &Document, name: &str) -> NodeId {
 
 fn scenario(n: usize, g0_first: bool, delete_g0: bool, edits: &[&str]) {
     let bytes = fixture(n, g0_first);
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let (mut doc, src) = open(&bytes);
         if delete_g0 {
             doc.delete_node(top(&doc, "G0")).unwrap();
@@ -361,7 +364,7 @@ fn fixture_wrap(n: usize, wrap: usize) -> Vec<u8> {
             );
         }
     }
-    let bytes = skp_export::export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let bytes = skp_export::export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap()
         .bytes;
     let mut m = Model::parse(&bytes).unwrap();
@@ -428,7 +431,10 @@ fn fixture_wrap(n: usize, wrap: usize) -> Vec<u8> {
 }
 
 fn scenario_wrap(bytes: Vec<u8>, delete: Option<&str>, edits: &[&str]) {
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let (mut doc, src) = open(&bytes);
         if let Some(g) = delete {
             doc.delete_node(top(&doc, g)).unwrap();
@@ -487,7 +493,10 @@ fn root_shared_three_delete_ia() {
 // container.
 // ======================================================================
 
-const TARGETS: [Target; 2] = [Target::Stream(skpwright::Release::R2017), Target::Skp2026];
+const TARGETS: [Target; 2] = [
+    Target::Release(skpwright::Release::R2017),
+    Target::ByContent,
+];
 
 /// Every placement's pid in the parsed file, over every run.
 fn placement_pids(bytes: &[u8]) -> Vec<u32> {

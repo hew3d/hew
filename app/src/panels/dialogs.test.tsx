@@ -793,7 +793,7 @@ describe('ExportDialog', () => {
     const onExport = vi.fn()
     render(<ExportDialog onExport={onExport} onCancel={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /^export$/i }))
-    expect(onExport).toHaveBeenCalledWith('glb', 48, undefined, false)
+    expect(onExport).toHaveBeenCalledWith('glb', 48, undefined, undefined)
   })
 
   it('offers no "Export cages instead" for a model with no Smooth object', () => {
@@ -806,10 +806,10 @@ describe('ExportDialog', () => {
     const onExport = vi.fn()
     render(<ExportDialog onExport={onExport} onCancel={vi.fn()} hasSmoothed />)
     fireEvent.click(screen.getByRole('button', { name: /^export$/i }))
-    expect(onExport).toHaveBeenLastCalledWith('glb', 48, undefined, false, false)
+    expect(onExport).toHaveBeenLastCalledWith('glb', 48, undefined, undefined, false)
     fireEvent.click(screen.getByLabelText(/export cages instead/i))
     fireEvent.click(screen.getByRole('button', { name: /^export$/i }))
-    expect(onExport).toHaveBeenLastCalledWith('glb', 48, undefined, false, true)
+    expect(onExport).toHaveBeenLastCalledWith('glb', 48, undefined, undefined, true)
     // SVG has no cages to carry.
     fireEvent.change(screen.getByLabelText(/format/i), { target: { value: 'svg' } })
     expect(screen.queryByLabelText(/export cages instead/i)).not.toBeInTheDocument()
@@ -835,7 +835,7 @@ describe('ExportDialog', () => {
     render(<ExportDialog onExport={onExport} onCancel={vi.fn()} />)
     fireEvent.change(screen.getByLabelText(/format/i), { target: { value: 'stl' } })
     fireEvent.click(screen.getByRole('button', { name: /^export$/i }))
-    expect(onExport).toHaveBeenCalledWith('stl', 48, undefined, false)
+    expect(onExport).toHaveBeenCalledWith('stl', 48, undefined, undefined)
   })
 
   it('hides the curve-resolution select for glTF and shows it for STL', () => {
@@ -851,7 +851,7 @@ describe('ExportDialog', () => {
     fireEvent.change(screen.getByLabelText(/format/i), { target: { value: 'stl' } })
     fireEvent.change(screen.getByLabelText(/curve resolution/i), { target: { value: '96' } })
     fireEvent.click(screen.getByRole('button', { name: /^export$/i }))
-    expect(onExport).toHaveBeenCalledWith('stl', 96, undefined, false)
+    expect(onExport).toHaveBeenCalledWith('stl', 96, undefined, undefined)
   })
 
   it('offers a stored-facets ("as modeled") resolution choice', () => {
@@ -860,29 +860,44 @@ describe('ExportDialog', () => {
     fireEvent.change(screen.getByLabelText(/format/i), { target: { value: 'stl' } })
     fireEvent.change(screen.getByLabelText(/curve resolution/i), { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: /^export$/i }))
-    expect(onExport).toHaveBeenCalledWith('stl', 0, undefined, false)
+    expect(onExport).toHaveBeenCalledWith('stl', 0, undefined, undefined)
   })
 
-  it('lists the older SketchUp releases under one group and shows the compat box for the 2021-and-later container only', () => {
+  it('has one SketchUp entry and shows its version list only while it is chosen', () => {
     const onExport = vi.fn()
     render(<ExportDialog onExport={onExport} onCancel={vi.fn()} />)
     const select = screen.getByLabelText('Format') as HTMLSelectElement
-    const groups = select.querySelectorAll('optgroup')
-    expect(groups).toHaveLength(1)
-    expect(groups[0].label).toBe('Older SketchUp versions')
-    expect([...groups[0].querySelectorAll('option')].map((o) => o.value)).toEqual([
-      'skp2020', 'skp2019', 'skp2018', 'skp2017', 'skp2016', 'skp2015', 'skp2014', 'skp2013',
+    expect(select.querySelectorAll('optgroup')).toHaveLength(0)
+    expect([...select.options].map((o) => o.value)).toEqual(['glb', 'stl', '3mf', 'usdz', 'svg', 'skp'])
+    expect(screen.getByText('SketchUp (.skp)')).toBeInTheDocument()
+    expect(screen.queryByTestId('export-skp-version')).not.toBeInTheDocument()
+    fireEvent.change(select, { target: { value: 'skp' } })
+    const versions = screen.getByTestId('export-skp-version') as HTMLSelectElement
+    expect([...versions.options].map((o) => o.value)).toEqual([
+      'skp2027', 'skp2026', 'skp2025', 'skp2024', 'skp2023', 'skp2022', 'skp2021', 'skp2020',
+      'skp2019', 'skp2018', 'skp2017', 'skp2016', 'skp2015', 'skp2014', 'skp2013',
       'skp8', 'skp7', 'skp6', 'skp5', 'skp4', 'skp3',
     ])
-    expect(screen.queryByTestId('export-skp-compat')).not.toBeInTheDocument()
-    fireEvent.change(select, { target: { value: 'skp' } })
-    fireEvent.click(screen.getByTestId('export-skp-compat'))
-    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
-    expect(onExport).toHaveBeenCalledWith('skp', 48, undefined, true)
-    fireEvent.change(select, { target: { value: 'skp2017' } })
+    expect(versions.value).toBe('skp2027')
     expect(screen.queryByTestId('export-skp-compat')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Export' }))
-    expect(onExport).toHaveBeenLastCalledWith('skp2017', 48, undefined, false)
+    expect(onExport).toHaveBeenCalledWith('skp', 48, undefined, 'skp2027')
+    fireEvent.change(versions, { target: { value: 'skp2017' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    expect(onExport).toHaveBeenLastCalledWith('skp', 48, undefined, 'skp2017')
+    fireEvent.change(select, { target: { value: 'glb' } })
+    expect(screen.queryByTestId('export-skp-version')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    expect(onExport).toHaveBeenLastCalledWith('glb', 48, undefined, undefined)
+  })
+
+  it('starts the version list at initialSkpVersion', () => {
+    const onExport = vi.fn()
+    render(<ExportDialog onExport={onExport} onCancel={vi.fn()} initialSkpVersion="skp2021" />)
+    fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'skp' } })
+    expect((screen.getByTestId('export-skp-version') as HTMLSelectElement).value).toBe('skp2021')
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    expect(onExport).toHaveBeenCalledWith('skp', 48, undefined, 'skp2021')
   })
 
   it('calls onExport with "3mf" after switching the Format select to 3MF', () => {
@@ -890,7 +905,7 @@ describe('ExportDialog', () => {
     render(<ExportDialog onExport={onExport} onCancel={vi.fn()} />)
     fireEvent.change(screen.getByLabelText(/format/i), { target: { value: '3mf' } })
     fireEvent.click(screen.getByRole('button', { name: /^export$/i }))
-    expect(onExport).toHaveBeenCalledWith('3mf', 48, undefined, false)
+    expect(onExport).toHaveBeenCalledWith('3mf', 48, undefined, undefined)
   })
 
   it('calls onExport with "usdz" after switching the Format select to USDZ', () => {
@@ -898,7 +913,7 @@ describe('ExportDialog', () => {
     render(<ExportDialog onExport={onExport} onCancel={vi.fn()} />)
     fireEvent.change(screen.getByLabelText(/format/i), { target: { value: 'usdz' } })
     fireEvent.click(screen.getByRole('button', { name: /^export$/i }))
-    expect(onExport).toHaveBeenCalledWith('usdz', 48, undefined, false)
+    expect(onExport).toHaveBeenCalledWith('usdz', 48, undefined, undefined)
   })
 
   it('hides the curve-resolution select for USDZ, like glTF and 3MF', () => {

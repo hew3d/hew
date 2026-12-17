@@ -60,9 +60,9 @@ fn an_empty_group_hew_built_survives_an_export_and_reopen() {
     let doc = doc_with_empty_group();
     assert_eq!(groups(&doc), vec![("dampers".to_string(), 0)]);
     for target in [
-        Target::Skp2026,
-        Target::Skp2026Compat,
-        Target::Stream(Release::R2020),
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2021),
+        Target::Release(Release::R2020),
     ] {
         let saved = save(&doc, target, env(), None).unwrap();
         // The writer did write it.

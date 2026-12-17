@@ -33,7 +33,7 @@ import {
   type ExportFormat,
   type SvgExportOptions,
 } from '../io/savePanel'
-import { compatLabel, olderGroupHeading } from '../io/docFormat'
+import { SKP_VERSION_FORMATS, isSkpVersionFormat, skpVersionLabel, versionFor, type SkpVersionFormat } from '../io/docFormat'
 import { getLengthUnit } from '../settings/units'
 import { isComposingKey } from '../input/keyboard'
 
@@ -49,12 +49,12 @@ interface ExportDialogProps {
     format: ExportFormat,
     stlSegmentsPerTurn: number,
     svg?: SvgExportOptions,
-    skpCompat?: boolean,
+    skpVersion?: SkpVersionFormat,
     cages?: boolean,
   ) => void
-  /** The "avoid features older SketchUp versions cannot open" box starts
-   * ticked (the open file is revision 17 of the 2021-and-later container). */
-  initialCompat?: boolean
+  /** The SketchUp version the Version list starts on (the document's own,
+   * or the one of its last SketchUp export). 2027 when absent. */
+  initialSkpVersion?: SkpVersionFormat
   /** The model has a Smooth object: offer "Export cages instead". */
   hasSmoothed?: boolean
   /** Abort the dialog (also triggered by Escape). */
@@ -137,10 +137,10 @@ const EXPORT_BUTTON_STYLE: React.CSSProperties = {
   cursor: 'pointer',
 }
 
-export function ExportDialog({ onExport, onCancel, initialCompat = false, hasSmoothed = false }: ExportDialogProps) {
+export function ExportDialog({ onExport, onCancel, initialSkpVersion = versionFor(undefined), hasSmoothed = false }: ExportDialogProps) {
   const { t } = useLingui()
   const [format, setFormat] = useState<ExportFormat>('glb')
-  const [skpCompat, setSkpCompat] = useState(initialCompat)
+  const [skpVersion, setSkpVersion] = useState<SkpVersionFormat>(initialSkpVersion)
   const [stlSegments, setStlSegments] = useState(DEFAULT_STL_SEGMENTS)
   const [cages, setCages] = useState(false)
   // SVG line-drawing options (docs/design/printing.md §7b): a view, a
@@ -194,30 +194,37 @@ export function ExportDialog({ onExport, onCancel, initialCompat = false, hasSmo
           onChange={(e) => setFormat(e.target.value as ExportFormat)}
           autoFocus
         >
-          {EXPORT_FORMATS.filter((f) => f.group === undefined).map((f) => (
+          {EXPORT_FORMATS.map((f) => (
             <option key={f.format} value={f.format}>
               {f.hint === '' ? f.label : `${f.label} — ${f.hint}`}
             </option>
           ))}
-          <optgroup label={olderGroupHeading()}>
-            {EXPORT_FORMATS.filter((f) => f.group === 'older').map((f) => (
-              <option key={f.format} value={f.format}>
-                {f.hint === '' ? f.label : `${f.label} — ${f.hint}`}
-              </option>
-            ))}
-          </optgroup>
         </select>
 
         {format === 'skp' && (
-          <label style={{ ...LABEL_STYLE, display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '16px' }}>
-            <input
-              type="checkbox"
-              checked={skpCompat}
-              onChange={(e) => setSkpCompat(e.target.checked)}
-              data-testid="export-skp-compat"
-            />{' '}
-            {compatLabel()}
-          </label>
+          <>
+            <label style={LABEL_STYLE} htmlFor="export-skp-version-select">
+              <Trans>Version</Trans>
+            </label>
+            <select
+              id="export-skp-version-select"
+              data-testid="export-skp-version"
+              style={SELECT_STYLE}
+              value={skpVersion}
+              onChange={(e) => {
+                if (isSkpVersionFormat(e.target.value)) setSkpVersion(e.target.value)
+              }}
+            >
+              {SKP_VERSION_FORMATS.map((f) => {
+                const year = skpVersionLabel(f)
+                return (
+                  <option key={f} value={f}>
+                    {t`SketchUp ${year}`}
+                  </option>
+                )
+              })}
+            </select>
+          </>
         )}
 
         {format === 'svg' && (
@@ -281,11 +288,11 @@ export function ExportDialog({ onExport, onCancel, initialCompat = false, hasSmo
             style={EXPORT_BUTTON_STYLE}
             onClick={() => {
               const svg = format === 'svg' ? svgOptions() : undefined
-              const compat = format === 'skp' && skpCompat
+              const version = format === 'skp' ? skpVersion : undefined
               // The cages flag is passed only where it applies, so a model
               // with no Smooth object calls onExport exactly as before.
-              if (hasSmoothed && CAGE_FORMATS.has(format)) onExport(format, stlSegments, svg, compat, cages)
-              else onExport(format, stlSegments, svg, compat)
+              if (hasSmoothed && CAGE_FORMATS.has(format)) onExport(format, stlSegments, svg, version, cages)
+              else onExport(format, stlSegments, svg, version)
             }}
           >
             <Trans>Export</Trans>

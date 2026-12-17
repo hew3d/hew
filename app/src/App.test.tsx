@@ -344,7 +344,7 @@ vi.mock('./io/savePanel', async (importOriginal) => {
 // preserves — it clears call history, not the resolved-value implementation
 // installed once at hoist time.
 const recoveryState = vi.hoisted(() => ({
-  listings: [] as { slot: string; meta: { version: 1; savedAt: number; name: string; path: string | null } }[],
+  listings: [] as { slot: string; meta: { version: 1; savedAt: number; name: string; path: string | null; format?: string } }[],
   write: vi.fn(async (_bytes: Uint8Array, _meta: unknown, _options?: unknown) => {}),
   clear: vi.fn(async () => {}),
   writeSource: vi.fn(async (_source: Uint8Array | null) => {}),
@@ -2720,7 +2720,7 @@ describe('App — unified Open dialog', () => {
 
     describe('a .skp document', () => {
       const report = {
-        container: 'skp2026',
+        container: 'skp2023',
         objects_created: 0,
         lines_added: 0,
         watertight: 0,
@@ -2888,7 +2888,55 @@ describe('App — unified Open dialog', () => {
         const opened = vi
           .mocked(mockScene.note_document_event)
           .mock.calls.filter(([kind]) => kind === 'opened')
-        expect(opened).toEqual([['opened', 'house.skp', '/tmp/house.skp', undefined]])
+        // The event carries the file's own version, not a container family.
+        expect(opened).toEqual([['opened', 'house.skp', '/tmp/house.skp', 'skp2023']])
+      })
+
+      describe('opened as a version, its format is the file\'s own', () => {
+        const withContainer = (container: string) => {
+          const r = { ...report, container }
+          scene.open_skp_begin = vi.fn(() => ({ phase: 'done', done: 0, total: 0, report: r }))
+          scene.open_skp_step = vi.fn(() => ({ phase: 'done', done: 0, total: 0, report: r }))
+          scene.save_skp = vi.fn(() => ({ bytes: new Uint8Array([1]), simplified: [], writer_notes: [] }))
+          vi.mocked(fakeFileHost.save).mockImplementation(async (_bytes, ref) => ref)
+          vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({
+            kind: 'skp',
+            name: 'house.skp',
+            bytes: new Uint8Array([8, 8]),
+            handle: '/tmp/house.skp',
+          })
+        }
+        afterEach(() => {
+          delete scene.save_skp
+        })
+        const openAndSave = async () => {
+          await renderAndLoad()
+          triggerOpen()
+          const opened = await screen.findByRole('dialog', { name: 'Open report' })
+          fireEvent.click(within(opened).getByRole('button', { name: /close|ok|done|continue/i }))
+          await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open report' })).not.toBeInTheDocument())
+          fireEvent.keyDown(window, { key: 's', code: 'KeyS', ctrlKey: true })
+          await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalledOnce())
+        }
+
+        it('a plain Save of a 2023 file writes 2023', async () => {
+          withContainer('skp2023')
+          await openAndSave()
+          expect(scene.save_skp).toHaveBeenCalledWith('skp2023', expect.any(String), false)
+          expect(vi.mocked(fakeFileHost.save).mock.calls[0][1]).toMatchObject({ format: 'skp2023' })
+        })
+
+        it('a file whose year Hew cannot name saves by content, as skp', async () => {
+          withContainer('skp')
+          await openAndSave()
+          expect(scene.save_skp).toHaveBeenCalledWith('skp', expect.any(String), false)
+        })
+
+        it('an empty container answer is still a SketchUp file, never a Hew one', async () => {
+          withContainer('')
+          await openAndSave()
+          expect(scene.save_skp).toHaveBeenCalledWith('skp', expect.any(String), false)
+        })
       })
 
       it('holds a second Revert while another .skp open is still stepping, with no toast', async () => {
@@ -5576,13 +5624,13 @@ describe('App — the native save panel chooses the format', () => {
   }
 
   it('Save As writes the format picked in the panel to the path it picked', async () => {
-    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/m.skp', format: 'skp-older', options: { release: 'skp2017' } })
+    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/m.skp', format: 'skp', options: { version: 'skp2017' } })
     await renderAndLoad()
     fileMenu('Save As…')
 
     await waitFor(() => expect(fakeFileHost.writeTo).toHaveBeenCalledOnce())
-    expect(savePanel.pickSaveTarget).toHaveBeenCalledWith('Save As', expect.any(String), savePanel.savePanelFormats('hew', false), 'hew')
-    expect((mockScene as Record<string, unknown>).save_skp).toHaveBeenCalledWith('skp2017', expect.any(String), undefined, false)
+    expect(savePanel.pickSaveTarget).toHaveBeenCalledWith('Save As', expect.any(String), savePanel.savePanelFormats('hew'), 'hew')
+    expect((mockScene as Record<string, unknown>).save_skp).toHaveBeenCalledWith('skp2017', expect.any(String), undefined)
     expect(fakeFileHost.writeTo).toHaveBeenCalledWith('/tmp/m.skp', written, 'skp2017')
     // A save mints the document's persistent id before writing.
     expect(mockScene.ensure_document_id).toHaveBeenCalled()
@@ -6244,36 +6292,63 @@ describe('App — the native save panel chooses the format', () => {
   })
 
   it('Export writes the format picked in the panel to the path it picked', async () => {
-    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp-older', options: { release: 'skp2017' } })
+    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp', options: { version: 'skp2017' } })
     await renderAndLoad()
     fileMenu('Export…')
 
     await waitFor(() => expect(fakeFileHost.writeTo).toHaveBeenCalledOnce())
     const [title, , formats, initial] = vi.mocked(savePanel.pickSaveTarget).mock.calls[0]
     expect([title, initial]).toEqual(['Export', 'glb'])
-    expect(formats.map((f) => f.id)).toEqual(['glb', 'stl', '3mf', 'usdz', 'svg', 'skp', 'skp-older'])
-    expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith('skp2017', expect.any(String), false)
+    expect(formats.map((f) => f.id)).toEqual(['glb', 'stl', '3mf', 'usdz', 'svg', 'skp'])
+    expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith('skp2017', expect.any(String))
     expect(fakeFileHost.writeTo).toHaveBeenCalledWith('/tmp/e.skp', written)
     expect(screen.queryByRole('dialog', { name: /^export$/i })).not.toBeInTheDocument()
     expect(fakeFileHost.exportBinary).not.toHaveBeenCalled()
   })
 
-  it('Save As passes the compat box of the 2021-and-later container to the writer', async () => {
-    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/m.skp', format: 'skp2026', options: { compat: true } })
+  it('a 2023 choice in Save As reaches the writer as skp2023', async () => {
+    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/m.skp', format: 'skp', options: { version: 'skp2023' } })
     await renderAndLoad()
     fileMenu('Save As…')
 
     await waitFor(() => expect(fakeFileHost.writeTo).toHaveBeenCalledOnce())
-    expect((mockScene as Record<string, unknown>).save_skp).toHaveBeenCalledWith('skp2026', expect.any(String), undefined, true)
+    expect((mockScene as Record<string, unknown>).save_skp).toHaveBeenCalledWith('skp2023', expect.any(String), undefined)
+    expect(fakeFileHost.writeTo).toHaveBeenCalledWith('/tmp/m.skp', written, 'skp2023')
   })
 
-  it('Export passes the compat box only for the 2021-and-later container', async () => {
-    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp', options: { compat: true } })
+  it('a 2023 choice in Export reaches the writer as skp2023', async () => {
+    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp', options: { version: 'skp2023' } })
     await renderAndLoad()
     fileMenu('Export…')
 
     await waitFor(() => expect(fakeFileHost.writeTo).toHaveBeenCalledOnce())
-    expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith('skp2026', expect.any(String), true)
+    expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith('skp2023', expect.any(String))
+  })
+
+  it('a SketchUp answer with no version means 2027, never by content', async () => {
+    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp', options: {} })
+    await renderAndLoad()
+    fileMenu('Export…')
+
+    await waitFor(() => expect(fakeFileHost.writeTo).toHaveBeenCalledOnce())
+    expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith('skp2027', expect.any(String))
+  })
+
+  it('a second Export starts at the version of the first', async () => {
+    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp', options: { version: 'skp2021' } })
+    await renderAndLoad()
+    fileMenu('Export…')
+    await waitFor(() => expect(fakeFileHost.writeTo).toHaveBeenCalledOnce())
+    const versionOf = (call: number): unknown => {
+      const formats = vi.mocked(savePanel.pickSaveTarget).mock.calls[call][2]
+      return formats.find((f) => f.id === 'skp')?.options?.[0]
+    }
+    // The first Export offers the document's own version (a new document: 2027).
+    expect(versionOf(0)).toMatchObject({ id: 'version', value: 'skp2027' })
+
+    fileMenu('Export…')
+    await waitFor(() => expect(savePanel.pickSaveTarget).toHaveBeenCalledTimes(2))
+    expect(versionOf(1)).toMatchObject({ id: 'version', value: 'skp2021' })
   })
 
   it('a panel that could not be shown says so rather than passing for a cancel', async () => {
@@ -6287,7 +6362,7 @@ describe('App — the native save panel chooses the format', () => {
   })
 
   it('Export to a stream release lists what the older format left out', async () => {
-    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp-older', options: { release: 'skp2018' } })
+    vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp', options: { version: 'skp2018' } })
     ;(mockScene as Record<string, unknown>).export_skp = vi.fn(() => ({
       bytes: written,
       simplified: [],
@@ -6299,13 +6374,13 @@ describe('App — the native save panel chooses the format', () => {
     const notice = await screen.findByTestId('skp-loss-notice')
     expect(notice).toHaveTextContent('left out')
     expect(notice).toHaveTextContent('a text is anchored to an entity')
-    expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith('skp2018', expect.any(String), false)
+    expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith('skp2018', expect.any(String))
   })
 
   it.each(['skp8', 'skp3', 'skp2013'] as const)(
     'Export to release %s passes the release through as its own target',
     async (format) => {
-      vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp-older', options: { release: format } })
+      vi.mocked(savePanel.pickSaveTarget).mockResolvedValue({ path: '/tmp/e.skp', format: 'skp', options: { version: format } })
       ;(mockScene as Record<string, unknown>).export_skp = vi.fn(() => ({
         bytes: written,
         simplified: [],
@@ -6314,10 +6389,96 @@ describe('App — the native save panel chooses the format', () => {
       await renderAndLoad()
       fileMenu('Export…')
       await waitFor(() =>
-        expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith(format, expect.any(String), false),
+        expect((mockScene as Record<string, unknown>).export_skp).toHaveBeenCalledWith(format, expect.any(String)),
       )
     },
   )
+
+  describe('a recovered .skp document takes its version from the source blob', () => {
+    const blob = new Uint8Array([5, 5, 5])
+    const sceneClass = mockScene as unknown as { constructor: unknown }
+    let answer: string
+    beforeEach(() => {
+      answer = 'skp2023'
+      sceneClass.constructor = { skp_source_container: vi.fn(() => answer) }
+    })
+    afterEach(() => {
+      delete (sceneClass as { constructor?: unknown }).constructor
+    })
+
+    async function recoverWith(format: string, source: Uint8Array | null): Promise<void> {
+      const meta = { version: 1 as const, savedAt: Date.now(), name: 'house', path: '/tmp/house.skp' }
+      recoveryState.listings = [{ slot: 'gone', meta: { ...meta, format } }]
+      recoveryState.claim.mockResolvedValue({ bytes: new Uint8Array([1]), meta: { ...meta, format }, source })
+      vi.mocked(savePanel.pickSaveTarget).mockResolvedValue(null)
+      await renderAndLoad()
+      const dialog = await screen.findByRole('dialog', { name: /recover unsaved document/i })
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: /^recover/i }))
+      })
+      await waitFor(() => expect(recoveryState.adopt).toHaveBeenCalled())
+    }
+    const savePanelFormat = async (): Promise<unknown> => {
+      fileMenu('Save As…')
+      await waitFor(() => expect(savePanel.pickSaveTarget).toHaveBeenCalled())
+      const [, , formats, initial] = vi.mocked(savePanel.pickSaveTarget).mock.calls[0]
+      return { initial, version: formats.find((f) => f.id === 'skp')?.options?.[0] }
+    }
+
+    it('the blob names the version, over what the record says', async () => {
+      await recoverWith('skp2026', blob)
+      expect(await savePanelFormat()).toMatchObject({ initial: 'skp', version: { value: 'skp2023' } })
+    })
+
+    it('a blob that does not parse leaves the recorded format', async () => {
+      answer = ''
+      await recoverWith('skp2017', blob)
+      expect(await savePanelFormat()).toMatchObject({ initial: 'skp', version: { value: 'skp2017' } })
+    })
+
+    it('no blob leaves the recorded format; an old skp2026 record reads as the year 2026', async () => {
+      await recoverWith('skp2026', null)
+      expect(await savePanelFormat()).toMatchObject({ initial: 'skp', version: { value: 'skp2026' } })
+    })
+
+    it('a Hew document never consults the blob', async () => {
+      await recoverWith('hew', blob)
+      expect(await savePanelFormat()).toMatchObject({ initial: 'hew' })
+      expect((sceneClass.constructor as { skp_source_container: ReturnType<typeof vi.fn> }).skp_source_container).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the live save with the deprecated compat flag', () => {
+    const save = async (args: Record<string, unknown>) => {
+      vi.mocked(fakeFileHost.save).mockImplementation(async (_b, ref) => ref)
+      await renderAndLoad()
+      await waitFor(() => expect(liveBridge.runOp).not.toBeNull())
+      return liveBridge.runOp!('save', args)
+    }
+    const saveSkp = () => (mockScene as Record<string, unknown>).save_skp
+
+    it('by-content skp plus compat writes skp2026', async () => {
+      // (the mock's saved mark never clears, so the reply itself is not asserted)
+      await save({ path: '/tmp/c.skp', format: 'skp', compat: true })
+      expect(saveSkp()).toHaveBeenCalledWith('skp2026', expect.any(String), false)
+      expect(vi.mocked(fakeFileHost.save).mock.calls[0][1]).toMatchObject({ format: 'skp2026' })
+    })
+
+    it('a named year has no compat effect: the year is written', async () => {
+      await save({ path: '/tmp/c.skp', format: 'skp2023', compat: true })
+      expect(saveSkp()).toHaveBeenCalledWith('skp2023', expect.any(String), false)
+    })
+
+    it('compat with Hew or an older version is refused as before', async () => {
+      expect(await save({ path: '/tmp/c.skp', format: 'skp2017', compat: true })).toMatchObject({ ok: false, refusal: 'format_mismatch' })
+      expect(saveSkp()).not.toHaveBeenCalled()
+    })
+
+    it('compat on a copy writes skp2026 and does not rebind the document', async () => {
+      expect(await save({ path: '/tmp/c.skp', format: 'skp', compat: true, copy: true })).toEqual({ ok: true })
+      expect(saveSkp()).toHaveBeenCalledWith('skp2026', expect.any(String), false)
+    })
+  })
 
   it('a canceled panel writes nothing', async () => {
     vi.mocked(savePanel.pickSaveTarget).mockResolvedValue(null)

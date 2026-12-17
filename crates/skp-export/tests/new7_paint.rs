@@ -201,9 +201,13 @@ fn doc_two_groups(part_paint: Option<&str>) -> Document {
 
 #[test]
 fn an_unpainted_group_inside_a_painted_one_passes_the_paint_down() {
-    let bytes = export(&doc_two_groups(None), Target::Skp2026Compat, env())
-        .unwrap()
-        .bytes;
+    let bytes = export(
+        &doc_two_groups(None),
+        Target::Release(skpwright::Release::R2021),
+        env(),
+    )
+    .unwrap()
+    .bytes;
     let painted = paint_groups(&bytes, &[(0, "Steel")]);
     let (d, _) = open(&painted);
     let p = parts(&d);
@@ -217,9 +221,13 @@ fn an_unpainted_group_inside_a_painted_one_passes_the_paint_down() {
 
 #[test]
 fn a_nearer_painted_group_wins_over_a_farther_one() {
-    let bytes = export(&doc_two_groups(None), Target::Skp2026Compat, env())
-        .unwrap()
-        .bytes;
+    let bytes = export(
+        &doc_two_groups(None),
+        Target::Release(skpwright::Release::R2021),
+        env(),
+    )
+    .unwrap()
+    .bytes;
     let painted = paint_groups(&bytes, &[(0, "Steel"), (1, "Blue")]);
     let (d, _) = open(&painted);
     let p = parts(&d);
@@ -239,7 +247,9 @@ fn a_placement_with_its_own_paint_keeps_it_inside_a_painted_group() {
     let (_, inst, _) = d.make_component(&[NodeId::Object(part)]).unwrap();
     d.set_instance_material(inst, Some(blue)).unwrap();
     d.group_nodes(&[NodeId::Instance(inst)]).unwrap();
-    let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+    let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+        .unwrap()
+        .bytes;
     let painted = paint_groups(&bytes, &[(0, "Steel")]);
     let (d, _) = open(&painted);
     let p = parts(&d);
@@ -252,9 +262,13 @@ fn a_placement_with_its_own_paint_keeps_it_inside_a_painted_group() {
 
 #[test]
 fn a_faces_own_paint_wins_over_a_painted_group() {
-    let bytes = export(&doc_two_groups(Some("Red")), Target::Skp2026Compat, env())
-        .unwrap()
-        .bytes;
+    let bytes = export(
+        &doc_two_groups(Some("Red")),
+        Target::Release(skpwright::Release::R2021),
+        env(),
+    )
+    .unwrap()
+    .bytes;
     let painted = paint_groups(&bytes, &[(0, "Steel")]);
     let (d, _) = open(&painted);
     let p = parts(&d);
@@ -275,7 +289,9 @@ fn a_painted_group_inside_a_painted_placement_takes_the_groups_paint() {
     let (g, _) = d.group_nodes(&[NodeId::Instance(inst)]).unwrap();
     let (_, outer, _) = d.make_component(&[NodeId::Group(g)]).unwrap();
     d.set_instance_material(outer, Some(red)).unwrap();
-    let bytes = export(&d, Target::Skp2026Compat, env()).unwrap().bytes;
+    let bytes = export(&d, Target::Release(skpwright::Release::R2021), env())
+        .unwrap()
+        .bytes;
     let painted = paint_groups(&bytes, &[(1, "Blue")]);
     let (d, _) = open(&painted);
     let p = parts(&d);
@@ -289,9 +305,13 @@ fn a_painted_group_inside_a_painted_placement_takes_the_groups_paint() {
 
 #[test]
 fn an_unchanged_save_keeps_the_placements_matref_at_zero() {
-    let bytes = export(&doc_two_groups(None), Target::Skp2026Compat, env())
-        .unwrap()
-        .bytes;
+    let bytes = export(
+        &doc_two_groups(None),
+        Target::Release(skpwright::Release::R2021),
+        env(),
+    )
+    .unwrap()
+    .bytes;
     let painted = paint_groups(&bytes, &[(0, "Steel")]);
     let (d, src) = open(&painted);
     let saved = save(&d, target_of(&painted), env(), Some(&src)).unwrap();

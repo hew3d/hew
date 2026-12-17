@@ -1957,8 +1957,8 @@ msgid "Automatically download and install updates in the future"
 msgstr "Updates künftig automatisch herunterladen und installieren"
 
 #: src/io/docFormat.ts
-msgid "Avoid features older SketchUp versions cannot open"
-msgstr "Funktionen vermeiden, die ältere SketchUp-Versionen nicht öffnen können"
+#~ msgid "Avoid features older SketchUp versions cannot open"
+#~ msgstr "Funktionen vermeiden, die ältere SketchUp-Versionen nicht öffnen können"
 
 #: src/palette/registry.ts
 msgid "axes"
@@ -7741,16 +7741,16 @@ msgid "OK"
 msgstr "OK"
 
 #: src/panels/SaveFormatDialog.tsx
-msgid "Older SketchUp version"
-msgstr "Ältere SketchUp-Version"
+#~ msgid "Older SketchUp version"
+#~ msgstr "Ältere SketchUp-Version"
 
 #: src/io/docFormat.ts
-msgid "Older SketchUp versions"
-msgstr "Ältere SketchUp-Versionen"
+#~ msgid "Older SketchUp versions"
+#~ msgstr "Ältere SketchUp-Versionen"
 
 #: src/io/docFormat.ts
-msgid "Older SketchUp versions (.skp)"
-msgstr "Ältere SketchUp-Versionen (.skp)"
+#~ msgid "Older SketchUp versions (.skp)"
+#~ msgstr "Ältere SketchUp-Versionen (.skp)"
 
 #: src/settings/FluentSettingsPage.tsx
 msgid "On"
@@ -8103,12 +8103,16 @@ msgid "Openings tangled together"
 msgstr "Ineinander verschlungene Öffnungen"
 
 #: src/io/savePanel.ts
-msgid "opens in SketchUp {release} and later"
-msgstr "lässt sich in SketchUp {release} und neuer öffnen"
+#~ msgid "opens in SketchUp {release} and later"
+#~ msgstr "lässt sich in SketchUp {release} und neuer öffnen"
 
 #: src/io/docFormat.ts
-msgid "Opens in SketchUp {release} and later."
-msgstr "Lässt sich in SketchUp {release} und neuer öffnen."
+#~ msgid "Opens in SketchUp {release} and later."
+#~ msgstr "Lässt sich in SketchUp {release} und neuer öffnen."
+
+#: src/io/docFormat.ts
+msgid "Opens in the SketchUp version you pick and later."
+msgstr "Lässt sich in der gewählten SketchUp-Version und neueren öffnen."
 
 #: src/shop/ScanSheet.tsx
 msgid "Or scan the QR with your camera app instead."
@@ -9087,8 +9091,8 @@ msgid "Rejoined as one solid."
 msgstr "Als ein Volumenkörper wieder verbunden."
 
 #: src/io/savePanel.ts
-msgid "Release"
-msgstr "Version"
+#~ msgid "Release"
+#~ msgstr "Version"
 
 #: src/viewport/ViewDie.tsx
 msgid "Release blue plane  ↑"
@@ -10561,21 +10565,28 @@ msgstr "Skizzen können nicht Teil einer Gruppe oder Komponente sein. Wählen Si
 
 #: src/io/docFormat.ts
 #: src/io/savePanel.ts
-msgid "SketchUp {release} (.skp)"
-msgstr "SketchUp {release} (.skp)"
+msgid "SketchUp (.skp)"
+msgstr "SketchUp (.skp)"
+
+#: src/io/docFormat.ts
+#: src/io/savePanel.ts
+#~ msgid "SketchUp {release} (.skp)"
+#~ msgstr "SketchUp {release} (.skp)"
 
 #: src/io/docFormat.ts
 msgid "SketchUp {release} model"
 msgstr "SketchUp-{release}-Modell"
 
 #: src/io/savePanel.ts
+#: src/panels/ExportDialog.tsx
+#: src/panels/SaveFormatDialog.tsx
 msgid "SketchUp {year}"
 msgstr "SketchUp {year}"
 
 #: src/io/docFormat.ts
 #: src/io/savePanel.ts
-msgid "SketchUp 2021 and later (.skp)"
-msgstr "SketchUp 2021 und neuer (.skp)"
+#~ msgid "SketchUp 2021 and later (.skp)"
+#~ msgstr "SketchUp 2021 und neuer (.skp)"
 
 #: src/health/healthCopy.ts
 msgid "SketchUp drew each of these as one shape with a wall inside it, and they arrived as separate pieces. Hew can close the pieces where they meet and remove the wall between them. Openings the shape was drawn with stay open."
@@ -10597,6 +10608,10 @@ msgstr "SketchUp-Modell"
 #: src/log/reportImports.ts
 msgid "SketchUp model (.skp)"
 msgstr "SketchUp-Modell (.skp)"
+
+#: src/panels/SaveFormatDialog.tsx
+msgid "SketchUp version"
+msgstr "SketchUp-Version"
 
 #: src/palette/curveEntries.ts
 msgid "skin"
@@ -11491,8 +11506,8 @@ msgid "The copies are already placed. Click to start again."
 msgstr "Die Kopien sind bereits platziert. Klicken Sie, um neu zu beginnen."
 
 #: src/io/docFormat.ts
-msgid "The current SketchUp file format."
-msgstr "Das aktuelle SketchUp-Dateiformat."
+#~ msgid "The current SketchUp file format."
+#~ msgstr "Das aktuelle SketchUp-Dateiformat."
 
 #: src/kernelErrors.ts
 msgid "The cut lines up exactly with an existing face or edge, so it wouldn't create two pieces. Move the cut slightly."
@@ -13271,6 +13286,12 @@ msgstr ""
 #: src/viewport/MeasurementBox.tsx
 msgid "Value"
 msgstr "Wert"
+
+#: src/io/savePanel.ts
+#: src/panels/ExportDialog.tsx
+#: src/panels/SaveFormatDialog.tsx
+msgid "Version"
+msgstr "Version"
 
 #: src/palette/registry.ts
 msgid "vertex"

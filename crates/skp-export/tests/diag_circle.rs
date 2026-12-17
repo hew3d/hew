@@ -92,7 +92,10 @@ fn a_circle_claim_on_a_radial_sliver_edge_survives_a_whole_export() {
     let doc = sliver();
     let before = claimed_edges(&doc);
     assert_eq!(before, 2, "the open adopts both claims");
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let out = export(&doc, target, env()).unwrap();
         let back = skp_import::import(&out.bytes).unwrap();
         let mut d2 = Document::new();

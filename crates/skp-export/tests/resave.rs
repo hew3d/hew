@@ -349,7 +349,7 @@ fn moving_one_object_rewrites_only_that_object() {
     .unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -396,7 +396,7 @@ fn deleting_and_adding_objects_lands_in_the_file() {
     doc.end_sketch_gesture(s).unwrap();
     let region = doc.extrudable_regions(s).unwrap()[0];
     doc.extrude_region(s, region, 0.5).unwrap();
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let (back, _) = open(&saved.export.bytes).unwrap();
     assert_eq!(digest(&doc), digest(&back));
     let before = file_digest(&Model::parse(&bytes).unwrap());
@@ -426,7 +426,7 @@ fn a_material_opacity_and_a_tag_visibility_change_in_place() {
     doc.set_tag_hidden(tag.clone(), !was_hidden);
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -471,7 +471,7 @@ fn a_file_without_provenance_is_written_whole() {
     };
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&bare),
     )
@@ -522,7 +522,7 @@ fn a_save_back_never_builds_on_a_file_whose_content_was_all_rejected() {
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     let (doc, src) = open(&bytes).unwrap();
     assert!(src.drops_file_content(&out.provenance));
-    let target = Target::Stream(skpwright::Release::R2017);
+    let target = Target::Release(skpwright::Release::R2017);
     let over = save(&doc, target, env(), Some(&src)).unwrap();
     let alone = save(&doc, target, env(), None).unwrap();
     assert!(
@@ -543,7 +543,7 @@ fn a_save_back_never_builds_on_a_file_read_in_part() {
         Some(skp_import::INCOMPLETE_NOTE)
     );
     let (doc, src) = open(&bytes).unwrap();
-    let target = Target::Stream(skpwright::Release::R2017);
+    let target = Target::Release(skpwright::Release::R2017);
     let over = save(&doc, target, env(), Some(&src)).unwrap();
     let alone = save(&doc, target, env(), None).unwrap();
     assert!(
@@ -605,7 +605,10 @@ fn a_hew_file_of_drawing_alone_is_the_documents_own_and_built_on() {
     // is not reported as dropped, and a save back builds on it: the file's
     // own units stay over the display units a fresh file would take.
     for shape in ["region", "lines", "guides", "region+guides"] {
-        for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+        for target in [
+            Target::Release(skpwright::Release::R2017),
+            Target::ByContent,
+        ] {
             let doc = drawing_only(shape);
             let bytes = save(&doc, target, env(), None).unwrap().export.bytes;
             let out = skp_import::import(&bytes).unwrap();
@@ -644,7 +647,7 @@ fn a_file_of_one_loose_face_without_hews_mark_is_the_documents_own() {
     // again by SketchUp: its loose face is read as geometry, which the
     // document takes, so the file is still its own.
     let doc = drawing_only("region");
-    let target = Target::Stream(skpwright::Release::R2017);
+    let target = Target::Release(skpwright::Release::R2017);
     let bytes = save(&doc, target, env(), None).unwrap().export.bytes;
     let mut model = Model::parse(&bytes).unwrap();
     model.dictionaries.retain(|a| a.owner != Owner::Model);
@@ -669,10 +672,18 @@ fn hew_file_edited(doc: &Document, target: Target, edit: impl Fn(&mut Model)) ->
     let mut model = Model::parse(&bytes).unwrap();
     edit(&mut model);
     match target {
-        Target::Stream(r) => skpwright::StreamDocument::from_model_with(&model, r, env())
-            .unwrap()
-            .write(),
-        _ => skpwright::Document::from_model_with(&model, env())
+        Target::Release(r) if r.container() == skpwright::Container::Stream => {
+            skpwright::StreamDocument::from_model_with(&model, r, env())
+                .unwrap()
+                .write()
+        }
+        Target::Release(r) => {
+            model
+                .to_archive_with(skpwright::ArchiveTarget::Release(r), env())
+                .unwrap()
+                .0
+        }
+        Target::ByContent => skpwright::Document::from_model_with(&model, env())
             .unwrap()
             .write()
             .unwrap(),
@@ -779,7 +790,10 @@ fn assert_the_documents_own(label: &str, bytes: &[u8]) {
     );
 }
 
-const BOTH: [Target; 2] = [Target::Stream(skpwright::Release::R2017), Target::Skp2026];
+const BOTH: [Target; 2] = [
+    Target::Release(skpwright::Release::R2017),
+    Target::ByContent,
+];
 
 #[test]
 fn a_hew_drawing_push_pulled_into_a_box_elsewhere_is_not_the_documents_own() {
@@ -912,7 +926,7 @@ fn dictionaries_on_reused_placements_survive() {
     let (doc, src) = open(&bytes).unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -942,22 +956,22 @@ fn saving_again_does_not_double_annotations() {
     };
     doc.add_leader_text(free(1.0), kernel::Vec3::new(0.1, 0.1, 0.0), "Note".into())
         .unwrap();
-    let first = save(&doc, Target::Skp2026, env(), None).unwrap();
+    let first = save(&doc, Target::ByContent, env(), None).unwrap();
     let (mut opened, src) = open(&first.export.bytes).unwrap();
     assert_eq!(
         opened.annotation_ids().len(),
         1,
         "the text reads back as Hew's"
     );
-    let second = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
-    let third = save(&opened, Target::Skp2026, env(), Some(&second.source)).unwrap();
+    let second = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
+    let third = save(&opened, Target::ByContent, env(), Some(&second.source)).unwrap();
     for bytes in [&second.export.bytes, &third.export.bytes] {
         assert_eq!(Model::parse(bytes).unwrap().texts.len(), 1);
     }
     // Deleting it in Hew deletes it from the file.
     let id = opened.annotation_ids()[0];
     opened.delete_annotation(id).unwrap();
-    let fourth = save(&opened, Target::Skp2026, env(), Some(&third.source)).unwrap();
+    let fourth = save(&opened, Target::ByContent, env(), Some(&third.source)).unwrap();
     assert!(Model::parse(&fourth.export.bytes).unwrap().texts.is_empty());
 }
 
@@ -1004,7 +1018,7 @@ fn a_definitions_guide_point_is_not_added_again_on_each_save() {
     let shown = points(&opened);
     assert!(shown >= 1, "the definition's point shows");
     for generation in 1..=3 {
-        let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+        let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
         let m = Model::parse(&saved.export.bytes).unwrap();
         let in_defs: usize = m
             .geometry
@@ -1234,7 +1248,7 @@ fn a_model_guide_on_a_definitions_guide_line_is_kept() {
     let before = counts(&bytes);
     let (opened, mut src) = open(&bytes).unwrap();
     for generation in 1..=3 {
-        let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+        let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
         assert_eq!(counts(&saved.export.bytes), before, "save {generation}");
         src = saved.source;
     }
@@ -1297,7 +1311,7 @@ fn a_hidden_guide_is_kept_by_a_save_back_and_a_hidden_layers_opens_tagged() {
         .expect("tagged with its layer");
     assert!(!opened.guide_shown(on_rig), "hidden through the tag");
     for generation in 1..=2 {
-        let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+        let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
         let m = Model::parse(&saved.export.bytes).unwrap();
         assert_eq!(m.guides.len(), lines + 2, "save {generation}");
         assert!(
@@ -1447,7 +1461,7 @@ fn a_scene_hiding_a_member_of_an_unchanged_group_keeps_it_hidden() {
     doc.group_nodes(&walls).unwrap();
     let first = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -1476,7 +1490,7 @@ fn a_scene_hiding_a_member_of_an_unchanged_group_keeps_it_hidden() {
     doc.set_node_user_hidden(m, false);
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -1592,7 +1606,7 @@ fn a_placed_image_stays_the_files_moved_with_its_instance() {
     let placed = |m: &Model| m.geometry.iter().map(|r| r.placed.len()).sum::<usize>();
 
     // Untouched: the file's image as it was, nothing written beside it.
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
     assert_eq!(images(&m), images(&source));
     assert_eq!(placed(&m), placed(&source));
@@ -1605,7 +1619,7 @@ fn a_placed_image_stays_the_files_moved_with_its_instance() {
         &kernel::Transform::translation(kernel::Vec3::new(1.0, 0.0, 0.0)),
     )
     .unwrap();
-    let saved = save(&doc, Target::Skp2026, env(), Some(&saved.source)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&saved.source)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
     let (was, now) = (&images(&source)[0].1, &images(&m)[0].1);
     assert_eq!(now.pid, was.pid);
@@ -1617,7 +1631,7 @@ fn a_placed_image_stays_the_files_moved_with_its_instance() {
 
     // Deleted: the image goes.
     doc.delete_node(NodeId::Instance(image)).unwrap();
-    let saved = save(&doc, Target::Skp2026, env(), Some(&saved.source)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&saved.source)).unwrap();
     assert!(images(&Model::parse(&saved.export.bytes).unwrap()).is_empty());
 }
 
@@ -1663,7 +1677,7 @@ fn a_placement_hew_never_read_in_stays_on_save_back() {
     assert!(doc.instance_ids().is_empty(), "the group is not");
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -1689,7 +1703,7 @@ fn a_second_save_after_editing_a_component_neither_doubles_nor_revives_its_membe
     let (mut doc, src) = open(&bytes).unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -1720,7 +1734,7 @@ fn a_second_save_after_editing_a_component_neither_doubles_nor_revives_its_membe
     doc.close_explode_session().unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&saved.source),
     )
@@ -1749,7 +1763,7 @@ fn a_second_save_after_editing_a_component_neither_doubles_nor_revives_its_membe
     doc.close_explode_session().unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&saved.source),
     )
@@ -1809,7 +1823,7 @@ fn a_sketchup_dimension_survives_its_geometry_being_rewritten() {
     // Unchanged: the file's record stays.
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -1827,7 +1841,7 @@ fn a_sketchup_dimension_survives_its_geometry_being_rewritten() {
     .unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&saved.source),
     )
@@ -1867,7 +1881,7 @@ fn a_sketchup_dimension_on_a_copy_made_unique_stays_on_that_copy() {
     doc.make_unique(second).unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -1994,7 +2008,7 @@ fn a_sketchup_dimension_where_two_edges_meet_needs_both_edges_kept() {
     .unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -2169,7 +2183,10 @@ fn drawing_added_at_the_root_keeps_the_loose_solids() {
         )
         .unwrap();
     doc.end_sketch_gesture(s).unwrap();
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
         let (back, _) = open(&saved.export.bytes).unwrap();
         assert_eq!(back.top_level_nodes().len(), loose_before, "{target:?}");
@@ -2232,7 +2249,10 @@ fn a_sketchs_tag_is_its_edges_layer_and_comes_back() {
     };
     let mut doc = Document::new();
     doc.ingest(scene, Vec::new()).unwrap();
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let saved = save(&doc, target, env(), None).unwrap();
         let model = Model::parse(&saved.export.bytes).unwrap();
         let mut layers: Vec<String> = model
@@ -2299,7 +2319,7 @@ fn a_root_image_grouped_in_hew_is_written_into_its_group() {
     doc.group_nodes(&[NodeId::Instance(image)]).unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -2360,7 +2380,7 @@ fn a_renamed_tag_keeps_its_layer_when_a_new_tag_takes_its_old_name() {
         .unwrap();
     let saved = save(
         &doc,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
         Some(&src),
     )
@@ -2543,7 +2563,7 @@ fn a_tag_deleted_in_hew_moves_the_files_guide_off_its_layer() {
         .expect("opened tagged");
     opened.delete_tag(&[String::from("Rig")]).unwrap();
     assert!(opened.guide_tags(rig).is_empty());
-    let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
     let g = m
         .guides
@@ -2641,7 +2661,7 @@ fn a_guide_segment_and_a_ray_open_with_their_stretch_and_save_back_as_they_were(
     let before = bounds_of(&bytes);
     assert_eq!(before.len(), 3);
     for generation in 1..=3 {
-        let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+        let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
         assert_eq!(
             bounds_of(&saved.export.bytes),
             before,
@@ -2650,7 +2670,7 @@ fn a_guide_segment_and_a_ray_open_with_their_stretch_and_save_back_as_they_were(
         src = saved.source;
     }
     // A fresh write (no source) writes the ray Hew holds with its bounds.
-    let fresh = save(&opened, Target::Skp2026, env(), None).unwrap();
+    let fresh = save(&opened, Target::ByContent, env(), None).unwrap();
     let rays: Vec<[f64; 2]> = Model::parse(&fresh.export.bytes)
         .unwrap()
         .guides
@@ -2672,8 +2692,8 @@ fn a_guide_segment_and_a_ray_open_with_their_stretch_and_save_back_as_they_were(
 
 // ── Every release saves back in its own ───────────────────────────────────
 
-/// A file of any release `skpwright` lists opens and saves back in that
-/// release (the header's own version, `target_of`), twice over, keeping
+/// A file of any release `skpwright` lists (the 14 stream releases and the
+/// seven container years) opens and saves back in that release (the header's own version, `target_of`), twice over, keeping
 /// the Object count: written by `skpwright`'s own writer for each release,
 /// then opened as the app opens a file.
 #[test]
@@ -2683,14 +2703,21 @@ fn every_release_saves_back_in_its_own() {
             .unwrap(),
     )
     .unwrap();
-    for release in skpwright::Release::ALL {
+    for release in skpwright::Release::ALL
+        .into_iter()
+        .chain(skpwright::Release::ARCHIVE)
+    {
         let n = release.number();
-        let first = skp_export::export(&native, Target::Stream(release), env())
+        let first = skp_export::export(&native, Target::Release(release), env())
             .unwrap_or_else(|e| panic!("release {n}: {e}"));
         let mut bytes = first.bytes;
         for round in 1..=2 {
             let target = skp_export::target_of(&bytes);
-            assert_eq!(target, Target::Stream(release), "release {n} round {round}");
+            assert_eq!(
+                target,
+                Target::Release(release),
+                "release {n} round {round}"
+            );
             let (doc, src) = open(&bytes).unwrap_or_else(|| panic!("release {n}: opens"));
             let objects = doc.live_object_ids().len();
             let saved = save(&doc, target, env(), Some(&src))
@@ -2727,7 +2754,7 @@ fn every_release_saves_back_in_its_own() {
 fn a_release_2013_file_saves_back_as_2013() {
     let bytes = fixture("box-v2013.skp");
     let target = skp_export::target_of(&bytes);
-    assert_eq!(target, Target::Stream(skpwright::Release::R2013));
+    assert_eq!(target, Target::Release(skpwright::Release::R2013));
     let (doc, src) = open(&bytes).unwrap();
     let saved = save(&doc, target, env(), Some(&src)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
@@ -2743,7 +2770,7 @@ fn an_unlisted_release_file_saves_as_the_nearest_with_a_note() {
     bytes[38] = b'2';
     bytes[40] = b'3';
     let target = skp_export::target_of(&bytes);
-    assert_eq!(target, Target::Stream(skpwright::Release::R2020));
+    assert_eq!(target, Target::Release(skpwright::Release::R2020));
     let (doc, src) = open(&bytes).expect("an unlisted release is read");
     let saved = save(&doc, target, env(), Some(&src)).unwrap();
     assert!(
@@ -2751,7 +2778,7 @@ fn an_unlisted_release_file_saves_as_the_nearest_with_a_note() {
             .export
             .writer_notes
             .iter()
-            .any(|n| n.contains("{23.") && n.contains("release 20")),
+            .any(|n| n.contains("SketchUp 2023") && n.contains("saved as SketchUp 2020")),
         "{:?}",
         saved.export.writer_notes
     );
@@ -2793,7 +2820,7 @@ fn a_guides_dash_opens_and_is_written_by_a_save_back_and_a_fresh_write() {
             .collect()
     };
     assert!(dashes(&opened).contains(&0x1C47), "the file's dash opens");
-    let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
     let kept = m.guides.iter().find(|g| g.pid == 900_010).expect("kept");
     assert_eq!(kept.stipple, 0x1C47, "a save back keeps the file's dash");
@@ -2810,7 +2837,7 @@ fn a_guides_dash_opens_and_is_written_by_a_save_back_and_a_fresh_write() {
     assert_eq!(written, held, "a fresh write gives each guide its dash");
     assert!(written.contains(&0x3333) && written.contains(&0x1C47));
     // And the save back writes the one Hew drew with its dash.
-    let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
     assert!(m.guides.iter().any(|g| g.stipple == 0x3333));
 }
@@ -2853,7 +2880,7 @@ fn a_match_photo_camera_keeps_its_image_width_ratio_and_2d_state_through_a_save_
     assert!((held.fov_deg - vertical).abs() < 1e-9, "{}", held.fov_deg);
 
     let back = |d: &Document| {
-        let saved = save(d, Target::Skp2026, env(), Some(&src)).unwrap();
+        let saved = save(d, Target::ByContent, env(), Some(&src)).unwrap();
         Model::parse(&saved.export.bytes).unwrap().camera.unwrap()
     };
     // The app records its (unmoved) view at the save.
@@ -2945,7 +2972,7 @@ fn a_hew_written_camera_with_a_ratio_reopens_at_its_angle_old_file_or_new() {
         .write()
         .unwrap();
     let (opened, src) = open(&bytes).unwrap();
-    let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
     let back = Model::parse(&saved.export.bytes).unwrap();
     let c = back.camera.as_ref().unwrap();
     assert!((c.fov_deg - across).abs() < 1e-9, "{}", c.fov_deg);
@@ -3011,7 +3038,7 @@ fn a_files_section_and_guide_display_settings_open_and_a_save_back_keeps_every_o
     assert_eq!(style.guides_hidden, Some(true));
 
     // A save back keeps all of it, the plane's name and symbol included.
-    let saved = save(&opened, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&opened, Target::ByContent, env(), Some(&src)).unwrap();
     let m = Model::parse(&saved.export.bytes).unwrap();
     let r = m.rendering.expect("the style is kept");
     assert_eq!(r.section_cut_color, [200, 0, 0, 255]);
@@ -3051,6 +3078,7 @@ fn with_dictionaries(m: &mut Model, owners: Vec<(Owner, &str)>) -> Vec<u8> {
                 name: name.into(),
                 entries: vec![("k".into(), skpwright::Value::Int(1))],
                 flag: 0,
+                children: Vec::new(),
             }],
         });
     }
@@ -3125,7 +3153,7 @@ fn removing_a_root_image_drops_its_dictionaries_and_renumbers_the_later_ones() {
         })
         .expect("the first image is an instance");
     doc.delete_node(NodeId::Instance(image)).unwrap();
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let after = Model::parse(&saved.export.bytes).unwrap();
     let run = after
         .geometry
@@ -3164,7 +3192,7 @@ fn removing_a_run_renumbers_the_later_runs_vertex_dictionaries() {
         .find(|&g| doc.group_name(g) == Some("Lines"))
         .unwrap();
     doc.delete_node(NodeId::Group(group)).unwrap();
-    let saved = save(&doc, Target::Skp2026, env(), Some(&src)).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), Some(&src)).unwrap();
     let after = Model::parse(&saved.export.bytes).unwrap();
     assert!(after.geometry.len() < before.geometry.len(), "a run went");
     let names = dictionary_names(&after, |o| matches!(o, Owner::Vertex(..)));
@@ -3541,7 +3569,7 @@ fn gd_instances(doc: &Document) -> Vec<kernel::InstanceId> {
 /// A stream release before 2018 has no place for a guide's dash, so a
 /// guide's dash is not compared there.
 fn gd_target_holds_no_dash(target: Target) -> bool {
-    matches!(target, Target::Stream(r) if r < skpwright::Release::R2018)
+    matches!(target, Target::Release(r) if r < skpwright::Release::R2018)
 }
 
 fn gd_without_dash(v: Vec<GdSig>) -> Vec<GdSig> {
@@ -3971,7 +3999,7 @@ fn a_models_own_guide_keeps_its_id_through_an_edit_that_moves_a_group() {
                 }
                 // (A release 2017 stream holds no dash.)
                 if kind == GdKind::Line
-                    && target == Target::Skp2026
+                    && target == Target::ByContent
                     && !m
                         .guides
                         .iter()
@@ -4206,7 +4234,7 @@ fn a_lifted_guide_line_keeps_its_dash() {
                 "{label}: {} model-level guides, want 1",
                 root.len()
             ));
-        } else if target == Target::Skp2026 && root[0].stipple != 0x3333 {
+        } else if target == Target::ByContent && root[0].stipple != 0x3333 {
             wrong.push(format!("{label}: dash {:#x}, want 0x3333", root[0].stipple));
         }
     }
@@ -4477,6 +4505,7 @@ fn removing_a_definition_guide_re_indexes_the_dictionaries_that_name_guides_by_p
                                 skpwright::Value::Text((*which).to_string()),
                             )],
                             flag: 0,
+                            children: Vec::new(),
                         }],
                     });
                 }
@@ -4960,6 +4989,7 @@ fn gd_point_with_dict(m: &mut Model, def: Option<usize>, local: [f64; 3], pid: u
                 skpwright::Value::Text(which.to_string()),
             )],
             flag: 0,
+            children: Vec::new(),
         }],
     });
 }

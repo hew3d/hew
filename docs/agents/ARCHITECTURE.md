@@ -999,7 +999,7 @@ back.
 | `crates/dae-import` | COLLADA (`.dae`) → Objects/Instances | `kernel`, `mesh-heal` |
 | `crates/gltf-import` | glTF/GLB → Objects/Instances | `kernel`, `mesh-heal` |
 | `crates/skp-import` | Clean-room SketchUp (`.skp`) → Objects/Instances, built on the `skpwright` reader | `kernel`, `mesh-heal`, `skpwright` |
-| `crates/skp-export` | Document → SketchUp `.skp` (2026 container, or any stream release 3 to 8 and 2013 to 2020) on Skpwright's writers, and the save back over an opened `.skp` that keeps what did not change | `kernel`, `tessellate`, `skp-import`, `skpwright` |
+| `crates/skp-export` | Document → SketchUp `.skp` (any SketchUp version, 3 to 8 and 2013 to 2027: the stream format through 2020, the ZIP container from 2021) on Skpwright's writers, and the save back over an opened `.skp` that keeps what did not change | `kernel`, `tessellate`, `skp-import`, `skpwright` |
 | `crates/stl-import` | STL (binary + ASCII, hand-written parser) → Objects | `kernel`, `mesh-heal` |
 | `crates/image-import` | PNG/JPEG → a placed picture: one face painted with it in a component, placed once (the `.skp` image shape); reads only the pixel size from the header | `kernel` |
 | `crates/softrender` | Headless render device: a pure software rasterizer over `tessellate`'s buffers, for `hew.view.snapshot` off-screen | `kernel`, `tessellate` |

@@ -44,11 +44,12 @@ pub enum SkpError {
     /// The bytes are not a SketchUp file at all.
     NotSkp,
     /// A SketchUp file the reader could not read: a `CArchive` stream
-    /// from a release Skpwright does not list (releases 9 to 12 and any
-    /// later stream are unobserved) that Skpwright itself refused, or an
-    /// intact file whose container is neither layout and whose version is
-    /// not one the reader decodes. Carries the file's own version string
-    /// (e.g. `"{21.1.0}"`) so the UI can say which SketchUp wrote it and
+    /// from a release Skpwright does not list (a header number that is no
+    /// SketchUp release, or a year later than any it knows) that Skpwright
+    /// itself refused, or an intact file whose container is neither layout
+    /// and whose version is not one the reader decodes. Carries the file's
+    /// own header string (e.g. `"{21.1.0}"`; show [`public_name`] of it, never
+    /// the number) so the UI can say which SketchUp wrote it and
     /// suggest saving it again from a current SketchUp (the free web app
     /// writes the 2026 container). Any file in the 2026 ZIP container is
     /// read, whatever its version says: that is the layout current
@@ -94,9 +95,13 @@ impl std::fmt::Display for SkpError {
             SkpError::NotSkp => write!(f, "not a SketchUp .skp file"),
             SkpError::UnsupportedVersion { version } => write!(
                 f,
-                "unsupported SketchUp version {version}: this reader could not read \
+                "unsupported SketchUp version{}: this reader could not read \
                  a file of that release. Open it in SketchUp (the free web app \
-                 works) and save it again as a current .skp, then import that"
+                 works) and save it again as a current .skp, then import that",
+                public_name(version).map_or_else(
+                    || " (a release this reader does not recognize)".to_string(),
+                    |n| format!(" ({n})")
+                )
             ),
             SkpError::Parse(msg) => write!(f, ".skp parse error: {msg}"),
             SkpError::EmptyScene { recovery_notes: 0 } => {
@@ -287,8 +292,8 @@ pub fn import_begin(bytes: &[u8]) -> Result<ImportJob, SkpError> {
     // its body decide, not its version: a stream container (the MFC
     // `CArchive` layout of releases 3 to 8 and 2013 to 2020) or the 2026
     // ZIP container is handed to Skpwright whatever version the header
-    // says. A stream file of a release Skpwright does not list (9 to 12, or
-    // later than 2020) is read as far as Skpwright can read it, with a
+    // says. A stream file of a release Skpwright does not list (a header
+    // number that names no SketchUp release, or a year later than it knows) is read as far as Skpwright can read it, with a
     // warning, and refused only when Skpwright itself refuses it. A header
     // whose body is neither layout is damage when its major is one the
     // reader decodes, an unsupported version otherwise.
@@ -533,10 +538,43 @@ impl ImportJob {
 /// of a release Skpwright does not list but could read: nothing has been
 /// checked against a real file of that release.
 pub fn unlisted_note(version: &str) -> String {
+    let from = match public_name(version) {
+        Some(name) => format!("is from {name}, which Skpwright does not list"),
+        None => "comes from a SketchUp release Skpwright does not recognize".to_string(),
+    };
     format!(
-        "this file is release {version}, which Skpwright does not list; it was read as the \
-         stream container anyway, so parts of the model may be missing or wrong"
+        "this file {from}; it was read as the stream container anyway, so parts \
+         of the model may be missing or wrong"
     )
+}
+
+/// The public name of the SketchUp release a header's version string stands
+/// for: `"SketchUp 8"` for 8 and below, `"SketchUp 2017"` for the header's
+/// 17. SketchUp went from release 8 to the year 2013, so a header number of
+/// 9 to 12 names no release, and a number is never shown as a version: the
+/// header's 14 is SketchUp 2014. `None` for a string that is no release.
+pub fn public_name(version: &str) -> Option<String> {
+    match version_major(version)? {
+        m @ 3..=8 => Some(format!("SketchUp {m}")),
+        m @ 13..=99 => Some(format!("SketchUp {}", 2000 + m)),
+        _ => None,
+    }
+}
+
+/// The public name of a release Skpwright lists, as [`public_name`].
+pub fn release_name(release: skpwright::Release) -> String {
+    format!("SketchUp {}", public_number(release))
+}
+
+/// The number a person sees for a release: the year for 2013 and later (the
+/// header's 17 is 2017) and the release number below that (3 to 8). It is
+/// the number in a saved version's wire name (`skp2023`, `skp8`) and never
+/// the header's own number.
+pub fn public_number(release: skpwright::Release) -> u32 {
+    match u32::from(release.number()) {
+        n @ 3..=8 => n,
+        n => 2000 + n,
+    }
 }
 
 /// True when the header's major version is one whose container the reader

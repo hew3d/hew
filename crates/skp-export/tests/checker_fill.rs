@@ -107,7 +107,7 @@ fn bytes_of(doc: &Document, target: Target) -> Vec<u8> {
 
 /// The document as the sweep holds it: one that has been read from a file.
 fn read_back(doc: &Document) -> Document {
-    let out = skp_import::import(&bytes_of(doc, Target::Skp2026)).unwrap();
+    let out = skp_import::import(&bytes_of(doc, Target::ByContent)).unwrap();
     let mut back = Document::new();
     back.ingest(out.scene, out.textures_missing).unwrap();
     back
@@ -122,7 +122,7 @@ fn problems(want: &Document, got: &Document, target: Target) -> Vec<String> {
 
 #[test]
 fn a_dropped_fill_is_not_a_difference_for_2017() {
-    let t = Target::Stream(skpwright::Release::R2017);
+    let t = Target::Release(skpwright::Release::R2017);
     let d = doc_with_scene_fill(true);
     let p = problems(&d, &d, t);
     assert!(p.is_empty(), "{p:#?}");
@@ -131,9 +131,9 @@ fn a_dropped_fill_is_not_a_difference_for_2017() {
 #[test]
 fn a_lost_fill_is_still_a_difference_for_2018_and_later() {
     for t in [
-        Target::Stream(skpwright::Release::R2018),
-        Target::Stream(skpwright::Release::R2020),
-        Target::Skp2026,
+        Target::Release(skpwright::Release::R2018),
+        Target::Release(skpwright::Release::R2020),
+        Target::ByContent,
     ] {
         let d = doc_with_scene_fill(true);
         assert!(problems(&d, &d, t).is_empty(), "{t:?} keeps the fill");
@@ -148,7 +148,7 @@ fn a_lost_fill_is_still_a_difference_for_2018_and_later() {
 
 #[test]
 fn only_the_fill_is_forgiven_for_2017() {
-    let t = Target::Stream(skpwright::Release::R2017);
+    let t = Target::Release(skpwright::Release::R2017);
     let d = doc_with_scene_fill(true);
     let mut v = style(true);
     v.section.cut_width = Some(5);
@@ -164,9 +164,9 @@ fn a_dropped_fill_colour_is_not_a_difference_for_2017_only() {
     let mut v = style(true);
     v.section.fill_color = Some([42, 42, 42]);
     let d = doc_with_style(v);
-    let t = Target::Stream(skpwright::Release::R2017);
+    let t = Target::Release(skpwright::Release::R2017);
     assert!(problems(&d, &d, t).is_empty(), "2017 has no fill colour");
-    let t = Target::Stream(skpwright::Release::R2018);
+    let t = Target::Release(skpwright::Release::R2018);
     assert!(problems(&d, &d, t).is_empty(), "2018 keeps the fill colour");
     let mut lost = style(true);
     lost.section.fill_color = Some([0, 0, 0]);

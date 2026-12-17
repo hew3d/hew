@@ -860,7 +860,7 @@ fn save_limited(
         Some((model, src)) => Author::on_source(&doc, model, src),
         None => Author::new(&doc),
     };
-    a.folders = target == Target::Skp2026;
+    a.folders = target.holds_folders();
     a.no_section_fill = target.release().is_some_and(|r| r.number() <= 17);
     a.slot_limit = limit;
     if let Some(r) = a.reuse.as_mut() {
@@ -876,7 +876,9 @@ fn save_limited(
         authored.model.units = u.over(authored.model.units.clone());
     }
     let (bytes, mut writer_notes) = crate::write(&authored.model, target, env)?;
-    if let (Some(s), Target::Stream(r)) = (source_in, target) {
+    if let (Some(s), Target::Release(r)) = (source_in, target)
+        && r.container() == skpwright::Container::Stream
+    {
         writer_notes.extend(crate::unlisted_note(&s.bytes, r));
     }
     // Every stable id's entity, for the lookups below.
@@ -3072,7 +3074,7 @@ impl<'d> Author<'d> {
             }
             let i = match found {
                 Some(i) => {
-                    self.model.layers[i].visible = !hidden;
+                    self.model.layers[i].visible = self.tag_visible(&path, hidden);
                     // A renamed tag renames its layer, in place: the name
                     // its path spells, unless another layer has it.
                     // (With folders, a layer named by the last segment or by
@@ -3090,9 +3092,10 @@ impl<'d> Author<'d> {
                 None => {
                     let name = crate::unique_name(&self.layer_name_for(&path), "Tag", &mut taken);
                     self.new_tag_layers.insert(path.clone());
+                    let visible = self.tag_visible(&path, hidden);
                     self.model.layers.push(skpwright::Layer {
                         name,
-                        visible: !hidden,
+                        visible,
                         rgba: crate::layer_color(self.model.layers.len()),
                     });
                     self.model.layers.len() - 1
@@ -3433,9 +3436,9 @@ impl<'d> Author<'d> {
             .iter()
             .filter_map(|&(l, s)| Some((remap.get(l).copied().flatten()?, s)))
             .collect();
-        m.features.layer_page_behaviour = m
+        m.features.layer_page_behavior = m
             .features
-            .layer_page_behaviour
+            .layer_page_behavior
             .iter()
             .filter_map(|&(l, v)| Some((remap.get(l).copied().flatten()?, v)))
             .collect();

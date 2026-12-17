@@ -195,7 +195,7 @@ fn attr_value(v: &Value) -> Option<AttrValue> {
                 .map(|x| AttrValue::Float(*x).finite())
                 .collect::<Option<_>>()?,
         ),
-        Value::Bytes8(_) => return None,
+        Value::Bytes8(_) | Value::Transform(_) => return None,
     })
 }
 
@@ -483,6 +483,7 @@ mod tests {
                 ),
             ],
             flag: 0,
+            ..Default::default()
         };
         let e = entries_of(&d);
         assert!(!e.contains_key("hew_json"));

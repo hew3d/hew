@@ -130,7 +130,7 @@ fn share_a_pid(mut m: Model, first: At, second: At) -> Vec<u8> {
 fn exported(d: &Document) -> Model {
     let bytes = skp_export::export(
         d,
-        skp_export::Target::Stream(skpwright::Release::R2017),
+        skp_export::Target::Release(skpwright::Release::R2017),
         env(),
     )
     .unwrap()
@@ -208,7 +208,10 @@ fn two_groups_sharing_a_pid_in_one_list_keep_their_geometry_on_an_unchanged_save
     let want = world(&doc);
     assert_eq!(want.len(), 2, "{want:?}");
     assert_ne!(want[0].1[3], want[1].1[3], "the two boxes differ in height");
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
         let (again, _) = open(&saved.export.bytes);
         assert_eq!(world(&again), want, "{target:?}");
@@ -291,7 +294,10 @@ fn two_placements_sharing_a_pid_in_one_list_keep_geometry_and_attributes_unchang
     let (doc, src) = open(&bytes);
     let want = copies(&doc);
     assert_eq!(want, vec![(1000, 0, 0), (2000, 1, 4000)], "the read itself");
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
         let (again, _) = open(&saved.export.bytes);
         assert_eq!(copies(&again), want, "{target:?}");
@@ -322,7 +328,10 @@ fn two_placements_sharing_a_pid_in_one_list_keep_geometry_and_attributes_after_a
     doc.transform_instance(first, &Transform::translation(Vec3::new(0.0, 2.0, 0.0)))
         .unwrap();
     let want = copies(&doc);
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let saved = save(&doc, target, env(), Some(&src)).unwrap();
         let (again, _) = open(&saved.export.bytes);
         assert_eq!(copies(&again), want, "{target:?}");
@@ -386,7 +395,7 @@ fn a_placement_with_a_unique_pid_keeps_the_pid_as_its_node_key() {
     let b = boxed(&mut d, 4.0, 2.0, "B");
     group(&mut d, &[a], "GA");
     group(&mut d, &[b], "GB");
-    let bytes = skp_export::export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let bytes = skp_export::export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap()
         .bytes;
     let m = Model::parse(&bytes).unwrap();

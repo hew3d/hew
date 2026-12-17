@@ -517,13 +517,19 @@ fn check_reports_a_name_off_by_one_digit() {
     let mut doc = one_board(0.0);
     let o = doc.top_level_nodes()[0];
     doc.set_node_name(o, Some("Part 1".into())).unwrap();
-    let bytes = export(&doc, Target::Skp2026, env).unwrap().bytes;
+    let bytes = export(&doc, Target::ByContent, env).unwrap().bytes;
     // What the file reads back as, so that only the rename differs.
     let doc = open(&bytes).unwrap().0;
     let o = doc.top_level_nodes()[0];
     let problems = |want: &Document| {
         let mut out = Vec::new();
-        check("export", &bytes, Target::Skp2026, &Want::of(want), &mut out);
+        check(
+            "export",
+            &bytes,
+            Target::ByContent,
+            &Want::of(want),
+            &mut out,
+        );
         out
     };
     assert_eq!(problems(&doc), Vec::<String>::new());

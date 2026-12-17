@@ -107,7 +107,7 @@ fn assert_paint_is_an_instance_material(back: &Document, what: &str) {
 #[test]
 fn painted_copy_round_trips_as_one_definition_with_an_instance_material() {
     let (doc, _, _, _) = paint_one_copy();
-    let w = export(&doc, Target::Skp2026, WriteEnv::system()).unwrap();
+    let w = export(&doc, Target::ByContent, WriteEnv::system()).unwrap();
     let (back, _) = open(&w.bytes);
     assert_paint_is_an_instance_material(&back, "export");
 }
@@ -115,7 +115,7 @@ fn painted_copy_round_trips_as_one_definition_with_an_instance_material() {
 #[test]
 fn the_reopened_painted_copy_repaints_visibly() {
     let (doc, _, _, _) = paint_one_copy();
-    let w = export(&doc, Target::Skp2026, WriteEnv::system()).unwrap();
+    let w = export(&doc, Target::ByContent, WriteEnv::system()).unwrap();
     let (mut back, _) = open(&w.bytes);
     let painted = back
         .instance_ids()
@@ -148,7 +148,7 @@ fn a_save_back_over_the_original_keeps_the_instance_paint() {
 #[test]
 fn a_save_back_of_an_unchanged_reopened_file_keeps_the_instance_paint() {
     let (doc, _, _, _) = paint_one_copy();
-    let first = export(&doc, Target::Skp2026, env()).unwrap().bytes;
+    let first = export(&doc, Target::ByContent, env()).unwrap().bytes;
     let (reopened, src) = open(&first);
     assert_paint_is_an_instance_material(&reopened, "first reopen");
     let again = save(&reopened, target_of(&first), env(), Some(&src)).unwrap();
@@ -273,14 +273,14 @@ fn a_textured_instance_paint_keeps_its_frame_through_a_round_trip() {
     // Hew's plane_basis), so the first reopen is the reference; a second
     // trip must not move it.
     let doc = textured_component();
-    let w = export(&doc, Target::Skp2026, WriteEnv::system()).unwrap();
+    let w = export(&doc, Target::ByContent, WriteEnv::system()).unwrap();
     let (first, _) = open(&w.bytes);
     let i = first.instance_ids()[0];
     assert!(
         first.instance_material(i).flatten().is_some(),
         "the textured paint is still the copy's own material"
     );
-    let w2 = export(&first, Target::Skp2026, WriteEnv::system()).unwrap();
+    let w2 = export(&first, Target::ByContent, WriteEnv::system()).unwrap();
     let (back, _) = open(&w2.bytes);
     assert_eq!(
         moved_corners(&drawn(&first), &drawn(&back)),
@@ -293,7 +293,7 @@ fn a_textured_instance_paint_keeps_its_frame_through_a_round_trip() {
 fn a_textured_instance_paint_keeps_its_frame_through_a_save_back() {
     // Ruling d1: the first reopen (SketchUp's default frame) is the reference.
     let doc = textured_component();
-    let first = export(&doc, Target::Skp2026, env()).unwrap().bytes;
+    let first = export(&doc, Target::ByContent, env()).unwrap().bytes;
     let (reopened, src) = open(&first);
     let again = save(&reopened, target_of(&first), env(), Some(&src)).unwrap();
     let (back, _) = open(&again.export.bytes);

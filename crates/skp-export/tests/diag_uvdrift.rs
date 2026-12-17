@@ -122,7 +122,9 @@ fn env() -> WriteEnv {
 }
 
 fn reopen(d: &Document) -> Document {
-    let bytes = export(d, Target::Skp2026Compat, env()).unwrap().bytes;
+    let bytes = export(d, Target::Release(skpwright::Release::R2021), env())
+        .unwrap()
+        .bytes;
     let out = skp_import::import(&bytes).unwrap();
     let mut r = Document::new();
     r.ingest(out.scene, out.textures_missing).unwrap();

@@ -18,7 +18,10 @@ fn env() -> WriteEnv {
 }
 
 fn targets() -> [Target; 2] {
-    [Target::Skp2026, Target::Stream(skpwright::Release::R2017)]
+    [
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2017),
+    ]
 }
 
 /// Open `bytes` as the app does.

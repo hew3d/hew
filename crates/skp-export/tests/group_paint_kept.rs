@@ -186,9 +186,13 @@ fn doc_two_groups() -> Document {
 
 /// The two-group file with the outer group painted Steel, opened.
 fn painted_open() -> (Document, SkpSource, Vec<u8>) {
-    let bytes = export(&doc_two_groups(), Target::Skp2026Compat, env())
-        .unwrap()
-        .bytes;
+    let bytes = export(
+        &doc_two_groups(),
+        Target::Release(skpwright::Release::R2021),
+        env(),
+    )
+    .unwrap()
+    .bytes;
     let painted = paint_world_groups(&bytes, "Steel");
     let (d, src) = open(&painted);
     let p = parts(&d);
@@ -299,7 +303,7 @@ fn doc_group_pair() -> Document {
 fn pair_file(painted: usize) -> Vec<u8> {
     let bytes = export(
         &doc_group_pair(),
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2017),
         env(),
     )
     .unwrap()

@@ -66,7 +66,7 @@ fn the_checker_does_not_call_an_implied_visible_parent_tag_a_difference() {
 fn a_whole_export_of_a_file_with_a_visible_folder_compares_equal_after_reopen() {
     let _one = serial();
     let (doc, _, _) = open(&fixture()).unwrap();
-    let saved = save(&doc, Target::Skp2026, env(), None).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), None).unwrap();
     let (again, _, _) = open(&saved.export.bytes).unwrap();
     // The folder is kept in the file, and the tags under it are all there.
     let m = skpwright::Model::parse(&saved.export.bytes).unwrap();
@@ -95,7 +95,7 @@ fn an_unused_leaf_tag_survives_a_whole_export() {
     let mut doc = Document::new();
     doc.set_tag_hidden(path(&["Unused"]), false);
     doc.set_tag_hidden(path(&["Hidden unused"]), true);
-    let saved = save(&doc, Target::Skp2026, env(), None).unwrap();
+    let saved = save(&doc, Target::ByContent, env(), None).unwrap();
     let (again, _, _) = open(&saved.export.bytes).unwrap();
     assert_eq!(tags(&again), tags(&doc));
 }

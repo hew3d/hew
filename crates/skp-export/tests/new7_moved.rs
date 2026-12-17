@@ -224,9 +224,13 @@ fn part_matrefs(bytes: &[u8], name: &str) -> (Vec<u16>, u16) {
 /// The two-group file with the outer group painted Steel, opened, its part
 /// moved, and saved back.
 fn moved_and_saved(repaint: Option<&str>) -> Vec<u8> {
-    let bytes = export(&doc_two_groups(None), Target::Skp2026Compat, env())
-        .unwrap()
-        .bytes;
+    let bytes = export(
+        &doc_two_groups(None),
+        Target::Release(skpwright::Release::R2021),
+        env(),
+    )
+    .unwrap()
+    .bytes;
     let painted = paint_groups(&bytes, &[(0, "Steel")]);
     let (mut d, src) = open(&painted);
     let p = parts(&d);

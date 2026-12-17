@@ -12,9 +12,9 @@
 //! kernel::Document`.
 
 use api::{
-    ContextEntry, ContextKind, DocFormat, Host, IsolationEntry, LibraryListing, LibraryReadResult,
-    LibraryWriteResult, LibraryWriteTarget, Refusal, SaveOutcome, SelectMode, SelectionEntry,
-    SelectionState, SnapshotProjection, StandardView, ViewCameraSpec,
+    ContextEntry, ContextKind, DocFormat, ExportOutcome, Host, IsolationEntry, LibraryListing,
+    LibraryReadResult, LibraryWriteResult, LibraryWriteTarget, Refusal, SaveOutcome, SelectMode,
+    SelectionEntry, SelectionState, SnapshotProjection, StandardView, ViewCameraSpec,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -539,7 +539,7 @@ impl Host for LiveHost {
     /// than refusing the whole command. A `.skp` format is refused too:
     /// the live document's file belongs to the app (its own Save keeps
     /// the SketchUp source and container), so an API save only ever
-    /// produces `.hew` bytes; `hew.doc.export` with `skp` or a stream release
+    /// produces `.hew` bytes; `hew.doc.export` with `skp` or a version name
     /// hands back a SketchUp file without touching the document's file.
     fn save_document(
         &mut self,
@@ -560,7 +560,7 @@ impl Host for LiveHost {
             return Err(refuse(
                 "save a SketchUp file",
                 "The live document's file belongs to the app. Use the app's File > Save, or \
-                 hew.doc.export with format \"skp\", \"skp3\" to \"skp8\" or \"skp2013\" to \"skp2020\" to receive a SketchUp file.",
+                 hew.doc.export with format \"skp\", \"skp2027\" down to \"skp2013\" or \"skp8\" down to \"skp3\" to receive a SketchUp file.",
             ));
         }
         Ok(SaveOutcome {
@@ -575,7 +575,7 @@ impl Host for LiveHost {
     /// only a `path` would — so a live export produces the bytes and
     /// hands them back for the caller to write, and refuses only that one
     /// specific thing this boundary genuinely cannot do.
-    #[allow(clippy::too_many_arguments)] // the host surface: document, format, path, resolution, units and two flags
+    #[allow(clippy::too_many_arguments)] // the host surface: document, format, path, resolution, units and a flag
     fn export_document(
         &mut self,
         doc: &kernel::Document,
@@ -584,9 +584,8 @@ impl Host for LiveHost {
         segments_per_turn: u32,
         units: Option<&str>,
         selection: Option<&[api::locate::RenderRoot]>,
-        compat: bool,
         cages: bool,
-    ) -> Result<Option<Vec<u8>>, Refusal> {
+    ) -> Result<ExportOutcome, Refusal> {
         if path.is_some() {
             return Err(refuse(
                 "write a file",
@@ -600,23 +599,26 @@ impl Host for LiveHost {
         // (crates/mesh-export's module doc, "Non-solid inclusion"). The
         // desktop app's own interactive File > Export goes through
         // `Scene::export` instead, which passes `false`.
+        let mut outcome = ExportOutcome::default();
         let bytes = match format {
             _ if DocFormat::skp_from_name(format).is_some() => {
-                let target = match DocFormat::skp_from_name(format) {
-                    Some(DocFormat::SkpStream(n)) => {
-                        skp_import::skpwright::Release::of_name(u32::from(n))
-                            .map(skp_export::Target::Stream)
-                            .unwrap_or(skp_export::Target::Skp2026)
-                    }
-                    _ => skp_export::Target::Skp2026,
-                }
-                .with_compat(compat);
+                // The one name table `skp-export` owns; every name
+                // `DocFormat` takes is in it, and a miss is a refusal, not a
+                // quiet fallback to some other version.
+                let target = skp_export::target_from_name(format).ok_or_else(|| {
+                    Refusal::api(
+                        "export_failed",
+                        &format!("\"{format}\" is not a SketchUp format Hew writes."),
+                    )
+                })?;
                 let units = units
                     .or(self.display_units.as_deref())
                     .and_then(skp_export::DisplayUnits::from_name);
-                skp_export::export_in(doc, target, crate::write_env(), units)
-                    .map_err(|e| Refusal::api("export_failed", &e.to_string()))?
-                    .bytes
+                let exported = skp_export::export_in(doc, target, crate::write_env(), units)
+                    .map_err(|e| Refusal::api("export_failed", &e.to_string()))?;
+                outcome.simplified = exported.simplified;
+                outcome.writer_notes = exported.writer_notes;
+                exported.bytes
             }
             _ => match selection {
                 Some(roots) => mesh_export::export_occurrences(
@@ -632,7 +634,8 @@ impl Host for LiveHost {
                     .map_err(export_refusal)?,
             },
         };
-        Ok(Some(bytes))
+        outcome.bytes = Some(bytes);
+        Ok(outcome)
     }
 
     /// Merges a file the CLIENT read — this boundary has no filesystem —
@@ -1268,33 +1271,73 @@ mod tests {
         doc
     }
 
-    /// A live export of the SketchUp formats hands back real files in the
-    /// requested container.
+    /// A live export of the SketchUp formats hands back real files, each in
+    /// its own version's container: all 22 names, the container years among
+    /// them.
     #[test]
     fn export_document_hands_back_both_skp_containers() {
         let doc = box_document();
         let mut host = LiveHost::default();
-        for format in DocFormat::skp_wire_names() {
-            let container = if format == "skp" {
-                skp_import::skpwright::Container::Zip
-            } else {
-                skp_import::skpwright::Container::Stream
-            };
+        let names = DocFormat::skp_wire_names();
+        assert_eq!(names.len(), 22);
+        for format in names {
             let bytes = host
-                .export_document(&doc, &format, None, 0, None, None, false, false)
+                .export_document(&doc, &format, None, 0, None, None, false)
                 .expect("a box exports as a .skp live")
+                .bytes
                 .expect("bytes come back");
-            assert_eq!(skp_import::skpwright::detect_container(&bytes), container);
-            // Each stream release writes its own header version.
-            if let Some(DocFormat::SkpStream(n)) = DocFormat::from_name(&format) {
-                let (version, _) = skp_import::skpwright::header_info(&bytes).unwrap();
-                assert_eq!(
-                    skp_import::skpwright::Release::of_version(&version).map(|r| r.number()),
-                    Some(n),
-                    "{format}: {version}"
-                );
+            let target = skp_export::target_from_name(&format).expect(&format);
+            // The container is the version's own, not guessed from the name:
+            // by content is the container file, a version asks Skpwright.
+            let container = match target.release() {
+                Some(r) => r.container(),
+                None => skp_import::skpwright::Container::Zip,
+            };
+            assert_eq!(
+                skp_import::skpwright::detect_container(&bytes),
+                container,
+                "{format}"
+            );
+            // Each version writes its own release, by its public name.
+            if let Some(release) = target.release() {
+                let model = skp_import::skpwright::Model::parse(&bytes).unwrap();
+                assert_eq!(model.release(), Some(release), "{format}");
             }
         }
+    }
+
+    /// F1 on the live host: a version that drops something answers the
+    /// notes with the bytes, in public names; one that drops nothing
+    /// answers empty lists.
+    #[test]
+    fn export_document_returns_what_the_version_left_out() {
+        use kernel::{Material, Pbr, Rgba8};
+        let mut doc = box_document();
+        let mut steel = Material::solid("Steel", Rgba8::rgb(180, 180, 190));
+        steel.pbr = Some(Pbr {
+            metallic: 0.95,
+            roughness: 0.2,
+            ..Pbr::PLAIN
+        });
+        doc.add_material(steel);
+        let mut host = LiveHost::default();
+        let out = host
+            .export_document(&doc, "skp2022", None, 0, None, None, false)
+            .unwrap();
+        assert!(
+            out.writer_notes
+                .iter()
+                .any(|n| n.contains("SketchUp 2022 does not hold physically based materials")),
+            "{:?}",
+            out.writer_notes
+        );
+        for n in out.writer_notes.iter().chain(&out.simplified) {
+            assert!(!n.contains("revision"), "{n}");
+        }
+        let out = host
+            .export_document(&doc, "skp2027", None, 0, None, None, false)
+            .unwrap();
+        assert!(out.writer_notes.is_empty(), "{:?}", out.writer_notes);
     }
 
     /// A live SketchUp export opens in the app's display units, as File >
@@ -1308,8 +1351,9 @@ mod tests {
         };
         let unit = |host: &mut LiveHost, units: Option<&str>| {
             let bytes = host
-                .export_document(&doc, "skp", None, 0, units, None, false, false)
+                .export_document(&doc, "skp", None, 0, units, None, false)
                 .unwrap()
+                .bytes
                 .unwrap();
             skp_import::skpwright::Model::parse(&bytes)
                 .unwrap()
@@ -1353,8 +1397,9 @@ mod tests {
         let doc = box_document();
         let mut host = LiveHost::default();
         let bytes = host
-            .export_document(&doc, "stl", None, 0, None, None, false, false)
+            .export_document(&doc, "stl", None, 0, None, None, false)
             .expect("a solid box exports live")
+            .bytes
             .expect("bytes come back since there is no filesystem to write to");
         let direct = mesh_export::export_stl(&doc, 0, true, false)
             .expect("the same writer, called directly");
@@ -1371,16 +1416,7 @@ mod tests {
         let doc = box_document();
         let mut host = LiveHost::default();
         let err = host
-            .export_document(
-                &doc,
-                "stl",
-                Some("/tmp/out.stl"),
-                0,
-                None,
-                None,
-                false,
-                false,
-            )
+            .export_document(&doc, "stl", Some("/tmp/out.stl"), 0, None, None, false)
             .unwrap_err();
         assert_eq!(err.name, "host_capability_missing");
     }
@@ -1390,7 +1426,7 @@ mod tests {
         let doc = kernel::Document::new();
         let mut host = LiveHost::default();
         let err = host
-            .export_document(&doc, "stl", None, 0, None, None, false, false)
+            .export_document(&doc, "stl", None, 0, None, None, false)
             .unwrap_err();
         assert_eq!(err.name, "nothing_to_export");
     }

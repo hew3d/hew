@@ -135,7 +135,7 @@ fn file(second: Transform) -> Vec<u8> {
     d.ingest(scene, Vec::new()).unwrap();
     export(
         &d,
-        Target::Skp2026,
+        Target::ByContent,
         WriteEnv {
             unix_time: 1_800_000_000,
             seed: 5,

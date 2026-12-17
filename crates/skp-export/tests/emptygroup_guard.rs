@@ -53,11 +53,11 @@ fn groups(doc: &Document) -> Vec<(String, usize)> {
 #[test]
 fn an_empty_group_survives_two_saves() {
     let doc = doc_with_empty_group();
-    let first = save(&doc, Target::Skp2026, env(), None).unwrap();
+    let first = save(&doc, Target::ByContent, env(), None).unwrap();
     let out = skp_import::import(&first.export.bytes).unwrap();
     let mut again = Document::new();
     again.ingest(out.scene, out.textures_missing).unwrap();
-    let second = save(&again, Target::Skp2026, env(), None).unwrap();
+    let second = save(&again, Target::ByContent, env(), None).unwrap();
     let out = skp_import::import(&second.export.bytes).unwrap();
     let mut third = Document::new();
     third.ingest(out.scene, out.textures_missing).unwrap();

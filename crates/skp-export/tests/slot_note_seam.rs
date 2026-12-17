@@ -71,7 +71,7 @@ fn the_material_remainder_note_names_the_count() {
         .collect();
     let roots = (0..5).map(|i| quad(&format!("o{i}"), i, None)).collect();
     let d = doc(mats, Vec::new(), roots);
-    let out = export_with_slot_limit(&d, Target::Stream(skpwright::Release::R2017), env(), 3)
+    let out = export_with_slot_limit(&d, Target::Release(skpwright::Release::R2017), env(), 3)
         .expect("must save, not refuse");
     assert!(
         out.simplified
@@ -96,7 +96,7 @@ fn the_tag_remainder_note_names_the_count() {
         .map(|i| quad(&format!("o{i}"), NO_MATERIAL, Some(&format!("t{i}"))))
         .collect();
     let d = doc(Vec::new(), tags, roots);
-    let out = export_with_slot_limit(&d, Target::Stream(skpwright::Release::R2017), env(), 3)
+    let out = export_with_slot_limit(&d, Target::Release(skpwright::Release::R2017), env(), 3)
         .expect("must save, not refuse");
     assert!(
         out.simplified

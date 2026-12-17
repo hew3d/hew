@@ -80,7 +80,10 @@ fn scene(materials: Vec<Material>, tags: Vec<ImportTag>, mesh: MeshRecipe) -> Im
     }
 }
 
-const TARGETS: [Target; 2] = [Target::Stream(skpwright::Release::R2017), Target::Skp2026];
+const TARGETS: [Target; 2] = [
+    Target::Release(skpwright::Release::R2017),
+    Target::ByContent,
+];
 
 fn color(i: u32) -> Rgba8 {
     Rgba8::rgba((i >> 16) as u8, (i >> 8) as u8, i as u8, 255)
@@ -234,7 +237,7 @@ fn used_materials_past_the_slot_limit_are_left_unpainted_with_a_note() {
     let mut d = Document::new();
     d.ingest(scene(mats, Vec::new(), strip(65_536)), Vec::new())
         .unwrap();
-    let out = export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let out = export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap_or_else(|e| panic!("must save, not refuse: {e}"));
     assert!(
         out.simplified.iter().any(|n| n.contains("material")
@@ -276,7 +279,7 @@ fn used_tags_past_the_slot_limit_fall_back_to_layer0_with_a_note() {
     sc.roots = roots;
     let mut d = Document::new();
     d.ingest(sc, Vec::new()).unwrap();
-    let out = export(&d, Target::Stream(skpwright::Release::R2017), env())
+    let out = export(&d, Target::Release(skpwright::Release::R2017), env())
         .unwrap_or_else(|e| panic!("must save, not refuse: {e}"));
     assert!(
         out.simplified.iter().any(|n| n.contains("tag")

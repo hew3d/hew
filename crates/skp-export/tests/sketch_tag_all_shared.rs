@@ -71,9 +71,9 @@ fn a_tagged_sketch_drawn_wholly_on_another_sketchs_lines_keeps_its_tag() {
     };
     for tagged_first in [true, false] {
         for target in [
-            Target::Stream(skpwright::Release::R2017),
-            Target::Skp2026,
-            Target::Skp2026Compat,
+            Target::Release(skpwright::Release::R2017),
+            Target::ByContent,
+            Target::Release(skpwright::Release::R2021),
         ] {
             let d = doc(tagged_first);
             let bytes = export(&d, target, env).unwrap().bytes;

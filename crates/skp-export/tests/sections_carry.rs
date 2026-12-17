@@ -49,17 +49,17 @@ fn env() -> WriteEnv {
 /// The 2017 stream release (no fill byte), 2018 (the first with it), 2020
 /// and the 2026 container.
 const TARGETS: [Target; 4] = [
-    Target::Stream(Release::R2017),
-    Target::Stream(Release::R2018),
-    Target::Stream(Release::R2020),
-    Target::Skp2026,
+    Target::Release(Release::R2017),
+    Target::Release(Release::R2018),
+    Target::Release(Release::R2020),
+    Target::ByContent,
 ];
-const BOTH: [Target; 2] = [Target::Stream(Release::R2017), Target::Skp2026];
+const BOTH: [Target; 2] = [Target::Release(Release::R2017), Target::ByContent];
 
 const FILL_NOTE: &str = "section fill is not kept in SketchUp 2017 and older files";
 
 fn keeps_fill(t: Target) -> bool {
-    !matches!(t, Target::Stream(r) if r.number() <= 17)
+    !matches!(t, Target::Release(r) if r.number() <= 17)
 }
 
 // ── Building documents ────────────────────────────────────────────────────
@@ -234,9 +234,11 @@ fn resave(doc: &Document, bytes: &[u8], src: &SkpSource) -> skp_export::Saved {
 /// A model written again for `target`, as a SketchUp save of the file would.
 fn write_model(m: &Model, target: Target) -> Vec<u8> {
     match target {
-        Target::Stream(r) => skpwright::StreamDocument::from_model_with(m, r, env())
-            .unwrap()
-            .write(),
+        Target::Release(r) if r.container() == skpwright::Container::Stream => {
+            skpwright::StreamDocument::from_model_with(m, r, env())
+                .unwrap()
+                .write()
+        }
         _ => skpwright::Document::from_model_with(m, env())
             .unwrap()
             .write()
@@ -707,7 +709,7 @@ fn two_unchanged_saves_in_a_row_write_the_same_planes() {
 fn a_plane_inside_a_definition_stays_when_the_cut_moves() {
     // Guard (the rule leaves it in place): a plane in a definition's own
     // list is not a root plane and a move of the cut does not touch it.
-    let target = Target::Skp2026;
+    let target = Target::ByContent;
     let mut d = build(Some(z_cut(0.5)), &[]);
     // A component with one placement, so a definition list exists.
     d.ingest(
@@ -1040,7 +1042,7 @@ fn fill_notes(n: &[String]) -> usize {
 #[test]
 fn an_export_for_2017_notes_the_dropped_fill_once() {
     // Guard (the note exists on the export path).
-    let t17 = Target::Stream(Release::R2017);
+    let t17 = Target::Release(Release::R2017);
     assert_eq!(
         fill_notes(&export(&reference(), t17, env()).unwrap().simplified),
         1
@@ -1051,7 +1053,7 @@ fn an_export_for_2017_notes_the_dropped_fill_once() {
 fn a_save_for_2017_from_the_document_alone_notes_the_dropped_fill_once() {
     // FAILS today: `save` builds its writer without the 2017 switch that
     // `export` sets (`no_section_fill`), so a save notes nothing.
-    let t17 = Target::Stream(Release::R2017);
+    let t17 = Target::Release(Release::R2017);
     assert_eq!(fill_notes(&notes(&[], &reference(), t17, None)), 1);
 }
 
@@ -1059,8 +1061,8 @@ fn a_save_for_2017_from_the_document_alone_notes_the_dropped_fill_once() {
 fn a_save_for_2017_over_a_2018_file_notes_the_dropped_fill_once() {
     // FAILS today, for the same reason: the save back to a 2017 target
     // loses the fill without a word.
-    let t17 = Target::Stream(Release::R2017);
-    let bytes = export_bytes(&reference(), Target::Stream(Release::R2018));
+    let t17 = Target::Release(Release::R2017);
+    let bytes = export_bytes(&reference(), Target::Release(Release::R2018));
     let (d18, src) = open(&bytes);
     assert_eq!(
         d18.scenes()[0].view_style.and_then(|v| v.section.fill),
@@ -1074,9 +1076,9 @@ fn a_save_for_a_release_that_keeps_the_fill_notes_nothing() {
     // Guard.
     let doc = reference();
     for target in [
-        Target::Stream(Release::R2018),
-        Target::Stream(Release::R2020),
-        Target::Skp2026,
+        Target::Release(Release::R2018),
+        Target::Release(Release::R2020),
+        Target::ByContent,
     ] {
         let bytes = export_bytes(&doc, target);
         let (d, src) = open(&bytes);
@@ -1097,7 +1099,7 @@ fn a_save_for_a_release_that_keeps_the_fill_notes_nothing() {
 fn a_2017_file_with_no_fill_to_lose_is_saved_back_without_the_note() {
     // Guard: the 2017 file reads back with fill false; saving it back
     // loses nothing and says nothing.
-    let t17 = Target::Stream(Release::R2017);
+    let t17 = Target::Release(Release::R2017);
     let bytes = export_bytes(&reference(), t17);
     let (d, src) = open(&bytes);
     assert_eq!(fill_notes(&notes(&bytes, &d, t17, Some(&src))), 0);
@@ -1107,6 +1109,6 @@ fn a_2017_file_with_no_fill_to_lose_is_saved_back_without_the_note() {
 fn a_2017_save_of_a_document_with_no_filled_scene_notes_nothing() {
     // Guard: no fill, no note.
     let doc = build(Some(z_cut(0.5)), &[sc("S").cut(z_cut(0.5)).fill(false)]);
-    let t17 = Target::Stream(Release::R2017);
+    let t17 = Target::Release(Release::R2017);
     assert_eq!(fill_notes(&notes(&[], &doc, t17, None)), 0);
 }

@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 /// One entry of the panel's format list.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PanelFormat {
-    /// What the webview calls it (`"skp2017"`), handed back in the result.
+    /// What the webview calls it (`"skp"`), handed back in the result.
     pub id: String,
-    /// What the panel shows (`"SketchUp 2017 (.skp)"`).
+    /// What the panel shows (`"SketchUp (.skp)"`).
     pub label: String,
     /// The file extension, without the dot.
     pub extension: String,

@@ -27,6 +27,7 @@
  */
 
 import type { DocFormat } from './fileHost'
+import { normalizeDocFormat } from './docFormat'
 
 const DB_NAME = 'hew-recents'
 const STORE_NAME = 'recents'
@@ -300,7 +301,11 @@ export async function listRecents(
     try {
       const tx = db.transaction(STORE_NAME, 'readonly')
       const all = await requestToPromise<RecentEntry[]>(tx.objectStore(STORE_NAME).getAll())
-      return all.sort((a, b) => b.timestamp - a.timestamp)
+      // A stored format only chooses the open path (the open re-derives it);
+      // an unknown value reads as a `.hew`.
+      return all
+        .map((e) => (e.format === undefined ? e : { ...e, format: normalizeDocFormat(e.format) }))
+        .sort((a, b) => b.timestamp - a.timestamp)
     } finally {
       db.close()
     }

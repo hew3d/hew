@@ -735,7 +735,6 @@ struct OpenedSkp {
     warnings: Vec<String>,
     drops_content: bool,
     container: String,
-    compat: bool,
 }
 
 impl OpenedSkp {
@@ -745,12 +744,6 @@ impl OpenedSkp {
             &report,
             &JsValue::from_str("container"),
             &JsValue::from_str(&self.container),
-        )
-        .unwrap();
-        Reflect::set(
-            &report,
-            &JsValue::from_str("compat"),
-            &JsValue::from_bool(self.compat),
         )
         .unwrap();
         report
@@ -1097,29 +1090,12 @@ fn skp_units(name: Option<&str>) -> Option<skp_export::DisplayUnits> {
     name.and_then(skp_export::DisplayUnits::from_name)
 }
 
-/// The target a wire name and the `compat` choice stand for: `compat`
-/// (revision 17 of the 2021-and-later container) only applies to `"skp2026"`
-/// or `"skp"`; a stream release ignores it.
-fn skp_target(target: &str, compat: bool) -> Result<skp_export::Target, JsError> {
-    if target == "skp2026" || target == "skp" {
-        return Ok(skp_export::Target::Skp2026.with_compat(compat));
-    }
-    match api::DocFormat::skp_from_name(target) {
-        Some(api::DocFormat::SkpStream(n)) => {
-            skp_import::skpwright::Release::of_name(u32::from(n)).map(skp_export::Target::Stream)
-        }
-        _ => None,
-    }
-    .ok_or_else(|| JsError::new(&format!("SKP: unknown target '{target}'")))
-}
-
-/// The name of a target as the app holds it: `"skp2026"` for the 2026
-/// container, else the release's wire name (`"skp8"`, `"skp2017"`).
-fn skp_target_name(target: skp_export::Target) -> String {
-    match target {
-        skp_export::Target::Skp2026 | skp_export::Target::Skp2026Compat => "skp2026".to_string(),
-        skp_export::Target::Stream(r) => api::DocFormat::SkpStream(r.number()).as_str(),
-    }
+/// The target a wire name stands for, through the one name table
+/// `skp-export` owns: `"skp"` is by content, `"skp2026"` the year 2026,
+/// `"skp8"` SketchUp 8. Any other name is an error, never a quiet fallback.
+fn skp_target(target: &str) -> Result<skp_export::Target, ApiError> {
+    skp_export::target_from_name(target)
+        .ok_or_else(|| ApiError(format!("SKP: unknown target '{target}'")))
 }
 
 /// A written `.skp` as the plain JS object [`Scene::save_skp`] and
@@ -13992,14 +13968,13 @@ impl Scene {
         Ok(skp_report_to_js(&report, &warnings, false))
     }
 
-    /// Open a `.skp` file as this document's own file: the file is read
-    /// into a fresh blank document, which then replaces this one, keeping
-    /// the file's bytes as the source a later [`Scene::save_skp`] builds on.
-    /// A file that is refused leaves this document as it was. The report is
-    /// [`Scene::import_skp`]'s plus `container`: `"skp2026"`,
-    /// `"skp3"` to `"skp8"` or `"skp2013"` to `"skp2020"`, the format the file is in (and that a plain Save
-    /// writes back), and `compat`: the file is revision 17 of the
-    /// 2021-and-later container, which a plain Save keeps to.
+    /// Open a `.skp` file as this document's own file: [`Scene::import_skp`]
+    /// into the (blank) document, keeping the file's bytes as the source a
+    /// later [`Scene::save_skp`] builds on. The report is
+    /// [`Scene::import_skp`]'s plus `container`: the file's own SketchUp
+    /// version by wire name (`"skp2023"`, `"skp8"`), which a plain Save
+    /// writes back, or `"skp"` for a container file whose year Hew cannot
+    /// name (see [`Scene::skp_container`]).
     ///
     /// # Errors
     /// As [`Scene::import_skp`].
@@ -14235,7 +14210,6 @@ impl Scene {
         recording::record_import("import_skp", &bytes, |bytes| {
             recording::RecordedCall::ImportSkp { bytes }
         });
-        let compat = skp_export::target_of(&bytes) == skp_export::Target::Skp2026Compat;
         let source = skp_export::SkpSource::after_open(bytes, &self.doc, provenance, &report);
         let drops_content = source.drops_file_content(provenance);
         self.skp_source = Some(source);
@@ -14245,47 +14219,46 @@ impl Scene {
             warnings,
             drops_content,
             container,
-            compat,
         })
     }
 
-    /// Which `.skp` container `bytes` are: `"skp2026"` (the ZIP container
-    /// current SketchUp saves), the stream release the header names
-    /// (`"skp3"` to `"skp8"`, `"skp2013"` to `"skp2020"`; a release Skpwright
-    /// does not list takes the nearest one it writes), or `""` for
-    /// anything else.
+    /// Which SketchUp version `bytes` are, by wire name: the version the
+    /// header names (`"skp2023"`, `"skp2017"`, `"skp8"`; a stream release
+    /// Skpwright does not list takes the nearest one it writes), `"skp"`
+    /// for a container file whose year Hew cannot name (a save by content),
+    /// or `""` for anything that is not a SketchUp file.
     pub fn skp_container(bytes: &[u8]) -> String {
         match skp_import::skpwright::detect_container(bytes) {
             skp_import::skpwright::Container::Zip | skp_import::skpwright::Container::Stream => {
-                skp_target_name(skp_export::target_of(bytes))
+                skp_export::target_name(skp_export::target_of(bytes))
             }
             skp_import::skpwright::Container::Unknown => String::new(),
         }
     }
 
-    /// Whether `bytes` are a revision-17 file of the 2021-and-later
-    /// container: a save back keeps to revision 17 (the app's "avoid
-    /// features older SketchUp versions cannot open" choice) unless the
-    /// user turns that off. `false` for anything else.
-    pub fn skp_container_compat(bytes: &[u8]) -> bool {
-        skp_export::target_of(bytes) == skp_export::Target::Skp2026Compat
+    /// [`Scene::skp_container`] for the file inside a blob
+    /// [`Scene::skp_source`] gave (crash recovery, which holds the source
+    /// as a blob and not as a raw file); `""` when the blob does not parse.
+    pub fn skp_source_container(blob: &[u8]) -> String {
+        match skp_export::SkpSource::from_blob(blob) {
+            Some(source) => Scene::skp_container(&source.bytes),
+            None => String::new(),
+        }
     }
 
-    /// Save the document as a `.skp` file in `target` (`"skp2026"`, or
-    /// `"skp3"` to `"skp8"`, `"skp2013"` to `"skp2020"`): built on the document's source file when it has one
+    /// Save the document as a `.skp` file in `target` (`"skp"`, by content,
+    /// or a version's wire name: `"skp2027"` down to `"skp2013"`, `"skp8"`
+    /// down to `"skp3"`): built on the document's source file when it has one
     /// (unchanged content and everything the document does not model kept
     /// as the file has it), written whole otherwise. Returns `{ bytes:
     /// Uint8Array, simplified: string[], writer_notes: string[] }`:
     /// `simplified` lists what the file could not hold exactly (the app's
-    /// one-time notice), `writer_notes` what a stream-release file dropped. The
+    /// one-time notice), `writer_notes` what the chosen version left out,
+    /// naming versions as "SketchUp 2014". The
     /// written file becomes the source of the next save once the app calls
     /// [`Scene::commit_skp_save`] after writing it — a canceled or failed
     /// write leaves the source as it was. While a session is open the file
     /// is written as if it were closed, as [`Scene::save`] does.
-    ///
-    /// `compat` (the 2021-and-later container only) writes revision 17,
-    /// leaving out what only newer SketchUp versions open, each kind itemised
-    /// in `writer_notes`; absent, the lowest revision that holds the content.
     ///
     /// `units` is a length format (`m`, `cm`, `mm`, `arch`, `frac_in`,
     /// `dec_in`): the app's display units, which a file written whole opens
@@ -14300,7 +14273,6 @@ impl Scene {
         target: &str,
         units: Option<String>,
         units_named: Option<bool>,
-        compat: Option<bool>,
     ) -> Result<JsValue, JsError> {
         self.ensure_not_busy()?;
         // A SketchUp file has no slot for the document id, but the save
@@ -14313,7 +14285,7 @@ impl Scene {
         };
         let saved = skp_export::save_in(
             &self.doc,
-            skp_target(target, compat == Some(true))?,
+            skp_target(target)?,
             write_env(),
             self.skp_source.as_ref(),
             units,
@@ -14337,17 +14309,8 @@ impl Scene {
     ///
     /// # Errors
     /// As [`Scene::save_skp`].
-    pub fn export_skp(
-        &self,
-        target: &str,
-        units: Option<String>,
-        compat: Option<bool>,
-    ) -> Result<JsValue, JsError> {
-        Ok(skp_export_to_js(&self.write_skp(
-            target,
-            units.as_deref(),
-            compat == Some(true),
-        )?))
+    pub fn export_skp(&self, target: &str, units: Option<String>) -> Result<JsValue, JsError> {
+        Ok(skp_export_to_js(&self.write_skp(target, units.as_deref())?))
     }
 
     /// The `.skp` source kept for the next save (see the field), as an
@@ -14367,15 +14330,10 @@ impl Scene {
         self.pending_skp_source = None;
     }
 
-    fn write_skp(
-        &self,
-        target: &str,
-        units: Option<&str>,
-        compat: bool,
-    ) -> Result<skp_export::Export, JsError> {
+    fn write_skp(&self, target: &str, units: Option<&str>) -> Result<skp_export::Export, JsError> {
         skp_export::export_in(
             &self.doc,
-            skp_target(target, compat)?,
+            skp_target(target)?,
             write_env(),
             skp_units(units),
         )
@@ -23411,6 +23369,94 @@ mod tests {
         let cold = scene.face_mesh_range(a, face).expect("live face");
         assert_eq!(cold, warm, "the cold-cache range is the drawn mesh's");
         assert!(cold[1] > 6, "a smoothed face spans more than its cage quad");
+    }
+
+    /// `skp_target` reads the one name table: the 22 SketchUp names (by
+    /// content, 2027 down to 2013, 8 down to 3) each stand for a target that
+    /// names itself back, and anything else, header numbers included, is an
+    /// error and not a fallback.
+    #[test]
+    fn skp_target_takes_the_22_names_and_nothing_else() {
+        let names = api::DocFormat::skp_wire_names();
+        assert_eq!(names.len(), 22);
+        for n in &names {
+            let target = skp_target(n).unwrap_or_else(|e| panic!("{n}: {e}"));
+            assert_eq!(&skp_export::target_name(target), n);
+        }
+        assert_eq!(
+            skp_target("skp").unwrap(),
+            skp_export::Target::ByContent,
+            "bare skp is by content"
+        );
+        assert!(matches!(
+            skp_target("skp2026").unwrap(),
+            skp_export::Target::Release(_)
+        ));
+        for bad in [
+            "skp14", "skp21", "skp2028", "skp9", "skp2012", "hew", "", "SKP2023",
+        ] {
+            assert!(skp_target(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    fn fixture_bytes(rel: &str) -> Vec<u8> {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../skp-import/tests/fixtures")
+                .join(rel),
+        )
+        .unwrap()
+    }
+
+    /// `skp_container` names a file's own version: a stream file by its
+    /// release, a container file by its year, a container file with no
+    /// year Hew can name as `skp`, anything else as `""`.
+    #[test]
+    fn skp_container_names_the_files_own_version() {
+        assert_eq!(Scene::skp_container(&fixture_bytes("box.skp")), "skp2017");
+        assert_eq!(
+            Scene::skp_container(&fixture_bytes("box-v2013.skp")),
+            "skp2013"
+        );
+        assert_eq!(
+            Scene::skp_container(&fixture_bytes("2026/box.skp")),
+            "skp2026"
+        );
+        assert_eq!(
+            Scene::skp_container(&fixture_bytes("2027/f-material-pbr.skp")),
+            "skp2027"
+        );
+        assert_eq!(Scene::skp_container(b"not a sketchup file"), "");
+        assert_eq!(Scene::skp_container(&[]), "");
+    }
+
+    /// `skp_source_container` answers for the file inside a
+    /// `Scene::skp_source` blob (what crash recovery holds), and `""` for
+    /// junk or a raw file that is not a blob.
+    #[test]
+    fn skp_source_container_reads_the_file_inside_a_blob() {
+        for (rel, expected) in [
+            ("box.skp", "skp2017"),
+            ("2026/box.skp", "skp2026"),
+            ("2027/f-material-pbr.skp", "skp2027"),
+        ] {
+            let bytes = fixture_bytes(rel);
+            let out = skp_import::import(&bytes).unwrap();
+            let provenance = out.provenance.clone();
+            let mut doc = kernel::Document::new();
+            let (report, _) = doc.ingest(out.scene, out.textures_missing).unwrap();
+            doc.forget_history().unwrap();
+            let source = skp_export::SkpSource::after_open(bytes, &doc, &provenance, &report);
+            assert_eq!(
+                Scene::skp_source_container(&source.to_blob()),
+                expected,
+                "{rel}"
+            );
+        }
+        assert_eq!(Scene::skp_source_container(b"junk"), "");
+        assert_eq!(Scene::skp_source_container(&[]), "");
+        // A raw file is not a blob: the source holds blobs only.
+        assert_eq!(Scene::skp_source_container(&fixture_bytes("box.skp")), "");
     }
 
     /// A session co-authored by the user and an agent — UI gestures

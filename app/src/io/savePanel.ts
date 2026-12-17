@@ -13,21 +13,17 @@
 
 import { behaviorEnabled } from '../preview'
 import { t } from '@lingui/core/macro'
-import { isTauri, type DocFormat } from './fileHost'
+import { isTauri } from './fileHost'
 import {
   SAVE_FORMAT_CHOICES,
-  SKP_OLDER_PICKER_ID,
-  SKP_STREAM_FORMATS,
-  compatLabel,
+  SKP_VERSION_FORMATS,
   extensionFor,
-  isSkpStreamFormat,
   normalizeDocFormat,
-  olderGroupLabel,
-  olderReleaseFor,
-  olderReleaseFrom,
-  skpStreamYear,
-  takesCompat,
-  type SkpStreamFormat,
+  type DocFormat,
+  skpVersionFrom,
+  skpVersionLabel,
+  versionFor,
+  type SkpVersionFormat,
 } from './docFormat'
 import { VIEW_LABEL, type PrintViewKind } from '../print/printJob'
 import { scaleDisplay, scaleHint, scalePresetsFor, type PrintScale } from '../print/scale'
@@ -90,68 +86,51 @@ export async function pickSaveTarget(
 
 // ------------------------------------------------------------------ Save As
 
-/** The picker entry that stands for the older releases: one list entry whose
- * `release` option carries which, preselected to `release`. */
-function olderPanelFormat(release: SkpStreamFormat): PanelFormat {
+/** The panel entry id of the one SketchUp format (its version is an option). */
+const SKP_PANEL_ID = 'skp'
+
+/** The version list of the SketchUp entry, preselected to `version`. */
+function versionOption(version: SkpVersionFormat): PanelOption {
   return {
-    id: SKP_OLDER_PICKER_ID,
-    label: olderGroupLabel(),
-    extension: 'skp',
-    options: [
-      {
-        kind: 'select',
-        id: 'release',
-        label: t`Release`,
-        choices: SKP_STREAM_FORMATS.map((f) => {
-          const year = skpStreamYear(f)
-          return { value: f, label: t`SketchUp ${year}` }
-        }),
-        value: release,
-      },
-    ],
+    kind: 'select',
+    id: 'version',
+    label: t`Version`,
+    choices: SKP_VERSION_FORMATS.map((f) => {
+      const year = skpVersionLabel(f)
+      return { value: f, label: t`SketchUp ${year}` }
+    }),
+    value: version,
   }
 }
 
-/** The compat checkbox of the 2021-and-later container. */
-function compatOption(value: boolean): PanelOption {
-  return { kind: 'check', id: 'compat', label: compatLabel(), value }
-}
-
-/** The panel's entry id for a document format: the older releases share one. */
+/** The panel's entry id for a document format: every SketchUp version shares one. */
 export function panelIdFor(format: DocFormat): string {
-  return isSkpStreamFormat(format) ? SKP_OLDER_PICKER_ID : format
+  return format === 'hew' ? 'hew' : SKP_PANEL_ID
 }
 
 /**
- * Save As's formats, as the in-app step lists them: Hew, the 2021-and-later
- * container (with its compat checkbox), then one "Older SketchUp versions"
- * entry that lists the releases — preselected to the file's own, `current`.
+ * Save As's formats: Hew and the one SketchUp entry, whose Version list is
+ * preselected to the document's own version (2027 for anything else).
  */
-export function savePanelFormats(current?: DocFormat, compat = false): PanelFormat[] {
-  return [
-    ...SAVE_FORMAT_CHOICES.filter((c) => c.group === undefined).map(
-      (c): PanelFormat => ({
-        id: c.format,
-        label: c.label,
-        extension: extensionFor(c.format).slice(1),
-        options: takesCompat(c.format) ? [compatOption(compat)] : [],
-      }),
-    ),
-    olderPanelFormat(olderReleaseFor(current)),
-  ]
+export function savePanelFormats(current?: DocFormat): PanelFormat[] {
+  return SAVE_FORMAT_CHOICES.map(
+    (c): PanelFormat => ({
+      id: c.format,
+      label: c.label,
+      extension: extensionFor(c.format).slice(1),
+      options: c.format === 'skp' ? [versionOption(versionFor(current))] : [],
+    }),
+  )
 }
 
 // ------------------------------------------------------------------- Export
 
-/** `skp` is the SketchUp 2021-and-later container; the stream releases (`SKP_STREAM_FORMATS`) are those releases' own formats. */
-export type ExportFormat = 'glb' | 'stl' | '3mf' | 'usdz' | 'svg' | 'skp' | SkpStreamFormat
-
-/** The SketchUp export formats. */
-export type SkpExportFormat = Extract<ExportFormat, `skp${string}`>
+/** `skp` is the one SketchUp format; its version is a separate choice. */
+export type ExportFormat = 'glb' | 'stl' | '3mf' | 'usdz' | 'svg' | 'skp'
 
 /** Whether an export format writes a `.skp`. */
-export function isSkpExportFormat(format: ExportFormat): format is SkpExportFormat {
-  return format.startsWith('skp')
+export function isSkpExportFormat(format: ExportFormat): format is 'skp' {
+  return format === 'skp'
 }
 
 /** SVG line-drawing options (docs/design/printing.md §7b). */
@@ -168,8 +147,6 @@ export const EXPORT_FORMATS: {
   label: string
   extension: string
   hint: string
-  /** `older`: a stream release, listed under "Older SketchUp versions". */
-  group?: 'older'
 }[] = [
   {
     format: 'glb',
@@ -224,25 +201,11 @@ export const EXPORT_FORMATS: {
   {
     format: 'skp',
     get label() {
-      return t`SketchUp 2021 and later (.skp)`
+      return t`SketchUp (.skp)`
     },
     extension: 'skp',
     hint: '',
   },
-  // Every stream release, newest to oldest, after the 2021-and-later container.
-  ...SKP_STREAM_FORMATS.map((format) => ({
-    format,
-    group: 'older' as const,
-    get label() {
-      const release = skpStreamYear(format)
-      return t`SketchUp ${release} (.skp)`
-    },
-    extension: 'skp',
-    get hint() {
-      const release = skpStreamYear(format)
-      return t`opens in SketchUp ${release} and later`
-    },
-  })),
 ]
 
 /** STL curve-resolution choices: segments per full turn (0 = stored facets). */
@@ -297,13 +260,12 @@ export function svgScaleLabel(p: PrintScale, unit: LengthFormat): string {
 /** Export's formats for the native panel, each with its options. */
 export function exportPanelFormats(
   unit: LengthFormat,
-  current?: ExportFormat,
-  compat = false,
+  skpVersion: SkpVersionFormat = versionFor(undefined),
   hasSmoothed = false,
 ): PanelFormat[] {
   const presets = scalePresetsFor(unit)
   const options: Partial<Record<ExportFormat, PanelOption[]>> = {
-    skp: [compatOption(compat)],
+    skp: [versionOption(skpVersion)],
     stl: [
       {
         kind: 'select',
@@ -332,20 +294,12 @@ export function exportPanelFormats(
       { kind: 'check', id: 'dimensions', label: t`Dimensions & text`, value: true },
     ],
   }
-  return [
-    ...EXPORT_FORMATS.filter((f) => f.group === undefined).map((f) => ({
-      id: f.format as string,
-      label: f.label,
-      extension: f.extension,
-      options: [...(options[f.format] ?? []), ...(hasSmoothed && CAGE_FORMATS.has(f.format) ? [cagesOption()] : [])],
-    })),
-    olderPanelFormat(olderReleaseFor(current !== undefined && isSkpStreamFormat(current) ? current : undefined)),
-  ]
-}
-
-/** The panel entry an export format is listed under. */
-export function exportPanelIdFor(format: ExportFormat): string {
-  return isSkpStreamFormat(format) ? SKP_OLDER_PICKER_ID : format
+  return EXPORT_FORMATS.map((f) => ({
+    id: f.format as string,
+    label: f.label,
+    extension: f.extension,
+    options: [...(options[f.format] ?? []), ...(hasSmoothed && CAGE_FORMATS.has(f.format) ? [cagesOption()] : [])],
+  }))
 }
 
 /** Formats that can carry a Smooth object's cage instead of its smooth
@@ -365,8 +319,8 @@ export function cagesOption(): PanelOption {
 /** What an export does, read back from the panel's answer. */
 export interface ExportChoice {
   format: ExportFormat
-  /** `skp` only: write revision 17 of the container. */
-  skpCompat: boolean
+  /** `skp` only: the SketchUp version to write; never by content. */
+  skpVersion?: SkpVersionFormat
   stlSegmentsPerTurn: number
   svg?: SvgExportOptions
   /** Smooth objects export their editable cage, not the smooth surface. */
@@ -376,17 +330,14 @@ export interface ExportChoice {
 /** Turn the panel's answer into an export; `null` for an unknown format. */
 export function exportChoiceFrom(result: PanelResult, unit: LengthFormat): ExportChoice | null {
   const o = result.options
-  const format =
-    result.format === SKP_OLDER_PICKER_ID
-      ? olderReleaseFrom(o.release)
-      : EXPORT_FORMATS.find((f) => f.format === result.format && f.group === undefined)?.format
+  const format = EXPORT_FORMATS.find((f) => f.format === result.format)?.format
   if (format === undefined) return null
   const segments = Number(o.segments ?? DEFAULT_STL_SEGMENTS)
   const choice: ExportChoice = {
     format,
-    skpCompat: format === 'skp' && o.compat === true,
     stlSegmentsPerTurn: Number.isFinite(segments) ? segments : DEFAULT_STL_SEGMENTS,
   }
+  if (format === 'skp') choice.skpVersion = skpVersionFrom(o.version)
   if (o.cages === true && CAGE_FORMATS.has(format)) choice.cages = true
   if (format === 'svg') {
     const presets = scalePresetsFor(unit)
@@ -403,13 +354,10 @@ export function exportChoiceFrom(result: PanelResult, unit: LengthFormat): Expor
   return choice
 }
 
-/** Save As's format from the panel's answer (anything else is `.hew`). */
+/** Save As's format from the panel's answer: a SketchUp answer is always a
+ * version (2027 when the answer carries none), never by content; anything
+ * else is `.hew`. */
 export function saveFormatFrom(result: PanelResult): DocFormat {
-  if (result.format === SKP_OLDER_PICKER_ID) return olderReleaseFrom(result.options.release)
-  return normalizeDocFormat(result.format)
-}
-
-/** Whether the panel's answer asked for revision 17 of the 2021-and-later container. */
-export function saveCompatFrom(result: PanelResult): boolean {
-  return takesCompat(saveFormatFrom(result)) && result.options.compat === true
+  const format = normalizeDocFormat(result.format)
+  return format === 'skp' ? skpVersionFrom(result.options.version) : format
 }

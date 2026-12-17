@@ -1024,7 +1024,7 @@ export function ShopApp() {
    * ok — callers own the parse-failure branch themselves since their
    * failure messaging differs (a picker error vs. a corrupt recents entry).
    */
-  const applyOpenedBytes = useCallback((liveScene: Scene, name: string, bytes: Uint8Array) => {
+  const applyOpenedBytes = useCallback((liveScene: Scene, name: string, bytes: Uint8Array, format?: string) => {
     // Round-3 playtest finding 2's real root cause: `Scene.load` (inside
     // `loadHewBytes`, called by every caller just before this) rebuilds the
     // kernel's inference state from scratch (`self.inference =
@@ -1112,7 +1112,7 @@ export function ShopApp() {
     pushHidden(seededHiddenKeys, seededHiddenTagPaths, null)
     // A plugin host, when one runs, follows the document: this open is its
     // `document_opened` (Shop never pumps the Scene's events otherwise).
-    pluginHostRef.current.noteOpened(liveScene, name)
+    pluginHostRef.current.noteOpened(liveScene, name, format)
     // Shop Mode is web-only (shellMode.ts — the desktop shell never enters
     // it), so unlike App.tsx's equivalent this needs no isTauri check.
     // Fire-and-forget: a lost write must never interrupt the open itself.
@@ -1480,8 +1480,10 @@ export function ShopApp() {
     // Kept for a bug report until the open lands (failedOpen.ts).
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- bug-report bundle text, kept in English for the maintainer
     beginOpenAttempt({ name, label: 'SketchUp model (.skp)', bytes: skpBytes })
+    let container: string | undefined
     try {
-      liveScene.open_skp(skpBytes)
+      // The report names the file's own version (`skp2023`), or `skp`.
+      container = (liveScene.open_skp(skpBytes) as { container?: string } | undefined)?.container
     } catch (err: unknown) {
       openAttemptFailed(friendlyErrorText(err))
       const errorText = friendlyErrorText(err)
@@ -1489,7 +1491,7 @@ export function ShopApp() {
       return
     }
     clearOpenAttempt()
-    applyOpenedBytes(liveScene, name, new Uint8Array(liveScene.save()))
+    applyOpenedBytes(liveScene, name, new Uint8Array(liveScene.save()), container === undefined || container === '' ? 'skp' : container)
   }, [showToast, applyOpenedBytes, t])
 
   const openDocument = useCallback(async () => {

@@ -59,7 +59,10 @@ fn same_named_materials_keep_their_names_through_a_whole_export() {
     d.set_object_material(b, Some(blue)).unwrap();
     let want = names(&d);
     assert_eq!(want, ["Brick", "Brick"]);
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let out = export(&d, target, env()).unwrap();
         let back = skp_import::import(&out.bytes).unwrap();
         let mut d2 = Document::new();
@@ -82,10 +85,10 @@ fn every_container_holds_two_materials_with_one_name() {
     let b = cube(&mut d, 3.0);
     d.set_object_material(b, Some(blue)).unwrap();
     for t in [
-        Target::Stream(skpwright::Release::R2017),
-        Target::Skp2026,
-        Target::Skp2026Compat,
-        Target::Stream(skpwright::Release::R8),
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+        Target::Release(skpwright::Release::R2021),
+        Target::Release(skpwright::Release::R8),
     ] {
         let bytes = export(&d, t, env()).unwrap().bytes;
         let mut m = skpwright::Model::parse(&bytes).unwrap();
@@ -96,11 +99,11 @@ fn every_container_holds_two_materials_with_one_name() {
             }
         }
         let out: Vec<u8> = match t {
-            Target::Skp2026 => skpwright::Document::from_model_with(&m, env())
+            Target::ByContent => skpwright::Document::from_model_with(&m, env())
                 .unwrap()
                 .write()
                 .unwrap(),
-            Target::Skp2026Compat => {
+            Target::Release(skpwright::Release::R2021) => {
                 m.to_archive_with(
                     skpwright::ArchiveTarget::Revision(skpwright::Revision::R17),
                     env(),

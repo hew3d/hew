@@ -58,13 +58,18 @@ fn text_points(doc: &Document) -> Vec<Point3> {
         .collect()
 }
 
-const TARGETS: [Target; 2] = [Target::Stream(skpwright::Release::R2017), Target::Skp2026];
+const TARGETS: [Target; 2] = [
+    Target::Release(skpwright::Release::R2017),
+    Target::ByContent,
+];
 
 fn write_model(m: &Model, target: Target) -> Vec<u8> {
     match target {
-        Target::Stream(r) => skpwright::StreamDocument::from_model_with(m, r, env())
-            .unwrap()
-            .write(),
+        Target::Release(r) if r.container() == skpwright::Container::Stream => {
+            skpwright::StreamDocument::from_model_with(m, r, env())
+                .unwrap()
+                .write()
+        }
         _ => skpwright::Document::from_model_with(m, env())
             .unwrap()
             .write()
@@ -136,6 +141,7 @@ fn open_with(target: Target, with_dim: bool, dict: bool) -> (Document, SkpSource
                 name: "X".into(),
                 entries: vec![("k".into(), Value::Text("v".into()))],
                 flag: 0,
+                children: Vec::new(),
             }],
         });
     }
@@ -252,7 +258,7 @@ fn fixture(name: &str) -> Vec<u8> {
 /// show it there too, not carried with the placement.
 #[test]
 fn a_dimension_anchored_through_a_moved_placement_stays_where_the_document_has_it() {
-    let target = Target::Stream(skpwright::Release::R2017);
+    let target = Target::Release(skpwright::Release::R2017);
     let bytes = fixture("dim-second-instance.skp");
     let (mut doc, src) = open(&bytes);
     let before = text_dim_ends(&doc);

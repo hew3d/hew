@@ -424,8 +424,9 @@ fn cli_host_exports_a_box_to_well_formed_binary_stl() {
     let doc = box_document();
     let mut host = CliHost::new();
     let bytes = host
-        .export_document(&doc, "stl", None, 0, None, None, false, false)
+        .export_document(&doc, "stl", None, 0, None, None, false)
         .expect("a solid box exports")
+        .bytes
         .expect("no path given — bytes come back inline");
 
     assert!(
@@ -459,11 +460,10 @@ fn cli_host_export_with_a_path_writes_the_file_and_returns_no_bytes() {
             None,
             None,
             false,
-            false,
         )
         .expect("export succeeds");
     assert!(
-        result.is_none(),
+        result.bytes.is_none(),
         "bytes were written to the path, not returned"
     );
     let written = std::fs::read(&out).expect("the host wrote the file");
@@ -479,7 +479,7 @@ fn cli_host_export_refuses_nothing_to_export_on_an_empty_document() {
     let doc = Document::new();
     let mut host = CliHost::new();
     let err = host
-        .export_document(&doc, "stl", None, 0, None, None, false, false)
+        .export_document(&doc, "stl", None, 0, None, None, false)
         .unwrap_err();
     assert_eq!(err.name, "nothing_to_export");
 }
@@ -517,8 +517,9 @@ fn dispatch_export_3mf_glb_and_usdz_match_a_direct_export_byte_for_byte() {
         let reloaded = Document::load(&std::fs::read(&path).unwrap()).expect("reloads");
         let mut host = CliHost::new();
         let direct_bytes = host
-            .export_document(&reloaded, format, None, 0, None, None, false, false)
+            .export_document(&reloaded, format, None, 0, None, None, false)
             .unwrap_or_else(|e| panic!("{format}: direct export succeeds: {e:?}"))
+            .bytes
             .unwrap_or_else(|| panic!("{format}: bytes returned inline"));
 
         assert_eq!(
@@ -1915,21 +1916,23 @@ fn save_a_skp_as_hew_to_a_new_path() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `.hew` document saved to a `.skp` path writes the 2026 container; an
-/// explicit `skp3` to `skp8` or `skp2013` to `skp2020` writes that release of the stream
-/// container, which reopens with the box's one object.
+/// A `.hew` document saved to a `.skp` path writes SketchUp's own file; an
+/// explicit version name (`skp2027` down to `skp2013`, `skp8` down to
+/// `skp3`) writes that version, which reopens with the box's one object and
+/// reads back as itself. There are 21 of them, the container years among
+/// them.
 #[test]
 fn save_a_hew_document_as_each_skp_container() {
     let dir = scratch_dir("hew-as-skp");
     let hew = dir.join("model.hew");
     std::fs::write(&hew, box_document().save()).unwrap();
     let a = dir.join("a.skp");
-    // Every stream release, by its wire name (`skp3`, `skp2017`).
-    let releases: Vec<(String, u8)> = api::SKP_STREAM_RELEASES
+    // Every version, by its wire name (`skp3`, `skp2017`, `skp2023`).
+    let versions: Vec<(String, u16)> = api::SKP_VERSIONS
         .iter()
-        .map(|&n| (format!("skp{}", api::skp_stream_year(n)), n))
+        .map(|&n| (format!("skp{n}"), n))
         .collect();
-    assert_eq!(releases.len(), 14);
+    assert_eq!(versions.len(), 21);
     let mut calls = vec![
         (
             "hew.doc.open",
@@ -1940,7 +1943,7 @@ fn save_a_hew_document_as_each_skp_container() {
             serde_json::json!({ "path": a.to_str().unwrap() }),
         ),
     ];
-    for (format, _) in &releases {
+    for (format, _) in &versions {
         calls.push((
             "hew.doc.save",
             serde_json::json!({
@@ -1954,32 +1957,35 @@ fn save_a_hew_document_as_each_skp_container() {
         responses.iter().all(|r| r.get("error").is_none()),
         "{responses:?}"
     );
-    use skp_import::skpwright::Container;
+    use skp_import::skpwright::{Container, Release};
     let zip = std::fs::read(&a).unwrap();
     assert_eq!(container_of(&zip), Container::Zip);
     assert_eq!(skp_object_count(&zip), 1);
-    for (format, number) in releases {
+    for (format, number) in versions {
         let bytes = std::fs::read(dir.join(format!("{format}.skp"))).unwrap();
-        assert_eq!(container_of(&bytes), Container::Stream, "{format}");
+        let release = Release::of_name(u32::from(number)).expect(&format);
+        assert_eq!(container_of(&bytes), release.container(), "{format}");
         let model = skp_import::skpwright::Model::parse(&bytes).unwrap();
-        assert_eq!(
-            model.release().map(|r| r.number()),
-            Some(number),
-            "{format}"
-        );
+        assert_eq!(model.release(), Some(release), "{format}");
         assert_eq!(skp_object_count(&bytes), 1, "{format}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A file of release 2018 to 2020 opens, saves back to the same path in its
-/// own release, and the edit-free save still reads as the same box.
+/// A file of a named version opens, saves back to the same path in its own
+/// version, and the edit-free save still reads as the same box: the stream
+/// releases 2018 to 2020 and the container year 2023.
 #[test]
 fn a_stream_release_file_saves_back_in_its_own_release() {
     let dir = scratch_dir("release-back");
     let hew = dir.join("model.hew");
     std::fs::write(&hew, box_document().save()).unwrap();
-    for (format, number) in [("skp2018", 18u8), ("skp2019", 19), ("skp2020", 20)] {
+    for (format, number) in [
+        ("skp2018", 2018u32),
+        ("skp2019", 2019),
+        ("skp2020", 2020),
+        ("skp2023", 2023),
+    ] {
         let path = dir.join(format!("{format}.skp"));
         let p = path.to_str().unwrap();
         let responses = run_calls(
@@ -2004,8 +2010,8 @@ fn a_stream_release_file_saves_back_in_its_own_release() {
         let bytes = std::fs::read(&path).unwrap();
         let model = skp_import::skpwright::Model::parse(&bytes).unwrap();
         assert_eq!(
-            model.release().map(|r| r.number()),
-            Some(number),
+            model.release(),
+            skp_import::skpwright::Release::of_name(number),
             "{format}"
         );
         assert_eq!(skp_object_count(&bytes), 1, "{format}");
@@ -2053,9 +2059,10 @@ fn save_with_a_format_that_contradicts_the_extension_refuses() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `compat` belongs to the 2021-and-later container: asked for a save that
-/// resolves to a `.hew` it is refused and nothing is written; an explicit
-/// `compat:false` is the same as absent.
+/// `compat` is deprecated (D9): asked for a save that resolves to a `.hew`
+/// or a stream version it is refused and nothing is written; an explicit
+/// `compat:false` is the same as absent; with `skp` it writes `skp2026` and
+/// says so; a container year takes it with no effect.
 #[test]
 fn save_with_compat_on_a_non_container_target_refuses() {
     let dir = scratch_dir("compat-refuse");
@@ -2094,10 +2101,182 @@ fn save_with_compat_on_a_non_container_target_refuses() {
     );
     assert_eq!(last_refusal(&responses), None, "{responses:?}");
     assert!(hew.exists());
+    // A stream working file (SketchUp 2017) saved back with `compat` is
+    // refused, as is a named stream version, and nothing is written.
+    let out = dir.join("stream.skp");
+    for params in [
+        serde_json::json!({ "path": out.to_str().unwrap(), "compat": true }),
+        serde_json::json!({ "path": out.to_str().unwrap(), "format": "skp2017", "compat": true }),
+    ] {
+        let responses = run_calls(
+            &dir,
+            &[
+                (
+                    "hew.doc.open",
+                    serde_json::json!({ "path": skp_fixture("box.skp").to_str().unwrap() }),
+                ),
+                ("hew.doc.save", params),
+            ],
+        );
+        assert!(
+            responses.last().unwrap().get("error").is_some(),
+            "a stream working file refuses compat: {responses:?}"
+        );
+        assert!(!out.exists(), "nothing was written");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `hew.doc.export` writes both SketchUp containers and never makes the
+/// A 2023 working file saved with `compat: true` writes 2023, not a
+/// different file, and says `skp2023`.
+#[test]
+fn compat_on_a_2023_working_file_writes_2023() {
+    use skp_import::skpwright::Release;
+    let dir = scratch_dir("compat-2023");
+    let hew = dir.join("model.hew");
+    std::fs::write(&hew, box_document().save()).unwrap();
+    let path = dir.join("y.skp");
+    let p = path.to_str().unwrap();
+    let responses = run_calls(
+        &dir,
+        &[
+            (
+                "hew.doc.open",
+                serde_json::json!({ "path": hew.to_str().unwrap() }),
+            ),
+            (
+                "hew.doc.save",
+                serde_json::json!({ "path": p, "format": "skp2023" }),
+            ),
+            ("hew.doc.open", serde_json::json!({ "path": p })),
+            ("hew.doc.save", serde_json::json!({ "compat": true })),
+        ],
+    );
+    assert_eq!(last_refusal(&responses), None, "{responses:?}");
+    assert_eq!(responses.last().unwrap()["result"]["format"], "skp2023");
+    let model = skp_import::skpwright::Model::parse(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(model.release(), Release::of_name(2023));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `compat` with `skp` writes a file whose release is 2026 and reports
+/// `skp2026`; the document is bound to it, so the next bare save writes
+/// 2026 as well. An export does the same.
+#[test]
+fn compat_with_skp_writes_2026_and_reports_it() {
+    use skp_import::skpwright::Release;
+    let dir = scratch_dir("compat-skp");
+    let hew = dir.join("model.hew");
+    std::fs::write(&hew, box_document().save()).unwrap();
+    let a = dir.join("a.skp");
+    let e = dir.join("e.skp");
+    let responses = run_calls(
+        &dir,
+        &[
+            (
+                "hew.doc.open",
+                serde_json::json!({ "path": hew.to_str().unwrap() }),
+            ),
+            (
+                "hew.doc.save",
+                serde_json::json!({ "path": a.to_str().unwrap(), "format": "skp", "compat": true }),
+            ),
+            (
+                "hew.doc.export",
+                serde_json::json!({ "path": e.to_str().unwrap(), "format": "skp", "compat": true }),
+            ),
+        ],
+    );
+    assert_eq!(last_refusal(&responses), None, "{responses:?}");
+    // responses[0] is the hello; the save and the export follow the open.
+    assert_eq!(responses[2]["result"]["format"], "skp2026");
+    assert_eq!(responses[3]["result"]["format"], "skp2026");
+    for f in [&a, &e] {
+        let model = skp_import::skpwright::Model::parse(&std::fs::read(f).unwrap()).unwrap();
+        assert_eq!(model.release(), Release::of_name(2026), "{f:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F1: an export to a version that drops something returns what it left
+/// out, in public names, beside the bytes: a physically based material,
+/// which SketchUp 2022 cannot hold, and a nested tag, which Hew flattens
+/// for SketchUp 2021.
+#[test]
+fn export_to_a_version_returns_what_it_left_out_in_public_names() {
+    use kernel::{Material, Pbr, Rgba8};
+    let dir = scratch_dir("export-notes");
+    let hew = dir.join("model.hew");
+    let mut doc = box_document();
+    let mut steel = Material::solid("Steel", Rgba8::rgb(180, 180, 190));
+    steel.pbr = Some(Pbr {
+        metallic: 0.95,
+        roughness: 0.2,
+        ..Pbr::PLAIN
+    });
+    doc.add_material(steel);
+    doc.set_tag_hidden(vec!["A".to_string(), "Posts".to_string()], false);
+    std::fs::write(&hew, doc.save()).unwrap();
+    let export = |format: &str| {
+        let out = dir.join(format!("{format}.skp"));
+        let responses = run_calls(
+            &dir,
+            &[
+                (
+                    "hew.doc.open",
+                    serde_json::json!({ "path": hew.to_str().unwrap() }),
+                ),
+                (
+                    "hew.doc.export",
+                    serde_json::json!({ "format": format, "path": out.to_str().unwrap() }),
+                ),
+            ],
+        );
+        assert_eq!(last_refusal(&responses), None, "{responses:?}");
+        responses.last().unwrap()["result"].clone()
+    };
+    let r2022 = export("skp2022");
+    let r2021 = export("skp2021");
+    let r2025 = export("skp2025");
+    let notes = |r: &serde_json::Value| format!("{} {}", r["simplified"], r["writer_notes"]);
+    assert!(
+        notes(&r2022).contains("SketchUp 2022 does not hold physically based materials"),
+        "{r2022}"
+    );
+    assert!(
+        notes(&r2021).contains("nested tags are written as flat layers"),
+        "{r2021}"
+    );
+    assert!(
+        !notes(&r2025).contains("physically based"),
+        "SketchUp 2025 holds them: {r2025}"
+    );
+    assert_eq!(r2025["writer_notes"], serde_json::json!([]), "{r2025}");
+    for r in [&r2022, &r2021, &r2025] {
+        let all = notes(r);
+        assert!(!all.contains("revision"), "{all}");
+        let release = regex_free_release_digits(&all);
+        assert!(release.is_empty(), "header number in a note: {all}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every `release <digits>` in `text`, which no note may carry.
+fn regex_free_release_digits(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("release ") {
+        let tail = &rest[i + "release ".len()..];
+        let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+        if !digits.is_empty() {
+            found.push(digits);
+        }
+        rest = tail;
+    }
+    found
+}
+
+/// `hew.doc.export` writes every SketchUp format and never makes the
 /// export the document's file: a following bare save still refuses
 /// `path_required`.
 #[test]
@@ -2130,6 +2309,33 @@ fn export_writes_both_skp_formats_without_changing_the_working_file() {
     assert_eq!(container_of(&std::fs::read(&a).unwrap()), Container::Zip);
     assert_eq!(container_of(&std::fs::read(&b).unwrap()), Container::Stream);
     assert_eq!(last_refusal(&responses).as_deref(), Some("path_required"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Header numbers are not formats: `skp14` and `skp21` are unknown names, and
+/// nothing is written.
+#[test]
+fn header_number_names_are_unknown_formats() {
+    let dir = scratch_dir("header-names");
+    let out = dir.join("x.skp");
+    for format in ["skp14", "skp21", "skp2028", "skp9"] {
+        let responses = run_calls(
+            &dir,
+            &[
+                ("hew.doc.new", serde_json::json!({})),
+                (
+                    "hew.doc.export",
+                    serde_json::json!({ "format": format, "path": out.to_str().unwrap() }),
+                ),
+            ],
+        );
+        assert!(
+            responses.last().unwrap().get("error").is_some()
+                || responses.last().unwrap()["result"].get("format").is_none(),
+            "{format}: {responses:?}"
+        );
+        assert!(!out.exists(), "{format}: nothing written");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

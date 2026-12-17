@@ -395,7 +395,7 @@ describe('applyWriteThroughSave (library stamp write-through)', () => {
 })
 
 describe('afterOpen with a document format', () => {
-  const skpRef = (format: 'skp2026' | 'skp2017', handle: unknown = '/tmp/Model.skp') => ({
+  const skpRef = (format: 'skp' | 'skp2026' | 'skp2023' | 'skp2017', handle: unknown = '/tmp/Model.skp') => ({
     name: 'Model.skp',
     format,
     handle,
@@ -420,6 +420,11 @@ describe('afterOpen with a document format', () => {
     const next = afterSave(skpRef('skp2017'), NOW, true)
     expect(next.currentRef?.format).toBe('skp2017')
     expect(next.dirty).toBe(false)
+  })
+
+  it.each(['skp', 'skp2023'] as const)('a ref bound as %s keeps that format across open and save', (format) => {
+    expect(afterOpen(skpRef(format), NOW).currentRef?.format).toBe(format)
+    expect(afterSave(skpRef(format), NOW, true).currentRef?.format).toBe(format)
   })
 
   it('a recovered skp document keeps its format on the ref', () => {

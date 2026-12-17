@@ -141,7 +141,7 @@ fn a_hollow_solids_cavity_keeps_its_orientation_through_export_and_reimport() {
     // The export checker writes from the document alone.
     let saved = save(
         &doc,
-        Target::Skp2026,
+        Target::ByContent,
         WriteEnv {
             unix_time: 1_800_000_000,
             seed: 5,

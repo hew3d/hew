@@ -65,75 +65,127 @@ use skpwright::{
     Mesh, MeshEdge, MeshFace, Model, Owner, PlacedInstance, SceneProperties, SectionPlane, Value,
 };
 
-/// Which `.skp` container to write.
+/// Which SketchUp file to write: the file of one SketchUp version, or the
+/// 2021-and-later container at whatever version holds the content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// The 2021-and-later container (a ZIP archive, what current SketchUp
-    /// saves) at the lowest revision that holds the content
-    /// ([`skpwright::ArchiveTarget::ByContent`]).
-    Skp2026,
-    /// The same container at revision 17, for the widest compatibility: what
-    /// only revision 18 holds (layer folders, hatch patterns, PBR materials,
-    /// environments, snaps and the other post-2017 content) is left out, each
-    /// kind with a note in [`Export::writer_notes`].
-    Skp2026Compat,
-    /// The stream container in one of its releases: every release of
-    /// [`skpwright::Release::ALL`] (3 to 8 and 2013 to 2020), each written
-    /// in its own layout.
-    Stream(skpwright::Release),
+    /// saves) at the lowest version that holds the content
+    /// ([`skpwright::ArchiveTarget::ByContent`]): SketchUp 2026, unless the
+    /// model holds something only SketchUp 2027 saves. Content the file
+    /// cannot hold is left out and noted in [`Export::writer_notes`].
+    ByContent,
+    /// One version's own file: a stream release of
+    /// [`skpwright::Release::ALL`] (SketchUp 3 to 8 and 2013 to 2020, each
+    /// written in its own layout) or a container year of
+    /// [`skpwright::Release::ARCHIVE`] (SketchUp 2021 to 2027, a ZIP
+    /// archive). What the version cannot hold is dropped, never refused:
+    /// the writer's notes say what, in [`Export::writer_notes`].
+    Release(skpwright::Release),
 }
 
 impl Target {
-    /// The stream release this target writes (`None` for the 2026
-    /// container).
+    /// The release this target writes (`None` for by content).
     pub fn release(self) -> Option<skpwright::Release> {
         match self {
-            Target::Skp2026 | Target::Skp2026Compat => None,
-            Target::Stream(r) => Some(r),
+            Target::ByContent => None,
+            Target::Release(r) => Some(r),
         }
     }
 
-    /// Whether this is the 2021-and-later container (either revision class).
+    /// Whether the file is the 2021-and-later ZIP container: by content, or
+    /// a container year.
     pub fn is_archive(self) -> bool {
-        !matches!(self, Target::Stream(_))
+        match self {
+            Target::ByContent => true,
+            Target::Release(r) => r.container() == skpwright::Container::Zip,
+        }
     }
 
-    /// The archive target a revision class stands for: `compat` for revision
-    /// 17, else by content. A stream target is unchanged.
-    pub fn with_compat(self, compat: bool) -> Target {
+    /// Whether the version holds layer folders (nested tags): by content, or
+    /// a container year from 2022. Elsewhere Hew writes nested tags as flat
+    /// layers named by their path.
+    pub fn holds_folders(self) -> bool {
         match self {
-            Target::Skp2026 | Target::Skp2026Compat if compat => Target::Skp2026Compat,
-            Target::Skp2026Compat => Target::Skp2026,
-            t => t,
+            Target::ByContent => true,
+            Target::Release(r) => self.is_archive() && r.number() >= 22,
         }
+    }
+}
+
+/// The target named by a wire name: `"skp"` is by content, `"skp2023"` and
+/// `"skp8"` a release (the number is the public one). `None` for anything
+/// else, including header-number names such as `"skp14"` or `"skp21"`.
+pub fn target_from_name(name: &str) -> Option<Target> {
+    if name == "skp" {
+        return Some(Target::ByContent);
+    }
+    skpwright::Release::ALL
+        .into_iter()
+        .chain(skpwright::Release::ARCHIVE)
+        .map(Target::Release)
+        .find(|&t| target_name(t) == name)
+}
+
+/// The wire name of a target: `"skp"`, or `"skp"` plus the public number of
+/// the release (`"skp2023"`, `"skp8"`).
+pub fn target_name(target: Target) -> String {
+    match target {
+        Target::ByContent => "skp".to_string(),
+        Target::Release(r) => format!("skp{}", skp_import::public_number(r)),
     }
 }
 
 /// The target a save writes back for an opened `.skp` file's bytes: the
-/// 2021-and-later container for a ZIP file (revision 17 files keep to
-/// [`Target::Skp2026Compat`], a newer revision is written by content), and for a stream file its own release
-/// (the header's version, [`skpwright::Release::of_version`]). A stream
-/// file of a release Skpwright does not list (9 to 12, or one later than
-/// 2020) takes the nearest release it writes; [`unlisted_note`] says so.
+/// file's own SketchUp version where Hew can name it. A stream file takes its
+/// own release (the header's version, [`skpwright::Release::of_version`]); a
+/// stream file of a release Skpwright does not list (a header number that
+/// names no release, or a year later than 2020) takes the nearest release it
+/// writes, and [`unlisted_note`] says so. A ZIP file takes its container
+/// year ([`archive_target`]); a ZIP file whose year cannot be named is
+/// written by content.
 pub fn target_of(bytes: &[u8]) -> Target {
     match skpwright::detect_container(bytes) {
         skpwright::Container::Stream => {
             let version = skpwright::header_info(bytes).map(|(version, _)| version);
-            match version.as_deref().and_then(skpwright::Release::of_version) {
-                Some(r) => Target::Stream(r),
-                None => Target::Stream(nearest_release(
+            match version.as_deref().and_then(stream_release) {
+                Some(r) => Target::Release(r),
+                None => Target::Release(nearest_release(
                     version.as_deref().and_then(version_major).unwrap_or(0),
                 )),
             }
         }
-        skpwright::Container::Zip => match skpwright::Document::open(bytes)
-            .ok()
-            .and_then(|d| d.revision())
-        {
-            Some(r) if r <= skpwright::Revision::R17 => Target::Skp2026Compat,
-            _ => Target::Skp2026,
+        skpwright::Container::Zip => {
+            let year = skpwright::header_info(bytes)
+                .and_then(|(version, _)| skpwright::Release::of_version(&version))
+                .filter(|r| r.container() == skpwright::Container::Zip);
+            let revision = skpwright::Document::open(bytes)
+                .ok()
+                .and_then(|d| d.revision());
+            archive_target(year, revision)
+        }
+        _ => Target::ByContent,
+    }
+}
+
+/// The target for a ZIP file from the year its label names (`None` when the
+/// label names no container year) and the revision of its content.
+///
+/// A file with no year is by content. A file of 2027 is 2027. A file of 2021
+/// to 2026 is its year, unless its content is revision 18 or higher, which
+/// that year cannot hold: Skpwright never writes such a file, but a plain
+/// Save as that year would lose the content, so it is by content.
+pub(crate) fn archive_target(
+    year: Option<skpwright::Release>,
+    revision: Option<skpwright::Revision>,
+) -> Target {
+    match year {
+        None => Target::ByContent,
+        Some(r) if r == skpwright::Release::R2027 => Target::Release(r),
+        Some(r) => match revision {
+            Some(rev) if rev >= skpwright::Revision::R18 => Target::ByContent,
+            _ => Target::Release(r),
         },
-        _ => Target::Skp2026,
     }
 }
 
@@ -145,6 +197,14 @@ fn version_major(version: &str) -> Option<u32> {
         .next()?
         .parse()
         .ok()
+}
+
+/// The stream-container release a header's version names. A label of a
+/// 2021-and-later release on a stream-layout file (which Skpwright reads) is
+/// no stream release: `Release::of_version` would name an archive release
+/// that a stream writer cannot take.
+fn stream_release(version: &str) -> Option<skpwright::Release> {
+    skpwright::Release::of_version(version).filter(|r| skpwright::Release::ALL.contains(r))
 }
 
 /// The written release closest to a version number (the older one on a
@@ -168,12 +228,16 @@ pub fn unlisted_note(bytes: &[u8], release: skpwright::Release) -> Option<String
         return None;
     }
     let (version, _) = skpwright::header_info(bytes)?;
-    if skpwright::Release::of_version(&version).is_some() {
+    if stream_release(&version).is_some() {
         return None;
     }
+    let from = match skp_import::public_name(&version) {
+        Some(name) => format!("{name} in the older file layout is not one Skpwright writes"),
+        None => "the file comes from a SketchUp release Skpwright does not recognize".to_string(),
+    };
     Some(format!(
-        "the file's release {version} is not one Skpwright writes; saved as release {}",
-        release.number()
+        "{from}; saved as {}",
+        skp_import::release_name(release)
     ))
 }
 
@@ -186,8 +250,10 @@ pub struct Export {
     /// short user-facing phrases, deduplicated and sorted. Empty when the
     /// file holds everything.
     pub simplified: Vec<String>,
-    /// The Skpwright writer's own notes (what a 2026 model lost on the way
-    /// to a stream release).
+    /// The Skpwright writer's own notes, one sentence per kind of content the
+    /// chosen version could not hold, with every version in its public name
+    /// ("SketchUp 2022 does not hold physically based materials; 1 left
+    /// out"). Empty when the version held everything.
     pub writer_notes: Vec<String>,
     /// The persistent id each written node took: Hew stable id -> `.skp`
     /// persistent id, for objects, groups and instances.
@@ -272,7 +338,7 @@ fn export_limited(
 ) -> Result<Export, ExportError> {
     let doc = doc.session_closed();
     let mut authored = author_with(Author {
-        folders: target == Target::Skp2026,
+        folders: target.holds_folders(),
         no_section_fill: target.release().is_some_and(|r| r.number() <= 17),
         slot_limit: limit,
         ..Author::new(&doc)
@@ -362,22 +428,109 @@ pub(crate) fn write(
     target: Target,
     env: WriteEnv,
 ) -> Result<(Vec<u8>, Vec<String>), ExportError> {
-    Ok(match target {
-        Target::Skp2026 => (
-            skpwright::Document::from_model_with(model, env)?.write()?,
-            Vec::new(),
-        ),
-        Target::Skp2026Compat => model.to_archive_with(
-            skpwright::ArchiveTarget::Revision(skpwright::Revision::R17),
-            env,
-        )?,
-        stream => {
-            let release = stream.release().expect("stream targets have a release");
-            let d = skpwright::StreamDocument::from_model_with(model, release, env)?;
+    let (bytes, notes) = match target {
+        Target::ByContent => {
+            let d = skpwright::Document::from_model_with(model, env)?;
+            let notes = d.notes().to_vec();
+            (d.write()?, notes)
+        }
+        Target::Release(r) if r.container() == skpwright::Container::Zip => {
+            model.to_archive_with(skpwright::ArchiveTarget::Release(r), env)?
+        }
+        Target::Release(r) => {
+            let d = skpwright::StreamDocument::from_model_with(model, r, env)?;
             let notes = d.notes().to_vec();
             (d.write(), notes)
         }
-    })
+    };
+    Ok((bytes, public_notes(notes)))
+}
+
+/// Skpwright's notes with every version it names given its public name
+/// ("release 2022" is "SketchUp 2022", the header's 14 is "SketchUp 2014",
+/// "revision 17" is "SketchUp 2026"). A number outside the versions that
+/// exist, and every other word, is left as it is.
+pub(crate) fn public_notes(notes: Vec<String>) -> Vec<String> {
+    notes.into_iter().map(|n| public_note(&n)).collect()
+}
+
+fn public_note(note: &str) -> String {
+    let mut out = String::with_capacity(note.len() + 16);
+    let mut rest = note;
+    let mut before = true;
+    while let Some(i) = next_token(rest, before) {
+        let (head, tail) = rest.split_at(i);
+        out.push_str(head);
+        let (word, after_word) = if let Some(t) = tail.strip_prefix("release ") {
+            ("release ", t)
+        } else {
+            ("revision ", &tail["revision ".len()..])
+        };
+        let digits = after_word
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(after_word.len());
+        let replaced = after_word[..digits].parse::<u32>().ok().and_then(|n| {
+            // A longer run of digits, or a zero-padded one, is not a version.
+            if digits > 4 || after_word.starts_with('0') {
+                return None;
+            }
+            if word == "release " {
+                match n {
+                    3..=8 | 2013..=2027 => Some(n),
+                    13..=27 => Some(2000 + n),
+                    _ => None,
+                }
+            } else {
+                match n {
+                    17 => Some(2026),
+                    18 => Some(2027),
+                    _ => None,
+                }
+            }
+        });
+        match replaced {
+            Some(year) if digits > 0 => {
+                out.push_str(&format!("SketchUp {year}"));
+                rest = &after_word[digits..];
+                before = false;
+            }
+            _ => {
+                out.push_str(word);
+                rest = after_word;
+                before = true;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where the next `release ` or `revision ` token starts, at a word
+/// boundary (the start of the text, or after a non-alphanumeric character).
+/// `at_start` says whether `s` begins the note.
+fn next_token(s: &str, at_start: bool) -> Option<usize> {
+    let mut from = 0;
+    while from < s.len() {
+        let a = s[from..].find("release ").map(|i| i + from);
+        let b = s[from..].find("revision ").map(|i| i + from);
+        let i = match (a, b) {
+            (Some(a), Some(b)) => a.min(b),
+            (a, b) => a.or(b)?,
+        };
+        let ok = if i == 0 {
+            at_start
+        } else {
+            !s[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric())
+        };
+        if ok {
+            return Some(i);
+        }
+        from = i + 1;
+    }
+    None
 }
 
 /// A document as an Skpwright model, before it is written.
@@ -511,8 +664,11 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
         a.prune_unplaced_groups_on_source();
         a.prune_materials_on_source();
     }
+    let mut src_folders_released = false;
     if a.folders {
         a.release_folder_layers();
+    } else if reuse {
+        src_folders_released = a.release_source_folders();
     }
     if reuse || a.folders {
         a.prune_layers_on_source();
@@ -555,8 +711,15 @@ fn author_run(mut a: Author) -> (Authored, BTreeSet<Vec<String>>) {
             Some((sid, MaterialSource { identity, record }))
         })
         .collect();
-    if !a.folders && doc.tag_meta().any(|(p, _)| p.len() > 1) {
-        a.note("layer folders: nested tags are written as flat layers named by their path");
+    // A version without folders gets no folder tree, the source file's
+    // included (`release_source_folders`), so this is the one report.
+    if !a.folders {
+        if doc.tag_meta().any(|(p, _)| p.len() > 1) {
+            a.note("layer folders: nested tags are written as flat layers named by their path");
+        } else if src_folders_released {
+            // Nothing is nested, so only folders holding no tag are lost.
+            a.note("layer folders: the source file's empty folders are not kept");
+        }
     }
     let hits = a.tag_hits.take();
     let authored = Authored {
@@ -1278,9 +1441,10 @@ impl<'d> Author<'d> {
                     dictionaries: d,
                 });
             }
+            let visible = self.tag_visible(&path, hidden);
             self.model.layers.push(Layer {
                 name,
-                visible: !hidden,
+                visible,
                 rgba: layer_color(self.model.layers.len()),
             });
             let i = self.model.layers.len() - 1;
@@ -2290,16 +2454,16 @@ impl<'d> Author<'d> {
                     .iter()
                     .filter_map(|sid| tag_path.get(sid).cloned())
                     .collect();
-                if self.folders {
-                    // A hidden tag hides its subtree: the layers under a
-                    // hidden folder are hidden on the page too.
-                    for (p, slot) in &self.layer_slot {
-                        if paths.iter().any(|h| p.starts_with(h))
-                            && let Some(l) = self.model.layer_links.iter().find(|l| l.0 == *slot)
-                            && !hidden_layers.contains(&l.1)
-                        {
-                            hidden_layers.push(l.1);
-                        }
+                // A hidden tag hides its subtree: the layers under a hidden
+                // folder are hidden on the page too, and so are the layers
+                // of the tags under a hidden tag where the version holds no
+                // folders and they are flat.
+                for (p, slot) in &self.layer_slot {
+                    if paths.iter().any(|h| p.starts_with(h))
+                        && let Some(l) = self.model.layer_links.iter().find(|l| l.0 == *slot)
+                        && !hidden_layers.contains(&l.1)
+                    {
+                        hidden_layers.push(l.1);
                     }
                 }
                 hidden_paths = Some(paths);
@@ -2632,7 +2796,7 @@ fn crs_of(g: &kernel::GeoReference, unknown: Vec<(u16, Vec<u8>)>) -> skpwright::
         vertical_datum: g.vertical_datum.clone(),
         map_projection: g.map_projection.clone(),
         map_unit: g.map_unit.clone(),
-        map_unit_metres: g.map_unit_metres,
+        map_unit_meters: g.map_unit_metres,
         tgl_id: g.tgl_id.clone(),
         calibration_file_name: g.calibration_file_name.clone(),
         unknown,
@@ -3519,5 +3683,179 @@ mod tests {
                 assert!((got[i] - want[i]).abs() < 1e-9, "{got:?} vs {want:?}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod version_name_tests {
+    use super::*;
+    use skpwright::{Release, Revision};
+
+    fn pub_one(note: &str) -> String {
+        public_notes(vec![note.to_string()]).remove(0)
+    }
+
+    // ── archive_target: one test per row of the design's table ─────────────
+
+    #[test]
+    fn a_container_file_with_no_year_is_by_content() {
+        for revision in [None, Some(Revision::R17), Some(Revision::R18)] {
+            assert_eq!(archive_target(None, revision), Target::ByContent);
+        }
+    }
+
+    #[test]
+    fn a_file_of_2027_saves_as_2027_whatever_its_revision() {
+        for revision in [None, Some(Revision::R17), Some(Revision::R18)] {
+            assert_eq!(
+                archive_target(Some(Release::R2027), revision),
+                Target::Release(Release::R2027)
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_of_2021_to_2026_at_revision_17_or_lower_saves_as_its_year() {
+        for year in Release::ARCHIVE {
+            if year == Release::R2027 {
+                continue;
+            }
+            for revision in [
+                None,
+                Some(Revision(11)),
+                Some(Revision(13)),
+                Some(Revision(14)),
+                Some(Revision::R17),
+            ] {
+                assert_eq!(
+                    archive_target(Some(year), revision),
+                    Target::Release(year),
+                    "{year:?} {revision:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_of_2021_to_2026_holding_revision_18_saves_by_content() {
+        // Skpwright never writes such a file: no file is built.
+        for year in Release::ARCHIVE {
+            if year == Release::R2027 {
+                continue;
+            }
+            for revision in [Revision::R18, Revision(19)] {
+                assert_eq!(
+                    archive_target(Some(year), Some(revision)),
+                    Target::ByContent,
+                    "{year:?} {revision:?}"
+                );
+            }
+        }
+    }
+
+    // ── public_notes ────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_stream_note_names_the_public_year() {
+        assert_eq!(
+            pub_one(
+                "instance identifiers are not stored by release 13; 2 instances are written without theirs"
+            ),
+            "instance identifiers are not stored by SketchUp 2013; 2 instances are written without theirs"
+        );
+        assert_eq!(
+            pub_one("attribute dictionaries are not stored by release 3; 3 are left out"),
+            "attribute dictionaries are not stored by SketchUp 3; 3 are left out"
+        );
+    }
+
+    #[test]
+    fn a_container_year_note_names_the_year() {
+        assert_eq!(
+            pub_one("release 2022 does not hold physically based materials; 1 left out"),
+            "SketchUp 2022 does not hold physically based materials; 1 left out"
+        );
+        assert_eq!(
+            pub_one("release 2021 does not hold page extras; 2 left out"),
+            "SketchUp 2021 does not hold page extras; 2 left out"
+        );
+    }
+
+    #[test]
+    fn a_revision_note_names_the_year() {
+        assert_eq!(
+            pub_one("revision 17 does not hold hatch patterns; 2 left out"),
+            "SketchUp 2026 does not hold hatch patterns; 2 left out"
+        );
+        assert_eq!(
+            pub_one("revision 18 does not hold snaps; 1 left out"),
+            "SketchUp 2027 does not hold snaps; 1 left out"
+        );
+    }
+
+    #[test]
+    fn every_boundary_of_the_mapping() {
+        for (given, said) in [
+            ("release 3", "SketchUp 3"),
+            ("release 8", "SketchUp 8"),
+            ("release 13", "SketchUp 2013"),
+            ("release 20", "SketchUp 2020"),
+            ("release 21", "SketchUp 2021"),
+            ("release 27", "SketchUp 2027"),
+            ("release 2013", "SketchUp 2013"),
+            ("release 2027", "SketchUp 2027"),
+        ] {
+            assert_eq!(
+                pub_one(&format!("{given} does not hold x")),
+                format!("{said} does not hold x")
+            );
+        }
+    }
+
+    #[test]
+    fn numbers_outside_the_ranges_and_other_text_are_left_alone() {
+        for note in [
+            "release 9 does not hold x",
+            "release 12 does not hold x",
+            "release 28 does not hold x",
+            "release 1 does not hold x",
+            "release 2012 does not hold x",
+            "release 2028 does not hold x",
+            "revision 16 does not hold x",
+            "revision 19 does not hold x",
+            "the line style is left out",
+            "",
+        ] {
+            assert_eq!(pub_one(note), note);
+        }
+    }
+
+    #[test]
+    fn a_note_with_two_numbers_names_both_and_the_list_keeps_its_order() {
+        assert_eq!(
+            public_notes(vec![
+                "file labeled release 25 saved as release 20".to_string(),
+                "no number here".to_string(),
+                "release 8 and release 2013".to_string(),
+            ]),
+            vec![
+                "file labeled SketchUp 2025 saved as SketchUp 2020".to_string(),
+                "no number here".to_string(),
+                "SketchUp 8 and SketchUp 2013".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_token_inside_a_longer_word_is_left_alone() {
+        // "prerelease 17" is not "release 17", and "xrevision 17" is not
+        // "revision 17": the word must start at a word boundary.
+        assert_eq!(pub_one("prerelease 17"), "prerelease 17");
+        assert_eq!(pub_one("xrevision 17"), "xrevision 17");
+    }
+
+    #[test]
+    fn a_zero_padded_number_is_not_a_version() {
+        assert_eq!(pub_one("release 0013"), "release 0013");
     }
 }

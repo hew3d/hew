@@ -132,9 +132,9 @@ fn open(bytes: &[u8]) -> (Document, SkpSource, Vec<String>) {
 }
 
 const TARGETS: [Target; 3] = [
-    Target::Stream(skpwright::Release::R2017),
-    Target::Skp2026,
-    Target::Skp2026Compat,
+    Target::Release(skpwright::Release::R2017),
+    Target::ByContent,
+    Target::Release(skpwright::Release::R2021),
 ];
 
 /// The `one_curve` values of the file's curves, in curve order, and how

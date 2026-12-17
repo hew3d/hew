@@ -397,6 +397,12 @@ meters headless, so pass `units` (`"m"`, `"cm"`, `"mm"`, `"arch"`,
 hew-cli dispatch hew.doc.export '{"format":"skp","path":"chair.skp","units":"mm"}' --file chair.hew
 ```
 
+`"skp"` writes SketchUp 2026's file, or SketchUp 2027's when the model
+holds something only 2027 saves. To write a file for a particular
+SketchUp, name the version: `"skp2021"`, `"skp2017"`, `"skp8"`. Every
+version from 3 to 8 and 2013 to 2027 has a name, and the result's
+`writer_notes` lists what that version left out.
+
 HEW_API.md §12.2 lists the few things that legitimately differ between the
 two modes and why they cannot be made to agree.
 

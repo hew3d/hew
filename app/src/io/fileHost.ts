@@ -10,7 +10,7 @@
  */
 
 import type { HealthCounts } from '../health/healthReport'
-import type { SkpStreamFormat } from './docFormat'
+import type { DocFormat } from './docFormat'
 
 /**
  * A file the user picked whose bytes could not be read (its permission
@@ -46,14 +46,7 @@ export class UnsupportedFileError extends Error {
   }
 }
 
-/**
- * The on-disk format a document is bound to. `hew` is the native format;
- * `skp2026` and the stream releases (`SKP_STREAM_FORMATS`) are the SketchUp
- * formats a `.skp` document is saved back in (the format of the file that
- * was opened, or the one Save As picked). A persisted ref that predates
- * this field is `hew`.
- */
-export type DocFormat = 'hew' | 'skp2026' | SkpStreamFormat
+export type { DocFormat } from './docFormat'
 
 export interface FileRef {
   /** Display name (filename without directory). */
@@ -155,7 +148,7 @@ export interface FileHost {
 
   /**
    * Prompt the user to choose a model file to import — COLLADA (`.dae`),
-   * SketchUp (`.skp`, the 2026 container or a 2017 to 2020 release), glTF (`.glb` /
+   * SketchUp (`.skp`, any SketchUp version Hew reads), glTF (`.glb` /
    * `.gltf`), or STL (`.stl`) — the
    * format is chosen by the file the user picks (the dialog offers a filter
    * for each). Returns null if the user cancels.

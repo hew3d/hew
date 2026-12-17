@@ -36,7 +36,7 @@ fn env() -> WriteEnv {
 }
 
 fn saved(doc: &Document, src: Option<&SkpSource>) -> Model {
-    let saved = save(doc, Target::Skp2026, env(), src).unwrap();
+    let saved = save(doc, Target::ByContent, env(), src).unwrap();
     Model::parse(&saved.export.bytes).unwrap()
 }
 
@@ -139,7 +139,7 @@ fn a_material_made_in_hew_carries_its_properties_and_maps() {
 
     // And it opens again as the same properties.
     let (reopened, _) = open(
-        &save(&doc, Target::Skp2026, env(), None)
+        &save(&doc, Target::ByContent, env(), None)
             .unwrap()
             .export
             .bytes,

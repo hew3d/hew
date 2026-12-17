@@ -190,8 +190,8 @@ fn drawn(d: &Document) -> Vec<String> {
 
 fn targets() -> [Target; 2] {
     [
-        Target::Skp2026Compat,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2021),
+        Target::Release(skpwright::Release::R2017),
     ]
 }
 

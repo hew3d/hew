@@ -135,8 +135,8 @@ fn doc_of(plain_first: bool, paints: &[Option<u32>]) -> Document {
 
 fn targets() -> [Target; 2] {
     [
-        Target::Skp2026Compat,
-        Target::Stream(skpwright::Release::R2017),
+        Target::Release(skpwright::Release::R2021),
+        Target::Release(skpwright::Release::R2017),
     ]
 }
 

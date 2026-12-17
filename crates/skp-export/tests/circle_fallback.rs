@@ -146,7 +146,10 @@ fn a_diameter_chord_claim_survives_a_whole_export() {
     let doc = diameter();
     let before = claimed_edges(&doc);
     assert_eq!(before, 1, "the open adopts the claim");
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let out = export(&doc, target, env()).unwrap();
         let back = skp_import::import(&out.bytes).unwrap();
         let mut d2 = Document::new();
@@ -158,7 +161,10 @@ fn a_diameter_chord_claim_survives_a_whole_export() {
 #[test]
 fn two_exports_of_the_sliver_document_are_byte_equal() {
     let doc = sliver();
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         assert_eq!(
             export_bytes(&doc, target),
             export_bytes(&doc, target),

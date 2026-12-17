@@ -25,7 +25,7 @@ The panel contains:
 
 ## Metallic and roughness
 
-Select a swatch and drag **Metallic** or **Roughness** to give the material a physically based look: metal and a polished or matte surface, each from 0% to 100%. A plain material is not metallic and fully rough. Hew shows an approximation in the viewport (a Phong-shaded stand-in, not a full physically based render). A SketchUp 2021-and-later file's metallic, roughness, normal, and occlusion maps open and draw, and they are written back when you save to that format. Each change is one undo step.
+Select a swatch and drag **Metallic** or **Roughness** to give the material a physically based look: metal and a polished or matte surface, each from 0% to 100%. A plain material is not metallic and fully rough. Hew shows an approximation in the viewport (a Phong-shaded stand-in, not a full physically based render). A SketchUp file's metallic, roughness, normal, and occlusion maps open and draw. Saving as SketchUp 2027 writes all of it back. SketchUp 2026 leaves out occlusion maps, SketchUp 2025 leaves out a few more attributes, and SketchUp 2024 and older keep the material's color and texture but not its metallic and roughness values or its maps. The save notice says what was left out. Each change is one undo step.
 
 ## Renaming and deleting a material
 

@@ -316,6 +316,13 @@ describe('WebFileHost save/saveAs without the File System Access API (format-awa
     expect(ref).toEqual({ name: 'Model.skp', format: 'skp2026', handle: null })
   })
 
+  it.each(['skp', 'skp2023', 'skp2027', 'skp8'] as const)('saveAs downloads %s as .skp and keeps the format on the ref', async (format) => {
+    captureClicks()
+    const ref = await new WebFileHost().saveAs(new Uint8Array([1]), 'Model', format)
+    expect(captured.map((c) => c.download)).toEqual(['Model.skp'])
+    expect(ref).toEqual({ name: 'Model.skp', format, handle: null })
+  })
+
   it('saveAs swaps a known extension rather than stacking it', async () => {
     captureClicks()
     const ref = await new WebFileHost().saveAs(new Uint8Array([1]), 'Model.skp', 'hew')

@@ -414,7 +414,7 @@ effect without a reconnect.
 | `units_changed` | `model.read` | `{document, units}`, a display length format (`m`, `cm`, `mm`, `arch`, `frac_in`, `dec_in`) | the app's display units changed |
 | `document_will_save` | `model.read` | `{document, title, format}` | before a save |
 | `document_saved` | `model.read` | `{document, title, path?, format, document_id}` | after a save landed |
-| `document_opened` | `model.read` | `{document, title, path?, document_id}` | a document was opened into a window |
+| `document_opened` | `model.read` | `{document, title, path?, format?, document_id}` | a document was opened into a window |
 | `document_closed` | `model.read` | `{document, title, path?}` | a document was closed or replaced in a window |
 | `selection_changed` | `view` | `{document, ids, primary, generation, epoch}`: the selection as `hew.selection.get` answers it (§7.3) | the selection changed, in the app or over the bus |
 | `tool_changed` | `view` | `{tool}`, the tool's name as the toolbar names it (`"Select"`, `"Line"`, ...) | the active tool changed |
@@ -1317,7 +1317,7 @@ Semantics notes, normative:
   creates or opens documents and clients `attach`; whether a live host
   additionally honors `new`/`open` (opening a fresh window, say) is
   host-defined and advertised via capabilities.
-- `hew.doc.open` takes a `.hew` or a SketchUp `.skp` (the 2021-and-later container or a stream release, 3 to 8 or 2013 to 2020;
+- `hew.doc.open` takes a `.hew` or a SketchUp `.skp` (any SketchUp version, 3 to 8 or 2013 to 2027;
   read by content, chosen by the `.skp` extension). Opening a `.skp` is not an edit: it
   leaves no undo step. A headless host keeps the opened file as the
   source of the document's next `.skp` save; opening a `.hew` or
@@ -1329,31 +1329,37 @@ Semantics notes, normative:
   the headless host refuses it `path_required`, and a live one to the app
   answers as for a never-saved document, handing the `.hew` bytes back and
   writing no file (§12.2). When nothing of such a file can be read it refuses `load_failed`.
-- `hew.doc.save` and `hew.doc.export` take an optional `compat` boolean with format `"skp"`: it writes revision 17 of the 2021-and-later container (without layer folders, hatch patterns, PBR materials, environments, snaps, procedures, page extras and the coordinate system) so older SketchUp versions can open it; by default the lowest revision (17 or 18) that holds the content is written. `compat` with any other target refuses `format_mismatch`. SketchUp 2021 to 2025 are supported: revision 17 is the one to hand them.
-- `hew.doc.save` takes an optional `format`: `"hew"`, `"skp"` (the 2026
-  container, what current SketchUp saves), or a stream release by its
-  name: `"skp3"` to `"skp8"` and `"skp2013"` to `"skp2020"` (SketchUp 3 to
-  8 and 2013 to 2020, each in its own release's format; a file opened from
-  one of them is remembered as that release, and a file of a release
-  Skpwright does not list as the nearest one it writes). Without it the path's extension decides:
-  a `.skp` path keeps the working document's own `.skp` container when it
-  came from a `.skp` (the 2026 one otherwise), anything else writes
+- `hew.doc.save` and `hew.doc.export` still take the `compat` boolean, which is deprecated: name the version instead. Where the format is `"skp"`, named or implied, `compat: true` writes `"skp2026"`, and a save binds the document to it (not with `copy`). With `"skp2021"` to `"skp2027"` it has no effect and that version is written. With `"hew"`, or `"skp3"` to `"skp8"` or `"skp2013"` to `"skp2020"`, it is refused: `invalid_params` when the format is named, `format_mismatch` when a save takes the format from the path or the working file. To hand a file to SketchUp 2021 to 2025, name that version (`"skp2021"` to `"skp2025"`).
+- `hew.doc.save` takes an optional `format`: `"hew"`, `"skp"`, or a
+  SketchUp version by its name: `"skp2013"` to `"skp2027"` and `"skp3"`
+  to `"skp8"`, each written as that version's own file, which SketchUp
+  opens in that version or a later one. `"skp"` names no version: it
+  writes SketchUp 2026's file, or SketchUp 2027's when the model holds
+  something only 2027 saves. A file opened from any version is
+  remembered as that version (a file of a version Skpwright does not
+  list, as the nearest one it writes), and a save with `"skp"` rebinds
+  the document to `"skp"`. Without `format` the path's extension decides:
+  a `.skp` path writes the working file's own SketchUp version when the
+  document came from a `.skp` (`"skp"` otherwise), anything else writes
   `.hew`; with no path, the working file's own format is used. An
   explicit `format` that contradicts the path's extension (a `.skp` path
-  with `"hew"`, or a non-`.skp` path with `"skp"`, `"skp3"` to `"skp8"` or `"skp2013"` to `"skp2020"`) refuses
+  with `"hew"`, or a non-`.skp` path with `"skp"` or any version name) refuses
   `format_mismatch` and writes nothing, so one format's bytes never land
   in the other's file. A `.skp` save builds on the file the document came
   from (or was last saved as), so unchanged content stays as SketchUp
   wrote it, and the written file becomes the new source; a `.hew` save
   drops it. The result carries `format` (what was written) and, for a
   `.skp`, `simplified` (what the file could not hold exactly) and
-  `writer_notes` (what a stream-release writer dropped), both arrays of strings.
+  `writer_notes` (what the chosen SketchUp version left out, one entry
+  per kind, each naming the version as "SketchUp 2014"), both arrays of
+  strings. `hew.doc.export` returns the same two lists for a SketchUp
+  format.
   In the desktop app a live save runs the app's own Save (Save As with a
   `path`, a saved copy with `copy`), so a `.skp` path or format writes
   exactly what File ▸ Save would. A live host that would only hand the
   bytes back (no `path`, nothing for the app to write) refuses a `.skp`
-  format with `host_capability_missing`; `hew.doc.export` with `"skp"` /
-  `"skp3"` to `"skp2020"` hands back a SketchUp file instead.
+  format with `host_capability_missing`; `hew.doc.export` with `"skp"`
+  or a version name hands back a SketchUp file instead.
 - `hew.doc.revert {document?}` is File ▸ Revert to Saved: it re-reads the
   document's saved file in place, discarding every change since the last
   save. The undo and redo history is cleared and the document reads clean;
@@ -1367,7 +1373,7 @@ Semantics notes, normative:
   the history cannot see, such as scene edits, does not count; the live
   app asks its dirty flag, which does count them. The desktop app routes
   it to the window like `hew.doc.save`.
-- `hew.doc.export` also writes `"skp"`, `"skp3"` to `"skp8"` and `"skp2013"` to `"skp2020"`, as `save` does
+- `hew.doc.export` takes every version name `save` takes (`"skp"`, `"skp2027"` down to `"skp2013"`, and `"skp8"` down to `"skp3"`), as `save` does
   but never changing the document's own file or source.
 - A SketchUp file carries display units (SketchUp's Model Info > Units).
   `hew.doc.save` and `hew.doc.export` take an optional `units`, one of

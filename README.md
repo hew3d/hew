@@ -28,8 +28,8 @@
 ---
 
 **Opens and saves every version of SketchUp, from SketchUp 3 through
-SketchUp 2027.** A `.skp` file of any release (3 to 8 and 2013 to 2027)
-opens as a Hew document and saves back in its own release, and Save As
+SketchUp 2027.** A `.skp` file of any version (3 to 8 and 2013 to 2027)
+opens as a Hew document and saves back as its own version, and Save As
 writes any of them, through the clean-room
 [Skpwright](https://github.com/hew3d/skpwright) reader and writer.
 
@@ -73,11 +73,9 @@ planned.
 - Tags, an object tree, and per-Object solid/watertight reporting
 - SketchUp 2017 keyboard shortcuts
 - Open and save SketchUp `.skp` files of every version, from SketchUp 3
-  through 2027, as documents: releases 3 to 8 and 2013 to 2020 open and
-  save back in their own release, and the container that SketchUp 2021
-  and later save (2021 through 2027) opens and saves back as that
-  container, with names, hierarchy, materials, tags, guides, and scenes
-  carried both ways; Save As writes any of them; Model Health and Make Solid
+  through 2027, as documents: a file opens and saves back as its own
+  version, with names, hierarchy, materials, tags, guides, and scenes
+  carried both ways; Save As writes any version, picked from one list; Model Health and Make Solid
   show and close what an imported model has that isn't solid
 - Import: COLLADA `.dae`, glTF, STL, and `.skp` into an open document
 - Export: SketchUp `.skp` (any version, 3 through 2027), glTF, STL, 3MF, USDZ, SVG line drawings — see

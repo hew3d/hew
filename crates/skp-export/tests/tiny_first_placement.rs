@@ -210,7 +210,7 @@ fn misplaced(bytes: &[u8], case: &str) -> Option<String> {
 /// "board" placed at uniform scale `s` a kilometre out, then at full size.
 fn tiny_then_full(s: f64) -> Vec<u8> {
     let d = doc(Transform::uniform_scale(s).then(&full()));
-    export(&d, Target::Skp2026, ENV).unwrap().bytes
+    export(&d, Target::ByContent, ENV).unwrap().bytes
 }
 
 /// Every order and both kinds of file: the file as Hew writes it, with the
@@ -250,7 +250,7 @@ fn a_tiny_first_placement_leaves_the_full_size_one_in_place() {
 #[test]
 fn a_singular_first_placement_leaves_the_full_size_one_whole() {
     let d = doc(Transform::scale(Vec3::new(0.5, 0.5, 1e-13)).then(&full()));
-    let bytes = export(&d, Target::Skp2026, ENV).unwrap().bytes;
+    let bytes = export(&d, Target::ByContent, ENV).unwrap().bytes;
     let mut wrong = every_shape(&bytes, "flattened");
     for b in [bytes.clone(), foreign(&bytes)] {
         let (_, warnings) = full_size_bounds(&b);

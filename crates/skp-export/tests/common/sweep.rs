@@ -301,7 +301,7 @@ pub fn check_counting(
             m.images.len()
         }
     };
-    if matches!(target, Target::Stream(_))
+    if matches!(target, Target::Release(_))
         && let Err(e) = skpwright::verify(bytes)
     {
         problems.push(format!("{what}: stream grammar: {e:?}"));
@@ -329,7 +329,7 @@ pub fn differs(want: &Want, got: &Want) -> Vec<String> {
 /// Whether the target is a release whose display-settings block has no
 /// section-fill byte (release 17 and older; the fill is stored from 18 on).
 fn no_section_fill(target: Target) -> bool {
-    matches!(target, Target::Stream(r) if r.number() <= 17)
+    matches!(target, Target::Release(r) if r.number() <= 17)
 }
 
 /// One thing [`edit`] does to a document.

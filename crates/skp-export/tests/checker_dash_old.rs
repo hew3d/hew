@@ -56,7 +56,7 @@ fn doc_with(point: bool, line_dash: Option<GuideDash>) -> Document {
     d
 }
 fn read_back(doc: &Document) -> Document {
-    let out = skp_import::import(&export(doc, Target::Skp2026, env()).unwrap().bytes).unwrap();
+    let out = skp_import::import(&export(doc, Target::ByContent, env()).unwrap().bytes).unwrap();
     let mut back = Document::new();
     back.ingest(out.scene, out.textures_missing).unwrap();
     back
@@ -77,21 +77,24 @@ fn problems(doc: &Document, target: Target) -> Vec<String> {
 #[test]
 fn a_guide_point_is_not_a_dash_difference_for_2017_and_older() {
     let d = doc_with(true, None);
-    let p = problems(&d, Target::Stream(skpwright::Release::R2017));
+    let p = problems(&d, Target::Release(skpwright::Release::R2017));
     assert!(p.is_empty(), "{p:#?}");
 }
 
 #[test]
 fn a_guide_point_beside_a_dashed_line_is_not_a_dash_difference_for_2017() {
     let d = doc_with(true, Some(GuideDash::LONG_DASH));
-    let p = problems(&d, Target::Stream(skpwright::Release::R2017));
+    let p = problems(&d, Target::Release(skpwright::Release::R2017));
     assert!(p.is_empty(), "{p:#?}");
 }
 
 #[test]
 fn a_guide_point_is_clean_for_2018_and_later() {
     let d = doc_with(true, None);
-    for t in [Target::Stream(skpwright::Release::R2018), Target::Skp2026] {
+    for t in [
+        Target::Release(skpwright::Release::R2018),
+        Target::ByContent,
+    ] {
         let p = problems(&d, t);
         assert!(p.is_empty(), "{t:?}: {p:#?}");
     }

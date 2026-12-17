@@ -57,7 +57,10 @@ fn dimension_starts(doc: &Document) -> Vec<Point3> {
 
 #[test]
 fn a_dimension_in_a_moved_components_definition_stays_where_hew_shows_it() {
-    for target in [Target::Stream(skpwright::Release::R2017), Target::Skp2026] {
+    for target in [
+        Target::Release(skpwright::Release::R2017),
+        Target::ByContent,
+    ] {
         let mut d = Document::new();
         let a = cube(&mut d, 0.0, "A");
         let b = cube(&mut d, 4.0, "B");
@@ -93,9 +96,11 @@ fn a_dimension_in_a_moved_components_definition_stays_where_hew_shows_it() {
             ..Default::default()
         }];
         let bytes = match target {
-            Target::Stream(r) => skpwright::StreamDocument::from_model_with(&m, r, env())
-                .unwrap()
-                .write(),
+            Target::Release(r) if r.container() == skpwright::Container::Stream => {
+                skpwright::StreamDocument::from_model_with(&m, r, env())
+                    .unwrap()
+                    .write()
+            }
             _ => skpwright::Document::from_model_with(&m, env())
                 .unwrap()
                 .write()

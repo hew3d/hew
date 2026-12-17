@@ -42,7 +42,10 @@ fn env() -> WriteEnv {
     }
 }
 
-const BOTH: [Target; 2] = [Target::Stream(skpwright::Release::R2017), Target::Skp2026];
+const BOTH: [Target; 2] = [
+    Target::Release(skpwright::Release::R2017),
+    Target::ByContent,
+];
 
 /// `doc` saved as a fresh `.skp` for `target`, then `edit` made to the
 /// file's model and written again with Hew's dictionaries kept, as a
@@ -52,9 +55,11 @@ fn hew_file_edited(doc: &Document, target: Target, edit: impl Fn(&mut Model)) ->
     let mut model = Model::parse(&bytes).unwrap();
     edit(&mut model);
     match target {
-        Target::Stream(r) => skpwright::StreamDocument::from_model_with(&model, r, env())
-            .unwrap()
-            .write(),
+        Target::Release(r) if r.container() == skpwright::Container::Stream => {
+            skpwright::StreamDocument::from_model_with(&model, r, env())
+                .unwrap()
+                .write()
+        }
         _ => skpwright::Document::from_model_with(&model, env())
             .unwrap()
             .write()
