@@ -1327,21 +1327,30 @@ impl<'d> Author<'d> {
             return;
         }
         match node {
-            NodeId::Object(id) => {
-                if let Some(p) = self.object_group(id, frame) {
-                    run.placed.push(p);
-                }
-            }
+            NodeId::Object(id) => self.place_object(run, id, frame),
             NodeId::Group(id) => {
                 if let Some(p) = self.merge_group(id, frame) {
                     run.placed.push(p);
                 }
             }
-            NodeId::Instance(id) => {
-                if let Some(p) = self.instance(id) {
-                    run.placed.push(p);
-                }
-            }
+            NodeId::Instance(id) => self.place_instance(run, id),
+        }
+    }
+
+    // The two leaves of the walk are kept out of `place_node`, which
+    // recurses once per group level: their placements would each take a
+    // slot in every level's frame.
+    #[inline(never)]
+    fn place_object(&mut self, run: &mut RunBuf, id: ObjectId, frame: Frame) {
+        if let Some(p) = self.object_group(id, frame) {
+            run.placed.push(p);
+        }
+    }
+
+    #[inline(never)]
+    fn place_instance(&mut self, run: &mut RunBuf, id: InstanceId) {
+        if let Some(p) = self.instance(id) {
+            run.placed.push(p);
         }
     }
 
@@ -1498,6 +1507,7 @@ impl<'d> Author<'d> {
 
     /// One Object as a group of its own (identity placement), its faces
     /// and edges the group definition's geometry.
+    #[inline(never)]
     fn object_group(&mut self, id: ObjectId, frame: Frame) -> Option<PlacedInstance> {
         let obj = self.doc.object(id)?;
         if obj.faces().is_empty() {
@@ -1529,11 +1539,30 @@ impl<'d> Author<'d> {
     }
 
     /// A merge group: a SketchUp group placing its members.
+    ///
+    /// The walk recurses once per nesting level, so what stays in this
+    /// frame is only what the recursion needs; the rest lives in
+    /// `#[inline(never)]` helpers. A group nested a thousand deep must
+    /// still fit the stack of a test thread or a Windows main thread.
     fn merge_group(&mut self, id: GroupId, frame: Frame) -> Option<PlacedInstance> {
         let members = self.doc.group_members(id)?;
+        let map = self.group_definition(id);
+        // On the heap: the buffer is large, and one lives in every level of
+        // the recursion.
+        let mut run = Box::new(RunBuf::default());
+        for m in members {
+            self.place_node(&mut run, m, frame);
+        }
+        Some(self.finish_group(id, map, run))
+    }
+
+    /// The definition a merge group is written into: its own, when the
+    /// file already has the group, else a new one.
+    #[inline(never)]
+    fn group_definition(&mut self, id: GroupId) -> u32 {
         let name = self.doc.group_name(id).map(str::to_string);
         // A group the file already has is rewritten in its own definition.
-        let map = match self
+        match self
             .reuse
             .is_some()
             .then(|| self.group_in_place(id))
@@ -1544,11 +1573,13 @@ impl<'d> Author<'d> {
                 let def_name = self.group_def_name(name.as_deref());
                 self.definition(def_name, DefinitionKind::Group)
             }
-        };
-        let mut run = RunBuf::default();
-        for m in members {
-            self.place_node(&mut run, m, frame);
         }
+    }
+
+    /// Everything a merge group writes after its members are placed.
+    #[inline(never)]
+    fn finish_group(&mut self, id: GroupId, map: u32, mut run: Box<RunBuf>) -> PlacedInstance {
+        let name = self.doc.group_name(id).map(str::to_string);
         // The group's own drawing, as loose edges of its list.
         let sketches = self.group_sketches.of_group(id).to_vec();
         if !sketches.is_empty() {
@@ -1557,22 +1588,23 @@ impl<'d> Author<'d> {
         for sk in sketches {
             self.sketch_into(&mut run, sk);
         }
-        self.push_run(run, Some(map));
+        self.push_run(*run, Some(map));
         // A group has no paint in Hew: the file's paint on the group it
         // was read from stays on it only while every member that falls
         // through to it shows that paint (`group_paint_kept`).
         let paint = self.group_paint_kept(id);
-        Some(self.placement(
+        self.placement(
             NodeId::Group(id),
             map,
             transform13(&Transform::IDENTITY),
             true,
             paint,
             name.as_deref(),
-        ))
+        )
     }
 
     /// A component instance: a placement of its (written-once) definition.
+    #[inline(never)]
     fn instance(&mut self, id: InstanceId) -> Option<PlacedInstance> {
         let def = self.doc.instance_def(id)?;
         let pose = self.doc.instance_pose(id)?;

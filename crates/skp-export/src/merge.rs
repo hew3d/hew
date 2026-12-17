@@ -2006,6 +2006,7 @@ impl<'d> Author<'d> {
     /// Put an unchanged node back as the file has it; `true` when done.
     /// Only at the world level, where the file's world poses apply: inside
     /// a definition being rewritten, nodes are rewritten too.
+    #[inline(never)]
     pub(crate) fn reuse_node(&mut self, run: &mut RunBuf, node: NodeId, frame: Frame) -> bool {
         if !matches!(frame, Frame::World) {
             return false;
@@ -2101,6 +2102,7 @@ impl<'d> Author<'d> {
     /// layer and visibility into the list being written — a group or
     /// definition rewritten around it, or a root image grouped since.
     /// `true` when done.
+    #[inline(never)]
     pub(crate) fn image_into(&mut self, run: &mut RunBuf, node: NodeId) -> bool {
         let NodeId::Instance(i) = node else {
             return false;

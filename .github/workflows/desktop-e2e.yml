@@ -104,7 +104,13 @@ jobs:
 
       # wasm-pack build first: e2e:build's `tauri build` runs the app's vite
       # build, which imports the WASM pkg.
+      #
+      # A preview build (HEW_PREVIEW=1), kernel and shell alike: the busy
+      # spec drives a plugin, and plugins are a Preview feature. The specs
+      # that do not turn the feature on see no difference.
       - name: Build WASM kernel
+        env:
+          HEW_PREVIEW: "1"
         run: |
           wasm-pack build crates/wasm-api --target web --no-opt --out-dir ../../app/src/wasm/pkg
           wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer
