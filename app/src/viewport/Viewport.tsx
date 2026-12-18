@@ -7164,62 +7164,11 @@ export default function Viewport({
       const box = visibleModelBox()
       if (box.isEmpty()) return
 
-      const center = new THREE.Vector3()
-      box.getCenter(center)
-      const size = new THREE.Vector3()
-      box.getSize(size)
-
-      // Fit the bounding sphere to the vertical FOV with a 1.2× margin.
-      // `perspectiveFramingDistance` uses the rig's (persisted-across-toggle)
-      // perspective fov regardless of the ACTIVE projection — both
-      // projections place the camera at the same distance from the target;
-      // only parallel projection additionally needs its frustum sized
-      // (design §1, "Framing"), since ortho's apparent size doesn't track
-      // distance at all.
-      const halfDiag = box.getBoundingSphere(new THREE.Sphere()).radius
-      const distance = rig.perspectiveFramingDistance(halfDiag, 1.2)
-
-      // Re-derive the view limits from THIS fit distance (delta-review
-      // Finding 1) — the scene bounding box just measured is the one piece
-      // of ground truth that is never stale, unlike `minDistance`/
-      // `maxDistance`/`near`/`far`, which a rescale scales but an UNDO of
-      // that rescale never restores (camera/view state is intentionally
-      // outside undo — see `applyRescaleToView`'s doc comment). Left at
-      // their old scaled values, they can permanently floor how far Zoom
-      // Extents can dolly back in, compounding across repeated rescales.
-      // Assigning fresh limits here — proportional to the SAME fit distance
-      // the re-pose below uses — makes Zoom Extents the universal recovery
-      // action at any model scale, and must happen BEFORE `controls.update()`
-      // clamps the eye→target distance, exactly like `applyRescaleToView`.
-      //
-      // Routed through the shared `syncWorldLengthViewState` (delta-review
-      // Finding 1) rather than assigning `limits` directly: the fresh
-      // `far` this resync computes must carry the grid footprint and axes
-      // half-length along with it in the same lockstep, or a big enough
-      // fit distance pushes `far` past the fixed axes/grid extent and their
-      // ends become visible mid-scene. The ratio is `far`'s own before/after
-      // — `scaleViewLimits` applied to the CURRENT (possibly already
-      // rescaled) limits at that ratio reproduces the exact same absolute
-      // `limits` `zoomExtentsViewLimits` derives from ground truth, because
-      // every path that has touched these limits already scaled all four
-      // fields by one consistent factor from `MOUNT_LIMITS` — so recovering
-      // via a ratio is exactly as self-healing here as the absolute
-      // recompute it replaces, while also being the form the grid/axes need.
-      const limits = zoomExtentsViewLimits(distance)
-      const ratio = limits.far / worldLimits.far
-      syncWorldLengthViewState(ratio)
-
-      // Keep the current view direction; re-target at box center.
-      const dir = new THREE.Vector3()
-      dir.subVectors(camera.position, controls.target).normalize()
-      controls.target.copy(center)
-      camera.position.copy(center).addScaledVector(dir, distance)
-      if (rig.projection === 'parallel') {
-        rig.frameOrthoToRadius(halfDiag, 1.2, el.clientWidth / el.clientHeight)
-      }
-      camera.updateProjectionMatrix()
-      controls.update()
-      scheduleRender()
+      // Frame the same visible bounds using the dock-aware fit.
+      zoomToWorldBounds(
+        [box.min.x, box.min.y, box.min.z],
+        [box.max.x, box.max.y, box.max.z],
+      )
     }
 
     /** See `ViewportApi.zoomToWorldBounds`'s doc comment — the same framing
@@ -7250,8 +7199,8 @@ export default function Viewport({
         left *= (w * 0.8) / covered
         right *= (w * 0.8) / covered
       }
-      const widthFit = left + right > 0 ? Math.max(1, h / (w - left - right)) : 1
-      const distance = rig.perspectiveFramingDistance(halfDiag, 1.2) * widthFit
+      const availableAspect = (w - left - right) / h
+      const distance = rig.perspectiveFramingDistance(halfDiag, 1.2, availableAspect)
 
       const limits = zoomExtentsViewLimits(distance)
       const ratio = limits.far / worldLimits.far
@@ -7259,6 +7208,9 @@ export default function Viewport({
 
       const dir = new THREE.Vector3()
       dir.subVectors(camera.position, controls.target).normalize()
+      if (rig.projection === 'parallel') {
+        rig.frameOrthoToRadius(halfDiag, 1.2, w / h, availableAspect)
+      }
       // Center the set in the uncovered part: move the target by half the
       // difference between the covered widths (world units at the set's
       // depth), so the set shows that far off the canvas center.
@@ -7270,15 +7222,12 @@ export default function Viewport({
         rightDir.normalize()
         const halfH =
           rig.projection === 'parallel'
-            ? halfDiag * 1.2 * widthFit
+            ? rig.orthographic.top
             : distance * Math.tan(THREE.MathUtils.degToRad(rig.perspective.fov) / 2)
         target.addScaledVector(rightDir, shift * ((2 * halfH) / h))
       }
       controls.target.copy(target)
       camera.position.copy(target).addScaledVector(dir, distance)
-      if (rig.projection === 'parallel') {
-        rig.frameOrthoToRadius(halfDiag * widthFit, 1.2, el.clientWidth / el.clientHeight)
-      }
       camera.updateProjectionMatrix()
       controls.update()
       scheduleRender()
