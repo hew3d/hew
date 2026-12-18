@@ -28,7 +28,7 @@ export const PSEUDO_LOCALE = 'pseudo-LOCALE'
 
 /** Locales offered to users. Add a locale here only once its catalog is
  * complete (docs/LOCALIZATION.md "Adding a language"). */
-export const SHIPPED_LOCALES = ['en', 'de', 'ar'] as const
+export const SHIPPED_LOCALES = ['en', 'de', 'ar', 'ru'] as const
 
 /** Every locale with a catalog under `app/src/locales/`. */
 export const ALL_LOCALES = ['en', 'de', 'ar', 'ja', 'ru', PSEUDO_LOCALE] as const

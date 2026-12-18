@@ -15,6 +15,7 @@ files altogether says so under **Changed**.
 
 ### Added
 
+- Russian interface, translated by YakovBond. (7fe59f6c, 472e9397, [#189], @yakovbond)
 - Save PDF writes Polish, Czech, Turkish, Greek, Cyrillic, and Arabic text as itself, and the text can be selected and searched. Every character outside Western European used to print as `?`. A fraction such as ⅜ prints as one character. Text the bundled fonts do not cover, such as Japanese, Hebrew, Chinese, Korean, and Thai, and some symbols, is drawn as a picture that matches the preview and cannot be selected.
 - Save As and Export write a SketchUp file for the exact version you pick, 2021 through 2027 included. Those seven used to be one choice, "SketchUp 2021 and later".
 - API and `hew-cli`: `hew.doc.save` and `hew.doc.export` take the formats `skp2021` to `skp2027`, beside `skp2013` to `skp2020` and `skp3` to `skp8`. `hew.doc.export` returns `simplified` and `writer_notes`, as `hew.doc.save` does.
