@@ -1931,8 +1931,8 @@ msgid "Automatically download and install updates in the future"
 msgstr "Автоматически скачивать и устанавливать обновления в дальнейшем"
 
 #: src/io/docFormat.ts
-msgid "Avoid features older SketchUp versions cannot open"
-msgstr "Избегать возможностей, которые не открываются в старых версиях SketchUp"
+#~ msgid "Avoid features older SketchUp versions cannot open"
+#~ msgstr "Избегать возможностей, которые не открываются в старых версиях SketchUp"
 
 #: src/palette/registry.ts
 msgid "axes"
@@ -7617,16 +7617,16 @@ msgid "OK"
 msgstr "ОК"
 
 #: src/panels/SaveFormatDialog.tsx
-msgid "Older SketchUp version"
-msgstr "Более старая версия SketchUp"
+#~ msgid "Older SketchUp version"
+#~ msgstr "Более старая версия SketchUp"
 
 #: src/io/docFormat.ts
-msgid "Older SketchUp versions"
-msgstr "Более старые версии SketchUp"
+#~ msgid "Older SketchUp versions"
+#~ msgstr "Более старые версии SketchUp"
 
 #: src/io/docFormat.ts
-msgid "Older SketchUp versions (.skp)"
-msgstr "Более старые версии SketchUp (.skp)"
+#~ msgid "Older SketchUp versions (.skp)"
+#~ msgstr "Более старые версии SketchUp (.skp)"
 
 #: src/settings/FluentSettingsPage.tsx
 msgid "On"
@@ -7975,12 +7975,16 @@ msgid "Openings tangled together"
 msgstr "Проёмы переплетены"
 
 #: src/io/savePanel.ts
-msgid "opens in SketchUp {release} and later"
-msgstr "открывается в SketchUp {release} и новее"
+#~ msgid "opens in SketchUp {release} and later"
+#~ msgstr "открывается в SketchUp {release} и новее"
 
 #: src/io/docFormat.ts
-msgid "Opens in SketchUp {release} and later."
-msgstr "Открывается в SketchUp {release} и новее."
+#~ msgid "Opens in SketchUp {release} and later."
+#~ msgstr "Открывается в SketchUp {release} и новее."
+
+#: src/io/docFormat.ts
+msgid "Opens in the SketchUp version you pick and later."
+msgstr "Открывается в выбранной версии SketchUp и новее."
 
 #: src/shop/ScanSheet.tsx
 msgid "Or scan the QR with your camera app instead."
@@ -8951,8 +8955,8 @@ msgid "Rejoined as one solid."
 msgstr "Объединено в одно тело."
 
 #: src/io/savePanel.ts
-msgid "Release"
-msgstr "Отпустить"
+#~ msgid "Release"
+#~ msgstr "Отпустить"
 
 #: src/viewport/ViewDie.tsx
 msgid "Release blue plane  ↑"
@@ -10417,21 +10421,28 @@ msgstr "Эскизы не могут входить в группу или ко�
 
 #: src/io/docFormat.ts
 #: src/io/savePanel.ts
-msgid "SketchUp {release} (.skp)"
-msgstr "SketchUp {release} (.skp)"
+msgid "SketchUp (.skp)"
+msgstr "SketchUp (.skp)"
+
+#: src/io/docFormat.ts
+#: src/io/savePanel.ts
+#~ msgid "SketchUp {release} (.skp)"
+#~ msgstr "SketchUp {release} (.skp)"
 
 #: src/io/docFormat.ts
 msgid "SketchUp {release} model"
 msgstr "Модель SketchUp {release}"
 
 #: src/io/savePanel.ts
+#: src/panels/ExportDialog.tsx
+#: src/panels/SaveFormatDialog.tsx
 msgid "SketchUp {year}"
 msgstr "SketchUp {year}"
 
 #: src/io/docFormat.ts
 #: src/io/savePanel.ts
-msgid "SketchUp 2021 and later (.skp)"
-msgstr "SketchUp 2021 и новее (.skp)"
+#~ msgid "SketchUp 2021 and later (.skp)"
+#~ msgstr "SketchUp 2021 и новее (.skp)"
 
 #: src/health/healthCopy.ts
 msgid "SketchUp drew each of these as one shape with a wall inside it, and they arrived as separate pieces. Hew can close the pieces where they meet and remove the wall between them. Openings the shape was drawn with stay open."
@@ -10453,6 +10464,10 @@ msgstr "Модель SketchUp"
 #: src/log/reportImports.ts
 msgid "SketchUp model (.skp)"
 msgstr "Модель SketchUp (.skp)"
+
+#: src/panels/SaveFormatDialog.tsx
+msgid "SketchUp version"
+msgstr "Версия SketchUp"
 
 #: src/palette/curveEntries.ts
 msgid "skin"
@@ -11343,8 +11358,8 @@ msgid "The copies are already placed. Click to start again."
 msgstr "Копии уже размещены. Щёлкните, чтобы начать заново."
 
 #: src/io/docFormat.ts
-msgid "The current SketchUp file format."
-msgstr "Текущий формат файла SketchUp."
+#~ msgid "The current SketchUp file format."
+#~ msgstr "Текущий формат файла SketchUp."
 
 #: src/kernelErrors.ts
 msgid "The cut lines up exactly with an existing face or edge, so it wouldn't create two pieces. Move the cut slightly."
@@ -13086,6 +13101,12 @@ msgstr "Используется уменьшенная копия изобра�
 #: src/viewport/MeasurementBox.tsx
 msgid "Value"
 msgstr "Значение"
+
+#: src/io/savePanel.ts
+#: src/panels/ExportDialog.tsx
+#: src/panels/SaveFormatDialog.tsx
+msgid "Version"
+msgstr "Версия"
 
 #: src/palette/registry.ts
 msgid "vertex"
