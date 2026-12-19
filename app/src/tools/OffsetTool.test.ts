@@ -632,6 +632,13 @@ describe('OffsetTool — cancel and status hint', () => {
   it('guidance follows the stage', () => {
     const facePick = makeFacePick(3n, 4n)
     const scene = makeWasmScene({ facePick })
+    // A commit records one history step, so the retype window arms.
+    let gen = 1n
+    const baseEnd = scene.draft_end as (...args: unknown[]) => unknown
+    Object.assign(scene, {
+      history_generation: vi.fn(() => gen),
+      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); gen += 1n; return r }),
+    })
     const { tool } = makeTool(scene)
 
     expect(tool.statusHint()).toContain('Click a face')

@@ -595,13 +595,16 @@ describe('PolygonTool — instance editing context (component-edit-parity.md pha
 describe('PolygonTool — retype radius / side count after the rim click', () => {
   function makeRetypeScene(opts: Parameters<typeof makeWasmScene>[0] = {}) {
     const base = makeWasmScene(opts) as unknown as Record<string, unknown>
+    let skip = false
     let gen = 1n
     const baseEnd = base.draft_end as (...args: unknown[]) => unknown
     const scene = {
       ...base,
       history_generation: vi.fn(() => gen),
       // A draft that ends records one history step.
-      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); gen += 1n; return r }),
+      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); if (!skip) gen += 1n; return r }),
+      /** Test hook: the next drafts end without recording a step (an unchanged draft). */
+      __skipStep: () => { skip = true },
       scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
     }
@@ -612,6 +615,20 @@ describe('PolygonTool — retype radius / side count after the rim click', () =>
   const addCalls = (scene: WasmScene) => (scene.draft_add_segment as ReturnType<typeof vi.fn>).mock.calls
   const radiusSince = (scene: WasmScene, from: number, c: [number, number]) =>
     Math.max(...addCalls(scene).slice(from).map((k) => Math.hypot((k[1] as number) - c[0], (k[2] as number) - c[1])))
+
+  it('a duplicate draw records no step, so a typed radius after it undoes nothing', () => {
+    const scene = makeRetypeScene() as unknown as WasmScene & { __skipStep(): void }
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 1 }), RAY)
+    key(tool, 'Escape')
+    scene.__skipStep()
+    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 1 }), RAY)
+    expect(tool.capturesKey('3')).toBe(false)
+    typeIn(tool, '3')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
 
   it('a typed radius redraws the hexagon at that circumradius, same centre and rim direction', () => {
     const scene = makeRetypeScene()

@@ -793,6 +793,11 @@ describe('ArcTool — instance editing context (component-edit-parity.md phase A
 describe('ArcTool — status hint', () => {
   it('tracks the gesture stage: first endpoint → second endpoint → bulge → idle again', () => {
     const { scene } = makeWasmScene()
+    // A draft that ends records one history step, so the retype window arms.
+    let gen = 1n
+    const baseEnd = scene.draft_end as (...args: unknown[]) => unknown
+    ;(scene as unknown as Record<string, unknown>).history_generation = vi.fn(() => gen)
+    ;(scene as unknown as Record<string, unknown>).draft_end = vi.fn((...args: unknown[]) => { const r = baseEnd(...args); gen += 1n; return r })
     const { tool } = makeTool(scene)
 
     expect(tool.statusHint()).toContain('first endpoint')
@@ -815,13 +820,16 @@ describe('ArcTool — status hint', () => {
 describe('ArcTool — retype the bulge after the third click', () => {
   function makeRetypeScene(opts: Parameters<typeof makeWasmScene>[0] = {}) {
     const base = makeWasmScene(opts).scene as unknown as Record<string, unknown>
+    let skip = false
     let gen = 1n
     const baseEnd = base.draft_end as (...args: unknown[]) => unknown
     const scene = {
       ...base,
       history_generation: vi.fn(() => gen),
       // A draft that ends records one history step.
-      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); gen += 1n; return r }),
+      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); if (!skip) gen += 1n; return r }),
+      /** Test hook: the next drafts end without recording a step (an unchanged draft). */
+      __skipStep: () => { skip = true },
       scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
     }
@@ -835,6 +843,24 @@ describe('ArcTool — retype the bulge after the third click', () => {
     const ys = addCalls(scene).slice(from).flatMap((k) => [k[2] as number, k[5] as number])
     return sign > 0 ? Math.max(...ys) : Math.min(...ys)
   }
+
+  it('a duplicate draw records no step, so a typed bulge after it undoes nothing', () => {
+    const scene = makeRetypeScene() as unknown as WasmScene & { __skipStep(): void }
+    const { tool } = makeTool(scene)
+    const draw = () => {
+      tool.onPointerDown(makeSnap({ x: 0, y: 0 }), RAY)
+      tool.onPointerDown(makeSnap({ x: 2, y: 0 }), RAY)
+      tool.onPointerMove(makeSnap({ x: 1, y: 0.5 }), RAY)
+      tool.onPointerDown(makeSnap({ x: 1, y: 0.5 }), RAY)
+    }
+    draw()
+    key(tool, 'Escape')
+    scene.__skipStep()
+    draw()
+    expect(tool.capturesKey('1')).toBe(false)
+    typeIn(tool, '1')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
 
   it('typing a bulge after the commit redraws the arc at that sagitta on the same side', () => {
     const scene = makeRetypeScene()

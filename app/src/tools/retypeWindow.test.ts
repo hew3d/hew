@@ -29,6 +29,52 @@ describe('RetypeWindow', () => {
     expect(w.isOpen).toBe(false)
   })
 
+  it('armFrom with a zero generation delta leaves the window closed (nothing was recorded)', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    const before = scene.history_generation()
+    w.armFrom({ size: 1 }, before)
+    expect(w.isOpen).toBe(false)
+    expect(w.status()).toBe('none')
+    expect(w.apply(() => true, () => true, (s) => s)).toBe('closed')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
+
+  it('armFrom with a zero delta also closes a window that was open', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.arm({ size: 1 })
+    w.armFrom({ size: 2 }, scene.history_generation())
+    expect(w.isOpen).toBe(false)
+  })
+
+  it('armFrom after a recorded step opens it', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    const before = scene.history_generation()
+    scene.record()
+    w.armFrom({ size: 1 }, before)
+    expect(w.isOpen).toBe(true)
+  })
+
+  it('a window armed on a recorded step goes stale when the undo depth moves without a generation change', () => {
+    let gen = 1n
+    let depth = 3
+    const scene = {
+      history_generation: vi.fn(() => gen),
+      undo_depth: vi.fn(() => depth),
+      scene_undo: vi.fn(() => { gen += 1n; depth -= 1; return { free: vi.fn() } }),
+      scene_redo: vi.fn(() => { gen += 1n; depth += 1; return { free: vi.fn() } }),
+    }
+    const w = new RetypeWindow<Spec>(scene)
+    const before = scene.history_generation()
+    gen += 1n; depth += 1
+    w.armFrom({ size: 1 }, before)
+    depth -= 1 // the stack no longer ends in the armed step
+    expect(w.apply(() => true, () => true, (s) => s)).toBe('stale')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
+
   it('apply on a closed window does nothing', () => {
     const scene = makeScene()
     const w = new RetypeWindow<Spec>(scene)

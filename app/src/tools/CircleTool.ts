@@ -1304,8 +1304,9 @@ export class CircleTool implements Tool {
       this._lastPlaneCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
+      const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitPlaneCircle(plane, target, center, rim))) {
-        this.retype.arm({ mode: 'plane', plane, target, center, rim, detached: this.sep.on })
+        this.retype.armRecorded({ mode: 'plane', plane, target, center, rim, detached: this.sep.on }, before)
       }
     } else if (this.faceStage.kind === 'anchored') {
       const { object, face, normal, center } = this.faceStage
@@ -1335,8 +1336,9 @@ export class CircleTool implements Tool {
       this._lastFaceCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
+      const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitFaceCircle(object, face, center, rim, normal))) {
-        this.retype.arm({ mode: 'face', object, face, normal, center, rim, detached: this._faceDetached(object) })
+        this.retype.armRecorded({ mode: 'face', object, face, normal, center, rim, detached: this._faceDetached(object) }, before)
       }
     }
   }
@@ -1423,13 +1425,14 @@ export class CircleTool implements Tool {
       // A free pick commits the DISPLAYED radius, exactly as if typed.
       if (this._commitDisplayed(pickSnap, center, cursor)) return
 
+      const before = this.retype.mark()
       const committed = this.retype.ownWrite(() => this._commitPlaneCircle(plane, target, center, cursor))
       this.planeStage = { kind: 'idle' }
       this.typed = ''
       this._lastPlaneCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
-      if (committed) this.retype.arm({ mode: 'plane', plane, target, center, rim: cursor, detached: this.sep.on })
+      if (committed) this.retype.armRecorded({ mode: 'plane', plane, target, center, rim: cursor, detached: this.sep.on }, before)
     }
   }
 
@@ -1529,8 +1532,9 @@ export class CircleTool implements Tool {
       this._clearPreview()
       this.onMeasurementCb('')
 
+      const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitFaceVerts(object, face, verts, center))) {
-        this.retype.arm({ mode: 'face', object, face, normal, center, rim: cursorOnPlane, detached: this._faceDetached(object) })
+        this.retype.armRecorded({ mode: 'face', object, face, normal, center, rim: cursorOnPlane, detached: this._faceDetached(object) }, before)
       }
     }
   }

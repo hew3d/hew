@@ -47,14 +47,16 @@ const WORLD_FRAME_FLAT = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
  *  overrides it to prove `axisDir` reads the CURRENT frame, not a literal
  *  world constant (mirrors MoveTool.test.ts / RotateTool.test.ts). */
 function makeWasmScene(faceNormal?: [number, number, number], frame: number[] = WORLD_FRAME_FLAT): WasmScene {
+  let gen = 7n
   return {
     face_normal: vi.fn((..._args: unknown[]) => {
       if (faceNormal === undefined) throw new Error('not a live world-object face')
       return new Float64Array(faceNormal)
     }),
-    history_generation: vi.fn(() => 7n),
+    history_generation: vi.fn(() => gen),
     scene_undo: vi.fn(() => ({ free() { /* no-op */ } })),
-    add_guide_line: vi.fn(() => 1n),
+    // A guide is one recorded history step.
+    add_guide_line: vi.fn(() => { gen += 1n; return 1n }),
     axes: vi.fn(() => new Float64Array(frame)),
   } as unknown as WasmScene
 }

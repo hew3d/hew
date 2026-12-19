@@ -570,6 +570,13 @@ describe('PushPullTool — status hint', () => {
   it('switches from pick guidance to extrude guidance and back across a commit', () => {
     const facePick = makeFacePick(3n, 4n)
     const scene = makeWasmScene({ facePick })
+    // A commit records one history step, so the retype window arms.
+    let gen = 1n
+    const basePush = scene.push_pull as (...args: unknown[]) => unknown
+    Object.assign(scene, {
+      history_generation: vi.fn(() => gen),
+      push_pull: vi.fn((...args: unknown[]) => { const r = basePush(...args); gen += 1n; return r }),
+    })
     const { tool } = makeTool(scene)
 
     expect(tool.statusHint()).toContain('Click a face')

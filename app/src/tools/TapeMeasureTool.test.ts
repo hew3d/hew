@@ -46,6 +46,7 @@ function makeSnap(overrides: Partial<Snap> = {}): Snap {
 }
 
 function makeWasmScene() {
+  let gen = 7n
   const guideLines: number[][] = []
   const guidePoints: number[][] = []
   const scene = {
@@ -57,13 +58,15 @@ function makeWasmScene() {
     // an edge from just the committed guide's direction.
     edge_endpoints_in_instance: vi.fn((_i: bigint, _o: bigint, _e: bigint) => new Float64Array([0, 0, 0, 0, 2, 0])),
     sketch_edge_endpoints_in_instance: vi.fn((_i: bigint, _s: bigint, _e: bigint) => new Float64Array([0, 0, 0, 0, 0, 2])),
-    history_generation: vi.fn(() => 7n),
+    history_generation: vi.fn(() => gen),
     scene_undo: vi.fn(() => ({ free() { /* no-op */ } })),
     add_guide_line: vi.fn((ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) => {
       guideLines.push([ox, oy, oz, dx, dy, dz])
+      gen += 1n // a guide is one recorded history step
     }),
     add_guide_point: vi.fn((x: number, y: number, z: number) => {
       guidePoints.push([x, y, z])
+      gen += 1n
     }),
     // No committed sketches under the cursor in these fixtures (plane-lock /
     // sketch-hover-adopt is covered separately in TapeMeasureTool.plane.test.ts).

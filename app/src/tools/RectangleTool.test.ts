@@ -294,6 +294,7 @@ describe('RectangleTool — retype dimensions after the second click', () => {
    *  than the tool needs — one bump per commit is what matters. */
   function makeRetypeScene(opts: Parameters<typeof makeWasmScene>[0] = {}) {
     const base = makeWasmScene(opts) as unknown as Record<string, unknown>
+    let skip = false
     let gen = 1n
     let addCalls = 0
     let failAddAt = -1
@@ -311,7 +312,9 @@ describe('RectangleTool — retype dimensions after the second click', () => {
       __failAddAt: (n: number) => { failAddAt = n },
       // A draft that ends records ONE step; a refused draft is cancelled
       // (draft_cancel) and records nothing.
-      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); gen += 1n; return r }),
+      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); if (!skip) gen += 1n; return r }),
+      /** Test hook: the next drafts end without recording a step (an unchanged draft). */
+      __skipStep: () => { skip = true },
       scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       /** Test hook: an unrelated recorded action. */
@@ -339,6 +342,21 @@ describe('RectangleTool — retype dimensions after the second click', () => {
     tool.onPointerDown(makeSnap({ x: a[0], y: a[1], z: 0 }), rayThrough(a[0], a[1]))
     tool.onPointerDown(makeSnap({ x: b[0], y: b[1], z: 0 }), rayThrough(b[0], b[1]))
   }
+
+  it('a duplicate draw records no step, so typed dimensions after it leave the previous step alone', () => {
+    const scene = makeRetypeScene() as unknown as WasmScene & { __skipStep(): void }
+    const { tool } = makeTool(scene)
+    drawGround(tool, [0, 0], [1, 1])
+    key(tool, 'Escape')
+    drawGround(tool, [3, 0], [4, 1])
+    key(tool, 'Escape')
+    scene.__skipStep()
+    drawGround(tool, [0, 0], [1, 1]) // identical: the kernel records nothing
+    expect(tool.hasArmedGesture()).toBe(false)
+    expect(tool.capturesKey('3')).toBe(false)
+    typeDims(tool, '3,2')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
 
   it('is closed before any rectangle exists — digits are not captured', () => {
     const { tool } = makeTool(makeRetypeScene())

@@ -357,13 +357,16 @@ describe('CircleTool — instance editing context (component-edit-parity.md phas
 describe('CircleTool — retype the radius after the rim click', () => {
   function makeRetypeScene(opts: Parameters<typeof makeWasmScene>[0] = {}) {
     const base = makeWasmScene(opts) as unknown as Record<string, unknown>
+    let skip = false
     let gen = 1n
     const baseEnd = base.draft_end as (...args: unknown[]) => unknown
     const scene = {
       ...base,
       history_generation: vi.fn(() => gen),
       // A draft that ends records one history step.
-      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); gen += 1n; return r }),
+      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); if (!skip) gen += 1n; return r }),
+      /** Test hook: the next drafts end without recording a step (an unchanged draft). */
+      __skipStep: () => { skip = true },
       scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       __bump: () => { gen += 1n },
@@ -379,6 +382,20 @@ describe('CircleTool — retype the radius after the rim click', () => {
     const calls = addCalls(scene).slice(from)
     return Math.max(...calls.map((c) => Math.hypot((c[1] as number) - center[0], (c[2] as number) - center[1])))
   }
+
+  it('a duplicate draw records no step, so a typed radius after it undoes nothing', () => {
+    const scene = makeRetypeScene() as unknown as WasmScene & { __skipStep(): void }
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 1 }), RAY)
+    key(tool, 'Escape')
+    scene.__skipStep()
+    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 2, y: 1 }), RAY)
+    expect(tool.capturesKey('3')).toBe(false)
+    typeLen(tool, '3')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
 
   it('two clicks then a typed radius: one undo, then the circle redrawn at that radius around the same centre, keeping its direction', () => {
     const scene = makeRetypeScene()
@@ -858,7 +875,13 @@ describe('CircleTool — a radius that cannot be read is refused, never rewritte
 describe('CircleTool — layout keys are not captured', () => {
   it('leaves non-Latin letters and layout symbols to the shortcuts after a commit', () => {
     const scene = makeWasmScene()
-    const history = Object.assign(scene as unknown as Record<string, unknown>, { history_generation: vi.fn(() => 1n) })
+    // A draft that ends records one history step, so the retype window arms.
+    let gen = 1n
+    const baseEnd = scene.draft_end as (...args: unknown[]) => unknown
+    const history = Object.assign(scene as unknown as Record<string, unknown>, {
+      history_generation: vi.fn(() => gen),
+      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); gen += 1n; return r }),
+    })
     const { tool } = makeTool(history as unknown as WasmScene)
     tool.onPointerDown(makeSnap({ x: 0, y: 0, z: 0 }), RAY)
     tool.onPointerDown(makeSnap({ x: 2, y: 0, z: 0 }), RAY)

@@ -68,7 +68,7 @@ import { ReferenceLines, drawingFrame, resolveDrawCursor, resolveIdleReference, 
 import { ineligibleFacePlane, FacePickCache, defaultFaceEligible, worldFaceNormal, worldFacePlane, snapOnObjectBoundary, type FaceEligible, type FaceThroughPick, cursorOnFrozenPlane, firstPointOnFace } from './faceDraw'
 import { pickRenderMode } from './pickPolicy'
 import { displayedLength, isFreePick } from './displayedValue'
-import { RetypeWindow, idleRetypeCapturesKey } from './retypeWindow'
+import { RetypeWindow, idleRetypeCapturesKey, type RetypeMark } from './retypeWindow'
 import { PlanePin } from './planePin'
 
 /** Smallest side, in metres, a ground rectangle may commit with. See the
@@ -1345,8 +1345,9 @@ export class RectangleTool implements Tool {
       this._lastPlaneCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
+      const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitPlaneRectangle(target, corners, plane))) {
-        this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on })
+        this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on }, before)
       }
     } else if (this.faceStage.kind === 'anchored') {
       const { object, face, normal, anchor } = this.faceStage
@@ -1361,16 +1362,18 @@ export class RectangleTool implements Tool {
       this._lastFaceCursor = null
       this._clearPreview()
       this.onMeasurementCb('')
+      const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitFaceCorners(object, face, corners))) {
-        this._armRetype({ mode: 'face', object, face, normal, anchor, far: corners[2], detached: this._faceDetached(object) })
+        this._armRetype({ mode: 'face', object, face, normal, anchor, far: corners[2], detached: this._faceDetached(object) }, before)
       }
     }
   }
 
-  /** Open the retype window on a rectangle that just committed successfully. */
-  private _armRetype(spec: RetypeSpec): void {
+  /** Open the retype window on a rectangle that just committed successfully
+   *  (only if the commit recorded a history step: see `RetypeWindow.armRecorded`). */
+  private _armRetype(spec: RetypeSpec, before: RetypeMark): void {
     this.retypeTyped = ''
-    this.retype.arm(spec)
+    this.retype.armRecorded(spec, before)
   }
 
   /**
@@ -1508,8 +1511,9 @@ export class RectangleTool implements Tool {
         this._clearPreview()
         this.onMeasurementCb('')
         const corners = rectangleCorners([anchor[0], anchor[1]], [cursor[0], cursor[1]])
+        const before = this.retype.mark()
         if (this.retype.ownWrite(() => this._commitPlaneRectangle(target, corners, plane))) {
-          this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on })
+          this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on }, before)
         }
       } else {
         const corners = faceRectangleCorners(anchor, cursor, plane.normal)
@@ -1520,8 +1524,9 @@ export class RectangleTool implements Tool {
         this._lastPlaneCursor = null
         this._clearPreview()
         this.onMeasurementCb('')
+        const before = this.retype.mark()
         if (this.retype.ownWrite(() => this._commitPlaneRectangle(target, corners, plane))) {
-          this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on })
+          this._armRetype({ mode: 'plane', plane, target, anchor, far: corners[2], detached: this.sep.on }, before)
         }
       }
     }
@@ -1607,8 +1612,9 @@ export class RectangleTool implements Tool {
       this._clearPreview()
       this.onMeasurementCb('')
 
+      const before = this.retype.mark()
       if (this.retype.ownWrite(() => this._commitFaceCorners(object, face, corners))) {
-        this._armRetype({ mode: 'face', object, face, normal, anchor, far: corners[2], detached: this._faceDetached(object) })
+        this._armRetype({ mode: 'face', object, face, normal, anchor, far: corners[2], detached: this._faceDetached(object) }, before)
       }
     }
   }

@@ -1430,6 +1430,7 @@ export class ArcTool implements Tool {
       this.onMeasurementCb(flatBulgeHint())
       return
     }
+    const before = this.retype.mark()
     const committed = this.retype.ownWrite(() => this._commitPlaneChain(target, chain, plane))
     this.planeStage = { kind: 'idle' }
     this.typed = ''
@@ -1438,7 +1439,7 @@ export class ArcTool implements Tool {
     this._clearPreview()
     this.onMeasurementCb('')
     if (committed) {
-      this.retype.arm({ mode: 'plane', plane, target, a, b, s: sign * distance, completion: this.completion, detached: this.sep.on })
+      this.retype.armRecorded({ mode: 'plane', plane, target, a, b, s: sign * distance, completion: this.completion, detached: this.sep.on }, before)
     }
   }
 
@@ -1480,8 +1481,9 @@ export class ArcTool implements Tool {
     this._lastSagittaSign = null
     this._clearPreview()
     this.onMeasurementCb('')
+    const before = this.retype.mark()
     if (this.retype.ownWrite(() => this._commitFace(object, face, normal, verts, sign * distance))) {
-      this.retype.arm({ mode: 'face', object, face, normal, a, b, s: sign * distance, completion: this.completion, detached: this._faceDetached(object) })
+      this.retype.armRecorded({ mode: 'face', object, face, normal, a, b, s: sign * distance, completion: this.completion, detached: this._faceDetached(object) }, before)
     }
   }
 
@@ -1735,6 +1737,7 @@ export class ArcTool implements Tool {
       }
     }
 
+    const before = this.retype.mark()
     const committed = this.retype.ownWrite(() => this._commitPlaneChain(target, chain, plane))
     this.planeStage = { kind: 'idle' }
     this.typed = ''
@@ -1742,7 +1745,7 @@ export class ArcTool implements Tool {
     this._lastSagittaSign = null
     this._clearPreview()
     this.onMeasurementCb('')
-    if (committed) this.retype.arm({ mode: 'plane', plane, target, a, b, s, completion: this.completion, detached: this.sep.on })
+    if (committed) this.retype.armRecorded({ mode: 'plane', plane, target, a, b, s, completion: this.completion, detached: this.sep.on }, before)
   }
 
   /** Place chord endpoint B (plane mode) — shared by the pointer-click and
@@ -2097,8 +2100,9 @@ export class ArcTool implements Tool {
     this._lastSagittaSign = null
     this._clearPreview()
     this.onMeasurementCb('')
+    const before = this.retype.mark()
     if (this.retype.ownWrite(() => this._commitFace(object, face, normal, verts, s))) {
-      this.retype.arm({ mode: 'face', object, face, normal, a, b, s, completion: this.completion, detached: this._faceDetached(object) })
+      this.retype.armRecorded({ mode: 'face', object, face, normal, a, b, s, completion: this.completion, detached: this._faceDetached(object) }, before)
     }
   }
 

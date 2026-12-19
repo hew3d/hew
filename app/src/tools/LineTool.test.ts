@@ -489,13 +489,16 @@ describe('LineTool — the second point of a face chain decides the face', () =>
 describe('LineTool — retype the segment just placed', () => {
   function makeRetypeScene(opts: Parameters<typeof makeWasmScene>[0] = {}) {
     const base = makeWasmScene(opts) as unknown as Record<string, unknown>
+    let skip = false
     let gen = 1n
     const baseEnd = base.draft_end as (d: bigint) => string
     // The history generation moves when a draft ends (one undo step per commit).
     const scene = {
       ...base,
       history_generation: vi.fn(() => gen),
-      draft_end: vi.fn((d: bigint) => { const r = baseEnd(d); gen += 1n; return r }),
+      draft_end: vi.fn((d: bigint) => { const r = baseEnd(d); if (!skip) gen += 1n; return r }),
+      /** Test hook: the next drafts end without recording a step (an unchanged draft). */
+      __skipStep: () => { skip = true },
       scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
     }
@@ -511,6 +514,20 @@ describe('LineTool — retype the segment just placed', () => {
     tool.onPointerScreenMove(px, py)
     tool.onPointerDown(makeSnap({ x, y, z: 0 }), rayThrough(x, y))
   }
+
+  it('a duplicate segment records no step, so a typed length after it undoes nothing', () => {
+    const scene = makeRetypeScene() as unknown as WasmScene & { __skipStep(): void }
+    const { tool } = makeTool(scene)
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100)
+    key(tool, 'Escape')
+    scene.__skipStep()
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100)
+    expect(tool.statusHint()).not.toContain('resize the segment')
+    typeIn(tool, '3')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
 
   it('typing right after the second click resizes THAT segment (one undo, same direction) and the chain continues from the new end', () => {
     const scene = makeRetypeScene()

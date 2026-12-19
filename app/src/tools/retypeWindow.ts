@@ -55,6 +55,12 @@ export interface RetypeScene {
   undo_depth?(): number
 }
 
+/** A position in the undo history, see `RetypeWindow.mark`. */
+export interface RetypeMark {
+  gen: bigint
+  depth: number | null
+}
+
 export type RetypeOutcome = 'ok' | 'stale' | 'failed' | 'closed'
 
 /** `open`: a commit can be retyped. `ended`: the window is over but the tool
@@ -140,7 +146,7 @@ export class EndedEntry {
 }
 
 export class RetypeWindow<Spec> {
-  private hot: { spec: Spec; historyGen: string; entries: number } | null = null
+  private hot: { spec: Spec; historyGen: string; entries: number; depth: number | null } | null = null
   /** The ended state and buffer; `hot` is non-null exactly while it is open. */
   private readonly entry: EndedEntry
   /** Depth of `ownWrite` calls in progress. */
@@ -157,7 +163,7 @@ export class RetypeWindow<Spec> {
   /** Open, and the generation moved since it was stamped. False while the
    *  tool's own write runs (`ownWrite`). */
   isStale(): boolean {
-    return this.hot !== null && this.writing === 0 && this.gen() !== this.hot.historyGen
+    return this.hot !== null && this.writing === 0 && this.moved(this.hot)
   }
 
   /** Open and stale -> ended. True if it changed. */
@@ -220,17 +226,51 @@ export class RetypeWindow<Spec> {
    *  `entries` is how many history steps that commit recorded (a Move or
    *  Rotate copy of mixed sketch + object sources records more than one) —
    *  how many undos retract it. Prefer `armFrom` when the generation before
-   *  the commit is at hand. */
+   *  the commit is at hand: it never arms a commit that recorded nothing. */
   arm(spec: Spec, entries = 1): void {
-    this.hot = { spec, historyGen: this.gen(), entries: Math.max(1, entries) }
+    this.hot = { spec, historyGen: this.gen(), entries: Math.max(1, entries), depth: this.depth() }
     this.entry.arm()
+  }
+
+  /** The history position just before a commit: what a draw tool hands to
+   *  `armRecorded` afterwards. */
+  mark(): RetypeMark {
+    return { gen: this.genN(), depth: this.depth() }
   }
 
   /** `arm` with the entry count measured as the generation delta since
    *  `genBefore` (read just before the commit) — every recorded action moves
-   *  the generation by one, so the delta IS the step count. */
+   *  the generation by one, so the delta IS the step count. A delta of zero
+   *  means the commit recorded no history step (a draft that changed nothing,
+   *  such as a shape drawn over identical geometry): there is nothing a
+   *  retype could undo, so the window is closed rather than armed. Arming it
+   *  would make `apply` undo whatever step came before. */
   armFrom(spec: Spec, genBefore: bigint): void {
-    this.arm(spec, Number(this.genN() - genBefore))
+    const entries = Number(this.genN() - genBefore)
+    if (entries < 1) {
+      this.reset()
+      return
+    }
+    this.arm(spec, entries)
+  }
+
+  /**
+   * `arm` for a draw commit, which records ONE net step however many edits
+   * the generation counted (a draft drains into a single entry): the window
+   * opens only if the commit recorded something. A commit that recorded
+   * nothing (a draft over geometry that already exists, which the kernel
+   * treats as a no-op) leaves the window closed, because arming it would
+   * make `apply` undo whatever step came BEFORE it. The entry count is the
+   * undo-depth delta (at least one) when the scene reports a depth.
+   */
+  armRecorded(spec: Spec, before: RetypeMark): void {
+    if (this.genN() === before.gen) {
+      this.reset()
+      return
+    }
+    const d = this.depth()
+    const entries = d !== null && before.depth !== null ? d - before.depth : 1
+    this.arm(spec, Math.max(1, entries))
   }
 
   close(): void {
@@ -248,7 +288,7 @@ export class RetypeWindow<Spec> {
     const hot = this.hot
     if (hot === null) return 'closed'
     this.hot = null
-    if (this.gen() !== hot.historyGen) {
+    if (this.moved(hot)) {
       this.entry.end()
       return 'stale'
     }
@@ -274,7 +314,7 @@ export class RetypeWindow<Spec> {
   ): RetypeOutcome {
     const hot = this.hot
     if (hot === null) return 'closed'
-    if (this.gen() !== hot.historyGen) {
+    if (this.moved(hot)) {
       // Over, but the tool puts the typed text back into the ended buffer (D41).
       this.end()
       return 'stale'
@@ -283,7 +323,7 @@ export class RetypeWindow<Spec> {
   }
 
   private applyOpen(
-    hot: { spec: Spec; historyGen: string; entries: number },
+    hot: { spec: Spec; historyGen: string; entries: number; depth: number | null },
     recommit: (spec: Spec) => boolean,
     restore: (spec: Spec) => boolean,
     next: (spec: Spec) => Spec,
@@ -294,7 +334,7 @@ export class RetypeWindow<Spec> {
     if (recommit(hot.spec)) {
       // Entries the commit left on the undo stack, counted by depth (a
       // bracketed gesture is one step however many edits it drained).
-      this.hot = { spec: next(hot.spec), historyGen: this.gen(), entries: Math.max(1, this.stepsSince(depthAfterUndo, genAfterUndo)) }
+      this.hot = { spec: next(hot.spec), historyGen: this.gen(), entries: Math.max(1, this.stepsSince(depthAfterUndo, genAfterUndo)), depth: this.depth() }
       return 'ok'
     }
     try {
@@ -317,11 +357,20 @@ export class RetypeWindow<Spec> {
         }
         entries = Math.max(1, this.stepsSince(depthBeforeRestore, genBeforeRestore))
       }
-      this.hot = { spec: hot.spec, historyGen: this.gen(), entries }
+      this.hot = { spec: hot.spec, historyGen: this.gen(), entries, depth: this.depth() }
     } catch {
       this.hot = null
     }
     return 'failed'
+  }
+
+  /** The undo history is no longer exactly as the commit left it: the
+   *  generation moved, or the undo depth differs. The depth is the second
+   *  guard that a retype can never undo a step it did not make. */
+  private moved(hot: { historyGen: string; depth: number | null }): boolean {
+    if (this.gen() !== hot.historyGen) return true
+    const d = this.depth()
+    return d !== null && hot.depth !== null && d !== hot.depth
   }
 
   private depth(): number | null {

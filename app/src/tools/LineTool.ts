@@ -2272,6 +2272,7 @@ export class LineTool implements Tool {
     // Chain bookkeeping as it stood BEFORE this segment — what a retype
     // restores so the re-commit sees exactly the state this click saw.
     const chainLenBefore = this._chainVertices.length
+    const before = this.retype.mark()
     const prevDirBefore = this._prevSegmentDir
     const latchBefore = this._latchSnapshot()
     let armRetype = false
@@ -2386,11 +2387,11 @@ export class LineTool implements Tool {
       // step and moves the history generation, so a stamp taken before it
       // would already be stale.
       if (armRetype && !this._retyping) {
-        this.retype.arm({
+        this.retype.armRecorded({
           mode: 'plane', plane, target, anchor, endpoint: cursor,
           chainLen: chainLenBefore, prevSegmentDir: prevDirBefore,
           ...latchBefore, segDetached: this.chainDetached === true,
-        })
+        }, before)
         this._retypeRayDir = this._lastRayDir
         this._retypeScreen = this._lastScreen
       }
@@ -2492,6 +2493,7 @@ export class LineTool implements Tool {
     // owned sketch, or — over no face — a free sketch. Nothing is waiting to
     // "reach an edge"; a refusal leaves the chain as it was.
     const latchBefore = this._latchSnapshot()
+    const before = this.retype.mark()
     if (!this._commitFaceSegment(object, face, last, point)) return false
 
     points.push(point)
@@ -2512,10 +2514,10 @@ export class LineTool implements Tool {
     }
     this._publishTransient()
     if (!this._retyping) {
-      this.retype.arm({
+      this.retype.armRecorded({
         mode: 'face', object, face, anchor: last, endpoint: point, index: points.length - 1,
         ...latchBefore, segDetached: this.chainDetached === true,
-      })
+      }, before)
       this._retypeRayDir = this._lastRayDir
       this._retypeScreen = this._lastScreen
     }
