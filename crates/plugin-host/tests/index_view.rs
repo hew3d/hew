@@ -154,11 +154,18 @@ fn rows_without_a_plugin_or_an_offer_are_left_out() {
         source: SourceKind::Dir,
         ..inst(A, "1.0.0")
     };
-    // A developer folder has no row; a delisted plugin that is not
-    // installed and a plugin with only held versions have none either.
+    // A developer folder keeps its listed row, with the Folder offer, and
+    // has no installed entry; a delisted plugin that is not installed and
+    // a plugin with only held versions have no row.
     let view = build_view(Some(&l), &[folder], &running());
-    assert!(view.plugins.is_empty(), "{:?}", view.plugins);
+    let rows: Vec<(&str, OfferKind)> = view
+        .plugins
+        .iter()
+        .map(|p| (p.id.as_str(), p.offer.kind))
+        .collect();
+    assert_eq!(rows, [(A, OfferKind::Folder)]);
     assert!(view.installed.is_empty(), "{:?}", view.installed);
+    assert_eq!(view.updates, 0);
 
     // Installed, the delisted one has a row; one not on the list at all
     // has an installed entry and no plugin entry.

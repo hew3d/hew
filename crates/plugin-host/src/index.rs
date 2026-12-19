@@ -572,6 +572,9 @@ pub enum OfferKind {
     Blocked,
     Unlisted,
     Unreadable,
+    /// The id is on the list and installed from a developer folder: a row
+    /// that says so and has no button.
+    Folder,
 }
 
 /// A requirement an offer waits on: the plugin's list name (its id when the
@@ -685,9 +688,10 @@ fn decide<'a>(
             record,
         })
     };
-    // 1. A developer folder.
+    // 1. A developer folder. It gets no offer; a listed plugin still has a
+    // row, so the list does not look empty, and says where the copy is from.
     if have.is_some_and(|i| i.source == SourceKind::Dir) {
-        return None;
+        return plugin.and_then(|_| found(Offer::of(OfferKind::Folder), None));
     }
     // 2. An unreadable folder. One with no version cannot be compared.
     let version = match have {

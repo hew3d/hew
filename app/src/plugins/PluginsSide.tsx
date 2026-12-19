@@ -179,9 +179,11 @@ export function PluginsSide({
   const listWarning = !off && (stale || (list.error !== null && !list.fetching))
   const listCount = index === null || off || index.state === 'none' ? null : index.plugins.length
   const listed = index === null || off ? [] : index.plugins
-  const listedInstalled = listed.filter((p) => installedOnList(index, p.id)).length
+  // A developer folder is installed, though the list has no entry for it.
+  const haveCopy = (id: string): boolean => installedOnList(index, id) || offerOf(index, id)?.kind === 'folder'
+  const listedInstalled = listed.filter((p) => haveCopy(p.id)).length
   // The Hew plugin list view: the listed plugins the chip and search leave.
-  const entries: ListedEntry[] = filterListed(listed, (id) => installedOnList(index, id), listChip, query).map((plugin) => {
+  const entries: ListedEntry[] = filterListed(listed, haveCopy, listChip, query).map((plugin) => {
     const offer = offerOf(index, plugin.id)
     const gone = rows.list.isGone(plugin.id, offer)
     return { plugin, offer, installed: installedOnList(index, plugin.id), gone, held: rows.working || gone }

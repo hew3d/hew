@@ -314,6 +314,7 @@ export type IndexOfferKind =
   | 'blocked'
   | 'unlisted'
   | 'unreadable'
+  | 'folder'
 
 /** What the plugin list offers for one plugin. Absent members are omitted,
  *  never null. */

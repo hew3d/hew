@@ -87,7 +87,7 @@ export function ListedHeader({
 function entryState({ plugin, offer, installed, gone, held }: ListedEntry, onInstall: (id: string, version: string) => void) {
   const state: { mark: string | null; line: string | null; link?: string; action: ReactNode } = { mark: listedMark(offer), line: null, action: null }
   if (state.mark !== null) return state
-  if (offer?.kind === 'unreadable') state.line = rowLine(offer)
+  if (offer?.kind === 'unreadable' || offer?.kind === 'folder') state.line = rowLine(offer)
   else if (installed) state.line = 'Installed'
   else if (gone) {
     state.line = GONE_LINE

@@ -80,17 +80,22 @@ fn with_requirement() -> PluginList {
 // ---- step 1: a developer folder -------------------------------------------
 
 #[test]
-fn step_1_a_developer_folder_has_no_row() {
+fn step_1_a_developer_folder_has_a_row_that_offers_nothing() {
     let dir = InstalledState {
         source: SourceKind::Dir,
         ..inst(A, "1.0.0")
     };
     assert_eq!(
         off(&one(vec![ver("2.0.0")]), std::slice::from_ref(&dir)),
-        None
+        Some(bare(OfferKind::Folder))
     );
     let blocked = list(vec![plugin(A, vec![ver("2.0.0")])], vec![block_id(A)]);
-    assert_eq!(off(&blocked, &[dir]), None);
+    assert_eq!(
+        off(&blocked, std::slice::from_ref(&dir)),
+        Some(bare(OfferKind::Folder))
+    );
+    // An id the list does not hold has no row at all.
+    assert_eq!(off(&list(vec![], vec![]), &[dir]), None);
 }
 
 // ---- step 2: unreadable ---------------------------------------------------

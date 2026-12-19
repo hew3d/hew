@@ -741,6 +741,20 @@ describe('the notice strip and states (I49)', () => {
     expect(await within(await section()).findByText('No plugins are listed yet.')).toBeInTheDocument()
   })
 
+  it('a developer-folder copy keeps its row: says where it is from, has no button, is not under Not installed', async () => {
+    // The host leaves a developer folder out of `installed` and gives its listed row the folder offer.
+    const { inst } = fake({ view: indexView({ plugins: [alpha({ offer: offer('folder') })] }) })
+    show(inst)
+    const row = await listedRow(ALPHA)
+    expect(row).toHaveTextContent('Installed from a developer folder')
+    expect(within(row).queryByRole('button')).toBeNull()
+    const region = await section()
+    expect(region).not.toHaveTextContent('No plugins are listed yet.')
+    expect(footer()).toHaveTextContent('1 listed · 1 installed')
+    fireEvent.click(chip('Not installed'))
+    await waitFor(() => expect(region.querySelector(`[data-plugin-listed="${ALPHA}"]`)).toBeNull())
+  })
+
   it('stale: the line with the time, the rows, controls enabled', async () => {
     const fetchedAt = OLD()
     const f = fake({ view: indexView({ fetchedAt, plugins: [alpha()] }) })

@@ -46,6 +46,7 @@ export function offerSpeaks(offer: IndexOffer | undefined): boolean {
     case 'needsHew':
     case 'needsPlugin':
     case 'unreadable':
+    case 'folder':
       return true
     case 'current':
       return offer.newer !== undefined
@@ -175,6 +176,9 @@ export function installedEntry(view: IndexView | null, id: string): IndexView['i
 
 const namesOf = (offer: IndexOffer): string => offer.needsPlugins.map((p) => p.name || p.id).join(', ')
 
+/** A listed plugin whose installed copy is a developer folder: no button. */
+export const FOLDER_LINE = 'Installed from a developer folder'
+
 /** Why a listed plugin's Install is disabled, or null when the offer says
  *  nothing about that. A blocked one has its own line (`blockedLine`). */
 export function rowLine(offer: IndexOffer): string | null {
@@ -185,6 +189,8 @@ export function rowLine(offer: IndexOffer): string | null {
       return `Needs ${namesOf(offer)}. Install that first.`
     case 'unreadable':
       return 'Hew cannot read the installed copy. Remove it first.'
+    case 'folder':
+      return FOLDER_LINE
     default:
       return null
   }

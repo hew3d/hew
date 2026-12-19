@@ -153,6 +153,7 @@ function highest(p: ReturnType<typeof entry>): Record<string, unknown> | undefin
 
 function offerFor(list: FakeList, have: FakeState) {
   const none = { needsPlugins: [] }
+  if (have.source === 'dir') return { kind: 'folder', ...none }
   if (have.unreadable === true) return { kind: 'unreadable', ...none }
   const block = list.blocked.find((b) => b.id === have.id && (b.version === undefined || b.version === have.version))
   if (block !== undefined) return { kind: 'blocked', reason: block.reason, ...(block.link ? { link: block.link } : {}), ...none }
@@ -175,7 +176,7 @@ export function fakeIndexWasm(): Required<Pick<PluginWasm, 'plugin_list_view' | 
       }
       const list = parsed(text)
       const have = JSON.parse(installedJson) as FakeState[]
-      const installed = have.map((h) => ({ id: h.id, offer: offerFor(list, h), previousBlocked: false }))
+      const installed = have.filter((h) => h.source !== 'dir').map((h) => ({ id: h.id, offer: offerFor(list, h), previousBlocked: false }))
       const plugins = list.plugins.map((p) => {
         const h = have.find((x) => x.id === p.id)
         const best = highest(p)

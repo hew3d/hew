@@ -2706,9 +2706,12 @@ installed records:
 | `current` | installed and nothing higher can be installed | nothing, or "Version <v> needs a newer Hew." |
 | `unlisted` | installed from the list, and no longer on it | "No longer on the Hew plugin list." |
 | `unreadable` | the installed copy does not read | Install disabled; remove it first |
+| `folder` | the id is on the list and its installed copy is a developer folder | "Installed from a developer folder", no button |
 
-A developer-folder plugin gets no offer, and on the web neither does a
-copy installed from a folder. The list never installs a
+A developer-folder plugin gets no update offer, and on the web neither does a
+copy installed from a folder. When the list names the same id, the Hew plugin list view keeps its
+row with the `folder` offer, counts it as installed, and leaves it out of
+the Not installed chip; the host adds no `installed` entry for it. The list never installs a
 version lower than the installed one, except to replace a blocked one;
 a file install still can.
 
