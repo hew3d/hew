@@ -273,10 +273,17 @@ export class EraserTool implements Tool {
   /** What the pointer is over for a crease: an edge of a solid, or a drawn
    *  line the modifier does not work on. */
   private creaseTargetAt(snap: Snap | null, ray: Ray): EraserTarget | null {
-    if (snap !== null && snap.object !== undefined && snap.elementKind === 'edge' && snap.element !== undefined) {
-      if (snap.instance !== undefined) return { kind: 'component', key: `i:${snap.instance}` }
-      const object = snap.object
-      const edge = snap.element
+    // A twin line lying on a solid's edge wins the snap, but a crease means
+    // the solid's edge beneath it (`yieldedObject`).
+    const own = snap !== null && snap.object !== undefined && snap.elementKind === 'edge' ? snap : null
+    const yielded = snap !== null && snap.yieldedObject !== undefined ? snap : null
+    const edgeObject = own?.object ?? yielded?.yieldedObject
+    const edgeElement = own !== null ? own.element : yielded?.yieldedElement
+    const edgeInstance = own !== null ? own.instance : yielded?.yieldedInstance
+    if (edgeObject !== undefined && edgeElement !== undefined) {
+      if (edgeInstance !== undefined) return { kind: 'component', key: `i:${edgeInstance}` }
+      const object = edgeObject
+      const edge = edgeElement
       const smooth = this.wasmScene.edge_smoothness(object, edge)
       if (smooth === SEAM) return { kind: 'seam', key: `m:${object}:${edge}`, object, edges: [edge] }
       if (smooth === TANGENT) {

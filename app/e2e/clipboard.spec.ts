@@ -181,7 +181,7 @@ test('Cut removes the original and leaves the clipboard pasteable', async ({ pag
   await page.waitForFunction(() => window.__hew_test!.getObjectCount() === 1)
 })
 
-test('a sketch-only selection copies as a shape, and Paste In Place over it records nothing', async ({ page }) => {
+test('a sketch-only selection copies as a shape, and Paste In Place over it adds a second shape that one undo removes', async ({ page }) => {
   const ctx = await setup(page)
   // A detached (never-extruded) rectangle sketch, which `drawRectangle`
   // leaves behind: a selection with drawing and no objects.
@@ -193,22 +193,26 @@ test('a sketch-only selection copies as a shape, and Paste In Place over it reco
     const sel = window.__hew_test!.getSelection()
     return sel.length === 1 && sel[0].kind === 'draft-island'
   })
-  const state = (): Promise<{ hash: string; units: number }> =>
+  const state = (): Promise<{ hash: string; sketches: number }> =>
     page.evaluate(() => {
       const h = window.__hew_test!
-      return { hash: String(h.getModelStateHash()), units: h.getPlaneUnits(h.ctxGround()).units.length }
+      return { hash: String(h.getModelStateHash()), sketches: h.getSketchIds().length }
     })
   const before = await state()
-  expect(before.units).toBe(1)
+  expect(before.sketches).toBe(1)
 
   await page.keyboard.press('ControlOrMeta+c')
   await expect(page.getByText('Copied 1 shape', { exact: false })).toBeVisible()
 
-  // The pasted drawing lies exactly over the original, so nothing is drawn
-  // and no undo step is recorded.
+  // The pasted drawing lies exactly over the original, so it becomes a second
+  // separate shape: one more sketch, one undo step, and no "Already here" toast.
   await page.keyboard.press('ControlOrMeta+Shift+v')
-  // Nothing to wait on when nothing changes: give the paste time to run.
-  await page.waitForTimeout(750)
+  await page.waitForFunction(() => window.__hew_test!.getSketchIds().length === 2)
+  await expect(page.getByText('Already here', { exact: false })).toHaveCount(0)
+  expect(await state()).not.toEqual(before)
+
+  await page.keyboard.press('ControlOrMeta+z')
+  await page.waitForFunction(() => window.__hew_test!.getSketchIds().length === 1)
   expect(await state()).toEqual(before)
 })
 
@@ -675,18 +679,28 @@ async function copyLoneRectangle(page: Page, ctx: Ctx): Promise<void> {
 const groundShapes = (page: Page): Promise<number> =>
   page.evaluate(() => window.__hew_test!.getPlaneUnits(window.__hew_test!.ctxGround()).units.length)
 
+// A detached twin is in no plane's arrangement, so count sketches instead.
+const sketchCount = (page: Page): Promise<number> =>
+  page.evaluate(() => window.__hew_test!.getSketchIds().length)
+
 // With copies independent (the preference, or Edit ▸ Paste independent) a
 // paste must still draw the copied drawing.
 
-test('with independent copies, Paste In Place over a lone sketch says it is already here and records nothing', async ({ page }) => {
+test('with independent copies, Paste In Place over a lone sketch adds a second shape that one undo removes', async ({ page }) => {
   const ctx = await setup(page)
   await copyLoneRectangle(page, ctx)
-  const depth = await page.evaluate(() => window.__hew_test!.getUndoDepth())
+  const stateHash = (): Promise<string> => page.evaluate(() => String(window.__hew_test!.getModelStateHash()))
+  const before = await stateHash()
+  expect(await sketchCount(page)).toBe(1)
 
   await page.keyboard.press('ControlOrMeta+Shift+v')
-  await expect(page.getByText('Already here', { exact: false })).toBeVisible()
-  expect(await page.evaluate(() => window.__hew_test!.getUndoDepth())).toBe(depth)
-  expect(await groundShapes(page)).toBe(1)
+  await expect.poll(() => sketchCount(page)).toBe(2)
+  await expect(page.getByText('Already here', { exact: false })).toHaveCount(0)
+  expect(await stateHash()).not.toBe(before)
+
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(() => sketchCount(page)).toBe(1)
+  expect(await stateHash()).toBe(before)
 })
 
 test('with independent copies, Paste then a click draws the copied sketch there', async ({ page }) => {

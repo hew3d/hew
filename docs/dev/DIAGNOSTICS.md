@@ -259,6 +259,7 @@ longer replay.
 | `draft_begin_curve` / `draft_begin_curve_with` / `draft_begin_polygon_with` / `draft_end_curve` | `draft`, plus `center[3]`, `radius` for the `_with` forms | bracket segments into one curve chain (a plain run such as a flat arc), circle, or regular polygon |
 | `draft_remove_edges` / `draft_transform_edges` / `draft_copy_edges` | `draft`, `keys[]` (edge keys), `affine[12]` | erase, move, or copy drawing by edge key |
 | `draft_move_vertex` / `draft_offset_region` / `draft_refacet_curve` | `draft` plus the point, region key and distance, or curve key and segment count | the vertex, offset, and re-facet edits |
+| `draft_twin_if_unchanged` | `draft` | ask that a draw which records nothing be drawn again as a new separate shape at `draft_end`; the redraw's own calls are not recorded, replaying `draft_end` reproduces them |
 | `draft_end` / `draft_cancel` | `draft` | lower the draft as one undo step / drop it |
 | `history_bracket_open` / `history_bracket_commit` / `history_bracket_abort` | `label` (commit) | bracket a multi-edit gesture (a selection transform that moves objects and drawing) into one undo step, or restore the document as it was at open |
 | `push_pull` | `object`, `face`, `distance` | push/pull a solid face; the kernel re-derives the routing (translate, whole-wall radial offset, boss/recess, or through-cut) on replay |

@@ -94,6 +94,17 @@ export interface Snap {
    *  from it. `object`/`element` (or `sketch`/`sketchRegion`) still name
    *  the first of the two faces, the line's owner of record. */
   meetingLine?: [[number, number, number], [number, number, number]]
+  /** Set on a snap of a detached sketch edge (a twin) whose edge tied an
+   *  Object edge in this query (the kernel's `yielded_object_edge`); the
+   *  point lies on the Object edge named here. Also set on a detached
+   *  sketch's Endpoint snap that lies on an Object edge (within the tie
+   *  depth). Never set on an ordinary sketch's endpoint on its own
+   *  provenance, or under an axis lock. `object`/`element` still name the
+   *  twin, so a pick sees the separate shape; the draw tools read these
+   *  through `objectBoundaryOf` to find the face the point belongs to. */
+  yieldedObject?: bigint
+  yieldedElement?: bigint
+  yieldedInstance?: bigint
   object?: bigint
   /** Placing component instance handle, when the snap came from instanced
    *  geometry (pairs with `object`). */
@@ -448,6 +459,15 @@ export interface Tool {
    * `'hasArmedGesture' in tool`.
    */
   hasArmedGesture?(): boolean
+
+  /**
+   * (optional) Called by the app before a context change (enter, crumb,
+   * exit to Model) ahead of the `hasArmedGesture` guard. A tool whose only
+   * armed state is a chain held for a retype window ends it here, flushing
+   * its work into the context that is still current, so the tool reads idle
+   * and the change proceeds. Returns true when it settled something.
+   */
+  settleForContextChange?(): boolean
 
   /**
    * (optional) Per-key refinement of `capturingInput`: whether THIS key

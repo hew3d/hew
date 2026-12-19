@@ -30,18 +30,22 @@ function makePick(object: bigint, face: bigint) {
 }
 
 /** Object 7's top face 3: the unit square at z = 1. */
-function makeScene(mockOpts: DraftMockOpts = {}) {
+function makeScene(mockOpts: DraftMockOpts = {}, recordsStep: () => boolean = () => true) {
   const dm = draftMock(mockOpts)
   let gen = 1n
+  // A flagged draft that records nothing is redrawn by wasm as a twin, which records.
+  let twin = false
   // One undo step per ended draft: the history generation moves on `draft_end`.
   const draft_end = vi.fn((d: bigint) => {
     const r = dm.members.draft_end(d)
-    gen += 1n
+    if (recordsStep() || twin) gen += 1n
+    twin = false
     return r
   })
   const scene = {
     history_generation: vi.fn(() => gen),
     ...dm.members,
+    draft_twin_if_unchanged: vi.fn((d: bigint) => { twin = true; dm.members.draft_twin_if_unchanged(d) }),
     draft_end,
     scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
     scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
@@ -606,5 +610,39 @@ describe('LineTool — the status hint on a chain forced detached by a locked fa
     tool.toggleDetached() // off mid-chain: the chain keeps its latch
     tool.onPointerMove(hardOnFace(0.8, 0.8), rayThrough(0.8, 0.8))
     expect(tool.statusHint()).toMatch(/This line stays detached/)
+  })
+})
+
+// A face segment whose draft records nothing (a line retraced along the
+// face's own outline) is held; ending the chain commits the held segments as
+// one twin on the same face (duplicate-draw-twin D6).
+describe('LineTool — a held face chain ends as one twin', () => {
+  it('two held face segments end as one flagged draft on the same face and one step', () => {
+    const scene = makeScene({}, () => false)
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(hardOnFace(0, 0), rayThrough(0, 0))
+    tool.onPointerDown(hardOnFace(1, 0), rayThrough(1, 0))
+    tool.onPointerDown(hardOnFace(1, 1), rayThrough(1, 1))
+    expect(scene.draft_twin_if_unchanged).not.toHaveBeenCalled()
+    expect(scene.history_generation()).toBe(1n)
+    tool.onKey({ key: 'Escape' } as KeyboardEvent)
+    expectFaceDrafts(scene, 3) // two click drafts + the one twin draft
+    expect(scene.draft_twin_if_unchanged).toHaveBeenCalledTimes(1)
+    expect(scene.draft_end).toHaveBeenCalledTimes(3)
+    expect(scene.history_generation()).toBe(2n)
+    expect(scene.log.segments.slice(-2)).toEqual([[0, 0, 1, 1, 0, 1], [1, 0, 1, 1, 1, 1]])
+  })
+
+  it('held face segments are dropped when another segment of the chain recorded', () => {
+    let records = false
+    const scene = makeScene({}, () => records)
+    const { tool } = makeTool(scene)
+    tool.onPointerDown(hardOnFace(0, 0), rayThrough(0, 0))
+    tool.onPointerDown(hardOnFace(1, 0), rayThrough(1, 0)) // held
+    records = true
+    tool.onPointerDown(hardOnFace(1, 1), rayThrough(1, 1)) // records
+    tool.onKey({ key: 'Escape' } as KeyboardEvent)
+    expect(scene.draft_twin_if_unchanged).not.toHaveBeenCalled()
+    expect(scene.draft_end).toHaveBeenCalledTimes(2)
   })
 })

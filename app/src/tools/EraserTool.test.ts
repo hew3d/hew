@@ -600,6 +600,27 @@ describe('EraserTool — the crease half', () => {
     expect(t.host.runDelete).toHaveBeenCalledWith([object(7n)], [], [])
   })
 
+  it('Ctrl-click on a box edge under a twin line creases the box edge; a plain click still erases the line', (ctx) => {
+    requiresPreview(ctx, 'smooth')
+    // The snap names the twin (a detached sketch edge) first and carries the
+    // Object edge it yielded to as secondary provenance.
+    const twin: Snap = {
+      x: 0, y: 0, z: 0, kind: 'on-edge', sketch: 3n, element: 9n, elementKind: 'sketch-edge',
+      yieldedObject: 7n, yieldedElement: 5n,
+    }
+    const t = makeCreaseTool({ '7:5': { smooth: 0, group: [5n, 6n] } })
+    t.setRef(drawn('twin'))
+    t.setPick(at(drawn('twin')))
+    t.tool.setCreaseModifier(true)
+    hover(t, 100, 100, twin)
+    expect(t.tool.statusHint()).not.toContain('works on the edges of solids')
+    click(t.tool, twin, { ctrl: true })
+    expect(t.setCreaseCalls[0]).toEqual([7n, [5n, 6n], true])
+    click(t.tool, twin)
+    expect(t.host.runDelete).toHaveBeenCalledWith([drawn('twin')], [], [])
+    expect(t.setCreaseCalls).toHaveLength(1)
+  })
+
   it('Ctrl-click on one facet of a faceted round creases the whole base ring', (ctx) => {
     requiresPreview(ctx, 'smooth')
     const t = makeCreaseTool({ '7:5': { smooth: 0, group: [5n], ring: [5n, 6n, 7n, 8n] } })

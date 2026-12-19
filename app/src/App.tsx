@@ -216,7 +216,7 @@ import type { LibraryCategory, LibraryItem, LibraryItemMeta } from './library/ty
 import type { LibraryPlacement } from './tools/LibraryPlaceTool'
 import { parseInsertResult } from './tools/LibraryPlaceTool'
 import { childPopupOpen } from './settingsEscape'
-import { alreadyHereToast, copiedToast, cutTargets, isCopyableDrawing, nothingToCopyToast, pastedDrawingRefs, withClipboardDrawing, type ClipboardDrawing } from './clipboard/drawingClipboard'
+import { copiedToast, cutTargets, isCopyableDrawing, nothingToCopyToast, pastedDrawingRefs, withClipboardDrawing, type ClipboardDrawing } from './clipboard/drawingClipboard'
 import { prepareImageForPlacement, pictureName } from './tools/imageInfo'
 import { classifyDroppedFile, firstDroppableIndex, firstDroppablePath } from './io/dropRouting'
 import { browserImageResizer } from './tools/imageResizer'
@@ -2402,6 +2402,7 @@ export default function App() {
     // silently retarget the gesture's eventual commit via the shallower
     // EditContext this would push. Silently ignore, no toast — exactly what
     // Escape does when `toolHasArmedGesture` is true.
+    api.settleForContextChange?.()
     if (api.hasArmedGesture()) return { refused: { name: 'gesture_in_progress' } }
     if (isSketchScopedKind(target.kind)) {
       // No kernel NodeId / container chain — select-only, same as today.
@@ -2567,6 +2568,7 @@ export default function App() {
     // entirely before, so closing a session (or popping an object context)
     // mid-gesture could re-home geometry the gesture still holds stale
     // handles into. Silently ignore, no toast.
+    api?.settleForContextChange?.()
     if (api?.hasArmedGesture()) return
     // The synchronous ref, not the render copy: bus frames can land before
     // the render that follows a session change.
@@ -2594,6 +2596,7 @@ export default function App() {
     const api = viewportApi.current
     // Same armed-gesture refusal as `handleSetPathDepth`/`enterNode` above
     // (finding 3) — the Model crumb is a close path too.
+    api?.settleForContextChange?.()
     if (api?.hasArmedGesture()) return
     setActiveContext([])
     setSelection([])
@@ -8032,12 +8035,6 @@ export default function App() {
           return
         }
         const result = parseInsertResult(raw)
-        // Paste In Place right after Copy draws the drawing exactly over
-        // itself: the kernel recorded no step, and nothing moved.
-        if (result.drawingUnchanged && result.rootIds.length === 0) {
-          handleToast(alreadyHereToast())
-          return
-        }
         // Additive kernel mutation made outside a tool — refreshScene is the
         // harness's own choke point for exactly this (re-tessellate +
         // reconcile + docRev, see ViewportApi.refreshScene's doc comment).

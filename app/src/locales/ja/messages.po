@@ -1785,8 +1785,8 @@ msgid "All supported files"
 msgstr ""
 
 #: src/clipboard/drawingClipboard.ts
-msgid "Already here: the pasted drawing matches what is drawn"
-msgstr ""
+#~ msgid "Already here: the pasted drawing matches what is drawn"
+#~ msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Also open a public GitHub issue"

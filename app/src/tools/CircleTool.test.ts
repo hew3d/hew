@@ -358,13 +358,16 @@ describe('CircleTool — retype the radius after the rim click', () => {
   function makeRetypeScene(opts: Parameters<typeof makeWasmScene>[0] = {}) {
     const base = makeWasmScene(opts) as unknown as Record<string, unknown>
     let skip = false
+    let twin = false
     let gen = 1n
     const baseEnd = base.draft_end as (...args: unknown[]) => unknown
     const scene = {
       ...base,
       history_generation: vi.fn(() => gen),
       // A draft that ends records one history step.
-      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); if (!skip) gen += 1n; return r }),
+      draft_end: vi.fn((...args: unknown[]) => { const r = baseEnd(...args); if (!skip || twin) gen += 1n; twin = false; return r }),
+      // The wasm redraws an unchanged flagged draft as a twin at draft_end: it records one step.
+      draft_twin_if_unchanged: vi.fn((...a: unknown[]) => { twin = true; return (base.draft_twin_if_unchanged as (...x: unknown[]) => unknown)(...a) }),
       /** Test hook: the next drafts end without recording a step (an unchanged draft). */
       __skipStep: () => { skip = true },
       scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
@@ -383,18 +386,35 @@ describe('CircleTool — retype the radius after the rim click', () => {
     return Math.max(...calls.map((c) => Math.hypot((c[1] as number) - center[0], (c[2] as number) - center[1])))
   }
 
-  it('a duplicate draw records no step, so a typed radius after it undoes nothing', () => {
-    const scene = makeRetypeScene() as unknown as WasmScene & { __skipStep(): void }
+  it('the circle commit opts in to the twin on the draft it opened', () => {
+    const scene = makeRetypeScene()
     const { tool } = makeTool(scene)
     tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY)
     tool.onPointerDown(makeSnap({ x: 2, y: 1 }), RAY)
+    const flag = scene.draft_twin_if_unchanged as ReturnType<typeof vi.fn>
+    expect(flag).toHaveBeenCalledTimes(1)
+    expect(flag).toHaveBeenCalledWith((scene.draft_begin_plane as ReturnType<typeof vi.fn>).mock.results[0].value)
+  })
+
+  it('a duplicate draw adds one step (the twin), so a typed radius removes only that step and keeps the earlier circle B', () => {
+    const scene = makeRetypeScene() as unknown as WasmScene & { __skipStep(): void }
+    const { tool, onCommit } = makeTool(scene)
+    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY) // A
+    tool.onPointerDown(makeSnap({ x: 2, y: 1 }), RAY)
+    key(tool, 'Escape')
+    tool.onPointerDown(makeSnap({ x: 8, y: 1 }), RAY) // B
+    tool.onPointerDown(makeSnap({ x: 9, y: 1 }), RAY)
     key(tool, 'Escape')
     scene.__skipStep()
-    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY)
+    tool.onPointerDown(makeSnap({ x: 1, y: 1 }), RAY) // twin of A
     tool.onPointerDown(makeSnap({ x: 2, y: 1 }), RAY)
-    expect(tool.capturesKey('3')).toBe(false)
+    expect(onCommit).toHaveBeenCalledTimes(3)
+    expect(tool.capturesKey('3')).toBe(true)
+    const from = addCalls(scene).length
     typeLen(tool, '3')
-    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(scene.scene_undo).toHaveBeenCalledTimes(1)
+    expect(onCommit).toHaveBeenCalledTimes(4)
+    expect(drawnRadius(scene, from, [1, 1])).toBeCloseTo(3, 6)
   })
 
   it('two clicks then a typed radius: one undo, then the circle redrawn at that radius around the same centre, keeping its direction', () => {

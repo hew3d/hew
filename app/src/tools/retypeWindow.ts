@@ -152,7 +152,10 @@ export class RetypeWindow<Spec> {
   /** Depth of `ownWrite` calls in progress. */
   private writing = 0
 
-  constructor(private readonly scene: RetypeScene, keys: EndedKeys = {}) {
+  /** `holds`: the tool holds commits that record nothing (Line, see
+   *  `armHeld`), so a re-commit or restore that records nothing leaves the
+   *  window with zero entries. Without it, such a re-commit counts one. */
+  constructor(private readonly scene: RetypeScene, keys: EndedKeys = {}, private readonly holds = false) {
     this.entry = new EndedEntry(keys)
   }
 
@@ -273,6 +276,18 @@ export class RetypeWindow<Spec> {
     this.arm(spec, Math.max(1, entries))
   }
 
+  /**
+   * Open the window on a commit that recorded NO history step and is still
+   * retypeable: a Line segment held for its chain's twin (duplicate-draw-twin
+   * D6). The window carries zero entries, so `apply` undoes nothing and only
+   * re-commits; after a re-commit it counts the real steps. It goes stale as
+   * soon as anything records after arming, like any other window.
+   */
+  armHeld(spec: Spec): void {
+    this.hot = { spec, historyGen: this.gen(), entries: 0, depth: this.depth() }
+    this.entry.arm()
+  }
+
   close(): void {
     this.reset()
   }
@@ -334,7 +349,10 @@ export class RetypeWindow<Spec> {
     if (recommit(hot.spec)) {
       // Entries the commit left on the undo stack, counted by depth (a
       // bracketed gesture is one step however many edits it drained).
-      this.hot = { spec: next(hot.spec), historyGen: this.gen(), entries: Math.max(1, this.stepsSince(depthAfterUndo, genAfterUndo)), depth: this.depth() }
+      const steps = this.stepsSince(depthAfterUndo, genAfterUndo)
+      // A re-commit that recorded nothing (a held Line segment) leaves zero
+      // entries, so the next retype undoes no step it did not make.
+      this.hot = { spec: next(hot.spec), historyGen: this.gen(), entries: this.entriesFor(hot.entries, steps), depth: this.depth() }
       return 'ok'
     }
     try {
@@ -355,13 +373,22 @@ export class RetypeWindow<Spec> {
           this.hot = null
           return 'failed'
         }
-        entries = Math.max(1, this.stepsSince(depthBeforeRestore, genBeforeRestore))
+        const restored = this.stepsSince(depthBeforeRestore, genBeforeRestore)
+        entries = this.entriesFor(hot.entries, restored)
       }
       this.hot = { spec: hot.spec, historyGen: this.gen(), entries, depth: this.depth() }
     } catch {
       this.hot = null
     }
     return 'failed'
+  }
+
+  /** Entries a window keeps after a re-commit or restore that recorded
+   *  `steps`: zero when nothing was recorded and the window was held or its
+   *  tool holds (`holds`), otherwise at least one. */
+  private entriesFor(before: number, steps: number): number {
+    if (steps === 0 && (before === 0 || this.holds)) return 0
+    return Math.max(1, steps)
   }
 
   /** The undo history is no longer exactly as the commit left it: the

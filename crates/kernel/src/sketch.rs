@@ -1687,6 +1687,22 @@ impl Sketch {
         t: &crate::Transform,
         target: &mut Sketch,
     ) -> Result<(), SketchError> {
+        self.replay_edges_into_snapped(edges, t, &|p| p, target)
+    }
+
+    /// [`Sketch::replay_edges_into`], with every replayed endpoint passed
+    /// through `snap` after `t`. Curve geometry still maps through `t`
+    /// alone. For a caller that has checked each transformed endpoint
+    /// lands within [`crate::tol::POINT_MERGE`] of a point it must equal
+    /// exactly (the paste nudge, v1.5 decisions D10a): `snap` moves it the
+    /// rest of the way, so the replay writes those exact coordinates.
+    pub(crate) fn replay_edges_into_snapped(
+        &self,
+        edges: &[SketchEdgeId],
+        t: &crate::Transform,
+        snap: &dyn Fn(Point3) -> Point3,
+        target: &mut Sketch,
+    ) -> Result<(), SketchError> {
         if edges.iter().any(|e| !self.edges.contains_key(*e)) {
             return Err(SketchError::UnknownEdge);
         }
@@ -1695,24 +1711,25 @@ impl Sketch {
             .map(|&eid| {
                 let e = self.edges[eid];
                 (
-                    t.apply_point(self.vertices[e.from].position),
-                    t.apply_point(self.vertices[e.to].position),
+                    snap(t.apply_point(self.vertices[e.from].position)),
+                    snap(t.apply_point(self.vertices[e.to].position)),
                 )
             })
             .collect();
         let saved_rigid = target.rigid.clone();
         target.rigid.extend(own);
-        let replayed = self.replay_edges_arranged(edges, t, target);
+        let replayed = self.replay_edges_arranged(edges, t, snap, target);
         target.rigid = saved_rigid;
         replayed
     }
 
-    /// [`Sketch::replay_edges_into`]'s replay proper, `edges` already
-    /// checked live.
+    /// [`Sketch::replay_edges_into_snapped`]'s replay proper, `edges`
+    /// already checked live.
     fn replay_edges_arranged(
         &self,
         edges: &[SketchEdgeId],
         t: &crate::Transform,
+        snap: &dyn Fn(Point3) -> Point3,
         target: &mut Sketch,
     ) -> Result<(), SketchError> {
         let scale = in_plane_similarity_scale(t, self.plane.normal());
@@ -1721,8 +1738,8 @@ impl Sketch {
         let endpoints = |eid: SketchEdgeId| {
             let e = self.edges[eid];
             (
-                t.apply_point(self.vertices[e.from].position),
-                t.apply_point(self.vertices[e.to].position),
+                snap(t.apply_point(self.vertices[e.from].position)),
+                snap(t.apply_point(self.vertices[e.to].position)),
             )
         };
         let keep_faced = target.faced_rings();
@@ -1778,7 +1795,7 @@ impl Sketch {
         // the region in `target` with its ring, carried through `t`, is the
         // same loop moved or copied, not one drawn. A loop `target` had
         // with a face before the replay keeps it.
-        target.carry_faceless_from(self, &|p| t.apply_point(p), &keep_faced);
+        target.carry_faceless_from(self, &|p| snap(t.apply_point(p)), &keep_faced);
         Ok(())
     }
 

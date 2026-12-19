@@ -1468,6 +1468,7 @@ export class CircleTool implements Tool {
     try {
       const { result: regionsCreated, report } = runDraft(this.wasmScene, target, t`Circle`, (d) =>
         addDraftLoop(this.wasmScene, d, verts, { kind: 'circle', center, radius }),
+        { twinIfUnchanged: true },
       )
       refreshAfterDraft(report, {
         onToast: (m) => this.onToast(m),

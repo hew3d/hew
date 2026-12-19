@@ -834,6 +834,17 @@ pub struct Snap {
     /// line the point lies on, so a cue can draw the virtual edge and a
     /// tool can adopt either face's plane. `None` for every other snap.
     pub meeting_line: Option<MeetingLine>,
+    /// Set on a snap of a detached sketch edge when that edge tied an Object
+    /// edge in this query, and on a detached sketch's Endpoint snap that lies
+    /// on an Object edge; the snapped point lies on the Object edge named
+    /// here (with the twin absent the snap would have been a boundary snap
+    /// on it). Within the tie depth ([`PICK_TIE_DEPTH`]) only. Never set on
+    /// an ordinary sketch's endpoint on its own provenance, or under an axis
+    /// lock.
+    /// The snap's [`sketch_source`](Snap::sketch_source) still names the
+    /// twin, so a pick sees the separate shape, and this lets a draw tool
+    /// find the face the point belongs to. `None` for every other snap.
+    pub yielded_object_edge: Option<SnapSource>,
 }
 
 /// The line where two owners' faces meet (see [`Snap::meeting_line`]): the
@@ -1764,6 +1775,10 @@ pub struct InferenceScene {
     /// sketches registers each once at open, and walking every vector
     /// for every one of them to remove nothing was quadratic.
     sketch_kinds: BTreeMap<SketchId, u8>,
+    /// Registered sketches that are detached shapes. A snap candidate of one
+    /// outranks a coincident ordinary sketch's (see `resolve_impl`'s
+    /// post-sort pass; docs/design/duplicate-draw-twin.md D12).
+    detached_sketches: BTreeSet<SketchId>,
     /// Committed sketch *vertices*, keyed by `SketchId`, carrying their
     /// `SketchVertexId` so the per-vertex edit tool (Phase D) can pick an exact
     /// vertex to drag. Registered/cleared alongside `sketch_segments`.
@@ -1906,6 +1921,7 @@ impl Default for InferenceScene {
             guides: Vec::new(),
             sketch_segments: Vec::new(),
             sketch_kinds: BTreeMap::new(),
+            detached_sketches: BTreeSet::new(),
             sketch_vertices: Vec::new(),
             sketch_rims: Vec::new(),
             sketch_polygon_centers: Vec::new(),
@@ -1928,6 +1944,27 @@ impl Default for InferenceScene {
             crossing_stats: Cell::new(CrossingStats::default()),
         }
     }
+}
+
+/// Two sketch picks tie when their angular distances differ by at most
+/// this many radians (1e-9: float noise between two draws of one shape
+/// is ~1e-12 m, i.e. ~1e-13 rad at a few meters; a real offset of
+/// 0.01 mm is ~1e-5 rad and does not tie).
+pub const PICK_TIE_ANGLE: f64 = 1e-9;
+/// ... and their depths by at most this many meters (1e-7, a tenth of a
+/// micrometer: far below `tol::MAKING`, far above float noise).
+pub const PICK_TIE_DEPTH: f64 = 1e-7;
+
+/// Whether candidate `(angle, depth, wins_ties)` outranks `best`: inside
+/// the tie window a candidate that wins ties beats one that does not;
+/// otherwise the smaller `(angle, depth)`. Equal candidates never
+/// outrank, so the first registered stays.
+fn pick_ranks_before(c: (f64, f64, bool), b: (f64, f64, bool)) -> bool {
+    let tie = (c.0 - b.0).abs() <= PICK_TIE_ANGLE && (c.1 - b.1).abs() <= PICK_TIE_DEPTH;
+    if tie && c.2 != b.2 {
+        return c.2;
+    }
+    (c.0, c.1) < (b.0, b.1)
 }
 
 impl InferenceScene {
@@ -2530,6 +2567,16 @@ impl InferenceScene {
         self.note_sketch_kind(id, SKETCH_SEGMENTS);
     }
 
+    /// Marks the registered sketch `id` as a detached shape (or not). Call
+    /// after registering it: [`InferenceScene::remove_sketch`] clears the mark.
+    pub fn set_sketch_detached(&mut self, id: SketchId, detached: bool) {
+        if detached {
+            self.detached_sketches.insert(id);
+        } else {
+            self.detached_sketches.remove(&id);
+        }
+    }
+
     pub fn add_sketch_vertices(&mut self, id: SketchId, vertices: &[(SketchVertexId, Point3)]) {
         if self.drop_sketch_kind(id, SKETCH_VERTICES) {
             self.sketch_vertices.retain(|(sid, _, _)| *sid != id);
@@ -2595,6 +2642,7 @@ impl InferenceScene {
     /// Unregisters every candidate of one sketch, walking only the vectors
     /// it has entries in (none, for a sketch never registered).
     pub fn remove_sketch(&mut self, id: SketchId) {
+        self.detached_sketches.remove(&id);
         let Some(kinds) = self.sketch_kinds.remove(&id) else {
             return;
         };
@@ -3017,7 +3065,15 @@ impl InferenceScene {
         // --- Segment candidates: Midpoint and OnEdge (world, then placed) ---
         let world_segments = || segment_ids.iter().map(|&si| &self.segments[si]);
         let world_segment_count = segment_ids.len();
+        // For the yielded edge of a detached sketch's endpoint (below): the
+        // Object edges this query looked at, and the detached sketches'
+        // endpoint positions. Both stay empty without a detached sketch.
+        let mut object_edges: Vec<(Point3, Point3, SnapSource)> = Vec::new();
+        let mut detached_endpoints: Vec<Point3> = Vec::new();
         for (k, seg) in world_segments().chain(placed_segments.iter()).enumerate() {
+            if !self.detached_sketches.is_empty() {
+                object_edges.push((seg.a, seg.b, seg.source));
+            }
             let mid = midpoint(seg.a, seg.b);
 
             // Midpoint candidate: emitted when the midpoint itself is in the cone.
@@ -3091,8 +3147,15 @@ impl InferenceScene {
             })
             .chain(self.transient_segments.iter().map(|seg| (None, None, seg)));
         for (edge_prov, endpoint_prov, seg) in bare_segments {
+            let is_detached = matches!(
+                edge_prov,
+                Some(Provenance::SketchEdge(sid, _)) if self.detached_sketches.contains(&sid)
+            );
             for endpoint in [seg.a, seg.b] {
                 if let Some((ang, depth)) = wcone(endpoint, SnapKind::Endpoint) {
+                    if is_detached {
+                        detached_endpoints.push(endpoint);
+                    }
                     candidates.push((
                         SnapKind::Endpoint,
                         ang,
@@ -4156,6 +4219,71 @@ impl InferenceScene {
                 .then(a.2.total_cmp(&b.2))
         });
 
+        // Coincident shapes from two separate draws: a detached sketch's
+        // candidate moves ahead of an ordinary sketch's one it ties with
+        // (same kind and rank key, angle within PICK_TIE_ANGLE, depth within
+        // PICK_TIE_DEPTH), as `pick_sketch_edge_tied` does. A post-pass, not
+        // a comparator term: that tie window is not transitive.
+        let mut yielded_edges: Vec<(Provenance, SnapSource)> = Vec::new();
+        if !self.detached_sketches.is_empty() {
+            let sketch_of = |c: &Candidate| match c.4 {
+                Some(
+                    Provenance::SketchEdge(s, _)
+                    | Provenance::SketchCurve(s, _)
+                    | Provenance::SketchRegion(s, _),
+                ) => Some(s),
+                _ => None,
+            };
+            for j in 1..candidates.len() {
+                let Some(sj) = sketch_of(&candidates[j]) else {
+                    continue;
+                };
+                if !self.detached_sketches.contains(&sj) {
+                    continue;
+                }
+                let kj = rank_key(&candidates[j]);
+                let mut at = None;
+                let mut yielded = None;
+                for i in (0..j).rev() {
+                    let ci = &candidates[i];
+                    if ci.0 != candidates[j].0 || rank_key(ci) != kj {
+                        break;
+                    }
+                    let tied = (ci.1 - candidates[j].1).abs() <= PICK_TIE_ANGLE
+                        && (ci.2 - candidates[j].2).abs() <= PICK_TIE_DEPTH;
+                    // An ordinary sketch's candidate, or an Object's edge it
+                    // lies exactly on: the detached sketch is the shape the
+                    // person drew separately, so it is the one they mean.
+                    let yields = sketch_of(ci).map_or_else(
+                        || {
+                            matches!(
+                                ci.4,
+                                Some(Provenance::Object(SnapSource {
+                                    element: ElementRef::Edge(_),
+                                    ..
+                                }))
+                            )
+                        },
+                        |s| !self.detached_sketches.contains(&s),
+                    );
+                    if tied && yields {
+                        at = Some(i);
+                        if let Some(Provenance::Object(src)) = ci.4
+                            && matches!(src.element, ElementRef::Edge(_))
+                        {
+                            yielded = Some(src);
+                        }
+                    }
+                }
+                if let Some(i) = at {
+                    if let (Some(src), Some(prov)) = (yielded, candidates[j].4) {
+                        yielded_edges.push((prov, src));
+                    }
+                    candidates[i..=j].rotate_right(1);
+                }
+            }
+        }
+
         // --- Resolve the lock (direction + anchor) BEFORE picking a winner:
         //     under a lock the winner's projection outcome is part of what
         //     makes it a winner at all (see the cull below). `SnapLock::Axis`
@@ -4417,6 +4545,42 @@ impl InferenceScene {
             winner = ?winner.as_ref().map(|c| c.0),
         );
 
+        let yielded_of = |prov: Option<Provenance>| {
+            let prov = prov?;
+            yielded_edges
+                .iter()
+                .find(|(p, _)| *p == prov)
+                .map(|(_, s)| *s)
+        };
+        // A detached sketch's Endpoint that wins on kind rank over an Object
+        // edge it lies on: the snapped point is on that edge (judged to the
+        // tie's depth tolerance), so a draw can still see the edge. Only this
+        // record changes; the snap's own provenance stays as it is.
+        let endpoint_yield = winner.as_ref().and_then(|w| {
+            if w.0 != SnapKind::Endpoint
+                || matches!(w.4, Some(Provenance::Object(_)))
+                || !detached_endpoints
+                    .iter()
+                    .any(|p| p.approx_eq(w.3, tol::POINT_MERGE))
+            {
+                return None;
+            }
+            object_edges.iter().find_map(|&(a, b, src)| {
+                if !matches!(src.element, ElementRef::Edge(_)) {
+                    return None;
+                }
+                let ab = b - a;
+                let len2 = ab.dot(ab);
+                let t = if len2 > 0.0 {
+                    ((w.3 - a).dot(ab) / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let nearest = a + ab * t;
+                ((w.3 - nearest).length() <= PICK_TIE_DEPTH).then_some(src)
+            })
+        });
+
         // --- Handle locking ---
         match lock_ctx {
             Some(lk) => {
@@ -4446,6 +4610,7 @@ impl InferenceScene {
                         crossed_edge,
                         pierced_face,
                         meeting_line,
+                        yielded_object_edge: yielded_of(*prov),
                     })
                 } else {
                     // Nothing snapped: the directional fallback (`fall`, the
@@ -4473,6 +4638,7 @@ impl InferenceScene {
                         crossed_edge: None,
                         pierced_face: None,
                         meeting_line: None,
+                        yielded_object_edge: None,
                     })
                 }
             }
@@ -4501,6 +4667,7 @@ impl InferenceScene {
                         crossed_edge,
                         pierced_face,
                         meeting_line,
+                        yielded_object_edge: yielded_of(prov).or(endpoint_yield),
                     }
                 })
             }
@@ -4830,6 +4997,22 @@ impl InferenceScene {
         aperture: f64,
         prefer: &dyn Fn(SketchId) -> bool,
     ) -> Option<(SketchId, SketchEdgeId)> {
+        self.pick_sketch_edge_tied(ray, aperture, prefer, &|_| false)
+    }
+
+    /// [`InferenceScene::pick_sketch_edge_preferring`] where, between two
+    /// edges that tie (angular distance within [`PICK_TIE_ANGLE`] and depth
+    /// within [`PICK_TIE_DEPTH`]: coincident shapes from two separate
+    /// draws), the sketch `tie_wins` accepts wins over one it does not.
+    /// Among equals the first registered stays, so the winner is the same
+    /// on every call for a given document.
+    pub fn pick_sketch_edge_tied(
+        &self,
+        ray: &PickRay,
+        aperture: f64,
+        prefer: &dyn Fn(SketchId) -> bool,
+        tie_wins: &dyn Fn(SketchId) -> bool,
+    ) -> Option<(SketchId, SketchEdgeId)> {
         let dir = ray.direction.normalized().ok()?;
         let origin = ray.origin;
         // (angular_dist, depth, sketch, edge)
@@ -4841,16 +5024,16 @@ impl InferenceScene {
             else {
                 continue;
             };
-            if best
-                .as_ref()
-                .is_none_or(|&(a, d, _, _)| (ang, depth) < (a, d))
-            {
+            let wins = tie_wins(id);
+            if best.as_ref().is_none_or(|&(a, d, bid, _)| {
+                pick_ranks_before((ang, depth, wins), (a, d, tie_wins(bid)))
+            }) {
                 best = Some((ang, depth, id, eid));
             }
-            if best_preferred
-                .as_ref()
-                .is_none_or(|&(a, d, _, _)| (ang, depth) < (a, d))
-                && prefer(id)
+            if prefer(id)
+                && best_preferred.as_ref().is_none_or(|&(a, d, bid, _)| {
+                    pick_ranks_before((ang, depth, wins), (a, d, tie_wins(bid)))
+                })
             {
                 best_preferred = Some((ang, depth, id, eid));
             }
@@ -4883,6 +5066,18 @@ impl InferenceScene {
         aperture: f64,
         prefer: &dyn Fn(SketchId) -> bool,
     ) -> Option<(SketchId, SketchVertexId, Point3)> {
+        self.pick_sketch_vertex_tied(ray, aperture, prefer, &|_| false)
+    }
+
+    /// [`InferenceScene::pick_sketch_vertex_preferring`] with the tie rule
+    /// of [`InferenceScene::pick_sketch_edge_tied`].
+    pub fn pick_sketch_vertex_tied(
+        &self,
+        ray: &PickRay,
+        aperture: f64,
+        prefer: &dyn Fn(SketchId) -> bool,
+        tie_wins: &dyn Fn(SketchId) -> bool,
+    ) -> Option<(SketchId, SketchVertexId, Point3)> {
         let dir = ray.direction.normalized().ok()?;
         let origin = ray.origin;
         // (angular_dist, depth, id, vertex, position)
@@ -4893,16 +5088,16 @@ impl InferenceScene {
             else {
                 continue;
             };
-            if best
-                .as_ref()
-                .is_none_or(|&(a, d, _, _, _)| (ang, depth) < (a, d))
-            {
+            let wins = tie_wins(id);
+            if best.as_ref().is_none_or(|&(a, d, bid, _, _)| {
+                pick_ranks_before((ang, depth, wins), (a, d, tie_wins(bid)))
+            }) {
                 best = Some((ang, depth, id, vid, pos));
             }
-            if best_preferred
-                .as_ref()
-                .is_none_or(|&(a, d, _, _, _)| (ang, depth) < (a, d))
-                && prefer(id)
+            if prefer(id)
+                && best_preferred.as_ref().is_none_or(|&(a, d, bid, _, _)| {
+                    pick_ranks_before((ang, depth, wins), (a, d, tie_wins(bid)))
+                })
             {
                 best_preferred = Some((ang, depth, id, vid, pos));
             }

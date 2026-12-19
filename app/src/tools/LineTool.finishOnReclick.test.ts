@@ -37,19 +37,28 @@ function key(k: string): KeyboardEvent {
   return { key: k, repeat: false, preventDefault: () => { /* no-op */ } } as unknown as KeyboardEvent
 }
 
+/** The engine records one undo step per committed draft: the history generation moves at each `draft_end`. */
+function advanceHistory<T extends object>(scene: T): T {
+  const s = scene as Record<string, unknown>
+  let gen = 1n
+  const baseEnd = s.draft_end as (d: bigint) => string
+  s.history_generation = vi.fn(() => gen)
+  s.draft_end = vi.fn((d: bigint) => { const r = baseEnd(d); gen += 1n; return r })
+  return scene
+}
+
 /** Ground plane: nothing under the cursor but the ground. */
 function groundScene() {
   const dm = draftMock()
-  const scene = {
+  const scene = advanceHistory({
     axes: vi.fn(() => new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])),
-    history_generation: vi.fn(() => 1n),
     pick_face: vi.fn(() => undefined),
     pick_sketch: vi.fn(() => undefined),
     sketch_plane: vi.fn(() => new Float64Array([0, 0, 0, 0, 0, 1])),
     ...dm.members,
     clear_transient_segments: vi.fn(),
     add_transient_segment: vi.fn(),
-  }
+  })
   return { scene: scene as unknown as WasmScene, log: dm.log }
 }
 
@@ -57,9 +66,8 @@ function groundScene() {
 function faceScene() {
   const dm = draftMock()
   const pick = { object: () => 7n, face: () => 3n, depth: () => 1, instance: () => undefined, free: vi.fn() }
-  const scene = {
+  const scene = advanceHistory({
     axes: vi.fn(() => new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])),
-    history_generation: vi.fn(() => 1n),
     pick_face: vi.fn(() => pick),
     pick_sketch: vi.fn(() => undefined),
     node_parent: vi.fn(() => undefined),
@@ -69,7 +77,7 @@ function faceScene() {
     ...dm.members,
     clear_transient_segments: vi.fn(),
     add_transient_segment: vi.fn(),
-  }
+  })
   return { scene: scene as unknown as WasmScene, log: dm.log }
 }
 

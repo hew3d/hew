@@ -119,6 +119,8 @@ A shape drawn on a face normally joins that face's drawing: it cuts the face int
 
 A detached shape touches nothing until you push it. It sits on the plane as a sketch of its own, and the face under it keeps its edges and regions. Snapping still sees it, and it snaps to everything else. Later drawing never joins it, and Push/Pull on it makes a new object, never a change to the face. Detached stays on until you tap the key again or switch tools.
 
+Draw a shape exactly over one that is already there and Hew adds it as a separate shape on top, with its own row in the outliner. It behaves like a shape drawn after a Ctrl (Cmd) tap: later drawing never joins it. Click it and move it to see both. With the Line tool the separate shape appears when you finish the chain, and only when every line in the chain went over an existing one.
+
 There is no command that joins a detached shape to a face afterward. To change your mind, delete it and draw it again without the Ctrl tap.
 
 A solid's own edges are not part of the drawing. You can snap to them and draw up to them, but drawing never moves or erases them, and the Select, Move, and Delete tools treat the solid's corners and edges as the solid's.

@@ -183,6 +183,69 @@ describe('RetypeWindow', () => {
   })
 })
 
+// Line holds a retraced segment (duplicate-draw-twin D6): the click recorded
+// no step, yet a typed length must still replace that segment. `armHeld`
+// opens the window with ZERO entries, so apply undoes nothing and re-commits.
+describe('RetypeWindow — zero-entry arming (a held Line segment)', () => {
+  it('armHeld opens the window without any history step behind it', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.armHeld({ size: 1 })
+    expect(w.isOpen).toBe(true)
+    expect(w.status()).toBe('open')
+    expect(w.spec).toEqual({ size: 1 })
+    // Nothing recorded since arming, so it is not stale.
+    expect(w.isStale()).toBe(false)
+  })
+
+  it('apply on a held window undoes nothing and re-commits; the new step is then retractable', () => {
+    const scene = makeScene()
+    scene.record() // an earlier, unrelated step that must survive
+    const w = new RetypeWindow<Spec>(scene)
+    w.armHeld({ size: 1 })
+    expect(w.apply(() => { scene.record(); return true }, () => true, () => ({ size: 2 }))).toBe('ok')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    // The re-commit recorded one step, so the window now retracts one.
+    expect(w.apply(() => { scene.record(); return true }, () => true, () => ({ size: 3 }))).toBe('ok')
+    expect(scene.scene_undo).toHaveBeenCalledTimes(1)
+  })
+
+  it('retract on a held window undoes nothing', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.armHeld({ size: 1 })
+    expect(w.retract()).toBe('ok')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(w.isOpen).toBe(false)
+  })
+
+  it('a refused re-commit from a held window undoes and redoes nothing', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.armHeld({ size: 1 })
+    expect(w.apply(() => false, () => true, (s) => s)).toBe('failed')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(scene.scene_redo).not.toHaveBeenCalled()
+  })
+
+  it('a held window goes stale when anything records after it was armed', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.armHeld({ size: 1 })
+    scene.record()
+    expect(w.isStale()).toBe(true)
+    expect(w.apply(() => true, () => true, (s) => s)).toBe('stale')
+    expect(scene.scene_undo).not.toHaveBeenCalled()
+  })
+
+  it('armFrom with a zero delta still closes (only armHeld opens with no entries)', () => {
+    const scene = makeScene()
+    const w = new RetypeWindow<Spec>(scene)
+    w.armFrom({ size: 1 }, scene.history_generation())
+    expect(w.isOpen).toBe(false)
+  })
+})
+
 describe('RetypeWindow — multi-step commits', () => {
   it('armFrom measures the entries from the generation before the commit; apply undoes that many', () => {
     const scene = makeScene()

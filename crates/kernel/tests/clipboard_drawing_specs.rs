@@ -219,7 +219,6 @@ fn a_pasted_rectangle_equals_move_copy_in_plane() {
     assert_eq!(listing(&doc, ground()), listing(&expected, ground()));
     assert_eq!(report.drawn.len(), 1, "one pasted plane");
     assert_eq!(report.drawn[0].detached, None);
-    assert!(!report.drawing_unchanged);
     assert!(report.roots.is_empty());
 }
 
@@ -616,21 +615,193 @@ fn paste_in_a_group_session_folds_in_and_a_component_session_refuses() {
     assert_eq!(doc.state_hash(), before);
 }
 
-// ----------------------------------------------- Paste In Place, no change
+// ------------------------------------------- Paste In Place, a duplicate
 
-/// Paste In Place right after a copy draws nothing new: the report says so
-/// and no undo step is recorded.
+/// The live detached sketches of `doc`.
+fn detached_sketches(doc: &Document) -> Vec<SketchId> {
+    doc.sketch_ids()
+        .into_iter()
+        .filter(|&s| doc.sketch(s).is_some_and(|sk| sk.detached()))
+        .collect()
+}
+
+/// A circle drawn through the drafting engine: one analytic curve chain of
+/// `n` facets around `(cx, cy)` on the ground.
+fn draw_circle(doc: &mut Document, cx: f64, cy: f64, r: f64, n: usize) {
+    let parts = doc.draft_participants(ground(), None);
+    doc.draft(ground(), None, &parts, "Circle", |w| {
+        w.begin_curve_with_kind(
+            CurveGeom {
+                center: p(cx, cy, 0.0),
+                radius: r,
+            },
+            SketchCurveKind::Circle,
+        )?;
+        for i in 0..n {
+            let (a0, a1) = (
+                std::f64::consts::TAU * (i as f64) / (n as f64),
+                std::f64::consts::TAU * ((i + 1) as f64) / (n as f64),
+            );
+            w.add_segment(
+                p(cx + r * trig::cos(a0), cy + r * trig::sin(a0), 0.0),
+                p(cx + r * trig::cos(a1), cy + r * trig::sin(a1), 0.0),
+            )?;
+        }
+        w.end_curve();
+        Ok(())
+    })
+    .expect("draw a circle");
+}
+
+/// Paste In Place right after a copy lands exactly on the original. The
+/// draw adds nothing, so it becomes a twin (duplicate-draw-twin D10): one
+/// new detached sketch, ONE undo step, and undo restores the exact bytes.
 #[test]
-fn paste_in_place_over_the_original_changes_nothing() {
+fn paste_in_place_over_the_original_adds_one_detached_sketch() {
     let mut doc = Document::new();
-    draw_rect(&mut doc, 0.5, 0.5, 1.5, 1.5, 0.0);
+    let original = draw_rect(&mut doc, 0.5, 0.5, 1.5, 1.5, 0.0);
     let src = whole_plane(&doc, ground());
-    let before = doc.state_hash();
+    let before = doc.save();
+    let hash = doc.state_hash();
     let depth = doc.history_entries().undo.len();
+    let keys = all_keys(&doc, ground());
     let (report, _) = copy_paste(&mut doc, &[], &[src], Vec3::new(0.0, 0.0, 0.0)).expect("paste");
-    assert!(report.drawing_unchanged);
-    assert_eq!(doc.history_entries().undo.len(), depth, "no undo step");
-    assert_eq!(doc.state_hash(), before);
+    assert_eq!(
+        doc.history_entries().undo.len(),
+        depth + 1,
+        "one undo step for the twin"
+    );
+    assert_eq!(report.drawn.len(), 1);
+    let twin = report.drawn[0].detached.expect("the twin's sketch id");
+    assert_ne!(twin, original);
+    let sk = doc.sketch(twin).expect("twin is live");
+    assert!(sk.detached(), "the twin is a separate shape");
+    assert_eq!(sk.edges().len(), 4);
+    assert_eq!(sk.regions().len(), 1);
+    assert_eq!(detached_sketches(&doc), vec![twin]);
+    assert_eq!(
+        doc.sketch(original).unwrap().edges().len(),
+        4,
+        "the original is untouched"
+    );
+    // The ordinary plane's own drawing is not changed by the twin.
+    let mut own: Vec<u64> = all_keys(&doc, ground());
+    own.sort_unstable();
+    let mut was = keys;
+    was.sort_unstable();
+    assert_eq!(own, was, "the plane's drawing keeps its edges");
+    doc.undo().expect("undo");
+    assert_eq!(doc.state_hash(), hash);
+    assert_eq!(doc.save(), before, "undo restores the exact bytes");
+    assert!(detached_sketches(&doc).is_empty());
+    doc.redo().expect("redo");
+    assert_eq!(detached_sketches(&doc).len(), 1, "redo reproduces the twin");
+}
+
+/// A twin is made per carried sketch: two planes of drawing pasted in place
+/// over themselves make two twins, in ONE history step.
+#[test]
+fn a_paste_in_place_makes_one_twin_per_carried_sketch() {
+    let mut doc = Document::new();
+    draw_rect(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.0);
+    draw_rect(&mut doc, 2.0, 2.0, 3.0, 3.0, 2.0);
+    let srcs = [whole_plane(&doc, ground()), whole_plane(&doc, plane_z(2.0))];
+    let depth = doc.history_entries().undo.len();
+    let before = doc.save();
+    let (report, _) = copy_paste(&mut doc, &[], &srcs, Vec3::new(0.0, 0.0, 0.0)).expect("paste");
+    assert_eq!(report.drawn.len(), 2);
+    let twins: Vec<SketchId> = report.drawn.iter().filter_map(|d| d.detached).collect();
+    assert_eq!(twins.len(), 2, "each carried sketch has a twin");
+    assert_ne!(twins[0], twins[1]);
+    assert_eq!(detached_sketches(&doc).len(), 2);
+    assert_eq!(
+        doc.history_entries().undo.len(),
+        depth + 1,
+        "both twins are one step"
+    );
+    doc.undo().expect("undo");
+    assert_eq!(doc.save(), before);
+}
+
+/// Nodes and drawing in one paste are ONE history step, twin included:
+/// the box is copied as it is today and the duplicate rectangle beside it
+/// becomes a twin; one undo removes both, restoring the exact bytes.
+#[test]
+fn a_twin_and_pasted_nodes_are_one_history_step() {
+    let mut doc = Document::new();
+    let b = build_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 1.0);
+    draw_rect(&mut doc, 4.0, 0.0, 5.0, 1.0, 3.0);
+    let src = whole_plane(&doc, plane_z(3.0));
+    let before = doc.save();
+    let depth = doc.history_entries().undo.len();
+    let objects = doc.visible_object_ids().len();
+    let (report, _) = copy_paste(
+        &mut doc,
+        &[NodeId::Object(b)],
+        &[src],
+        Vec3::new(0.0, 0.0, 0.0),
+    )
+    .expect("paste");
+    assert_eq!(report.roots.len(), 1, "the box is copied as before");
+    assert_eq!(doc.visible_object_ids().len(), objects + 1);
+    assert!(
+        report.drawn[0].detached.is_some(),
+        "the duplicate rectangle is a twin"
+    );
+    let entries = doc.history_entries();
+    assert_eq!(entries.undo.len(), depth + 1, "one step for both");
+    assert_eq!(entries.undo.last().expect("an entry").label, "Paste");
+    let after = doc.save();
+    doc.undo().expect("undo");
+    assert_eq!(doc.save(), before, "undo restores the exact bytes");
+    doc.redo().expect("redo");
+    assert_eq!(doc.save(), after, "redo reproduces the paste");
+}
+
+/// A circle pasted over itself keeps its analytic record on the twin: the
+/// same center and radius, a Circle chain.
+#[test]
+fn a_twin_of_a_circle_keeps_its_analytic_record() {
+    let mut doc = Document::new();
+    draw_circle(&mut doc, 1.0, 1.0, 0.5, 24);
+    let src = whole_plane(&doc, ground());
+    let (report, _) = copy_paste(&mut doc, &[], &[src], Vec3::new(0.0, 0.0, 0.0)).expect("paste");
+    let twin = report.drawn[0].detached.expect("a twin of the circle");
+    let sk = doc.sketch(twin).unwrap();
+    assert!(sk.detached());
+    assert_eq!(sk.edges().len(), 24);
+    let chains: Vec<_> = sk
+        .edges()
+        .values()
+        .filter_map(|e| e.curve)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|c| sk.curve_analytic(c))
+        .collect();
+    assert_eq!(chains.len(), 1, "one analytic chain");
+    assert_eq!(chains[0].kind, SketchCurveKind::Circle);
+    assert!(chains[0].geom.center.approx_eq(p(1.0, 1.0, 0.0), 1e-9));
+    assert!((chains[0].geom.radius - 0.5).abs() < 1e-12);
+}
+
+/// A carried sketch that is only partly a duplicate makes no twin: the
+/// identical part merges as an ordinary draw does. Copy two rectangles A
+/// (x 0..1) and B (x 3..4), paste 3 m along x: A lands exactly on B, B
+/// lands on empty ground.
+#[test]
+fn a_partly_new_carried_sketch_makes_no_twin() {
+    let mut doc = Document::new();
+    draw_rect(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.0);
+    draw_rect(&mut doc, 3.0, 0.0, 4.0, 1.0, 0.0);
+    let src = whole_plane(&doc, ground());
+    let depth = doc.history_entries().undo.len();
+    let (report, _) = copy_paste(&mut doc, &[], &[src], Vec3::new(3.0, 0.0, 0.0)).expect("paste");
+    assert_eq!(report.drawn.len(), 1);
+    assert_eq!(report.drawn[0].detached, None, "no twin");
+    assert!(detached_sketches(&doc).is_empty());
+    assert_eq!(doc.history_entries().undo.len(), depth + 1);
+    // Three rectangles' worth of edges: the pasted A merged into B.
+    assert_eq!(all_keys(&doc, ground()).len(), 12);
 }
 
 /// A copy that names nothing is refused as an empty selection, and a stale
@@ -733,4 +904,440 @@ fn move_copy_ok(doc: &mut Document, plane: Plane, t: Transform) -> bool {
         return false;
     }
     true
+}
+
+/// Playtest pt-19: a rectangle centered on the origin, pasted with the
+/// anchor snapped at its own center (zero displacement), makes a twin.
+#[test]
+fn a_centered_rectangle_pasted_over_itself_makes_a_twin() {
+    for (x0, y0, x1, y1) in [(-1.0, -1.0, 1.0, 1.0), (-0.75, -0.5, 0.75, 0.5)] {
+        let mut doc = Document::new();
+        let s = draw_rect(&mut doc, x0, y0, x1, y1, 0.0);
+        let edges0 = doc.sketch(s).unwrap().edges().len();
+        let src = whole_plane(&doc, ground());
+        let depth = doc.history_entries().undo.len();
+        let (report, _) =
+            copy_paste(&mut doc, &[], &[src], Vec3::new(0.0, 0.0, 0.0)).expect("paste");
+        assert!(report.drawn[0].detached.is_some(), "a twin");
+        assert_eq!(
+            doc.sketch(s).unwrap().edges().len(),
+            edges0,
+            "original untouched"
+        );
+        assert_eq!(doc.history_entries().undo.len(), depth + 1);
+    }
+}
+
+/// Playtest pt-19 root cause: a paste landing over its original by LESS than
+/// `tol::MAKING` (0.01 mm) but more than the sketch's point merge
+/// (`tol::POINT_MERGE`, 1 nm) is not "unchanged": the ordinary draft records
+/// near-duplicate edges (sliver vertices) into the original's sketch, so no
+/// twin is made. A difference under MAKING must count as the same place.
+#[test]
+fn a_paste_off_by_under_making_still_makes_a_twin() {
+    for e in [1e-8, 1e-7, 1e-6, 5e-6] {
+        let mut doc = Document::new();
+        let s = draw_rect(&mut doc, -1.0, -1.0, 1.0, 1.0, 0.0);
+        let src = whole_plane(&doc, ground());
+        let (report, _) = copy_paste(&mut doc, &[], &[src], Vec3::new(e, -e, 0.0)).expect("paste");
+        let sk = doc.sketch(s).unwrap();
+        assert!(
+            report.drawn[0].detached.is_some() && sk.edges().len() == 4,
+            "offset {e:e}: twin={} original edges={} vertices={}",
+            report.drawn[0].detached.is_some(),
+            sk.edges().len(),
+            sk.vertices().len()
+        );
+    }
+}
+
+// ------------------------------------------- D10a: the paste near-miss nudge
+
+/// The vertex positions of a sketch as bit patterns, sorted.
+fn vertex_bits(doc: &Document, s: SketchId) -> Vec<[u64; 3]> {
+    let mut v: Vec<[u64; 3]> = doc
+        .sketch(s)
+        .expect("live sketch")
+        .vertices()
+        .values()
+        .map(|v| {
+            [
+                v.position.x.to_bits(),
+                v.position.y.to_bits(),
+                v.position.z.to_bits(),
+            ]
+        })
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+fn bits(pt: Point3) -> [u64; 3] {
+    [pt.x.to_bits(), pt.y.to_bits(), pt.z.to_bits()]
+}
+
+/// Above `tol::MAKING` (2e-5) the paste is a different place: today's
+/// result stays (no nudge, no twin, the ordinary draft stacks edges).
+#[test]
+fn a_paste_off_by_above_making_is_not_nudged() {
+    let mut doc = Document::new();
+    let s = draw_rect(&mut doc, -1.0, -1.0, 1.0, 1.0, 0.0);
+    let src = whole_plane(&doc, ground());
+    let depth = doc.history_entries().undo.len();
+    let (report, _) =
+        copy_paste(&mut doc, &[], &[src], Vec3::new(2e-5, -2e-5, 0.0)).expect("paste");
+    assert_eq!(report.drawn[0].detached, None, "no twin above MAKING");
+    assert!(detached_sketches(&doc).is_empty());
+    assert_eq!(doc.history_entries().undo.len(), depth + 1);
+    assert!(
+        doc.sketch(s).unwrap().edges().len() > 4,
+        "the ordinary draft arranged the offset copy with the original"
+    );
+}
+
+/// The nudged twin is the original's own coordinates, bit for bit, not
+/// the offset ones.
+#[test]
+fn a_nudged_twin_is_bit_equal_to_the_original() {
+    for e in [1e-8, 1e-6, 5e-6] {
+        let mut doc = Document::new();
+        let s = draw_rect(&mut doc, -1.0, -1.0, 1.0, 1.0, 0.0);
+        let want = vertex_bits(&doc, s);
+        let src = whole_plane(&doc, ground());
+        let (report, _) = copy_paste(&mut doc, &[], &[src], Vec3::new(e, -e, 0.0)).expect("paste");
+        let twin = report.drawn[0]
+            .detached
+            .unwrap_or_else(|| panic!("offset {e:e}: no twin"));
+        assert_eq!(vertex_bits(&doc, twin), want, "offset {e:e}");
+        assert_eq!(vertex_bits(&doc, s), want, "the original is untouched");
+    }
+}
+
+/// A circle pasted 1e-6 off twins and keeps its analytic record, at the
+/// original's center.
+#[test]
+fn a_circle_pasted_off_by_under_making_twins_with_its_analytic_record() {
+    let mut doc = Document::new();
+    draw_circle(&mut doc, 1.0, 1.0, 0.5, 24);
+    let src = whole_plane(&doc, ground());
+    let (report, _) =
+        copy_paste(&mut doc, &[], &[src], Vec3::new(1e-6, -1e-6, 0.0)).expect("paste");
+    let twin = report.drawn[0].detached.expect("a twin of the circle");
+    let sk = doc.sketch(twin).unwrap();
+    assert!(sk.detached());
+    assert_eq!(sk.edges().len(), 24);
+    let chains: Vec<_> = sk
+        .edges()
+        .values()
+        .filter_map(|e| e.curve)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|c| sk.curve_analytic(c))
+        .collect();
+    assert_eq!(chains.len(), 1, "one analytic chain");
+    assert_eq!(chains[0].kind, SketchCurveKind::Circle);
+    assert!(chains[0].geom.center.approx_eq(p(1.0, 1.0, 0.0), 1e-9));
+    assert!((chains[0].geom.radius - 0.5).abs() < 1e-12);
+}
+
+/// A carried sketch whose first vertex is within MAKING of an existing one
+/// but whose other vertices are not (a partly new paste) is not nudged: it
+/// merges as D10 says, and lands where the pose put it. Copy A (x 0..1) and
+/// B (x 3..4), paste 3 + 1e-6 along x: A lands 1e-6 off B, B on empty ground.
+#[test]
+fn a_partly_new_paste_with_a_near_first_vertex_is_not_nudged() {
+    let mut doc = Document::new();
+    draw_rect(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.0);
+    draw_rect(&mut doc, 3.0, 0.0, 4.0, 1.0, 0.0);
+    let src = whole_plane(&doc, ground());
+    let (report, _) =
+        copy_paste(&mut doc, &[], &[src], Vec3::new(3.0 + 1e-6, 0.0, 0.0)).expect("paste");
+    assert_eq!(report.drawn[0].detached, None, "no twin");
+    assert!(detached_sketches(&doc).is_empty());
+    // B's copy kept the pose's x (7 + 1e-6), not shifted by -1e-6.
+    let landed = doc.sketch_ids().into_iter().any(|s| {
+        doc.sketch(s).is_some_and(|sk| {
+            sk.vertices()
+                .values()
+                .any(|v| (v.position.x - (7.0 + 1e-6)).abs() < 1e-12)
+        })
+    });
+    assert!(landed, "the new part landed where the pose put it");
+}
+
+/// One undo restores the exact bytes of a nudged paste, and redo
+/// reproduces it.
+#[test]
+fn undo_of_a_nudged_paste_restores_the_exact_bytes() {
+    let mut doc = Document::new();
+    draw_rect(&mut doc, -1.0, -1.0, 1.0, 1.0, 0.0);
+    let src = whole_plane(&doc, ground());
+    let before = doc.save();
+    let hash = doc.state_hash();
+    let depth = doc.history_entries().undo.len();
+    let (report, _) =
+        copy_paste(&mut doc, &[], &[src], Vec3::new(1e-6, -1e-6, 0.0)).expect("paste");
+    assert!(report.drawn[0].detached.is_some(), "a twin");
+    assert_eq!(doc.history_entries().undo.len(), depth + 1);
+    let after = doc.save();
+    doc.undo().expect("undo");
+    assert_eq!(doc.state_hash(), hash);
+    assert_eq!(doc.save(), before, "undo restores the exact bytes");
+    doc.redo().expect("redo");
+    assert_eq!(doc.save(), after, "redo reproduces the paste");
+}
+
+/// A nudged twin and a pasted Object are still ONE history step.
+#[test]
+fn a_nudged_twin_and_a_pasted_object_are_one_history_step() {
+    let mut doc = Document::new();
+    let b = build_box(&mut doc, 0.0, 0.0, 1.0, 1.0, 1.0);
+    draw_rect(&mut doc, 4.0, 0.0, 5.0, 1.0, 3.0);
+    let src = whole_plane(&doc, plane_z(3.0));
+    let before = doc.save();
+    let depth = doc.history_entries().undo.len();
+    let objects = doc.visible_object_ids().len();
+    let (report, _) = copy_paste(
+        &mut doc,
+        &[NodeId::Object(b)],
+        &[src],
+        Vec3::new(1e-6, 1e-6, 0.0),
+    )
+    .expect("paste");
+    assert_eq!(doc.visible_object_ids().len(), objects + 1);
+    assert!(report.drawn[0].detached.is_some(), "the rectangle twins");
+    let entries = doc.history_entries();
+    assert_eq!(entries.undo.len(), depth + 1, "one step for both");
+    doc.undo().expect("undo");
+    assert_eq!(doc.save(), before, "undo restores the exact bytes");
+}
+
+/// [`copy_paste`] with `extra` applied after the copy's own placement (a
+/// rotation, say), then displaced by `d`.
+fn copy_paste_posed(
+    doc: &mut Document,
+    drawing: &[DrawnSource],
+    extra: &Transform,
+    d: Vec3,
+) -> Result<(kernel::InsertReport, kernel::DocChange), DocumentError> {
+    let item = doc.extract_clipboard_item_with_drawing(&[], drawing, ORIGIN)?;
+    let placement = doc
+        .extract_placement_with_drawing(&[], drawing)
+        .expect("a placement");
+    doc.insert_document(
+        &item,
+        &InsertOptions {
+            pose: placement.then(extra).then(&Transform::translation(d)),
+            provenance: None,
+            origin: Some(ORIGIN.to_string()),
+            drawing: DrawingInsert::Draw,
+            hidden_objects: BTreeSet::new(),
+        },
+    )
+}
+
+/// The three frame checks below: a twin made, its vertices bit-equal to
+/// the original's, the original untouched, one undo restoring the bytes.
+fn assert_nudged_twin(
+    doc: &mut Document,
+    orig: SketchId,
+    paste: impl FnOnce(&mut Document) -> kernel::InsertReport,
+) {
+    let want = vertex_bits(doc, orig);
+    let before = doc.save();
+    let depth = doc.history_entries().undo.len();
+    let report = paste(doc);
+    let twin = report.drawn[0].detached.expect("a twin");
+    assert_eq!(vertex_bits(doc, twin), want, "bit-equal to the original");
+    assert_eq!(vertex_bits(doc, orig), want, "the original is untouched");
+    assert_eq!(doc.history_entries().undo.len(), depth + 1, "one step");
+    doc.undo().expect("undo");
+    assert_eq!(doc.save(), before, "undo restores the exact bytes");
+}
+
+/// A rotated pose: a square centered on the origin, pasted turned a
+/// quarter and half turn about the vertical axis and 1e-6 off, lands on
+/// its original's own vertices (the comparison is in the posed frame).
+#[test]
+fn a_rotated_paste_off_by_under_making_twins_bit_equal() {
+    for turns in [1.0, 2.0] {
+        let mut doc = Document::new();
+        let s = draw_rect(&mut doc, -1.0, -1.0, 1.0, 1.0, 0.0);
+        let src = whole_plane(&doc, ground());
+        let rot = Transform::rotation(
+            Vec3::new(0.0, 0.0, 1.0),
+            turns * std::f64::consts::FRAC_PI_2,
+        )
+        .expect("rotation");
+        assert_nudged_twin(&mut doc, s, |d| {
+            copy_paste_posed(d, &[src], &rot, Vec3::new(1e-6, -1e-6, 0.0))
+                .expect("paste")
+                .0
+        });
+    }
+}
+
+/// A plane that is not the ground: a rectangle on the vertical plane
+/// y = 2, pasted 1e-6 off along its own axes, twins bit-equal.
+#[test]
+fn a_paste_on_a_vertical_plane_twins_bit_equal() {
+    let plane =
+        Plane::from_point_normal(p(0.0, 2.0, 0.0), Vec3::new(0.0, 1.0, 0.0)).expect("plane");
+    let mut doc = Document::new();
+    let parts = doc.draft_participants(plane, None);
+    let (report, _) = doc
+        .draft(plane, None, &parts, "Rectangle", |w| {
+            let c = [
+                p(-1.0, 2.0, 1.0),
+                p(1.0, 2.0, 1.0),
+                p(1.0, 2.0, 3.0),
+                p(-1.0, 2.0, 3.0),
+            ];
+            for i in 0..4 {
+                w.add_segment(c[i], c[(i + 1) % 4])?;
+            }
+            Ok(())
+        })
+        .expect("draw on the wall plane");
+    let s = *report.sketches.last().expect("a sketch");
+    let src = whole_plane(&doc, plane);
+    assert_nudged_twin(&mut doc, s, |d| {
+        copy_paste(d, &[], &[src], Vec3::new(1e-6, 0.0, -1e-6))
+            .expect("paste")
+            .0
+    });
+}
+
+/// A paste over an Object face's own outline: a rectangle imprinted on a
+/// box top (drawn there, so it is the face's own edges), copied and pasted
+/// 1e-6 off, twins onto the imprint's own vertices. (The solid's boundary
+/// edges are not drawing edges and list no keys, so the imprint is the
+/// outline a person can copy.)
+#[test]
+fn a_paste_over_an_object_faces_outline_twins_bit_equal() {
+    let mut doc = Document::new();
+    let b = build_box(&mut doc, 0.0, 0.0, 4.0, 4.0, 1.0);
+    let top = plane_z(1.0);
+    let parts = doc.draft_participants(top, None);
+    doc.draft(top, None, &parts, "Rectangle", |w| {
+        rect(w, 1.0, 1.0, 2.0, 2.0, 1.0)
+    })
+    .expect("imprint a rectangle on the top");
+    let faces = doc.object(b).unwrap().faces().len();
+    assert!(faces > 6, "the rectangle imprinted the top face");
+    let src = whole_plane(&doc, top);
+    let before = doc.save();
+    let depth = doc.history_entries().undo.len();
+    let (report, _) =
+        copy_paste(&mut doc, &[], &[src], Vec3::new(1e-6, -1e-6, 0.0)).expect("paste");
+    let twin = report.drawn[0].detached.expect("a twin");
+    let got = vertex_bits(&doc, twin);
+    let mut want: Vec<[u64; 3]> = [(1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0)]
+        .iter()
+        .map(|&(x, y)| bits(p(x, y, 1.0)))
+        .collect();
+    want.sort_unstable();
+    assert_eq!(got, want, "the imprint's own corners, bit for bit");
+    assert_eq!(
+        doc.object(b).unwrap().faces().len(),
+        faces,
+        "face untouched"
+    );
+    assert_eq!(doc.history_entries().undo.len(), depth + 1, "one step");
+    doc.undo().expect("undo");
+    assert_eq!(doc.save(), before, "undo restores the exact bytes");
+}
+
+/// A detached source is never nudged: its copy lands where the pose puts
+/// it, 1e-6 off an ordinary rectangle, and does not move onto it.
+#[test]
+fn a_detached_source_is_never_nudged() {
+    // 2^-20 (about 9.5e-7): exact in binary, so the pose round trip is bit-exact.
+    const DYADIC: f64 = 1.0 / 1048576.0;
+    let mut doc = Document::new();
+    let ordinary = draw_rect(&mut doc, 0.0, 0.0, 1.0, 1.0, 0.0);
+    let (report, _) = doc
+        .draft_detached_new(ground(), None, "Detached", |w| {
+            rect(w, DYADIC, 0.0, 1.0 + DYADIC, 1.0, 0.0)
+        })
+        .expect("draw detached");
+    let detached = report.sketches[0];
+    let want = vertex_bits(&doc, detached);
+    let islands: Vec<_> = doc.sketch(detached).unwrap().islands().keys().collect();
+    let (report, _) = copy_paste(
+        &mut doc,
+        &[],
+        &[DrawnSource::Islands(detached, islands)],
+        Vec3::new(0.0, 0.0, 0.0),
+    )
+    .expect("paste");
+    let copy = report.drawn[0].detached.expect("a new detached sketch");
+    assert_ne!(copy, detached);
+    assert_eq!(
+        vertex_bits(&doc, copy),
+        want,
+        "not moved onto the ordinary one"
+    );
+    assert_eq!(doc.sketch(ordinary).unwrap().edges().len(), 4);
+}
+
+/// The twin's id and anchors stay usable: `drawn[0].detached` is the twin,
+/// and the anchors are the original's own segments (the shifted pose), so
+/// the app's `pastedDrawingRefs` finds the twin.
+#[test]
+fn a_nudged_twin_keeps_its_id_and_anchors_on_the_original() {
+    let mut doc = Document::new();
+    let s = draw_rect(&mut doc, -1.0, -1.0, 1.0, 1.0, 0.0);
+    let orig = doc.sketch(s).unwrap();
+    let mut want: Vec<([u64; 3], [u64; 3])> = orig
+        .edges()
+        .values()
+        .map(|e| {
+            let a = bits(orig.vertices()[e.from].position);
+            let b = bits(orig.vertices()[e.to].position);
+            (a.min(b), a.max(b))
+        })
+        .collect();
+    want.sort_unstable();
+    let src = whole_plane(&doc, ground());
+    let (report, _) =
+        copy_paste(&mut doc, &[], &[src], Vec3::new(1e-6, -1e-6, 0.0)).expect("paste");
+    let d = &report.drawn[0];
+    let twin = d.detached.expect("a twin");
+    assert!(doc.sketch(twin).is_some_and(|sk| sk.detached()));
+    let mut got: Vec<([u64; 3], [u64; 3])> = d
+        .anchors
+        .iter()
+        .map(|&(a, b)| (bits(a).min(bits(b)), bits(a).max(bits(b))))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, want, "anchors are the original's segments");
+}
+
+/// The offsets measured in the running app (Paste, snapped to the Origin,
+/// over a rectangle drawn by two unsnapped clicks): the original's center
+/// is (+7.64e-8, -8.00e-8) from the paste point. It must twin.
+#[test]
+fn the_app_measured_paste_offset_still_makes_a_twin() {
+    let mut doc = Document::new();
+    let s = draw_rect(
+        &mut doc,
+        -0.9999999236040629,
+        -1.000000080034246,
+        1.0000000763959371,
+        0.9999999199657541,
+        0.0,
+    );
+    let want = vertex_bits(&doc, s);
+    let src = whole_plane(&doc, ground());
+    let (report, _) = copy_paste(
+        &mut doc,
+        &[],
+        &[src],
+        Vec3::new(-7.639593713193449e-8, 8.003424589730912e-8, 0.0),
+    )
+    .expect("paste");
+    let twin = report.drawn[0].detached.expect("a twin");
+    assert_eq!(doc.sketch(s).unwrap().edges().len(), 4);
+    assert_eq!(vertex_bits(&doc, twin), want);
 }

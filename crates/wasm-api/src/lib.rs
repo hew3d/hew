@@ -1252,12 +1252,6 @@ fn insert_report_to_js(report: &kernel::InsertReport) -> JsValue {
     );
     let drawn = js_sys::JSON::parse(&drawn.to_string()).unwrap_or(JsValue::NULL);
     Reflect::set(&js, &JsValue::from_str("drawn"), &drawn).unwrap();
-    Reflect::set(
-        &js,
-        &JsValue::from_str("drawingUnchanged"),
-        &JsValue::from_bool(report.drawing_unchanged),
-    )
-    .unwrap();
     js.into()
 }
 
@@ -3508,6 +3502,37 @@ impl SnapJs {
             .map(|i| i.data().as_ffi())
     }
 
+    /// Set on a snap of a detached sketch edge whose edge tied an Object
+    /// edge in this query; the point lies on the Object edge named here.
+    /// Also set on a detached-sketch Endpoint snap that lies on an Object
+    /// edge (within the tie depth). Never set on an ordinary sketch's
+    /// endpoint on its own provenance, or under an axis lock.
+    /// `undefined` on every other snap. Read with `yielded_element` /
+    /// `yielded_instance`.
+    pub fn yielded_object(&self) -> Option<u64> {
+        self.snap
+            .yielded_object_edge
+            .map(|s| s.object.data().as_ffi())
+    }
+
+    /// The edge handle of the Object edge beneath a twin; see
+    /// `yielded_object`.
+    pub fn yielded_element(&self) -> Option<u64> {
+        self.snap.yielded_object_edge.and_then(|s| match s.element {
+            ElementRef::Edge(e) => Some(e.data().as_ffi()),
+            _ => None,
+        })
+    }
+
+    /// The placing instance of the Object edge beneath a twin, if it is
+    /// instanced geometry; see `yielded_object`.
+    pub fn yielded_instance(&self) -> Option<u64> {
+        self.snap
+            .yielded_object_edge
+            .and_then(|s| s.instance)
+            .map(|i| i.data().as_ffi())
+    }
+
     /// Source element handle: within the object for Object provenance, or
     /// the sketch-edge handle for sketch provenance (see `element_kind`).
     pub fn element(&self) -> Option<u64> {
@@ -4076,6 +4101,8 @@ impl Scene {
                 }
             }
             self.inference.add_sketch_edges(sid, &segments);
+            // `add_sketch_edges` clears the mark with `remove_sketch`.
+            self.inference.set_sketch_detached(sid, source.detached());
             self.inference.add_sketch_vertices(sid, &vertices);
             if let Some(scale) = pose.similarity_scale() {
                 let rims: Vec<SketchCurveRim> = source
@@ -11854,9 +11881,12 @@ impl Scene {
         };
         let scope = self.sketch_pick_scope();
         self.inference
-            .pick_sketch_edge_preferring(&ray, SKETCH_PICK_APERTURE, &|s| {
-                scope.as_ref().is_some_and(|sc| sc.contains(s))
-            })
+            .pick_sketch_edge_tied(
+                &ray,
+                SKETCH_PICK_APERTURE,
+                &|s| scope.as_ref().is_some_and(|sc| sc.contains(s)),
+                &|s| self.doc.sketch(s).is_some_and(kernel::Sketch::detached),
+            )
             .map(|(id, _)| id.data().as_ffi())
     }
 
@@ -11879,9 +11909,12 @@ impl Scene {
         };
         let scope = self.sketch_pick_scope();
         self.inference
-            .pick_sketch_edge_preferring(&ray, SKETCH_PICK_APERTURE, &|s| {
-                scope.as_ref().is_some_and(|sc| sc.contains(s))
-            })
+            .pick_sketch_edge_tied(
+                &ray,
+                SKETCH_PICK_APERTURE,
+                &|s| scope.as_ref().is_some_and(|sc| sc.contains(s)),
+                &|s| self.doc.sketch(s).is_some_and(kernel::Sketch::detached),
+            )
             .and_then(|(sid, eid)| {
                 let sketch = self.doc.sketch(sid)?;
                 let edge = sketch.edges().get(eid)?;
@@ -12048,9 +12081,26 @@ impl Scene {
         let dir = kernel::Vec3::new(dx, dy, dz);
         let mut best: Option<(f64, f64, SketchId, SketchRegionId)> = None;
         let mut best_in_scope: Option<(f64, f64, SketchId, SketchRegionId)> = None;
-        let beats = |best: &Option<(f64, f64, SketchId, SketchRegionId)>, t: f64, area: f64| {
-            best.is_none_or(|(best_t, best_area, _, _)| {
-                t < best_t || ((t - best_t).abs() < kernel::tol::PLANE_DIST && area < best_area)
+        // A tie (depths within `PICK_TIE_DEPTH`, float noise between two
+        // draws) goes to a detached sketch over a non-detached one, then to
+        // the smaller region; between equals the first visited stays.
+        let beats = |best: &Option<(f64, f64, SketchId, SketchRegionId)>,
+                     t: f64,
+                     area: f64,
+                     sid: SketchId| {
+            let detached = |s: SketchId| self.doc.sketch(s).is_some_and(kernel::Sketch::detached);
+            best.is_none_or(|(best_t, best_area, best_sid, _)| {
+                let tie =
+                    (t - best_t).abs() <= kernel::tol::PLANE_DIST.max(::inference::PICK_TIE_DEPTH);
+                // Coincident shapes (same depth, same area within float
+                // noise) go to the detached one; a clearly smaller region
+                // still wins whatever it is.
+                let same_area =
+                    (area - best_area).abs() <= 1e-9 * area.abs().max(best_area.abs()).max(1.0);
+                if tie && same_area && detached(sid) != detached(best_sid) {
+                    return detached(sid);
+                }
+                t < best_t || (tie && area < best_area)
             })
         };
         for sid in self.doc.visible_sketch_ids() {
@@ -12075,10 +12125,10 @@ impl Scene {
                     continue;
                 }
                 let area = sketch.region_area(rid).unwrap_or(f64::INFINITY);
-                if beats(&best, t, area) {
+                if beats(&best, t, area, sid) {
                     best = Some((t, area, sid, rid));
                 }
-                if beats(&best_in_scope, t, area) && scope.is_some_and(|sc| sc.contains(sid)) {
+                if beats(&best_in_scope, t, area, sid) && scope.is_some_and(|sc| sc.contains(sid)) {
                     best_in_scope = Some((t, area, sid, rid));
                 }
             }
@@ -12108,6 +12158,24 @@ impl Scene {
             })
             .filter_map(|i| Some((i, self.doc.instance_pose(i)?, self.doc.instance_def(i)?)))
             .collect()
+    }
+}
+
+/// Within each run of ranked hits that tie with the run's first, moves the
+/// hits `wins` accepts ahead of the rest, keeping the order otherwise (a
+/// stable partition, so the winner is the same on every call).
+fn promote_detached_ties<T>(
+    hits: &mut [T],
+    tied: impl Fn(&T, &T) -> bool,
+    wins: impl Fn(&T) -> bool,
+) {
+    let mut start = 0;
+    while start < hits.len() {
+        let end = (start + 1..hits.len())
+            .find(|&k| !tied(&hits[start], &hits[k]))
+            .unwrap_or(hits.len());
+        hits[start..end].sort_by_key(|h| !wins(h));
+        start = end;
     }
 }
 
@@ -12262,8 +12330,18 @@ impl Scene {
                     continue;
                 }
                 let area = sketch.region_area(rid).unwrap_or(f64::INFINITY);
-                if best.is_none_or(|(best_t, best_area, _, _)| {
-                    t < best_t || ((t - best_t).abs() < kernel::tol::PLANE_DIST && area < best_area)
+                // Detached wins a tie, as in the world pick.
+                let detached =
+                    |s: SketchId| self.doc.sketch(s).is_some_and(kernel::Sketch::detached);
+                if best.is_none_or(|(best_t, best_area, best_sid, _)| {
+                    let tie = (t - best_t).abs()
+                        <= kernel::tol::PLANE_DIST.max(::inference::PICK_TIE_DEPTH);
+                    let same_area =
+                        (area - best_area).abs() <= 1e-9 * area.abs().max(best_area.abs()).max(1.0);
+                    if tie && same_area && detached(sid) != detached(best_sid) {
+                        return detached(sid);
+                    }
+                    t < best_t || (tie && area < best_area)
                 }) {
                     best = Some((t, area, sid, rid));
                 }
@@ -12325,7 +12403,9 @@ impl Scene {
             local.add_sketch(sid, &segments);
         }
         local
-            .pick_sketch_edge(&ray, SKETCH_PICK_APERTURE)
+            .pick_sketch_edge_tied(&ray, SKETCH_PICK_APERTURE, &|_| false, &|s| {
+                self.doc.sketch(s).is_some_and(kernel::Sketch::detached)
+            })
             .and_then(|(sid, eid)| {
                 let sketch = self.doc.sketch(sid)?;
                 let edge = sketch.edges().get(eid)?;
@@ -12398,8 +12478,15 @@ impl Scene {
         let tie = SKETCH_PICK_APERTURE * inference::RANK_TIE_FRACTION;
         // (angle bucket, depth, placement, sketch, cone point): every line
         // in the cone, at the point and depth it ranks by.
-        type Hit = (i64, f64, InstanceId, SketchId, Point3);
+        type Hit = (i64, f64, InstanceId, SketchId, Point3, f64);
         let rank = |x: &Hit, y: &Hit| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1));
+        // A tie (angle and depth within the world pick's windows) goes to
+        // a detached sketch; among equals the walk order stays.
+        let detached = |s: SketchId| self.doc.sketch(s).is_some_and(kernel::Sketch::detached);
+        let tied = |x: &Hit, y: &Hit| {
+            (x.5 - y.5).abs() <= inference::PICK_TIE_ANGLE
+                && (x.1 - y.1).abs() <= inference::PICK_TIE_DEPTH
+        };
         let mut ranked: Vec<Hit> = Vec::new();
         for (root, pose, def) in self.instance_sketch_roots() {
             let entry = lines.get(&self.doc, def);
@@ -12429,16 +12516,18 @@ impl Scene {
                         continue;
                     };
                     let bucket = inference::rank_distance_bucket(ang, tie);
-                    hits.push((bucket, depth, root, sid, point));
+                    hits.push((bucket, depth, root, sid, point, ang));
                 }
             }
             hits.sort_by(rank);
+            promote_detached_ties(&mut hits, tied, |h| detached(h.3));
             hits.truncate(INSTANCE_PICK_HITS_PER_PLACEMENT);
             ranked.extend(hits);
         }
         // Stable: equal ranks keep their placement's walk order.
         ranked.sort_by(rank);
-        for (_, depth, root, sid, point) in ranked {
+        promote_detached_ties(&mut ranked, tied, |h| detached(h.3));
+        for (_, depth, root, sid, point, _) in ranked {
             out.push(root, sid, depth, point);
         }
         out
@@ -12496,6 +12585,13 @@ impl Scene {
                 start = end;
             }
         };
+        let detached = |s: SketchId| self.doc.sketch(s).is_some_and(kernel::Sketch::detached);
+        // Coincident fills (same depth, same area within float noise) are
+        // a tie, which a detached sketch wins, as in the world pick.
+        let tied = |x: &Hit, y: &Hit| {
+            (x.0 - y.0).abs() <= kernel::tol::PLANE_DIST.max(inference::PICK_TIE_DEPTH)
+                && (x.1 - y.1).abs() <= 1e-9 * x.1.abs().max(y.1.abs()).max(1.0)
+        };
         let mut lines = DefLinesMemo::default();
         // (depth, world area, placement, sketch, world point): one per
         // sketch whose fill the ray enters, its smallest region there.
@@ -12551,10 +12647,12 @@ impl Scene {
                 }
             }
             rank(&mut hits);
+            promote_detached_ties(&mut hits, tied, |h| detached(h.3));
             hits.truncate(INSTANCE_PICK_HITS_PER_PLACEMENT);
             ranked.extend(hits);
         }
         rank(&mut ranked);
+        promote_detached_ties(&mut ranked, tied, |h| detached(h.3));
         for (depth, _, root, sid, point) in ranked {
             out.push(root, sid, depth, point);
         }
@@ -12619,9 +12717,12 @@ impl Scene {
         };
         let scope = self.sketch_pick_scope();
         self.inference
-            .pick_sketch_vertex_preferring(&ray, SKETCH_PICK_APERTURE, &|s| {
-                scope.as_ref().is_some_and(|sc| sc.contains(s))
-            })
+            .pick_sketch_vertex_tied(
+                &ray,
+                SKETCH_PICK_APERTURE,
+                &|s| scope.as_ref().is_some_and(|sc| sc.contains(s)),
+                &|s| self.doc.sketch(s).is_some_and(kernel::Sketch::detached),
+            )
             .map(|(sid, vid, pos)| SketchVertexPickJs {
                 sketch: sid.data().as_ffi(),
                 vertex: vid.data().as_ffi(),
@@ -15078,13 +15179,12 @@ impl Scene {
     /// Returns `{ rootKinds: number[], rootIds: string[] (decimal u64),
     /// definitionsAdded, definitionsReused, definitionsLinked,
     /// materialsAdded, materialsReused, objectsAdded, guidesAdded,
-    /// worldSketchesSkipped, annotationsSkipped, drawn, drawingUnchanged }`,
+    /// worldSketchesSkipped, annotationsSkipped, drawn }`,
     /// where `drawn` is one `{ plane: [px,py,pz,nx,ny,nz], detached: string
     /// (decimal sketch id) | null, anchors: [[[x,y,z],[x,y,z]],..] }` per
     /// pasted sketch (world coordinates; every pasted segment, for finding
-    /// the pasted shapes again by geometry) and `drawingUnchanged` is true
-    /// when every draw drew nothing new (Paste In Place exactly over the
-    /// original, which records no step when no node was pasted either).
+    /// the pasted shapes again by geometry). A sketch pasted exactly over
+    /// its original comes back as a detached twin (`detached` set).
     pub fn insert_item(
         &mut self,
         bytes: &[u8],
@@ -17075,6 +17175,9 @@ impl Scene {
                 }
                 DraftBeginCurve { draft } => {
                     self.draft_begin_curve(draft)?;
+                }
+                DraftTwinIfUnchanged { draft } => {
+                    self.draft_twin_if_unchanged(draft)?;
                 }
                 HistoryBracketOpen => {
                     self.history_bracket_open()?;

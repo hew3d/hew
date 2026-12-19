@@ -17,6 +17,8 @@ describe('parseInsertResult', () => {
     })
     expect(result.rootKinds).toEqual([2, 0])
     expect(result.rootIds).toEqual([4294967297n, 12n])
+    // The report no longer carries a drawing-unchanged flag (a duplicate paste makes a separate copy).
+    expect(result).not.toHaveProperty('drawingUnchanged')
     expect(result.definitionsReused).toBe(0)
     expect(result.worldSketchesSkipped).toBe(1)
     expect(result.annotationsSkipped).toBe(2)
@@ -28,7 +30,6 @@ describe('parseInsertResult', () => {
     expect(result.rootIds).toEqual([])
     expect(result.definitionsReused).toBe(0)
     expect(result.drawn).toEqual([])
-    expect(result.drawingUnchanged).toBe(false)
   })
 
   it("parses a paste's drawn sketches (v1.5 decisions D3)", () => {
@@ -40,12 +41,11 @@ describe('parseInsertResult', () => {
         { plane: [0, 0, 1, 0, 0, 1], detached: '4294967298', anchors: [] },
         { plane: [0, 0], detached: null, anchors: [] },
       ],
-      drawingUnchanged: true,
     })
+    expect(result).not.toHaveProperty('drawingUnchanged')
     expect(result.drawn).toEqual([
       { plane: [0, 0, 0, 0, 0, 1], detached: null, anchors: [[[0, 0, 0], [1, 0, 0]]] },
       { plane: [0, 0, 1, 0, 0, 1], detached: 4294967298n, anchors: [] },
     ])
-    expect(result.drawingUnchanged).toBe(true)
   })
 })

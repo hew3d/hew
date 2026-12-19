@@ -44,6 +44,12 @@ function makeScene(opts: { instance?: bigint; mock?: DraftMockOpts } = {}) {
     clear_transient_segments: vi.fn(),
     add_transient_segment: vi.fn(),
   }
+  // Each draft_end records one undo step: history_generation moves with it,
+  // as the real kernel's does, so the tool sees every segment as recorded.
+  let gen = 1n
+  const baseEnd = scene.draft_end as (d: bigint) => string
+  scene.history_generation = vi.fn(() => gen)
+  scene.draft_end = vi.fn((d: bigint) => { const r = baseEnd(d); gen += 1n; return r })
   return { scene: scene as unknown as WasmScene & typeof scene, dm }
 }
 

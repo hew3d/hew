@@ -165,18 +165,37 @@ export function worldFacePlane(
   return { point, normal }
 }
 
+/** The Object edge or corner a draw tool should treat `snap` as sitting on:
+ *  the snap's own Object element, or — for a detached sketch edge (a twin)
+ *  whose edge tied an Object edge in this query — the Object edge it
+ *  yielded to (`yieldedObject`). That also covers a detached sketch's
+ *  Endpoint snap that lies on an Object edge (within the tie depth); never
+ *  an ordinary sketch's endpoint on its own provenance, or under an axis
+ *  lock. A draw sees the solid beneath a separate shape as if the shape
+ *  were absent; a pick keeps reading the primary provenance. `null` for
+ *  anything else. */
+export function objectBoundaryOf(
+  snap: Snap | null,
+): { object: bigint; element: bigint | undefined; instance: bigint | undefined } | null {
+  if (snap === null) return null
+  if (snap.object !== undefined && (snap.elementKind === 'vertex' || snap.elementKind === 'edge')) {
+    return { object: snap.object, element: snap.element, instance: snap.instance }
+  }
+  if (snap.yieldedObject !== undefined) {
+    return { object: snap.yieldedObject, element: snap.yieldedElement, instance: snap.yieldedInstance }
+  }
+  return null
+}
+
 /** Whether `snap` sits on an OBJECT's edge or corner — the one place a pick
  *  ray misses the faces under it (strict polygon test at the boundary), so
  *  the ranked boundary pick (`FacePickCache.faceThrough`) must answer which
- *  face the point belongs to. A type guard: the snap is non-null past it. */
+ *  face the point belongs to. Includes a twin snap that kept the Object
+ *  edge beneath it (`objectBoundaryOf`). */
 export function snapOnObjectBoundary(
   snap: Snap | null,
-): snap is Snap & { object: bigint; elementKind: 'vertex' | 'edge' } {
-  return (
-    snap !== null &&
-    snap.object !== undefined &&
-    (snap.elementKind === 'vertex' || snap.elementKind === 'edge')
-  )
+): snap is Snap & ({ object: bigint } | { yieldedObject: bigint }) {
+  return objectBoundaryOf(snap) !== null
 }
 
 /**

@@ -128,6 +128,11 @@ function snapJsToSnap(s: SnapJs): Snap {
     const line = s.meeting_line()
     const elem = s.element()
     const elemKind = s.element_kind()
+    const yieldedObject = s.yielded_object()
+    const yielded =
+      yieldedObject !== undefined
+        ? { yieldedObject, yieldedElement: s.yielded_element(), yieldedInstance: s.yielded_instance() }
+        : {}
     return {
       x: s.x(),
       y: s.y(),
@@ -150,6 +155,7 @@ function snapJsToSnap(s: SnapJs): Snap {
       sketch: s.sketch(),
       sketchRegion: s.sketch_region(),
       sketchCurve: s.sketch_curve(),
+      ...yielded,
     }
   } finally {
     s.free()

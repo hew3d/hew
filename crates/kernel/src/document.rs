@@ -5226,10 +5226,6 @@ pub struct InsertReport {
     /// order: the plane it was drawn on and its pasted segments, so a
     /// caller finds the pasted shapes again by geometry. Empty otherwise.
     pub drawn: Vec<DrawnInsert>,
-    /// Whether every draw of [`InsertReport::drawn`] drew nothing new (a
-    /// Paste In Place exactly over the original). `false` when nothing was
-    /// drawn.
-    pub drawing_unchanged: bool,
 }
 
 /// The authoritative model: the tree of Sketches and solid Objects plus the
@@ -9588,8 +9584,8 @@ impl Document {
     /// ([`Document::draft_detached_new`]). The nodes and the drawing are
     /// then ONE undo step labeled "Paste" (a history bracket), redone
     /// whole; any refusal in any part leaves the document exactly as it
-    /// was. A paste that changes nothing (drawing only, landing exactly
-    /// over itself) records no step ([`InsertReport::drawing_unchanged`]).
+    /// was. A carried sketch landing exactly over itself is drawn again
+    /// as a detached twin, in the same step.
     /// The pose should be a similarity, as for nodes: under any other a
     /// circle's analytic identity is dropped (its facets stay).
     ///
@@ -9666,11 +9662,10 @@ impl Document {
         } else {
             (InsertReport::default(), DocChange::default())
         };
-        let (drawn, ch, changed) =
+        let (drawn, ch) =
             self.draw_carried(item, carried, &options.pose, &options.hidden_objects)?;
         clipboard::merge_change(&mut change, ch);
         report.world_sketches_skipped = 0;
-        report.drawing_unchanged = !drawn.is_empty() && !changed;
         report.drawn = drawn;
         Ok((report, change))
     }

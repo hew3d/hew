@@ -137,7 +137,7 @@ Paste into the same model and you get a linked copy of what you copied, just as 
 
 Pasting the same clipboard twice doesn't make two shapes; the second paste joins the same set of linked copies.
 
-Pasted shapes behave as if you drew them where they land. Paste a rectangle onto a box's face and it splits the face, ready for Push/Pull; paste it over other lines and they split each other; paste it in empty space and it becomes a new sketch. A pasted shape keeps the orientation it was copied with, so a rectangle copied from the ground stays flat even when you click on a wall. Circles stay true circles, and a shape drawn as a separate shape stays separate. One Undo removes the whole paste, objects and shapes together. Paste In Place right after a copy has nothing to add, so Hew tells you the shapes are already there and leaves the model alone.
+Pasted shapes behave as if you drew them where they land. Paste a rectangle onto a box's face and it splits the face, ready for Push/Pull; paste it over other lines and they split each other; paste it in empty space and it becomes a new sketch. A pasted shape keeps the orientation it was copied with, so a rectangle copied from the ground stays flat even when you click on a wall. Circles stay true circles, and a shape drawn as a separate shape stays separate. One Undo removes the whole paste, objects and shapes together. Paste In Place right after a copy puts a separate copy exactly on the original. The copy has its own row in the outliner; move it to see both.
 
 ## Deleting
 

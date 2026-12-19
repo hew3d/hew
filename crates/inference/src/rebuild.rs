@@ -209,6 +209,7 @@ impl InferenceScene {
             self.add_sketch_vertices(id, &vertices);
         }
         if let Some(s) = doc.sketch(id) {
+            self.set_sketch_detached(id, s.detached());
             // Curve rims: a drawn circle or arc's exact center, quadrants
             // and tangents snap before any extrusion.
             self.add_sketch_curves(id, &s.curve_rims());

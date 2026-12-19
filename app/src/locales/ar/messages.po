@@ -1747,8 +1747,8 @@ msgid "All supported files"
 msgstr "كل الملفات المدعومة"
 
 #: src/clipboard/drawingClipboard.ts
-msgid "Already here: the pasted drawing matches what is drawn"
-msgstr "موجود بالفعل: الرسم الملصوق يطابق ما هو مرسوم"
+#~ msgid "Already here: the pasted drawing matches what is drawn"
+#~ msgstr "موجود بالفعل: الرسم الملصوق يطابق ما هو مرسوم"
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Also open a public GitHub issue"

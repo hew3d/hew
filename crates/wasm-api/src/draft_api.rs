@@ -60,11 +60,33 @@ impl Pose {
     }
 }
 
+/// One replayable draft call, as received (the duplicate-draw twin
+/// re-issues these into a detached draft; docs/design/duplicate-draw-twin.md D2).
+#[derive(Debug, Clone)]
+enum TwinCall {
+    AddSegment([f64; 3], [f64; 3]),
+    BeginCurveWith([f64; 3], f64),
+    BeginPolygonWith([f64; 3], f64),
+    BeginCurve,
+    EndCurve,
+}
+
 /// The open draft's session record.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct OpenDraft {
     handle: u64,
     pose: Option<Pose>,
+    /// The draft's label, plane and frame: where a twin is drawn.
+    label: String,
+    plane: Plane,
+    frame: Option<ComponentId>,
+    /// `draft_twin_if_unchanged` was called.
+    twin: bool,
+    /// The replayable calls so far.
+    calls: Vec<TwinCall>,
+    /// A call that cannot be replayed into an empty draft changed the
+    /// working sketch.
+    unusable: bool,
 }
 
 /// What a drafting context lifts (detached shapes §4).
@@ -549,19 +571,99 @@ impl Scene {
         self.open_draft = Some(OpenDraft {
             handle,
             pose: ctx.pose,
+            label: label.to_string(),
+            plane: ctx.plane,
+            frame: ctx.frame,
+            twin: false,
+            calls: Vec::new(),
+            unusable: false,
         });
         Ok(handle)
     }
 
     /// Validates `draft` and returns its pose.
     fn draft_check(&mut self, draft: u64) -> Result<Option<Pose>, ApiError> {
-        match self.open_draft {
+        match &self.open_draft {
             Some(d) if d.handle == draft && self.doc.draft_sketch().is_some() => Ok(d.pose),
             Some(_) if self.doc.draft_sketch().is_none() => {
                 self.open_draft = None;
                 Err(stale_draft())
             }
             _ => Err(stale_draft()),
+        }
+    }
+
+    /// Marks the open draft's call record unusable for a twin: a call that
+    /// cannot be replayed into an empty detached draft changed its sketch.
+    fn draft_mark_unusable(&mut self) {
+        if let Some(d) = self.open_draft.as_mut() {
+            d.unusable = true;
+        }
+    }
+
+    /// Notes a replayable call on the open draft's record.
+    fn draft_note_call(&mut self, call: TwinCall) {
+        if let Some(d) = self.open_draft.as_mut() {
+            d.calls.push(call);
+        }
+    }
+
+    /// Draws the recorded calls of an ended, unchanged draft again into a
+    /// new detached sketch on the same plane and frame, as one undo step
+    /// (duplicate-draw twin D2). `None` leaves the document as it was (the
+    /// detached draft is cancelled on any failure, D3). Nothing here is
+    /// recorded: replaying the recorded `DraftEnd` reproduces it.
+    fn draft_twin_redraw(&mut self, od: &OpenDraft) -> Option<kernel::DraftReport> {
+        self.doc
+            .begin_draft_detached_new(od.plane, od.frame, &od.label)
+            .ok()?;
+        self.open_draft = Some(OpenDraft {
+            twin: false,
+            calls: Vec::new(),
+            ..od.clone()
+        });
+        let handle = od.handle;
+        let mut ok = true;
+        for call in &od.calls {
+            let r = match call {
+                TwinCall::AddSegment(a, b) => self.draft_edit(handle, false, |sk, pose| {
+                    let (a, b) = (p3(*a), p3(*b));
+                    let (a, b) = pose.map_or((a, b), |p| (p.to_local(a), p.to_local(b)));
+                    sk.add_segment(a, b)
+                        .map(|_| ())
+                        .map_err(|e| api_err(&e, &e))
+                }),
+                TwinCall::BeginCurveWith(c, r) => {
+                    self.draft_curve_with(handle, c, *r, kernel::SketchCurveKind::Circle)
+                }
+                TwinCall::BeginPolygonWith(c, r) => {
+                    self.draft_curve_with(handle, c, *r, kernel::SketchCurveKind::Polygon)
+                }
+                TwinCall::BeginCurve => self.draft_edit(handle, false, |sk, _| {
+                    sk.begin_curve();
+                    Ok(())
+                }),
+                TwinCall::EndCurve => self.draft_edit(handle, false, |sk, _| {
+                    sk.end_curve();
+                    Ok(())
+                }),
+            };
+            if r.is_err() {
+                ok = false;
+                break;
+            }
+        }
+        let report = if ok { self.doc.end_draft().ok() } else { None };
+        self.open_draft = None;
+        match report {
+            Some((report, change)) => {
+                self.reconcile(&change);
+                Some(report)
+            }
+            None => {
+                self.doc.cancel_draft();
+                None
+            }
         }
     }
 
@@ -911,11 +1013,43 @@ impl Scene {
     pub fn draft_end(&mut self, draft: u64) -> Result<String, ApiError> {
         self.ensure_not_busy()?;
         let pose = self.draft_check(draft)?;
-        let (report, change) = self.doc.end_draft().map_err(doc_err)?;
-        self.open_draft = None;
+        let depth = self.doc.undo_depth();
+        let (mut report, change) = self.doc.end_draft().map_err(doc_err)?;
+        // Decided before `reconcile`: its history-budget trim can drop an
+        // undo step and make a recorded draw look unchanged.
+        let unchanged = self.doc.undo_depth() == depth;
+        let od = self.open_draft.take();
         self.reconcile(&change);
         recording::record(recording::RecordedCall::DraftEnd { draft });
+        // A draw that recorded nothing is drawn again as a new separate
+        // shape (duplicate-draw twin D1/D2); a failure leaves the empty
+        // report (D3).
+        if let Some(od) = od
+            && od.twin
+            && !od.unusable
+            && !od.calls.is_empty()
+            && unchanged
+            && let Some(twin) = self.draft_twin_redraw(&od)
+        {
+            report = twin;
+        }
         Ok(draft_report_json(&report, pose))
+    }
+
+    /// Asks that a draft which records nothing be drawn again as a new
+    /// separate shape at [`Scene::draft_end`] (docs/design/duplicate-draw-twin.md
+    /// D2). Without it `draft_end` behaves as before.
+    ///
+    /// # Errors
+    /// `StaleDraft` for a draft that is not the open one.
+    pub fn draft_twin_if_unchanged(&mut self, draft: u64) -> Result<(), ApiError> {
+        self.ensure_not_busy()?;
+        self.draft_check(draft)?;
+        if let Some(d) = self.open_draft.as_mut() {
+            d.twin = true;
+        }
+        recording::record(recording::RecordedCall::DraftTwinIfUnchanged { draft });
+        Ok(())
     }
 
     /// Abandons the draft; the document is untouched. `false` for a stale
@@ -1018,6 +1152,7 @@ impl Scene {
             let (a, b) = pose.map_or((a, b), |p| (p.to_local(a), p.to_local(b)));
             sk.add_segment(a, b).map_err(|e| api_err(&e, &e))
         })?;
+        self.draft_note_call(TwinCall::AddSegment([ax, ay, az], [bx, by, bz]));
         recording::record(recording::RecordedCall::DraftAddSegment {
             draft,
             a: [ax, ay, az],
@@ -1055,6 +1190,7 @@ impl Scene {
     ) -> Result<(), ApiError> {
         self.ensure_not_busy()?;
         self.draft_curve_with(draft, center, radius, kernel::SketchCurveKind::Circle)?;
+        self.draft_note_call(TwinCall::BeginCurveWith(triple(center, "center")?, radius));
         recording::record(recording::RecordedCall::DraftBeginCurveWith {
             draft,
             center: triple(center, "center")?,
@@ -1073,6 +1209,10 @@ impl Scene {
     ) -> Result<(), ApiError> {
         self.ensure_not_busy()?;
         self.draft_curve_with(draft, center, radius, kernel::SketchCurveKind::Polygon)?;
+        self.draft_note_call(TwinCall::BeginPolygonWith(
+            triple(center, "center")?,
+            radius,
+        ));
         recording::record(recording::RecordedCall::DraftBeginPolygonWith {
             draft,
             center: triple(center, "center")?,
@@ -1090,6 +1230,7 @@ impl Scene {
             sk.begin_curve();
             Ok(())
         })?;
+        self.draft_note_call(TwinCall::BeginCurve);
         recording::record(recording::RecordedCall::DraftBeginCurve { draft });
         Ok(())
     }
@@ -1102,6 +1243,7 @@ impl Scene {
             sk.end_curve();
             Ok(())
         })?;
+        self.draft_note_call(TwinCall::EndCurve);
         recording::record(recording::RecordedCall::DraftEndCurve { draft });
         Ok(())
     }
@@ -1122,6 +1264,7 @@ impl Scene {
             }
             Ok(())
         })?;
+        self.draft_mark_unusable();
         recording::record(recording::RecordedCall::DraftRemoveEdges {
             draft,
             keys: keys.to_vec(),
@@ -1145,6 +1288,7 @@ impl Scene {
             sk.apply_transform_edges(&edges, &t)
                 .map_err(|e| api_err(&e, &e))
         })?;
+        self.draft_mark_unusable();
         recording::record(recording::RecordedCall::DraftTransformEdges {
             draft,
             keys: keys.to_vec(),
@@ -1169,6 +1313,7 @@ impl Scene {
             sk.copy_edges_transformed(&edges, &t)
                 .map_err(|e| api_err(&e, &e))
         })?;
+        self.draft_mark_unusable();
         recording::record(recording::RecordedCall::DraftCopyEdges {
             draft,
             keys: keys.to_vec(),
@@ -1209,6 +1354,7 @@ impl Scene {
             Some(Err(e)) => return Err(api_err(&e, &e)),
             Some(Ok(_)) => {}
         }
+        self.draft_mark_unusable();
         recording::record(recording::RecordedCall::DraftMoveVertex {
             draft,
             at: [x, y, z],
@@ -1263,6 +1409,7 @@ impl Scene {
                 .map(|_| ())
                 .map_err(|e| api_err(&e, &e))
         })?;
+        self.draft_mark_unusable();
         recording::record(recording::RecordedCall::DraftBlendCorner {
             draft,
             at: [x, y, z],
@@ -1339,6 +1486,7 @@ impl Scene {
                 .map(|_| ())
                 .map_err(|e| api_err(&e, &e))
         })?;
+        self.draft_mark_unusable();
         recording::record(recording::RecordedCall::DraftOffsetRegion {
             draft,
             region: region_key,
@@ -1370,6 +1518,7 @@ impl Scene {
             }
             Ok(())
         })?;
+        self.draft_mark_unusable();
         recording::record(recording::RecordedCall::DraftRefacetCurve {
             draft,
             curve: curve_key,
@@ -1593,7 +1742,12 @@ impl Scene {
                     // Nearest wins; a tie goes to a detached sketch over
                     // the plane's own drawing.
                     let better = best.is_none_or(|(b, bi, _, _)| {
-                        dist < b || (dist <= b && sep.is_some() && listings[bi].0.is_none())
+                        let tie = (dist - b).abs() <= PICK_TIE_DIST;
+                        if tie && sep.is_some() != listings[bi].0.is_some() {
+                            sep.is_some()
+                        } else {
+                            dist < b
+                        }
                     });
                     if better {
                         best = Some((dist, i, u, e));
@@ -1793,6 +1947,12 @@ impl Scene {
 
 /// The most corners [`Scene::snap_owner_points`] returns.
 const MAX_SNAP_OWNER_POINTS: usize = 1024;
+
+/// Two picks in a plane tie when their distances differ by at most this
+/// many meters (1e-7, a tenth of a micrometer: float noise between two
+/// draws of one shape is ~1e-12, `tol::MAKING` is 1e-5). A tie goes to a
+/// detached sketch over the plane's own drawing.
+const PICK_TIE_DIST: f64 = 1e-7;
 
 impl Scene {
     /// Definition-local to world for a read in `frame`: identity for the
@@ -2209,6 +2369,7 @@ mod tests {
     use super::*;
     use kernel::trig;
     use serde_json::Value;
+    use std::cell::Cell;
 
     const GROUND: &str = r#"{"plane":[0,0,0,0,0,1]}"#;
 
@@ -4266,7 +4427,6 @@ mod tests {
             .unwrap();
         assert_eq!(report.drawn.len(), 1);
         assert_eq!(report.drawn[0].anchors.len(), 4);
-        assert!(!report.drawing_unchanged);
         assert!(
             report.drawn[0]
                 .anchors
@@ -4289,6 +4449,58 @@ mod tests {
             .unwrap();
         assert_eq!(report.world_sketches_skipped, 1);
         assert!(report.drawn.is_empty());
+    }
+
+    /// Paste In Place over a lone ordinary rectangle (the app's flow, D10):
+    /// the paste draws a detached twin, which the ground plane's own
+    /// listing never shows (`plane_units_json`: "no detached sketch is in
+    /// it"), so a count of the plane's units stays at 1. The twin is a
+    /// sketch of its own and one undo removes it.
+    #[test]
+    fn paste_in_place_over_a_lone_sketch_adds_a_twin_the_plane_listing_does_not_show() {
+        let mut scene = Scene::new();
+        let d = scene.draft_begin_ctx(GROUND, "Rect").unwrap();
+        rect(&mut scene, d, 1.0, 1.0, 2.0, 2.0, 0.0);
+        scene.draft_end(d).unwrap();
+        let keys: Vec<String> = edge_keys(&units(&scene, GROUND))
+            .into_iter()
+            .map(hex)
+            .collect();
+        let drawing = serde_json::json!([{ "ctx": GROUND, "keys": keys }]).to_string();
+        let bytes = scene
+            .extract_clipboard(&[], &[], &drawing, "win".into())
+            .unwrap();
+        let affine = scene
+            .extract_clipboard_placement(&[], &[], &drawing)
+            .unwrap()
+            .expect("a placement");
+        let sketches_before = scene.sketch_ids().len();
+        let report = scene
+            .insert_item_composed(&bytes, &affine, None, None, Some("win".into()))
+            .unwrap();
+        assert!(report.drawn[0].detached.is_some(), "the twin was drawn");
+        assert_eq!(
+            scene.sketch_ids().len(),
+            sketches_before + 1,
+            "a second sketch"
+        );
+        // What the app's e2e counted: the plane's listing omits the twin.
+        assert_eq!(
+            units(&scene, GROUND)["units"].as_array().unwrap().len(),
+            1,
+            "the ground plane's units do not include the twin"
+        );
+        let all: serde_json::Value =
+            serde_json::from_str(&scene.plane_units_all_json().unwrap()).unwrap();
+        assert!(
+            all.as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["detached"] == true),
+            "the document-wide listing has the twin as a detached entry"
+        );
+        scene.scene_undo().unwrap();
+        assert_eq!(scene.sketch_ids().len(), sketches_before);
     }
 
     /// The drawing JSON's other forms: a detached shape named by its
@@ -4508,5 +4720,1440 @@ mod tests {
         assert!(rec.contains("\"method\":\"draft_begin_face\""), "{rec}");
         let mut fresh = Scene::new();
         assert_eq!(fresh.replay(&rec).unwrap(), hash);
+    }
+
+    // ------------------------------------------------ duplicate draw twin
+    //
+    // docs/design/duplicate-draw-twin.md D2 and D12, written before the code
+    // they pin. A draw tool opts in with `draft_twin_if_unchanged`; a draft
+    // that then records nothing is drawn again as a new detached sketch.
+
+    const IDENT: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+
+    #[derive(Clone, Copy, Debug)]
+    enum Shape {
+        Rect,
+        Circle,
+        Polygon,
+        Arc,
+        Line,
+    }
+
+    impl Shape {
+        /// The edges one draw of the shape holds.
+        fn edges(self) -> usize {
+            match self {
+                Shape::Rect => 4,
+                Shape::Circle => 24,
+                Shape::Polygon => 6,
+                Shape::Arc => 8,
+                Shape::Line => 1,
+            }
+        }
+
+        fn analytic(self) -> bool {
+            matches!(self, Shape::Circle | Shape::Polygon | Shape::Arc)
+        }
+    }
+
+    /// Draws `shape` of size `size` with its low corner at `(ox, oy)` on
+    /// height `z`, into the open draft `d`, the way the tools issue it.
+    fn shape_at(scene: &mut Scene, d: u64, shape: Shape, z: f64, ox: f64, oy: f64, size: f64) {
+        let (cx, cy, r) = (ox + size / 2.0, oy + size / 2.0, size / 2.0);
+        let ring = |scene: &mut Scene, n: usize, from: f64, to: f64| {
+            for i in 0..n {
+                let (a0, a1) = (
+                    from + (to - from) * i as f64 / n as f64,
+                    from + (to - from) * (i + 1) as f64 / n as f64,
+                );
+                scene
+                    .draft_add_segment(
+                        d,
+                        cx + r * trig::cos(a0),
+                        cy + r * trig::sin(a0),
+                        z,
+                        cx + r * trig::cos(a1),
+                        cy + r * trig::sin(a1),
+                        z,
+                    )
+                    .unwrap();
+            }
+        };
+        match shape {
+            Shape::Rect => rect(scene, d, ox, oy, ox + size, oy + size, z),
+            Shape::Circle => {
+                scene.draft_begin_curve_with(d, &[cx, cy, z], r).unwrap();
+                ring(scene, 24, 0.0, std::f64::consts::TAU);
+                scene.draft_end_curve(d).unwrap();
+            }
+            Shape::Polygon => {
+                scene.draft_begin_polygon_with(d, &[cx, cy, z], r).unwrap();
+                ring(scene, 6, 0.0, std::f64::consts::TAU);
+                scene.draft_end_curve(d).unwrap();
+            }
+            Shape::Arc => {
+                scene.draft_begin_curve_with(d, &[cx, cy, z], r).unwrap();
+                ring(scene, 8, 0.0, std::f64::consts::FRAC_PI_2);
+                scene.draft_end_curve(d).unwrap();
+            }
+            Shape::Line => {
+                scene
+                    .draft_add_segment(d, ox, oy, z, ox + size, oy, z)
+                    .unwrap();
+            }
+        }
+    }
+
+    fn live_sketch_count(scene: &Scene) -> usize {
+        scene.doc.sketch_ids().len()
+    }
+
+    fn detached_sketch_ids(scene: &Scene) -> Vec<u64> {
+        scene
+            .doc
+            .sketch_ids()
+            .into_iter()
+            .filter(|&s| scene.doc.sketch(s).is_some_and(|sk| sk.detached()))
+            .map(|s| s.data().as_ffi())
+            .collect()
+    }
+
+    /// One shape drawn through `open`, with or without the twin flag.
+    /// Returns the draft's report.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_through(
+        scene: &mut Scene,
+        open: &dyn Fn(&mut Scene) -> u64,
+        flag: bool,
+        shape: Shape,
+        z: f64,
+        ox: f64,
+        oy: f64,
+        size: f64,
+    ) -> Value {
+        let d = open(scene);
+        if flag {
+            scene.draft_twin_if_unchanged(d).unwrap();
+        }
+        shape_at(scene, d, shape, z, ox, oy, size);
+        json(&scene.draft_end(d).unwrap())
+    }
+
+    /// What a duplicate draw must do wherever it lands. `make_original`
+    /// draws the original and returns a handle `open` may use; `open`
+    /// starts the draft the tool would. Checks, in order: the same draw
+    /// without the flag records nothing; with the flag it records one step
+    /// and one new detached sketch with every edge of the shape (and its
+    /// analytic record), not owned by an Object, leaving the original as it
+    /// was; undo restores the exact bytes and redo reproduces the twin; the
+    /// bytes save, load and save to themselves with the twin kept. Returns
+    /// the twin's sketch id.
+    #[allow(clippy::too_many_arguments)]
+    fn assert_twin(
+        scene: &mut Scene,
+        shape: Shape,
+        make_original: &dyn Fn(&mut Scene) -> u64,
+        open: &dyn Fn(&mut Scene, u64) -> u64,
+        z: f64,
+        ox: f64,
+        oy: f64,
+        size: f64,
+    ) -> u64 {
+        let original = make_original(scene);
+        let open_it = |s: &mut Scene| open(s, original);
+        let originals: Vec<(u64, usize)> = scene
+            .doc
+            .sketch_ids()
+            .into_iter()
+            .map(|s| {
+                (
+                    s.data().as_ffi(),
+                    scene.doc.sketch(s).unwrap().edges().len(),
+                )
+            })
+            .collect();
+
+        // The flag unset: today's behavior, nothing recorded.
+        let depth = scene.undo_depth();
+        let hash = scene.doc.state_hash();
+        let plain = draw_through(scene, &open_it, false, shape, z, ox, oy, size);
+        assert_eq!(
+            scene.undo_depth(),
+            depth,
+            "{shape:?}: precondition: an ordinary duplicate records nothing"
+        );
+        assert_eq!(scene.doc.state_hash(), hash);
+        assert!(plain["sketches"].as_array().unwrap().is_empty(), "{plain}");
+
+        // The flag set: a twin.
+        let before_bytes = scene.save();
+        let sketches = live_sketch_count(scene);
+        let report = draw_through(scene, &open_it, true, shape, z, ox, oy, size);
+        assert_eq!(
+            scene.undo_depth(),
+            depth + 1,
+            "{shape:?}: a flagged duplicate draw records one undo step: {report}"
+        );
+        let new = report["sketches"].as_array().unwrap();
+        assert_eq!(new.len(), 1, "{shape:?}: one new sketch: {report}");
+        let twin = new[0].as_u64().unwrap();
+        assert_eq!(live_sketch_count(scene), sketches + 1);
+        let sk = scene.doc.sketch(sketch_id(twin)).expect("the twin is live");
+        assert!(sk.detached(), "{shape:?}: the twin is a separate shape");
+        assert_eq!(sk.edges().len(), shape.edges(), "{shape:?}: every edge");
+        assert!(
+            scene.doc.sketch_owner_object(sketch_id(twin)).is_none(),
+            "never owned by an Object"
+        );
+        if shape.analytic() {
+            let chains = sk
+                .edges()
+                .values()
+                .filter_map(|e| e.curve)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .filter(|&c| sk.curve_analytic(c).is_some())
+                .count();
+            assert_eq!(chains, 1, "{shape:?}: the analytic record is kept");
+        }
+        for (id, edges) in originals {
+            assert_eq!(
+                scene.doc.sketch(sketch_id(id)).map(|k| k.edges().len()),
+                Some(edges),
+                "the original sketch is untouched"
+            );
+        }
+
+        // Undo and redo are exact.
+        let after_hash = scene.doc.state_hash();
+        let after_bytes = scene.save();
+        scene.scene_undo().unwrap();
+        assert_eq!(scene.undo_depth(), depth, "one undo removes the twin");
+        assert_eq!(scene.doc.state_hash(), hash);
+        assert_eq!(scene.save(), before_bytes, "undo restores the exact bytes");
+        scene.scene_redo().unwrap();
+        assert_eq!(scene.doc.state_hash(), after_hash);
+        assert_eq!(scene.save(), after_bytes, "redo reproduces the twin");
+
+        // Save, load, save is byte-equal and keeps the twin.
+        let mut fresh = Scene::new();
+        fresh.load_core(&after_bytes).unwrap();
+        assert_eq!(fresh.save(), after_bytes);
+        // Slot ids are compacted on load, so the twin is found by content,
+        // not by its live id. A save taken inside an explode session holds
+        // the open definition's sketches on loan, so that case is checked
+        // by the caller after the session closes.
+        if scene.explode_session_instance().is_none() {
+            assert_loaded_twin(scene, &fresh, twin, &detached_sketch_ids);
+        }
+        twin
+    }
+
+    /// `fresh` (a load of `scene`'s save) holds as many detached sketches
+    /// as `scene`, and one of them has the twin's edge and curve content.
+    /// `owned` lists the sketches of one place: the document's own, or
+    /// a definition's.
+    fn assert_loaded_twin(
+        scene: &Scene,
+        fresh: &Scene,
+        twin: u64,
+        owned: &dyn Fn(&Scene) -> Vec<u64>,
+    ) {
+        let content = |sc: &Scene, id: u64| {
+            let sk = sc.doc.sketch(sketch_id(id)).unwrap();
+            let detached = sk.detached();
+            (
+                detached,
+                sk.edges().len(),
+                sk.edges()
+                    .values()
+                    .filter_map(|e| e.curve)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len(),
+            )
+        };
+        let before = owned(scene);
+        let after = owned(fresh);
+        assert_eq!(
+            after.iter().filter(|&&i| content(fresh, i).0).count(),
+            before.iter().filter(|&&i| content(scene, i).0).count(),
+            "the loaded document keeps every detached sketch"
+        );
+        let want = content(scene, twin);
+        assert!(want.0);
+        assert!(
+            after.iter().any(|&i| content(fresh, i) == want),
+            "the loaded document holds the twin's shape"
+        );
+    }
+
+    fn ground_open(scene: &mut Scene, _original: u64) -> u64 {
+        scene
+            .draft_begin_plane(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, "Shape")
+            .unwrap()
+    }
+
+    /// Draws the original on the ground through an ordinary draft; returns
+    /// its sketch.
+    fn ground_original(shape: Shape) -> impl Fn(&mut Scene) -> u64 {
+        move |scene| {
+            let r = draw_through(
+                scene,
+                &|s| ground_open(s, 0),
+                false,
+                shape,
+                0.0,
+                1.0,
+                1.0,
+                2.0,
+            );
+            r["sketches"][0].as_u64().expect("the original's sketch")
+        }
+    }
+
+    fn twin_on_the_ground(shape: Shape) {
+        let mut scene = Scene::new();
+        assert_twin(
+            &mut scene,
+            shape,
+            &ground_original(shape),
+            &ground_open,
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+    }
+
+    #[test]
+    fn a_duplicate_rectangle_on_the_ground_makes_a_twin() {
+        twin_on_the_ground(Shape::Rect);
+    }
+
+    #[test]
+    fn a_duplicate_circle_on_the_ground_makes_a_twin() {
+        twin_on_the_ground(Shape::Circle);
+    }
+
+    #[test]
+    fn a_duplicate_polygon_on_the_ground_makes_a_twin() {
+        twin_on_the_ground(Shape::Polygon);
+    }
+
+    #[test]
+    fn a_duplicate_arc_on_the_ground_makes_a_twin() {
+        twin_on_the_ground(Shape::Arc);
+    }
+
+    #[test]
+    fn a_duplicate_line_on_the_ground_makes_a_twin() {
+        twin_on_the_ground(Shape::Line);
+    }
+
+    /// Over a free sketch built by hand (not through a draft).
+    #[test]
+    fn a_duplicate_over_a_free_sketch_makes_a_twin() {
+        let mut scene = Scene::new();
+        assert_twin(
+            &mut scene,
+            Shape::Rect,
+            &|s| {
+                let sk = s.begin_ground_sketch().unwrap();
+                for (a, b) in [
+                    ([1.0, 1.0], [3.0, 1.0]),
+                    ([3.0, 1.0], [3.0, 3.0]),
+                    ([3.0, 3.0], [1.0, 3.0]),
+                    ([1.0, 3.0], [1.0, 1.0]),
+                ] {
+                    s.sketch_add_segment(sk, a[0], a[1], 0.0, b[0], b[1], 0.0)
+                        .unwrap();
+                }
+                sk
+            },
+            &ground_open,
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+    }
+
+    /// A rectangle over the imprint it already made on a live Object's face
+    /// is a free top-level twin; the Object's faces do not change.
+    #[test]
+    fn a_duplicate_over_an_imprint_on_an_objects_face_makes_a_twin() {
+        let mut scene = Scene::new();
+        let b = ground_box(&mut scene, 0.0, 0.0, 4.0, 4.0, 1.0);
+        let f = top_face(&scene, b);
+        let faces = scene.doc.object(object_id(b)).unwrap().faces().len();
+        let open = move |s: &mut Scene, _: u64| s.draft_begin_face(b, f, "Rectangle").unwrap();
+        assert_twin(
+            &mut scene,
+            Shape::Rect,
+            &|s| {
+                let r = draw_through(s, &|s| open(s, 0), false, Shape::Rect, 1.0, 1.0, 1.0, 2.0);
+                assert_eq!(r["sketches"].as_array().unwrap().len(), 0, "{r}");
+                0
+            },
+            &open,
+            1.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+        assert_eq!(
+            scene.doc.object(object_id(b)).unwrap().faces().len(),
+            faces + 1,
+            "the imprint split the face once; the twin adds no face"
+        );
+    }
+
+    /// A rectangle on the face's own outline is a twin too.
+    #[test]
+    fn a_duplicate_over_the_outline_of_an_objects_face_makes_a_twin() {
+        let mut scene = Scene::new();
+        let b = ground_box(&mut scene, 0.0, 0.0, 4.0, 4.0, 1.0);
+        let f = top_face(&scene, b);
+        let faces = scene.doc.object(object_id(b)).unwrap().faces().len();
+        assert_twin(
+            &mut scene,
+            Shape::Rect,
+            &|_| 0,
+            &move |s, _| s.draft_begin_face(b, f, "Rectangle").unwrap(),
+            1.0,
+            0.0,
+            0.0,
+            4.0,
+        );
+        assert_eq!(
+            scene.doc.object(object_id(b)).unwrap().faces().len(),
+            faces,
+            "the face is not split"
+        );
+    }
+
+    /// A line along an edge of another plane's sketch that lies in this
+    /// plane adds nothing today; with the flag it is a twin on this plane.
+    #[test]
+    fn a_line_along_another_planes_edge_makes_a_twin() {
+        let mut scene = Scene::new();
+        // A square on the plane x = 0 whose bottom edge lies on the ground.
+        let d = scene
+            .draft_begin_plane(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, "Rectangle")
+            .unwrap();
+        for (a, b) in [
+            ([0.0, 0.0], [2.0, 0.0]),
+            ([2.0, 0.0], [2.0, 2.0]),
+            ([2.0, 2.0], [0.0, 2.0]),
+            ([0.0, 2.0], [0.0, 0.0]),
+        ] {
+            scene
+                .draft_add_segment(d, 0.0, a[0], a[1], 0.0, b[0], b[1])
+                .unwrap();
+        }
+        scene.draft_end(d).unwrap();
+        // The ground line along that edge: x 0, y 0..2 (a Line's size runs
+        // along x, so draw it directly).
+        let line = |s: &mut Scene, flag: bool| {
+            let d = s
+                .draft_begin_plane(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, "Line")
+                .unwrap();
+            if flag {
+                s.draft_twin_if_unchanged(d).unwrap();
+            }
+            s.draft_add_segment(d, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0)
+                .unwrap();
+            json(&s.draft_end(d).unwrap())
+        };
+        let depth = scene.undo_depth();
+        let hash = scene.doc.state_hash();
+        line(&mut scene, false);
+        assert_eq!(scene.undo_depth(), depth, "precondition: records nothing");
+        let report = line(&mut scene, true);
+        assert_eq!(scene.undo_depth(), depth + 1, "{report}");
+        let twin = report["sketches"][0].as_u64().expect("the twin");
+        let sk = scene.doc.sketch(sketch_id(twin)).unwrap();
+        assert!(sk.detached());
+        assert_eq!(sk.edges().len(), 1);
+        scene.scene_undo().unwrap();
+        assert_eq!(scene.doc.state_hash(), hash);
+    }
+
+    /// Inside an open component session the twin belongs to the open
+    /// definition, as a Ctrl/Cmd-tap draw there does; undo is exact.
+    #[test]
+    fn a_duplicate_inside_an_open_component_makes_a_twin_of_the_definition() {
+        let mut scene = Scene::new();
+        let b = ground_box(&mut scene, 0.0, 0.0, 2.0, 2.0, 1.0);
+        let comp = scene.make_component(&[0], &[b]).unwrap();
+        let inst = scene.instances_of(comp)[0];
+        scene.open_explode_session(inst).unwrap();
+        let twin = assert_twin(
+            &mut scene,
+            Shape::Rect,
+            &ground_original(Shape::Rect),
+            &ground_open,
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+        scene.close_explode_session().unwrap();
+        let bytes = scene.save();
+        let mut fresh = Scene::new();
+        fresh.load_core(&bytes).unwrap();
+        assert_eq!(fresh.save(), bytes);
+        let comp_sketches = |sc: &Scene| {
+            let c = sc.doc.component_ids()[0];
+            sc.doc
+                .def_member_sketches(c)
+                .unwrap()
+                .into_iter()
+                .map(|k| k.data().as_ffi())
+                .collect::<Vec<_>>()
+        };
+        assert_loaded_twin(&scene, &fresh, twin, &comp_sketches);
+        assert!(
+            scene.doc.sketch(sketch_id(twin)).unwrap().detached(),
+            "still a separate shape after the session closes"
+        );
+        assert!(
+            scene.doc.sketch_owner_component(sketch_id(twin)).is_some(),
+            "the twin belongs to the open definition"
+        );
+    }
+
+    /// A draft opened on an existing free sketch.
+    #[test]
+    fn a_duplicate_drawn_on_an_existing_sketch_makes_a_twin() {
+        let mut scene = Scene::new();
+        assert_twin(
+            &mut scene,
+            Shape::Rect,
+            &ground_original(Shape::Rect),
+            &|s, orig| s.draft_begin_sketch(orig, "Rectangle").unwrap(),
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+    }
+
+    /// A draft opened on an existing DETACHED sketch: the duplicate is a
+    /// second detached sketch, not more edges in the first.
+    #[test]
+    fn a_duplicate_drawn_in_a_detached_sketch_makes_a_second_one() {
+        let mut scene = Scene::new();
+        let first = Cell::new(0u64);
+        let twin = assert_twin(
+            &mut scene,
+            Shape::Rect,
+            &|s| {
+                let d = s.draft_begin_detached(GROUND, "Rectangle").unwrap();
+                shape_at(s, d, Shape::Rect, 0.0, 1.0, 1.0, 2.0);
+                let r = json(&s.draft_end(d).unwrap());
+                let id = r["sketches"][0].as_u64().unwrap();
+                first.set(id);
+                id
+            },
+            &|s, orig| s.draft_begin_sketch(orig, "Rectangle").unwrap(),
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+        assert_ne!(twin, first.get(), "a new sketch, not the first one");
+    }
+
+    /// An opted-in draft that drew nothing records nothing and makes no twin.
+    #[test]
+    fn an_empty_record_records_nothing() {
+        let mut scene = Scene::new();
+        ground_original(Shape::Rect)(&mut scene);
+        let depth = scene.undo_depth();
+        let hash = scene.doc.state_hash();
+        let d = ground_open(&mut scene, 0);
+        scene.draft_twin_if_unchanged(d).unwrap();
+        let r = json(&scene.draft_end(d).unwrap());
+        assert!(r["sketches"].as_array().unwrap().is_empty(), "{r}");
+        assert_eq!(scene.undo_depth(), depth);
+        assert_eq!(scene.doc.state_hash(), hash);
+    }
+
+    /// An unflagged duplicate draw is silent, as today.
+    #[test]
+    fn a_duplicate_draw_without_the_flag_records_nothing() {
+        let mut scene = Scene::new();
+        ground_original(Shape::Rect)(&mut scene);
+        let depth = scene.undo_depth();
+        let sketches = live_sketch_count(&scene);
+        let r = draw_through(
+            &mut scene,
+            &|s| ground_open(s, 0),
+            false,
+            Shape::Rect,
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+        assert!(r["sketches"].as_array().unwrap().is_empty(), "{r}");
+        assert_eq!(scene.undo_depth(), depth);
+        assert_eq!(live_sketch_count(&scene), sketches);
+    }
+
+    /// A call the record cannot replay (here a transform of existing edges)
+    /// makes the draft's record unusable: no twin, even with the flag. The
+    /// control, the same draw with only replayable calls, makes one.
+    #[test]
+    fn a_non_replayable_call_records_nothing() {
+        let mut scene = Scene::new();
+        ground_original(Shape::Rect)(&mut scene);
+        let depth = scene.undo_depth();
+        let hash = scene.doc.state_hash();
+        let keys = edge_keys(&units(&scene, GROUND));
+        let d = ground_open(&mut scene, 0);
+        scene.draft_twin_if_unchanged(d).unwrap();
+        scene.draft_transform_edges(d, &keys, &IDENT).unwrap();
+        shape_at(&mut scene, d, Shape::Rect, 0.0, 1.0, 1.0, 2.0);
+        let r = json(&scene.draft_end(d).unwrap());
+        assert!(r["sketches"].as_array().unwrap().is_empty(), "{r}");
+        assert_eq!(scene.undo_depth(), depth, "nothing recorded");
+        assert_eq!(scene.doc.state_hash(), hash);
+
+        // The control: replayable calls only.
+        let r = draw_through(
+            &mut scene,
+            &|s| ground_open(s, 0),
+            true,
+            Shape::Rect,
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+        assert_eq!(
+            scene.undo_depth(),
+            depth + 1,
+            "control: replayable calls twin: {r}"
+        );
+        scene.scene_undo().unwrap();
+        assert_eq!(scene.doc.state_hash(), hash);
+    }
+
+    /// A recorded session with a twin replays to the same state, and its
+    /// recording carries the opt-in call.
+    #[test]
+    fn a_recorded_twin_replays_to_the_same_state() {
+        recording::reset();
+        let mut scene = Scene::new();
+        scene.start_recording();
+        ground_original(Shape::Circle)(&mut scene);
+        let r = draw_through(
+            &mut scene,
+            &|s| ground_open(s, 0),
+            true,
+            Shape::Circle,
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+        );
+        assert_eq!(r["sketches"].as_array().unwrap().len(), 1, "a twin: {r}");
+        let hash = scene.doc.state_hash();
+        let rec = scene.take_recording();
+        assert!(
+            rec.contains("\"method\":\"draft_twin_if_unchanged\""),
+            "the opt-in is recorded: {rec}"
+        );
+        let mut fresh = Scene::new();
+        assert_eq!(fresh.replay(&rec).unwrap(), hash);
+        assert_eq!(detached_sketch_ids(&fresh).len(), 1, "the twin replays");
+    }
+
+    // ---------------------------------------------------- D12: pick ties
+
+    /// A pair built from two separate draws: an ordinary 2 m square on the
+    /// ground and a detached one of the same corners, grown by `noise` on
+    /// every side (float noise between two draws of one shape; zero for a
+    /// bit-exact pair). Returns `(original, detached)`.
+    fn coincident_pair(scene: &mut Scene, noise: f64) -> (u64, u64) {
+        let d = scene
+            .draft_begin_plane(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, "Rectangle")
+            .unwrap();
+        rect(scene, d, 0.0, 0.0, 2.0, 2.0, 0.0);
+        let original = json(&scene.draft_end(d).unwrap())["sketches"][0]
+            .as_u64()
+            .unwrap();
+        let d = scene.draft_begin_detached(GROUND, "Rectangle").unwrap();
+        rect(scene, d, -noise, -noise, 2.0 + noise, 2.0 + noise, 0.0);
+        let detached = json(&scene.draft_end(d).unwrap())["sketches"][0]
+            .as_u64()
+            .unwrap();
+        assert_ne!(original, detached);
+        (original, detached)
+    }
+
+    const NOISE: f64 = 1e-12;
+
+    /// Select and Erase: the click on the pair's edge picks the detached
+    /// sketch.
+    fn pair_plane_unit_picks_the_detached_sketch(noise: f64) {
+        let mut scene = Scene::new();
+        let (_, detached) = coincident_pair(&mut scene, noise);
+        for _ in 0..3 {
+            let hit = json(
+                &scene
+                    .pick_plane_unit(GROUND, &[1.0, 0.0, 5.0, 0.0, 0.0, -1.0], 0.01)
+                    .unwrap(),
+            );
+            assert_eq!(
+                hit["ctx"],
+                serde_json::json!({ "sketch": detached }),
+                "{hit}"
+            );
+        }
+    }
+
+    #[test]
+    fn pick_plane_unit_ties_exactly_to_the_detached_sketch() {
+        pair_plane_unit_picks_the_detached_sketch(0.0);
+    }
+
+    #[test]
+    fn pick_plane_unit_ties_within_float_noise_to_the_detached_sketch() {
+        pair_plane_unit_picks_the_detached_sketch(NOISE);
+    }
+
+    /// Push/Pull's region pick.
+    fn pair_region_pick_is_the_detached_sketch(noise: f64) {
+        let mut scene = Scene::new();
+        let (_, detached) = coincident_pair(&mut scene, noise);
+        let hit = scene
+            .pick_sketch_region(1.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+            .expect("a region");
+        assert_eq!(
+            hit.sketch(),
+            detached,
+            "the click on the pair picks the detached sketch"
+        );
+    }
+
+    #[test]
+    fn pick_sketch_region_ties_exactly_to_the_detached_sketch() {
+        pair_region_pick_is_the_detached_sketch(0.0);
+    }
+
+    #[test]
+    fn pick_sketch_region_ties_within_float_noise_to_the_detached_sketch() {
+        pair_region_pick_is_the_detached_sketch(NOISE);
+    }
+
+    /// Offset's edge pick (`pick_sketch_edge_preferring`).
+    fn pair_edge_pick_is_the_detached_sketch(noise: f64) {
+        let mut scene = Scene::new();
+        let (_, detached) = coincident_pair(&mut scene, noise);
+        assert_eq!(
+            scene.pick_sketch(1.0, 0.0, 5.0, 0.0, 0.0, -1.0),
+            Some(detached),
+            "pick_sketch"
+        );
+        let e = scene
+            .pick_sketch_edge(1.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+            .expect("an edge");
+        assert_eq!(e.sketch(), detached, "pick_sketch_edge");
+    }
+
+    #[test]
+    fn pick_sketch_edge_ties_exactly_to_the_detached_sketch() {
+        pair_edge_pick_is_the_detached_sketch(0.0);
+    }
+
+    #[test]
+    fn pick_sketch_edge_ties_within_float_noise_to_the_detached_sketch() {
+        pair_edge_pick_is_the_detached_sketch(NOISE);
+    }
+
+    /// Edit Vertex's vertex pick, at a corner of the pair.
+    fn pair_vertex_pick_is_the_detached_sketch(noise: f64) {
+        let mut scene = Scene::new();
+        let (_, detached) = coincident_pair(&mut scene, noise);
+        let hit = scene
+            .pick_sketch_vertex(0.0, 0.0, 5.0, 0.0, 0.0, -1.0)
+            .expect("a vertex");
+        assert_eq!(hit.sketch(), detached);
+    }
+
+    #[test]
+    fn pick_sketch_vertex_ties_exactly_to_the_detached_sketch() {
+        pair_vertex_pick_is_the_detached_sketch(0.0);
+    }
+
+    #[test]
+    fn pick_sketch_vertex_ties_within_float_noise_to_the_detached_sketch() {
+        pair_vertex_pick_is_the_detached_sketch(NOISE);
+    }
+
+    /// Select and Erase resolve a click on an edge from the hover snap
+    /// first (`snapSelection.ts` `sketch-edge` case: the snap's own sketch
+    /// and edge become the ref), so the snap's provenance must also name the
+    /// detached sketch on a coincident pair (D12).
+    fn pair_edge_snap_names_the_detached_sketch(noise: f64) {
+        use inference::{ApertureMode, PickRay, SnapQuery, SnapWeights};
+        let mut scene = Scene::new();
+        let (_, detached) = coincident_pair(&mut scene, noise);
+        let q = SnapQuery {
+            weights: SnapWeights::default(),
+            ray: PickRay {
+                origin: Point3::new(2.0, 0.7, 5.0),
+                direction: Vec3::new(0.0, 0.0, -1.0),
+            },
+            anchor: None,
+            lock: None,
+            aperture: 0.01,
+            aperture_mode: ApertureMode::Cone,
+            constraint_plane: None,
+            soft_axis_aperture_scale: None,
+            off_plane_points: false,
+            see_through_points: false,
+        };
+        let snap = scene.inference.resolve(&q).expect("a snap on the edge");
+        let (sk, _) = snap
+            .sketch_source
+            .unwrap_or_else(|| panic!("no sketch provenance: {snap:?}"));
+        assert_eq!(
+            sk.data().as_ffi(),
+            detached,
+            "the edge snap names the original, not the detached twin"
+        );
+    }
+
+    #[test]
+    fn edge_snap_ties_exactly_to_the_detached_sketch() {
+        pair_edge_snap_names_the_detached_sketch(0.0);
+    }
+
+    #[test]
+    fn edge_snap_ties_within_float_noise_to_the_detached_sketch() {
+        pair_edge_snap_names_the_detached_sketch(NOISE);
+    }
+
+    /// Inside an open component session the definition's sketches reach the
+    /// inference through `refresh_active_definition_inference`, which must
+    /// carry the detached mark too: the hover snap names the twin there as
+    /// well (D12).
+    #[test]
+    fn edge_snap_ties_inside_an_open_component() {
+        use inference::{ApertureMode, PickRay, SnapQuery, SnapWeights};
+        let mut scene = Scene::new();
+        let b = ground_box(&mut scene, 0.0, 0.0, 2.0, 2.0, 1.0);
+        let comp = scene.make_component(&[0], &[b]).unwrap();
+        let inst = scene.instances_of(comp)[0];
+        let d = scene
+            .draft_begin_plane_in_instance(inst, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, "Rectangle")
+            .unwrap();
+        rect(&mut scene, d, 1.0, 1.0, 3.0, 3.0, 0.0);
+        let original = json(&scene.draft_end(d).unwrap())["sketches"][0]
+            .as_u64()
+            .unwrap();
+        let d = scene
+            .draft_begin_plane_in_instance(inst, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, "Rectangle")
+            .unwrap();
+        scene.draft_twin_if_unchanged(d).unwrap();
+        rect(&mut scene, d, 1.0, 1.0, 3.0, 3.0, 0.0);
+        let twin = json(&scene.draft_end(d).unwrap())["sketches"][0]
+            .as_u64()
+            .unwrap();
+        assert_ne!(original, twin);
+        assert!(
+            scene.doc.sketch(sketch_id(twin)).unwrap().detached(),
+            "the twin is a separate shape"
+        );
+        assert!(
+            scene.doc.sketch_owner_component(sketch_id(twin)).is_some(),
+            "the twin belongs to the open definition"
+        );
+        scene.set_active_inference_instance(Some(inst));
+        let q = SnapQuery {
+            weights: SnapWeights::default(),
+            ray: PickRay {
+                origin: Point3::new(3.0, 1.7, 5.0),
+                direction: Vec3::new(0.0, 0.0, -1.0),
+            },
+            anchor: None,
+            lock: None,
+            aperture: 0.01,
+            aperture_mode: ApertureMode::Cone,
+            constraint_plane: None,
+            soft_axis_aperture_scale: None,
+            off_plane_points: false,
+            see_through_points: false,
+        };
+        let snap = scene.inference.resolve(&q).expect("a snap on the edge");
+        let (sk, _) = snap
+            .sketch_source
+            .unwrap_or_else(|| panic!("no sketch provenance: {snap:?}"));
+        assert_eq!(
+            sk.data().as_ffi(),
+            twin,
+            "the edge snap names the original, not the twin"
+        );
+    }
+
+    // ------------------------------- D12: a twin on an Object's edge
+    //
+    // A detached sketch edge lying exactly on an Object's edge, made by a
+    // separate action (a Line along a box's bottom edge; a rectangle flush
+    // on its top face), is what a click on that line names in Select, Erase
+    // and the hover snap. Judged on an exact tie only; the Object stays
+    // selectable by its faces. The Object edge wins the tie today.
+
+    /// A 2 m square box on the ground at (1,1)-(3,3), 1 m high (off the world axes, which would win a snap on an edge lying along them). In the world, or turned
+    /// into a component whose instance is returned (and made the active
+    /// inference instance once the caller has drawn).
+    fn box_for_twin(scene: &mut Scene, in_component: bool) -> (u64, Option<u64>) {
+        let b = ground_box(scene, 1.0, 1.0, 3.0, 3.0, 1.0);
+        if !in_component {
+            return (b, None);
+        }
+        let comp = scene.make_component(&[0], &[b]).unwrap();
+        (b, Some(scene.instances_of(comp)[0]))
+    }
+
+    /// A separate detached shape on the plane `z`, drawn by its own action:
+    /// `segments` are `(x0, y0, x1, y1)` at height `z`. Inside a component
+    /// the shape belongs to the definition.
+    fn separate_shape(scene: &mut Scene, inst: Option<u64>, z: f64, segments: &[[f64; 4]]) -> u64 {
+        let ctx = match inst {
+            None => format!(r#"{{"plane":[0,0,{z},0,0,1]}}"#),
+            Some(i) => format!(r#"{{"plane":[0,0,{z},0,0,1],"instance":{i}}}"#),
+        };
+        let d = scene.draft_begin_detached(&ctx, "Line").unwrap();
+        for s in segments {
+            scene
+                .draft_add_segment(d, s[0], s[1], z, s[2], s[3], z)
+                .unwrap();
+        }
+        let id = json(&scene.draft_end(d).unwrap())["sketches"][0]
+            .as_u64()
+            .unwrap();
+        assert!(
+            scene.doc.sketch(sketch_id(id)).unwrap().detached(),
+            "a separate shape"
+        );
+        id
+    }
+
+    /// The hover snap for a ray from `from` towards `to`, as the app asks it
+    /// (`Scene::resolve`: deferred definition members served from the
+    /// document).
+    fn snap_along(scene: &Scene, from: [f64; 3], to: [f64; 3]) -> inference::Snap {
+        use inference::{ApertureMode, PickRay, SnapQuery, SnapWeights};
+        let q = SnapQuery {
+            weights: SnapWeights::default(),
+            ray: PickRay {
+                origin: Point3::new(from[0], from[1], from[2]),
+                direction: Vec3::new(to[0] - from[0], to[1] - from[1], to[2] - from[2]),
+            },
+            anchor: None,
+            lock: None,
+            aperture: 0.01,
+            aperture_mode: ApertureMode::Cone,
+            constraint_plane: None,
+            soft_axis_aperture_scale: None,
+            off_plane_points: false,
+            see_through_points: false,
+        };
+        scene
+            .inference
+            .resolve_from(&q, &|id| scene.doc.object(id))
+            .expect("a snap on the edge")
+    }
+
+    fn assert_snap_names_sketch(snap: &inference::Snap, sketch: u64, what: &str) {
+        assert!(
+            snap.source.is_none(),
+            "{what}: the snap names the Object's edge, not the detached sketch edge: {snap:?}"
+        );
+        let (sk, _) = snap
+            .sketch_source
+            .unwrap_or_else(|| panic!("{what}: no sketch provenance: {snap:?}"));
+        assert_eq!(sk.data().as_ffi(), sketch, "{what}: wrong sketch");
+    }
+
+    /// Line along the box's bottom edge `y = 1, z = 0`; aimed at x = 0.7
+    /// (off the midpoint) from in front and above, so the top edge is far
+    /// from the ray.
+    const BOTTOM_EDGE_RAY: ([f64; 3], [f64; 3]) = ([1.7, -4.0, 5.0], [1.7, 1.0, 0.0]);
+    /// Rectangle on the top face `z = 1`, front edge `y = 1`.
+    const TOP_EDGE_RAY: ([f64; 3], [f64; 3]) = ([1.7, -4.0, 6.0], [1.7, 1.0, 1.0]);
+
+    fn line_twin_on_a_box_edge_snap_names_the_sketch(in_component: bool) {
+        let mut scene = Scene::new();
+        let (_, inst) = box_for_twin(&mut scene, in_component);
+        let line = separate_shape(&mut scene, inst, 0.0, &[[1.0, 1.0, 3.0, 1.0]]);
+        scene.set_active_inference_instance(inst);
+        let snap = snap_along(&scene, BOTTOM_EDGE_RAY.0, BOTTOM_EDGE_RAY.1);
+        assert_snap_names_sketch(&snap, line, "line along the bottom edge");
+    }
+
+    #[test]
+    fn a_line_twin_on_a_box_bottom_edge_wins_the_edge_snap() {
+        line_twin_on_a_box_edge_snap_names_the_sketch(false);
+    }
+
+    #[test]
+    fn a_line_twin_on_a_box_bottom_edge_wins_the_edge_snap_in_a_component() {
+        line_twin_on_a_box_edge_snap_names_the_sketch(true);
+    }
+
+    fn rect_twin_on_a_box_top_edge_snap_names_the_sketch(in_component: bool) {
+        let mut scene = Scene::new();
+        let (_, inst) = box_for_twin(&mut scene, in_component);
+        let sk = separate_shape(
+            &mut scene,
+            inst,
+            1.0,
+            &[
+                [1.0, 1.0, 3.0, 1.0],
+                [3.0, 1.0, 3.0, 3.0],
+                [3.0, 3.0, 1.0, 3.0],
+                [1.0, 3.0, 1.0, 1.0],
+            ],
+        );
+        scene.set_active_inference_instance(inst);
+        let snap = snap_along(&scene, TOP_EDGE_RAY.0, TOP_EDGE_RAY.1);
+        assert_snap_names_sketch(&snap, sk, "rectangle flush on the top face");
+    }
+
+    #[test]
+    fn a_rectangle_twin_flush_on_a_box_top_face_wins_the_edge_snap() {
+        rect_twin_on_a_box_top_edge_snap_names_the_sketch(false);
+    }
+
+    #[test]
+    fn a_rectangle_twin_flush_on_a_box_top_face_wins_the_edge_snap_in_a_component() {
+        rect_twin_on_a_box_top_edge_snap_names_the_sketch(true);
+    }
+
+    /// Select and Erase resolve the click through the hover snap first
+    /// (`snapSelection.ts` `classifySnapPick`): a snap that names the Object
+    /// selects the Object, and `refineToDraft` re-probes only the face's
+    /// plane. So the kernel-side contract of "the edge pick names the
+    /// sketch" is the snap's provenance above, plus the plane pick below
+    /// returning the same sketch for the same point.
+    fn twin_plane_pick_names_the_sketch(in_component: bool) {
+        let mut scene = Scene::new();
+        let (b, inst) = box_for_twin(&mut scene, in_component);
+        let line = separate_shape(&mut scene, inst, 0.0, &[[1.0, 1.0, 3.0, 1.0]]);
+        let ctx = match inst {
+            None => GROUND.to_string(),
+            Some(i) => format!(r#"{{"plane":[0,0,0,0,0,1],"instance":{i}}}"#),
+        };
+        let _ = b;
+        let hit = json(
+            &scene
+                .pick_plane_unit(&ctx, &[1.7, 1.0, 5.0, 0.0, 0.0, -1.0], 0.01)
+                .unwrap(),
+        );
+        let want = match inst {
+            None => serde_json::json!({ "sketch": line }),
+            Some(i) => serde_json::json!({ "sketch": line, "instance": i }),
+        };
+        assert_eq!(hit["ctx"], want, "{hit}");
+    }
+
+    #[test]
+    fn the_plane_pick_on_a_line_twin_along_a_box_edge_names_the_sketch() {
+        twin_plane_pick_names_the_sketch(false);
+    }
+
+    #[test]
+    fn the_plane_pick_on_a_line_twin_along_a_box_edge_names_the_sketch_in_a_component() {
+        twin_plane_pick_names_the_sketch(true);
+    }
+
+    /// Sanity for the component variants: with no twin, the hover snap on
+    /// the box's bottom edge names the Object's edge, so a component test
+    /// that passes is not passing because Object edges are absent.
+    #[test]
+    fn the_box_edge_alone_snaps_to_the_object_in_a_component_and_the_world() {
+        for in_component in [false, true] {
+            let mut scene = Scene::new();
+            let (_, inst) = box_for_twin(&mut scene, in_component);
+            scene.set_active_inference_instance(inst);
+            let snap = snap_along(&scene, BOTTOM_EDGE_RAY.0, BOTTOM_EDGE_RAY.1);
+            assert!(
+                snap.source.is_some() && snap.sketch_source.is_none(),
+                "in_component={in_component}: {snap:?}"
+            );
+        }
+    }
+
+    /// Control: a detached edge near an Object's edge but not on it ranks
+    /// as it does today. The ray is aimed at the Object's edge; the line
+    /// lies 5 cm in front of it, inside the aperture but outside the tie.
+    fn near_line_does_not_take_the_edge(in_component: bool) {
+        let mut scene = Scene::new();
+        let (_, inst) = box_for_twin(&mut scene, in_component);
+        let _line = separate_shape(&mut scene, inst, 0.0, &[[1.0, 0.95, 3.0, 0.95]]);
+        scene.set_active_inference_instance(inst);
+        let snap = snap_along(&scene, BOTTOM_EDGE_RAY.0, BOTTOM_EDGE_RAY.1);
+        assert!(
+            snap.source.is_some() && snap.sketch_source.is_none(),
+            "the Object's edge, under the ray, still wins over a near line: {snap:?}"
+        );
+    }
+
+    #[test]
+    fn a_detached_line_near_but_not_on_a_box_edge_leaves_the_object_edge_winning() {
+        near_line_does_not_take_the_edge(false);
+    }
+
+    #[test]
+    fn a_detached_line_near_but_not_on_a_box_edge_leaves_the_object_edge_winning_in_a_component() {
+        near_line_does_not_take_the_edge(true);
+    }
+
+    /// Fill pick of a rectangle flush on the top face: a stable sketch
+    /// (the same one on every pick), and never the Object.
+    #[test]
+    fn the_fill_pick_of_a_flush_rectangle_is_a_stable_sketch() {
+        let mut scene = Scene::new();
+        let (b, _) = box_for_twin(&mut scene, false);
+        let sk = separate_shape(
+            &mut scene,
+            None,
+            1.0,
+            &[
+                [1.0, 1.0, 3.0, 1.0],
+                [3.0, 1.0, 3.0, 3.0],
+                [3.0, 3.0, 1.0, 3.0],
+                [1.0, 3.0, 1.0, 1.0],
+            ],
+        );
+        let face = top_face(&scene, b);
+        let face_ctx = format!(r#"{{"face":{{"object":{b},"face":{face}}}}}"#);
+        for _ in 0..4 {
+            let r = scene
+                .pick_sketch_region(2.0, 2.0, 5.0, 0.0, 0.0, -1.0)
+                .expect("a region");
+            assert_eq!(r.sketch(), sk, "pick_sketch_region");
+            let hit = json(
+                &scene
+                    .pick_plane_unit(&face_ctx, &[2.0, 2.0, 5.0, 0.0, 0.0, -1.0], 0.01)
+                    .unwrap(),
+            );
+            assert_eq!(hit["ctx"], serde_json::json!({ "sketch": sk }), "{hit}");
+        }
+    }
+
+    // ------------------------------- M13: the in-instance picks (D12)
+    //
+    // Inside an open component the four in-instance picks follow the same
+    // rule as the world picks: on a tie the detached sketch wins.
+
+    /// A component with a pair drawn inside its definition by two separate
+    /// draws on one plane: an ordinary 2 m square at `(1,1)` and a twin
+    /// (flagged redraw, so detached) of the same corners grown by `noise`
+    /// on every side. Opens the component for inference. Returns
+    /// `(instance, original, twin)`.
+    fn instance_pair(scene: &mut Scene, noise: f64) -> (u64, u64, u64) {
+        let b = ground_box(scene, 0.0, 0.0, 2.0, 2.0, 1.0);
+        let comp = scene.make_component(&[0], &[b]).unwrap();
+        let inst = scene.instances_of(comp)[0];
+        let mut ids = Vec::new();
+        for flag in [false, true] {
+            let d = scene
+                .draft_begin_plane_in_instance(inst, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, "Rectangle")
+                .unwrap();
+            if flag {
+                scene.draft_twin_if_unchanged(d).unwrap();
+            }
+            let n = if flag { noise } else { 0.0 };
+            rect(scene, d, 1.0 - n, 1.0 - n, 3.0 + n, 3.0 + n, 0.0);
+            ids.push(
+                json(&scene.draft_end(d).unwrap())["sketches"][0]
+                    .as_u64()
+                    .unwrap(),
+            );
+        }
+        assert_ne!(ids[0], ids[1], "the redraw made a second sketch");
+        assert!(
+            !scene.doc.sketch(sketch_id(ids[0])).unwrap().detached(),
+            "the first draw is ordinary"
+        );
+        assert!(
+            scene.doc.sketch(sketch_id(ids[1])).unwrap().detached(),
+            "the redraw is a detached twin"
+        );
+        scene.set_active_inference_instance(Some(inst));
+        (inst, ids[0], ids[1])
+    }
+
+    fn instance_region_pick_is_the_twin(noise: f64) {
+        let mut scene = Scene::new();
+        let (inst, _, twin) = instance_pair(&mut scene, noise);
+        for _ in 0..3 {
+            let hit = scene
+                .pick_sketch_region_in_instance(inst, 2.0, 2.0, 5.0, 0.0, 0.0, -1.0)
+                .expect("a region");
+            assert_eq!(hit.sketch(), twin, "pick_sketch_region_in_instance");
+        }
+    }
+
+    #[test]
+    fn pick_sketch_region_in_instance_ties_exactly_to_the_detached_sketch() {
+        instance_region_pick_is_the_twin(0.0);
+    }
+
+    #[test]
+    fn pick_sketch_region_in_instance_ties_within_float_noise_to_the_detached_sketch() {
+        instance_region_pick_is_the_twin(NOISE);
+    }
+
+    fn instance_edge_pick_is_the_twin(noise: f64) {
+        let mut scene = Scene::new();
+        let (inst, _, twin) = instance_pair(&mut scene, noise);
+        for _ in 0..3 {
+            let hit = scene
+                .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                .expect("an edge");
+            assert_eq!(hit.sketch(), twin, "pick_sketch_edge_in_instance");
+        }
+    }
+
+    #[test]
+    fn pick_sketch_edge_in_instance_ties_exactly_to_the_detached_sketch() {
+        instance_edge_pick_is_the_twin(0.0);
+    }
+
+    #[test]
+    fn pick_sketch_edge_in_instance_ties_within_float_noise_to_the_detached_sketch() {
+        instance_edge_pick_is_the_twin(NOISE);
+    }
+
+    fn instance_sketch_edge_list_leads_with_the_twin(noise: f64) {
+        let mut scene = Scene::new();
+        let (_, _, twin) = instance_pair(&mut scene, noise);
+        for _ in 0..3 {
+            let hits = scene.pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0);
+            assert!(!hits.is_empty(), "the line is under the ray");
+            assert_eq!(hits.sketches()[0], twin, "pick_instance_sketch_edge");
+        }
+    }
+
+    #[test]
+    fn pick_instance_sketch_edge_ties_exactly_to_the_detached_sketch() {
+        instance_sketch_edge_list_leads_with_the_twin(0.0);
+    }
+
+    #[test]
+    fn pick_instance_sketch_edge_ties_within_float_noise_to_the_detached_sketch() {
+        instance_sketch_edge_list_leads_with_the_twin(NOISE);
+    }
+
+    fn instance_sketch_region_list_leads_with_the_twin(noise: f64) {
+        let mut scene = Scene::new();
+        let (_, _, twin) = instance_pair(&mut scene, noise);
+        for _ in 0..3 {
+            let hits = scene.pick_instance_sketch_region(2.0, 2.0, 5.0, 0.0, 0.0, -1.0);
+            assert!(!hits.is_empty(), "the fill is under the ray");
+            assert_eq!(hits.sketches()[0], twin, "pick_instance_sketch_region");
+        }
+    }
+
+    #[test]
+    fn pick_instance_sketch_region_ties_exactly_to_the_detached_sketch() {
+        instance_sketch_region_list_leads_with_the_twin(0.0);
+    }
+
+    #[test]
+    fn pick_instance_sketch_region_ties_within_float_noise_to_the_detached_sketch() {
+        instance_sketch_region_list_leads_with_the_twin(NOISE);
+    }
+
+    /// A clearly nearer ordinary shape still beats a farther twin in all
+    /// four picks: detached wins ties, not depth.
+    #[test]
+    fn a_nearer_ordinary_shape_beats_a_farther_twin_in_every_instance_pick() {
+        let mut scene = Scene::new();
+        let (inst, _, twin) = instance_pair(&mut scene, 0.0);
+        // The same square, ordinary, half a metre above the pair.
+        let d = scene
+            .draft_begin_plane_in_instance(inst, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, "Rectangle")
+            .unwrap();
+        rect(&mut scene, d, 1.0, 1.0, 3.0, 3.0, 0.5);
+        let near = json(&scene.draft_end(d).unwrap())["sketches"][0]
+            .as_u64()
+            .unwrap();
+        assert_ne!(near, twin);
+        assert!(!scene.doc.sketch(sketch_id(near)).unwrap().detached());
+        let r = scene
+            .pick_sketch_region_in_instance(inst, 2.0, 2.0, 5.0, 0.0, 0.0, -1.0)
+            .unwrap();
+        assert_eq!(r.sketch(), near, "pick_sketch_region_in_instance");
+        let e = scene
+            .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+            .unwrap();
+        assert_eq!(e.sketch(), near, "pick_sketch_edge_in_instance");
+        let hits = scene.pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0);
+        assert_eq!(hits.sketches()[0], near, "pick_instance_sketch_edge");
+        let hits = scene.pick_instance_sketch_region(2.0, 2.0, 5.0, 0.0, 0.0, -1.0);
+        assert_eq!(hits.sketches()[0], near, "pick_instance_sketch_region");
+    }
+
+    /// Between two separate twins (neither is the original) the pick is
+    /// unspecified but stable: the same one on every call, in every pick,
+    /// and never the ordinary original.
+    #[test]
+    fn two_detached_sketches_in_an_instance_pick_the_same_one_every_time() {
+        let mut scene = Scene::new();
+        let (inst, original, twin) = instance_pair(&mut scene, 0.0);
+        let d = scene
+            .draft_begin_plane_in_instance(inst, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, "Rectangle")
+            .unwrap();
+        scene.draft_twin_if_unchanged(d).unwrap();
+        rect(&mut scene, d, 1.0, 1.0, 3.0, 3.0, 0.0);
+        let twin2 = json(&scene.draft_end(d).unwrap())["sketches"][0]
+            .as_u64()
+            .unwrap();
+        assert!(scene.doc.sketch(sketch_id(twin2)).unwrap().detached());
+        let twins = [twin, twin2];
+        let picks = |scene: &Scene| {
+            [
+                scene
+                    .pick_sketch_region_in_instance(inst, 2.0, 2.0, 5.0, 0.0, 0.0, -1.0)
+                    .unwrap()
+                    .sketch(),
+                scene
+                    .pick_sketch_edge_in_instance(inst, 2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                    .unwrap()
+                    .sketch(),
+                scene
+                    .pick_instance_sketch_edge(2.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                    .sketches()[0],
+                scene
+                    .pick_instance_sketch_region(2.0, 2.0, 5.0, 0.0, 0.0, -1.0)
+                    .sketches()[0],
+            ]
+        };
+        let first = picks(&scene);
+        for p in first {
+            assert_ne!(p, original, "the ordinary original never wins a tie");
+            assert!(twins.contains(&p), "one of the two twins");
+        }
+        for _ in 0..4 {
+            assert_eq!(picks(&scene), first, "stable across calls");
+        }
+    }
+
+    /// Between two separate shapes the pick is unspecified but stable: the
+    /// same one on every click, in every pick, one of the two.
+    #[test]
+    fn a_pair_of_detached_sketches_picks_the_same_one_every_time() {
+        let mut scene = Scene::new();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let d = scene.draft_begin_detached(GROUND, "Rectangle").unwrap();
+            rect(&mut scene, d, 0.0, 0.0, 2.0, 2.0, 0.0);
+            ids.push(
+                json(&scene.draft_end(d).unwrap())["sketches"][0]
+                    .as_u64()
+                    .unwrap(),
+            );
+        }
+        let region = scene
+            .pick_sketch_region(1.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+            .unwrap()
+            .sketch();
+        assert!(ids.contains(&region));
+        for _ in 0..4 {
+            assert_eq!(
+                scene
+                    .pick_sketch_region(1.0, 1.0, 5.0, 0.0, 0.0, -1.0)
+                    .unwrap()
+                    .sketch(),
+                region
+            );
+            let hit = json(
+                &scene
+                    .pick_plane_unit(GROUND, &[1.0, 0.0, 5.0, 0.0, 0.0, -1.0], 0.01)
+                    .unwrap(),
+            );
+            assert!(hit["ctx"]["sketch"].is_u64(), "{hit}");
+        }
+        let picks: std::collections::BTreeSet<_> = (0..4)
+            .map(|_| scene.pick_sketch(1.0, 0.0, 5.0, 0.0, 0.0, -1.0).unwrap())
+            .collect();
+        assert_eq!(picks.len(), 1);
+        assert!(ids.contains(picks.iter().next().unwrap()));
+    }
+
+    // ------------------------------------------- twin audit fixes (K2/W1/P1)
+
+    /// A draw that DID record, whose step the undo budget then trimmed,
+    /// is not a duplicate: `draft_end` decides "recorded" before the
+    /// reconcile trim. Three new distinct rectangles make no twin.
+    #[test]
+    fn a_trimmed_undo_step_does_not_make_a_false_twin() {
+        let mut scene = Scene::new();
+        scene.set_history_budget(0.0, 1).unwrap();
+        for i in 0..3 {
+            let r = draw_through(
+                &mut scene,
+                &|s| ground_open(s, 0),
+                true,
+                Shape::Rect,
+                0.0,
+                f64::from(i) * 5.0,
+                0.0,
+                2.0,
+            );
+            assert_eq!(r["sketches"].as_array().unwrap().len(), 1, "draw {i}: {r}");
+            assert!(
+                detached_sketch_ids(&scene).is_empty(),
+                "draw {i}: a trimmed step is not a duplicate"
+            );
+        }
+        assert_eq!(live_sketch_count(&scene), 1);
+    }
+
+    /// The region pick prefers a detached region only on a tie between
+    /// regions of about the same size; a detached shape surrounding a
+    /// smaller ordinary one does not take the click inside it.
+    #[test]
+    fn a_surrounding_detached_region_does_not_beat_a_smaller_ordinary_one() {
+        let mut scene = Scene::new();
+        let inner = ground_original(Shape::Rect)(&mut scene); // 1..3
+        let d = scene.draft_begin_detached(GROUND, "Rectangle").unwrap();
+        rect(&mut scene, d, -5.0, -5.0, 10.0, 10.0, 0.0);
+        let outer = json(&scene.draft_end(d).unwrap())["sketches"][0]
+            .as_u64()
+            .unwrap();
+        assert_ne!(inner, outer);
+        let hit = scene
+            .pick_sketch_region(2.0, 2.0, 5.0, 0.0, 0.0, -1.0)
+            .unwrap();
+        assert_eq!(hit.sketch(), inner, "the smaller ordinary region wins");
+        let hit = scene
+            .pick_sketch_region(8.0, 8.0, 5.0, 0.0, 0.0, -1.0)
+            .unwrap();
+        assert_eq!(hit.sketch(), outer, "outside the inner one: the outer");
+    }
+
+    /// A call with a stale handle fails without touching the open draft's
+    /// record: the flagged duplicate still makes its twin.
+    #[test]
+    fn a_stale_handle_call_does_not_spoil_the_twin_record() {
+        let mut scene = Scene::new();
+        ground_original(Shape::Rect)(&mut scene);
+        let d = ground_open(&mut scene, 0);
+        scene.draft_twin_if_unchanged(d).unwrap();
+        assert!(scene.draft_remove_edges(d + 1000, &[]).is_err());
+        shape_at(&mut scene, d, Shape::Rect, 0.0, 1.0, 1.0, 2.0);
+        let r = json(&scene.draft_end(d).unwrap());
+        assert_eq!(r["sketches"].as_array().unwrap().len(), 1, "{r}");
+        assert_eq!(detached_sketch_ids(&scene).len(), 1, "the twin was made");
     }
 }

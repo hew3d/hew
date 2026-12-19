@@ -62,14 +62,13 @@ describe('drawing on the clipboard', () => {
     const result = parseInsertResult(scene.insert_item(bytes, affine, undefined, undefined, NONCE))
     expect(result.rootIds).toHaveLength(0)
     expect(result.drawn).toHaveLength(1)
-    expect(result.drawingUnchanged).toBe(false)
     const refs = pastedDrawingRefs(scene as unknown as WasmScene, result.drawn)
     expect(refs).toHaveLength(1)
     expect(refs[0].key).not.toBe(shapes[0].key)
     expect(groundShapes(scene)).toHaveLength(2)
   })
 
-  it('reports a Paste In Place over the original as unchanged', () => {
+  it('adds a separate copy for a Paste In Place over the original: two ground shapes, one undo step', () => {
     const scene = new Scene()
     rect(scene, ctxGround(), 1, 1, 2, 2)
     const named = clipboardDrawing(scene as unknown as WasmScene, groundShapes(scene))
@@ -77,8 +76,21 @@ describe('drawing on the clipboard', () => {
     const bytes = scene.extract_clipboard(none.kinds, none.ids, named.json, NONCE)
     const placement = scene.extract_clipboard_placement(none.kinds, none.ids, named.json)
     const affine = Float64Array.from(placement as ArrayLike<number>)
+    const before = scene.undo_depth()
     const result = parseInsertResult(scene.insert_item(bytes, affine, undefined, undefined, NONCE))
-    expect(result.drawingUnchanged).toBe(true)
+    expect(result.rootIds).toHaveLength(0)
+    expect(result.drawn).toHaveLength(1)
+    // The copy is a separate (detached) shape, selectable through the report.
+    expect(result.drawn[0].detached).not.toBeNull()
+    expect(pastedDrawingRefs(scene as unknown as WasmScene, result.drawn)).toHaveLength(1)
+    expect(scene.undo_depth()).toBe(before + 1)
+    // Two shapes now: the original on the ground and the separate copy.
+    const all = JSON.parse(scene.plane_units_all_json()) as { sketch?: number }[]
+    expect(all.filter((e) => typeof e.sketch === 'number')).toHaveLength(1)
+    expect(groundShapes(scene)).toHaveLength(1)
+    scene.scene_undo().free()
+    expect(scene.undo_depth()).toBe(before)
+    expect((JSON.parse(scene.plane_units_all_json()) as { sketch?: number }[]).filter((e) => typeof e.sketch === 'number')).toHaveLength(0)
     expect(groundShapes(scene)).toHaveLength(1)
   })
 

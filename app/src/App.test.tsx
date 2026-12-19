@@ -435,6 +435,12 @@ import { createPluginUi } from './plugins/pluginUi'
 import { hostToast } from './plugins/pluginToast'
 import { createWindowStore } from './plugins/windowStore'
 import { clearRecent } from './palette/recency'
+import * as THREE from 'three'
+import { LineTool } from './tools/LineTool'
+import { draftMock } from './tools/draftMock'
+import { DragCommitGate } from './viewport/dragCommit'
+import type { Snap } from './tools/types'
+import type { Ray } from './viewport/math'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -4257,6 +4263,210 @@ describe('App — enterNode entry convergence (adversarial-review finding 1)', (
     // refusal posture while a gesture is armed (silently ignored).
     expect(runCloseInnermostSession).not.toHaveBeenCalled()
     expect(window.__hew_test!.getSelection()).toEqual([])
+  })
+})
+
+describe('App — a dragged held Line chain settles before a context change (duplicate-draw-twin)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+
+  const rayAt = (x: number, y: number): Ray => ({ origin: [x, y, 5], direction: [0, 0, -1] })
+  const groundSnap = (x: number, y: number): Snap => ({ x, y, z: 0, kind: 'ground' })
+  const px = (x: number, y: number): [number, number] => [100 + x * 100, 100 + y * 100]
+
+  function latestViewportProps(): {
+    onSessionChange?: (frames: { node: { kind: string; id: bigint }; label: string }[]) => void
+    apiRef?: { current: Record<string, unknown> | null }
+  } {
+    const calls = vi.mocked(Viewport).mock.calls
+    return calls[calls.length - 1][0] as never
+  }
+
+  /** A real LineTool over a draft mock whose history generation moves on every
+   *  draft_end that records something (a flagged twin moves it; a held draw does not). */
+  function makeLine(onTwin: () => void) {
+    const dm = draftMock()
+    let gen = 1n
+    let twin = false
+    const scene = {
+      axes: vi.fn(() => new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])),
+      pick_face: vi.fn(() => undefined),
+      pick_sketch: vi.fn(() => undefined),
+      sketch_plane: vi.fn(() => new Float64Array([0, 0, 0, 0, 0, 1])),
+      node_parent: vi.fn(() => undefined),
+      ...dm.members,
+      history_generation: vi.fn(() => gen),
+      draft_twin_if_unchanged: vi.fn((d: bigint) => { twin = true; onTwin(); dm.members.draft_twin_if_unchanged(d) }),
+      draft_end: vi.fn((d: bigint) => {
+        const r = dm.members.draft_end(d)
+        if (twin) gen += 1n // every other draw retraces an existing edge: nothing recorded
+        twin = false
+        return r
+      }),
+      scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+      scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
+      clear_transient_segments: vi.fn(),
+      add_transient_segment: vi.fn(),
+    }
+    const tool = new LineTool(scene as never, new THREE.Group(), vi.fn(), vi.fn(), vi.fn(), vi.fn())
+    return { tool, scene, log: dm.log }
+  }
+
+  const moveTo = (gate: DragCommitGate, tool: LineTool, x: number, y: number) => {
+    tool.onPointerMove(groundSnap(x, y), rayAt(x, y))
+    const [sx, sy] = px(x, y)
+    tool.onPointerScreenMove(sx, sy)
+    gate.move(1, sx, sy)
+  }
+
+  /** Press at a, drag through the midpoint, release at b: the draw retraces an
+   *  existing edge, so the chain is held. The pointer then stays where it is. */
+  function dragHeldLine(tool: LineTool, a: [number, number], b: [number, number]) {
+    const gate = new DragCommitGate()
+    moveTo(gate, tool, a[0], a[1])
+    const [ax, ay] = px(a[0], a[1])
+    gate.press(tool, 1, ax, ay, () => tool.onPointerDown(groundSnap(a[0], a[1]), rayAt(a[0], a[1])))
+    moveTo(gate, tool, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    moveTo(gate, tool, b[0], b[1])
+    const [bx, by] = px(b[0], b[1])
+    gate.release(tool, 1, bx, by, () => tool.onPointerDown(groundSnap(b[0], b[1]), rayAt(b[0], b[1])))
+    return gate
+  }
+
+  /** Install a viewport api whose gesture methods are the real tool's. The
+   *  settle method (`settleForContextChange`) is optional on the Tool contract
+   *  and absent today, so nothing is settled and every flush assertion fails. */
+  function installApi(tool: LineTool, sessionStack: { kind: string; id: bigint }[], runClose: () => boolean) {
+    const { apiRef, onSessionChange } = latestViewportProps()
+    const settle = (tool as unknown as { settleForContextChange?: () => boolean }).settleForContextChange
+    act(() => {
+      if (apiRef !== undefined) {
+        apiRef.current = {
+          sessionStack: () => sessionStack,
+          sessionMembers: () => [{ kind: 'object', id: 1n }],
+          hasArmedGesture: () => tool.hasArmedGesture(),
+          settleForContextChange: () => settle?.call(tool) ?? false,
+          runCloseInnermostSession: runClose,
+          runOpenGroupSession: vi.fn(() => ({ ok: true })),
+          runOpenExplodeSessionOrFallback: vi.fn(),
+        }
+      }
+      onSessionChange?.(sessionStack.map((n, i) => ({ node: n, label: sessionStack.length === 1 ? 'Group 1' : i === 0 ? 'Outer Group' : 'Inner Group' })))
+    })
+  }
+
+  const modelCrumb = () =>
+    screen.getAllByRole('button', { name: 'Model' }).find((b) => b.dataset.testid !== 'selection-path-crumb') as HTMLElement
+
+  function setup(frames: number) {
+    const probe = { closeCalls: 0, selectionAtTwin: null as unknown, closesAtTwin: -1, twinCalls: 0 }
+    const { tool } = makeLine(() => {
+      probe.twinCalls += 1
+      probe.closesAtTwin = probe.closeCalls
+      probe.selectionAtTwin = window.__hew_test!.getSelection()
+    })
+    const runClose = vi.fn(() => { probe.closeCalls += 1; return true })
+    const stack = frames === 2 ? [{ kind: 'group', id: 50n }, { kind: 'group', id: 60n }] : [{ kind: 'group', id: 50n }]
+    return { tool, probe, runClose, stack }
+  }
+
+  it('a breadcrumb click flushes the twin first, in the open context, then closes it', async () => {
+    await renderAndLoad()
+    const { tool, probe, runClose, stack } = setup(2)
+    installApi(tool, stack, runClose)
+    dragHeldLine(tool, [0, 0], [1, 0])
+    expect(tool.hasArmedGesture()).toBe(true) // the held, dragged chain reads as armed
+
+    fireEvent.click(screen.getByRole('button', { name: 'Outer Group' }))
+
+    expect(probe.twinCalls).toBe(1)
+    expect(probe.closesAtTwin).toBe(0) // no frame had closed when the twin was flagged
+    expect(runClose).toHaveBeenCalled() // and the context change then happened
+    expect(tool.hasArmedGesture()).toBe(false)
+  })
+
+  it('exit to Model flushes the twin first, in the open context, then closes it', async () => {
+    await renderAndLoad()
+    const { tool, probe, runClose, stack } = setup(1)
+    installApi(tool, stack, runClose)
+    dragHeldLine(tool, [0, 0], [1, 0])
+    expect(tool.hasArmedGesture()).toBe(true)
+
+    fireEvent.click(modelCrumb())
+
+    expect(probe.twinCalls).toBe(1)
+    expect(probe.closesAtTwin).toBe(0)
+    expect(runClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('enterNode on another node flushes the twin first, then enters', async () => {
+    await renderAndLoad()
+    const { tool, probe, runClose, stack } = setup(1)
+    installApi(tool, stack, runClose)
+    dragHeldLine(tool, [0, 0], [1, 0])
+    expect(tool.hasArmedGesture()).toBe(true)
+
+    fireEvent.doubleClick(screen.getByText('Object 1'))
+
+    expect(probe.twinCalls).toBe(1)
+    expect(probe.selectionAtTwin).toEqual([]) // the entry had not happened yet
+    expect(window.__hew_test!.getSelection()).toEqual([{ kind: 'object', id: '1' }])
+  })
+
+  it('an anchored click-click chain is not settled: all three entries still stop', async () => {
+    await renderAndLoad()
+    const { tool, probe, runClose, stack } = setup(2)
+    installApi(tool, stack, runClose)
+    tool.onPointerMove(groundSnap(0, 0), rayAt(0, 0))
+    tool.onPointerDown(groundSnap(0, 0), rayAt(0, 0)) // anchored, mid-chain
+    expect(tool.hasArmedGesture()).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Outer Group' }))
+    fireEvent.click(modelCrumb())
+    fireEvent.doubleClick(screen.getByText('Object 1'))
+
+    expect(runClose).not.toHaveBeenCalled()
+    expect(probe.twinCalls).toBe(0)
+    expect(window.__hew_test!.getSelection()).toEqual([])
+    expect(tool.hasArmedGesture()).toBe(true)
+  })
+
+  it('with an idle plane lock, a breadcrumb click settles the held chain once, the context stays, and a later move adds no twin', async () => {
+    await renderAndLoad()
+    const { tool, probe, runClose, stack } = setup(2)
+    installApi(tool, stack, runClose)
+    tool.onKey({ key: 'ArrowUp' } as KeyboardEvent) // an idle plane lock, set before the drag
+    const gate = dragHeldLine(tool, [0, 0], [1, 0])
+    expect(tool.hasArmedGesture()).toBe(true) // the held chain and the lock both read as armed
+
+    fireEvent.click(screen.getByRole('button', { name: 'Outer Group' }))
+
+    expect(probe.twinCalls).toBe(1) // the held chain was flagged, once, in the open context
+    expect(runClose).not.toHaveBeenCalled() // the lock still refuses the context change
+    expect(tool.hasArmedGesture()).toBe(true) // the lock keeps the tool armed
+
+    moveTo(gate, tool, 2, 0)
+    expect(probe.twinCalls).toBe(1) // a later pointer move adds no second twin
+  })
+
+  it('a no-op crumb click on the current context does nothing; the next pointer move still ends the chain with its twin', async () => {
+    await renderAndLoad()
+    const { tool, probe, runClose, stack } = setup(2)
+    installApi(tool, stack, runClose)
+    dragHeldLine(tool, [0, 0], [1, 0])
+    expect(tool.hasArmedGesture()).toBe(true)
+    const selectionBefore = window.__hew_test!.getSelection()
+
+    // The innermost frame's own crumb: frameClickAction reads it as a no-op.
+    fireEvent.click(screen.getAllByTestId('selection-path-crumb').find((c) => c.title === 'Inner Group') as HTMLElement)
+
+    // A no-op click is a no-op: it does not settle the chain.
+    expect(probe.twinCalls).toBe(0)
+    expect(runClose).not.toHaveBeenCalled() // no session closed
+    expect(tool.hasArmedGesture()).toBe(true)
+    expect(window.__hew_test!.getSelection()).toEqual(selectionBefore)
   })
 })
 

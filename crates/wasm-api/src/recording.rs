@@ -1439,6 +1439,8 @@ pub enum RecordedCall {
     DraftEndCurve { draft: u64 },
     /// `draft_begin_curve(draft)`.
     DraftBeginCurve { draft: u64 },
+    /// `draft_twin_if_unchanged(draft)`.
+    DraftTwinIfUnchanged { draft: u64 },
     /// `history_bracket_open()`.
     HistoryBracketOpen,
     /// `history_bracket_commit(label)`.

@@ -142,7 +142,6 @@ export function pasteLinked(
         // A linked paste places nodes only; a copy that carries drawing
         // never links (App.tsx's doCopy), so there is none to draw.
         drawn: [],
-        drawingUnchanged: false,
       },
       sources,
     }

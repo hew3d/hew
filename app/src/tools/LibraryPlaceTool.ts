@@ -40,8 +40,6 @@ export interface LibraryInsertResult {
   /** A clipboard paste's drawing, one entry per pasted sketch (empty for a
    *  Library insert): where `pastedDrawingRefs` finds the pasted shapes. */
   drawn: DrawnInsert[]
-  /** Every draw drew nothing new (Paste In Place over the original). */
-  drawingUnchanged: boolean
 }
 
 /** One sketch a paste drew (`insert_item`'s `drawn`, world coordinates). */
@@ -280,7 +278,6 @@ export function parseInsertResult(raw: unknown): LibraryInsertResult {
     worldSketchesSkipped: num(obj.worldSketchesSkipped),
     annotationsSkipped: num(obj.annotationsSkipped),
     drawn: parseDrawn(obj.drawn),
-    drawingUnchanged: obj.drawingUnchanged === true,
   }
 }
 

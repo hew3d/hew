@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { FacePickCache, PICK_NUDGE_PX, PICK_NUDGE_RAD, cursorOnFrozenPlane, defaultFaceEligible, ineligibleFacePlane, worldFaceNormal, worldFacePlane } from './faceDraw'
+import { FacePickCache, PICK_NUDGE_PX, PICK_NUDGE_RAD, cursorOnFrozenPlane, defaultFaceEligible, ineligibleFacePlane, objectBoundaryOf, snapOnObjectBoundary, worldFaceNormal, worldFacePlane } from './faceDraw'
 import type { Snap } from './types'
 import type { Scene as WasmScene } from '../wasm/loader'
 import { pickNudgeRad, setPickAperture, setPickRenderMode } from './pickPolicy'
@@ -802,5 +802,48 @@ describe('FacePickCache.faceThrough under parallel projection (the lean in pixel
       expect(off).toBeGreaterThan(PICK_NUDGE_PX * WPP * 0.999)
       expect(off).toBeLessThan(PICK_NUDGE_PX * WPP * 1.001)
     }
+  })
+})
+
+// A detached sketch edge ("twin") lying exactly on an Object's edge wins the
+// hover snap (D12), so its primary provenance is the sketch edge. The snap
+// then carries the Object edge it yielded to as `yieldedObject`,
+// `yieldedElement` (and `yieldedInstance` for placed geometry): the draw
+// tools read it so a point on a box edge still finds the face it belongs to.
+describe('snapOnObjectBoundary / objectBoundaryOf — a twin snap keeps the Object edge', () => {
+  const twinSnap: Snap = {
+    x: 1, y: 0, z: 1, kind: 'on-edge',
+    sketch: 3n, element: 9n, elementKind: 'sketch-edge',
+    yieldedObject: 7n, yieldedElement: 5n,
+  }
+  const plainDetachedSnap: Snap = {
+    x: 1, y: 0, z: 1, kind: 'on-edge',
+    sketch: 3n, element: 9n, elementKind: 'sketch-edge',
+  }
+  const objectEdgeSnap: Snap = {
+    x: 1, y: 0, z: 1, kind: 'on-edge',
+    object: 7n, element: 5n, elementKind: 'edge',
+  }
+
+  it('a snap with a yielded Object edge is on an Object boundary and names that edge', () => {
+    expect(snapOnObjectBoundary(twinSnap)).toBe(true)
+    expect(objectBoundaryOf(twinSnap)).toMatchObject({ object: 7n, element: 5n })
+  })
+
+  it('carries the placing instance through', () => {
+    const placed: Snap = { ...twinSnap, yieldedInstance: 11n }
+    expect(objectBoundaryOf(placed)).toMatchObject({ object: 7n, element: 5n, instance: 11n })
+  })
+
+  it('a plain detached sketch-edge snap is not on an Object boundary, as today', () => {
+    expect(snapOnObjectBoundary(plainDetachedSnap)).toBe(false)
+    expect(objectBoundaryOf(plainDetachedSnap)).toBeNull()
+  })
+
+  it('an ordinary Object edge snap still is, naming its own edge', () => {
+    expect(snapOnObjectBoundary(objectEdgeSnap)).toBe(true)
+    expect(objectBoundaryOf(objectEdgeSnap)).toMatchObject({ object: 7n, element: 5n })
+    expect(snapOnObjectBoundary(null)).toBe(false)
+    expect(objectBoundaryOf(null)).toBeNull()
   })
 })

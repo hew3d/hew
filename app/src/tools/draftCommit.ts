@@ -171,6 +171,13 @@ export function parseDraftReport(json: string): DraftReport {
   }
 }
 
+/** Options for `runDraft`. */
+export interface RunDraftOptions {
+  /** Keep a shape that exactly repeats drawing already on the plane as a
+   *  separate twin, rather than merging it (duplicate-draw-twin design D5). */
+  twinIfUnchanged?: boolean
+}
+
 /**
  * Open a draft on `target`, run `body(draft)`, end it as ONE undo step, and
  * return both the body's result and the parsed report. Cancels the draft and
@@ -181,9 +188,13 @@ export function runDraft<T>(
   target: DraftTarget,
   label: string,
   body: (d: bigint) => T,
+  opts: RunDraftOptions = {},
 ): { result: T; report: DraftReport } {
   const d = openDraft(wasmScene, target, label)
   try {
+    // Duplicate-draw twin (duplicate-draw-twin design D5): flagged before the
+    // body, so a shape identical to drawing already there is kept as a twin.
+    if (opts.twinIfUnchanged === true) wasmScene.draft_twin_if_unchanged(d)
     const result = body(d)
     const report = parseDraftReport(wasmScene.draft_end(d))
     return { result, report }

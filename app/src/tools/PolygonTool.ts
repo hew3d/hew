@@ -1539,6 +1539,7 @@ export class PolygonTool implements Tool {
     try {
       const { result: regionsCreated, report } = runDraft(this.wasmScene, target, t`Polygon`, (d) =>
         addDraftLoop(this.wasmScene, d, verts, { kind: 'polygon', center, radius }),
+        { twinIfUnchanged: true },
       )
       refreshAfterDraft(report, {
         onToast: (m) => this.onToast(m),

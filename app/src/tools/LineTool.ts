@@ -272,7 +272,20 @@ type ChainLatch = {
   chainDetachedBefore: boolean | null
   chainSketchBefore: bigint | null
   segDetached: boolean
+  /** The segment recorded no history step and is held for the chain's twin
+   *  (duplicate-draw-twin D6): a retype drops it and recommits. */
+  held?: boolean
+  /** The chain's held segments and recorded mark before the segment
+   *  (D6): a retype that retracts the segment puts them back, so a retyped
+   *  segment that was the chain's only recorded one can still end in a
+   *  twin, and held segments it cleared come back. */
+  heldBefore: HeldSegment[]
+  recordedBefore: boolean
 }
+
+/** A segment of a Line chain whose draft recorded nothing: the two points,
+ *  kept until the chain ends (duplicate-draw-twin D6). */
+type HeldSegment = { a: V3; b: V3 }
 
 /** How far, in canvas pixels, the pointer may drift after the commit and
  *  still count as "not moved" for the retype window — comfortably above a
@@ -372,6 +385,16 @@ export class LineTool implements Tool {
    *  the first segment, off a detached chain, and after a re-home onto a new
    *  plane (which starts a new detached sketch there). */
   private chainSketch: bigint | null = null
+  /** The chain's segments whose drafts recorded no history step, in order
+   *  (duplicate-draw-twin D6). Committed as ONE flagged draft when the chain
+   *  ends with every segment held; dropped when any segment recorded. */
+  private _held: HeldSegment[] = []
+  /** Some segment of the chain recorded a step: its held segments are dropped. */
+  private _chainRecorded = false
+  /** Busy left the chain alive: it never twins, and a retype keeps it so. */
+  private _busyTainted = false
+  /** The last committed segment was held (read by a retype's `next`). */
+  private _lastSegHeld = false
 
   /** The current editing context (component-edit-parity.md phase A1) — a
    *  single value replacing the old `_activeContext`/`_activeComponent`
@@ -654,7 +677,7 @@ export class LineTool implements Tool {
     this.sep = new DetachedMode(onMeasurement, onDetachedChange)
     this.onMeasurementCb = this.sep.report
     this.onMeasurementRaw = onMeasurement
-    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey })
+    this.retype = new RetypeWindow(wasmScene, { buffer: isLengthInputKey }, true)
   }
 
   /** The single editing-context channel (component-edit-parity.md phase A1;
@@ -663,6 +686,7 @@ export class LineTool implements Tool {
   setEditContext(ctx: EditContext): void {
     if (editContextEq(ctx, this._editContext)) return
     this._editContext = ctx
+    this._dropHeld() // the held segments belong to the old context
     this.cancel()
   }
 
@@ -1226,6 +1250,13 @@ export class LineTool implements Tool {
     return true
   }
 
+  /** Tool.settleForContextChange: a chain held only for its retype window
+   *  ends (flushing its twin into the still-current context) so a context
+   *  change can proceed. An anchored click-click chain is not settled. */
+  settleForContextChange(): boolean {
+    return this._dropDragDone()
+  }
+
   /** Click-drag-release (Tool.onDragCommitted): the release just placed the
    *  segment's far end; a dragged line is one segment, so the chain ends —
    *  except for the retype window, see `_dragDone`. A release that
@@ -1543,8 +1574,12 @@ export class LineTool implements Tool {
     // A dragged line's held chain (`_dragDone`) is not armed: the tool reads
     // as idle to the host's guards (breadcrumbs, isolation, context pops).
     // Escape still reaches `onKey` whenever the host does not use it itself.
+    // Exception: a dragged held segment still waiting out its retype window
+    // is armed, so Escape reaches the tool and ends the chain with its twin
+    // before the host pops the edit context.
     const anchored = this.capturingInput() && !this._dragDone
-    return anchored || this.idlePlaneLock !== null || this.pin.current !== null
+    const heldDragged = this._dragDone && this._held.length > 0
+    return anchored || heldDragged || this.idlePlaneLock !== null || this.pin.current !== null
   }
 
   /** For the drag gate (Tool.gestureInFlight): the chain held only for a
@@ -1558,7 +1593,17 @@ export class LineTool implements Tool {
    *  with its retype window open and nothing typed, is no gesture to cancel;
    *  `cancel()` would close the window (D40). */
   busyCancels(): boolean {
-    if (this.retype.isOpen && this.typed === '') return false
+    // Nothing is committed into a held document: held segments are dropped,
+    // never flushed as a twin, whether or not cancel() is reached below. Its
+    // only caller is the Viewport's busy-begin path (cancelForBusy).
+    this._dropHeld()
+    if (this.retype.isOpen && this.typed === '') {
+      // The chain stays alive: taint it so it never twins, and keep a later
+      // retype from restoring the held segments or recorded mark it dropped.
+      this._chainRecorded = true
+      this._busyTainted = true
+      return false
+    }
     return this.gestureInFlight()
   }
 
@@ -1847,6 +1892,7 @@ export class LineTool implements Tool {
    */
   private _endChain(): void {
     this.endOn.clear()
+    this._flushHeld()
     this._dragDone = false
     this.retype.close()
     this._endedText = ''
@@ -1868,6 +1914,83 @@ export class LineTool implements Tool {
     this._clearPreview()
     this.onMeasurementCb('')
     this.wasmScene.clear_transient_segments()
+  }
+
+  /** Note a committed segment of the chain: a segment that recorded a step
+   *  taints the chain (its held segments go), one that recorded nothing is
+   *  held for the chain's twin (D6). */
+  private _noteSegment(recorded: boolean, a: V3, b: V3): void {
+    this._lastSegHeld = !recorded
+    if (recorded) {
+      this._chainRecorded = true
+      this._held = []
+    } else if (!this._chainRecorded) {
+      this._held.push({ a, b })
+    }
+  }
+
+  /** Forget the held segments and the chain's recorded mark. */
+  private _dropHeld(): void {
+    this._held = []
+    this._chainRecorded = false
+    this._busyTainted = false
+    this._lastSegHeld = false
+  }
+
+  /** The chain ends: when every segment was held, commit them as one draft
+   *  flagged to twin, on the chain's plane or face. Must run while the stage
+   *  is still anchored. A chain with any recorded segment drops them. */
+  private _flushHeld(): void {
+    const held = this._held
+    const recorded = this._chainRecorded
+    this._dropHeld()
+    if (recorded || held.length === 0) return
+    const label = t({ context: 'tool', message: 'Line' })
+    const body = (d: bigint): void => {
+      for (const seg of held) addDraftSegment(this.wasmScene, d, seg.a, seg.b)
+    }
+    try {
+      let outcome: ReturnType<typeof runDraft<void>>
+      if (this.planeStage.kind === 'anchored') {
+        const { plane, target } = this.planeStage
+        const detached = this.chainDetached === true
+        const liveSketch = detached ? this._liveChainSketch() : null
+        const draftTarget = liveSketch !== null
+          ? this._chainSketchTarget(liveSketch, target.instance)
+          : draftTargetFromSketchTarget(target, detached, plane)
+        outcome = runDraft(this.wasmScene, draftTarget, label, body, { twinIfUnchanged: true })
+      } else if (this.faceStage.kind === 'anchored') {
+        const { object, face, planePoint, normal } = this.faceStage
+        const detached = this.chainDetached === true
+        const liveSketch = detached ? this._liveChainSketch() : null
+        const faceTarget: DraftTarget = liveSketch !== null
+          ? this._chainSketchTarget(liveSketch, this._activeInstance)
+          : { kind: 'face', object, face, instance: this._activeInstance, ...(detached ? { detached: true as const } : {}) }
+        try {
+          outcome = runDraft(this.wasmScene, faceTarget, label, body, { twinIfUnchanged: true })
+        } catch (err) {
+          const basis = facePlaneBasis(normal)
+          if (parseKernelErrorCode(err) !== 'UnknownFace' || basis === null) throw err
+          outcome = runDraft(this.wasmScene, {
+            kind: 'plane',
+            plane: { origin: planePoint, normal, u: basis.u, v: basis.v, ground: isGroundPlane(planePoint, normal) },
+            instance: this._activeInstance,
+            ...(detached ? { detached: true as const } : {}),
+          }, label, body, { twinIfUnchanged: true })
+        }
+      } else {
+        return
+      }
+      refreshAfterDraft(outcome.report, {
+        onToast: (m) => this.onToast(m),
+        onObject: (o) => this.onFaceImprint(o),
+        onSketch: (sketch) => this.onCommit(sketch),
+      })
+    } catch (err) {
+      const code = parseKernelErrorCode(err)
+      const rawMsg = err instanceof Error ? err.message : String(err)
+      this.onToast(kernelErrorMessage(code ?? 'Unknown', rawMsg), code ?? undefined)
+    }
   }
 
   /** The chain is over: the next chain latches Detached afresh. */
@@ -1917,8 +2040,13 @@ export class LineTool implements Tool {
   }
 
   /** The chain latch as it stands now, for a retypeable segment's spec. */
-  private _latchSnapshot(): Pick<ChainLatch, 'chainDetachedBefore' | 'chainSketchBefore'> {
-    return { chainDetachedBefore: this.chainDetached, chainSketchBefore: this.chainSketch }
+  private _latchSnapshot(): Pick<ChainLatch, 'chainDetachedBefore' | 'chainSketchBefore' | 'heldBefore' | 'recordedBefore'> {
+    return {
+      chainDetachedBefore: this.chainDetached,
+      chainSketchBefore: this.chainSketch,
+      heldBefore: [...this._held],
+      recordedBefore: this._chainRecorded,
+    }
   }
 
   /**
@@ -1969,6 +2097,8 @@ export class LineTool implements Tool {
 
   cancel(): void {
     this.endOn.clear()
+    // A tool change (or any cancel) ends the chain like Escape does.
+    this._flushHeld()
     this._planeTracker.clearIdle()
     this._dragDone = false
     this.retype.close()
@@ -2010,6 +2140,7 @@ export class LineTool implements Tool {
    * clears the stale handles.
    */
   onDocumentReset(): void {
+    this._dropHeld()
     this._planeTracker.reset()
     this.cancel()
     this.refs.clearRing()
@@ -2048,6 +2179,10 @@ export class LineTool implements Tool {
    */
   onHistoryChanged(): void {
     this._chainVertices = []
+    // Held segments describe a document state undo or redo has left. The
+    // recorded mark stays: a chain that recorded anything makes no twin (D6).
+    this._held = []
+    this._lastSegHeld = false
   }
 
   /** Report the live segment-length measurement from the last point to the cursor. */
@@ -2276,12 +2411,14 @@ export class LineTool implements Tool {
     const prevDirBefore = this._prevSegmentDir
     const latchBefore = this._latchSnapshot()
     let armRetype = false
+    let closesHeld = false
 
     let effectivePlane = plane
     let effectiveTarget = target
     // Restored if the re-homed segment is refused: the chain then stays on
     // its old plane and must keep continuing into its old detached sketch.
     let rehomedFromSketch: bigint | null | undefined
+    const heldBeforeRehome = this._held
     if (!isPointOnDrawPlane(cursor, plane)) {
       const rehomed = this._rehomeChain(anchor, cursor)
       effectivePlane = rehomed.plane
@@ -2290,6 +2427,8 @@ export class LineTool implements Tool {
       // detached sketch there (a sketch lives on one plane).
       rehomedFromSketch = this.chainSketch
       this.chainSketch = null
+      // Held segments lie on the plane being left: dropped (D6).
+      this._held = []
     }
 
     try {
@@ -2314,6 +2453,8 @@ export class LineTool implements Tool {
         (d) => addDraftSegment(this.wasmScene, d, anchor, cursor).length > 0,
       )
       this._noteChainSketch(report)
+      const recorded = this.retype.mark().gen !== before.gen
+      this._noteSegment(recorded, anchor, cursor)
       const planeTag = effectiveTarget.kind === 'existing'
         ? `sketch:${effectiveTarget.handle}`
         : `plane:${effectiveTarget.instance ?? 'world'}:${planeKey(effectiveTarget.plane)}`
@@ -2364,6 +2505,7 @@ export class LineTool implements Tool {
         this._lastPlaneCursor = null
         this._prevSegmentDir = null
         this._chainVertices = []
+        this._dropHeld()
         this._resetChainLatch()
         this.lockAxis = null
         this.shiftAxisLock = false
@@ -2382,19 +2524,27 @@ export class LineTool implements Tool {
         this.onMeasurementCb('')
         this._publishTransient()
         armRetype = true
+        // Held segments that run back onto the chain's first point end the
+        // chain: no region forms to end it (D6).
+        closesHeld = !this._chainRecorded && this._held.length >= 3 &&
+          segmentLength(this._held[0].a, cursor) <= DEGENERATE_SEGMENT_EPS
       }
       // Arm only AFTER the draft ended: `draft_end` is what records the undo
       // step and moves the history generation, so a stamp taken before it
       // would already be stale.
       if (armRetype && !this._retyping) {
-        this.retype.armRecorded({
+        const spec: RetypeSpec = {
           mode: 'plane', plane, target, anchor, endpoint: cursor,
           chainLen: chainLenBefore, prevSegmentDir: prevDirBefore,
           ...latchBefore, segDetached: this.chainDetached === true,
-        }, before)
+        }
+        // A segment that recorded nothing opens the window with no entries.
+        if (recorded) this.retype.armRecorded(spec, before)
+        else this.retype.armHeld({ ...spec, held: true })
         this._retypeRayDir = this._lastRayDir
         this._retypeScreen = this._lastScreen
       }
+      if (closesHeld) this._endChain()
       return true
     } catch (err) {
       // A refused FIRST segment starts no chain: the next click latches anew.
@@ -2402,7 +2552,10 @@ export class LineTool implements Tool {
         this.chainDetached = null
         this.chainForced = false
       }
-      if (rehomedFromSketch !== undefined) this.chainSketch = rehomedFromSketch
+      if (rehomedFromSketch !== undefined) {
+        this.chainSketch = rehomedFromSketch
+        this._held = heldBeforeRehome
+      }
       const code = parseKernelErrorCode(err)
       const rawMsg = err instanceof Error ? err.message : String(err)
       const message = kernelErrorMessage(code ?? 'Unknown', rawMsg)
@@ -2514,10 +2667,12 @@ export class LineTool implements Tool {
     }
     this._publishTransient()
     if (!this._retyping) {
-      this.retype.armRecorded({
+      const spec: RetypeSpec = {
         mode: 'face', object, face, anchor: last, endpoint: point, index: points.length - 1,
         ...latchBefore, segDetached: this.chainDetached === true,
-      }, before)
+      }
+      if (this._lastSegHeld) this.retype.armHeld({ ...spec, held: true })
+      else this.retype.armRecorded(spec, before)
       this._retypeRayDir = this._lastRayDir
       this._retypeScreen = this._lastScreen
     }
@@ -2574,6 +2729,7 @@ export class LineTool implements Tool {
     const run = (target: DraftTarget) =>
       runDraft(this.wasmScene, target, t({ context: 'tool', message: 'Line' }), (d) => addDraftSegment(this.wasmScene, d, a, b))
     const wasUnlatched = this.chainDetached === null
+    const genBeforeRun = this.retype.mark().gen
     try {
       // Detached (D12): the first segment opens a new detached sketch on the
       // face's plane; the rest continue into it. A detached commit changes no
@@ -2604,6 +2760,7 @@ export class LineTool implements Tool {
         })
       }
       this._noteChainSketch(outcome.report)
+      this._noteSegment(this.retype.mark().gen !== genBeforeRun, a, b)
       refreshAfterDraft(outcome.report, {
         onToast: (m) => this.onToast(m),
         onObject: (o) => this.onFaceImprint(o),
@@ -2648,7 +2805,7 @@ export class LineTool implements Tool {
     const outcome = this.retype.apply(
       (hot) => this._relaySegment(hot, newEnd),
       (hot) => this._relaySegment(hot, hot.endpoint),
-      (hot) => ({ ...hot, endpoint: newEnd }),
+      (hot) => ({ ...hot, endpoint: newEnd, held: this._lastSegHeld }),
     )
     if (outcome === 'stale') {
       // Found too late: the window is over and the text goes back (D41).
@@ -2668,21 +2825,40 @@ export class LineTool implements Tool {
       // retracted first segment of a detached chain took its sketch with it.
       this.chainDetached = hot.chainDetachedBefore ?? hot.segDetached
       this.chainSketch = hot.chainSketchBefore
+      // The chain's held segments and recorded mark go back to what they
+      // were before the segment (D6); a refused commit puts them back as
+      // they are now, since the segment then stays as it was.
+      const heldNow = this._held
+      const recordedNow = this._chainRecorded
+      const lastHeldNow = this._lastSegHeld
+      this._held = this._busyTainted ? [] : [...hot.heldBefore]
+      this._chainRecorded = this._busyTainted ? true : hot.recordedBefore
+      let ok: boolean
       if (hot.mode === 'face') {
-        if (this.faceStage.kind !== 'anchored') return false
-        this.faceStage.points.length = hot.index
-        this.faceStage.object = hot.object
-        this.faceStage.face = hot.face
+        if (this.faceStage.kind !== 'anchored') {
+          ok = false
+        } else {
+          this.faceStage.points.length = hot.index
+          this.faceStage.object = hot.object
+          this.faceStage.face = hot.face
+          this.typed = ''
+          this.onMeasurementCb('')
+          ok = this._appendFacePoint(end)
+        }
+      } else {
+        this.planeStage = { kind: 'anchored', plane: hot.plane, target: hot.target, anchor: hot.anchor }
+        this._chainVertices.length = hot.chainLen
+        this._prevSegmentDir = hot.prevSegmentDir
         this.typed = ''
         this.onMeasurementCb('')
-        return this._appendFacePoint(end)
+        ok = this._commitPlaneSegment(hot.plane, hot.target, hot.anchor, end)
       }
-      this.planeStage = { kind: 'anchored', plane: hot.plane, target: hot.target, anchor: hot.anchor }
-      this._chainVertices.length = hot.chainLen
-      this._prevSegmentDir = hot.prevSegmentDir
-      this.typed = ''
-      this.onMeasurementCb('')
-      return this._commitPlaneSegment(hot.plane, hot.target, hot.anchor, end)
+      if (!ok) {
+        this._held = heldNow
+        this._chainRecorded = recordedNow
+        this._lastSegHeld = lastHeldNow
+      }
+      return ok
     } finally {
       this._retyping = false
     }

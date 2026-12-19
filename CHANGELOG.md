@@ -46,9 +46,7 @@ files altogether says so under **Changed**.
 - A typed `0` in Push/Pull and Offset turns red with "Type a distance other than 0." when you press `Enter` or pause for half a second, and nothing is committed. It used to be refused after `Enter` with "Move more before committing". Keep typing, `0.5` for example, and the red clears.
 - A number typed while the active tool has nothing to apply it to shows in red with a reason such as "Select has no value to type right now." The digits used to be ignored or to switch tools one key at a time. A single `1` to `6` with nothing typed still switches tools.
 - Position Texture ends its session when the model changes under it, for example by an undo. The pins go away and a note beside the cursor reads "Position Texture ended because the model changed. Click the face to start again." The pins used to stay on screen until you next moved the mouse, clicked, or typed.
-
-### Fixed
-
+- Drawing a shape exactly over an identical one adds a second, separate shape with its own row in the outliner. The draw used to do nothing and say nothing. Paste In Place over the original does the same and no longer shows "Already here". With the Line tool the second shape appears when the chain ends, and only when every line in the chain went over an existing one.
 - A tag nested under a hidden tag is written hidden in a file saved as SketchUp 2021 or older, where Hew writes tags flat, and a scene that hides a tag hides the tags nested under it. Both used to come out visible in SketchUp.
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release

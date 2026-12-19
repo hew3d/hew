@@ -7,14 +7,16 @@ declare global {
 }
 
 /**
- * Drawing a shape over identical existing geometry records no history step
- * (the kernel treats an unchanged draft as a no-op), so the retype window
- * must stay closed: a size typed right after it used to undo the PREVIOUS
- * step, which belongs to a different shape. Driven with real pointer and
- * keyboard events on every draw tool that carries a retype window.
+ * Drawing a shape over identical existing geometry adds one history step and
+ * one sketch: the drawing becomes a second, separate shape over the first.
+ * The retype window is armed for that step, so a size typed right after it
+ * removes only that step and commits the typed shape in its place. The
+ * earlier shape B must survive untouched.
  *
  * Flow per tool: draw A, Esc, draw B, Esc, draw A again (identical), type a
- * size + Enter. B must still exist and the undo depth must not move.
+ * size + Enter. The duplicate adds one step and one sketch; the typed size
+ * replaces that step and removes the twin's sketch, leaving one step above
+ * the state before the duplicate draw. B is still there.
  */
 
 const CAMERA = {
@@ -46,6 +48,8 @@ async function click(page: Page, w: [number, number, number]): Promise<void> {
 
 interface Snapshot {
   depth: number
+  /** Number of sketches (each drawn shape is one). */
+  sketches: number
   /** Edge count and x extent over every sketch, rounded to 1 mm. */
   edges: number
   extent: [number, number]
@@ -66,7 +70,12 @@ async function snapshot(page: Page): Promise<Snapshot> {
       }
     }
     const r = (v: number) => Math.round(v * 1000) / 1000
-    return { depth: h.getUndoDepth(), edges, extent: [r(lo), r(hi)] as [number, number] }
+    return {
+      depth: h.getUndoDepth(),
+      sketches: h.getSketchIds().length,
+      edges,
+      extent: [r(lo), r(hi)] as [number, number],
+    }
   })
 }
 
@@ -88,7 +97,6 @@ const cases: Case[] = [
     typed: '1',
     draw: async (p, o) => { await click(p, [o, 0, 0]); await click(p, [o + 2, 0, 0]); await click(p, [o + 1, 0.5, 0]) },
   },
-  { name: 'line', key: 'l', typed: '3', draw: async (p, o) => { await click(p, [o, 0, 0]); await click(p, [o + 1, 1, 0]) } },
 ]
 
 for (const c of cases) {
@@ -105,10 +113,11 @@ for (const c of cases) {
     expect(before.depth).toBe(2)
     expect(before.extent[1]).toBeGreaterThan(3.5) // both shapes exist
 
-    await c.draw(page, 0) // identical to the first shape: records no step
+    await c.draw(page, 0) // identical to the first shape: adds one step and one sketch
     await page.waitForTimeout(100)
     const afterDup = await snapshot(page)
-    expect(afterDup.depth).toBe(before.depth)
+    expect(afterDup.depth).toBe(before.depth + 1)
+    expect(afterDup.sketches).toBe(before.sketches + 1)
     await page.screenshot({ path: info.outputPath(`${c.name}-after-duplicate.png`) })
 
     await page.keyboard.type(c.typed)
@@ -116,10 +125,12 @@ for (const c of cases) {
     await page.waitForTimeout(150)
     const after = await snapshot(page)
     await page.screenshot({ path: info.outputPath(`${c.name}-after-typing.png`) })
-    // The second shape (and everything else) survives; nothing was undone.
-    expect(after.edges).toBe(before.edges)
-    expect(after.extent).toEqual(before.extent)
-    expect(after.depth).toBe(before.depth)
+    // Only the twin's step was removed; the typed shape is committed in its
+    // place as one step, and the twin's row is gone (back to the sketch count
+    // before the duplicate draw). The earlier shape B (the far extent) survives.
+    expect(after.depth).toBe(before.depth + 1)
+    expect(after.sketches).toBe(before.sketches)
+    expect(after.extent[1]).toBe(before.extent[1])
   })
 }
 
@@ -146,4 +157,61 @@ test('rectangle: the normal retype still resizes in place, repeatedly, and one u
   await page.screenshot({ path: info.outputPath('rectangle-retyped-twice.png') })
   await page.evaluate(() => window.__hew_test!.undo())
   expect((await snapshot(page)).edges).toBe(0)
+})
+
+/*
+ * Line (D6): a segment that retraces existing lines is held, not committed.
+ * Nothing is recorded at the click; the twin appears when the chain ends, as
+ * one step and one sketch. A typed length right after a held segment commits
+ * the typed segment as one step, leaves earlier steps alone, and adds no row.
+ */
+
+async function drawLineA(page: Page, o: number): Promise<void> {
+  await click(page, [o, 0, 0])
+  await click(page, [o + 1, 1, 0])
+}
+
+async function startLineOverB(page: Page): Promise<Snapshot> {
+  await setup(page)
+  await page.keyboard.press('l')
+  await drawLineA(page, 0)
+  await page.keyboard.press('Escape')
+  await drawLineA(page, 3)
+  await page.keyboard.press('Escape')
+  const before = await snapshot(page)
+  expect(before.depth).toBe(2)
+  expect(before.extent[1]).toBeGreaterThan(3.5) // both shapes exist
+  return before
+}
+
+test('line: a retraced segment is held at the click; Esc adds one twin step and one sketch', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  const before = await startLineOverB(page)
+  await drawLineA(page, 0) // identical to the first line: held, nothing recorded
+  await page.waitForTimeout(100)
+  const held = await snapshot(page)
+  expect(held.depth).toBe(before.depth)
+  expect(held.sketches).toBe(before.sketches)
+  await page.keyboard.press('Escape') // the chain ends: every segment was held, so one twin
+  await page.waitForTimeout(150)
+  const twin = await snapshot(page)
+  await page.screenshot({ path: info.outputPath('line-after-chain-end.png') })
+  expect(twin.depth).toBe(before.depth + 1)
+  expect(twin.sketches).toBe(before.sketches + 1)
+  expect(twin.extent[1]).toBe(before.extent[1])
+})
+
+test('line: a typed length after a held segment commits one step, earlier steps alone, no new row', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  const before = await startLineOverB(page)
+  await drawLineA(page, 0) // held
+  await page.waitForTimeout(100)
+  await page.keyboard.type('3')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(150)
+  const after = await snapshot(page)
+  await page.screenshot({ path: info.outputPath('line-after-typing.png') })
+  expect(after.depth).toBe(before.depth + 1)
+  expect(after.sketches).toBe(before.sketches)
+  expect(after.extent[1]).toBe(before.extent[1]) // the earlier shape B survives
 })

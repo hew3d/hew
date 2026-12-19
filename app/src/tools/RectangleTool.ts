@@ -1544,6 +1544,7 @@ export class RectangleTool implements Tool {
         draftTargetFromSketchTarget(target, detached, plane),
         t`Rectangle`,
         (d) => this._addLoop(d, corners),
+        { twinIfUnchanged: true },
       )
       refreshAfterDraft(report, {
         onToast: (m) => this.onToast(m),
@@ -1650,6 +1651,7 @@ export class RectangleTool implements Tool {
         { kind: 'face', object, face, instance: this._activeInstance, ...(detached ? { detached: true as const } : {}) },
         t`Rectangle`,
         (d) => this._addLoop(d, corners),
+        { twinIfUnchanged: true },
       )
       refreshAfterDraft(report, {
         onToast: (m) => this.onToast(m),

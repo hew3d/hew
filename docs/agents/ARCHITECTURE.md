@@ -323,6 +323,8 @@ events) edits the whole drawing on one plane as one undo step:
 An OPEN chain on a face is legal: a dangling end is simply a loose edge
 and lives in the owned sketch.
 
+A draft that adds nothing records nothing. The draw tools ask `wasm-api` to draw such a draft again as a detached sketch (`draft_twin_if_unchanged`), and paste does the same in `draw_carried`. Paste first shifts a carried sketch by up to `tol::MAKING` when the shift puts every one of its vertices on an existing vertex, so a paste a few microns off still adds nothing and gets its twin. The kernel's draft code is unaware of both. Where a detached sketch lies exactly on other drawing, every pick and the hover snap return the detached sketch.
+
 ### 2.5 Editing context, not selection, determines stickiness
 
 Which Object a new stroke joins is determined by an editing context — the

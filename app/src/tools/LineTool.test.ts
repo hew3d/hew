@@ -56,6 +56,16 @@ function makeWasmScene(opts: {
   } as unknown as WasmScene
 }
 
+/** The engine records one undo step per committed draft: the history generation moves at each `draft_end`. */
+function advanceHistory(scene: WasmScene): WasmScene {
+  const s = scene as unknown as Record<string, unknown>
+  let gen = 1n
+  const baseEnd = s.draft_end as (d: bigint) => string
+  s.history_generation = vi.fn(() => gen)
+  s.draft_end = vi.fn((d: bigint) => { const r = baseEnd(d); gen += 1n; return r })
+  return scene
+}
+
 function makeTool(scene: WasmScene) {
   const preview = new THREE.Group()
   const onCommit = vi.fn()
@@ -199,7 +209,7 @@ describe('LineTool — instance editing context (component-edit-parity.md phase 
   const INSTANCE_CTX = { kind: 'instance' as const, id: INSTANCE, component: COMPONENT }
 
   it('face mode routes to draft_begin_face_in_instance, never the world call', () => {
-    const scene = makeWasmScene({ pick: () => makePick(7n, 3n, INSTANCE) })
+    const scene = advanceHistory(makeWasmScene({ pick: () => makePick(7n, 3n, INSTANCE) }))
     const { tool, onFaceImprint } = makeTool(scene)
     tool.setEditContext(INSTANCE_CTX)
 
@@ -490,15 +500,18 @@ describe('LineTool — retype the segment just placed', () => {
   function makeRetypeScene(opts: Parameters<typeof makeWasmScene>[0] = {}) {
     const base = makeWasmScene(opts) as unknown as Record<string, unknown>
     let skip = false
+    let twin = false
     let gen = 1n
     const baseEnd = base.draft_end as (d: bigint) => string
     // The history generation moves when a draft ends (one undo step per commit).
     const scene = {
       ...base,
       history_generation: vi.fn(() => gen),
-      draft_end: vi.fn((d: bigint) => { const r = baseEnd(d); if (!skip) gen += 1n; return r }),
+      draft_end: vi.fn((d: bigint) => { const r = baseEnd(d); if (!skip || twin) gen += 1n; twin = false; return r }),
+      // The wasm redraws an unchanged flagged draft as a twin at draft_end: it records one step.
+      draft_twin_if_unchanged: vi.fn((...a: unknown[]) => { twin = true; return (base.draft_twin_if_unchanged as (...x: unknown[]) => unknown)(...a) }),
       /** Test hook: the next drafts end without recording a step (an unchanged draft). */
-      __skipStep: () => { skip = true },
+      __skipStep: (on = true) => { skip = on },
       scene_undo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
       scene_redo: vi.fn(() => { gen += 1n; return { free: vi.fn() } }),
     }
@@ -515,18 +528,168 @@ describe('LineTool — retype the segment just placed', () => {
     tool.onPointerDown(makeSnap({ x, y, z: 0 }), rayThrough(x, y))
   }
 
-  it('a duplicate segment records no step, so a typed length after it undoes nothing', () => {
-    const scene = makeRetypeScene() as unknown as WasmScene & { __skipStep(): void }
+  type HeldScene = WasmScene & { __skipStep(on?: boolean): void }
+  const flag = (scene: WasmScene) => scene.draft_twin_if_unchanged as ReturnType<typeof vi.fn>
+  const gen = (scene: WasmScene) => (scene.history_generation as unknown as () => bigint)()
+  const ends = (scene: WasmScene) => (scene.draft_end as ReturnType<typeof vi.fn>).mock.calls.length
+
+  it('a retraced segment records no step and is held: no twin flag at the click, no extra draft', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
+    scene.__skipStep()
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100)
+    expect(ends(scene)).toBe(1) // the click's own draft, which recorded nothing
+    expect(gen(scene)).toBe(1n)
+    expect(flag(scene)).not.toHaveBeenCalled() // Line's per-click drafts never set the flag
+  })
+
+  it('ending the chain with Esc commits the held segments as ONE twin: one draft, flagged, one step', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
+    scene.__skipStep()
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100)
+    clickAt(tool, 1, 1, 200, 40)
+    expect(ends(scene)).toBe(2)
+    expect(gen(scene)).toBe(1n)
+    key(tool, 'Escape')
+    expect(ends(scene)).toBe(3) // exactly one more draft for the whole chain
+    expect(gen(scene)).toBe(2n) // one undo step
+    expect(flag(scene)).toHaveBeenCalledTimes(1)
+    const begins = (scene.draft_begin_plane as ReturnType<typeof vi.fn>).mock.results
+    expect(flag(scene)).toHaveBeenCalledWith(begins[begins.length - 1].value)
+    expect(segs(scene).slice(-2)).toEqual([[0, 0, 1, 0], [1, 0, 1, 1]])
+    expect(segs(scene).length).toBe(4)
+  })
+
+  it('a click back on the chain\'s first point ends a held chain and commits the twin', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
+    scene.__skipStep()
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100)
+    clickAt(tool, 1, 1, 200, 40)
+    clickAt(tool, 0, 0, 100, 100) // closes on the first point; no region forms to end the chain
+    expect(flag(scene)).toHaveBeenCalledTimes(1)
+    expect(segs(scene).slice(-3)).toEqual([[0, 0, 1, 0], [1, 0, 1, 1], [1, 1, 0, 0]])
+    expect(gen(scene)).toBe(2n)
+    // The chain is over: the next click starts a new one instead of drawing from (0, 0).
+    clickAt(tool, 5, 5, 300, 300)
+    expect(segs(scene).length).toBe(6)
+  })
+
+  it('held segments are dropped when any segment of the chain recorded a step', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
+    scene.__skipStep()
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100) // held
+    scene.__skipStep(false)
+    clickAt(tool, 1, 1, 200, 40) // new geometry: records
+    expect(gen(scene)).toBe(2n)
+    const before = ends(scene)
+    key(tool, 'Escape')
+    expect(flag(scene)).not.toHaveBeenCalled()
+    expect(ends(scene)).toBe(before)
+    expect(gen(scene)).toBe(2n)
+  })
+
+  it('held segments are dropped when the recorded segment came first, too', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100) // records
+    scene.__skipStep()
+    clickAt(tool, 1, 1, 200, 40) // held
+    key(tool, 'Escape')
+    expect(flag(scene)).not.toHaveBeenCalled()
+    expect(gen(scene)).toBe(2n)
+  })
+
+  it('a chain with no held segment ends with no twin draft', () => {
+    const scene = makeRetypeScene()
     const { tool } = makeTool(scene)
     clickAt(tool, 0, 0, 100, 100)
     clickAt(tool, 1, 0, 200, 100)
     key(tool, 'Escape')
+    expect(flag(scene)).not.toHaveBeenCalled()
+    expect(ends(scene)).toBe(1)
+  })
+
+  it('a retraced segment whose draft records a step is not held: the chain ends with no twin and no flagged draft', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 2, 0, 300, 100) // records
+    clickAt(tool, 1, 0, 200, 100) // retraces the first segment back over itself: records (a face returning, in the engine)
+    expect(gen(scene)).toBe(3n)
+    key(tool, 'Escape')
+    expect(flag(scene)).not.toHaveBeenCalled()
+    expect(ends(scene)).toBe(2) // only the two recorded click drafts; no extra draft at the chain's end
+    expect(gen(scene)).toBe(3n)
+  })
+
+  it('undo or redo during the chain drops the held segments', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
     scene.__skipStep()
     clickAt(tool, 0, 0, 100, 100)
     clickAt(tool, 1, 0, 200, 100)
-    expect(tool.statusHint()).not.toContain('resize the segment')
+    tool.onHistoryChanged()
+    key(tool, 'Escape')
+    expect(flag(scene)).not.toHaveBeenCalled()
+    expect(ends(scene)).toBe(1)
+  })
+
+  it('a new or loaded document drops the held segments', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
+    scene.__skipStep()
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100)
+    tool.onDocumentReset()
+    key(tool, 'Escape')
+    expect(flag(scene)).not.toHaveBeenCalled()
+    expect(ends(scene)).toBe(1)
+  })
+
+  it('a second chain after a twin starts clean: its held segments are its own', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool } = makeTool(scene)
+    scene.__skipStep()
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100)
+    key(tool, 'Escape') // twin of chain one
+    clickAt(tool, 4, 4, 300, 300)
+    clickAt(tool, 5, 4, 400, 300)
+    key(tool, 'Escape') // twin of chain two, holding only its own segment
+    expect(flag(scene)).toHaveBeenCalledTimes(2)
+    expect(segs(scene).slice(-1)).toEqual([[4, 4, 5, 4]])
+    expect(segs(scene).length).toBe(4)
+  })
+
+  it('a held segment arms the retype window with no undo entries: a typed length undoes nothing and draws the typed segment', () => {
+    const scene = makeRetypeScene() as HeldScene
+    const { tool, onCommit } = makeTool(scene)
+    // An earlier, unrelated step that must survive.
+    clickAt(tool, 8, 8, 50, 50)
+    clickAt(tool, 9, 8, 60, 50)
+    key(tool, 'Escape')
+    scene.__skipStep()
+    clickAt(tool, 0, 0, 100, 100)
+    clickAt(tool, 1, 0, 200, 100) // held
+    expect(tool.statusHint()).toContain('resize the segment')
+    expect(tool.capturesKey('3')).toBe(true)
+    scene.__skipStep(false) // the typed length is new geometry and records
+    const commits = onCommit.mock.calls.length
     typeIn(tool, '3')
     expect(scene.scene_undo).not.toHaveBeenCalled()
+    expect(segs(scene).slice(-1)).toEqual([[0, 0, 3, 0]])
+    expect(onCommit.mock.calls.length).toBe(commits + 1)
+    // The held segment was dropped: ending the chain adds no twin.
+    key(tool, 'Escape')
+    expect(flag(scene)).not.toHaveBeenCalled()
   })
 
   it('typing right after the second click resizes THAT segment (one undo, same direction) and the chain continues from the new end', () => {

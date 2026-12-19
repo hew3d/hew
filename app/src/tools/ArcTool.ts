@@ -1920,7 +1920,7 @@ export class ArcTool implements Tool {
           if (open) this.wasmScene.draft_end_curve(d)
         }
         return last
-      })
+      }, { twinIfUnchanged: true })
       refreshAfterDraft(report, {
         onToast: (m) => this.onToast(m),
         onObject: (o) => this.onFaceImprint(o),

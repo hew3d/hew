@@ -48,6 +48,47 @@ describe('runDraft', () => {
     expect(report.keptAsSketch).toHaveLength(1)
   })
 
+  it('with twinIfUnchanged, flags the draft right after it opens and before the body', () => {
+    const { scene, calls } = mockScene({ draft_twin_if_unchanged: vi.fn((..._a: unknown[]) => { calls.push('twin') }) })
+    const raw = scene as unknown as { draft_twin_if_unchanged: ReturnType<typeof vi.fn> }
+    runDraft(scene, PLANE, 'Rectangle', () => { calls.push('body') }, { twinIfUnchanged: true })
+    expect(calls).toEqual(['begin_plane', 'twin', 'body', 'end'])
+    expect(raw.draft_twin_if_unchanged).toHaveBeenCalledWith(1n)
+  })
+
+  it('without the option, never calls draft_twin_if_unchanged', () => {
+    const twin = vi.fn()
+    const { scene, calls } = mockScene({ draft_twin_if_unchanged: twin })
+    runDraft(scene, PLANE, 'Rectangle', () => 1)
+    runDraft(scene, PLANE, 'Rectangle', () => 1, {})
+    runDraft(scene, PLANE, 'Rectangle', () => 1, { twinIfUnchanged: false })
+    expect(twin).not.toHaveBeenCalled()
+    expect(calls).not.toContain('twin')
+  })
+
+  it('the option flags every target kind, detached ones included', () => {
+    const twin = vi.fn()
+    const targets = [
+      { kind: 'face', object: 2n, face: 3n, instance: null },
+      { kind: 'face', object: 2n, face: 3n, instance: 8n },
+      { kind: 'sketch', handle: 4n, instance: null },
+      { kind: 'plane', plane: groundDrawPlane(), instance: null, detached: true },
+      { kind: 'ctx', ctx: 'c' },
+    ] as const
+    for (const t of targets) {
+      const { scene } = mockScene({ draft_twin_if_unchanged: twin, draft_begin_ctx: vi.fn(() => 1n) })
+      runDraft(scene, t, 'L', () => 0, { twinIfUnchanged: true })
+    }
+    expect(twin).toHaveBeenCalledTimes(targets.length)
+  })
+
+  it('a refused flag call cancels the draft and rethrows', () => {
+    const err = new Error('StaleDraft: no such draft')
+    const { scene, calls } = mockScene({ draft_twin_if_unchanged: vi.fn(() => { throw err }) })
+    expect(() => runDraft(scene, PLANE, 'x', () => 1, { twinIfUnchanged: true })).toThrow(err)
+    expect(calls).toEqual(['begin_plane', 'cancel'])
+  })
+
   it('cancels and rethrows unchanged when the body throws', () => {
     const { scene, calls } = mockScene()
     const err = new Error('PointOffPlane: nope')
