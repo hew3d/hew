@@ -74,7 +74,7 @@ build-version = { path = "crates/build-version" }
 # a crates.io semver pin on the hosted Skpwright releases, so CI resolves it
 # like any other dependency. No Trimble SDK material anywhere in its chain
 # (rule 7 admissibility test). Local dev clone: ../skpwright.
-skpwright = "0.7.0"
+skpwright = "0.7.1"
 
 slotmap = "1"
 # The kernel's transcendental math (crates/kernel/src/trig.rs), one pure-Rust

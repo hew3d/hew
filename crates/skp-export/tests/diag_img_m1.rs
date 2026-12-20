@@ -2,16 +2,14 @@
 // the workspace clippy.toml ban for this integration-test crate.
 #![allow(clippy::disallowed_methods)]
 
-//! A whole export of a document with many groups of the
-//! same name takes time quadratic in the group count.
+//! A whole export of a document with many groups takes time linear in the
+//! group count.
 //!
-//! The profile of `export(.., Target::ByContent, ..)` on corpus files with
-//! tens of thousands of groups puts nearly all samples in
-//! `skpwright::build26::folder_name`, whose `while !taken.insert(..)` loop
-//! restarts its suffix at 1 for each repeat of a name, so the k-th group of
-//! one name probes k folder names. The rule checked: the export at
-//! N = 8,000 takes less than three times the export at N = 4,000 (linear
-//! is about 2x, quadratic about 4x).
+//! skpwright 0.7.0 built per-definition lookups with quadratic scans, so the
+//! export of a large document slowed as its definitions grew. That is fixed
+//! in skpwright 0.7.1. The rule checked: the export at N = 8,000 takes less
+//! than three times the export at N = 4,000 (linear is about 2x, quadratic
+//! about 4x).
 
 use std::time::{Duration, Instant};
 
