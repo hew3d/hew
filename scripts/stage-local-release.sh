@@ -104,8 +104,9 @@ pnpm --dir shells/web build
 tar -czf "$OUT/hew-web-$TAG.tar.gz" -C shells/web/dist . -C ../ deploy
 
 echo "=== model viewer bundle → $OUT/hew-viewer-$TAG.zip ==="
-# The web build above left the optimized viewer kernel in place; this ends in
-# the bundle's file list and size check.
+# The web build above left the optimized viewer kernels (plain, and with
+# SketchUp import) in place; this builds both bundle scripts and ends in the
+# bundle's file list and size check.
 pnpm --dir app build:viewer
 # zip adds to an archive that exists; start from none.
 rm -f "$OUT/hew-viewer-$TAG.zip"

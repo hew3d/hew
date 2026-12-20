@@ -114,6 +114,7 @@ jobs:
         run: |
           wasm-pack build crates/wasm-api --target web --no-opt --out-dir ../../app/src/wasm/pkg
           wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer
+          wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer-skp -- --features skp
 
       # Harness-enabled debug binary (VITE_HEW_TEST=1 → window.__hew_test installs).
       - name: Build desktop binary (harness-enabled)

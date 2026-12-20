@@ -34,6 +34,13 @@ an HTTP header, e.g. `Content-Security-Policy: frame-ancestors 'none'` (or
 `<meta>` is strictly better if the host allows it — the meta is the portable
 floor for dumb static hosts.
 
+**Deploy note — no opener policy.** The site handoff
+(`app/src/io/siteHandoff.ts`) needs `window.opener`: a listed website
+opens the app in a new tab and passes it a file with `postMessage`. A
+`Cross-Origin-Opener-Policy` header on the app breaks it, so none of the
+header files (`_headers`, `_headers.beta`, `deploy/nginx.conf`) sets one.
+The protocol is in `docs/dev/SITE_HANDOFF.md`.
+
 **Hosted copies.** `app.hew3d.com` is the Cloudflare Pages project
 `hew-app`, deployed by `release.yml` with `_headers` copied into `dist/`.
 The beta copy at `beta.hew3d.com` is a second project, `hew-app-beta`,

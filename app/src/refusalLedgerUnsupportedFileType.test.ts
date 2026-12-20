@@ -22,7 +22,7 @@ describe('UnsupportedFileType ledger row', () => {
     expect(row, 'LEDGER.tsv has no unsupported_file_type row').toBeDefined()
     expect(row?.slice(1, 4)).toEqual(['app:UnsupportedFileType', 'io', 'environment'])
     const surfaces = (row?.[4] ?? '').split(',').sort()
-    expect(surfaces).toEqual(['Drop:toast', 'Import:toast', 'Open:toast', 'Shop Open:toast'])
+    expect(surfaces).toEqual(['Drop:toast', 'Handoff:toast', 'Import:toast', 'Open:toast', 'Shop Open:toast'])
   })
 
   it('counts in the environment budget, which the plugin index later raised by three (38 to 41)', () => {

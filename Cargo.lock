@@ -2561,6 +2561,7 @@ dependencies = [
  "inference",
  "kernel",
  "serde_json",
+ "skp-import",
  "slotmap",
  "tessellate",
  "wasm-api",

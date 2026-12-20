@@ -204,6 +204,7 @@ import { loadThumbnails as loadSceneThumbnails, saveThumbnails as saveSceneThumb
 import {
   buildLibraryItem,
   builtInProfileItem,
+  formatBytes as formatSizeLocalized,
   metaForEditSave,
   metaForLibrarySave,
   metaForProfileReplace,
@@ -219,6 +220,7 @@ import { childPopupOpen } from './settingsEscape'
 import { copiedToast, cutTargets, isCopyableDrawing, nothingToCopyToast, pastedDrawingRefs, withClipboardDrawing, type ClipboardDrawing } from './clipboard/drawingClipboard'
 import { prepareImageForPlacement, pictureName } from './tools/imageInfo'
 import { classifyDroppedFile, firstDroppableIndex, firstDroppablePath } from './io/dropRouting'
+import { receiveSiteHandoffFile, siteHandoffRequested, stripSiteHandoffParam, type SiteHandoffFile } from './io/siteHandoff'
 import { browserImageResizer } from './tools/imageResizer'
 import {
   getClipboard,
@@ -430,6 +432,12 @@ export const TOOL_MENU_IDS: Record<string, string> = {
 
 /** What a report calls each kind of file a user opens or imports. */
 /* oxlint-disable lingui/no-unlocalized-strings -- bug-report bundle text, English for the maintainer (see failedOpen.ts) */
+/** The most characters of a sent file name the handoff confirmation shows. */
+const MAX_HANDOFF_NAME_LENGTH = 120
+function truncateHandoffName(name: string): string {
+  return name.length > MAX_HANDOFF_NAME_LENGTH ? `${name.slice(0, MAX_HANDOFF_NAME_LENGTH)}…` : name
+}
+
 const OPEN_FILE_LABELS = {
   skp: 'SketchUp model (.skp)',
   gltf: 'glTF model (.glb/.gltf)',
@@ -1473,6 +1481,12 @@ export default function App() {
   // Web: this tab was opened by Library ▸ Edit (`?libraryEdit=`), so it must
   // not offer another window's crash snapshot or the welcome screen over the item.
   const libraryEditBootingRef = useRef(!isTauri && typeof location !== 'undefined' && new URLSearchParams(location.search).has('libraryEdit'))
+  // Web: this tab was opened by a listed site's "Open in Hew" (`?handoff=1`).
+  // True from the first render until the handoff ends, so the crash-recovery
+  // offer and the welcome screen stay away (like `libraryEditBootingRef`).
+  const siteHandoffBootingRef = useRef(siteHandoffRequested())
+  // The file the site sent, while its confirmation is up.
+  const [siteHandoffPrompt, setSiteHandoffPrompt] = useState<SiteHandoffFile | null>(null)
   // The item this window edits is gone from the Library: the question waiting
   // on an answer (true = save it back as an item, false = leave it).
   const [libraryItemGone, setLibraryItemGone] = useState<{ name: string; resolve: (saveBack: boolean) => void } | null>(null)
@@ -7164,6 +7178,77 @@ export default function App() {
     })
   }, [state, openLibraryItemForEdit])
 
+  // Web: a tab opened by a listed site (`?handoff=1`) listens for the one
+  // file the site sends. The kind is decided by name, as a drop's is; only a
+  // .hew or .skp gets the confirmation.
+  const siteHandoffBootRef = useRef(false)
+  useEffect(() => {
+    if (isTauri || state?.scene == null || siteHandoffBootRef.current) return
+    siteHandoffBootRef.current = true
+    if (!new URLSearchParams(location.search).has('handoff')) return
+    const requested = siteHandoffRequested()
+    // The listener starts (and `ready` goes out) while the parameter is still
+    // in the address: receiveSiteHandoffFile reads it.
+    const waiting = requested ? receiveSiteHandoffFile() : null
+    stripSiteHandoffParam()
+    if (waiting === null) {
+      siteHandoffBootingRef.current = false
+      return
+    }
+    void waiting.then((file) => {
+      if (file === null) {
+        siteHandoffBootingRef.current = false
+        return
+      }
+      const kind = classifyDroppedFile(file.name)
+      if (kind !== 'open' && kind !== 'import-skp') {
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- app error code identifier
+        handleToast(t`Hew cannot open this kind of file.`, 'UnsupportedFileType')
+        file.reply('unsupported')
+        siteHandoffBootingRef.current = false
+        return
+      }
+      setSiteHandoffPrompt(file)
+    })
+  }, [state, handleToast])
+
+  // The person confirmed the site's file: it opens the way a dropped one does.
+  const openSiteHandoff = useCallback(async (file: SiteHandoffFile): Promise<void> => {
+    // The dialog stays open, and nothing is sent, while the document is held
+    // or another open is under way.
+    if (pulseIfHeld()) return
+    if (openInFlightRef.current || skpOpenStepsRef.current) return
+    const scene = sceneRef.current
+    if (scene === null) return
+    setSiteHandoffPrompt(null)
+    openInFlightRef.current = true
+    let status: 'opened' | 'declined' | 'failed' = 'failed'
+    try {
+      if (!(await confirmDiscard())) {
+        status = 'declined'
+        return
+      }
+      let ok: boolean
+      if (classifyDroppedFile(file.name) === 'import-skp') {
+        ok = await runOpenSkp(scene, { name: file.name, bytes: file.bytes, handle: null })
+      } else {
+        const discardsUnsaved = docSessionRef.current.dirty
+        ok = applyLoadedBytes(file.bytes, { name: file.name, label: OPEN_FILE_LABELS.hew })
+        if (ok) {
+          setDocSession(afterOpen({ name: file.name, format: 'hew', handle: null }, Date.now()))
+          if (discardsUnsaved) void clearRecoverySnapshot()
+        }
+      }
+      status = ok ? 'opened' : 'failed'
+    } catch (err: unknown) {
+      toastOpenFailure(t`Open failed: ${ph({ reason: friendlyErrorText(err) })}`, isKernelRefusal(err), parseKernelErrorCode(err))
+    } finally {
+      openInFlightRef.current = false
+      file.reply(status)
+      siteHandoffBootingRef.current = false
+    }
+  }, [pulseIfHeld, confirmDiscard, runOpenSkp, applyLoadedBytes, clearRecoverySnapshot, toastOpenFailure])
+
   /** `Scene.insert_item_palette`, marking the document unsaved when the
    *  palette grew. Materials it already held are reused and change nothing.
    *  Throws what the kernel throws. */
@@ -8850,6 +8935,9 @@ export default function App() {
     if (state === null || pendingHandoffCheckedRef.current) return
     pendingHandoffCheckedRef.current = true
     void (async () => {
+      // Sampled before any await: a handoff that ends during the lookup
+      // clears the ref, and this tab must still keep the offer and welcome away.
+      const bootedAsHandoff = siteHandoffBootingRef.current
       if (isTauri) {
         try {
           await openListenerReadyRef.current?.promise
@@ -8922,7 +9010,7 @@ export default function App() {
       }
       try {
         const listings = await recoveryStoreRef.current.list()
-        if (!libraryEditBootingRef.current && shouldPromptRecovery(docSessionRef.current, listings)) {
+        if (!libraryEditBootingRef.current && !bootedAsHandoff && shouldPromptRecovery(docSessionRef.current, listings)) {
           setRecoveryPrompt(listings)
           return
         }
@@ -8932,7 +9020,7 @@ export default function App() {
       // Bare launch confirmed: nothing pending, nothing to recover, primary
       // window. Offer the welcome screen (unless the user turned it off, or
       // a live file-open landed while the recovery check above was in flight).
-      if (getShowWelcome() && !documentLoadedRef.current && !libraryEditBootingRef.current) setWelcomeOpen(true)
+      if (getShowWelcome() && !documentLoadedRef.current && !libraryEditBootingRef.current && !bootedAsHandoff) setWelcomeOpen(true)
     })()
   }, [state]) // runs once, after the kernel is ready; handlers accessed via refs
 
@@ -11469,6 +11557,27 @@ export default function App() {
           onCancel={() => {
             setPendingRescaleConfirm(null)
             viewportApi.current?.cancelPendingRescale()
+          }}
+        />
+      )}
+
+      {/* The site's "Open in Hew": one confirmation, Open the default (the
+          person asked for this a moment ago). Cancel, Escape and a click
+          outside decline. */}
+      {siteHandoffPrompt !== null && (
+        <ConfirmDialog
+          heading={t`Open this file?`}
+          body={t`${ph({ host: siteHandoffPrompt.host })} wants to open ${ph({ name: truncateHandoffName(siteHandoffPrompt.name) })} (${ph({ size: formatSizeLocalized(siteHandoffPrompt.bytes.byteLength) })}) in Hew.`}
+          confirmLabel={t`Open`}
+          disabledReason={busyReason}
+          onConfirm={() => {
+            void openSiteHandoff(siteHandoffPrompt)
+          }}
+          onCancel={() => {
+            const file = siteHandoffPrompt
+            setSiteHandoffPrompt(null)
+            file.reply('declined')
+            siteHandoffBootingRef.current = false
           }}
         />
       )}

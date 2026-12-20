@@ -115,7 +115,7 @@ const STALE: u64 = 0x0000_00ff_0000_fff0;
 const NO_MATERIAL: u64 = u64::MAX;
 
 #[derive(Default)]
-struct Coverage {
+pub(crate) struct Coverage {
     seen: BTreeSet<&'static str>,
     /// Rays whose answer `set_hidden` changed.
     hidden_changed: usize,
@@ -123,7 +123,7 @@ struct Coverage {
     scope_changed: usize,
     /// Pick hits on instanced geometry.
     instance_hits: usize,
-    comparisons: usize,
+    pub(crate) comparisons: usize,
     /// Object meshes drawn as a Smooth surface.
     smoothed_meshes: usize,
 }
@@ -159,11 +159,28 @@ macro_rules! always_telling {
 }
 always_telling!(u64, i8, f64);
 
+/// An argument as the viewer is asked it: a handle goes through the
+/// oracle-to-viewer remap (empty, so identity, unless `Twin::canonical_meshes`).
+trait Vx: Sized {
+    fn vx(self, _map: &BTreeMap<u64, u64>) -> Self {
+        self
+    }
+}
+impl Vx for u64 {
+    fn vx(self, map: &BTreeMap<u64, u64>) -> u64 {
+        map.get(&self).copied().unwrap_or(self)
+    }
+}
+macro_rules! plain_vx {
+    ($($t:ty),*) => {$(impl Vx for $t {})*};
+}
+plain_vx!(u8, u16, u32, i8, i32, i64, usize, bool, f32, f64);
+
 /// Compare one method whose two return types are the same.
 macro_rules! same {
     ($t:expr, $method:ident ( $($arg:expr),* )) => {{
         let want = $t.oracle.$method($($arg),*);
-        let got = $t.viewer.$method($($arg),*);
+        let got = $t.viewer.$method($(Vx::vx($arg, $t.kmap(stringify!($method)))),*);
         $t.check(stringify!($method), format!("{:?}", ($($arg,)*)), &want, &got, want.telling());
         want
     }};
@@ -174,7 +191,7 @@ macro_rules! same {
 macro_rules! same_as {
     ($t:expr, $extract:ident, $method:ident ( $($arg:expr),* )) => {{
         let want = $extract!($t.oracle.$method($($arg),*));
-        let got = $extract!($t.viewer.$method($($arg),*));
+        let got = $extract!($t.viewer.$method($(Vx::vx($arg, $t.kmap(stringify!($method)))),*));
         $t.check(stringify!($method), format!("{:?}", ($($arg,)*)), &want, &got, want.telling());
         want
     }};
@@ -185,7 +202,7 @@ macro_rules! same_ok {
     ($t:expr, $method:ident ( $($arg:expr),* )) => {{
         match $t.oracle.$method($($arg),*) {
             Ok(want) => {
-                let got = $t.viewer.$method($($arg),*).expect(stringify!($method));
+                let got = $t.viewer.$method($(Vx::vx($arg, $t.kmap(stringify!($method)))),*).expect(stringify!($method));
                 $t.check(stringify!($method), format!("{:?}", ($($arg,)*)), &want, &got, want.telling());
                 Some(want)
             }
@@ -205,11 +222,189 @@ struct Mesh {
     group_starts: Vec<u32>,
     group_counts: Vec<u32>,
     group_backs: Vec<u8>,
+    /// Only filled by `canonical`: per-group area, compared within `AREA_TOL`.
+    group_areas: Vec<Area>,
     edge_positions: Vec<f32>,
     soft_edge_positions: Vec<f32>,
     tangent_edge_positions: Vec<f32>,
     cage_edge_positions: Vec<f32>,
     watertight: bool,
+}
+
+type Corner = Vec<u32>;
+
+/// A group's area in square meters. Two areas are equal when they differ by
+/// less than `AREA_TOL`, an absolute tolerance, so a difference is never
+/// hidden by where a value happens to round.
+#[derive(Debug, Clone, Copy)]
+struct Area(f64);
+
+const AREA_TOL: f64 = 1.0e-6;
+
+impl PartialEq for Area {
+    fn eq(&self, other: &Area) -> bool {
+        (self.0 - other.0).abs() < AREA_TOL
+    }
+}
+
+impl Mesh {
+    /// The mesh with everything a save and reload may reorder factored out:
+    /// vertex order, triangle order, the diagonal a face is split along (the
+    /// triangulator starts at the first vertex), and the triangle count.
+    ///
+    /// Kept exactly: the whole vertex buffer as a set of distinct vertices,
+    /// each one's position, normal, uv and color bits, including vertices no
+    /// triangle uses; per group (material and side) the total area, compared
+    /// within `AREA_TOL`; the flags; and the edge segments, unordered.
+    ///
+    /// No tolerance applies to vertices. Any bit that differs is a
+    /// difference, including a near-collinear vertex that one side keeps and
+    /// the other does not. The triangle count is not kept: the triangulator
+    /// emits slivers (1e-8 to 1e-6 m^2) or not, depending on where it starts,
+    /// so the count moves while the vertices and areas do not.
+    fn canonical(&self) -> Self {
+        let vertex = |i: usize| -> Corner {
+            let f = |v: &Vec<f32>, n: usize| -> Vec<u32> {
+                (0..n)
+                    .map(|k| v.get(i * n + k).map_or(u32::MAX, |x| x.to_bits()))
+                    .collect()
+            };
+            let mut c = f(&self.positions, 3);
+            c.extend(f(&self.normals, 3));
+            c.extend(f(&self.uvs, 2));
+            c.extend(f(&self.colors, 3));
+            c
+        };
+        let count = [
+            self.positions.len() / 3,
+            self.normals.len() / 3,
+            self.uvs.len() / 2,
+            self.colors.len() / 3,
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+        let mut vertices: Vec<Corner> = (0..count).map(vertex).collect();
+        vertices.sort();
+        vertices.dedup();
+
+        let pos = |i: usize| -> [f64; 3] {
+            [0, 1, 2].map(|k| self.positions.get(i * 3 + k).copied().unwrap_or(0.0) as f64)
+        };
+        // One entry per group. Material and side identify a group, so the
+        // sort order is total.
+        let mut groups: Vec<(u64, u8, Area)> = Vec::new();
+        for g in 0..self.group_starts.len() {
+            let start = self.group_starts[g] as usize;
+            let count = self.group_counts[g] as usize;
+            let mut area = 0.0f64;
+            for t in self.indices[start..start + count].chunks(3) {
+                let (a, b, c) = (pos(t[0] as usize), pos(t[1] as usize), pos(t[2] as usize));
+                let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let n = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                area += 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            }
+            groups.push((self.group_material_ids[g], self.group_backs[g], Area(area)));
+        }
+        groups.sort_by_key(|g| (g.0, g.1));
+
+        let mut out = self.clone();
+        out.positions.clear();
+        out.normals.clear();
+        out.uvs.clear();
+        out.colors.clear();
+        out.indices.clear();
+        out.group_material_ids.clear();
+        out.group_starts.clear();
+        out.group_counts.clear();
+        out.group_backs.clear();
+        out.group_areas.clear();
+        for c in vertices {
+            let f = |a: usize, b: usize| c[a..b].iter().map(|x| f32::from_bits(*x));
+            out.positions.extend(f(0, 3));
+            out.normals.extend(f(3, 6));
+            out.uvs.extend(f(6, 8));
+            out.colors.extend(f(8, 11));
+        }
+        for (m, b, area) in groups {
+            out.group_material_ids.push(m);
+            out.group_backs.push(b);
+            out.group_counts.push(0);
+            out.group_areas.push(area);
+        }
+        let segs = |v: &Vec<f32>| -> Vec<f32> {
+            let mut s: Vec<[[u32; 3]; 2]> = v
+                .chunks(6)
+                .map(|c| {
+                    let a = [c[0].to_bits(), c[1].to_bits(), c[2].to_bits()];
+                    let b = [c[3].to_bits(), c[4].to_bits(), c[5].to_bits()];
+                    if a <= b { [a, b] } else { [b, a] }
+                })
+                .collect();
+            s.sort();
+            s.iter()
+                .flatten()
+                .flatten()
+                .map(|x| f32::from_bits(*x))
+                .collect()
+        };
+        out.edge_positions = segs(&self.edge_positions);
+        out.soft_edge_positions = segs(&self.soft_edge_positions);
+        out.tangent_edge_positions = segs(&self.tangent_edge_positions);
+        out.cage_edge_positions = segs(&self.cage_edge_positions);
+        out
+    }
+}
+
+#[cfg(test)]
+mod canonical_tests {
+    use super::*;
+
+    /// Two triangles on one group, with the uv and color offsets given.
+    fn quad(uv: f32, color: f32) -> Mesh {
+        Mesh {
+            positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+            normals: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            colors: vec![color; 12],
+            uvs: vec![uv, uv, 1.0 + uv, uv, 1.0 + uv, 1.0 + uv, uv, 1.0 + uv],
+            group_material_ids: vec![7],
+            group_starts: vec![0],
+            group_counts: vec![6],
+            group_backs: vec![0],
+            group_areas: Vec::new(),
+            edge_positions: Vec::new(),
+            soft_edge_positions: Vec::new(),
+            tangent_edge_positions: Vec::new(),
+            cage_edge_positions: Vec::new(),
+            watertight: true,
+        }
+    }
+
+    #[test]
+    fn canonical_reports_a_uv_or_color_difference() {
+        let base = quad(0.0, 1.0).canonical();
+        assert_eq!(
+            base,
+            quad(0.0, 1.0).canonical(),
+            "identical meshes must match"
+        );
+        assert_ne!(
+            base,
+            quad(0.25, 1.0).canonical(),
+            "a uv difference must be reported"
+        );
+        assert_ne!(
+            base,
+            quad(0.0, 0.5).canonical(),
+            "a color difference must be reported"
+        );
+    }
 }
 
 macro_rules! mesh {
@@ -225,6 +420,7 @@ macro_rules! mesh {
             group_starts: m.group_starts(),
             group_counts: m.group_counts(),
             group_backs: m.group_backs(),
+            group_areas: Vec::new(),
             edge_positions: m.edge_positions(),
             soft_edge_positions: m.soft_edge_positions(),
             tangent_edge_positions: m.tangent_edge_positions(),
@@ -393,23 +589,56 @@ struct Ray {
     dir: V3,
 }
 
-struct Twin {
-    name: String,
-    oracle: Oracle,
-    viewer: Viewer,
-    coverage: Coverage,
+pub(crate) struct Twin {
+    pub(crate) name: String,
+    pub(crate) oracle: Oracle,
+    pub(crate) viewer: Viewer,
+    pub(crate) coverage: Coverage,
     /// The loaded document itself, read for what a filtered answer left out.
-    truth: Document,
+    pub(crate) truth: Document,
+    /// Compare meshes as canonical sets (see `Mesh::canonical`) instead of
+    /// byte for byte. Only the stepped .skp load turns this on: it installs
+    /// the in-memory staged document, whose vertex order differs from the
+    /// saved-and-reloaded one the oracle reads. Everything else stays strict.
+    pub(crate) canonical_meshes: bool,
+    /// With `canonical_meshes`: face handles are numbered by load order, so a
+    /// pick's face is compared as a relabeling. Every (document, object,
+    /// oracle face) maps to one viewer face and back, over every ray.
+    face_labels: BTreeMap<(String, u64, u64), u64>,
+    face_labels_back: BTreeMap<(String, u64, u64), u64>,
+    /// Picks that settled on the other face of a shared edge.
+    pub(crate) boundary_ties: usize,
+    /// With `canonical_meshes`: handles are slotmap keys, and the viewer's
+    /// in-memory document keeps the holes ingest left, which a save and
+    /// reload closes. Handles are therefore matched by ordinal position
+    /// within each sorted list (oracle to viewer, and back). Counts must
+    /// be equal; see `build_map`.
+    fwd: BTreeMap<&'static str, BTreeMap<u64, u64>>,
+    back: BTreeMap<u64, u64>,
+    /// Viewer handles two kinds read differently (left untranslated).
+    ambiguous: BTreeSet<u64>,
+    empty: BTreeMap<u64, u64>,
+    /// The node kind `node` is reading, for the `node_*` methods.
+    node_kind: u8,
 }
 
 impl Twin {
-    fn new() -> Twin {
+    pub(crate) fn new() -> Twin {
         Twin {
             name: String::new(),
             oracle: Oracle::new(),
             viewer: Viewer::new(),
             coverage: Coverage::default(),
             truth: Document::new(),
+            canonical_meshes: false,
+            face_labels: BTreeMap::new(),
+            face_labels_back: BTreeMap::new(),
+            boundary_ties: 0,
+            fwd: BTreeMap::new(),
+            back: BTreeMap::new(),
+            ambiguous: BTreeSet::new(),
+            empty: BTreeMap::new(),
+            node_kind: 0,
         }
     }
 
@@ -425,6 +654,50 @@ impl Twin {
         self.coverage.comparisons += 1;
         if telling && !FILTERED.contains(&method) {
             self.coverage.seen.insert(method);
+        }
+        if want != got && self.canonical_meshes {
+            let text = format!("{got:?}");
+            let kind_back: Option<BTreeMap<u64, u64>> = match method {
+                "object_ids"
+                | "component_member_objects"
+                | "instance_expanded_members"
+                | "node_leaf_objects"
+                | "sketch_owner_object" => Some("object"),
+                "instance_ids" => Some("instance"),
+                "component_ids" | "instance_def" => Some("component"),
+                "group_ids" => Some("group"),
+                "sketch_ids" | "component_rendered_sketches" | "instance_sketch_placements" => {
+                    Some("sketch")
+                }
+                "annotation_ids" | "shown_annotation_ids" => Some("annotation"),
+                _ => None,
+            }
+            .map(|k| self.map_of(k).iter().map(|(o, v)| (*v, *o)).collect());
+            let back = kind_back.as_ref().unwrap_or(&self.back);
+            let mut out = String::new();
+            let mut digits = String::new();
+            for ch in text.chars().chain(std::iter::once(' ')) {
+                if ch.is_ascii_digit() {
+                    digits.push(ch);
+                    continue;
+                }
+                if !digits.is_empty() {
+                    let n: Option<u64> = digits.parse().ok();
+                    match n
+                        .filter(|n| kind_back.is_some() || !self.ambiguous.contains(n))
+                        .and_then(|n| back.get(&n))
+                    {
+                        Some(o) => out.push_str(&o.to_string()),
+                        None => out.push_str(&digits),
+                    }
+                    digits.clear();
+                }
+                out.push(ch);
+            }
+            out.pop();
+            if out == format!("{want:?}") {
+                return;
+            }
         }
         if want != got {
             let clip = |v: &T| format!("{v:?}").chars().take(400).collect::<String>();
@@ -442,6 +715,131 @@ impl Twin {
         assert!(self.oracle.load(bytes).is_ok(), "{name}: wasm_api load");
         assert!(self.viewer.load(bytes).is_ok(), "{name}: viewer load");
         self.truth = Document::load(bytes).expect("kernel load");
+    }
+
+    /// The handle kind a method's handle arguments are of, by its name.
+    fn kind_of(&self, method: &str) -> Option<&'static str> {
+        let by_node = |k: u8| match k {
+            0 => "object",
+            1 => "group",
+            _ => "instance",
+        };
+        Some(if method.starts_with("node_") {
+            by_node(self.node_kind)
+        } else if method.starts_with("object_") || method.ends_with("_mesh") {
+            "object"
+        } else if method.starts_with("component_") {
+            "component"
+        } else if method.starts_with("instance_") {
+            "instance"
+        } else if method.starts_with("group_") {
+            "group"
+        } else if method.starts_with("sketch_") || method == "region_boundary" {
+            "sketch"
+        } else if method.starts_with("annotation_") {
+            "annotation"
+        } else {
+            return None;
+        })
+    }
+
+    fn kmap(&self, method: &str) -> &BTreeMap<u64, u64> {
+        self.kind_of(method)
+            .and_then(|k| self.fwd.get(k))
+            .unwrap_or(&self.empty)
+    }
+
+    fn map_of(&self, kind: &'static str) -> &BTreeMap<u64, u64> {
+        self.fwd.get(kind).unwrap_or(&self.empty)
+    }
+
+    /// Pairs oracle handles with viewer handles of one kind by ordinal
+    /// position, after asserting the lists have equal length.
+    fn pair(&mut self, kind: &'static str, mut o: Vec<u64>, mut v: Vec<u64>) {
+        o.sort_unstable();
+        o.dedup();
+        v.sort_unstable();
+        v.dedup();
+        assert_eq!(o.len(), v.len(), "{}: {kind} count differs", self.name);
+        for (a, b) in o.into_iter().zip(v) {
+            self.fwd.entry(kind).or_default().insert(a, b);
+            if self.back.insert(b, a).is_some_and(|prev| prev != a) {
+                self.ambiguous.insert(b);
+            }
+        }
+    }
+
+    /// Rebuilds the handle remap of the loaded document. Top-level lists
+    /// first, then what hangs off each mapped handle.
+    fn build_map(&mut self) {
+        self.fwd.clear();
+        self.back.clear();
+        self.ambiguous.clear();
+        let (o, v) = (self.oracle.object_ids(), self.viewer.object_ids());
+        self.pair("object", o, v);
+        let (o, v) = (self.oracle.instance_ids(), self.viewer.instance_ids());
+        self.pair("instance", o, v);
+        let (o, v) = (self.oracle.component_ids(), self.viewer.component_ids());
+        self.pair("component", o, v);
+        let (o, v) = (self.oracle.group_ids(), self.viewer.group_ids());
+        self.pair("group", o, v);
+        let (o, v) = (self.oracle.sketch_ids(), self.viewer.sketch_ids());
+        self.pair("sketch", o, v);
+        let (o, v) = (self.oracle.annotation_ids(), self.viewer.annotation_ids());
+        self.pair("annotation", o, v);
+        let (o, v) = (
+            self.oracle.shown_annotation_ids(),
+            self.viewer.shown_annotation_ids(),
+        );
+        self.pair("annotation", o, v);
+        for c in self.oracle.component_ids() {
+            let vc = c.vx(self.map_of("component"));
+            let (o, v) = (
+                self.oracle.component_member_objects(c),
+                self.viewer.component_member_objects(vc),
+            );
+            self.pair("object", o, v);
+            let (o, v) = (
+                self.oracle.component_rendered_sketches(c),
+                self.viewer.component_rendered_sketches(vc),
+            );
+            self.pair("sketch", o, v);
+        }
+        for i in self.oracle.instance_ids() {
+            let vi = i.vx(self.map_of("instance"));
+            let (o, v) = (
+                self.oracle.instance_expanded_members(i),
+                self.viewer.instance_expanded_members(vi),
+            );
+            self.pair("object", o, v);
+        }
+        for g in self.oracle.group_ids() {
+            let vg = g.vx(self.map_of("group"));
+            let (o, v) = (
+                nodes!(self.oracle.group_members(g)),
+                nodes!(self.viewer.group_members(vg)),
+            );
+            for kind in ["object", "group", "instance", "component", "sketch"] {
+                let pick = |l: &Vec<(String, u64)>| {
+                    l.iter()
+                        .filter(|(k, _)| k == kind)
+                        .map(|(_, id)| *id)
+                        .collect::<Vec<_>>()
+                };
+                self.pair(kind, pick(&o), pick(&v));
+            }
+        }
+        for sk in self.oracle.sketch_ids() {
+            let vs = sk.vx(self.map_of("sketch"));
+            if let (Ok(mut o), Ok(mut v)) = (
+                self.oracle.sketch_regions(sk),
+                self.viewer.sketch_regions(vs),
+            ) {
+                o.sort_unstable();
+                v.sort_unstable();
+                assert_eq!(o, v, "{}: sketch regions of {sk} differ", self.name);
+            }
+        }
     }
 
     fn cover_filter(&mut self, method: &'static str, left_something_out: bool) {
@@ -505,7 +903,7 @@ impl Twin {
         };
         let got = self
             .viewer
-            .part_frame_json(kind, id)
+            .part_frame_json(kind, id.vx(self.kind_map(kind)))
             .expect("part_frame_json");
         let parse =
             |s: &str| without_clock(serde_json::from_str(s).expect("part_frame_json is JSON"));
@@ -519,6 +917,7 @@ impl Twin {
     }
 
     fn node(&mut self, kind: u8, id: u64) {
+        self.node_kind = kind;
         same_ok!(self, node_parent(kind, id));
         same_ok!(self, node_leaf_objects(kind, id));
         same_ok!(self, node_tags(kind, id));
@@ -526,7 +925,10 @@ impl Twin {
     }
 
     /// Every non-pick read of the loaded document.
-    fn compare_reads(&mut self) {
+    pub(crate) fn compare_reads(&mut self) {
+        if self.canonical_meshes {
+            self.build_map();
+        }
         self.compare_filters();
         let objects = same!(self, object_ids());
         let instances = same!(self, instance_ids());
@@ -638,18 +1040,29 @@ impl Twin {
                 let Ok(want) = self.oracle.object_mesh(object) else {
                     return;
                 };
-                let got = self.viewer.object_mesh(object).expect("object_mesh");
+                let got = self
+                    .viewer
+                    .object_mesh(object.vx(self.map_of("object")))
+                    .expect("object_mesh");
                 ("object_mesh", mesh!(want), mesh!(got))
             }
             Some(m) => {
                 let Ok(want) = self.oracle.member_mesh(object, m) else {
                     return;
                 };
-                let got = self.viewer.member_mesh(object, m).expect("member_mesh");
+                let got = self
+                    .viewer
+                    .member_mesh(object.vx(self.map_of("object")), m)
+                    .expect("member_mesh");
                 ("member_mesh", mesh!(want), mesh!(got))
             }
         };
         let telling = !want.positions.is_empty();
+        let (want, got) = if self.canonical_meshes {
+            (want.canonical(), got.canonical())
+        } else {
+            (want, got)
+        };
         if inherited.is_none() && !want.cage_edge_positions.is_empty() {
             self.coverage.smoothed_meshes += 1;
         }
@@ -777,8 +1190,81 @@ impl Twin {
         rays
     }
 
+    /// A pick compared with the face handle taken up to a consistent
+    /// relabeling; object, instance and depth stay exact. A ray that lands
+    /// on the shared boundary of two faces may legitimately settle on either
+    /// (the tie is broken by triangle order, which a reload reorders): that
+    /// is accepted only when the two oracle faces involved share an edge.
+    #[track_caller]
+    fn relabeled(&mut self, method: &str, want: Option<Hit>, got: Option<Hit>) {
+        self.coverage.comparisons += 1;
+        let same = match (want, got) {
+            (None, None) => true,
+            (Some(w), Some(mut g)) => {
+                let inv = |m: &BTreeMap<u64, u64>, x: u64| {
+                    m.iter().find(|(_, v)| **v == x).map_or(x, |(k, _)| *k)
+                };
+                g.object = inv(self.map_of("object"), g.object);
+                g.instance = g.instance.map(|i| inv(self.map_of("instance"), i));
+                let name = self.name.clone();
+                let kw = (name.clone(), w.object, w.face);
+                let kg = (name, g.object, g.face);
+                let a = self.face_labels.get(&kw).copied();
+                let b = self.face_labels_back.get(&kg).copied();
+                let ok = (w.object, w.instance, w.depth) == (g.object, g.instance, g.depth);
+                let consistent = a.is_none_or(|a| a == g.face) && b.is_none_or(|b| b == w.face);
+                if ok && consistent {
+                    self.face_labels.insert(kw, g.face);
+                    self.face_labels_back.insert(kg, w.face);
+                    true
+                } else if ok {
+                    // The oracle face the viewer's face stands for.
+                    let other = b.filter(|o| *o != w.face);
+                    let shared = other.is_some_and(|o| self.share_an_edge(w.object, w.face, o));
+                    if shared {
+                        self.boundary_ties += 1;
+                    }
+                    shared
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        assert!(
+            same,
+            "{}: {method} differs\n wasm_api: {want:?}\n   viewer: {got:?}",
+            self.name
+        );
+    }
+
+    fn share_an_edge(&self, object: u64, a: u64, b: u64) -> bool {
+        let (Ok(fa), Ok(fb)) = (
+            self.oracle.face_boundary(object, a),
+            self.oracle.face_boundary(object, b),
+        ) else {
+            return false;
+        };
+        let pts = |f: &[f32]| -> Vec<[u32; 3]> {
+            f.chunks(3)
+                .map(|c| [c[0].to_bits(), c[1].to_bits(), c[2].to_bits()])
+                .collect()
+        };
+        let (pa, pb) = (pts(&fa), pts(&fb));
+        pa.iter().filter(|p| pb.contains(p)).count() >= 2
+    }
+
     fn pick(&mut self, r: Ray) -> (Option<Hit>, Option<Hit>) {
         let ([ox, oy, oz], [dx, dy, dz]) = (r.origin, r.dir);
+        if self.canonical_meshes {
+            let w = hit!(self.oracle.pick_face(ox, oy, oz, dx, dy, dz));
+            let g = hit!(self.viewer.pick_face(ox, oy, oz, dx, dy, dz));
+            self.relabeled("pick_face", w, g);
+            let wg = hit!(self.oracle.pick_face_geometry(ox, oy, oz, dx, dy, dz));
+            let gg = hit!(self.viewer.pick_face_geometry(ox, oy, oz, dx, dy, dz));
+            self.relabeled("pick_face_geometry", wg, gg);
+            return (w, wg);
+        }
         let face = same_as!(self, hit, pick_face(ox, oy, oz, dx, dy, dz));
         let geometry = same_as!(self, hit, pick_face_geometry(ox, oy, oz, dx, dy, dz));
         (face, geometry)
@@ -788,16 +1274,29 @@ impl Twin {
         rays.iter().map(|&r| self.pick(r)).collect()
     }
 
+    fn kind_map(&self, kind: u8) -> &BTreeMap<u64, u64> {
+        self.map_of(match kind {
+            0 => "object",
+            1 => "group",
+            _ => "instance",
+        })
+    }
+
+    fn xl(&self, kind: &'static str, ids: &[u64]) -> Vec<u64> {
+        ids.iter().map(|i| i.vx(self.map_of(kind))).collect()
+    }
+
     fn set_hidden(&mut self, objects: &[u64], instances: &[u64]) {
         self.oracle.set_hidden(objects, instances);
-        self.viewer.set_hidden(objects, instances);
+        let (vo, vi) = (self.xl("object", objects), self.xl("instance", instances));
+        self.viewer.set_hidden(&vo, &vi);
     }
 
     fn set_scope(&mut self, objects: &[u64], instances: &[u64], frame_sketches: bool) {
         self.oracle
             .set_pick_scope(objects.to_vec(), instances.to_vec(), frame_sketches);
-        self.viewer
-            .set_pick_scope(objects.to_vec(), instances.to_vec(), frame_sketches);
+        let (vo, vi) = (self.xl("object", objects), self.xl("instance", instances));
+        self.viewer.set_pick_scope(vo, vi, frame_sketches);
     }
 
     fn clear_scope(&mut self) {
@@ -807,7 +1306,7 @@ impl Twin {
 
     /// Picks as loaded, with owners hidden, and under editing scopes.
     /// Returns a scope that changed some pick, if the document has one.
-    fn compare_picks(&mut self) -> Option<(Vec<u64>, Vec<u64>)> {
+    pub(crate) fn compare_picks(&mut self) -> Option<(Vec<u64>, Vec<u64>)> {
         let rays = self.rays();
         let base = self.picks(&rays);
         self.coverage.instance_hits += base
@@ -888,7 +1387,7 @@ impl Twin {
 
     /// Leaves hidden owners and a scope in place, so the next load has to
     /// drop them.
-    fn leave_state_behind(&mut self, scope: Option<(Vec<u64>, Vec<u64>)>) {
+    pub(crate) fn leave_state_behind(&mut self, scope: Option<(Vec<u64>, Vec<u64>)>) {
         let objects: Vec<u64> = self.oracle.object_ids();
         let instances: Vec<u64> = self.oracle.instance_ids();
         self.set_hidden(&objects, &instances);

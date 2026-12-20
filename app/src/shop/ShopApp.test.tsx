@@ -230,6 +230,8 @@ import { HINT_STORAGE_KEYS } from './hints'
 import { loadKernel } from '../wasm/loader'
 import { REPORT } from '../health/healthCopy'
 import { pumpEvents } from '../api/eventPump'
+import { receiveSiteHandoffFile, siteHandoffRequested, stripSiteHandoffParam, type SiteHandoffFile } from '../io/siteHandoff'
+import { setBusy } from '../api/busyState'
 import { createContributionStore, type ContributionStore } from '../plugins/contributionStore'
 import { hostToast } from '../plugins/pluginToast'
 import { createPluginUi } from '../plugins/pluginUi'
@@ -249,6 +251,18 @@ vi.mock('../io/recents', () => ({
   listRecents: vi.fn(async () => []),
   recordRecent: vi.fn(async () => undefined),
 }))
+
+// The site handoff (`?handoff=1`, D36): jsdom has no opener, so the protocol
+// is driven through these three mocks. The defaults mean "not requested".
+vi.mock('../io/siteHandoff', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../io/siteHandoff')>()
+  return {
+    ...actual,
+    siteHandoffRequested: vi.fn(() => false),
+    receiveSiteHandoffFile: vi.fn(() => Promise.resolve(null)),
+    stripSiteHandoffParam: vi.fn(),
+  }
+})
 
 /** The imperative surface ShopApp calls on the (real) Viewport's `apiRef` —
  *  a plain object of spies, the same "populate apiRef.current manually"
@@ -1481,6 +1495,215 @@ describe('ShopApp — link-arrived #recv= receive gate (adversarial-review findi
     expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining(`/${TOKEN}`))
     await waitFor(() => expect(screen.getByText('Bench')).toBeInTheDocument())
     fetchSpy.mockRestore()
+  })
+})
+
+describe('ShopApp — site handoff (?handoff=1) receives the shared file (D36)', () => {
+  const SENDER = 'site.example:8443'
+  const ORIGINAL_HREF = window.location.href
+
+  /** A file as `receiveSiteHandoffFile` resolves it, with a spy `reply`. */
+  function handoffFile(name: string, host = SENDER) {
+    const reply = vi.fn()
+    const file = { host, name, bytes: new Uint8Array([1, 2, 3]), reply }
+    return { file, reply }
+  }
+
+  /** Makes the handoff requested, and the wait resolve with `file`. */
+  function primeHandoff(file: SiteHandoffFile | null) {
+    window.history.replaceState(null, '', '/?handoff=1')
+    vi.mocked(siteHandoffRequested).mockReturnValue(true)
+    vi.mocked(receiveSiteHandoffFile).mockResolvedValue(file)
+  }
+
+  const sentence = (name: string) => `${SENDER} wants to open ${name}.`
+
+  beforeEach(() => {
+    const m = mockScene as unknown as Record<string, unknown>
+    m.open_skp = vi.fn(() => ({ container: 'skp2023' }))
+    m.save = vi.fn(() => new Uint8Array([7]))
+    m.free = vi.fn()
+  })
+
+  afterEach(() => {
+    vi.mocked(siteHandoffRequested).mockReturnValue(false)
+    vi.mocked(receiveSiteHandoffFile).mockResolvedValue(null)
+    vi.mocked(stripSiteHandoffParam).mockClear()
+    act(() => setBusy(null))
+    window.history.replaceState(null, '', ORIGINAL_HREF)
+  })
+
+  it('stays idle while the kernel is still loading', async () => {
+    vi.mocked(loadKernel).mockReturnValueOnce(new Promise(() => {}))
+    primeHandoff(null)
+
+    render(<ShopApp />)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(receiveSiteHandoffFile).not.toHaveBeenCalled()
+    expect(stripSiteHandoffParam).not.toHaveBeenCalled()
+  })
+
+  it('receives once the scene exists, then strips the parameter, in that order', async () => {
+    primeHandoff(null)
+
+    render(<ShopApp />)
+    await waitFor(() => expect(stripSiteHandoffParam).toHaveBeenCalled())
+
+    expect(receiveSiteHandoffFile).toHaveBeenCalledTimes(1)
+    const receiveOrder = vi.mocked(receiveSiteHandoffFile).mock.invocationCallOrder[0]
+    const stripOrder = vi.mocked(stripSiteHandoffParam).mock.invocationCallOrder[0]
+    expect(receiveOrder).toBeLessThan(stripOrder)
+  })
+
+  it('does not wait for a handoff when none is requested', async () => {
+    render(<ShopApp />)
+    await screen.findByRole('button', { name: /^open a model…$/i })
+
+    expect(receiveSiteHandoffFile).not.toHaveBeenCalled()
+  })
+
+  it('strips the parameter whenever it is present, even when the handoff cannot run', async () => {
+    window.history.replaceState(null, '', '/?handoff=1')
+
+    render(<ShopApp />)
+    await waitFor(() => expect(stripSiteHandoffParam).toHaveBeenCalledTimes(1))
+
+    expect(receiveSiteHandoffFile).not.toHaveBeenCalled()
+  })
+
+  it('does not strip when the parameter is absent', async () => {
+    window.history.replaceState(null, '', '/')
+
+    render(<ShopApp />)
+    await screen.findByRole('button', { name: /^open a model…$/i })
+
+    expect(stripSiteHandoffParam).not.toHaveBeenCalled()
+  })
+
+  it.each(['Bench.skp', 'Bench.hew'])('a valid %s shows the sheet with the sender named', async (name) => {
+    const { file, reply } = handoffFile(name)
+    primeHandoff(file)
+
+    render(<ShopApp />)
+    const dialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+
+    expect(within(dialog).getByText(sentence(name))).toBeInTheDocument()
+    expect(reply).not.toHaveBeenCalled()
+  })
+
+  it('Cancel replies declined and opens nothing', async () => {
+    const { file, reply } = handoffFile('Bench.hew')
+    primeHandoff(file)
+
+    render(<ShopApp />)
+    const dialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open shared model?' })).not.toBeInTheDocument())
+    expect(reply).toHaveBeenCalledWith('declined')
+    expect(mockScene.load).not.toHaveBeenCalled()
+  })
+
+  it('Open of a .hew loads it read-only and replies opened', async () => {
+    const { file, reply } = handoffFile('Bench.hew')
+    primeHandoff(file)
+
+    render(<ShopApp />)
+    const dialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^open$/i }))
+
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('opened'))
+    expect(mockScene.load).toHaveBeenCalledWith(file.bytes)
+    expect(screen.queryByRole('dialog', { name: 'Open shared model?' })).not.toBeInTheDocument()
+  })
+
+  it('Open of a .skp opens it through open_skp and replies opened', async () => {
+    const { file, reply } = handoffFile('Bench.skp')
+    primeHandoff(file)
+
+    render(<ShopApp />)
+    const dialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^open$/i }))
+
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('opened'))
+    const m = mockScene as unknown as { open_skp: ReturnType<typeof vi.fn> }
+    expect(m.open_skp).toHaveBeenCalledWith(file.bytes)
+    await waitFor(() => expect(screen.getByText('Bench.skp')).toBeInTheDocument())
+  })
+
+  it('a .skp the kernel refuses replies failed and shows the Open failed toast', async () => {
+    const { file, reply } = handoffFile('Broken.skp')
+    primeHandoff(file)
+    const m = mockScene as unknown as { open_skp: ReturnType<typeof vi.fn> }
+    m.open_skp = vi.fn(() => {
+      throw new Error('SKP: could not read the model')
+    })
+
+    render(<ShopApp />)
+    const dialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^open$/i }))
+
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('failed'))
+    expect(screen.getByText(/open failed: .*could not read the model/i)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Open shared model?' })).not.toBeInTheDocument()
+  })
+
+  it('a .hew the kernel refuses replies failed', async () => {
+    const { file, reply } = handoffFile('Broken.hew')
+    primeHandoff(file)
+    mockScene.load.mockImplementationOnce(() => {
+      throw new Error('bad document')
+    })
+
+    render(<ShopApp />)
+    const dialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^open$/i }))
+
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('failed'))
+    expect(screen.queryByRole('dialog', { name: 'Open shared model?' })).not.toBeInTheDocument()
+  })
+
+  it('another kind shows the unsupported toast, replies unsupported, and shows no sheet', async () => {
+    const { file, reply } = handoffFile('Part.stl')
+    primeHandoff(file)
+
+    render(<ShopApp />)
+    await screen.findByText('Hew cannot open this kind of file.')
+
+    expect(reply).toHaveBeenCalledWith('unsupported')
+    expect(screen.queryByRole('dialog', { name: 'Open shared model?' })).not.toBeInTheDocument()
+  })
+
+  it('a held Shop keeps the sheet open and sends nothing', async () => {
+    const { file, reply } = handoffFile('Bench.hew')
+    primeHandoff(file)
+
+    render(<ShopApp />)
+    const dialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+    act(() => setBusy({ plugin: 'com.example.parts', pluginName: 'Parts Lists', label: 'Cut list', startedAt: 0, cancel: vi.fn() }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^open$/i }))
+
+    expect(screen.getByRole('dialog', { name: 'Open shared model?' })).toBeInTheDocument()
+    expect(reply).not.toHaveBeenCalled()
+    expect(mockScene.load).not.toHaveBeenCalled()
+  })
+
+  it('with a #recv= link too, the #recv= sheet comes first and the handoff sheet shows after it closes', async () => {
+    const TOKEN = 'a'.repeat(22)
+    const KEY = 'k'.repeat(43)
+    const { file } = handoffFile('Bench.skp')
+    primeHandoff(file)
+    window.history.replaceState(null, '', `/?handoff=1#recv=${TOKEN}.${KEY}.LinkTable`)
+
+    render(<ShopApp />)
+    const recvDialog = await screen.findByRole('dialog', { name: 'Open shared model?' })
+    expect(within(recvDialog).getByText(/LinkTable/)).toBeInTheDocument()
+    expect(screen.queryByText(sentence('Bench.skp'))).not.toBeInTheDocument()
+
+    fireEvent.click(within(recvDialog).getByRole('button', { name: /^cancel$/i }))
+
+    expect(await screen.findByText(sentence('Bench.skp'))).toBeInTheDocument()
   })
 })
 

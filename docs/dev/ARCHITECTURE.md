@@ -69,7 +69,7 @@ modes:
 | `api` | The Hew API registry, commands, and codegen |
 | `hew-cli` | Command-line API host: script runner, one-shot dispatch, MCP, `--live` |
 | `wasm-api` | The app's WASM boundary — everything above, exposed to the UI |
-| `wasm-viewer` | The model viewer's WASM boundary: a small, read-only build of the kernel |
+| `wasm-viewer` | The model viewer's WASM boundary: a small, read-only build of the kernel. Its `skp` feature builds a second module that also reads SketchUp files, for `<hew-viewer>` |
 | `app/` | TypeScript/React UI: viewport, tools, panels |
 | `shells/tauri`, `shells/web` | Desktop and web shells around the same `app/` |
 

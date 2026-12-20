@@ -72,7 +72,7 @@ import {
   type ViewerContextState,
   type ViewerPick,
 } from './context'
-import { loadErrorKind, loadErrorNeedsHew, partCard, type PartCard, type ViewerErrorKind } from './inspect'
+import { loadErrorKind, loadErrorNeedsHew, partCard, sniffFormat, type PartCard, type ViewerErrorKind } from './inspect'
 import { loadViewerKernel, type ViewerKernel, type ViewerScene } from './loadViewerKernel'
 
 export type { ViewerState, ViewerStrings } from './chrome'
@@ -86,6 +86,29 @@ export interface ViewerLength {
   precision?: Precision
   /** A BCP 47 tag; it decides the decimal separator. */
   locale: string
+}
+
+/** The SketchUp viewer kernel (design D18). */
+export type SkpViewerScene = ViewerScene & {
+  load_skp_begin(bytes: Uint8Array): string
+  load_skp_step(): string
+  load_skp_cancel(): void
+}
+export interface SkpViewerKernel {
+  createScene(): SkpViewerScene
+}
+export interface SkpKernelSource {
+  /** The page's current skp kernel. */
+  load(): Promise<SkpViewerKernel>
+  /** After a trap; a no-op when `kernel` is no longer current. */
+  discard(kernel: SkpViewerKernel): void
+}
+/** What `ModelViewer.load` resolves to (design D18). */
+export interface ViewerLoadResult {
+  state: 'ready' | 'empty' | 'error' | 'superseded'
+  error?: ViewerErrorKind
+  format?: 'hew' | 'skp'
+  sketchupVersion?: string
 }
 
 export interface ModelViewerOptions {
@@ -111,6 +134,8 @@ export interface ModelViewerOptions {
    *  The first load on the page decides (`loadViewerKernel`). */
   wasmUrl?: URL | string
   onStateChange?: (state: ViewerState) => void
+  /** Absent: SketchUp bytes show `not-hew` (design D18). */
+  skpKernel?: SkpKernelSource
 }
 
 /** The device pixel ratio the canvas is drawn at, at most. */
@@ -195,6 +220,41 @@ function nextPaint(): Promise<void> {
   })
 }
 
+/** What `load_skp_begin` and `load_skp_step` answer, as JSON (design D21). */
+interface SkpProgress {
+  phase: 'idle' | 'shapes' | 'objects' | 'finishing' | 'done' | 'failed'
+  done: number
+  total: number
+  reason?: 'not-skp' | 'version' | 'damaged' | 'empty' | 'too-large'
+  version?: string
+}
+
+/** How long a run of steps may hold the thread before the viewer lets the
+ *  page paint (design D21). */
+const STEP_BATCH_MS = 50
+
+/** The share of the whole import a phase has done (design D23). */
+function overallProgress(progress: SkpProgress): number {
+  const fraction = progress.total > 0 ? Math.min(1, Math.max(0, progress.done / progress.total)) : 0
+  switch (progress.phase) {
+    case 'shapes':
+      return fraction * 0.5
+    case 'objects':
+      return 0.5 + fraction * 0.45
+    case 'finishing':
+      return 0.95
+    default:
+      return 0
+  }
+}
+
+/** A trap of the kernel's instance, or running out of memory in it. */
+function isTrap(error: unknown): boolean {
+  return error instanceof WebAssembly.RuntimeError || error instanceof RangeError
+}
+
+const SUPERSEDED: ViewerLoadResult = { state: 'superseded' }
+
 /** A world-space ray through a point in normalized device coordinates. */
 function makeWorldRay(ndcX: number, ndcY: number, camera: THREE.Camera): { origin: Vec3; direction: Vec3 } {
   const near = new THREE.Vector3(ndcX, ndcY, -1).unproject(camera)
@@ -237,6 +297,11 @@ export class ModelViewer {
   /** Raised by everything that supersedes a load in flight. */
   private generation = 0
   private disposed = false
+  /** The SketchUp scene being built; the viewer's until it is shown or
+   *  dropped (design D21). */
+  private pending: SkpViewerScene | null = null
+  private loadedFormat: 'hew' | 'skp' | undefined
+  private loadedVersion: string | undefined
 
   private readonly scheduler: RenderScheduler
   private readonly resizeObserver: ResizeObserver | null
@@ -312,28 +377,50 @@ export class ModelViewer {
     return this.currentState
   }
 
+  /** The format of what is shown or was last loaded, set before the state
+   *  turns `ready` or `empty` and cleared when a load starts. */
+  get format(): 'hew' | 'skp' | undefined {
+    return this.loadedFormat
+  }
+
+  /** The SketchUp version a `.skp` was saved by ("SketchUp 2019"), when the
+   *  file says. */
+  get sketchupVersion(): string | undefined {
+    return this.loadedVersion
+  }
+
   /**
-   * Shows a `.hew` file, replacing whatever is shown, from the opening view
-   * with x-ray off. Resolves once the viewer has reached `ready`, `empty` or
-   * `error`, or the load has been superseded. Never rejects. The main thread
-   * blocks while a large model loads.
+   * Shows a `.hew` file or, with a `skpKernel` option, a SketchUp file,
+   * replacing whatever is shown, from the opening view with x-ray off. The
+   * first four bytes decide which, not the name (design D17). Resolves once
+   * the viewer has reached `ready`, `empty` or `error`, or the load has been
+   * superseded. Never rejects. The main thread blocks while a large model
+   * loads; a SketchUp file yields to the page between batches.
    */
-  async load(bytes: Uint8Array): Promise<void> {
-    if (this.disposed) return
+  async load(bytes: Uint8Array): Promise<ViewerLoadResult> {
+    if (this.disposed) return SUPERSEDED
+    const format = sniffFormat(bytes)
+    const skp = this.options.skpKernel
+    if (format === 'unknown' || (format === 'skp' && skp === undefined)) {
+      this.showError('not-hew')
+      return { state: 'error', error: 'not-hew' }
+    }
     this.setLoading()
     const generation = this.generation
     const superseded = (): boolean => this.disposed || generation !== this.generation
+    if (format === 'skp') return this.loadSkp(bytes, skp as SkpKernelSource, superseded)
 
     let kernel: ViewerKernel
     try {
       kernel = await loadViewerKernel(this.options.wasmUrl)
     } catch (error) {
       console.warn('[hew viewer] the kernel did not load', error)
-      if (!superseded()) this.setState({ kind: 'error', error: 'fetch' })
-      return
+      if (superseded()) return SUPERSEDED
+      this.setState({ kind: 'error', error: 'fetch' })
+      return { state: 'error', error: 'fetch' }
     }
     await nextPaint()
-    if (superseded()) return
+    if (superseded()) return SUPERSEDED
 
     let graphics: Graphics
     try {
@@ -341,7 +428,7 @@ export class ModelViewer {
     } catch (error) {
       console.warn('[hew viewer] no WebGL', error)
       this.setState({ kind: 'error', error: 'webgl' })
-      return
+      return { state: 'error', error: 'webgl' }
     }
 
     let scene: ViewerScene | null = null
@@ -352,16 +439,162 @@ export class ModelViewer {
       console.warn('[hew viewer] the file did not load', error)
       this.free(scene)
       const needsHew = loadErrorNeedsHew(error)
-      this.setState({ kind: 'error', error: loadErrorKind(error), ...(needsHew !== null ? { needsHew } : {}) })
-      return
+      const kind = loadErrorKind(error)
+      this.setState({ kind: 'error', error: kind, ...(needsHew !== null ? { needsHew } : {}) })
+      return { state: 'error', error: kind }
     }
 
+    this.loadedFormat = 'hew'
     try {
       this.show(graphics, scene)
     } catch (error) {
       // `show` makes `scene` the model's as soon as it can fail.
       this.fault(error)
     }
+    return this.resultOfState()
+  }
+
+  /** The result the state the viewer is in stands for. */
+  private resultOfState(): ViewerLoadResult {
+    const state = this.currentState
+    if (state.kind === 'error') return { state: 'error', error: state.error }
+    if (state.kind === 'ready' || state.kind === 'empty') {
+      return {
+        state: state.kind,
+        ...(this.loadedFormat !== undefined ? { format: this.loadedFormat } : {}),
+        ...(this.loadedVersion !== undefined ? { sketchupVersion: this.loadedVersion } : {}),
+      }
+    }
+    return SUPERSEDED
+  }
+
+  /** The order of design D21: WebGL, kernel, scene, one paint, then the file
+   *  in batches. */
+  private async loadSkp(
+    bytes: Uint8Array,
+    source: SkpKernelSource,
+    superseded: () => boolean,
+  ): Promise<ViewerLoadResult> {
+    let graphics: Graphics
+    try {
+      graphics = this.ensureGraphics()
+    } catch (error) {
+      console.warn('[hew viewer] no WebGL', error)
+      this.setState({ kind: 'error', error: 'webgl' })
+      return { state: 'error', error: 'webgl' }
+    }
+
+    let kernel: SkpViewerKernel
+    try {
+      kernel = await source.load()
+    } catch (error) {
+      console.warn('[hew viewer] the SketchUp kernel did not load', error)
+      if (superseded()) return SUPERSEDED
+      this.setState({ kind: 'error', error: 'fetch' })
+      return { state: 'error', error: 'fetch' }
+    }
+    if (superseded()) return SUPERSEDED
+
+    let scene: SkpViewerScene
+    try {
+      scene = kernel.createScene()
+    } catch (error) {
+      return this.skpFailed(error, kernel, source, null)
+    }
+    this.pending = scene
+    await nextPaint()
+    if (superseded()) return SUPERSEDED
+
+    let progress: SkpProgress
+    try {
+      progress = JSON.parse(scene.load_skp_begin(bytes)) as SkpProgress
+    } catch (error) {
+      return this.skpFailed(error, kernel, source, scene)
+    }
+    let batchStart = performance.now()
+    let shown = 0
+    while (progress.phase !== 'done' && progress.phase !== 'failed') {
+      try {
+        progress = JSON.parse(scene.load_skp_step()) as SkpProgress
+      } catch (error) {
+        return this.skpFailed(error, kernel, source, scene)
+      }
+      if (progress.phase === 'done' || progress.phase === 'failed') break
+      if (performance.now() - batchStart >= STEP_BATCH_MS) {
+        shown = Math.max(shown, overallProgress(progress))
+        this.setState({ kind: 'loading', progress: shown })
+        await nextPaint()
+        if (superseded()) return SUPERSEDED
+        batchStart = performance.now()
+      }
+    }
+
+    if (progress.phase === 'failed') {
+      this.dropPending()
+      switch (progress.reason) {
+        case 'empty':
+          this.loadedFormat = 'skp'
+          this.setState({ kind: 'empty' })
+          return this.resultOfState()
+        case 'version':
+          return this.skpError('skp-unsupported')
+        case 'too-large':
+          return this.skpError('too-large')
+        case 'not-skp':
+          return this.skpError('not-hew')
+        default:
+          return this.skpError('damaged')
+      }
+    }
+
+    // The pending scene is the shown one's replacement from here on.
+    this.pending = null
+    this.loadedFormat = 'skp'
+    this.loadedVersion = progress.version
+    try {
+      this.show(graphics, scene as unknown as ViewerScene)
+    } catch (error) {
+      this.fault(error)
+    }
+    return this.resultOfState()
+  }
+
+  private skpError(error: ViewerErrorKind): ViewerLoadResult {
+    this.setState({ kind: 'error', error })
+    return { state: 'error', error }
+  }
+
+  /** A throw from the SketchUp kernel. A trap or an out-of-memory means its
+   *  instance cannot be trusted: the pending scene is dropped without a call
+   *  into it, and the page's source is told to start a fresh instance (design
+   *  D22). Anything else is a damaged file. */
+  private skpFailed(
+    error: unknown,
+    kernel: SkpViewerKernel,
+    source: SkpKernelSource,
+    scene: SkpViewerScene | null,
+  ): ViewerLoadResult {
+    console.warn('[hew viewer] the SketchUp file did not load', error)
+    if (isTrap(error)) {
+      this.pending = null
+      source.discard(kernel)
+      return this.skpError('too-large')
+    }
+    if (scene !== null) this.dropPending()
+    return this.skpError('damaged')
+  }
+
+  /** Cancels the SketchUp import in flight, if any, and frees its scene. */
+  private dropPending(): void {
+    const scene = this.pending
+    this.pending = null
+    if (scene === null) return
+    try {
+      scene.load_skp_cancel()
+    } catch (error) {
+      console.warn('[hew viewer] cancel failed', error)
+    }
+    this.free(scene)
   }
 
   /** Drops the model and shows the spinner: the host is fetching a file. */
@@ -369,6 +602,8 @@ export class ModelViewer {
     if (this.disposed) return
     this.generation += 1
     this.clearModel()
+    this.loadedFormat = undefined
+    this.loadedVersion = undefined
     this.setState({ kind: 'loading' })
   }
 
@@ -377,6 +612,8 @@ export class ModelViewer {
     if (this.disposed) return
     this.generation += 1
     this.clearModel()
+    this.loadedFormat = undefined
+    this.loadedVersion = undefined
     this.setState({ kind: 'error', error })
   }
 
@@ -548,6 +785,7 @@ export class ModelViewer {
       state: this.currentState,
       strings: this.strings,
       theme: this.theme,
+      locale: this.length.locale,
       xray: this.xray,
       inside: this.insideName,
       card:
@@ -670,6 +908,7 @@ export class ModelViewer {
   }
 
   private clearModel(): void {
+    this.dropPending()
     const model = this.model
     this.model = null
     this.session = initialContextState()

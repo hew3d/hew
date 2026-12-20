@@ -221,5 +221,5 @@
       }
     ]
   },
-  "ignorePatterns": ["src/wasm/pkg/**", "src/wasm/pkg-viewer/**", "src/plugins/boot/**", "src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**", "src/tools/endOnRed.kit.ts", "src/tools/endOnScaleTape.kit.ts", "src/tools/endOnPerspective.kit.ts", "e2e/**", "src/locales/**"]
+  "ignorePatterns": ["src/wasm/pkg/**", "src/wasm/pkg-viewer/**", "src/wasm/pkg-viewer-skp/**", "src/plugins/boot/**", "src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**", "src/tools/endOnRed.kit.ts", "src/tools/endOnScaleTape.kit.ts", "src/tools/endOnPerspective.kit.ts", "e2e/**", "src/locales/**"]
 }

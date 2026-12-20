@@ -548,6 +548,16 @@ pub fn unlisted_note(version: &str) -> String {
     )
 }
 
+/// The public name of the SketchUp release `bytes` are, as [`public_name`]
+/// gives it for the header's version string (`"SketchUp 2017"`, never the
+/// header's own number). `None` when `bytes` are not a SketchUp file or the
+/// header names no release. Read before [`import_begin`] while the bytes
+/// exist (docs/design/skpwright-site-support.md D5).
+pub fn version_name(bytes: &[u8]) -> Option<String> {
+    let (version, _guid) = skpwright::header_info(bytes)?;
+    public_name(&version)
+}
+
 /// The public name of the SketchUp release a header's version string stands
 /// for: `"SketchUp 8"` for 8 and below, `"SketchUp 2017"` for the header's
 /// 17. SketchUp went from release 8 to the year 2013, so a header number of

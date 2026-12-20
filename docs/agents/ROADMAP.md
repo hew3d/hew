@@ -1335,38 +1335,79 @@ below.
   other unreadable items do not offer it
 - The viewer is `app/src/viewer/`, a framework-free `ModelViewer` over
   `SceneRenderer`, `CameraRig` and three's `OrbitControls`, running on
-  `crates/wasm-viewer`, a second, read-only build of the kernel (509 KB
+  `crates/wasm-viewer`, a second, read-only build of the kernel (803 KB
   gzipped) that the app fetches on first use and the service worker
-  precaches (about 1.33 MB raw), so it works offline. It never touches
+  precaches (about 2.19 MB raw), so it works offline. The Library's
+  viewer reads `.hew` only: it is given no SketchUp kernel, and SketchUp
+  bytes show the not-a-Hew-file message. It never touches
   the app's kernel, recording or failure handlers, and events inside it
   reach neither the main camera, the active tool nor the input recorder.
   `SceneRenderer` takes its theme, length formatter, reduced-motion flag
   and fat-line context from its host, so two canvases can be live at once
 - **`<hew-viewer>` for other websites**: the same viewer as a custom
   element, built by `pnpm --dir app build:viewer` into `app/dist-viewer`
-  and attached to each release as `hew-viewer-<tag>.zip`: `hew-viewer.js`
-  (one ES module, 196 KB gzipped), `hew-viewer.wasm`, `example.html`,
-  `README.txt` and the license files. Attributes: `src`, `poster`,
+  and attached to each release as `hew-viewer-<tag>.zip`, nine files:
+  `hew-viewer.js` (one ES module, 203 KB gzipped), `hew-viewer.wasm`
+  (803 KB), `hew-viewer-skp.js` (4 KB), `hew-viewer-skp.wasm` (1.45 MB),
+  `example.html`, `README.txt` and the three license files. Attributes: `src`, `poster`,
   `autoload`, `units`, `lang`, `theme`, `view` (`fit` or `saved`, the
   file's saved camera). The element is full width at 4:3 unless CSS sets
   a height. Before a click the page fetches only the script and the
   poster; the wheel, one-finger drags and pinches act on the viewer only
   while it has focus, and scroll or zoom the page otherwise. Units default by the visitor's region, strings
   come from the embed's own table (`app/src/viewer/embedStrings.ts`,
-  English and German), and a plain "Hew" link to hew3d.com sits in the
-  lower right. Hew hosts nothing, and the `.hew` file is public. CI
-  holds the wasm to 900 KB gzipped and the script to 450 KB. Site
-  requirements: HTTP(S), the `.hew` same-origin or with CORS, and under
-  a CSP `script-src 'wasm-unsafe-eval'`, `connect-src` for the wasm and
-  the `.hew`, and `img-src blob:` for textures
+  English, German, Arabic and Russian), and a plain "Hew" link to
+  hew3d.com sits in the lower right. Hew hosts nothing, and a file named
+  in `src` is public. CI holds `hew-viewer.wasm` to 900 KB gzipped,
+  `hew-viewer.js` to 450 KB, `hew-viewer-skp.wasm` to 1700 KB and
+  `hew-viewer-skp.js` to 60 KB. Site requirements: HTTP(S), the `src`
+  file same-origin or with CORS, and under a CSP `script-src
+  'wasm-unsafe-eval'`, `connect-src` for the wasm files and the `src`
+  file, and `img-src blob:` for textures
+- **`<hew-viewer>` shows SketchUp files and takes bytes from the page.**
+  `element.load(source)` takes a `Blob`, an `ArrayBuffer` or a typed
+  array and resolves to `{ state, error?, format?, sketchupVersion? }`
+  with `state` one of `ready`, `empty`, `error` or `superseded`; it
+  rejects only with a `TypeError` for another argument. The element has
+  a read-only `state` (`idle`, `loading`, `ready`, `empty`, `error`) and
+  fires `hew-viewer-state` (bubbles, composed) when the state or the
+  error changes, not for progress. The first four bytes pick the
+  format: `50 4B 03 04` is a `.hew`, `FF FE FF 0E` a SketchUp file,
+  anything else shows "This isn't a Hew or SketchUp file." without
+  fetching a kernel. A SketchUp file, from `load()` or at `src`, loads
+  on a second kernel, `crates/wasm-viewer` built with its `skp` feature
+  (the app's importer, `skp-import` on Skpwright), shipped as
+  `hew-viewer-skp.js` and `hew-viewer-skp.wasm` and fetched only for
+  SketchUp bytes. The import is stepped on the main thread
+  (`load_skp_begin`, `load_skp_step`, `load_skp_cancel`) in 50 ms
+  batches, with a percentage under the spinner; the parse and two later
+  steps run longer than a batch. It shows what the app's open shows,
+  without the import report, scenes or the file's units. New message:
+  "This SketchUp file can't be shown. Saving it again from SketchUp
+  usually fixes that." for a file the importer cannot read. A
+  WebAssembly trap or an out-of-memory during a SketchUp load shows
+  "This model is too large to show here." and discards that kernel: the
+  next SketchUp load imports the glue again under a new query and
+  starts a fresh instance from the compiled module it kept, with no
+  second download, while other viewers keep the scenes they hold on the
+  old instance. `.hew` loads are unaffected by it. A `.skp` at `src`
+  still prefetches the plain kernel. An E2E spec (Chromium) runs the
+  viewer under a policy with `default-src 'none'` that gives it only
+  `script-src 'self' 'wasm-unsafe-eval'`, `connect-src 'self'`,
+  `style-src 'self'` and `img-src 'self' blob:`, and expects no policy
+  violation. The bundle's README covers the API
 - Viewer, not built: a baked preview that keeps the `.hew` file private;
   a hosted viewer page or iframe on hew3d.com; a single self-contained
   HTML file; remote Library items (the viewer takes bytes and can serve
   them from a source later); measuring, scenes, a control to show hidden
-  parts, and entering a component nested inside a component. The main
-  thread blocks while a large model loads. Every viewer on a page shares
-  one kernel instance, and after a WebAssembly trap in it later loads
-  report a damaged file until the page is reloaded. Object Info in the
+  parts, and entering a component nested inside a component; SketchUp
+  import in a worker, reading a SketchUp file's units, and SketchUp
+  files in the Library's viewer. The main
+  thread blocks while a large `.hew` model loads. Every viewer on a page
+  shares one plain kernel instance, and after a WebAssembly trap in it
+  later `.hew` loads report a damaged file until the page is reloaded.
+  The SketchUp kernel is replaced after a trap, and memory a large
+  import grew is not returned until then or a reload. Object Info in the
   main app still shows no size for a part selected inside a component
   without a session
 
@@ -1699,6 +1740,25 @@ below.
   `document` member address any window — background ones included, without
   raising them — and `hew.doc.new`/`open` create documents in new
   background windows, with `hew.doc.close`/`focus` to finish
+- Site handoff (Web): a listed website opens the app in a new tab at
+  `/?handoff=1` and posts one `.skp` or `.hew` file to it with
+  `postMessage`; no server sees the file. Hew posts `ready` to
+  `window.opener`, accepts one valid `file` within 120 seconds from an
+  origin on `SITE_HANDOFF_ORIGINS` (`app/src/io/siteHandoff.ts`), and
+  answers `received`, then `result` (`opened`, `declined`, `failed`,
+  `unsupported`). The tab skips the welcome screen and the recovery
+  offer and asks "Open this file?" with the sender's host, the file
+  name and its size; Open is the default and takes the dropped-file
+  path, import report and Save behavior included. Any other kind of
+  file gets the "Hew cannot open this kind of file." toast and no
+  dialog. In Shop Mode the "Open shared model?" sheet names the sender
+  and the file opens read-only. The desktop app never reads the
+  parameter. **The origin list holds only `https://skpwright.com`**, so
+  the receiving side accepts that site alone; adding a site takes a
+  release. A build with the test hooks also accepts local senders. Not built: a setting for the list
+  in a self-hosted Hew, the import formats other than `.skp`, and a
+  relay for files too large to pass between tabs. Protocol:
+  `docs/dev/SITE_HANDOFF.md`
 - Shop Mode — a read-only, touch-first phone viewer (auto-selected on a
   phone, or via an explicit override) for referencing a model in the
   workshop: tap a part for its size, a live parts cutlist, a Tape Measure
@@ -1887,12 +1947,14 @@ below.
   tarball ship none, though the MIT and Apache-2.0 code in them asks for
   its notices to travel with binary copies. Planned: generate the same
   file for the app's full dependency set and ship it in every package
-- **Viewer: a fresh kernel after a trap, and dimming in the dark
-  theme.** A WebAssembly trap in the viewer's shared kernel instance
-  leaves later loads reporting a damaged file until the page reloads;
-  re-creating the instance means initializing the generated glue a
-  second time, which has not been tried, and it may only happen while
-  no viewer holds a scene. Separately, parts outside an entered group or component dim to
+- **Viewer: a fresh plain kernel after a trap, and dimming in the dark
+  theme.** A WebAssembly trap in the viewer's shared `.hew` kernel
+  instance leaves later loads reporting a damaged file until the page
+  reloads. The SketchUp kernel already recovers: its glue is a separate
+  file, imported again under a new query for a fresh instance. The
+  plain kernel's glue is part of `hew-viewer.js` and of the app, so
+  that step does not apply to it as built, and a scene must only be
+  called through the instance that made it. Separately, parts outside an entered group or component dim to
   the app's values, which are faint against the dark background, in the
   viewer and the main view alike
 - **More translated languages.** German and Arabic are shipped (see

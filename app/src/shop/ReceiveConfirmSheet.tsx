@@ -25,6 +25,7 @@
  * possible through it either way) and length-capped so a pathologically
  * long name can't stretch the sheet or bloat the DOM.
  */
+import { ph } from '@lingui/core/macro'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { ShopOrientation } from './orientation'
 import { QrIcon } from './icons'
@@ -39,6 +40,9 @@ export interface ReceiveConfirmSheetProps {
   onOpen: () => void
   /** Why the model cannot be opened right now; disables Open, not Cancel. */
   blockedReason?: string
+  /** The sending site's host, for a site handoff (D36). With it set, the
+   *  sentence names the site instead of the "someone shared" wording. */
+  from?: string
 }
 
 /** Display-only cap on the untrusted shared name — long enough that a real
@@ -58,7 +62,7 @@ function truncateForDisplay(name: string): string {
     : name
 }
 
-export function ReceiveConfirmSheet({ name, orientation, onCancel, onOpen, blockedReason }: ReceiveConfirmSheetProps) {
+export function ReceiveConfirmSheet({ name, orientation, onCancel, onOpen, blockedReason, from }: ReceiveConfirmSheetProps) {
   const { t } = useLingui()
   if (name === null) return null
 
@@ -109,10 +113,14 @@ export function ReceiveConfirmSheet({ name, orientation, onCancel, onOpen, block
           margin: '8px 14px 4px', fontFamily: 'var(--font-family-ui)', fontSize: '14px', lineHeight: 1.5,
           color: 'var(--shop-text-muted)', overflowWrap: 'anywhere',
         }}>
-          <Trans>
-            Someone shared <strong style={{ color: 'var(--shop-text)', fontWeight: 600 }}>“{displayName}”</strong> with you.
-            Only open models from people you trust.
-          </Trans>
+          {from === undefined ? (
+            <Trans>
+              Someone shared <strong style={{ color: 'var(--shop-text)', fontWeight: 600 }}>“{displayName}”</strong> with you.
+              Only open models from people you trust.
+            </Trans>
+          ) : (
+            t`${ph({ from })} wants to open ${ph({ name: displayName })}.`
+          )}
         </p>
 
         <div style={{ display: 'flex', gap: '8px', padding: '10px 14px 4px' }}>

@@ -17,12 +17,15 @@ const path = (relative: string): string => fileURLToPath(new URL(relative, impor
 // fails the build rather than slip past this.
 const GLUE_DEFAULT = /module_or_path = new URL\('wasm_viewer_bg\.wasm', import\.meta\.url\);/
 
-function dropGlueWasmDefault(): Plugin {
+// `pkg` is the generated folder: pkg-viewer for this script, pkg-viewer-skp
+// for the second one (vite.viewer-skp.config.ts). Both globs have the same
+// stem, so the module's own folder is what tells them apart.
+export function dropGlueWasmDefault(pkg: 'pkg-viewer' | 'pkg-viewer-skp' = 'pkg-viewer'): Plugin {
   return {
-    name: 'hew-viewer-drop-glue-wasm-default',
+    name: `hew-viewer-drop-glue-wasm-default-${pkg}`,
     enforce: 'pre',
     transform(code, id) {
-      if (!id.split('?')[0].endsWith('/wasm/pkg-viewer/wasm_viewer.js')) return null
+      if (!id.split('?')[0].endsWith(`/wasm/${pkg}/wasm_viewer.js`)) return null
       if (!GLUE_DEFAULT.test(code)) {
         this.error('the viewer glue no longer has the default wasm address this build removes')
       }

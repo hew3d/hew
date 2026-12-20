@@ -24,6 +24,11 @@ use slotmap::{Key, KeyData};
 use tessellate::RenderMesh;
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "skp")]
+mod skp;
+#[cfg(feature = "skp")]
+pub use skp::{skp_import_reason, skp_ingest_reason};
+
 // ------------------------------------------------------------------ errors
 
 /// Boundary error: `"CODE: message"`, the form `wasm-api` uses.
@@ -481,11 +486,32 @@ pub struct Scene {
     inference: InferenceScene,
     /// The instances [`Scene::set_hidden`] last hid.
     hidden_instances: BTreeSet<InstanceId>,
+    /// A `.skp` import under way ([`Scene::load_skp_begin`]); the document
+    /// above stays readable until it finishes.
+    #[cfg(feature = "skp")]
+    pending_skp: Option<skp::PendingSkpLoad>,
 }
 
 impl Default for Scene {
     fn default() -> Scene {
         Scene::new()
+    }
+}
+
+impl Scene {
+    /// Makes `doc` the scene's document: its axes frame, its pick scene and
+    /// no hidden set (what [`Scene::load`] and a finished stepped `.skp`
+    /// load both leave behind).
+    fn install_document(&mut self, doc: Document) {
+        let mut inference = InferenceScene::new();
+        inference.set_axes_frame(doc.axes());
+        let (no_objects, no_instances) =
+            (BTreeSet::<ObjectId>::new(), BTreeSet::<InstanceId>::new());
+        inference.register_solids(&doc, &no_objects, &no_instances);
+        inference.register_sketches(&doc);
+        self.doc = doc;
+        self.inference = inference;
+        self.hidden_instances.clear();
     }
 }
 
@@ -498,6 +524,8 @@ impl Scene {
             doc: Document::new(),
             inference: InferenceScene::new(),
             hidden_instances: BTreeSet::new(),
+            #[cfg(feature = "skp")]
+            pending_skp: None,
         }
     }
 
@@ -507,16 +535,14 @@ impl Scene {
     /// # Errors
     /// `"CODE: message"`, where CODE is the [`LoadError`] variant name.
     pub fn load(&mut self, bytes: &[u8]) -> Result<(), ApiError> {
+        // A load of any kind replaces a stepped import, so it is dropped
+        // first: a refused file must not leave one to finish later.
+        #[cfg(feature = "skp")]
+        {
+            self.pending_skp = None;
+        }
         let doc = Document::load(bytes).map_err(|e: LoadError| api_err(&e, &e))?;
-        let mut inference = InferenceScene::new();
-        inference.set_axes_frame(doc.axes());
-        let (no_objects, no_instances) =
-            (BTreeSet::<ObjectId>::new(), BTreeSet::<InstanceId>::new());
-        inference.register_solids(&doc, &no_objects, &no_instances);
-        inference.register_sketches(&doc);
-        self.doc = doc;
-        self.inference = inference;
-        self.hidden_instances.clear();
+        self.install_document(doc);
         Ok(())
     }
 

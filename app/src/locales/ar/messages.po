@@ -451,6 +451,10 @@ msgstr "{fill} ({flat} مسطحة)"
 msgid "{fps} fps"
 msgstr "{fps} إطار/ث"
 
+#: src/shop/ReceiveConfirmSheet.tsx
+msgid "{from} wants to open {name}."
+msgstr "يريد {from} فتح {name}."
+
 #: src/health/healthCopy.ts
 msgid "{gaps, plural, one {# gap couldn't be filled; see the list.} other {# gaps couldn't be filled; see the list.}}"
 msgstr "{gaps, plural, zero {تعذّر سدّ # فجوات؛ راجع القائمة.} one {تعذّر سدّ # فجوة؛ راجع القائمة.} two {تعذّر سدّ فجوتين؛ راجع القائمة.} few {تعذّر سدّ # فجوات؛ راجع القائمة.} many {تعذّر سدّ # فجوةً؛ راجع القائمة.} other {تعذّر سدّ # فجوة؛ راجع القائمة.}}"
@@ -494,6 +498,10 @@ msgstr "{host} يحدّ من الطلبات حاليًا. حاول مرة أخر
 #: src/library/sourceMessages.ts
 msgid "{host} keeps sending Hew somewhere else. Check the address and try again."
 msgstr "{host} يواصل إعادة توجيه Hew إلى مكان آخر. تحقق من العنوان وحاول مرة أخرى."
+
+#: src/App.tsx
+msgid "{host} wants to open {name} ({size}) in Hew."
+msgstr "يريد {host} فتح {name} ({size}) في Hew."
 
 #: src/library/sourceModel.ts
 msgid "{hours, plural, one {Checked # hour ago} other {Checked # hours ago}}"
@@ -7968,6 +7976,7 @@ msgstr "العتامة {percent}%"
 msgid "Opacity for {selectedName}"
 msgstr "عتامة {selectedName}"
 
+#: src/App.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
@@ -8126,6 +8135,10 @@ msgstr "فتح قائمة كل كائن ليس مجسّمًا مصمتًا."
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
 msgstr "فتح دليل المستخدم على الإنترنت في متصفحك."
+
+#: src/App.tsx
+msgid "Open this file?"
+msgstr "فتح هذا الملف؟"
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."

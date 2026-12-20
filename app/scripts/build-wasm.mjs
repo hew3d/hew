@@ -48,8 +48,12 @@
 // kernel's, a superset of the crates it depends on, so a change to any of
 // those can never leave it stale.
 //
-// `--viewer-only` builds the viewer's kernel and leaves the main one alone:
-// `pnpm build:viewer` needs nothing else.
+// The viewer's kernel is built twice: plain (into pkg-viewer) and with the
+// crate's `skp` feature (into pkg-viewer-skp), the two modules the second
+// Vite config and the first read.
+//
+// `--viewer-only` builds the viewer's two kernels and leaves the main one
+// alone: `pnpm build:viewer` needs nothing else.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -65,6 +69,9 @@ const cratesDir = join(repoRoot, "crates");
 const MODULES = [
   { label: "kernel", crateName: "wasm-api", pkg: "pkg", stem: "wasm_api", flavored: true },
   { label: "viewer kernel", crateName: "wasm-viewer", pkg: "pkg-viewer", stem: "wasm_viewer", flavored: false },
+  // The same crate with its `skp` feature (the SketchUp importer): the module
+  // of hew-viewer-skp.wasm (docs/design/skpwright-site-support.md D9, D15).
+  { label: "viewer kernel with SketchUp import", crateName: "wasm-viewer", pkg: "pkg-viewer-skp", stem: "wasm_viewer", flavored: false, features: ["skp"] },
 ];
 
 function mtime(path) {
@@ -156,7 +163,7 @@ const sourcesMtime = newestSourceMtime();
 const acceptUnoptimized = process.env.HEW_UNOPTIMIZED_WASM === "1";
 
 // Builds one module unless the one in place will do. Exits on failure.
-function ensureBuilt({ label, crateName, pkg, stem, flavored }) {
+function ensureBuilt({ label, crateName, pkg, stem, flavored, features = [] }) {
   const packageDir = join(appDir, "src", "wasm", pkg);
   const flavorName = flavored ? ` (${want})` : "";
   const moduleName = flavored ? `${want} module` : "module";
@@ -230,7 +237,7 @@ function ensureBuilt({ label, crateName, pkg, stem, flavored }) {
       "--out-dir",
       outDir,
       // wasm-pack passes what follows `--` to cargo.
-      ...(wantProbe ? ["--", "--features", "format-probe"] : []),
+      ...(wantProbe ? ["--", "--features", "format-probe"] : features.length > 0 ? ["--", "--features", features.join(",")] : []),
     ],
     { stdio: "inherit", cwd: repoRoot, env },
   );

@@ -45,7 +45,7 @@ preview_crates() {
 #   rust    packaging tests, cargo fmt, clippy, cargo test; the production
 #           build for the workspace, then the preview build for the crates
 #           the flag changes
-#   wasm    build the kernel's two WASM flavors and the model viewer's one
+#   wasm    build the kernel's two WASM flavors and the model viewer's two
 #           (scripts/wasm-flavors.sh), all without wasm-opt: nothing this
 #           gate tests needs the size-optimized module, and wasm-opt is most
 #           of a wasm-pack build's time. The module that ships is built by
@@ -58,7 +58,7 @@ preview_crates() {
 #           (scripts/check-production-artifacts.mjs), and the site (needs both flavors
 #           and the viewer in target/wasm-flavors; leaves app/src/wasm/pkg
 #           as the preview module, the dev default, and
-#           app/src/wasm/pkg-viewer beside it)
+#           app/src/wasm/pkg-viewer and pkg-viewer-skp beside it)
 #   tauri   Tauri host crate fmt, then clippy and tests in both builds
 #           (needs app/dist from the web lane)
 #   gate    the previous-release gate (D30): this tree's kernel against the
@@ -126,6 +126,15 @@ if lane rust; then
   echo "=== cargo test -p plugin-host --all-features (production) ==="
   cargo test -p plugin-host --all-features
 
+  # The viewer's SketchUp loader sits behind wasm-viewer's `skp` feature, which
+  # no workspace run enables, so the lines above never build it (the second
+  # viewer module, hew-viewer-skp.wasm, is built with it).
+  echo "=== cargo clippy -p wasm-viewer --features skp --all-targets -- -D warnings (production) ==="
+  cargo clippy -p wasm-viewer --features skp --all-targets -- -D warnings
+
+  echo "=== cargo test -p wasm-viewer --features skp (production) ==="
+  cargo test -p wasm-viewer --features skp
+
   PREVIEW_CRATES="$(preview_crates)"
   echo "=== HEW_PREVIEW=1 cargo clippy $PREVIEW_CRATES--all-targets -- -D warnings (preview) ==="
   # shellcheck disable=SC2086 # one -p per crate
@@ -173,6 +182,8 @@ if lane wasm; then
   scripts/wasm-flavors.sh build preview web --no-opt
   echo "=== WASM, model viewer (one build, no wasm-opt) ==="
   scripts/wasm-flavors.sh build-viewer --no-opt
+  echo "=== WASM, model viewer with SketchUp import (one build, no wasm-opt) ==="
+  scripts/wasm-flavors.sh build-viewer-skp --no-opt
   # The dev server's default is the preview build.
   scripts/wasm-flavors.sh use preview
 fi
@@ -261,6 +272,7 @@ if lane web; then
   # kernel with wasm-opt.
   echo "=== model viewer bundle (sizes not judged: unoptimized kernel) ==="
   pnpm --dir app exec vite build -c vite.viewer.config.ts
+  pnpm --dir app exec vite build -c vite.viewer-skp.config.ts
   node app/scripts/check-viewer-bundle.mjs --no-budgets
 
   # What that build, the production kernel and both shells' policies must

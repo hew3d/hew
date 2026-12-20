@@ -65,12 +65,12 @@ concurrency:
 
 jobs:
   # The kernel, built once per flavor for the test lanes, and the model
-  # viewer's kernel, which has one build. --no-opt skips wasm-opt (see the
-  # header). A flavor's two wasm-pack targets compile the same cargo
+  # viewer's kernels (plain, and with SketchUp import), which have one build
+  # each. --no-opt skips wasm-opt (see the header). A flavor's two wasm-pack targets compile the same cargo
   # artifact, so its second build is bindgen only. The packages are
   # gitignored build outputs; they travel between jobs as one artifact,
   # target/wasm-flavors/<production|preview>/<web|nodejs> and
-  # target/wasm-flavors/viewer/web.
+  # target/wasm-flavors/viewer/web and target/wasm-flavors/viewer-skp/web.
   wasm:
     runs-on: ubuntu-latest
     steps:
@@ -93,6 +93,9 @@ jobs:
 
       - name: Build model viewer kernel (web, no wasm-opt)
         run: scripts/wasm-flavors.sh build-viewer --no-opt
+
+      - name: Build model viewer kernel with SketchUp import (web, no wasm-opt)
+        run: scripts/wasm-flavors.sh build-viewer-skp --no-opt
 
       - name: Upload kernel flavors
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -172,7 +175,7 @@ jobs:
       - name: Set up JS toolchain
         uses: ./.github/actions/setup-js
       # verify.sh's web lane copies each flavor into app/src/wasm/pkg, and the
-      # viewer's module into pkg-viewer, as it needs them
+      # viewer's modules into pkg-viewer and pkg-viewer-skp, as it needs them
       # (scripts/wasm-flavors.sh use), freshening the mtimes so
       # app/scripts/build-wasm.mjs does not rebuild over them.
       - name: Download kernel flavors (WASM)
@@ -307,6 +310,7 @@ jobs:
       - name: Build the model viewer bundle
         run: |
           pnpm --dir app exec vite build -c vite.viewer.config.ts
+          pnpm --dir app exec vite build -c vite.viewer-skp.config.ts
           node app/scripts/check-viewer-bundle.mjs --no-budgets
       - name: Install Playwright browsers
         run: pnpm --dir app exec playwright install --with-deps chromium
@@ -512,6 +516,7 @@ jobs:
         run: |
           scripts/wasm-flavors.sh build production web
           scripts/wasm-flavors.sh build-viewer
+          scripts/wasm-flavors.sh build-viewer-skp
           scripts/wasm-flavors.sh use production
 
       # The shipped module must fit the service worker's precache ceiling
@@ -538,12 +543,19 @@ jobs:
           path: app/src/wasm/pkg-viewer
           if-no-files-found: error
 
+      - name: Upload optimized model viewer kernel with SketchUp import
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-viewer-skp-release
+          path: app/src/wasm/pkg-viewer-skp
+          if-no-files-found: error
+
       # The model viewer's size budgets, judged on the optimized module, the
       # one a release zips: the gate's own bundle build uses the unoptimized
       # kernel, whose size means nothing. `build:viewer` ends in
       # app/scripts/check-viewer-bundle.mjs, which holds the file list and
       # the budgets; a budget is raised only by the maintainer. It uses the
-      # viewer kernel `use production` just put in place, whose mtimes are
+      # viewer kernels `use production` just put in place, whose mtimes are
       # fresh, so nothing is compiled again here.
       - name: Set up JS toolchain
         uses: ./.github/actions/setup-js
@@ -721,8 +733,13 @@ jobs:
         with:
           name: wasm-viewer-release
           path: app/src/wasm/pkg-viewer
+      - name: Download optimized model viewer kernel with SketchUp import (WASM)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-viewer-skp-release
+          path: app/src/wasm/pkg-viewer-skp
       - name: Freshen kernel package mtimes
-        run: find app/src/wasm/pkg app/src/wasm/pkg-viewer -type f -exec touch {} +
+        run: find app/src/wasm/pkg app/src/wasm/pkg-viewer app/src/wasm/pkg-viewer-skp -type f -exec touch {} +
 
       # beta.hew3d.com is a production build: the production module, and no
       # preview flag in the environment of the app build below.

@@ -7,6 +7,11 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The viewer kernel built with the SketchUp importer (docs/design/
+# skpwright-site-support.md D1). The default build is unchanged.
+skp = ["dep:skp-import"]
+
 [dependencies]
 # The read-side boundary for the model viewer (docs/design/model-viewer.md
 # D1, D4 to D7). Same posture as wasm-api: the shared logic lives below this
@@ -19,6 +24,7 @@ tessellate.workspace = true
 slotmap.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true
+skp-import = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The oracle the parity specs compare against (docs/design/model-viewer.md

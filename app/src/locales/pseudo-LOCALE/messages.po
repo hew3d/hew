@@ -472,6 +472,10 @@ msgstr ""
 msgid "{fps} fps"
 msgstr ""
 
+#: src/shop/ReceiveConfirmSheet.tsx
+msgid "{from} wants to open {name}."
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "{gaps, plural, one {# gap couldn't be filled; see the list.} other {# gaps couldn't be filled; see the list.}}"
 msgstr ""
@@ -514,6 +518,10 @@ msgstr ""
 
 #: src/library/sourceMessages.ts
 msgid "{host} keeps sending Hew somewhere else. Check the address and try again."
+msgstr ""
+
+#: src/App.tsx
+msgid "{host} wants to open {name} ({size}) in Hew."
 msgstr ""
 
 #: src/library/sourceModel.ts
@@ -8047,6 +8055,7 @@ msgstr ""
 msgid "Opacity for {selectedName}"
 msgstr ""
 
+#: src/App.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
@@ -8204,6 +8213,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
+msgstr ""
+
+#: src/App.tsx
+msgid "Open this file?"
 msgstr ""
 
 #: src/panels/library/LibraryDetailPane.tsx

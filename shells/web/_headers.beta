@@ -3,6 +3,8 @@
 # job ONLY, in place of _headers, so the beta is served from its own file.
 # The X-Robots-Tag line keeps the unlinked beta out of search results. Keep
 # the other lines in step with _headers.
+# Site handoff (app/src/io/siteHandoff.ts) needs window.opener. A
+# Cross-Origin-Opener-Policy header here breaks it.
 /*
   Content-Security-Policy: frame-ancestors 'none'
   X-Content-Type-Options: nosniff

@@ -18,7 +18,10 @@ import { lengthFormatForLocale } from '../units/localeUnit'
 import { CANVAS_CLEAR_COLOR } from '../viewport/sceneLook'
 import { EMBED_STRINGS, resolveEmbedLanguage, viewerStringsFrom, type EmbedLanguage } from './embedStrings'
 import { loadViewerKernel } from './loadViewerKernel'
-import { ModelViewer, type ViewerLength } from './ModelViewer'
+import type { ViewerErrorKind } from './inspect'
+import { ModelViewer, type ViewerLength, type ViewerLoadResult } from './ModelViewer'
+import type { ViewerState } from './chrome'
+import { skpKernelSource } from './skpKernelSource'
 
 // The bundle's module sits beside the script. The name is not written inside
 // `new URL(...)`: the bundler would take a literal there for a source file to
@@ -103,6 +106,37 @@ function isLengthFormat(value: string | null): value is LengthFormat {
   return value !== null && Object.prototype.hasOwnProperty.call(LENGTH_SYSTEM_OF, value)
 }
 
+/** What `load()` takes (design D26). */
+type HewViewerSource = Blob | ArrayBuffer | ArrayBufferView
+
+/** The element's state: `idle` until it holds a viewer, then the viewer's. */
+type ElementState = 'idle' | 'loading' | 'ready' | 'empty' | 'error'
+
+interface StateDetail {
+  state: ElementState
+  error?: ViewerErrorKind
+  format?: 'hew' | 'skp'
+  sketchupVersion?: string
+}
+
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- an event name
+const STATE_EVENT = 'hew-viewer-state'
+
+function isBlob(value: unknown): value is Blob {
+  return typeof Blob !== 'undefined' && value instanceof Blob
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  return Object.prototype.toString.call(value) === '[object ArrayBuffer]'
+}
+
+/** The bytes of a caller's buffer or view, without a copy. */
+function bytesOfSource(source: ArrayBuffer | ArrayBufferView): Uint8Array {
+  return ArrayBuffer.isView(source)
+    ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength)
+    : new Uint8Array(source)
+}
+
 interface Idle {
   root: HTMLDivElement
   poster: HTMLImageElement
@@ -120,6 +154,13 @@ class HewViewerElement extends HTMLElement {
   /** The fetch in flight. */
   private request: AbortController | null = null
   private darkQuery: MediaQueryList | null = null
+  /** Raised by every `load()`; a call that finds it changed is superseded. */
+  private loadToken = 0
+  /** What the last `load()` was given, kept while the state is `error` so
+   *  "Try again" can run it again (design D26). */
+  private keptSource: HewViewerSource | null = null
+  /** The pair last announced by the `hew-viewer-state` event. */
+  private announced: { state: ElementState; error?: ViewerErrorKind } = { state: 'idle' }
 
   constructor() {
     super()
@@ -128,6 +169,96 @@ class HewViewerElement extends HTMLElement {
     this.frame = document.createElement('div')
     this.frame.className = 'hewe-frame'
     this.shadow.appendChild(this.frame)
+  }
+
+  /** `idle` while the placeholder shows, else the viewer's state. */
+  get state(): ElementState {
+    return this.viewer === null ? 'idle' : this.viewer.state.kind
+  }
+
+  /**
+   * Shows a model the page already holds, in place of any `src` (design
+   * D26). Rejects with a `TypeError` for an argument that is none of the
+   * three types, and otherwise never rejects: what happened is the result.
+   */
+  async load(source: HewViewerSource): Promise<ViewerLoadResult> {
+    if (!isBlob(source) && !isArrayBuffer(source) && !ArrayBuffer.isView(source)) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- a developer's error
+      throw new TypeError('load() takes a Blob, an ArrayBuffer or an ArrayBufferView')
+    }
+    const token = ++this.loadToken
+    this.request?.abort()
+    this.request = null
+    if (!this.isConnected) return { state: 'superseded' }
+    this.activate(false, false)
+    const viewer = this.viewer
+    if (viewer === null) return { state: 'superseded' }
+    this.keptSource = source
+    return this.runSource(viewer, source, token)
+  }
+
+  /** Reads `source` and hands it to `viewer`. A newer `load()`, a reset or a
+   *  removal makes this one `superseded`. */
+  private async runSource(viewer: ModelViewer, source: HewViewerSource, token: number): Promise<ViewerLoadResult> {
+    const stale = (): boolean => token !== this.loadToken || this.viewer !== viewer
+    try {
+      viewer.setLoading()
+      let bytes: Uint8Array
+      if (isBlob(source)) {
+        try {
+          bytes = new Uint8Array(await source.arrayBuffer())
+        } catch (error) {
+          if (stale()) return { state: 'superseded' }
+          console.warn('[hew viewer] the file was not read', error)
+          viewer.showError('fetch')
+          return { state: 'error', error: 'fetch' }
+        }
+      } else {
+        bytes = bytesOfSource(source)
+      }
+      if (stale()) return { state: 'superseded' }
+      const result = await viewer.load(bytes)
+      return stale() ? { state: 'superseded' } : result
+    } catch (error) {
+      console.warn('[hew viewer] the model was not shown', error)
+      if (stale()) return { state: 'superseded' }
+      // The element must end where the result says: error, with Try again.
+      viewer.showError('damaged')
+      return { state: 'error', error: 'damaged' }
+    }
+  }
+
+  /** "Try again": the kept source after a `load()`, the `src` fetch
+   *  otherwise. */
+  private retry(viewer: ModelViewer): void {
+    if (this.viewer !== viewer) return
+    const source = this.keptSource
+    if (source === null) {
+      void this.fetchAndLoad(viewer)
+      return
+    }
+    this.request?.abort()
+    this.request = null
+    void this.runSource(viewer, source, ++this.loadToken)
+  }
+
+  private onViewerState(viewer: ModelViewer | undefined, state: ViewerState): void {
+    if (viewer === undefined || this.viewer !== viewer) return
+    if (state.kind === 'ready' || state.kind === 'empty') this.keptSource = null
+    this.announce(state.kind, state.kind === 'error' ? state.error : undefined, viewer)
+  }
+
+  /** Fires `hew-viewer-state` when the pair of state and error changed. */
+  private announce(state: ElementState, error: ViewerErrorKind | undefined, viewer: ModelViewer | null): void {
+    if (this.announced.state === state && this.announced.error === error) return
+    this.announced = { state, ...(error !== undefined ? { error } : {}) }
+    const detail: StateDetail = { state }
+    if (error !== undefined) detail.error = error
+    if (viewer !== null && (state === 'ready' || state === 'empty')) {
+      if (viewer.format !== undefined) detail.format = viewer.format
+      if (viewer.sketchupVersion !== undefined) detail.sketchupVersion = viewer.sketchupVersion
+    }
+    this.dispatchEvent(new CustomEvent(STATE_EVENT, { bubbles: true, composed: true, detail }))
   }
 
   connectedCallback(): void {
@@ -258,11 +389,12 @@ class HewViewerElement extends HTMLElement {
   /** Puts the viewer in the placeholder's place and loads the model.
    *  `takeFocus`: the visitor asked, so the wheel and their finger are the
    *  viewer's. */
-  private activate(takeFocus: boolean): void {
+  private activate(takeFocus: boolean, fetchSrc = true): void {
     if (this.viewer !== null || !this.isConnected) return
     this.removeIdle()
     const { locale, tag } = this.language()
     this.frame.lang = tag
+    let created: ModelViewer | undefined
     const viewer = new ModelViewer({
       container: this.frame,
       strings: viewerStringsFrom(EMBED_STRINGS[locale]),
@@ -271,12 +403,15 @@ class HewViewerElement extends HTMLElement {
       view: this.getAttribute('view') === 'saved' ? 'saved' : 'fit',
       hewLink: true,
       yieldsToPage: true,
-      onRetry: () => void this.fetchAndLoad(viewer),
+      onRetry: () => this.retry(viewer),
+      onStateChange: (state) => this.onViewerState(created, state),
+      skpKernel: skpKernelSource,
       wasmUrl: new URL(WASM_FILE, import.meta.url),
     })
+    created = viewer
     this.viewer = viewer
     if (takeFocus) viewer.focus()
-    void this.fetchAndLoad(viewer)
+    if (fetchSrc) void this.fetchAndLoad(viewer)
   }
 
   private async fetchAndLoad(viewer: ModelViewer): Promise<void> {
@@ -310,6 +445,8 @@ class HewViewerElement extends HTMLElement {
     this.darkQuery = null
     this.dropViewer()
     this.removeIdle()
+    // Removal from the page fires nothing (design D26).
+    this.announced = { state: 'idle' }
   }
 
   private dropViewer(): void {
@@ -317,6 +454,7 @@ class HewViewerElement extends HTMLElement {
     this.request = null
     const viewer = this.viewer
     this.viewer = null
+    this.keptSource = null
     viewer?.dispose()
   }
 
@@ -325,6 +463,7 @@ class HewViewerElement extends HTMLElement {
     if (this.viewer === null) return
     const hadFocus = this.shadow.activeElement !== null
     this.dropViewer()
+    this.announce('idle', undefined, null)
     this.showIdle()
     if (this.hasAttribute('autoload')) this.activate(hadFocus)
     else if (hadFocus) this.idle?.start.focus({ preventScroll: true })

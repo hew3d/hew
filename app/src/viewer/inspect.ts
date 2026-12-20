@@ -15,7 +15,20 @@ export interface PartCard {
   size: [number, number, number] | null
 }
 
-export type ViewerErrorKind = 'fetch' | 'not-hew' | 'newer' | 'damaged' | 'too-large' | 'webgl'
+export type ViewerErrorKind = 'fetch' | 'not-hew' | 'newer' | 'damaged' | 'too-large' | 'webgl' | 'skp-unsupported'
+
+/** What a file's first four bytes say it is (design D17). */
+export type FileFormat = 'hew' | 'skp' | 'unknown'
+
+/** `50 4B 03 04` is a `.hew` (a zip), `FF FE FF 0E` a SketchUp file; the name
+ *  is not trusted. Reads the view, not the buffer under it. */
+export function sniffFormat(bytes: Uint8Array): FileFormat {
+  if (bytes.length < 4) return 'unknown'
+  const [a, b, c, d] = bytes
+  if (a === 0x50 && b === 0x4b && c === 0x03 && d === 0x04) return 'hew'
+  if (a === 0xff && b === 0xfe && c === 0xff && d === 0x0e) return 'skp'
+  return 'unknown'
+}
 
 type FallbackName = (kind: EntityKind, index: number | null) => string
 

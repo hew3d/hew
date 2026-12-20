@@ -54,8 +54,10 @@ flavor for the command (`app/scripts/build-wasm.mjs`). The dev server is a
 preview build unless `HEW_PREVIEW=0` is set, so it gets the preview kernel;
 see [Preview features](#preview-features). The first build compiles the
 kernel crates and takes several minutes. The same two commands build the
-model viewer's read-only kernel (`crates/wasm-viewer`) into
-`app/src/wasm/pkg-viewer`; it has one build, with no preview flavor.
+model viewer's read-only kernel (`crates/wasm-viewer`) twice: the plain
+module into `app/src/wasm/pkg-viewer`, and the module with the SketchUp
+importer (the crate's `skp` feature) into `app/src/wasm/pkg-viewer-skp`.
+Neither has a preview flavor.
 `cargo build --workspace` builds every crate natively and is not needed to
 run the app.
 
@@ -85,7 +87,7 @@ If a check fails, find out why before running it again. Rerun the one
 failing test once to tell a flake from a defect, and report a flake by
 name. Do not rerun the whole check hoping for green.
 
-With no lane, `scripts/verify.sh` covers Rust formatting and Clippy (with warnings denied), the whole Rust test suite, a WASM build of the kernel (without `wasm-opt`; CI builds the size-optimized module that ships), the app's type-check/test/build steps, and the Tauri host crate's fmt/clippy. It also builds the model viewer's bundle for other websites and checks which files it holds, without judging their sizes: the kernel in that build is unoptimized. CI's `wasm-release` job and the release workflow run `pnpm --dir app build:viewer` on the optimized module, and that command fails when `hew-viewer.wasm` passes 900 KB gzipped or `hew-viewer.js` passes 450 KB. It is deliberately dependency-light and fast, so it does **not** run the browser- and runner-heavy CI lanes — the replay gate and the Playwright E2E suite. A green `verify.sh` is therefore necessary but not sufficient for a green CI run.
+With no lane, `scripts/verify.sh` covers Rust formatting and Clippy (with warnings denied), the whole Rust test suite, a WASM build of the kernel (without `wasm-opt`; CI builds the size-optimized module that ships), the app's type-check/test/build steps, and the Tauri host crate's fmt/clippy. It also builds the model viewer's bundle for other websites and checks which files it holds, without judging their sizes: the kernel in that build is unoptimized. CI's `wasm-release` job and the release workflow run `pnpm --dir app build:viewer` on the optimized module, and that command fails when `hew-viewer.wasm` passes 900 KB gzipped, `hew-viewer.js` passes 450 KB, `hew-viewer-skp.wasm` passes 1700 KB or `hew-viewer-skp.js` passes 60 KB. A workspace run uses default features, so the Rust lane also runs Clippy and the tests of `-p wasm-viewer --features skp`; nothing else compiles the viewer's SketchUp loader. It is deliberately dependency-light and fast, so it does **not** run the browser- and runner-heavy CI lanes — the replay gate and the Playwright E2E suite. A green `verify.sh` is therefore necessary but not sufficient for a green CI run.
 
 `scripts/verify.sh --changed` (or `scripts/verify-changed.sh [base]`) compares the working tree with the merge base on `main` (or the branch you name) and runs the checks for what differs: Clippy and tests for the changed crates and the crates that depend on them, the app's type-check, lint and the unit tests related to the changed files, a handful of smoke specs plus any spec you edited (the visual goldens aside), and so on. An edit to one small crate or one app file takes a minute or two; a kernel edit still rebuilds and tests every crate downstream of it. It skips whatever the change does not touch; the pipeline runs the rest. The header of `scripts/verify-changed.sh` lists what each kind of change runs and what is left to the gate.
 
@@ -149,7 +151,8 @@ crates/wasm-viewer/   the model viewer's wasm-bindgen surface: a second,
                       read-only build of the kernel that loads a .hew
                       file, tessellates, picks and reports part sizes,
                       for the Library's View in 3D and the <hew-viewer>
-                      bundle
+                      bundle; its `skp` feature builds the module that
+                      also loads SketchUp files (hew-viewer-skp.wasm)
 crates/hew-relay/     self-hostable "Open on Phone" relay binary (axum;
                       speaks workers/share-relay's contract)
 crates/library/       the Hew Library's on-disk layout (folder resolution,
@@ -614,7 +617,12 @@ and its public surface changes only with the discussion rule 8 requires.
 `wasm-viewer` is the model viewer's: a read-only `Scene` with the load,
 render, pick, structure and part-size methods the viewer calls, under the
 same names and shapes as `wasm-api`, plus `member_part_frame_json`. It has
-no recording, replay, sessions, undo, importers or exporters. A method
+no recording, replay, sessions, undo or exporters. Its `skp` feature, off
+by default, adds `skp-import` and a stepped SketchUp load
+(`load_skp_begin`, `load_skp_step`, `load_skp_cancel` in `src/skp.rs`);
+the module built with it ships in the `<hew-viewer>` bundle as
+`hew-viewer-skp.wasm`. Run its tests with `cargo test -p wasm-viewer
+--features skp`. A method
 body there converts types and nothing else; logic both crates need lives
 in `kernel`, `inference` or `tessellate`, and a parity test in
 `crates/wasm-viewer/tests/` compares the two `Scene`s over the fixture
@@ -758,9 +766,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 HEW_PREVIEW=1 cargo clippy / cargo test   (the crates the flag changes)
 scripts/wasm-flavors.sh build production web --no-opt; ... build preview web --no-opt
+cargo clippy / cargo test -p wasm-viewer --features skp
 scripts/wasm-flavors.sh build-viewer --no-opt
+scripts/wasm-flavors.sh build-viewer-skp --no-opt
 pnpm --dir app typecheck && pnpm --dir app test (both builds) && pnpm --dir app build
-vite build -c vite.viewer.config.ts && node app/scripts/check-viewer-bundle.mjs --no-budgets
+vite build -c vite.viewer.config.ts && vite build -c vite.viewer-skp.config.ts
+node app/scripts/check-viewer-bundle.mjs --no-budgets
 pnpm --dir site check && pnpm --dir site build
 ```
 
@@ -1021,7 +1032,8 @@ browser smoke set narrows which specs run, never which builds). By hand:
 ```
 cargo test -p api                       # production
 HEW_PREVIEW=1 cargo test -p api         # preview
-scripts/wasm-flavors.sh build-viewer --no-opt   # one build; `use` needs it
+scripts/wasm-flavors.sh build-viewer --no-opt       # `use` needs both viewer builds
+scripts/wasm-flavors.sh build-viewer-skp --no-opt
 scripts/wasm-flavors.sh build preview web --no-opt
 scripts/wasm-flavors.sh use preview     # app/src/wasm/pkg is the preview module
 HEW_PREVIEW=1 pnpm --dir app dev

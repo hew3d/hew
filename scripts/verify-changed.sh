@@ -154,6 +154,16 @@ if has '^(crates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|clippy\.toml$|
     step "cargo test (affected crates: $(tr '\n' ' ' <<<"$AFFECTED" | sed 's/ $//'))"
     cargo test "${PKGS[@]}"
 
+    # The viewer's SketchUp loader is behind wasm-viewer's `skp` feature, which
+    # the workspace steps above leave off. It is built into the second viewer
+    # module, so it runs whenever wasm-viewer is affected.
+    if grep -qx 'wasm-viewer' <<<"$AFFECTED"; then
+      step "cargo clippy -p wasm-viewer --features skp --all-targets -- -D warnings"
+      cargo clippy -p wasm-viewer --features skp --all-targets -- -D warnings
+      step "cargo test -p wasm-viewer --features skp"
+      cargo test -p wasm-viewer --features skp
+    fi
+
     # The preview half, for the crates the flag changes (crates/api and what
     # links it). Clippy runs for every affected one: code behind
     # cfg(hew_preview) is not compiled by the production steps above, so an
@@ -266,6 +276,7 @@ if has '^app/(src/|e2e/|public/|index\.html$|package\.json$|vite\.config\.ts$|pl
   if [ "$VIEWER_SPEC" = 1 ]; then
     step "model viewer bundle (app/dist-viewer, for the viewer-embed specs)"
     pnpm --dir app exec vite build -c vite.viewer.config.ts
+    pnpm --dir app exec vite build -c vite.viewer-skp.config.ts
     node app/scripts/check-viewer-bundle.mjs --no-budgets
   fi
 

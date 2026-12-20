@@ -16,9 +16,14 @@
 #       the model viewer's kernel (crates/wasm-viewer, web target) into
 #       target/wasm-flavors/viewer/web/. It has no flavors: one build, with
 #       HEW_PREVIEW removed from the environment, that both flavors use.
+#   build-viewer-skp [--no-opt]
+#       the same crate with its `skp` feature (the SketchUp importer) into
+#       target/wasm-flavors/viewer-skp/web/: the module of hew-viewer-skp.wasm.
+#       It has its own cargo target directory, so the two viewer builds do
+#       not overwrite each other's artifacts.
 #   use <production|preview>
 #       copy the web package into app/src/wasm/pkg, and the viewer's into
-#       app/src/wasm/pkg-viewer (what Vite, Vitest and Playwright load), and
+#       app/src/wasm/pkg-viewer and app/src/wasm/pkg-viewer-skp (what Vite, Vitest and Playwright load), and
 #       freshen their mtimes so app/scripts/build-wasm.mjs does not rebuild
 #       over them. A --no-opt package gets that script's `dev-build` mark, so
 #       a later plain `pnpm --dir app build` rebuilds rather than bundle an
@@ -53,6 +58,7 @@ case "${CARGO_TARGET_DIR:-}" in
   *) PREVIEW_TARGET="$PWD/$CARGO_TARGET_DIR/preview" ;;
 esac
 PROBE_TARGET="$(dirname "$PREVIEW_TARGET")/probe"
+VIEWER_SKP_TARGET="$(dirname "$PREVIEW_TARGET")/viewer-skp"
 
 die() { echo "wasm-flavors: $*" >&2; exit 1; }
 
@@ -119,14 +125,26 @@ case "$cmd" in
     case " $* " in *" --no-opt "*) : > "$out/no-opt" ;; esac
     echo "wasm-flavors: built viewer/web"
     ;;
+  build-viewer-skp)
+    shift
+    out="$STASH/viewer-skp/web"
+    rm -rf "$out"
+    # wasm-pack passes what follows `--` to cargo.
+    env -u HEW_PREVIEW CARGO_TARGET_DIR="$VIEWER_SKP_TARGET" wasm-pack build crates/wasm-viewer --target web "$@" --out-dir "../../$out" -- --features skp
+    case " $* " in *" --no-opt "*) : > "$out/no-opt" ;; esac
+    echo "wasm-flavors: built viewer-skp/web"
+    ;;
   use)
     flavor="${2:-}"; flavor_ok "$flavor"
-    # Both checked before either slot is touched.
+    # All checked before any slot is touched.
     [ -f "$STASH/viewer/web/wasm_viewer_bg.wasm" ] || die "$STASH/viewer/web is not built; run: scripts/wasm-flavors.sh build-viewer"
+    [ -f "$STASH/viewer-skp/web/wasm_viewer_bg.wasm" ] || die "$STASH/viewer-skp/web is not built; run: scripts/wasm-flavors.sh build-viewer-skp"
     copy_into "$STASH/$flavor/web" app/src/wasm/pkg preview-build
     mark_unoptimized app/src/wasm/pkg wasm_api_bg.wasm
     copy_into "$STASH/viewer/web" app/src/wasm/pkg-viewer wasm_viewer_bg.wasm
     mark_unoptimized app/src/wasm/pkg-viewer wasm_viewer_bg.wasm
+    copy_into "$STASH/viewer-skp/web" app/src/wasm/pkg-viewer-skp wasm_viewer_bg.wasm
+    mark_unoptimized app/src/wasm/pkg-viewer-skp wasm_viewer_bg.wasm
     echo "wasm-flavors: app/src/wasm/pkg is the $flavor module"
     ;;
   use-node)
@@ -135,6 +153,6 @@ case "$cmd" in
     echo "wasm-flavors: tools/replay-runner/pkg-node is the $flavor module"
     ;;
   *)
-    die "usage: scripts/wasm-flavors.sh build <production|preview|production-probe|preview-probe> <web|nodejs> [--no-opt] | build-viewer [--no-opt] | use <flavor> | use-node <flavor>"
+    die "usage: scripts/wasm-flavors.sh build <production|preview|production-probe|preview-probe> <web|nodejs> [--no-opt] | build-viewer [--no-opt] | build-viewer-skp [--no-opt] | use <flavor> | use-node <flavor>"
     ;;
 esac

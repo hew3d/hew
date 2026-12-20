@@ -66,6 +66,7 @@ jobs:
         run: |
           wasm-pack build crates/wasm-api --target web --no-opt --out-dir ../../app/src/wasm/pkg
           wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer
+          wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer-skp -- --features skp
 
       - name: Install Playwright Chromium
         run: pnpm --dir app exec playwright install --with-deps chromium

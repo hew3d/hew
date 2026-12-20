@@ -1,12 +1,15 @@
 // The licensing text the model viewer's bundle carries, made while it is built
 // (vite.viewer.config.ts; docs/design/model-viewer.md D40): the comment at
-// the top of hew-viewer.js, and THIRD-PARTY-NOTICES.txt for the other
-// people's code in the script and in hew-viewer.wasm.
+// the top of hew-viewer.js and hew-viewer-skp.js, and THIRD-PARTY-NOTICES.txt
+// for the other people's code in the two scripts and the two wasm modules.
 //
 // The notices cover what is really in the two files: the npm packages in the
-// script's module graph, and the crates `cargo tree` links into the viewer
-// kernel for wasm32 (normal dependencies only; build scripts, dev
-// dependencies and procedural macros do not ship). License texts are read
+// first script's module graph, and the crates `cargo tree` links into the
+// viewer kernel, with its `skp` feature, for wasm32 (normal dependencies
+// only; build scripts, dev dependencies and procedural macros do not ship).
+// The `skp` feature's tree is a superset of the plain build's, so one list
+// covers both modules (docs/design/skpwright-site-support.md D14).
+// License texts are read
 // from each package's own directory. Anything with no text there, and no
 // SPDX expression whose standard text is held here, fails the build.
 
@@ -55,14 +58,17 @@ export function sourceVersion(env = process.env) {
   }
 }
 
-/** The comment at the top of hew-viewer.js. `/*!` marks it as one to keep. */
+/** The comment at the top of hew-viewer.js and of hew-viewer-skp.js. `/*!`
+ *  marks it as one to keep. */
 export function banner(source = sourceVersion()) {
   return [
     '/*!',
     ` * Hew viewer ${source.title}`,
     ` * ${COPYRIGHT}`,
     ` * License: ${LICENSE_NAME}`,
-    ' * This notice covers this script and hew-viewer.wasm, which it loads.',
+    ' * This notice covers hew-viewer.js, hew-viewer.wasm, hew-viewer-skp.js and',
+    ' * hew-viewer-skp.wasm. hew-viewer-skp.wasm includes Skpwright, under',
+    ' * GPL-3.0-only (its text is in THIRD-PARTY-NOTICES.txt).',
     ` * Source code of this exact version: ${SOURCE_URL}/tree/${source.ref}`,
     ...(source.modified ? [' * Built with local changes that are not in that commit.'] : []),
     ` * See LICENSE, LICENSE-EXCEPTION and ${NOTICES_FILE} beside this file.`,
@@ -82,7 +88,7 @@ function licenseTexts(dir) {
 /** The crates linked into the viewer's wasm module, Hew's own left out. */
 export function viewerCrates() {
   const tree = run('cargo', [
-    'tree', '--locked', '-p', CRATE, '--target', 'wasm32-unknown-unknown',
+    'tree', '--locked', '-p', CRATE, '--features', 'skp', '--target', 'wasm32-unknown-unknown',
     '-e', 'normal,no-proc-macro', '--prefix', 'none', '-f', '{p}',
   ])
   const metadata = JSON.parse(run('cargo', ['metadata', '--locked', '--format-version', '1']))
@@ -265,7 +271,8 @@ export function formatNotices(components) {
     text: [
       'Third-party notices for the Hew viewer',
       '',
-      'hew-viewer.js and hew-viewer.wasm contain the work of others, listed',
+      'hew-viewer.js, hew-viewer.wasm, hew-viewer-skp.js and hew-viewer-skp.wasm',
+      'contain the work of others, listed',
       'below with its licenses. Where a work offers a choice of licenses, any',
       'one of them may be used. Hew itself is covered by LICENSE and',
       'LICENSE-EXCEPTION.',

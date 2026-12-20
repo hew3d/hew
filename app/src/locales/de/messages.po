@@ -453,6 +453,10 @@ msgstr "{fill} ({flat} eben)"
 msgid "{fps} fps"
 msgstr "{fps} fps"
 
+#: src/shop/ReceiveConfirmSheet.tsx
+msgid "{from} wants to open {name}."
+msgstr "{from} möchte {name} öffnen."
+
 #: src/health/healthCopy.ts
 msgid "{gaps, plural, one {# gap couldn't be filled; see the list.} other {# gaps couldn't be filled; see the list.}}"
 msgstr "{gaps, plural, one {# Lücke konnte nicht gefüllt werden; siehe Liste.} other {# Lücken konnten nicht gefüllt werden; siehe Liste.}}"
@@ -496,6 +500,10 @@ msgstr ""
 #: src/library/sourceMessages.ts
 msgid "{host} keeps sending Hew somewhere else. Check the address and try again."
 msgstr ""
+
+#: src/App.tsx
+msgid "{host} wants to open {name} ({size}) in Hew."
+msgstr "{host} möchte {name} ({size}) in Hew öffnen."
 
 #: src/library/sourceModel.ts
 msgid "{hours, plural, one {Checked # hour ago} other {Checked # hours ago}}"
@@ -7949,6 +7957,7 @@ msgstr "Deckkraft {percent} %"
 msgid "Opacity for {selectedName}"
 msgstr "Deckkraft für {selectedName}"
 
+#: src/App.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
@@ -8103,6 +8112,10 @@ msgstr "Die Liste aller nicht geschlossenen Objekte öffnen."
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
 msgstr "Das Online-Benutzerhandbuch im Browser öffnen."
+
+#: src/App.tsx
+msgid "Open this file?"
+msgstr "Diese Datei öffnen?"
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."

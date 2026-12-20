@@ -224,6 +224,24 @@ const tauriCore = vi.hoisted(() => ({
   invoke: vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => undefined),
 }))
 
+// The site handoff: the protocol itself is covered by io/siteHandoff.test.ts.
+// Here the module is a switch (is a handoff tab) and a spy (the file it hands
+// over), so App's wiring is what is under test.
+const handoff = vi.hoisted(() => ({
+  requested: false,
+  strip: vi.fn(),
+  receive: vi.fn(async (): Promise<unknown> => null),
+}))
+vi.mock('./io/siteHandoff', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./io/siteHandoff')>()
+  return {
+    ...actual,
+    siteHandoffRequested: () => handoff.requested,
+    stripSiteHandoffParam: () => handoff.strip(),
+    receiveSiteHandoffFile: () => handoff.receive(),
+  }
+})
+
 // The live bridge is a no-op outside Tauri; the spy keeps the operation
 // runner App hands it, so a test can drive a live `revert` the way the shell does.
 const liveBridge = vi.hoisted(() => ({
@@ -351,6 +369,8 @@ const recoveryState = vi.hoisted(() => ({
   claim: vi.fn(async (_slot: string): Promise<unknown> => null),
   adopt: vi.fn(async (_slot: string) => {}),
   made: 0,
+  // When set, list() resolves only after this promise does (a slow store).
+  listGate: null as Promise<void> | null,
 }))
 vi.mock('./io/recoveryStore', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./io/recoveryStore')>()
@@ -359,7 +379,10 @@ vi.mock('./io/recoveryStore', async (importOriginal) => {
     makeRecoveryStore: () => ({
       made: ++recoveryState.made,
       write: recoveryState.write,
-      list: async () => recoveryState.listings,
+      list: async () => {
+        if (recoveryState.listGate !== null) await recoveryState.listGate
+        return recoveryState.listings
+      },
       claim: recoveryState.claim,
       adopt: recoveryState.adopt,
       clear: recoveryState.clear,
@@ -4863,6 +4886,260 @@ describe('App — View > Reset Axes command (tool-parity §4, finding 1)', () =>
     fireEvent.click(menubar().getByRole('button', { name: /^view$/i }))
     fireEvent.mouseDown(menubar().getByText('Reset Drawing Axes'))
     expect(resetAxes).toHaveBeenCalledOnce()
+  })
+})
+
+describe('App — site handoff (?handoff=1)', () => {
+  const skpReport = {
+    container: 'skp2023',
+    objects_created: 0,
+    lines_added: 0,
+    watertight: 0,
+    leaky: 0,
+    health: { objects: 0, solids: 0, flat_sheets: 0, bent_sheets: 0, cappable: 0, holes: 0, mixed: 0, non_manifold: 0, seam_families: 0 },
+    skipped: [],
+    textures_missing: [],
+    warnings: [],
+  }
+  const scene = mockScene as unknown as Record<string, unknown>
+  const offer = (name: string, size = 2048) => {
+    const reply = vi.fn()
+    handoff.receive.mockResolvedValueOnce({ host: 'site.example:8443', name, bytes: new Uint8Array(size), reply })
+    return reply
+  }
+  const asHandoffTab = () => {
+    handoff.requested = true
+    window.history.replaceState(null, '', '/?handoff=1&keep=1')
+  }
+  const dialog = () => screen.findByRole('dialog', { name: /open this file\?/i })
+
+  beforeEach(() => {
+    handoff.requested = false
+    handoff.strip.mockReset()
+    handoff.receive.mockReset().mockResolvedValue(null)
+    scene.open_skp_begin = vi.fn(() => ({ phase: 'done', done: 0, total: 0, report: skpReport }))
+    scene.open_skp_step = vi.fn(() => ({ phase: 'done', done: 0, total: 0, report: skpReport }))
+  })
+  afterEach(() => {
+    handoff.requested = false
+    window.history.replaceState(null, '', '/')
+    delete scene.open_skp_begin
+    delete scene.open_skp_step
+    mockScene.load = vi.fn()
+  })
+
+  it('a handoff tab skips the recovery offer and the welcome screen', async () => {
+    asHandoffTab()
+    // The site has sent nothing yet: the wait is still open.
+    handoff.receive.mockReturnValue(new Promise(() => {}))
+    setShowWelcome(true)
+    recoveryState.listings = [{ slot: 'web', meta: { version: 1, savedAt: Date.now(), name: 'Crashed Doc', path: null } }]
+    await renderAndLoad()
+    await waitFor(() => expect(handoff.receive).toHaveBeenCalledTimes(1))
+    // Give the recovery check time to have run (it awaits the store).
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(screen.queryByRole('dialog', { name: /recover unsaved document/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /welcome to hew/i })).not.toBeInTheDocument()
+  })
+
+  it('listens before it strips the parameter (the listener needs it), and strips once', async () => {
+    asHandoffTab()
+    await renderAndLoad()
+    await waitFor(() => expect(handoff.strip).toHaveBeenCalledTimes(1))
+    expect(handoff.receive).toHaveBeenCalledTimes(1)
+    expect(handoff.receive.mock.invocationCallOrder[0]).toBeLessThan(handoff.strip.mock.invocationCallOrder[0])
+  })
+
+  it('with the parameter but no usable handoff, it strips it and boots normally (welcome shows)', async () => {
+    window.history.replaceState(null, '', '/?handoff=1')
+    setShowWelcome(true)
+    await renderAndLoad()
+    await screen.findByRole('dialog', { name: /welcome to hew/i })
+    expect(handoff.strip).toHaveBeenCalledTimes(1)
+    expect(handoff.receive).not.toHaveBeenCalled()
+  })
+
+  it('without the parameter it touches nothing', async () => {
+    await renderAndLoad()
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(handoff.strip).not.toHaveBeenCalled()
+    expect(handoff.receive).not.toHaveBeenCalled()
+  })
+
+  it('a timed-out wait leaves an empty editor and no dialog', async () => {
+    asHandoffTab()
+    await renderAndLoad()
+    await waitFor(() => expect(handoff.receive).toHaveBeenCalled())
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(screen.queryByRole('dialog', { name: /open this file\?/i })).not.toBeInTheDocument()
+  })
+
+  it('asks "Open this file?" naming the sender, the file and its size, with Open focused', async () => {
+    asHandoffTab()
+    offer('house.skp', 2048)
+    await renderAndLoad()
+    const d = await dialog()
+    expect(within(d).getByText('site.example:8443 wants to open house.skp (2.0 KB) in Hew.')).toBeInTheDocument()
+    const open = within(d).getByRole('button', { name: 'Open' })
+    expect(open).toHaveFocus()
+    expect(within(d).getByRole('button', { name: /^cancel$/i })).toBeInTheDocument()
+  })
+
+  it('shows at most 120 characters of the name, as text', async () => {
+    asHandoffTab()
+    const long = `<b>${'a'.repeat(200)}</b>.skp`
+    offer(long)
+    await renderAndLoad()
+    const d = await dialog()
+    expect(d.querySelector('b')).toBeNull()
+    expect(d.textContent).toContain(`${long.slice(0, 120)}…`)
+    expect(d.textContent).not.toContain(long.slice(0, 121))
+  })
+
+  it('Cancel replies declined and closes the dialog; nothing opens', async () => {
+    asHandoffTab()
+    const reply = offer('house.skp')
+    await renderAndLoad()
+    const d = await dialog()
+    fireEvent.click(within(d).getByRole('button', { name: /^cancel$/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /open this file\?/i })).not.toBeInTheDocument())
+    expect(reply).toHaveBeenCalledTimes(1)
+    expect(reply).toHaveBeenCalledWith('declined')
+    expect(scene.open_skp_begin).not.toHaveBeenCalled()
+  })
+
+  it('Escape replies declined', async () => {
+    asHandoffTab()
+    const reply = offer('house.skp')
+    await renderAndLoad()
+    await dialog()
+    fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('declined'))
+    expect(screen.queryByRole('dialog', { name: /open this file\?/i })).not.toBeInTheDocument()
+  })
+
+  it('a kind a drop would import (.stl) toasts the existing refusal, replies unsupported, shows no dialog', async () => {
+    asHandoffTab()
+    const reply = offer('part.stl')
+    await renderAndLoad()
+    expect(await screen.findByText('Hew cannot open this kind of file.')).toBeInTheDocument()
+    expect(reply).toHaveBeenCalledWith('unsupported')
+    expect(screen.queryByRole('dialog', { name: /open this file\?/i })).not.toBeInTheDocument()
+  })
+
+  // Diagnosis DG1 (playtest line 22): the welcome/recovery effect reads
+  // siteHandoffBootingRef AFTER awaiting recoveryStore.list(); a handoff that
+  // ends before that await resolves has already cleared the ref.
+  describe('a handoff that ends before the slow recovery lookup resolves', () => {
+    let release: () => void
+    beforeEach(() => {
+      recoveryState.listGate = new Promise<void>((r) => { release = r })
+    })
+    afterEach(() => {
+      release()
+      recoveryState.listGate = null
+    })
+
+    it('an unsupported kind (.stl) never opens the welcome screen', async () => {
+      asHandoffTab()
+      setShowWelcome(true)
+      const reply = offer('model.stl')
+      await renderAndLoad()
+      await waitFor(() => expect(reply).toHaveBeenCalledWith('unsupported'))
+      release()
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+      expect(screen.queryByRole('dialog', { name: /welcome to hew/i })).not.toBeInTheDocument()
+    })
+
+    it('an unsupported kind never opens the recovery offer', async () => {
+      asHandoffTab()
+      recoveryState.listings = [{ slot: 'web', meta: { version: 1, savedAt: Date.now(), name: 'Crashed Doc', path: null } }]
+      const reply = offer('model.stl')
+      await renderAndLoad()
+      await waitFor(() => expect(reply).toHaveBeenCalledWith('unsupported'))
+      release()
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+      expect(screen.queryByRole('dialog', { name: /recover unsaved document/i })).not.toBeInTheDocument()
+    })
+
+    it('a declined handoff (Cancel) never opens the welcome screen', async () => {
+      asHandoffTab()
+      setShowWelcome(true)
+      const reply = offer('house.skp')
+      await renderAndLoad()
+      const d = await dialog()
+      fireEvent.click(within(d).getByRole('button', { name: /^cancel$/i }))
+      await waitFor(() => expect(reply).toHaveBeenCalledWith('declined'))
+      release()
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+      expect(screen.queryByRole('dialog', { name: /welcome to hew/i })).not.toBeInTheDocument()
+    })
+  })
+
+  it('Open on a .skp opens it as the document and replies opened', async () => {
+    asHandoffTab()
+    const reply = offer('house.skp')
+    await renderAndLoad()
+    const d = await dialog()
+    fireEvent.click(within(d).getByRole('button', { name: 'Open' }))
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('opened'))
+    expect(scene.open_skp_begin).toHaveBeenCalledTimes(1)
+    expect(reply).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: /open this file\?/i })).not.toBeInTheDocument()
+    expect(await screen.findByText('house.skp')).toBeInTheDocument()
+  })
+
+  it('Open on a .hew loads it and replies opened', async () => {
+    asHandoffTab()
+    const reply = offer('plan.hew')
+    await renderAndLoad()
+    const d = await dialog()
+    fireEvent.click(within(d).getByRole('button', { name: 'Open' }))
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('opened'))
+    expect(mockScene.load).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('plan.hew')).toBeInTheDocument()
+  })
+
+  it('an open that fails shows "Open failed" (not "Drop open failed") and replies failed', async () => {
+    asHandoffTab()
+    scene.open_skp_begin = vi.fn(() => {
+      throw new Error('damaged file')
+    })
+    const reply = offer('house.skp')
+    await renderAndLoad()
+    const d = await dialog()
+    fireEvent.click(within(d).getByRole('button', { name: 'Open' }))
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('failed'))
+    expect(await screen.findByText(/Open failed: /)).toBeInTheDocument()
+    expect(screen.queryByText(/Drop open failed/)).not.toBeInTheDocument()
+    expect(reply).toHaveBeenCalledTimes(1)
+  })
+
+  it('a .hew the kernel will not load shows the kernel\'s reason, as a drop does, and replies failed', async () => {
+    asHandoffTab()
+    mockScene.load = vi.fn(() => {
+      throw new Error('bad hew')
+    })
+    const reply = offer('plan.hew')
+    await renderAndLoad()
+    const d = await dialog()
+    fireEvent.click(within(d).getByRole('button', { name: 'Open' }))
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('failed'))
+    expect(await screen.findByText(/bad hew/)).toBeInTheDocument()
+  })
+
+  it('over unsaved work, Open asks first; Cancel there replies declined and opens nothing', async () => {
+    asHandoffTab()
+    const reply = offer('house.skp')
+    await renderAndLoad()
+    const d = await dialog()
+    const harness = (window as unknown as { __hew_test: { addNodeTag: (k: string, i: string, p: string[]) => void } }).__hew_test
+    act(() => harness.addNodeTag('object', '1', ['tag']))
+    fireEvent.click(within(d).getByRole('button', { name: 'Open' }))
+    const unsaved = await screen.findByRole('dialog', { name: /unsaved changes/i })
+    fireEvent.click(within(unsaved).getByRole('button', { name: /^cancel$/i }))
+    await waitFor(() => expect(reply).toHaveBeenCalledWith('declined'))
+    expect(scene.open_skp_begin).not.toHaveBeenCalled()
   })
 })
 

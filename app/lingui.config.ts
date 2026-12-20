@@ -12,7 +12,7 @@ export default defineConfig({
     {
       path: '<rootDir>/src/locales/{locale}/messages',
       include: ['src'],
-      exclude: ['**/*.test.ts', '**/*.test.tsx', '**/wasm/pkg/**', '**/wasm/pkg-viewer/**'],
+      exclude: ['**/*.test.ts', '**/*.test.tsx', '**/wasm/pkg/**', '**/wasm/pkg-viewer/**', '**/wasm/pkg-viewer-skp/**'],
     },
   ],
   // Line numbers in `#:` references churn on every unrelated edit and would

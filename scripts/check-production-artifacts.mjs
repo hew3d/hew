@@ -5,7 +5,7 @@
 // regular user is served.
 //
 //   node scripts/check-production-artifacts.mjs [--dist <dir>] [--dts <file>] [--web-dist <dir>]
-//        [--viewer-dist <dir>] [--viewer-dts <file>] [--wasm <file>] [--cli <file>]
+//        [--viewer-dist <dir>] [--viewer-dts <file>] [--viewer-skp-dts <file>] [--wasm <file>] [--cli <file>]
 //
 //   --dist   a production app build. Default app/dist, as `pnpm --dir app
 //            build` leaves it with HEW_PREVIEW unset.
@@ -21,10 +21,14 @@
 //   --viewer-dts   the viewer kernel's generated types, read with
 //             --viewer-dist. Default
 //             app/src/wasm/pkg-viewer/wasm_viewer.d.ts.
+//   --viewer-skp-dts  the types of the viewer kernel built with the `skp`
+//             feature (hew-viewer-skp.wasm), read with --viewer-dist and
+//             checked as --viewer-dts is. Default
+//             app/src/wasm/pkg-viewer-skp/wasm_viewer.d.ts.
 //   --wasm   the production kernel's module, scanned by the probe check.
 //            Default: wasm_api_bg.wasm beside --dts. With --viewer-dist the
 //            viewer's module (wasm_viewer_bg.wasm beside --viewer-dts) is
-//            scanned too.
+//            scanned too, and so is the one beside --viewer-skp-dts.
 //   --cli    a built hew-cli binary, scanned by the probe check when given
 //            (a release job passes it; a plain `cargo build -p hew-cli`
 //            leaves one at target/debug/hew-cli).
@@ -49,6 +53,8 @@
 //                 preview-features.json. The kernel's .wasm is left out: it
 //                 embeds the registry's text, which is why exports are
 //                 checked by name instead.
+//   (bundle also fails a file that holds the site handoff's local-origin
+//                 allowance, which only a test build may carry.)
 //   exports       The production kernel module exports no
 //                 `loader.kernelExports` name.
 //   probe         The production kernel module (and hew-cli, and the viewer
@@ -73,7 +79,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const at = (...p) => join(ROOT, ...p)
 
 const args = process.argv.slice(2)
-const OPTIONS = ['--dist', '--dts', '--web-dist', '--viewer-dist', '--viewer-dts', '--wasm', '--cli']
+const OPTIONS = ['--dist', '--dts', '--web-dist', '--viewer-dist', '--viewer-dts', '--viewer-skp-dts', '--wasm', '--cli']
 function option(name, fallback) {
   const i = args.indexOf(name)
   if (i === -1) return fallback
@@ -96,7 +102,9 @@ const dist = option('--dist', at('app/dist'))
 const dts = option('--dts', at('target/wasm-flavors/production/web/wasm_api.d.ts'))
 const viewerDist = option('--viewer-dist', null)
 const viewerDts = option('--viewer-dts', at('app/src/wasm/pkg-viewer/wasm_viewer.d.ts'))
+const viewerSkpDts = option('--viewer-skp-dts', at('app/src/wasm/pkg-viewer-skp/wasm_viewer.d.ts'))
 if (viewerDist === null && args.includes('--viewer-dts')) fail('--viewer-dts is read only with --viewer-dist')
+if (viewerDist === null && args.includes('--viewer-skp-dts')) fail('--viewer-skp-dts is read only with --viewer-dist')
 
 const registry = JSON.parse(read(at('preview-features.json'))).features
 const loaders = registry.filter((f) => f.loader)
@@ -249,6 +257,8 @@ const loaders = registry.filter((f) => f.loader)
     }
   }
 
+  // A comment may name a header it warns against (shells/web/_headers does).
+  const withoutComments = (text) => text.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n')
   const headerFiles = ['shells/web/_headers', 'shells/web/_headers.beta', 'shells/web/deploy/nginx.conf', 'shells/web/404.html', 'app/index.html']
   let headersRead = 0
   for (const file of headerFiles) {
@@ -257,11 +267,11 @@ const loaders = registry.filter((f) => f.loader)
       continue
     }
     headersRead++
-    if (/cross-origin-(opener|embedder)-policy/i.test(read(at(file)))) problem('policy', `${file} sets a cross-origin isolation header`)
+    if (/cross-origin-(opener|embedder)-policy/i.test(withoutComments(read(at(file))))) problem('policy', `${file} sets a cross-origin isolation header`)
   }
   for (const dir of ['shells/web/deploy/hew.d']) {
     for (const name of existsSync(at(dir)) ? readdirSync(at(dir)) : []) {
-      if (/cross-origin-(opener|embedder)-policy/i.test(read(at(dir, name)))) problem('policy', `${dir}/${name} sets a cross-origin isolation header`)
+      if (/cross-origin-(opener|embedder)-policy/i.test(withoutComments(read(at(dir, name))))) problem('policy', `${dir}/${name} sets a cross-origin isolation header`)
     }
   }
   if (headersRead === 0) problem('policy', 'no header file was read')
@@ -354,10 +364,19 @@ const loaders = registry.filter((f) => f.loader)
     }
   }
   walk(dist)
+  // The site handoff accepts local senders in a test build only (D31 of the
+  // site-support design). The pattern sits in a branch a shipped build drops,
+  // so a bundle that holds it has the allowance live. The positive control is
+  // the source: the pattern must still be there, or this scan looks for nothing.
+  const LOCAL_SENDER = '(127\\.0\\.0\\.1|localhost):\\d+$'
+  if (!read(at('app/src/io/siteHandoff.ts')).includes(LOCAL_SENDER)) {
+    problem('bundle', `app/src/io/siteHandoff.ts no longer holds ${LOCAL_SENDER}; update LOCAL_SENDER in scripts/check-production-artifacts.mjs`)
+  }
   let scripts = 0
   let control = false
   for (const file of files) {
     const text = readFileSync(file, 'latin1')
+    if (text.includes(LOCAL_SENDER)) problem('bundle', `${relative(ROOT, file)} holds the site handoff's local-sender allowance, which only a test build may carry`)
     if (file.endsWith('.js')) scripts++
     // Positive control: a string every app build holds, so a scan of the
     // wrong directory, or of nothing, cannot pass.
@@ -396,13 +415,19 @@ if (viewerDist !== null) {
   }
   // Positive control: the script asks for its kernel by this name.
   if (!read(script).includes('hew-viewer.wasm')) problem('viewer', `${relative(ROOT, script)} does not look like the viewer's script`)
+  // The second script is scanned with the rest above; it must be there to be.
+  const skpScript = join(viewerDist, 'hew-viewer-skp.js')
+  if (!existsSync(skpScript)) problem('viewer', `${relative(ROOT, viewerDist)} holds no hew-viewer-skp.js, so it was not scanned`)
 
-  if (!existsSync(viewerDts)) fail(`${relative(ROOT, viewerDts)} is missing; build the viewer kernel first`)
-  const types = read(viewerDts)
-  const exported = (name) => new RegExp(`\\b${name}\\s*\\(`).test(types)
-  if (!exported('load')) problem('viewer', `${relative(ROOT, viewerDts)} does not declare load (the check read nothing)`)
-  for (const name of new Set(loaders.flatMap((f) => f.loader.kernelExports))) {
-    if (exported(name)) problem('viewer', `the viewer kernel module exports ${name}`)
+  // Both kernels' types, the plain one and the one with SketchUp import.
+  for (const types of [viewerDts, viewerSkpDts]) {
+    if (!existsSync(types)) fail(`${relative(ROOT, types)} is missing; build the viewer kernels first`)
+    const text = read(types)
+    const exported = (name) => new RegExp(`\\b${name}\\s*\\(`).test(text)
+    if (!exported('load')) problem('viewer', `${relative(ROOT, types)} does not declare load (the check read nothing)`)
+    for (const name of new Set(loaders.flatMap((f) => f.loader.kernelExports))) {
+      if (exported(name)) problem('viewer', `the viewer kernel module ${relative(ROOT, types)} exports ${name}`)
+    }
   }
   console.log(`check-production-artifacts: viewer: ${files.length} files, ${markers.length} markers, ${states.length} state lines`)
 }
@@ -435,7 +460,10 @@ if (viewerDist !== null) {
 // the wall test of the `format-probe` feature).
 {
   const artifacts = [['kernel module', option('--wasm', join(dirname(dts), 'wasm_api_bg.wasm'))]]
-  if (viewerDist !== null) artifacts.push(['viewer module', join(dirname(viewerDts), 'wasm_viewer_bg.wasm')])
+  if (viewerDist !== null) {
+    artifacts.push(['viewer module', join(dirname(viewerDts), 'wasm_viewer_bg.wasm')])
+    artifacts.push(['viewer module with SketchUp import', join(dirname(viewerSkpDts), 'wasm_viewer_bg.wasm')])
+  }
   const cli = option('--cli', null)
   if (cli !== null) artifacts.push(['hew-cli', cli])
   const missing = artifacts.find(([, file]) => !existsSync(file))

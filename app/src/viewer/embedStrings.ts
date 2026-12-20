@@ -13,7 +13,9 @@ import type { EntityKind } from '../panels/nodeModel'
 import type { ViewerStrings } from './chrome'
 
 /** The table's keys. `{n}` stands for a part's number among its siblings. */
-export interface EmbedStrings extends Omit<ViewerStrings, 'unnamed' | 'errorNewerAt'> {
+export interface EmbedStrings extends Omit<ViewerStrings, 'unnamed' | 'errorNewerAt' | 'errorSkpUnsupported'> {
+  /** A SketchUp file the importer cannot read (design D24). */
+  errorSkpUnsupported: string
   /** The button on the placeholder. */
   view3d: string
   unnamedObject: string
@@ -38,11 +40,12 @@ export const EMBED_STRINGS: Record<ShippedLocale, EmbedStrings> = {
     back: 'Back',
     retry: 'Try again',
     errorFetch: "This model couldn't be loaded.",
-    errorNotHew: "This isn't a Hew file.",
+    errorNotHew: "This isn't a Hew or SketchUp file.",
     errorNewer: 'This model needs a newer Hew viewer.',
     errorDamaged: "This file is damaged and can't be shown.",
     errorTooLarge: 'This model is too large to show here.',
     errorWebgl: "3D isn't available in this browser.",
+    errorSkpUnsupported: "This SketchUp file can't be shown. Saving it again from SketchUp usually fixes that.",
     unnamedObject: 'Object',
     unnamedGroup: 'Group',
     unnamedComponent: 'Component',
@@ -62,11 +65,13 @@ export const EMBED_STRINGS: Record<ShippedLocale, EmbedStrings> = {
     back: 'Zurück',
     retry: 'Erneut versuchen',
     errorFetch: 'Dieses Modell konnte nicht geladen werden.',
-    errorNotHew: 'Dies ist keine Hew-Datei.',
+    errorNotHew: 'Dies ist keine Hew- oder SketchUp-Datei.',
     errorNewer: 'Dieses Modell braucht einen neueren Hew-Viewer.',
     errorDamaged: 'Diese Datei ist beschädigt und kann nicht angezeigt werden.',
     errorTooLarge: 'Dieses Modell ist zu groß, um es hier anzuzeigen.',
     errorWebgl: '3D ist in diesem Browser nicht verfügbar.',
+    errorSkpUnsupported:
+      'Diese SketchUp-Datei kann nicht angezeigt werden. Oft hilft es, sie in SketchUp erneut zu speichern.',
     unnamedObject: 'Objekt',
     unnamedGroup: 'Gruppe',
     unnamedComponent: 'Komponente',
@@ -86,11 +91,12 @@ export const EMBED_STRINGS: Record<ShippedLocale, EmbedStrings> = {
     back: 'رجوع',
     retry: 'حاول مجدداً',
     errorFetch: 'تعذّر تحميل هذا النموذج.',
-    errorNotHew: 'هذا ليس ملف Hew.',
+    errorNotHew: 'هذا ليس ملف Hew أو SketchUp.',
     errorNewer: 'يحتاج هذا النموذج إلى عارض Hew أحدث.',
     errorDamaged: 'هذا الملف تالف ولا يمكن عرضه.',
     errorTooLarge: 'هذا النموذج أكبر من أن يُعرض هنا.',
     errorWebgl: 'ثلاثي الأبعاد غير متاح في هذا المتصفح.',
+    errorSkpUnsupported: 'تعذّر عرض ملف SketchUp هذا. غالباً ما يحل المشكلة حفظه مجدداً من SketchUp.',
     unnamedObject: 'كائن',
     unnamedGroup: 'مجموعة',
     unnamedComponent: 'مكوّن',
@@ -110,11 +116,12 @@ export const EMBED_STRINGS: Record<ShippedLocale, EmbedStrings> = {
     back: 'Назад',
     retry: 'Повторить',
     errorFetch: 'Не удалось загрузить эту модель.',
-    errorNotHew: 'Это не файл Hew.',
+    errorNotHew: 'Это не файл Hew или SketchUp.',
     errorNewer: 'Для этой модели нужна более новая версия просмотрщика Hew.',
     errorDamaged: 'Файл повреждён и не может быть показан.',
     errorTooLarge: 'Эта модель слишком велика, чтобы показать её здесь.',
     errorWebgl: '3D недоступно в этом браузере.',
+    errorSkpUnsupported: 'Этот файл SketchUp не удаётся показать. Обычно помогает повторное сохранение в SketchUp.',
     unnamedObject: 'Объект',
     unnamedGroup: 'Группа',
     unnamedComponent: 'Компонент',
@@ -202,6 +209,7 @@ export function viewerStringsFrom(strings: EmbedStrings): ViewerStrings {
     errorDamaged: strings.errorDamaged,
     errorTooLarge: strings.errorTooLarge,
     errorWebgl: strings.errorWebgl,
+    errorSkpUnsupported: strings.errorSkpUnsupported,
     // `index` is the position itself, from 0; the label counts from 1.
     unnamed: (kind, index) =>
       index === null ? unnamed[kind].plain : unnamed[kind].numbered.replace('{n}', String(index + 1)),

@@ -472,6 +472,10 @@ msgstr "{fill} ({flat} flat)"
 msgid "{fps} fps"
 msgstr "{fps} fps"
 
+#: src/shop/ReceiveConfirmSheet.tsx
+msgid "{from} wants to open {name}."
+msgstr "{from} wants to open {name}."
+
 #: src/health/healthCopy.ts
 msgid "{gaps, plural, one {# gap couldn't be filled; see the list.} other {# gaps couldn't be filled; see the list.}}"
 msgstr "{gaps, plural, one {# gap couldn't be filled; see the list.} other {# gaps couldn't be filled; see the list.}}"
@@ -515,6 +519,10 @@ msgstr "{host} is limiting requests right now. Try again later."
 #: src/library/sourceMessages.ts
 msgid "{host} keeps sending Hew somewhere else. Check the address and try again."
 msgstr "{host} keeps sending Hew somewhere else. Check the address and try again."
+
+#: src/App.tsx
+msgid "{host} wants to open {name} ({size}) in Hew."
+msgstr "{host} wants to open {name} ({size}) in Hew."
 
 #: src/library/sourceModel.ts
 msgid "{hours, plural, one {Checked # hour ago} other {Checked # hours ago}}"
@@ -8053,6 +8061,7 @@ msgstr "opacity {percent}%"
 msgid "Opacity for {selectedName}"
 msgstr "Opacity for {selectedName}"
 
+#: src/App.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
@@ -8211,6 +8220,10 @@ msgstr "Open the list of every object that isn't solid."
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
 msgstr "Open the online user guide in your browser."
+
+#: src/App.tsx
+msgid "Open this file?"
+msgstr "Open this file?"
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."

@@ -16,6 +16,9 @@ files altogether says so under **Changed**.
 ### Added
 
 - Russian interface, translated by YakovBond. (7fe59f6c, 472e9397, [#189], @yakovbond)
+- `<hew-viewer>` shows SketchUp files. A `.skp` from SketchUp 3 through SketchUp 2027 appears with its materials, textures, groups, and components, read by the importer Hew itself uses. A large file shows a percentage while it loads. Two new files in the bundle, `hew-viewer-skp.js` and `hew-viewer-skp.wasm`, hold the importer; a page that shows only `.hew` files never downloads them.
+- `<hew-viewer>` takes a file the page already holds: `element.load(file)` accepts a `File`, a `Blob`, an `ArrayBuffer`, or a typed array and resolves to the outcome. The element has a `state` property and fires a `hew-viewer-state` event when the state changes. The file is read in the visitor's browser and uploaded nowhere.
+- Web: the protocol for a website to hand one `.skp` or `.hew` file to Hew in a new tab, behind an "Open this file?" question. Hew accepts files only from the sites on a list built into it. This release accepts only `https://skpwright.com`; adding a site takes a release. `docs/dev/SITE_HANDOFF.md` describes it.
 - Save PDF writes Polish, Czech, Turkish, Greek, Cyrillic, and Arabic text as itself, and the text can be selected and searched. Every character outside Western European used to print as `?`. A fraction such as ⅜ prints as one character. Text the bundled fonts do not cover, such as Japanese, Hebrew, Chinese, Korean, and Thai, and some symbols, is drawn as a picture that matches the preview and cannot be selected.
 - Save As and Export write a SketchUp file for the exact version you pick, 2021 through 2027 included. Those seven used to be one choice, "SketchUp 2021 and later".
 - API and `hew-cli`: `hew.doc.save` and `hew.doc.export` take the formats `skp2021` to `skp2027`, beside `skp2013` to `skp2020` and `skp3` to `skp8`. `hew.doc.export` returns `simplified` and `writer_notes`, as `hew.doc.save` does.
@@ -23,6 +26,8 @@ files altogether says so under **Changed**.
 
 ### Changed
 
+- The `<hew-viewer>` bundle is nine files, up from seven. Replace the whole `hew-viewer` folder on your site when you update, and keep the files together.
+- `<hew-viewer>` says "This isn't a Hew or SketchUp file." for a file it can't identify. It used to say "This isn't a Hew file."
 - Save As and Export have one **SketchUp (.skp)** entry with a **Version** list: SketchUp 2027 down to 2013, then 8 down to 3. It replaces "SketchUp 2021 and later (.skp)", the "Older SketchUp versions" group, and the checkbox "Avoid features older SketchUp versions cannot open". The list starts on the version of the file you opened, and on SketchUp 2027 for a document that did not come from a `.skp`.
 - A file from SketchUp 2021 to 2027 saves back as its own version. Save used to write every one of them as a SketchUp 2026 or 2027 file.
 - A version that cannot hold something in the model leaves it out, and the save notice lists it. SketchUp 2021 to 2024 leave out the metallic, roughness, and map data of physically based materials, and SketchUp 2021 writes nested tags as flat tags named by their path.

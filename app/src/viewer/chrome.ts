@@ -40,13 +40,16 @@ export interface ViewerStrings {
   /** A file past the limits of nested components. */
   errorTooLarge: string
   errorWebgl: string
+  /** A SketchUp file the importer cannot read. Optional: a host that gives
+   *  none shows `errorDamaged` for it (design D24). */
+  errorSkpUnsupported?: string
   /** The name of an unnamed part: "Object 3" for position `index` 2, and
    *  "Object" when `index` is null. */
   unnamed: (kind: EntityKind, index: number | null) => string
 }
 
 export type ViewerState =
-  | { kind: 'loading' }
+  | { kind: 'loading'; progress?: number }
   | { kind: 'ready' }
   | { kind: 'empty' }
   | { kind: 'error'; error: ViewerErrorKind; needsHew?: string }
@@ -56,6 +59,8 @@ export interface ChromeView {
   state: ViewerState
   strings: ViewerStrings
   theme: 'light' | 'dark'
+  /** Writes the loading percentage (a BCP 47 tag). */
+  locale?: string
   xray: boolean
   /** The entered container's name, or null at the top level. */
   inside: string | null
@@ -185,6 +190,7 @@ const CSS = `
   pointer-events: none;
 }
 .hewv .hewv-center button { pointer-events: auto; }
+.hewv .hewv-percent { color: var(--hewv-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .hewv .hewv-message { color: var(--hewv-muted); font-size: 14px; }
 .hewv .hewv-spinner {
   width: 28px;
@@ -256,20 +262,33 @@ function button(className: string, onClick: () => void): HTMLButtonElement {
   return node
 }
 
-const ERROR_TEXT: Record<ViewerErrorKind, 'errorFetch' | 'errorNotHew' | 'errorNewer' | 'errorDamaged' | 'errorTooLarge' | 'errorWebgl'> = {
+const ERROR_TEXT: Record<
+  ViewerErrorKind,
+  'errorFetch' | 'errorNotHew' | 'errorNewer' | 'errorDamaged' | 'errorTooLarge' | 'errorWebgl' | 'errorSkpUnsupported'
+> = {
   fetch: 'errorFetch',
   'not-hew': 'errorNotHew',
   newer: 'errorNewer',
   damaged: 'errorDamaged',
   'too-large': 'errorTooLarge',
   webgl: 'errorWebgl',
+  'skp-unsupported': 'errorSkpUnsupported',
+}
+
+function percentText(progress: number, locale: string | undefined): string {
+  const value = Math.round(Math.min(1, Math.max(0, progress)) * 100) / 100
+  try {
+    return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(value)
+  } catch {
+    return new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 }).format(value)
+  }
 }
 
 function errorText(strings: ViewerStrings, state: { error: ViewerErrorKind; needsHew?: string }): string {
   if (state.error === 'newer' && state.needsHew !== undefined && strings.errorNewerAt !== undefined) {
     return strings.errorNewerAt(state.needsHew)
   }
-  return strings[ERROR_TEXT[state.error]]
+  return strings[ERROR_TEXT[state.error]] ?? strings.errorDamaged
 }
 
 export class Chrome {
@@ -288,6 +307,7 @@ export class Chrome {
   private readonly center = make('div', 'hewv-center')
   private readonly spinner = make('div', 'hewv-spinner')
   private readonly spinnerText = make('span', 'hewv-offscreen')
+  private readonly percent = make('div', 'hewv-percent')
   private readonly message = make('div', 'hewv-message')
   private readonly retry: HTMLButtonElement | null = null
 
@@ -322,7 +342,9 @@ export class Chrome {
     this.spinner.setAttribute('aria-hidden', 'true')
     this.spinnerText.setAttribute('role', 'status')
     this.message.setAttribute('role', 'alert')
-    this.center.append(this.spinner, this.spinnerText, this.message)
+    // Sighted only: the status text is not rewritten per tick (design D23).
+    this.percent.setAttribute('aria-hidden', 'true')
+    this.center.append(this.spinner, this.spinnerText, this.percent, this.message)
     if (actions.retry !== undefined) {
       this.retry = button('hewv-retry', () => actions.retry?.())
       this.center.append(this.retry)
@@ -372,6 +394,9 @@ export class Chrome {
     this.spinner.hidden = state.kind !== 'loading'
     this.spinnerText.hidden = state.kind !== 'loading'
     this.spinnerText.textContent = state.kind === 'loading' ? strings.loading : ''
+    const progress = state.kind === 'loading' ? state.progress : undefined
+    this.percent.hidden = progress === undefined
+    this.percent.textContent = progress === undefined ? '' : percentText(progress, view.locale)
     this.message.hidden = state.kind !== 'empty' && state.kind !== 'error'
     this.message.textContent =
       state.kind === 'empty' ? strings.empty : state.kind === 'error' ? errorText(strings, state) : ''

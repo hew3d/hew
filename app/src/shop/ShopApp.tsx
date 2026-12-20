@@ -90,6 +90,8 @@ import { UnitPicker } from './UnitPicker'
 import { ScanSheet } from './ScanSheet'
 import { ViewsSheet } from './ViewsSheet'
 import { ReceiveConfirmSheet } from './ReceiveConfirmSheet'
+import { receiveSiteHandoffFile, siteHandoffRequested, stripSiteHandoffParam, type SiteHandoffFile, type SiteHandoffStatus } from '../io/siteHandoff'
+import { classifyDroppedFile } from '../io/dropRouting'
 import { ScenePill } from './ScenePill'
 import { getSceneTransitions, SCENE_TRANSITION_MS } from '../settings/sceneTransitions'
 import {
@@ -1485,7 +1487,9 @@ export function ShopApp() {
   // file's. A file the kernel refuses, at any step, leaves the earlier
   // document as it was. The name keeps its `.skp` (the title shows what was
   // opened).
-  const openSkpBytes = useCallback(async (liveScene: Scene, name: string, skpBytes: Uint8Array) => {
+  // Resolves true when the file opened, false when the kernel refused it (the
+  // toast has then said why); the site handoff replies from that answer.
+  const openSkpBytes = useCallback(async (liveScene: Scene, name: string, skpBytes: Uint8Array): Promise<boolean> => {
     // Kept for a bug report until the open lands (failedOpen.ts).
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- bug-report bundle text, kept in English for the maintainer
     beginOpenAttempt({ name, label: 'SketchUp model (.skp)', bytes: skpBytes })
@@ -1499,12 +1503,13 @@ export function ShopApp() {
       openAttemptFailed(friendlyErrorText(err))
       const errorText = friendlyErrorText(err)
       showToast(t`Open failed: ${errorText}`)
-      return
+      return false
     }
     clearOpenAttempt()
     applyOpenedBytes(liveScene, name, new Uint8Array(liveScene.save()), container === undefined || container === '' ? 'skp' : container)
     const report = skpReportToShow(raw)
     if (report !== null) setSkpReport(report)
+    return true
   }, [showToast, applyOpenedBytes, t])
 
   const openDocument = useCallback(async () => {
@@ -1552,6 +1557,68 @@ export function ShopApp() {
     }
     applyOpenedBytes(liveScene, pick.name, pick.bytes)
   }, [showToast, applyOpenedBytes, openSkpBytes, pulseIfHeld, t])
+
+  // ---------------------------------------------------------------- site handoff (D36)
+  // A page on a listed site opened this tab with `?handoff=1` and sends one
+  // file (io/siteHandoff.ts owns the protocol). The file waits behind any
+  // `#recv=` sheet, and only a .hew or .skp gets the confirmation.
+  const siteHandoffBootRef = useRef(false)
+  const [pendingHandoff, setPendingHandoff] = useState<SiteHandoffFile | null>(null)
+  useEffect(() => {
+    if (scene === null || siteHandoffBootRef.current) return
+    siteHandoffBootRef.current = true
+    if (!new URLSearchParams(window.location.search).has('handoff')) return
+    // The listener starts (and `ready` goes out) while the parameter is still
+    // in the address: receiveSiteHandoffFile reads it, so it runs first. The
+    // parameter goes whenever it was present, as the editor does.
+    const waiting = siteHandoffRequested() ? receiveSiteHandoffFile() : null
+    stripSiteHandoffParam()
+    if (waiting === null) return
+    void waiting.then((file) => {
+      if (file === null) return
+      const kind = classifyDroppedFile(file.name)
+      if (kind !== 'open' && kind !== 'import-skp') {
+        // The ledger code goes to the log, as the picker's refusal does.
+        LogStore.log.warn('tool', '[UnsupportedFileType] Hew cannot open this kind of file.')
+        showToast(t`Hew cannot open this kind of file.`)
+        file.reply('unsupported')
+        return
+      }
+      setPendingHandoff(file)
+    })
+  }, [scene, showToast, t])
+
+  const cancelHandoff = useCallback(() => {
+    const file = pendingHandoff
+    setPendingHandoff(null)
+    file?.reply('declined')
+  }, [pendingHandoff])
+
+  // The person confirmed the site's file: it opens the way a picked one does,
+  // read-only, and the site hears how it ended.
+  const confirmHandoff = useCallback(async () => {
+    if (pulseIfHeld()) return
+    const file = pendingHandoff
+    const liveScene = sceneRef.current
+    if (file === null || liveScene === null) return
+    setPendingHandoff(null)
+    let status: SiteHandoffStatus = 'failed'
+    try {
+      if (classifyDroppedFile(file.name) === 'import-skp') {
+        status = (await openSkpBytes(liveScene, file.name, file.bytes)) ? 'opened' : 'failed'
+      } else {
+        const loaded = loadUserHewBytes(liveScene, file.name, file.bytes)
+        if (loaded.ok) {
+          applyOpenedBytes(liveScene, file.name, file.bytes)
+          status = 'opened'
+        } else {
+          showToast(friendlyErrorText(loaded.error))
+        }
+      }
+    } finally {
+      file.reply(status)
+    }
+  }, [pendingHandoff, pulseIfHeld, openSkpBytes, applyOpenedBytes, showToast])
 
   // Offline recents (design §"Offline recents"): tap a row in the empty
   // state's Recents list. The bytes are already in hand (IndexedDB, not a
@@ -2499,6 +2566,15 @@ export function ShopApp() {
           orientation={orientation}
           onCancel={cancelReceive}
           onOpen={confirmReceive}
+          blockedReason={busyReason}
+        />
+        {/* A site handoff (D36) waits until no `#recv=` sheet is open. */}
+        <ReceiveConfirmSheet
+          name={pendingReceive === null && pendingHandoff !== null ? pendingHandoff.name : null}
+          from={pendingHandoff?.host}
+          orientation={orientation}
+          onCancel={cancelHandoff}
+          onOpen={() => void confirmHandoff()}
           blockedReason={busyReason}
         />
 

@@ -440,6 +440,10 @@ msgstr "{fill} (плоских: {flat})"
 msgid "{fps} fps"
 msgstr "{fps} кадр/с"
 
+#: src/shop/ReceiveConfirmSheet.tsx
+msgid "{from} wants to open {name}."
+msgstr "{from} хочет открыть {name}."
+
 #: src/health/healthCopy.ts
 msgid "{gaps, plural, one {# gap couldn't be filled; see the list.} other {# gaps couldn't be filled; see the list.}}"
 msgstr "{gaps, plural, one {# зазор не удалось заполнить; см. список.} few {# зазора не удалось заполнить; см. список.} many {# зазоров не удалось заполнить; см. список.} other {# зазора не удалось заполнить; см. список.}}"
@@ -483,6 +487,10 @@ msgstr "{host} сейчас ограничивает запросы. Повто�
 #: src/library/sourceMessages.ts
 msgid "{host} keeps sending Hew somewhere else. Check the address and try again."
 msgstr "{host} постоянно перенаправляет Hew в другое место. Проверьте адрес и повторите попытку."
+
+#: src/App.tsx
+msgid "{host} wants to open {name} ({size}) in Hew."
+msgstr "{host} хочет открыть {name} ({size}) в Hew."
 
 #: src/library/sourceModel.ts
 msgid "{hours, plural, one {Checked # hour ago} other {Checked # hours ago}}"
@@ -7825,6 +7833,7 @@ msgstr "непрозрачность {percent}%"
 msgid "Opacity for {selectedName}"
 msgstr "Непрозрачность для {selectedName}"
 
+#: src/App.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
@@ -7971,6 +7980,10 @@ msgstr "Открыть список всех объектов, не являющ
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
 msgstr "Открыть онлайн-руководство пользователя в браузере."
+
+#: src/App.tsx
+msgid "Open this file?"
+msgstr "Открыть этот файл?"
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."
