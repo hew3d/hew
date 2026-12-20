@@ -2026,6 +2026,26 @@ vertex id `0` is unrelated to sketch B's, or to any object/material id `0`).
   `tags` on a sketch, or any sketch with an empty tag path or path
   segment, MUST be rejected.
 
+- Curves in a `.skp` save. A `.skp` curve is one unbranched chain, so a
+  sketch curve that is not one (a circle with gaps, a curve with a branch
+  vertex or a one-edge piece) is written as several `.skp` curves. Hew
+  numbers them. The `hew` dictionary of each written curve carries
+  `one_curve`, a number. Each one-edge piece (an edge on no `.skp` curve)
+  carries `one_curve` on its edge's `hew` dictionary as
+  `[[sketch index, number], ...]`: the sketch and the number of the curve
+  it belongs to. A circle's numbers count up from 1 in each sketch; a plain
+  curve's, a polygon's included, count down from -1 across all the sketches
+  of one list, so no two plain curves of a list share one. The numbers count only in a file
+  Hew wrote. Opening the file joins the pieces of one number into one curve
+  again: a circle's while they still lie on one circle (same center and
+  radius, parallel plane normals); a plain curve's or a polygon's while
+  they agree, which is the same polygon, or no polygon claim on any of
+  them. A curve made of lone edges alone rejoins only when it has two or
+  more; a single numbered lone edge stays a plain edge. A file without the
+  numbers, or one whose pieces do not agree, opens as separate curves. The
+  key is listed with the other `hew` keys in
+  `crates/skp-export/src/dicts.rs`.
+
 ### 4.7 Guides
 
 A **guide** (`guides[]`) is non-solid construction geometry: never rendered,

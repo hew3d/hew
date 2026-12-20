@@ -36,7 +36,8 @@
 //! | text, dimension, radius dimension | `annotation` | the Hew annotation it was written from ([`encode_annotation`]) |
 //! | model | `annotations` | Hew annotations with no SketchUp form here (a radius dimension with no circle of its own in the file) |
 //! | curve | `polygon` | `[center xyz, circumradius]`: the welded curve is a regular polygon's sides |
-//! | curve | `one_curve` | a number: the welded curves of one sketch that carry the same number are one curve in Hew (a circle whose chains a `.skp` curve cannot hold together; a reader joins them while they still lie on one circle, and ignores a number whose chains do not) |
+//! | curve | `one_curve` | a number: the welded curves of one sketch that carry the same number, with the lone edges below, are one curve in Hew; a reader joins them only when they agree (a circle's on one circle, a plain curve's or a polygon's on the same polygon claim, or none) |
+//! | edge | `one_curve` | `[[sketch index, number], …]`: the edge is a one-edge piece of the curve of that sketch with that number; written on a plain curve's edge that is in no welded curve, and ignored by a reader for an edge that is in one |
 
 use std::collections::BTreeMap;
 

@@ -69,6 +69,48 @@ pub(crate) type Hints = BTreeMap<usize, Vec<FaceHint>>;
 /// [`chains`] with the faces around the members, for a chord that gives
 /// its arc no plane.
 pub(crate) fn chains_in(members: &[Member], claim: Claim, hints: &Hints) -> Vec<Chain> {
+    let (split, pos) = split_chains(members);
+    split
+        .into_iter()
+        // (A single chord of a circle is an arc of one segment, which
+        // SketchUp writes too; a lone edge welds to nothing.)
+        .filter(|c| c.len() >= 2 || matches!(claim, Claim::Circle { .. }))
+        .flat_map(|c| match claim {
+            Claim::Circle { center, radius } => arcs_of(c, &pos, center, radius, hints)
+                .into_iter()
+                .map(|(c, arc)| (c, Some(arc)))
+                .collect(),
+            Claim::Plain => vec![(c, None)],
+        })
+        .map(|(c, arc)| Chain {
+            curve: skpwright::Curve {
+                pid: 0,
+                members: c.len() as u32,
+                arc,
+            },
+            members: c,
+        })
+        .collect()
+}
+
+/// The edges of a plain claim's one-edge chains, in chain order: the spurs
+/// and strays [`chains`] leaves out because a lone edge welds to nothing.
+/// A circle claim keeps its one-edge chains as arcs, so it has none.
+pub(crate) fn lone_edges(members: &[Member], claim: Claim) -> Vec<usize> {
+    if matches!(claim, Claim::Circle { .. }) {
+        return Vec::new();
+    }
+    split_chains(members)
+        .0
+        .into_iter()
+        .filter(|c| c.len() == 1)
+        .map(|c| c[0].0)
+        .collect()
+}
+
+/// The members as connected, unbranched chains, each oriented, with the
+/// position of every vertex they touch.
+fn split_chains(members: &[Member]) -> (Vec<Oriented>, BTreeMap<u32, Point3>) {
     let mut at: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, m) in members.iter().enumerate() {
         at.entry(m.a).or_default().push(i);
@@ -125,26 +167,7 @@ pub(crate) fn chains_in(members: &[Member], claim: Claim, hints: &Hints) -> Vec<
         .iter()
         .flat_map(|m| [(m.a, m.pa), (m.b, m.pb)])
         .collect();
-    out.into_iter()
-        // (A single chord of a circle is an arc of one segment, which
-        // SketchUp writes too; a lone edge welds to nothing.)
-        .filter(|c| c.len() >= 2 || matches!(claim, Claim::Circle { .. }))
-        .flat_map(|c| match claim {
-            Claim::Circle { center, radius } => arcs_of(c, &pos, center, radius, hints)
-                .into_iter()
-                .map(|(c, arc)| (c, Some(arc)))
-                .collect(),
-            Claim::Plain => vec![(c, None)],
-        })
-        .map(|(c, arc)| Chain {
-            curve: skpwright::Curve {
-                pid: 0,
-                members: c.len() as u32,
-                arc,
-            },
-            members: c,
-        })
-        .collect()
+    (out, pos)
 }
 
 /// A circle claim's chain as the arcs it holds: one arc when it is one,

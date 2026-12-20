@@ -1034,6 +1034,14 @@ impl<'d> Author<'d> {
         // edge carries one layer for all its owners, so those tags are
         // recorded here (`shared_sketch_tags`).
         let mut shared_sketch_tags: Vec<Value> = Vec::new();
+        // A lone edge's `one_curve` entries, `[[sketch, number], …]`, by edge.
+        let mut lone_numbers: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+        for (ei, si, n) in std::mem::take(&mut run.lone_curves) {
+            lone_numbers
+                .entry(ei)
+                .or_default()
+                .push(Value::Array(vec![Value::Int(si as i32), Value::Int(n)]));
+        }
         if planes.len() > 1 {
             // An edge two sketches share is written once; `sketch` names
             // the first owner and `sketches`, written for such an edge
@@ -1072,6 +1080,9 @@ impl<'d> Author<'d> {
             for (ei, sketches) in owners {
                 let mut h = HewDict::default();
                 h.set("sketch", Value::Int(sketches[0] as i32));
+                if let Some(v) = lone_numbers.remove(&ei) {
+                    h.set("one_curve", Value::Array(v));
+                }
                 if sketches.len() > 1 {
                     h.set(
                         "sketches",
@@ -1086,6 +1097,20 @@ impl<'d> Author<'d> {
                         dictionaries: hew.collect(),
                     }),
                 }
+            }
+        }
+        // A lone edge of a list with one sketch has no `sketch` entry to
+        // carry its number.
+        for (ei, v) in lone_numbers {
+            let mut h = HewDict::default();
+            h.set("one_curve", Value::Array(v));
+            let hew = h.into_dictionary().into_iter();
+            match edge_at.get(&ei) {
+                Some(&k) => self.model.dictionaries[k].dictionaries.extend(hew),
+                None => self.model.dictionaries.push(skpwright::Attributes {
+                    owner: Owner::Edge(ri, ei),
+                    dictionaries: hew.collect(),
+                }),
             }
         }
         // Geometry Hew built (not a file's own, carried as it was): a reader
@@ -2430,7 +2455,7 @@ impl<'d> Author<'d> {
                 }
             }
         }
-        // The next number for a curve welded as several `.skp` curves.
+        // The next circle number for a circle welded as several `.skp` curves.
         let mut next_one_curve = 1i32;
         for (c, members) in chained {
             let claim = match sk.curve_analytic(c) {
@@ -2444,36 +2469,58 @@ impl<'d> Author<'d> {
                 _ => curves::Claim::Plain,
             };
             let welded = run.weld(curves::chains(&members, claim));
-            // A circle's chains cannot share one `.skp` curve, so each
-            // is welded on its own; the curves carry one number in their
-            // `hew` dictionary, which tells a reader they are one curve.
-            if matches!(claim, curves::Claim::Circle { .. }) && welded.len() > 1 {
-                for ci in welded.clone() {
-                    let mut h = HewDict::default();
-                    h.set("one_curve", Value::Int(next_one_curve));
-                    run.curve_dicts.extend(h.into_dictionary().map(|d| (ci, d)));
+            let lone = curves::lone_edges(&members, claim);
+            // A curve a `.skp` curve cannot hold whole (a circle's chains,
+            // a plain curve's chains and the one-edge pieces between them)
+            // carries one number: on each welded curve's `hew` dictionary,
+            // and on each lone edge's, which tells a reader the pieces are
+            // one curve.
+            // A circle's numbers count up from 1 in each sketch. A plain
+            // curve's count down from -1 across the whole run: a chain is
+            // read under every sketch that owns one of its edges, so a
+            // number another sketch's curve could also carry would join
+            // two curves.
+            let number = (welded.len() + lone.len() > 1).then(|| {
+                if matches!(claim, curves::Claim::Circle { .. }) {
+                    next_one_curve += 1;
+                    next_one_curve - 1
+                } else {
+                    run.plain_curves += 1;
+                    -run.plain_curves
                 }
-                next_one_curve += 1;
-            }
+            });
+            let polygon = match sk.curve_analytic(c) {
+                Some(kernel::CurveAnalytic {
+                    geom,
+                    kind: kernel::SketchCurveKind::Polygon,
+                }) => Some(geom),
+                _ => None,
+            };
             // A polygon's sides weld as a plain curve; its drawn center
             // and circumradius ride in the curve's `hew` dictionary.
-            if let Some(kernel::CurveAnalytic {
-                geom,
-                kind: kernel::SketchCurveKind::Polygon,
-            }) = sk.curve_analytic(c)
-            {
+            if number.is_some() || polygon.is_some() {
                 for ci in welded {
                     let mut h = HewDict::default();
-                    h.set(
-                        "polygon",
-                        Value::Array(
-                            [geom.center.x, geom.center.y, geom.center.z, geom.radius]
-                                .into_iter()
-                                .map(Value::Double)
-                                .collect(),
-                        ),
-                    );
+                    if let Some(n) = number {
+                        h.set("one_curve", Value::Int(n));
+                    }
+                    if let Some(geom) = polygon {
+                        h.set(
+                            "polygon",
+                            Value::Array(
+                                [geom.center.x, geom.center.y, geom.center.z, geom.radius]
+                                    .into_iter()
+                                    .map(Value::Double)
+                                    .collect(),
+                            ),
+                        );
+                    }
                     run.curve_dicts.extend(h.into_dictionary().map(|d| (ci, d)));
+                }
+            }
+            if let Some(n) = number {
+                for edge in lone {
+                    run.lone_curves.push((edge, sketch_index, n));
                 }
             }
         }
@@ -3203,6 +3250,11 @@ struct RunBuf {
     sketch_planes: Vec<Value>,
     /// Dictionaries of curves, by index in `curves`.
     curve_dicts: Vec<(usize, Dictionary)>,
+    /// The one-edge pieces of a curve written as several, `(edge index,
+    /// index into sketch_planes, the curve's `one_curve` number)`.
+    lone_curves: Vec<(usize, usize, i32)>,
+    /// How many plain curves written as several pieces have a number.
+    plain_curves: i32,
     /// Each sketch edge's sketch, `(edge index, index into
     /// sketch_planes)`: written per edge when the list holds more than one
     /// sketch, since two sketches can share a plane.

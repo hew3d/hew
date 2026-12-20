@@ -3629,6 +3629,9 @@ impl Converter {
         let mut any_edge: Vec<bool> = vec![false; planes.len()];
         // curve index -> (sketch, its segment indices)
         let mut chains: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+        // Segments of edges on no curve that carry a join number:
+        // `(sketch, number, segment)`.
+        let mut lone: Vec<(usize, i32, usize)> = Vec::new();
         // Each edge's sketches, by its ends' vertex indices (sorted): an
         // edge two sketches share belongs to both.
         let mut edge_sketch: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
@@ -3705,6 +3708,23 @@ impl Converter {
                 owners.push(si);
             }
             let shared = owners.len() > 1;
+            // The curves a lone edge belongs to, `(sketch, number)`: the
+            // one-edge pieces of a curve the writer split (`one_curve`).
+            let mut lone_numbers: Vec<(usize, i32)> = Vec::new();
+            if e.curve.is_none()
+                && self.hew.written_by_hew
+                && let Some(Value::Array(items)) =
+                    self.dicts.hew_entry(Owner::Edge(run_idx, ei), "one_curve")
+            {
+                for item in items {
+                    if let Value::Array(pair) = item
+                        && let [Value::Int(s), Value::Int(n)] = pair.as_slice()
+                        && let Ok(s) = usize::try_from(*s)
+                    {
+                        lone_numbers.push((s, *n));
+                    }
+                }
+            }
             for &si in &owners {
                 // An edge naming a sketch whose plane it has left (an end
                 // moved in SketchUp) cannot be drawn there.
@@ -3726,6 +3746,8 @@ impl Converter {
                 }
                 if let Some(c) = e.curve {
                     chains.entry((si, c)).or_default().push(seg);
+                } else if let Some(&(_, n)) = lone_numbers.iter().find(|&&(s, _)| s == si) {
+                    lone.push((si, n, seg));
                 }
             }
         }
@@ -3840,8 +3862,10 @@ impl Converter {
         }
         // Chains of one curve, which a `.skp` curve cannot hold together
         // and the writer welded one by one under one number: joined again
-        // when they still lie on one circle (center, radius and plane).
-        // A number whose chains do not is ignored.
+        // when they still lie on one circle (center, radius and plane), or,
+        // for chains that are no circle, when they hold the same polygon
+        // claim or none. The one-edge pieces carrying the number join the
+        // curve too. A number whose chains do not agree is ignored.
         let mut groups: BTreeMap<(usize, i32), Vec<usize>> = BTreeMap::new();
         for (i, f) in found.iter().enumerate() {
             if let Some(n) = f.3 {
@@ -3849,9 +3873,15 @@ impl Converter {
             }
         }
         let mut joined_into: BTreeMap<usize, usize> = BTreeMap::new();
-        for ixs in groups.values().filter(|g| g.len() > 1) {
+        let mut lone_into: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        // The lone segments of each (sketch, number), in order.
+        let mut lone_by: BTreeMap<(usize, i32), Vec<usize>> = BTreeMap::new();
+        for &(si, n, seg) in &lone {
+            lone_by.entry((si, n)).or_default().push(seg);
+        }
+        for (&(si, n), ixs) in &groups {
             let first = &found[ixs[0]];
-            let same_circle = ixs.iter().all(|&i| {
+            let agree = ixs.iter().all(|&i| {
                 let f = &found[i];
                 match (first.2, f.2, first.4, f.4) {
                     (Some(a), Some(b), Some(na), Some(nb))
@@ -3862,27 +3892,48 @@ impl Converter {
                             && (a.geom.radius - b.geom.radius).abs() <= JOIN_TOL
                             && (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2]).abs() >= 1.0 - 1e-9
                     }
+                    (None, None, _, _) => true,
+                    (Some(a), Some(b), _, _)
+                        if a.kind == SketchCurveKind::Polygon
+                            && b.kind == SketchCurveKind::Polygon =>
+                    {
+                        (a.geom.center - b.geom.center).length() <= JOIN_TOL
+                            && (a.geom.radius - b.geom.radius).abs() <= JOIN_TOL
+                    }
                     _ => false,
                 }
             });
-            if same_circle {
+            if agree {
                 for &i in &ixs[1..] {
                     joined_into.insert(i, ixs[0]);
                 }
+                // A circle's pieces are all arcs: it has no lone edge.
+                if first.2.is_none_or(|a| a.kind != SketchCurveKind::Circle) {
+                    lone_into.insert(ixs[0], lone_by.remove(&(si, n)).unwrap_or_default());
+                }
             }
+        }
+        // The chains joined into each chain, in order.
+        let mut joined_from: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (&from, &to) in &joined_into {
+            joined_from.entry(to).or_default().push(from);
         }
         for i in 0..found.len() {
             if joined_into.contains_key(&i) {
                 continue;
             }
             let mut members = std::mem::take(&mut found[i].1);
-            members.extend(
-                joined_into
-                    .iter()
-                    .filter(|(_, to)| **to == i)
-                    .flat_map(|(&from, _)| std::mem::take(&mut found[from].1)),
-            );
+            for from in joined_from.remove(&i).unwrap_or_default() {
+                members.extend(std::mem::take(&mut found[from].1));
+            }
+            members.extend(lone_into.remove(&i).unwrap_or_default());
             out[found[i].0].curves.push((members, found[i].2));
+        }
+        // A curve that is lone edges alone.
+        for ((si, n), members) in lone_by {
+            if members.len() > 1 && !groups.contains_key(&(si, n)) {
+                out[si].curves.push((members, None));
+            }
         }
         // A face on the edges is a region the sketch filled (the writer
         // puts one on every region with a face, and none on a loop alone):
