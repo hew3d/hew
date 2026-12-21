@@ -737,7 +737,7 @@ msgstr "{n, plural, one {# объект} few {# объекта} many {# объе
 
 #: src/print/layout.ts
 msgid "{n, plural, one {# page} other {# pages ({cols} × {rows})}}"
-msgstr "{n, plural, one {# страница} few {# страницы} many {# страниц} other {# страницы ({cols} × {rows})}}"
+msgstr "{n, plural, one {# страница} few {# страницы ({cols} × {rows})} many {# страниц ({cols} × {rows})} other {# страницы ({cols} × {rows})}}"
 
 #: src/panels/selectionCounts.ts
 msgid "{n, plural, one {# sketch} other {# sketches}}"

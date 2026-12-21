@@ -53,6 +53,7 @@ files altogether says so under **Changed**.
 - Position Texture ends its session when the model changes under it, for example by an undo. The pins go away and a note beside the cursor reads "Position Texture ended because the model changed. Click the face to start again." The pins used to stay on screen until you next moved the mouse, clicked, or typed.
 - Drawing a shape exactly over an identical one adds a second, separate shape with its own row in the outliner. The draw used to do nothing and say nothing. Paste In Place over the original does the same and no longer shows "Already here". With the Line tool the second shape appears when the chain ends, and only when every line in the chain went over an existing one.
 - A tag nested under a hidden tag is written hidden in a file saved as SketchUp 2021 or older, where Hew writes tags flat, and a scene that hides a tag hides the tags nested under it. Both used to come out visible in SketchUp.
+- Russian: the page count in the print dialog keeps its columns × rows for every number of pages. (@mumpelmat)
 
 ## [1.5.2] (2026-12-05) - The "Safe Keeping" Release
 
