@@ -764,7 +764,8 @@ fn the_view_carries_what_is_installed() {
     assert_eq!(seen.installed[0].offer.kind, OfferKind::Update);
     assert!(seen.installed[0].previous_blocked);
     assert_eq!(seen.updates, 1);
-    assert_eq!(offer_kind(&seen, B), None);
+    // Its listed row stays, saying where the copy is from, and offers nothing.
+    assert_eq!(offer_kind(&seen, B), Some(OfferKind::Folder));
 }
 
 // ---- blocks (I43, I37, I48) -----------------------------------------------
