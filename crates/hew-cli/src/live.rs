@@ -748,6 +748,13 @@ mod transport {
         events: Vec<Value>,
     }
 
+    // SAFETY: `HANDLE` is a raw pointer type only to the compiler; both
+    // handles are process-wide kernel objects that any thread may use. The
+    // connection has one owner at a time and is never shared (every method
+    // takes `&mut self`), so moving it to another thread, as `run_stdio`
+    // does to build a live session off the main thread, is sound.
+    unsafe impl Send for RawConn {}
+
     impl Drop for RawConn {
         fn drop(&mut self) {
             unsafe {
