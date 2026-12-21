@@ -339,6 +339,20 @@
       matchFileNames: ['site/package.json'],
       allowedVersions: '<7',
     },
+    // zip stays on 9.9. zip 9.10.0 rejects a name containing a null byte as
+    // an invalid archive before Hew sees it, so a .hewplugin package with
+    // such a name is refused as package_unreadable instead of
+    // package_path_invalid (crates/plugin-host/tests/package.rs,
+    // control_invisible_and_reserved_characters_are_refused, which runs only
+    // in the preview flavor, so a plain cargo test does not show the break).
+    // Refusal codes are a behavior contract. The root Cargo.toml and
+    // crates/release-gate/Cargo.toml carry a tilde bound for the catch-up's
+    // re-resolution. Delete this rule and widen both once the package reader
+    // keeps package_path_invalid for such a name on zip 9.10 or later.
+    {
+      matchPackageNames: ['zip'],
+      allowedVersions: '<9.10',
+    },
     // opentype.js 2.0.0 throws on ordinary multi-character text in four of
     // the five bundled fonts ("lookupType: 6 - substFormat: 2 is not yet
     // supported", from its new ccmp handling; upstream issue

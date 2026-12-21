@@ -26,4 +26,4 @@ kernel = { path = "../kernel", features = ["format-probe"] }
 kernel-prev = { path = "../../target/release-gate/prev/crates/kernel" }
 # The kernel test kit (compiled from crates/kernel/tests/common) reads and
 # writes zip containers directly; same pin and features as the workspace's.
-zip = { version = "9.0.5", default-features = false }
+zip = { version = "~9.9.0", default-features = false }

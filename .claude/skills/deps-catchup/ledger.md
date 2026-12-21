@@ -14,12 +14,13 @@ that cannot reach the held version.
 
 | Package | Held | Manifest line that carries the bound | Shows the resolved version |
 |---|---|---|---|
-| `tauri` (crate) | `<2.13` | **No bound.** `shells/tauri/src-tauri/Cargo.toml` has the caret `tauri = { version = "2.11.2", ... }`, under `[dependencies]` and `[dev-dependencies]` | `cargo tree --locked SHELL -i tauri --depth 0` |
+| `tauri` (crate) | `<2.13` | `shells/tauri/src-tauri/Cargo.toml`: `tauri = { version = "~2.12.7", ... }`, under `[dependencies]` and `[dev-dependencies]` | `cargo tree --locked SHELL -i tauri --depth 0` |
 | `@tauri-apps/api` | `<2.13` | `app/package.json`: `"@tauri-apps/api": "~2.12.5"` | `pnpm why -r @tauri-apps/api --depth 0` |
 | `@tauri-apps/cli` | `<2.13` | `shells/tauri/package.json`: `"@tauri-apps/cli": "~2.12.6"` | `pnpm why -r @tauri-apps/cli --depth 0` |
-| `tauri-build` | `<2.8` | **No bound.** `shells/tauri/src-tauri/Cargo.toml` has the caret `tauri-build = { version = "2.6.2", ... }` | `cargo tree --locked SHELL -i tauri-build --depth 0` |
+| `tauri-build` | `<2.8` | `shells/tauri/src-tauri/Cargo.toml`: `tauri-build = { version = "~2.7.6", ... }` | `cargo tree --locked SHELL -i tauri-build --depth 0` |
 | `tauri-plugin-dialog` | `<2.9` | `shells/tauri/src-tauri/Cargo.toml`: `tauri-plugin-dialog = "~2.8.4"` | `cargo tree --locked SHELL -i tauri-plugin-dialog --depth 0` |
 | `@tauri-apps/plugin-dialog` | `<2.9` | `app/package.json`: `"@tauri-apps/plugin-dialog": "~2.8.4"` | `pnpm why -r @tauri-apps/plugin-dialog --depth 0` |
+| `zip` (crate) | `<9.10` | Root `Cargo.toml` and `crates/release-gate/Cargo.toml`: `zip = { version = "~9.9.0", ... }` | `cargo tree --locked -i zip --depth 0`, again with `SHELL`, and in `crates/release-gate` after `scripts/release-gate.sh --extract` |
 | `typescript` (site only) | `<7` | `site/package.json`: `"typescript": "^6.0.3"`, a caret that stops below 7 | `pnpm --dir site list typescript --depth 0` |
 | `opentype.js` | `<2` | `app/package.json`: `"opentype.js": "1.3.4"` | `pnpm why -r opentype.js --depth 0` |
 | `eslint-plugin-lingui` | `<0.17` | `app/package.json`: `"eslint-plugin-lingui": "0.16.0"` | `pnpm why -r eslint-plugin-lingui --depth 0` |

@@ -10,7 +10,7 @@ edition = "2021"
 license = "AGPL-3.0-only"
 
 [build-dependencies]
-tauri-build = { version = "2.6.2", features = [] }
+tauri-build = { version = "~2.7.6", features = [] }
 build-version = { path = "../../../crates/build-version" }
 
 [dependencies]
@@ -35,7 +35,7 @@ plugin-manifest = { path = "../../../crates/plugin-manifest" }
 # The plugin list's source references and file URLs (preview only, like
 # plugin-host).
 sources = { path = "../../../crates/sources" }
-tauri = { version = "2.11.2", features = [] }
+tauri = { version = "~2.12.7", features = [] }
 tauri-plugin-dialog = "~2.8.4"
 tauri-plugin-clipboard-manager = "~2.5.0"
 # Second launches (Windows/Linux file-association double-clicks) must join the
@@ -136,7 +136,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
-tauri = { version = "2.11.2", features = ["test"] }
+tauri = { version = "~2.12.7", features = ["test"] }
 # Test-only: mints the throwaway CA and the 30-day loopback leaf for the
 # https tests in src/remote_fetch.rs, so no openssl binary is needed. `ring`
 # is the provider rustls already uses here; never a runtime dependency.
