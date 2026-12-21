@@ -11,10 +11,11 @@
 # manual workflow_dispatch (Actions tab ▸ Desktop E2E ▸ Run workflow) to
 # exercise a branch when a change warrants it.
 #
-# Because it does not run on pull requests, a Tauri dependency bump would
-# otherwise automerge on a CI run that never launched the desktop
-# binary. Tauri is therefore excluded from Renovate automerge and reviewed by
-# hand (.github/renovate.json5).
+# Because it does not run on pull requests and does not hold the landing, the
+# dependency catch-up builds and drives the desktop shell locally whenever
+# shells/tauri/ changed, and this run reports on the result afterwards
+# (.claude/skills/deps-catchup/). A failure here means reverting that update
+# or fixing forward.
 
 name: Desktop E2E
 

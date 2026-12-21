@@ -14,3 +14,8 @@ allowBuilds:
   # images served verbatim from site/public/), so sharp's native build is dead
   # weight — skip it.
   sharp: false
+# Minutes a release must have been published before pnpm will resolve it or
+# accept it from the lockfile: three days, the same as `minimumReleaseAge` in
+# .github/renovate.json5. Set here, pnpm enforces it strictly, frozen installs
+# included. A fix that cannot wait is listed in `minimumReleaseAgeExclude`.
+minimumReleaseAge: 4320

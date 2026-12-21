@@ -22,15 +22,15 @@
 all-features = true
 
 # ---------------------------------------------------------------------------
-# Advisories (RustSec). GitHub's Dependabot alerts and Renovate's
-# vulnerabilityAlerts cover the same ground for crates GitHub has ingested;
-# this lane is the one that does not depend on GitHub having done so.
+# Advisories (RustSec). Dependabot alerts are off on the repository, and
+# Renovate's OSV alerts cover direct dependencies only; this lane checks
+# every crate in the lock, transitive ones included.
 # ---------------------------------------------------------------------------
 [advisories]
 version = 2
 # A yanked release is a maintainer saying "do not use this". Treat it as an
-# error rather than a warning, because lockFileMaintenance can otherwise carry
-# one forward indefinitely.
+# error rather than a warning, because a committed lock file can otherwise
+# carry one forward indefinitely.
 yanked = "deny"
 # Vulnerabilities and unsoundness are fatal at any depth (cargo-deny's
 # default). "Unmaintained" is scoped to crates Hew depends on DIRECTLY.

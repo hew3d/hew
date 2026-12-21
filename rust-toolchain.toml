@@ -8,9 +8,9 @@
 # in this repository, so every machine and every CI lane compile with the same
 # compiler by construction.
 #
-# Renovate proposes each bump on its own (.github/renovate.json5). Because
-# the gate runs on its branch before it lands, a release that introduces a
-# lint we trip opens a red pull request instead of turning main red.
+# Renovate proposes each bump on its own (.github/renovate.json5), and the
+# dependency catch-up takes it. A release that introduces a lint we trip is
+# fixed in the same commit, or held, before `main` moves.
 [toolchain]
 channel = "1.100.1"
 components = ["clippy", "rustfmt"]

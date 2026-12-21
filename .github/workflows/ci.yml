@@ -1,11 +1,10 @@
 # Hew CI — the pipeline is the full gate. It runs on a push to `ready`
 # (Kurt's `git push origin main:ready`), and the `land` job at the end
 # fast-forwards `main` to that commit only when every gate job passed. It
-# also runs on pull requests, on Renovate branches, and on direct pushes to
-# `main`. It runs scripts/verify.sh (the pipeline's checks, which can also
-# be run locally: fmt + clippy -D warnings + cargo test + wasm-pack +
-# Vitest + app build + the site build + the Tauri host crate's
-# fmt/clippy) as parallel lanes, then
+# also runs on pull requests and on direct pushes to `main`. It runs
+# scripts/verify.sh (the pipeline's checks, which can also be run locally:
+# fmt + clippy -D warnings + cargo test + wasm-pack + Vitest + app build +
+# the site build + the Tauri host crate's fmt/clippy) as parallel lanes, then
 # adds the replay gate, the web-E2E smoke (sharded), and the visual goldens.
 # A separate job holds the "Open on Phone" relay to its contract
 # (scripts/relay-contract.sh) on both implementations.
@@ -28,7 +27,8 @@
 # build says so itself. The production half has no switch to skip it.
 #
 # Every toolchain here is pinned, and every action is pinned to a commit SHA;
-# Renovate proposes the bumps (.github/renovate.json5). Nothing in this file
+# Renovate proposes the bumps (.github/renovate.json5) and the dependency
+# catch-up lands them (.claude/skills/deps-catchup/). Nothing in this file
 # should resolve to "whatever is newest" — that is how a clippy lint reached
 # main that no developer machine could reproduce.
 #
@@ -42,23 +42,13 @@ on:
   push:
     # ready is where the full gate runs before main moves: a green run
     # lets the `land` job fast-forward main to the pushed commit.
-    # renovate/** is here because Renovate pushes a green routine update
-    # straight to main without a pull request (automergeType: 'branch' in
-    # .github/renovate.json5) and waits for the checks on the branch itself.
-    # With no pull request, nothing else would run them. The jobs that
-    # publish, land or deploy are gated on refs/heads/main or
-    # refs/heads/ready below, so a Renovate branch runs the gate and
-    # nothing more.
-    branches: [main, ready, feature/plugin-system, 'renovate/**']
+    branches: [main, ready, feature/plugin-system]
   pull_request:
 
 # A new push to a PR supersedes the old one. Pushes to main and to ready are
 # never cancelled (every commit keeps its own signal, deploy-beta carries its
 # own group, and `land` checks that its run is still the tip of ready): their
-# group key is the unique run id. Renovate branch pushes
-# are never cancelled either. Once such a branch has a pull request, a push
-# and a pull_request run cover the same commit, and a cancelled check left
-# on it would keep Renovate from ever seeing the commit as green.
+# group key is the unique run id.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -136,14 +126,13 @@ jobs:
   # The determinism golden and the curves scoreboard on the other desktop
   # platforms. The `rust` job checks both on Linux through the gate and
   # `replay` checks the golden in the wasm build; this job is what notices
-  # geometry that comes out differently on macOS or Windows. Pushes to main,
-  # to ready and to Renovate branches only: it does not gate a pull request,
-  # but a push to ready must pass it before `land` moves main, and a
-  # dependency update that lands without a pull request has to pass it first.
+  # geometry that comes out differently on macOS or Windows. Pushes to main
+  # and to ready only: it does not gate a pull request, but a push to ready
+  # must pass it before `land` moves main.
   determinism-platforms:
     if: >-
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ready' || startsWith(github.ref, 'refs/heads/renovate/'))
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ready')
     strategy:
       fail-fast: false
       matrix:
@@ -395,13 +384,12 @@ jobs:
   # replaced both the renderer and the bundled SwiftShader at once. That
   # is the pair most likely to shift pixels, and it did not.
   #
-  # Making it required is what lets three.js and Playwright automerge
-  # (.github/renovate.json5): until now nothing could fail a build on a
-  # renderer regression, so those two needed a person. A legitimate shift
-  # — usually a Playwright bump bringing a new Chromium — now turns the
-  # PR red rather than landing unnoticed, and the fix is to regenerate:
-  # Actions > Regen Visual Goldens > Run workflow (it takes a branch),
-  # then commit the PNGs it produces onto that branch.
+  # Because it blocks, a renderer regression cannot land unnoticed. A
+  # legitimate shift — usually a Playwright bump bringing a new Chromium —
+  # fails the `ready` run, and the fix is the goldens round: Actions > Regen
+  # Visual Goldens > Run workflow on `ready`, then commit the PNGs it
+  # produces as a follow-up commit and push `ready` again
+  # (.claude/skills/deps-catchup/, `goldens`).
   e2e-visual:
     needs: wasm
     runs-on: ubuntu-latest

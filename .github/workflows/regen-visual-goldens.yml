@@ -12,10 +12,11 @@
 # Run this when ci.yml's visual lane goes red on a change that MEANT to alter
 # what the viewport renders — and, most often, on a Playwright bump, which
 # brings a new pinned Chromium and so a new bundled SwiftShader. That lane
-# blocks now, so such a PR waits: run this workflow against its branch, commit
-# the PNGs onto that branch, and the PR goes green. A red visual lane on a
-# change that did NOT intend to alter rendering is a regression, not a regen —
-# read the diff before reaching for this.
+# blocks, so the change waits: run this workflow on the branch whose run is
+# red (for a dependency catch-up, `ready`), commit the PNGs on top of it as a
+# follow-up commit, and push again. A red visual lane on a change that did NOT
+# intend to alter rendering is a regression, not a regen — read the diff
+# before reaching for this.
 
 name: Regen Visual Goldens
 
@@ -61,12 +62,15 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # The app dev server imports the wasm bindings from app/src/wasm/pkg;
-      # Playwright's webServer boots vite, so the build must exist first.
-      - name: Build kernel to WASM (web)
+      # Playwright's webServer boots vite, so the build must exist first. The
+      # goldens are of the preview build, so this takes the same preview
+      # kernel as ci.yml's visual lane.
+      - name: Build kernel to WASM (web, preview flavor)
         run: |
-          wasm-pack build crates/wasm-api --target web --no-opt --out-dir ../../app/src/wasm/pkg
-          wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer
-          wasm-pack build crates/wasm-viewer --target web --no-opt --out-dir ../../app/src/wasm/pkg-viewer-skp -- --features skp
+          scripts/wasm-flavors.sh build preview web --no-opt
+          scripts/wasm-flavors.sh build-viewer --no-opt
+          scripts/wasm-flavors.sh build-viewer-skp --no-opt
+          scripts/wasm-flavors.sh use preview
 
       - name: Install Playwright Chromium
         run: pnpm --dir app exec playwright install --with-deps chromium
@@ -74,6 +78,7 @@ jobs:
       - name: Regenerate goldens (visual project, --update-snapshots)
         env:
           CI: '1'
+          HEW_PREVIEW: '1'
         run: pnpm --dir app run e2e:visual:update
 
       # Prove self-consistency: the suite must pass against the PNGs it just
@@ -81,6 +86,7 @@ jobs:
       - name: Verify the fresh goldens pass
         env:
           CI: '1'
+          HEW_PREVIEW: '1'
         run: pnpm --dir app run e2e:visual
 
       - name: Show which goldens changed

@@ -47,17 +47,32 @@ A golden refresh is a reviewable change to a checked-in PNG — never a reflex t
 make CI green.
 
 This lane **blocks** CI, so a diff it flags stops the build until the goldens
-are either fixed or refreshed. That is the point of it — and it is what lets
-three.js and Playwright automerge at all (`.github/renovate.json5`).
+are either fixed or refreshed. A renderer regression that arrives with a
+three.js or Playwright update fails here, before it reaches `main`.
 
-When the diff is not a real regression (most often after a Playwright bump),
-regenerate **on the CI runner**, so the committed golden matches what CI
-rasterizes. Trigger the **Regen Visual Goldens** workflow
-(`.github/workflows/regen-visual-goldens.yml`) from the Actions tab, selecting
-the branch that is red. It regenerates on the runner, proves the fresh PNGs
-pass against themselves, and uploads them as a `visual-goldens` artifact. It
-does **not** commit or push anything: download the artifact, unzip it over
-`app/e2e/visual/`, read the diff, and commit it to that branch yourself.
+When the diff is not a real regression, regenerate **on the CI runner**, so
+the committed golden matches what CI rasterizes. The usual case is the monthly
+dependency catch-up: it brings a new Playwright, the `e2e-visual` job fails on
+`ready`, and `main` stays where it was. The steps:
+
+1. Trigger the **Regen Visual Goldens** workflow
+   (`.github/workflows/regen-visual-goldens.yml`) from the Actions tab and
+   select the branch whose run failed. For a catch-up that is `ready`. The
+   workflow regenerates on the runner, proves the fresh PNGs pass against
+   themselves, and uploads them as a `visual-goldens` artifact. It does
+   **not** commit or push anything.
+2. Download the artifact and copy its `*-snapshots` directories over
+   `app/e2e/visual/`.
+3. Look at every changed image beside its old version. A change the browser
+   or renderer update does not explain is a regression: commit nothing and
+   find the cause.
+4. Commit the PNGs as a new `test(visual): ...` commit on top of the commit
+   that failed. Do not amend that commit; it is already on `ready`.
+5. Push `ready` again.
+
+For a catch-up, the goldens form of the procedure in
+`.claude/skills/deps-catchup/SKILL.md` does steps 2 to 4.
+
 Manual equivalent, on the runner:
 
 ```bash

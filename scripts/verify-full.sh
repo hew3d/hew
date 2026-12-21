@@ -137,6 +137,7 @@ fi
 # cache makes cargo refetch the entries the check needs: slower, but correct.
 # The cache is only a cache, and cargo rebuilds it.
 echo "=== cargo-deny (advisories, both trees) ==="
+# renovate: datasource=crate depName=cargo-deny
 DENY_VERSION="0.20.2"
 HAVE_DENY="$(cargo-deny --version 2>/dev/null | awk '{print $2}' || true)"
 if [ "$HAVE_DENY" != "$DENY_VERSION" ]; then

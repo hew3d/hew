@@ -1285,8 +1285,9 @@ row to regenerate.
 
 ## 8. Dependencies & toolchains
 
-Everything Hew builds with is pinned to an exact version, and a bot proposes
-each change to those pins as its own pull request.
+Everything Hew builds with is pinned to an exact version. A bot proposes
+changes to those pins, and the maintainer lands them once a month as one
+commit. A security fix lands when it appears, as a commit of its own.
 
 The pinning is not fussiness. `rust-toolchain.toml` used to say
 `channel = "stable"`, which resolves to a different compiler depending on when
@@ -1333,54 +1334,83 @@ a new release may round one of them differently in the last bit, which moves
 geometry. The pinned bits in `kernel::trig`'s tests, the determinism golden
 and the replay fixtures are there to catch such a change. Take a bump only
 on purpose, and regenerate whichever of them it moves in the same change.
+Renovate does not propose `libm`, so a bump never arrives with the monthly
+updates.
 
-One dependency is deliberately held back rather than diverged: **`opentype.js`
-stays on the exact version `1.3.4`** — note the absent caret. Version 2 throws
-`substitutionType : 61 lookupType: 6 - substFormat: 1 is not yet supported`
-out of `font.getPaths()` on Space Mono, a font this repository ships, which
-takes out the whole 3D Text path. It also moves the `name` table under a
-platform key while DefinitelyTyped still publishes only v1 types, so
-`font.names.fontFamily` keeps typechecking clean and silently returns
-`undefined`. Revisit when upstream ships v2 typings and a `getPaths` fix.
+**How they get bumped.** [Renovate](https://docs.renovatebot.com) proposes
+updates and merges nothing. The maintainer lands them with the dependency
+catch-up, a procedure kept in `.claude/skills/deps-catchup/SKILL.md`.
+`.github/renovate.json5` holds the settings and is commented in full.
 
-**How they get bumped.** [Renovate](https://docs.renovatebot.com) is
-configured in `.github/renovate.json5`; the file is commented in full, so read
-it rather than this section for the specifics. The shape:
+Renovate works on the first Monday of each month. It prepares one branch per
+group: cargo patch and minor updates, npm patch and minor updates, GitHub
+Actions, each toolchain on its own, and each major on its own. Six sets of
+packages that have to move together, or that need a check of their own, get
+a branch each: three.js, Playwright, Tauri, WebdriverIO, `windows-sys` and
+vitest. A release has to be three days old before Renovate proposes it, and
+a major fourteen. No workflow runs on these branches, and none gets a pull
+request unless someone ticks its box on the Dependency Dashboard issue.
 
-- Patch and minor updates arrive weekly, grouped per ecosystem, and merge
-  themselves once CI is green: Renovate pushes the branch, CI and the audit
-  run on `renovate/**`, and a green branch goes straight to `main` with no
-  pull request. A failing one opens a pull request instead. Majors come one
-  at a time and wait for a person.
-- Security advisories ignore the schedule and open immediately.
-- Tauri is held below 2.13 (and its Rust and npm packages with it) until the
-  hand-pinned `gtk` and `webkit2gtk` can move together with it; the rules in
-  `.github/renovate.json5` say which packages and why. Tilde ranges in the
-  manifests carry the same hold, because lock file maintenance does not read
-  those rules.
-- pnpm is held on 11 until a Windows release-path build and a Cloudflare
-  Pages build of the site have both been seen to pass on pnpm 12; nothing
-  that runs on a pull request reaches either one.
-- opentype.js is held below 2, whose update throws on ordinary text in most
-  of the bundled fonts, until the upstream fix lands.
-- Two groups never automerge, because a green CI run is not evidence they are
-  good: **Tauri** and **WebdriverIO**. Only Desktop E2E exercises them, and
-  it runs on pushes to `ready` and `main`, never on a pull request. Run it by hand on the
-  update's branch before merging. A `windows-sys` minor also waits for a
-  person, since no check on its branch compiles its users for Windows.
-  Renovate does not propose the macOS `objc2` crates; like the other platform
-  bindings, their versions in the manifest move by hand.
-- **three.js and Playwright do automerge**, which they did not at first. They
-  were held back while the visual-goldens lane was advisory; now that the lane
-  blocks, a renderer regression fails the PR instead of slipping past it. A
-  Playwright bump can still move the goldens legitimately, by bringing a new
-  Chromium — that turns its PR red, and the answer is to run Regen Visual
-  Goldens against that branch and commit the PNGs, not to change any code.
+The catch-up turns those branches into one commit:
 
-That exclusion list is the honest limit of the automation, and it shrinks as
-the gate covers more: two of the four original exclusions existed only because
-a lane could not fail the build. Everything not on it is safe exactly to the
-degree the blocking gate is, which is the argument for keeping the gate honest.
+1. It takes each branch's changes to manifests, toolchain pins and workflow
+   files. It ignores the branch's lock files.
+2. It re-resolves the five lock files, so every package moves to the newest
+   version its manifest range allows. Transitive packages move here too. A
+   sixth, `crates/release-gate/Cargo.lock`, is refreshed only when a
+   requirement that crate's manifest mirrors has changed.
+   pnpm applies the same three-day cooldown, set in `pnpm-workspace.yaml`.
+   Cargo and the two workers' npm lock files have no cooldown.
+3. It builds, runs the tests for what changed, runs the audit, and drives a
+   draw and a push/pull in the web app. When anything under `shells/tauri/`
+   changed, it also builds the desktop shell and drives the same flow there.
+4. It commits the result as `chore(deps): dependency catch-up`, with the
+   maintainer as author.
+
+The maintainer merges that commit and pushes it to `ready`, where the
+pipeline proves it like any other change. Renovate removes a branch once it
+no longer proposes that update.
+
+**A security fix does not wait for the month.** Renovate opens a pull request
+for it at once, labeled `security`, and the pipeline runs on that pull
+request. Nobody merges it. The security form of the catch-up takes that one
+update, lands it as `fix(deps): security catch-up for <package>`, and Renovate
+closes the pull request afterwards. An npm fix less than three days old also
+needs an entry in `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`, or
+pnpm refuses to install it. The catch-up adds the entry and removes it at a
+later run.
+
+**An update that breaks something is fixed or held.** It gets one diagnosis
+and one fix. It is held instead when that fix fails, when the fix would
+change a behavior contract (a refusal code, the file format, the wasm-api
+surface, a kernel result), or when it needs a design decision. No test is
+weakened to take an update. A major that needs more than the edits a compiler
+or linter error names, or that touches a kernel crate, waits for a person.
+
+**A hold is written in two places.** A rule in `.github/renovate.json5` stops
+Renovate from proposing the version, and its comment gives the reason and
+the condition for deleting it. A tilde or exact requirement in the manifest
+stops the re-resolution from reaching it, because re-resolving reads only the
+manifests. `.claude/skills/deps-catchup/ledger.md` lists every hold with the
+manifest line that carries its bound and the command that shows the resolved
+version. It also lists the majors that are waiting.
+
+**Desktop updates get a local check only.** Tauri, WebdriverIO and
+`windows-sys` updates ride in the catch-up commit. No blocking job launches
+the desktop shell or compiles it for Windows, so the catch-up's own desktop
+run is the one check before `main` moves. After the push, read Desktop E2E on
+the `ready` run and, when `windows-sys` moved, the next Windows nightly. A
+red result there means a revert or a fix forward.
+
+**A catch-up that changes a workflow file takes two pushes.** Push it to
+`ready` first. The run proves it, and `land` declines to move `main`, because
+the pipeline's own token cannot publish workflow changes. Then push the same
+commit to `main`. Any other catch-up takes the one push to `ready`.
+
+**A Playwright or three.js update can move the visual goldens.** The
+`e2e-visual` job then fails on `ready` and nothing lands. Regenerate the
+goldens on `ready` and land them as a follow-up commit;
+`app/e2e/visual/README.md` has the steps.
 
 **Whether a dependency is admissible at all** is a separate question from
 whether it is current, and `deny.toml` answers it: an advisory database check,
